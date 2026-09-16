@@ -1,4 +1,4 @@
-# Handoff — current state (2026-09-16, NF5 directive complete + gap sweep)
+# Handoff — current state (2026-09-16, NF5 directive complete + deep gap sweep)
 
 Read this first in any future session. Everything below the `---` is the
 historical ledger from 2026-09-13 onward; the section above it is the live
@@ -6,12 +6,15 @@ state.
 
 ## Repo identity
 - Single canonical clone of `github.com/MeRezaRezaei/teleframe`, branch **`main`**,
-  HEAD `4cdb67bf`, tree clean.
+  HEAD `f282d04d`, tree clean.
 - The NF5 mirror reverse-engineering directive is **fully merged to main** from
   `feat/nf5-mirror-reverse-engineering` (all worktree branches landed).
 - Four known-gap closures landed in one parallel sweep (SA-Q/SA-P/SA-L/SA-G,
   merged via `fa1f8905`, `0e121418`, `601169cb`, `4cdb67bf`) — see "Gaps closed"
   below.
+- Three deep-wire PSR-3 logging seams closed in a second parallel sweep
+  (SA11-FrameCodec, SA12-PlainConnection, SA13-AuthKeyFactory) — merged into main.
+  All deep MTProto transport internals are now PSR-3 wired.
 
 ## Gaps closed (2026-09-16 parallel sub-agent sweep)
 - **SA-Q (queries depth):** `MessageSearchQuery::searchPgsql()` deleted — it
@@ -37,6 +40,21 @@ state.
   read_failed`. METADATA ONLY (host/port/dc/counts/sizes) — session keys,
   payloads, auth keys NEVER logged. Logging never swallows (rethrow always).
   NullLogger default — silent byte-for-byte when unconfigured.
+- **SA11 (FrameCodec PSR-3):** wire-frame codec now logs `teleframe.mtproto.wire.*
+  init.send`, `frame.send|receive|invalid|malformed` — static `$logger?->debug/error`
+  with trailing optional `?LoggerInterface $logger = null` on every I/O method (no
+  static state). The logger-arrival tests for `FrameCodecTest` (4 tests, 33 assertions)
+  were the first to expose the shared-vendor autoload-poisoning hazard (see below).
+- **SA12 (PlainConnection PSR-3):** plain handshake now logs `teleframe.mtproto.plain.*
+  connect.start|open|init.byte.sent|init.request.sent|init.response.received|
+  handshake.failed|close`. Trailing optional `?LoggerInterface $logger = null` on
+  `connect()` and constructor + fluent `setLogger()`. 5 new hermetic tests.
+- **SA13 (AuthKeyFactory PSR-3):** auth-key generation now logs `teleframe.mtproto.
+  authkey.* generate.start|dh.params.received|dh.params.invalid|derived|generate.
+  done|generate.failed`. Metadata only — no nonces/auth key material in context.
+  4 hermetic tests via a `FakeHandshakeServer` stub.
+- All deep MTProto transport internals are now PSR-3 wired. The only remaining
+  seam gaps are in the `tests/` test doubles (not production code).
 - **SA-G (MySQL portability guard):** `tests/Schema/MySqlDialPortabilityTest.php`
   scans the 22 curated migration files statically and asserts the four MySQL-only
   anti-patterns NEVER return: TEXT literal defaults (error 1101), signed
@@ -46,10 +64,14 @@ state.
   a future migration reintroducing these bugs".
 
 ## Gates — all green (proven this session)
-- `composer verify` = `vendor/bin/phpunit` + `vendor/bin/phpstan analyse --no-progress`
-  → **1139 tests / 15551 assertions / 6 skipped, 0 errors, 0 failures**; phpstan [OK].
-- `php bin/standalone-smoke.php` → exit 0 (34 checks) — the new logging
-  constructor params are backward compatible.
+- `composer verify` = `vendor/bin/phpunit` + `vendor/phpstan/phpstan/phpstan analyse
+  --no-progress` → **1152 tests / 15670 assertions / 6 skipped, 0 errors, 0
+  failures**; phpstan [OK]. (Note: `vendor/bin/phpstan` proxy missing in shared
+  vendor; phpstan runs via `vendor/phpstan/phpstan/phpstan` wrapper directly.)
+- `php bin/regenerate` → idempotent (manifest hash 0b5d3c1aa3d0), re-run phpunit
+  green post-regen.
+- `php bin/standalone-smoke.php` → exit 0 — all new constructor params backward
+  compatible.
 - `TELEFRAME_PG=1 vendor/bin/phpunit tests/Pg` → OK (9 tests, 136 assertions) —
   curated dial PostgreSQL track.
 - **MySQL 8.4 live gate:** `php bin/prove-mysql-curated-dial.php` → PASSED.
@@ -89,7 +111,14 @@ state.
   gap.**
 - Shared-vendor discipline across worktrees: symlink `vendor/` and run
   `composer dump-autoload -q` immediately before each phpunit run (last dump wins);
-  never hardlink-copy vendor.
+  never hardlink-copy vendor. **CAUTION:** multiple parallel sub-agents running
+  `composer dump-autoload`/`verify` from their worktrees CAN poison the shared
+  `vendor/composer/autoload_psr4.php` by rewriting `$baseDir` to a worktree path
+  (last agent wins). If full-suite tests suddenly fail with "event count 0" or
+  class-not-found errors after a parallel sweep: regenerate from the TRUE main root
+  (`cd /path/to/teleframe && composer dump-autoload -o`) before re-gating. The SA11/12/13
+  sweep (2026-09-16) tripped this exact hazard — FrameCodec/PlainConnection/AuthKeyFactory
+  all appeared 0-logger-refs because the test suite loaded the wrong class copies.
 - `/tmp` is tmpfs with ~1M inodes — regeneration/schema test runs exhaust inodes
   and produce false "No space left on device" failures. Clean
   `/tmp/tlgen-* /tmp/probe-*` after heavy runs.
@@ -107,12 +136,9 @@ state.
   `docs/superpowers/plans/2026-09-14-mtproto-nf5-reverse-engineering.md`.
 
 ## Open items / next candidates (not blocking)
-- Deep MTProto internals ARE now PSR-3-wired (SA-L); remaining seam gap: `Crypto/`
-  (AuthKeyFactory DH/pq steps) and `PlainConnection` still have no logger
-  (`connection.handshake` log point pending) — wire them the same way when next
-  touching the handshake.
-- `FrameCodec` is the encrypted frame transport and has no logger param — its
-  `read_failed`/`write_failed` only surface from direct dial call sites.
+- ~~FrameCodec has no logger~~ → **CLOSED by SA11** (2026-09-16).
+- ~~PlainConnection / AuthKeyFactory handshake logging missing~~ → **CLOSED by
+  SA12 + SA13** (2026-09-16). All deep MTProto transport internals now wired.
 - `MessageSearchQuery::forPeer()` still filters `peer_id` only via the LIKE path
   when `$peerType` is omitted; the honest pair filter requires the type — callers
   should pass it (the fix exists; only call sites that omit it keep broad matches).
