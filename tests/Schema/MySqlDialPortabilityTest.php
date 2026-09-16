@@ -1,0 +1,381 @@
+<?php
+
+declare(strict_types=1);
+
+namespace MeRezaRezaei\Teleframe\Tests\Schema;
+
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Static regression guard for the curated ship dial (src/Laravel/Migrations).
+ *
+ * Commit 24d7c60f made those 22 hand-authored files actually migrate on
+ * MySQL 8.4 by fixing four classes of bugs no PG/SQLite track can ever
+ * surface:
+ *   1. TEXT NOT NULL DEFAULT ''            -> MySQL error 1101
+ *   2. signed account_id vs unsigned id    -> MySQL error 3780
+ *   3. auto FK names above 64 chars        -> MySQL error 1059
+ *   4. TEXT columns inside a PRIMARY KEY   -> MySQL error 1170
+ *
+ * Those are untestable against the default (SQLite) run, so this test
+ * READS SOURCE only — no schema builder, no database, no connection.
+ * PortabilityScanner::violations() scans a migration file as a string and
+ * returns every anti-pattern it finds; the negative test proves the
+ * scanner can actually DETECT each anti-pattern from an in-memory fake,
+ * so this suite never decays into a vacuous green.
+ *
+ * Regex is used here (PHPUnit scans tests only — phpstan.neon.dist lists
+ * `paths: [src]`, and tests/Schema/ShipDialGoldenTest.php already uses
+ * preg_replace). The migrations are Pint-formatted and deterministic, so
+ * the string-shape assumptions below are audit-able in one glance.
+ */
+final class MySqlDialPortabilityTest extends TestCase
+{
+    private const PACKAGE_ROOT = __DIR__.'/../..';
+
+    private const MIGRATION_DIR = self::PACKAGE_ROOT.'/src/Laravel/Migrations';
+
+    /**
+     * Exactly 22 files in the curated dial as of 601169cb:
+     *   - 16 hand-authored tf_* domain migrations
+     *   -  5 app-owned migrations (user_bindings, telegram_apps,
+     *     telegram_accounts, add_user_id_to_telegram_accounts,
+     *     tg_update_routing)
+     *   -  1 cross-domain FK wiring (2026_09_14_299999_create_tf_foreign_keys)
+     * ShipDialGoldenTest asserts the same set within 16..25 bounds; this
+     * pins the count so a regenerate/curation slip changes the number.
+     */
+    private const CURATED_DIAL_COUNT = 22;
+
+    public function test_curated_dial_has_exactly_22_migrations(): void
+    {
+        $files = glob(self::MIGRATION_DIR.'/*.php') ?: [];
+        self::assertCount(
+            self::CURATED_DIAL_COUNT,
+            $files,
+            'curated dial count drifted from '.self::CURATED_DIAL_COUNT.' files',
+        );
+    }
+
+    public function test_no_bare_text_defaults(): void
+    {
+        self::assertNoRuleViolations('MySQL-1101', 'bare TEXT default (must be DB::raw expression or absent)');
+    }
+
+    public function test_account_id_columns_are_unsigned(): void
+    {
+        self::assertNoRuleViolations('MySQL-3780', 'signed account_id (must be unsignedBigInteger)');
+    }
+
+    public function test_foreign_key_names_stay_within_64_chars(): void
+    {
+        self::assertNoRuleViolations('MySQL-1059', 'FK constraint name over 64 chars');
+    }
+
+    public function test_no_text_column_sits_in_a_primary_key(): void
+    {
+        self::assertNoRuleViolations('MySQL-1170', 'TEXT column used in a PRIMARY KEY');
+    }
+
+    public function test_scanner_flags_every_antipattern_in_a_fake_dial(): void
+    {
+        $violations = PortabilityScanner::violations(self::contaminatedDial());
+        $joined = implode("\n", $violations);
+
+        self::assertStringContainsString('MySQL-1101', $joined, 'bare TEXT default was not flagged');
+        self::assertStringContainsString('MySQL-3780', $joined, 'signed account_id was not flagged');
+        self::assertStringContainsString('MySQL-1059', $joined, 'over-long FK name was not flagged');
+        self::assertStringContainsString('MySQL-1170', $joined, 'TEXT column in PRIMARY KEY was not flagged');
+    }
+
+    /**
+     * Feed every real migration through the scanner and fail with the full
+     * violation list if any rule trips.
+     */
+    private static function assertNoRuleViolations(string $marker, string $what): void
+    {
+        $files = glob(self::MIGRATION_DIR.'/*.php') ?: [];
+        self::assertNotEmpty($files);
+
+        $failures = [];
+        foreach ($files as $path) {
+            foreach (PortabilityScanner::violations((string) file_get_contents($path)) as $message) {
+                if (str_contains($message, $marker)) {
+                    $failures[] = basename($path).': '.$message;
+                }
+            }
+        }
+
+        self::assertSame([], $failures, "{$what}: \n".implode("\n", $failures));
+    }
+
+    /**
+     * In-memory fake dial carrying all four anti-patterns. Pure string —
+     * never touches src/Laravel/Migrations.
+     */
+    private static function contaminatedDial(): string
+    {
+        return <<<'PHP'
+            <?php
+
+            return new class extends Migration
+            {
+                public function up(): void
+                {
+                    Schema::create('tf_contaminated', function (Blueprint $table) {
+                        $table->bigInteger('account_id');                 // MySQL-3780: signed
+                        $table->integer('id');
+                        $table->text('note')->default('');                // MySQL-1101: plain literal default
+                        $table->text('body');                             // MySQL-1170: TEXT inside PK
+                        $table->primary(['account_id', 'id', 'note', 'body']);
+                    });
+
+                    Schema::create('tf_really_long_table_name_that_would_overflow', function (Blueprint $table) {
+                        $table->unsignedBigInteger('account_id');
+                        $table->integer('id');
+                        $table->foreign(['account_id', 'id', 'position', 'seq', 'flag'])
+                            ->references(['account_id', 'id']);           // MySQL-1059: auto name way past 64
+                    });
+
+                    Schema::table('tf_explicit', function (Blueprint $table) {
+                        $table->foreign(['account_id', 'id'])
+                            ->references(['account_id', 'id'])
+                            ->on('parents')
+                            ->name('fk_really_long_explicit_name_over_sixty_four_chars_threshold_abcdefghijklmnopqrstuvwxyz');
+                    });
+                }
+            };
+            PHP;
+    }
+}
+
+/**
+ * Line-scoped source scanner for the curated dial's MySQL portability
+ * invariants. Operates on raw migration text only.
+ */
+final class PortabilityScanner
+{
+    private const MYSQL_IDENTIFIER_LIMIT = 64;
+
+    /** @return list<string> human-readable violation messages. */
+    public static function violations(string $source): array
+    {
+        $violations = [];
+        $lines = explode("\n", $source);
+
+        $currentTable = null;
+        $inCreateBlock = false;
+        $blockColTypes = [];
+        $blockStringLen = [];
+        $blockPrimary = [];
+
+        foreach ($lines as $i => $line) {
+            $stmt = trim($line);
+            $no = $i + 1;
+
+            // --- table context: Schema::create('X' / Schema::table('X' ---
+            if (preg_match("/Schema::(create|table)\(\s*'([^']+)'/", $line, $m) === 1) {
+                $currentTable = $m[2];
+                $inCreateBlock = $m[1] === 'create';
+                $blockColTypes = [];
+                $blockStringLen = [];
+                $blockPrimary = [];
+
+                continue;
+            }
+
+            // --- rule 4: flush PRIMARY KEY of the create block on `});` ---
+            if ($currentTable !== null && $inCreateBlock && $stmt === '});') {
+                foreach ($blockPrimary as $col) {
+                    if (($blockColTypes[$col] ?? null) === 'text') {
+                        $violations[] = self::at($no, "[MySQL-1170] TEXT column '{$col}' sits in the PRIMARY KEY of '{$currentTable}' — string-id PKs must be string('id', 255)");
+                    }
+                    if (($blockColTypes[$col] ?? null) === 'string' && ($blockStringLen[$col] ?? 255) !== 255) {
+                        $violations[] = self::at($no, "[MySQL-1170] string PK column '{$col}' of '{$currentTable}' must be string('id', 255) (got length {$blockStringLen[$col]})");
+                    }
+                }
+                $inCreateBlock = false;
+                $blockColTypes = [];
+                $blockStringLen = [];
+                $blockPrimary = [];
+            }
+
+            if ($currentTable === null) {
+                continue;
+            }
+
+            // --- rule 1: TEXT with a non-expression default -----------------
+            if (str_contains($stmt, '->text(') && str_contains($stmt, '->default(')) {
+                $defaultSegment = substr($stmt, strpos($stmt, '->default('));
+                if (! str_contains($defaultSegment, 'DB::raw(')) {
+                    $violations[] = self::at($no, "[MySQL-1101]  TEXT column default must be DB::raw(''), found plain literal: {$stmt}");
+                }
+            }
+
+            // --- rule 2: signed account_id ----------------------------------
+            if (str_contains(strtolower($stmt), "biginteger('account_id'") && ! str_contains(strtolower($stmt), "unsignedbiginteger('account_id'")) {
+                $violations[] = self::at($no, "[MySQL-3780] account_id must be unsignedBigInteger to match telegram_accounts.id: {$stmt}");
+            }
+
+            // --- rule 3: FK constraint names within 64 chars ----------------
+            if (str_contains($stmt, '->foreign(')) {
+                self::foreignKeyViolations($lines, $i, $currentTable, $violations);
+            }
+
+            // --- rule 4: collect column types + PK columns of this block ----
+            if ($inCreateBlock) {
+                if (preg_match("/->text\('([^']+)'/", $stmt, $m) === 1) {
+                    $blockColTypes[$m[1]] = 'text';
+                }
+                if (preg_match("/->string\('([^']+)'(?:,\s*(\d+))?/", $stmt, $m) === 1) {
+                    $blockColTypes[$m[1]] = 'string';
+                    $blockStringLen[$m[1]] = (int) ($m[2] ?? 255);
+                }
+                if (preg_match('/->primary\(\[([^\]]*)\]\)/', $stmt, $m) === 1) {
+                    preg_match_all("/'([^']+)'/", $m[1], $cols);
+                    $blockPrimary = array_merge($blockPrimary, $cols[1]);
+                }
+            }
+        }
+
+        return $violations;
+    }
+
+    /** @param list<string> $lines @param list<string> $out */
+    private static function foreignKeyViolations(array $lines, int $fkLine, string $currentTable, array &$out): void
+    {
+        $stmt = '';
+        for ($j = $fkLine, $n = count($lines); $j < $n; $j++) {
+            $stmt .= trim($lines[$j]);
+            if (str_contains($lines[$j], ';')) {
+                break;
+            }
+        }
+
+        $columns = self::foreignKeyColumns($lines[$fkLine]);
+        if ($columns === []) {
+            return;
+        }
+
+        $nameArgument = self::nameArgument($stmt);
+        if ($nameArgument !== null) {
+            $explicit = self::evaluateNameArgument($nameArgument, $currentTable);
+            if ($explicit !== null && strlen($explicit) > self::MYSQL_IDENTIFIER_LIMIT) {
+                $out[] = self::at($fkLine + 1, "[MySQL-1059] explicit FK name '{$explicit}' exceeds ".self::MYSQL_IDENTIFIER_LIMIT.' chars');
+            }
+
+            return;
+        }
+
+        $autoName = $currentTable.'_'.implode('_', $columns).'_foreign';
+        if (strlen($autoName) > self::MYSQL_IDENTIFIER_LIMIT) {
+            $out[] = self::at($fkLine + 1, "[MySQL-1059] auto FK name '{$autoName}' exceeds ".self::MYSQL_IDENTIFIER_LIMIT.' chars — add ->name(...)');
+        }
+    }
+
+    /** @return list<string> column names referenced by a ->foreign(...) line. */
+    private static function foreignKeyColumns(string $line): array
+    {
+        $pos = strpos($line, '->foreign(');
+        if ($pos === false) {
+            return [];
+        }
+
+        $inner = trim(substr($line, $pos + strlen('->foreign(')));
+        if ($inner === '') {
+            return [];
+        }
+
+        if ($inner[0] !== '[') {
+            if (preg_match("/^'([^']+)'/", $inner, $m) === 1) {
+                return [$m[1]];
+            }
+
+            return [];
+        }
+
+        preg_match_all("/'([^']+)'/", $inner, $m);
+
+        return $m[1];
+    }
+
+    /** @return string|null the raw argument of ->name(...), or null when absent. */
+    private static function nameArgument(string $stmt): ?string
+    {
+        $pos = strpos($stmt, '->name(');
+        if ($pos === false) {
+            return null;
+        }
+
+        return self::parenArgument($stmt, $pos + strlen('->name('));
+    }
+
+    /**
+     * @return string|null statically-evaluable FK name from the raw
+     *                     ->name(...) argument; null when the expr cannot
+     *                     be resolved (best-effort — never a violation).
+     */
+    private static function evaluateNameArgument(string $arg, string $currentTable): ?string
+    {
+        $out = '';
+        $len = strlen($arg);
+
+        for ($i = 0; $i < $len; $i++) {
+            $c = $arg[$i];
+            if ($c === "'") {
+                for ($j = $i + 1; $j < $len; $j++) {
+                    if ($arg[$j] === '\\' && $j + 1 < $len) {
+                        $out .= $arg[++$j];
+
+                        continue;
+                    }
+                    if ($arg[$j] === "'") {
+                        break;
+                    }
+                    $out .= $arg[$j];
+                }
+                $i = $j;
+
+                continue;
+            }
+            if (str_starts_with(substr($arg, $i), '$table->getTable()')) {
+                $out .= $currentTable;
+                $i += strlen('$table->getTable()') - 1;
+
+                continue;
+            }
+            if ($c === '$' || $c === '-' || $c === '>') {
+                return null; // unexpected dynamic construct → skip the check
+            }
+        }
+
+        return $out;
+    }
+
+    /** @return string|null text between the opening paren at $start and its matching close. */
+    private static function parenArgument(string $s, int $start): ?string
+    {
+        $depth = 1;
+        $out = '';
+        $len = strlen($s);
+
+        for ($i = $start; $i < $len; $i++) {
+            if ($s[$i] === '(') {
+                $depth++;
+            } elseif ($s[$i] === ')') {
+                $depth--;
+            }
+            if ($depth === 0) {
+                return $out;
+            }
+            $out .= $s[$i];
+        }
+
+        return null;
+    }
+
+    private static function at(int $line, string $message): string
+    {
+        return 'line '.$line.': '.$message;
+    }
+}
