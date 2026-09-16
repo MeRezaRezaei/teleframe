@@ -1,4 +1,4 @@
-# Handoff — current state (2026-09-16, NF5 directive complete)
+# Handoff — current state (2026-09-16, NF5 directive complete + gap sweep)
 
 Read this first in any future session. Everything below the `---` is the
 historical ledger from 2026-09-13 onward; the section above it is the live
@@ -6,43 +6,67 @@ state.
 
 ## Repo identity
 - Single canonical clone of `github.com/MeRezaRezaei/teleframe`, branch **`main`**,
-  HEAD `24d7c60f`, tree clean.
+  HEAD `4cdb67bf`, tree clean.
 - The NF5 mirror reverse-engineering directive is **fully merged to main** from
   `feat/nf5-mirror-reverse-engineering` (all worktree branches landed).
+- Four known-gap closures landed in one parallel sweep (SA-Q/SA-P/SA-L/SA-G,
+  merged via `fa1f8905`, `0e121418`, `601169cb`, `4cdb67bf`) — see "Gaps closed"
+  below.
+
+## Gaps closed (2026-09-16 parallel sub-agent sweep)
+- **SA-Q (queries depth):** `MessageSearchQuery::searchPgsql()` deleted — it
+  referenced a `search_vector` column the curated dial never ships (would throw
+  SQLSTATE 42703 on real PG). All drivers now use the honest LIKE path. Both
+  `MessageQuery::forPeer()` and `MessageSearchQuery::search()` gained an optional
+  `?int $peerType` filtering the full canonical `(peer_type, peer_id)` pair
+  (backward-compatible; user #1001 and chat #1001 no longer collide).
+  `since()` docblock pinned to wire-`date` cutoff semantics (no ingest column in
+  the dial — never invent one).
+- **SA-P (proxy tunneling):** `StreamSocket` now REALLY tunnels — SOCKS5
+  (RFC 1928/1929, user/pass sub-negotiation) and HTTP CONNECT (`http`/`https`),
+  with TLS applied to the tunneled stream only via `stream_socket_enable_crypto`.
+  Unknown types throw; the direct path is byte-identical when proxy is null. 14
+  hermetic loopback tests via a fixture fake-proxy server
+  (`tests/Core/Wire/fixtures/proxy_tunnel_server.php`). The AGENTS.md
+  "proxy not implemented" known-gap is now stale.
+- **SA-L (deep PSR-3 logging):** logger threaded through `Client`,
+  `EncryptedConnection`, `StreamSocket` (static pass-through — no static state)
+  and plumbed from `TeleframeClient`. Log points: `teleframe.mtproto.`
+  `connect.start|ok|failed`, `handshake.ok`, `keepalive`, `rpc.failed`,
+  `connection.connect|call|batch|stray|failed`, `socket.connect|write_failed|
+  read_failed`. METADATA ONLY (host/port/dc/counts/sizes) — session keys,
+  payloads, auth keys NEVER logged. Logging never swallows (rethrow always).
+  NullLogger default — silent byte-for-byte when unconfigured.
+- **SA-G (MySQL portability guard):** `tests/Schema/MySqlDialPortabilityTest.php`
+  scans the 22 curated migration files statically and asserts the four MySQL-only
+  anti-patterns NEVER return: TEXT literal defaults (error 1101), signed
+  `account_id` (3780), FK auto names >64 chars (1059), TEXT columns in PKs (1170)
+  — plus the 22-file dial count. Includes in-memory negative fixtures proving the
+  scanner detects each regression (non-vacuous). This closes "no guard would catch
+  a future migration reintroducing these bugs".
 
 ## Gates — all green (proven this session)
 - `composer verify` = `vendor/bin/phpunit` + `vendor/bin/phpstan analyse --no-progress`
-  → **1106 tests / 15422 assertions / 6 skipped, 0 errors, 0 failures**; phpstan [OK].
-- `php bin/standalone-smoke.php` → exit 0 (34 checks).
-- `TELEFRAME_PG=1 vendor/bin/phpunit tests/Pg` → OK (9 tests, 136 assertions) — curated
-  dial PostgreSQL track.
-- **MySQL 8.4 live gate (new, owner's gate):** `php bin/prove-mysql-curated-dial.php` →
-  PASSED. Boots a real Laravel app on live MySQL, migrates the full 22-file curated
-  dial into a fresh DB, asserts the 20-table surface + Task-8 FKs + peer-pair defaults
-  + signed negative BIGINT peer round-trip, then proves FK enforcement fires
-  (orphan blocked, error 1452) and CASCADE delete propagates to children.
+  → **1139 tests / 15551 assertions / 6 skipped, 0 errors, 0 failures**; phpstan [OK].
+- `php bin/standalone-smoke.php` → exit 0 (34 checks) — the new logging
+  constructor params are backward compatible.
+- `TELEFRAME_PG=1 vendor/bin/phpunit tests/Pg` → OK (9 tests, 136 assertions) —
+  curated dial PostgreSQL track.
+- **MySQL 8.4 live gate:** `php bin/prove-mysql-curated-dial.php` → PASSED.
   Env overrides: `TELEFRAME_MYSQL_HOST/PORT/USER/PASS/DB` (local usage default:
-  user `teleframe_proof` / pass `nf5prooflocal` / db `teleframe_proof_nf5`, granted
-  via `sudo mysql` on this machine). **Not part of CI.**
+  user `teleframe_proof` / pass `nf5prooflocal` / db `teleframe_proof_nf5`).
+  **Not part of CI.**
 
 ## What the curated NF5 dial is (shipped truth)
 - `src/Laravel/Migrations/` = **22 hand-authored migrations**: 16 curated parent
-  surfaces (`200001`–`200050`: users/chats/channels/dialogs/messages(+entities/media)/
-  documents/photos/web_pages/sticker_sets/updates/channel_participants/stars_business/
-  bots/misc) + the Task-8 cross-domain FK migration `2026_09_14_299999` +
-  5 app-owned (`tl_user_bindings`, `telegram_apps`, `telegram_accounts`,
-  `add_user_id`, `tg_update_routing`).
-- Locked NF5 rules: PK `account_id` unsigned BIGINT NOT NULL + signed BIGINT Telegram
-  keys; composite PK `(account_id, id[, position])`; zero nullable/json/blob/binary;
-  no auto-increment/timestamps on tf_*; `constructor VARCHAR(64)` on multi-ctor
-  tables; bools `BOOLEAN NOT NULL DEFAULT FALSE`; peers `{field}_type TINYINT
-  NOT NULL DEFAULT 0` + `{field}_id BIGINT NOT NULL DEFAULT 0` (**canonical
-  `peer_id` → `peer_type`/`peer_id`**, not `peer_id_type`/`peer_id_id`);
-  string-id PKs `VARCHAR(255)`.
-- MySQL portability was proven and baked in (commit `24d7c60f`): TEXT defaults use
-  expression form `DB::raw("('')")`; all `account_id` columns `unsignedBigInteger`
-  to match `telegram_accounts.id`; FK names under MySQL's 64-char limit (short
-  explicit names on the shared channel-participants link helpers); no TEXT in PKs.
+  surfaces (`200001`–`200050`) + Task-8 cross-domain FK migration
+  `2026_09_14_299999` + 5 app-owned.
+- Locked NF5 rules: PK `account_id` unsigned BIGINT NOT NULL + signed BIGINT keys;
+  composite PKs; zero nullable/json/blob/binary; no auto-increment/timestamps on
+  tf_*; `constructor VARCHAR(64)`; peers `{field}_type TINYINT NOT NULL DEFAULT 0`
+  + `{field}_id BIGINT NOT NULL DEFAULT 0`; string-id PKs `VARCHAR(255)`.
+- MySQL portability proven + baked in (commit `24d7c60f`) and now GUARDED by
+  SA-G's static test.
 - FK-as-clue philosophy (owner verbatim): FK failures during ingest are the
   diagnostic signal for the wrong ingest path — enforced, not disabled.
 
@@ -83,12 +107,15 @@ state.
   `docs/superpowers/plans/2026-09-14-mtproto-nf5-reverse-engineering.md`.
 
 ## Open items / next candidates (not blocking)
-- Deep MTProto transport internals remain un-wired to PSR-3 (see AGENTS.md gaps).
-- `MessageSearchQuery::searchPgsql()` references a non-existent `search_vector`
-  column (curated dial has no tsvector/GIN) — flagged by SA-4b/SA-5; tests pass on
-  the LIKE path, the PG branch is inert unless a host adds the column.
-- `MessageSearchQuery::forPeer()` filters `peer_id` only (not the `(peer_type,
-  peer_id)` pair); `since()` means wire-`date` cutoff (no ingest-timestamp column).
+- Deep MTProto internals ARE now PSR-3-wired (SA-L); remaining seam gap: `Crypto/`
+  (AuthKeyFactory DH/pq steps) and `PlainConnection` still have no logger
+  (`connection.handshake` log point pending) — wire them the same way when next
+  touching the handshake.
+- `FrameCodec` is the encrypted frame transport and has no logger param — its
+  `read_failed`/`write_failed` only surface from direct dial call sites.
+- `MessageSearchQuery::forPeer()` still filters `peer_id` only via the LIKE path
+  when `$peerType` is omitted; the honest pair filter requires the type — callers
+  should pass it (the fix exists; only call sites that omit it keep broad matches).
 - Feature branch `feat/nf5-mirror-reverse-engineering` has not been force-pushed to
   origin; push of main is the last sync step if the owner wants the remote updated.
 
