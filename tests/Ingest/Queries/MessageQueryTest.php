@@ -66,6 +66,25 @@ class MessageQueryTest extends IngestTestCase
         $this->assertCount(3, $results);
     }
 
+    public function test_for_peer_with_type_filters_peer_type_and_peer_id(): void
+    {
+        // Same peer_id but a different peer_type is a DIFFERENT peer.
+        DB::table('tf_messages')->insert([
+            'account_id' => 1, 'id' => 5, 'peer_type' => 1, 'peer_id' => 1001,
+            'constructor' => 'message', 'date' => now()->timestamp, 'message' => 'user-based',
+        ]);
+
+        $results = $this->messages()->forAccount(1)->forPeer(1001)->get();
+        $this->assertCount(4, $results); // single-arg keeps the broad filter
+
+        $results = $this->messages()->forAccount(1)->forPeer(1001, 2)->get();
+        $this->assertCount(3, $results); // type-2 only
+
+        $results = $this->messages()->forAccount(1)->forPeer(1001, 1)->get();
+        $this->assertCount(1, $results); // type-1 only
+        $this->assertSame('user-based', $results[0]->message);
+    }
+
     public function test_recent_returns_most_recent_first(): void
     {
         $results = $this->messages()->forAccount(1)->recent(2)->get();
@@ -79,6 +98,26 @@ class MessageQueryTest extends IngestTestCase
         $cutoff = now()->subMinutes(45)->timestamp;
         $results = $this->messages()->forAccount(1)->since($cutoff)->get();
         $this->assertCount(2, $results);
+    }
+
+    public function test_since_filters_the_wire_date_column_not_ingest_time(): void
+    {
+        // The filter dimension is the wire `date` (unix epoch). Rows with a
+        // date below the cutoff must be excluded, and the rows that survive
+        // must carry a date at/after the cutoff — proving `date` (not some
+        // ingest/created_at timestamp) is the queried column.
+        $cutoff = now()->subMinutes(45)->timestamp;
+
+        $results = $this->messages()->forAccount(1)->since($cutoff)->get();
+
+        $this->assertCount(2, $results);
+        foreach ($results as $row) {
+            $this->assertGreaterThanOrEqual($cutoff, $row->date, 'since() must filter the wire date column');
+            $this->assertFalse(
+                property_exists($row, 'created_at'),
+                'tf_messages has no created_at column; since() must not assume one'
+            );
+        }
     }
 
     public function test_before_id_keyset_pagination(): void
