@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Core\MTProto\Transport;
 
+use Psr\Log\LoggerInterface;
 use RuntimeException;
 
 /**
@@ -21,9 +22,13 @@ class FrameCodec
 {
     private const MAX_FRAME = 2 * 1024 * 1024;
 
-    public static function writeInit($socket): void
+    /**
+     * @param  LoggerInterface|null  $logger  PSR-3 logger for wire-frame events (optional, never stored as static state)
+     */
+    public static function writeInit($socket, ?LoggerInterface $logger = null): void
     {
         StreamSocket::write($socket, "\xef");
+        $logger?->debug('teleframe.mtproto.wire.init.send', ['bytes' => 1]);
     }
 
     /**
@@ -35,49 +40,95 @@ class FrameCodec
     {
         if (strlen($payload) % 4 !== 0) {
             throw new \InvalidArgumentException(
-                'FrameCodec: abridged payloads must be a multiple of 4 bytes, got ' . strlen($payload)
+                'FrameCodec: abridged payloads must be a multiple of 4 bytes, got '.strlen($payload)
             );
         }
         $len4 = strlen($payload) >> 2;
-        $prefix = $len4 < 0x7f ? chr($len4) : "\x7f" . substr(pack('V', $len4), 0, 3);
-        return $prefix . $payload;
+        $prefix = $len4 < 0x7F ? chr($len4) : "\x7f".substr(pack('V', $len4), 0, 3);
+
+        return $prefix.$payload;
     }
 
-    public static function sendAbridgedMessage($socket, string $payload): void
+    /**
+     * @param  LoggerInterface|null  $logger  PSR-3 logger for wire-frame events (optional, never stored as static state)
+     */
+    public static function sendAbridgedMessage($socket, string $payload, ?LoggerInterface $logger = null): void
     {
-        StreamSocket::write($socket, self::wrapAbridgedPayload($payload));
+        try {
+            $frame = self::wrapAbridgedPayload($payload);
+        } catch (\InvalidArgumentException $e) {
+            $logger?->error('teleframe.mtproto.wire.frame.malformed', [
+                'length' => strlen($payload),
+            ]);
+            throw $e;
+        }
+        $logger?->debug('teleframe.mtproto.wire.frame.send', [
+            'length' => strlen($payload),
+            'framed' => strlen($frame),
+        ]);
+        StreamSocket::write($socket, $frame);
     }
 
-    public static function receiveAbridgedMessage($socket): string
+    /**
+     * @param  LoggerInterface|null  $logger  PSR-3 logger for wire-frame events (optional, never stored as static state)
+     */
+    public static function receiveAbridgedMessage($socket, ?LoggerInterface $logger = null): string
     {
         $first = ord(StreamSocket::readExact($socket, 1));
         $len4 = $first;
-        if ($len4 >= 0x7f) {
-            $len4 = unpack('V', StreamSocket::readExact($socket, 3) . "\x00")[1];
+        if ($len4 >= 0x7F) {
+            $len4 = unpack('V', StreamSocket::readExact($socket, 3)."\x00")[1];
         }
         $len = $len4 << 2;
         if ($len < 1 || $len > self::MAX_FRAME) {
+            $logger?->error('teleframe.mtproto.wire.frame.invalid', [
+                'length' => $len,
+                'max' => self::MAX_FRAME,
+            ]);
             throw new RuntimeException("FrameCodec: invalid abridged frame length {$len}");
         }
-        return StreamSocket::readExact($socket, $len);
+        $frame = StreamSocket::readExact($socket, $len);
+        $logger?->debug('teleframe.mtproto.wire.frame.receive', [
+            'length' => strlen($frame),
+        ]);
+
+        return $frame;
     }
 
     public static function wrapPayload(string $payload): string
     {
-        return pack('V', strlen($payload)) . $payload;
+        return pack('V', strlen($payload)).$payload;
     }
 
-    public static function sendMessage($socket, string $payload): void
+    /**
+     * @param  LoggerInterface|null  $logger  PSR-3 logger for wire-frame events (optional, never stored as static state)
+     */
+    public static function sendMessage($socket, string $payload, ?LoggerInterface $logger = null): void
     {
+        $logger?->debug('teleframe.mtproto.wire.frame.send', [
+            'length' => strlen($payload),
+        ]);
         StreamSocket::write($socket, self::wrapPayload($payload));
     }
 
-    public static function receiveMessage($socket): string
+    /**
+     * @param  LoggerInterface|null  $logger  PSR-3 logger for wire-frame events (optional, never stored as static state)
+     */
+    public static function receiveMessage($socket, ?LoggerInterface $logger = null): string
     {
         $len = unpack('V', StreamSocket::readExact($socket, 4))[1];
         if ($len < 1 || $len > self::MAX_FRAME) {
+            $logger?->error('teleframe.mtproto.wire.frame.invalid', [
+                'length' => $len,
+                'max' => self::MAX_FRAME,
+            ]);
             throw new RuntimeException("FrameCodec: invalid frame length {$len}");
         }
-        return StreamSocket::readExact($socket, $len);
+        $frame = StreamSocket::readExact($socket, $len);
+        $logger?->debug('teleframe.mtproto.wire.frame.receive', [
+            'length' => strlen($frame),
+        ]);
+
+        return $frame;
     }
 }
