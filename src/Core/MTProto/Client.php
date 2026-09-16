@@ -12,12 +12,17 @@ use MeRezaRezaei\Teleframe\Core\MTProto\Crypto\PasswordCalculator;
 use MeRezaRezaei\Teleframe\Core\MTProto\TL\TLEncoder;
 use MeRezaRezaei\Teleframe\Core\MTProto\Transport\FrameCodec;
 use MeRezaRezaei\Teleframe\Core\MTProto\Transport\StreamSocket;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 use RuntimeException;
 use Throwable;
 
 /**
  * Clean, stateless MTProto 2.0 Client.
  * Handles MTProto RPC calls, encryption, and proxy routing without local database or filesystem locks.
+ *
+ * Logging is optional and silent by default (NullLogger). Metadata only — session
+ * strings, auth keys and message payloads are NEVER logged.
  */
 class Client
 {
@@ -48,13 +53,24 @@ class Client
 
     private ?EncryptedConnection $conn = null;
 
+    private LoggerInterface $logger;
+
     public function __construct(
         public int $apiId = 0,
         public string $apiHash = '',
         public ?SessionData $session = null,
-        ?bool $live = null
+        ?bool $live = null,
+        ?LoggerInterface $logger = null
     ) {
         $this->live = $live;
+        $this->logger = $logger ?? new NullLogger;
+    }
+
+    public function setLogger(LoggerInterface $logger): self
+    {
+        $this->logger = $logger;
+
+        return $this;
     }
 
     public function setSession(SessionData $session): self
@@ -95,7 +111,8 @@ class Client
         return StreamSocket::createConnection(
             host: $host,
             port: self::DEFAULT_PORT,
-            proxy: $this->proxyConfig
+            proxy: $this->proxyConfig,
+            logger: $this->logger
         );
     }
 
@@ -171,7 +188,11 @@ class Client
 
         try {
             $conn = $this->ensureConnection();
-            if ($conn->idleSeconds() > self::KEEPALIVE_IDLE_SECONDS) {
+            $idle = $conn->idleSeconds();
+            if ($idle > self::KEEPALIVE_IDLE_SECONDS) {
+                $this->logger->debug('teleframe.mtproto.keepalive', [
+                    'idle_seconds' => (int) $idle,
+                ]);
                 $conn->ping(); // lazy keepalive: keep the socket past the ~60s server idle kill
             }
 
@@ -180,6 +201,11 @@ class Client
             throw $e; // RPC-level error: the connection stays usable
         } catch (RuntimeException $e) {
             // Transport/protocol failure: the cached connection is dead — evict, rethrow.
+            $this->logger->error('teleframe.mtproto.rpc.failed', [
+                'method' => $method,
+                'error' => $e->getMessage(),
+                'exception' => get_class($e),
+            ]);
             $this->close();
             throw $e;
         }
@@ -241,7 +267,11 @@ class Client
 
         try {
             $conn = $this->ensureConnection();
-            if ($conn->idleSeconds() > self::KEEPALIVE_IDLE_SECONDS) {
+            $idle = $conn->idleSeconds();
+            if ($idle > self::KEEPALIVE_IDLE_SECONDS) {
+                $this->logger->debug('teleframe.mtproto.keepalive', [
+                    'idle_seconds' => (int) $idle,
+                ]);
                 $conn->ping(); // lazy keepalive before the batched round-trip
             }
 
@@ -261,6 +291,11 @@ class Client
             throw $e; // RPC-level error: the connection stays usable
         } catch (RuntimeException $e) {
             // Transport/protocol failure: the cached connection is dead — evict, rethrow.
+            $this->logger->error('teleframe.mtproto.rpc.failed', [
+                'count' => count($requests),
+                'error' => $e->getMessage(),
+                'exception' => get_class($e),
+            ]);
             $this->close();
             throw $e;
         }
@@ -281,10 +316,37 @@ class Client
         }
 
         [$host, $port] = $this->resolveHost();
-        $socket = null;
-        $session = $this->ensureAuthKey($host, $port, $socket);
+        $dcId = $this->session->dcId ?? 2;
 
-        return $this->conn = $this->connectEncrypted($session, $host, $port, $socket);
+        $this->logger->info('teleframe.mtproto.connect.start', [
+            'dc' => $dcId,
+            'host' => $host,
+            'port' => $port,
+            'live' => $this->isLive(),
+        ]);
+
+        try {
+            $socket = null;
+            $session = $this->ensureAuthKey($host, $port, $socket);
+            $conn = $this->connectEncrypted($session, $host, $port, $socket);
+        } catch (Throwable $e) {
+            $this->logger->error('teleframe.mtproto.connect.failed', [
+                'dc' => $dcId,
+                'host' => $host,
+                'port' => $port,
+                'error' => $e->getMessage(),
+                'exception' => get_class($e),
+            ]);
+            throw $e;
+        }
+
+        $this->logger->info('teleframe.mtproto.connect.ok', [
+            'dc' => $dcId,
+            'host' => $host,
+            'port' => $port,
+        ]);
+
+        return $this->conn = $conn;
     }
 
     /**
@@ -323,6 +385,9 @@ class Client
         $plain = PlainConnection::connect($host, $port);
         try {
             $generated = AuthKeyFactory::generate($plain, $this->session->dcId);
+            $this->logger->info('teleframe.mtproto.handshake.ok', [
+                'dc' => $this->session->dcId ?? 2,
+            ]);
             $promotedSocket = $plain->socket; // keep the socket open: key is connection-bound until first use
 
             // Mutate the existing session object in place rather than swapping
@@ -361,16 +426,16 @@ class Client
     protected function connectEncrypted(SessionData $session, string $host, int $port, $promotedSocket = null): EncryptedConnection
     {
         if ($promotedSocket !== null) {
-            return new EncryptedConnection($session, $promotedSocket, $this->apiId);
+            return new EncryptedConnection($session, $promotedSocket, $this->apiId, $this->logger);
         }
         try {
-            $socket = StreamSocket::createConnection($host, $port);
+            $socket = StreamSocket::createConnection($host, $port, logger: $this->logger);
             FrameCodec::writeInit($socket);
         } catch (RuntimeException $e) {
             throw new RuntimeException("MTProto connect to {$host}:{$port} failed: ".$e->getMessage(), 0, $e);
         }
 
-        return new EncryptedConnection($session, $socket, $this->apiId);
+        return new EncryptedConnection($session, $socket, $this->apiId, $this->logger);
     }
 
     /** @return array{0: string, 1: int} */

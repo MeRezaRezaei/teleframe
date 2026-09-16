@@ -14,6 +14,8 @@ use MeRezaRezaei\Teleframe\Core\MTProto\TL\TLRegistry;
 use MeRezaRezaei\Teleframe\Core\MTProto\TL\TLSerializer;
 use MeRezaRezaei\Teleframe\Core\MTProto\Transport\FrameCodec;
 use MeRezaRezaei\Teleframe\Core\MTProto\Transport\StreamSocket;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 use RuntimeException;
 
 /**
@@ -27,6 +29,9 @@ use RuntimeException;
  * strays, never served as this call's answer. callBatch() packs N independent prebuilt
  * bodies into one naked msg_container (single round-trip) and demultiplexes the
  * per-request rpc_results by inner msg_id.
+ *
+ * Logging is optional and silent by default: a NullLogger is used when none is given.
+ * Metadata only — session strings, auth keys and message payloads are NEVER logged.
  */
 class EncryptedConnection
 {
@@ -55,6 +60,7 @@ class EncryptedConnection
      * at most 1020 messages and 32 KB of container payload.
      */
     public const MAX_BATCH_MESSAGES = 1020;
+
     public const MAX_BATCH_CONTAINER_BYTES = 32768;
 
     /**
@@ -68,26 +74,58 @@ class EncryptedConnection
 
     /** @var resource|null */
     protected $socket;
+
     protected int $serverSalt = 0;
+
     protected int $sessionId;
+
     protected bool $inited = false;
+
     protected int $lastMessageId = 0;
+
     protected int $contentCounter = -1;
+
     protected float $lastActivity = 0.0;
 
-    /** @param resource|null $socket */
-    final public function __construct(protected SessionData $session, $socket = null, protected int $apiId = 0)
+    protected LoggerInterface $logger;
+
+    /**
+     * @param  resource|null  $socket
+     */
+    final public function __construct(protected SessionData $session, $socket = null, protected int $apiId = 0, ?LoggerInterface $logger = null)
     {
         $this->socket = $socket;
-        $this->sessionId = (int)unpack('P', random_bytes(8))[1];
+        $this->logger = $logger ?? new NullLogger;
+        $this->sessionId = (int) unpack('P', random_bytes(8))[1];
         $this->serverSalt = $session->serverSalt; // persisted salt survives reconnects
     }
 
-    public static function connect(SessionData $session, string $host, int $port = 443, float $timeout = 10.0): static
+    public function setLogger(LoggerInterface $logger): static
     {
-        $socket = StreamSocket::createConnection($host, $port, timeout: $timeout);
-        FrameCodec::writeInit($socket);
-        return new static($session, $socket);
+        $this->logger = $logger;
+
+        return $this;
+    }
+
+    public static function connect(SessionData $session, string $host, int $port = 443, float $timeout = 10.0, ?LoggerInterface $logger = null): static
+    {
+        try {
+            $socket = StreamSocket::createConnection($host, $port, timeout: $timeout, logger: $logger);
+            FrameCodec::writeInit($socket);
+        } catch (RuntimeException $e) {
+            $logger?->error('teleframe.mtproto.connection.failed', [
+                'error' => $e->getMessage(),
+                'exception' => get_class($e),
+            ]);
+            throw $e;
+        }
+
+        $logger?->debug('teleframe.mtproto.connection.connect', [
+            'host' => $host,
+            'port' => $port,
+        ]);
+
+        return new static($session, $socket, logger: $logger);
     }
 
     /**
@@ -97,16 +135,17 @@ class EncryptedConnection
     public static function buildFirstQueryBody(int $layer, array $initConnectionArgs): string
     {
         $init = TLEncoder::encodeObject('initConnection', $initConnectionArgs);
+
         return TLSerializer::packInt(TLRegistry::id('invokeWithLayer'))
-            . TLSerializer::packInt($layer)
-            . $init;
+            .TLSerializer::packInt($layer)
+            .$init;
     }
 
     /**
      * rpc_result's `result` arrives already decoded (Object field). If it is a
      * gzip_packed wrapper, inflate and decode the inner object; otherwise return as-is.
      *
-     * @param array<string, mixed> $result
+     * @param  array<string, mixed>  $result
      * @return array<string, mixed>
      */
     public static function unwrapResultIfGzipped(array $result): array
@@ -119,6 +158,7 @@ class EncryptedConnection
             throw new RuntimeException('EncryptedConnection: gzdecode failed');
         }
         $offset = 0;
+
         return TLDecoder::decodeObject($inflated, $offset);
     }
 
@@ -138,13 +178,14 @@ class EncryptedConnection
             'ping_id' => $pingId,
             'disconnect_delay' => $disconnectDelay,
         ]);
-        if (!hash_equals((string) $pingId, (string) ($pong['ping_id'] ?? ''))) {
+        if (! hash_equals((string) $pingId, (string) ($pong['ping_id'] ?? ''))) {
             throw new RuntimeException(sprintf(
                 'EncryptedConnection: pong ping_id mismatch (sent %d, received %s)',
                 $pingId,
                 isset($pong['ping_id']) ? var_export($pong['ping_id'], true) : '(missing)'
             ));
         }
+
         return $pong;
     }
 
@@ -177,21 +218,63 @@ class EncryptedConnection
 
     /**
      * @return array<string, mixed> decoded result of the RPC call
+     *
      * @throws TelegramException on rpc_error
      * @throws RuntimeException on transport/protocol failures
      */
     public function call(string $constructor, array $args = []): array
     {
-        if (!is_resource($this->socket)) {
+        if (! is_resource($this->socket)) {
             throw new RuntimeException('EncryptedConnection: not connected');
         }
 
+        $start = microtime(true);
+        $this->logger->debug('teleframe.mtproto.connection.call', [
+            'method' => $constructor,
+            'phase' => 'start',
+        ]);
+
+        try {
+            [$result, $bytes] = $this->runCall($constructor, $args);
+        } catch (TelegramException $e) {
+            // rpc_error / typed server outcomes: a business result, NOT a connection
+            // failure — the connection stays usable, so nothing is logged as failed.
+            throw $e;
+        } catch (RuntimeException $e) {
+            $this->logger->error('teleframe.mtproto.connection.failed', [
+                'method' => $constructor,
+                'error' => $e->getMessage(),
+                'exception' => get_class($e),
+            ]);
+            throw $e;
+        }
+
+        $this->logger->debug('teleframe.mtproto.connection.call', [
+            'method' => $constructor,
+            'messages' => 1,
+            'bytes' => $bytes,
+            'ms' => (int) ((microtime(true) - $start) * 1000),
+            'phase' => 'done',
+        ]);
+
+        return $result;
+    }
+
+    /**
+     * The actual invokeWithLayer/bare constructor round-trip for ONE RPC call,
+     * returned as [decoded result, bytes of the last sent packet] so the public
+     * seam can time and size the call without re-running the protocol logic.
+     *
+     * @return array{0: array<string, mixed>, 1: int}
+     */
+    private function runCall(string $constructor, array $args): array
+    {
         $body = $this->inited
             ? TLEncoder::encodeObject($constructor, $args)
             : self::buildFirstQueryBody(self::LAYER, [
                 'api_id' => $this->apiId,
                 'device_model' => 'Teleframe',
-                'system_version' => PHP_OS . ' PHP ' . PHP_VERSION,
+                'system_version' => PHP_OS.' PHP '.PHP_VERSION,
                 'app_version' => '1.0.0',
                 'system_lang_code' => 'en',
                 'lang_pack' => '',
@@ -212,22 +295,24 @@ class EncryptedConnection
                 serverTimeDelta: $this->session->serverTimeDelta,
                 messageId: $msgId
             );
+            $bytes = strlen($packet);
             FrameCodec::sendAbridgedMessage($this->socket, $packet);
             $this->touchActivity();
 
             $result = $this->receiveDecodedResponse($msgId);
 
             if (($result['_'] ?? '') === 'bad_server_salt') {
-                $this->refreshServerSalt((int)$result['new_server_salt']);
+                $this->refreshServerSalt((int) $result['new_server_salt']);
+
                 continue; // resend with the fresh salt and a fresh msg_id/seq_no
             }
 
             if (($result['_'] ?? '') === 'bad_msg_notification') {
                 throw new RuntimeException(sprintf(
                     'EncryptedConnection: bad_msg_notification code %d for msg_id %s (seq %d)',
-                    (int)($result['error_code'] ?? 0),
-                    (string)($result['bad_msg_id'] ?? '?'),
-                    (int)($result['bad_msg_seqno'] ?? -1)
+                    (int) ($result['error_code'] ?? 0),
+                    (string) ($result['bad_msg_id'] ?? '?'),
+                    (int) ($result['bad_msg_seqno'] ?? -1)
                 ));
             }
 
@@ -235,7 +320,7 @@ class EncryptedConnection
                 // The server answers ping_delay_disconnect with a BARE pong
                 // service message (not an rpc_result) — terminal reply for pings.
                 if (($result['_'] ?? '') === 'pong' && $constructor === 'ping_delay_disconnect') {
-                    return $result;
+                    return [$result, $bytes];
                 }
                 throw new RuntimeException(sprintf(
                     "EncryptedConnection: unexpected response '%s'",
@@ -243,15 +328,16 @@ class EncryptedConnection
                 ));
             }
 
-            $inner = self::unwrapResultIfGzipped((array)$result['result']);
+            $inner = self::unwrapResultIfGzipped((array) $result['result']);
             if (($inner['_'] ?? '') === 'rpc_error') {
                 throw RpcExceptionResolver::resolve(
-                    (string)($inner['error_message'] ?? 'UNKNOWN'),
-                    (int)($inner['error_code'] ?? 0),
+                    (string) ($inner['error_message'] ?? 'UNKNOWN'),
+                    (int) ($inner['error_code'] ?? 0),
                     $constructor
                 );
             }
-            return $inner;
+
+            return [$inner, $bytes];
         }
         throw new RuntimeException('EncryptedConnection: exhausted retries after bad_server_salt');
     }
@@ -264,7 +350,7 @@ class EncryptedConnection
      * callers can validate BEFORE touching a cached connection — bounds
      * failures are caller errors, not dead connections.
      *
-     * @param array<string, string> $bodies key => prebuilt request body bytes
+     * @param  array<string, string>  $bodies  key => prebuilt request body bytes
      */
     public static function assertBatchWithinBounds(array $bodies): void
     {
@@ -292,8 +378,9 @@ class EncryptedConnection
      * the same nextMessageId()/nextContentSeqNo() generators as single calls,
      * so call() and callBatch() interoperate on one connection.
      *
-     * @param array<string, string> $bodies key => prebuilt request body bytes
+     * @param  array<string, string>  $bodies  key => prebuilt request body bytes
      * @return array<string, array<string, mixed>> key => decoded result, input order preserved
+     *
      * @throws TelegramException on rpc_error (with the failing key's method context)
      * @throws RuntimeException on bounds violations, transport/protocol failures, poison streams
      */
@@ -303,13 +390,20 @@ class EncryptedConnection
             return [];
         }
         self::assertBatchWithinBounds($bodies);
-        if (!is_resource($this->socket)) {
+        if (! is_resource($this->socket)) {
             throw new RuntimeException('EncryptedConnection: not connected');
         }
 
-        $maxAttempts = 2; // original + one bad_server_salt resend
-        $this->batchRequestBodies = $bodies;
+        $start = microtime(true);
+        $this->logger->debug('teleframe.mtproto.connection.batch', [
+            'count' => count($bodies),
+            'phase' => 'start',
+        ]);
+
+        $bytes = 0;
         try {
+            $maxAttempts = 2; // original + one bad_server_salt resend
+            $this->batchRequestBodies = $bodies;
             for ($attempt = 0; $attempt < $maxAttempts; $attempt++) {
                 $innerIds = [];
                 $container = $this->encodeBatchContainer($bodies, $innerIds);
@@ -323,6 +417,7 @@ class EncryptedConnection
                     serverTimeDelta: $this->session->serverTimeDelta,
                     messageId: $this->nextMessageId() // outer id allocated last: strictly greater than every inner id
                 );
+                $bytes = strlen($packet);
                 FrameCodec::sendAbridgedMessage($this->socket, $packet);
                 $this->touchActivity();
 
@@ -335,9 +430,27 @@ class EncryptedConnection
                 foreach (array_keys($bodies) as $key) {
                     $ordered[$key] = $results[$key];
                 }
+
+                $this->logger->debug('teleframe.mtproto.connection.batch', [
+                    'count' => count($bodies),
+                    'bytes' => $bytes,
+                    'ms' => (int) ((microtime(true) - $start) * 1000),
+                    'phase' => 'done',
+                ]);
+
                 return $ordered;
             }
             throw new RuntimeException('EncryptedConnection: exhausted retries after bad_server_salt');
+        } catch (TelegramException $e) {
+            // rpc_error: business outcome, the connection stays usable.
+            throw $e;
+        } catch (RuntimeException $e) {
+            $this->logger->error('teleframe.mtproto.connection.failed', [
+                'count' => count($bodies),
+                'error' => $e->getMessage(),
+                'exception' => get_class($e),
+            ]);
+            throw $e;
         } finally {
             // No batch is in flight anymore, success or failure — the field's
             // contract is "bodies of the in-flight callBatch" only.
@@ -351,19 +464,19 @@ class EncryptedConnection
      * body_len:int32, body}. Inner msg_ids are ≡ 0 (mod 4), strictly
      * increasing; every inner message is content (odd, increasing seq_no).
      *
-     * @param array<string, string> $bodies
-     * @param array<int, string> $innerIds populated with inner msg_id => key
+     * @param  array<string, string>  $bodies
+     * @param  array<int, string>  $innerIds  populated with inner msg_id => key
      */
     protected function encodeBatchContainer(array $bodies, array &$innerIds): string
     {
-        $container = TLSerializer::packInt(0x73f1f8dc) . TLSerializer::packInt(count($bodies));
+        $container = TLSerializer::packInt(0x73F1F8DC).TLSerializer::packInt(count($bodies));
         foreach ($bodies as $key => $body) {
             $msgId = $this->nextMessageId();
             $innerIds[$msgId] = $key;
             $container .= TLSerializer::packLong($msgId)
-                . TLSerializer::packInt($this->nextContentSeqNo())
-                . TLSerializer::packInt(strlen($body))
-                . $body;
+                .TLSerializer::packInt($this->nextContentSeqNo())
+                .TLSerializer::packInt(strlen($body))
+                .$body;
         }
         if (strlen($container) > self::MAX_BATCH_CONTAINER_BYTES) {
             throw new RuntimeException(sprintf(
@@ -372,6 +485,7 @@ class EncryptedConnection
                 self::MAX_BATCH_CONTAINER_BYTES
             ));
         }
+
         return $container;
     }
 
@@ -383,7 +497,7 @@ class EncryptedConnection
      * bad_server_salt (salt refreshed — caller resends). Poison protection:
      * at most count(pending)*3 + 10 frames per attempt.
      *
-     * @param array<int, string> $pending inner msg_id => key
+     * @param  array<int, string>  $pending  inner msg_id => key
      * @return array<string, array<string, mixed>>|null key => decoded result
      */
     protected function receiveBatchResults(array $pending): ?array
@@ -406,12 +520,13 @@ class EncryptedConnection
             $payload = PacketCodec::decryptPacket($frame, $this->session->authKey, expectedSessionId: $this->sessionId)['payload'];
             $id = strlen($payload) >= 4 ? unpack('V', substr($payload, 0, 4))[1] : 0;
 
-            if ($id === 0x73f1f8dc) {
+            if ($id === 0x73F1F8DC) {
                 foreach (self::parseBareContainerMessages($payload) as $body) {
                     if ($this->absorbBatchBody($body, $pending, $results) === 'bad_server_salt') {
                         return null;
                     }
                 }
+
                 continue;
             }
 
@@ -421,6 +536,7 @@ class EncryptedConnection
                 return null;
             }
         }
+
         return $results;
     }
 
@@ -444,6 +560,7 @@ class EncryptedConnection
             $messages[] = TLDecoder::decodeObject(substr($payload, $offset, $bodyLen), $bodyOffset);
             $offset += $bodyLen;
         }
+
         return $messages;
     }
 
@@ -452,39 +569,50 @@ class EncryptedConnection
      * (unset on routed rpc_result) and $results. Returns 'bad_server_salt' to
      * request a whole-batch resend, null when the body was consumed or skipped.
      *
-     * @param array<string, mixed> $body
-     * @param array<int, string> $pending msg_id => key (mutated)
-     * @param array<string, array<string, mixed>> $results key => decoded result (mutated)
+     * @param  array<string, mixed>  $body
+     * @param  array<int, string>  $pending  msg_id => key (mutated)
+     * @param  array<string, array<string, mixed>>  $results  key => decoded result (mutated)
      */
     protected function absorbBatchBody(array $body, array &$pending, array &$results): ?string
     {
-        $name = (string)($body['_'] ?? '');
+        $name = (string) ($body['_'] ?? '');
 
         if ($name === 'bad_server_salt') {
-            $this->refreshServerSalt((int)$body['new_server_salt']);
+            $this->refreshServerSalt((int) $body['new_server_salt']);
+
             return 'bad_server_salt';
         }
 
         if ($name === 'new_session_created') {
-            $this->refreshServerSalt((int)($body['server_salt'] ?? $this->serverSalt));
+            $this->logger->debug('teleframe.mtproto.connection.stray', [
+                'kind' => 'push',
+                'constructor' => 'new_session_created',
+            ]);
+            $this->refreshServerSalt((int) ($body['server_salt'] ?? $this->serverSalt));
+
             return null; // transient push
         }
 
         if ($name === 'bad_msg_notification') {
             throw new RuntimeException(sprintf(
                 'EncryptedConnection: bad_msg_notification code %d for msg_id %s (seq %d)',
-                (int)($body['error_code'] ?? 0),
-                (string)($body['bad_msg_id'] ?? '?'),
-                (int)($body['bad_msg_seqno'] ?? -1)
+                (int) ($body['error_code'] ?? 0),
+                (string) ($body['bad_msg_id'] ?? '?'),
+                (int) ($body['bad_msg_seqno'] ?? -1)
             ));
         }
 
         if ($name !== 'rpc_result') {
+            $this->logger->debug('teleframe.mtproto.connection.stray', [
+                'kind' => 'push',
+                'constructor' => $name,
+            ]);
+
             return null; // msgs_ack / pong / updateShort* / not-ours pushes: batch is request/response only
         }
 
-        $reqId = (int)$body['req_msg_id'];
-        if (!isset($pending[$reqId])) {
+        $reqId = (int) $body['req_msg_id'];
+        if (! isset($pending[$reqId])) {
             // Strict demux: a result answering an id that is not one of this
             // container's in-flight requests is a protocol violation — loud,
             // never silently dropped (silent drops desynchronize callers).
@@ -498,16 +626,17 @@ class EncryptedConnection
         $key = $pending[$reqId];
         unset($pending[$reqId]);
 
-        $inner = self::unwrapResultIfGzipped((array)$body['result']);
+        $inner = self::unwrapResultIfGzipped((array) $body['result']);
         if (($inner['_'] ?? '') === 'rpc_error') {
-            $method = TLRegistry::nameOf(unpack('V', substr((string)$this->batchRequestBodies[$key], 0, 4))[1] ?? 0);
+            $method = TLRegistry::nameOf(unpack('V', substr((string) $this->batchRequestBodies[$key], 0, 4))[1] ?? 0);
             throw RpcExceptionResolver::resolve(
-                (string)($inner['error_message'] ?? 'UNKNOWN'),
-                (int)($inner['error_code'] ?? 0),
+                (string) ($inner['error_message'] ?? 'UNKNOWN'),
+                (int) ($inner['error_code'] ?? 0),
                 $method
             );
         }
         $results[$key] = $inner;
+
         return null;
     }
 
@@ -546,7 +675,7 @@ class EncryptedConnection
      * MAX_TRANSIENT_MESSAGES and MAX_STRAY_RESULTS respectively, then the
      * stream is declared broken.
      *
-     * @param int $expectedMsgId the msg_id call() sent this request with
+     * @param  int  $expectedMsgId  the msg_id call() sent this request with
      * @return array<string, mixed>
      */
     protected function receiveDecodedResponse(int $expectedMsgId): array
@@ -560,41 +689,49 @@ class EncryptedConnection
             $this->assertNotTransportErrorFrame($frame);
 
             $msg = PacketCodec::decryptPacket($frame, $this->session->authKey, expectedSessionId: $this->sessionId);
-            $payload = $msg["payload"];
+            $payload = $msg['payload'];
 
             $id = strlen($payload) >= 4 ? unpack('V', substr($payload, 0, 4))[1] : 0;
             if (in_array($id, $transientIds, true)) {
                 if ($transients++ >= self::MAX_TRANSIENT_MESSAGES) {
                     throw new RuntimeException('EncryptedConnection: too many consecutive transient messages');
                 }
+                $this->logger->debug('teleframe.mtproto.connection.stray', [
+                    'kind' => 'transient',
+                    'constructor_id' => $id,
+                ]);
                 if ($id === TLRegistry::id('new_session_created')) {
                     $offset = 0;
                     $push = TLDecoder::decodeObject($payload, $offset);
-                    $this->refreshServerSalt((int)($push['server_salt'] ?? $this->serverSalt));
+                    $this->refreshServerSalt((int) ($push['server_salt'] ?? $this->serverSalt));
                 }
+
                 continue; // transient push, keep reading
             }
 
             // msg_container uses naked encoding (id + count + {msg_id, seqno, bytes, body} tuples,
             // no vector header, no per-message constructor) — must be hand-parsed.
-            if ($id === 0x73f1f8dc) {
-                $actionable = self::parseNakedContainer($payload, $this->serverSalt, $expectedMsgId, $strays);
+            if ($id === 0x73F1F8DC) {
+                $actionable = self::parseNakedContainer($payload, $this->serverSalt, $expectedMsgId, $strays, $this->logger);
                 $this->refreshServerSalt($actionable['salt']);
                 if ($actionable['message'] === null) {
                     continue; // container held only transients/strays; keep reading
                 }
+
                 return $actionable['message'];
             }
 
             $offset = 0;
             $decoded = TLDecoder::decodeObject($payload, $offset);
             if (($decoded['_'] ?? '') === 'rpc_result') {
-                $reqId = (int)$decoded['req_msg_id'];
+                $reqId = (int) $decoded['req_msg_id'];
                 if ($reqId !== $expectedMsgId) {
-                    self::tallyStrayResult($strays, $reqId, $expectedMsgId);
+                    self::tallyStrayResult($strays, $reqId, $expectedMsgId, $this->logger);
+
                     continue; // stray batch sibling / foreign result: skip, keep reading
                 }
             }
+
             return $decoded;
         }
     }
@@ -603,8 +740,13 @@ class EncryptedConnection
      * Counts one skipped stray rpc_result against the MAX_STRAY_RESULTS
      * poison cap, throwing past it.
      */
-    protected static function tallyStrayResult(int &$strays, int $reqId, int $expectedMsgId): void
+    protected static function tallyStrayResult(int &$strays, int $reqId, int $expectedMsgId, ?LoggerInterface $logger = null): void
     {
+        $logger?->debug('teleframe.mtproto.connection.stray', [
+            'kind' => 'rpc_result',
+            'req_msg_id' => $reqId,
+            'expected_msg_id' => $expectedMsgId,
+        ]);
         $strays++;
         if ($strays > self::MAX_STRAY_RESULTS) {
             throw new RuntimeException(sprintf(
@@ -624,10 +766,10 @@ class EncryptedConnection
      * server salt from new_session_created. Stray rpc_result bodies count
      * against the caller's stray cap via $strays.
      *
-     * @param int $strays running stray counter (mutated)
+     * @param  int  $strays  running stray counter (mutated)
      * @return array{message: array<string, mixed>|null, salt: int}
      */
-    protected static function parseNakedContainer(string $payload, int $currentSalt, int $expectedMsgId, int &$strays): array
+    protected static function parseNakedContainer(string $payload, int $currentSalt, int $expectedMsgId, int &$strays, ?LoggerInterface $logger = null): array
     {
         $transientIds = self::transientConstructorIds();
         $salt = $currentSalt;
@@ -645,21 +787,34 @@ class EncryptedConnection
 
             $bodyOffset = 0;
             $body = TLDecoder::decodeObject($bodyBin, $bodyOffset);
-            $name = (string)($body['_'] ?? '');
+            $name = (string) ($body['_'] ?? '');
 
             if ($name === 'new_session_created') {
-                $salt = (int)($body['server_salt'] ?? $salt);
+                $logger?->debug('teleframe.mtproto.connection.stray', [
+                    'kind' => 'transient',
+                    'constructor' => 'new_session_created',
+                ]);
+                $salt = (int) ($body['server_salt'] ?? $salt);
+
                 continue;
             }
             if (in_array(TLRegistry::id($name), $transientIds, true)) {
+                $logger?->debug('teleframe.mtproto.connection.stray', [
+                    'kind' => 'transient',
+                    'constructor_id' => TLRegistry::id($name),
+                ]);
+
                 continue;
             }
-            if ($name === 'rpc_result' && (int)$body['req_msg_id'] !== $expectedMsgId) {
-                self::tallyStrayResult($strays, (int)$body['req_msg_id'], $expectedMsgId);
+            if ($name === 'rpc_result' && (int) $body['req_msg_id'] !== $expectedMsgId) {
+                self::tallyStrayResult($strays, (int) $body['req_msg_id'], $expectedMsgId, $logger);
+
                 continue; // stray sibling packed into the container: drop, keep scanning
             }
+
             return ['message' => $body, 'salt' => $salt];
         }
+
         return ['message' => null, 'salt' => $salt];
     }
 
@@ -670,10 +825,11 @@ class EncryptedConnection
      */
     protected function nextMessageId(): int
     {
-        $candidate = ((int)((microtime(true) + $this->session->serverTimeDelta) * 2**32)) & ~3;
+        $candidate = ((int) ((microtime(true) + $this->session->serverTimeDelta) * 2 ** 32)) & ~3;
         if ($candidate <= $this->lastMessageId) {
             $candidate = $this->lastMessageId + 4; // keeps ≡ 0 (mod 4) while strictly increasing
         }
+
         return $this->lastMessageId = $candidate;
     }
 

@@ -5,16 +5,18 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Laravel\Services;
 
 use Illuminate\Http\Client\Factory as HttpFactory;
+use MeRezaRezaei\Teleframe\Bot\Services\BotAccountScope;
+use MeRezaRezaei\Teleframe\Bot\Services\BotClient;
 use MeRezaRezaei\Teleframe\Core\MTProto\Client as MTProtoClient;
 use MeRezaRezaei\Teleframe\Core\MTProto\SessionData;
 use MeRezaRezaei\Teleframe\Core\Schema\MethodRegistry;
-use RuntimeException;
+use MeRezaRezaei\Teleframe\Core\Schema\SchemaLayer;
 use MeRezaRezaei\Teleframe\Core\Services\UserAccountScope;
-use MeRezaRezaei\Teleframe\Bot\Services\BotAccountScope;
-use MeRezaRezaei\Teleframe\Bot\Services\BotClient;
+use MeRezaRezaei\Teleframe\Vault\TelegramAccount;
 use MeRezaRezaei\Teleframe\Vault\Vault;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
+use RuntimeException;
 
 /**
  * High-level Laravel Telegram Client Manager.
@@ -41,7 +43,7 @@ class TeleframeClient
         ?Vault $vault = null,
     ) {
         $this->http = $http;
-        $this->logger = $logger ?? new NullLogger();
+        $this->logger = $logger ?? new NullLogger;
         $this->vault = $vault;
     }
 
@@ -50,7 +52,7 @@ class TeleframeClient
      * transport the packaged schema catalog assigns to the method: 'mtproto'
      * → user() scope, 'bot-http' → bot() client.
      *
-     * @param array<string, mixed> $request
+     * @param  array<string, mixed>  $request
      * @return array<string, mixed>
      *
      * @throws \InvalidArgumentException when the method exists in neither schema artifact
@@ -83,7 +85,7 @@ class TeleframeClient
      * Batch passthrough: N independent MTProto methods in ONE round-trip on
      * the default user scope's connection (ergonomic use with the .env session).
      *
-     * @param array<string, array{method: string, params: array<string, mixed>}> $requests
+     * @param  array<string, array{method: string, params: array<string, mixed>}>  $requests
      * @return array<string, array<string, mixed>> key => decoded result, input order preserved
      */
     public function callMany(array $requests): array
@@ -108,12 +110,12 @@ class TeleframeClient
      * Create or bind an MTProto user account session.
      * If no session is provided, falls back to the configured default user session from .env.
      *
-     * @param int|null $accountId Telegram user ID (optional if session contains it)
-     * @param string|SessionData|null $session SessionData object, exported base64 string, or raw AuthKey
-     * @param int|null $dcId Primary DC ID (default: configured defaultDcId or 2)
-     * @param int|null $apiId Custom runtime API ID (falls back to default if null)
-     * @param string|null $apiHash Custom runtime API Hash (falls back to default if null)
-     * @param array|null $proxyConfig Custom runtime proxy config (falls back to default if null)
+     * @param  int|null  $accountId  Telegram user ID (optional if session contains it)
+     * @param  string|SessionData|null  $session  SessionData object, exported base64 string, or raw AuthKey
+     * @param  int|null  $dcId  Primary DC ID (default: configured defaultDcId or 2)
+     * @param  int|null  $apiId  Custom runtime API ID (falls back to default if null)
+     * @param  string|null  $apiHash  Custom runtime API Hash (falls back to default if null)
+     * @param  array|null  $proxyConfig  Custom runtime proxy config (falls back to default if null)
      */
     public function user(
         ?int $accountId = null,
@@ -130,7 +132,7 @@ class TeleframeClient
         $targetSession = $session ?? $this->defaultUserSession;
 
         if (empty($finalApiId) || empty($finalApiHash)) {
-            throw new RuntimeException("Telegram API ID and API Hash are required. Pass them to user() or configure defaults in config/teleframe.php.");
+            throw new RuntimeException('Telegram API ID and API Hash are required. Pass them to user() or configure defaults in config/teleframe.php.');
         }
 
         if ($targetSession instanceof SessionData) {
@@ -148,7 +150,8 @@ class TeleframeClient
         $mtproto = new MTProtoClient(
             apiId: $finalApiId,
             apiHash: $finalApiHash,
-            session: $sessionData
+            session: $sessionData,
+            logger: $this->logger
         );
 
         if ($finalProxy) {
@@ -177,7 +180,7 @@ class TeleframeClient
      */
     public function schemaLayer(): int
     {
-        return \MeRezaRezaei\Teleframe\Core\Schema\SchemaLayer::layer();
+        return SchemaLayer::layer();
     }
 
     /**
@@ -201,14 +204,14 @@ class TeleframeClient
     /**
      * Create or bind a Bot API client (over HTTP Bot API).
      *
-     * @param string|null $botToken Custom runtime Bot Token (falls back to default if null)
-     * @param array|null $proxyConfig Custom runtime proxy
+     * @param  string|null  $botToken  Custom runtime Bot Token (falls back to default if null)
+     * @param  array|null  $proxyConfig  Custom runtime proxy
      */
     public function bot(?string $botToken = null, ?array $proxyConfig = null): BotClient
     {
         $finalToken = $botToken ?? $this->defaultBotToken;
         if (empty($finalToken)) {
-            throw new RuntimeException("Telegram Bot Token is required. Pass it to bot() or configure TELEGRAM_BOT_TOKEN in .env.");
+            throw new RuntimeException('Telegram Bot Token is required. Pass it to bot() or configure TELEGRAM_BOT_TOKEN in .env.');
         }
 
         return new BotClient($finalToken, $proxyConfig ?? $this->defaultProxyConfig, http: $this->http);
@@ -218,12 +221,8 @@ class TeleframeClient
      * Create or bind a Bot account operating directly over high-speed MTProto 2.0 (Binary TCP RPC).
      * Uses MTProto `auth.importBotAuthorization` for bot login without Bot API HTTP latency.
      *
-     * @param string|null $botToken Custom runtime Bot Token
-     * @param string|SessionData|null $session
-     * @param int|null $dcId Primary DC ID (default: 2)
-     * @param int|null $apiId
-     * @param string|null $apiHash
-     * @param array|null $proxyConfig
+     * @param  string|null  $botToken  Custom runtime Bot Token
+     * @param  int|null  $dcId  Primary DC ID (default: 2)
      */
     public function botMtproto(
         ?string $botToken = null,
@@ -235,7 +234,7 @@ class TeleframeClient
     ): BotAccountScope {
         $finalToken = $botToken ?? $this->defaultBotToken;
         if (empty($finalToken)) {
-            throw new RuntimeException("Telegram Bot Token is required for MTProto bot authorization.");
+            throw new RuntimeException('Telegram Bot Token is required for MTProto bot authorization.');
         }
 
         $finalApiId = $apiId ?? $this->defaultApiId;
@@ -245,7 +244,7 @@ class TeleframeClient
         $targetSession = $session ?? $this->defaultBotSession;
 
         if (empty($finalApiId) || empty($finalApiHash)) {
-            throw new RuntimeException("Telegram API ID and API Hash are required for MTProto connections.");
+            throw new RuntimeException('Telegram API ID and API Hash are required for MTProto connections.');
         }
 
         if ($targetSession instanceof SessionData) {
@@ -262,7 +261,8 @@ class TeleframeClient
         $mtproto = new MTProtoClient(
             apiId: $finalApiId,
             apiHash: $finalApiHash,
-            session: $sessionData
+            session: $sessionData,
+            logger: $this->logger
         );
 
         if ($finalProxy) {
@@ -275,7 +275,7 @@ class TeleframeClient
     /**
      * Named user scope from the DB vault (Task 4: thin wrapper).
      *
-     * @param string|int|null $labelOrUserId Telegram user id (int) or legacy label (string)
+     * @param  string|int|null  $labelOrUserId  Telegram user id (int) or legacy label (string)
      */
     public function userFromVault(string|int|null $labelOrUserId = null, ...$overrides): UserAccountScope
     {
@@ -296,8 +296,8 @@ class TeleframeClient
     /**
      * Named bot client from the DB vault (Task 4: thin wrapper).
      *
-     * @param string|int|null $labelOrUserId Telegram user id (int) or legacy label (string)
-     * @param string $transport 'http' → bot(), 'mtproto' → botMtproto()
+     * @param  string|int|null  $labelOrUserId  Telegram user id (int) or legacy label (string)
+     * @param  string  $transport  'http' → bot(), 'mtproto' → botMtproto()
      */
     public function botFromVault(string|int|null $labelOrUserId = null, string $transport = 'http', ...$overrides): BotClient|BotAccountScope
     {
@@ -325,7 +325,7 @@ class TeleframeClient
      * Resolve a vault account by Telegram user id (int) or legacy label (string).
      * Null falls back to the env default account.
      */
-    private function resolveVaultAccount(string|int|null $labelOrUserId): ?\MeRezaRezaei\Teleframe\Vault\TelegramAccount
+    private function resolveVaultAccount(string|int|null $labelOrUserId): ?TelegramAccount
     {
         $vault = $this->vault;
         if ($vault === null && function_exists('app')) {

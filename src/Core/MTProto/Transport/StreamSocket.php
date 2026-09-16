@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Core\MTProto\Transport;
 
+use Psr\Log\LoggerInterface;
 use RuntimeException;
 
 /**
@@ -33,6 +34,7 @@ class StreamSocket
      *                     wraps the tunneled target stream only — the connection to the
      *                     proxy itself always stays plain TCP. Ignored for direct (no-proxy)
      *                     connections.
+     * @param  LoggerInterface|null  $logger  PSR-3 logger for socket.connect (optional, never stored as static state)
      * @return resource Writable stream socket
      */
     public static function createConnection(
@@ -40,7 +42,8 @@ class StreamSocket
         int $port = 443,
         ?array $proxy = null,
         float $timeout = 10.0,
-        bool $tls = false
+        bool $tls = false,
+        ?LoggerInterface $logger = null
     ) {
         $options = [
             'socket' => [
@@ -66,10 +69,20 @@ class StreamSocket
             );
 
             if (! $socket) {
+                $logger?->error('teleframe.mtproto.socket.connect', [
+                    'host' => $host,
+                    'port' => $port,
+                    'error' => $errstr,
+                ]);
                 throw new RuntimeException("Failed to connect to Telegram DC {$remoteSocket}: {$errstr} ({$errno})");
             }
 
             stream_set_timeout($socket, (int) $timeout);
+
+            $logger?->debug('teleframe.mtproto.socket.connect', [
+                'host' => $host,
+                'port' => $port,
+            ]);
 
             return $socket;
         }
@@ -93,7 +106,8 @@ class StreamSocket
         array $proxy,
         array $options,
         float $timeout,
-        bool $tls
+        bool $tls,
+        ?LoggerInterface $logger = null
     ) {
         $type = strtolower((string) ($proxy['type'] ?? 'socks5'));
 
@@ -119,6 +133,11 @@ class StreamSocket
         );
 
         if (! $socket) {
+            $logger?->error('teleframe.mtproto.socket.connect', [
+                'host' => $host,
+                'port' => $port,
+                'error' => $errstr,
+            ]);
             throw new RuntimeException("Failed to connect to proxy {$proxyEndpoint}: {$errstr} ({$errno})");
         }
 
@@ -139,6 +158,11 @@ class StreamSocket
                 throw new RuntimeException('StreamSocket: TLS upgrade over the proxy tunnel failed');
             }
         }
+
+        $logger?->debug('teleframe.mtproto.socket.connect', [
+            'host' => $host,
+            'port' => $port,
+        ]);
 
         return $socket;
     }
@@ -391,34 +415,41 @@ class StreamSocket
         );
     }
 
-    public static function write($socket, string $bytes): void
+    public static function write($socket, string $bytes, ?LoggerInterface $logger = null): void
     {
         $total = strlen($bytes);
         $written = 0;
         while ($written < $total) {
             $n = @fwrite($socket, substr($bytes, $written));
             if ($n === false || $n === 0) {
+                $logger?->error('teleframe.mtproto.socket.write_failed', [
+                    'offset' => $written,
+                    'length' => $total,
+                ]);
                 throw new RuntimeException('StreamSocket: write failed at offset '.$written);
             }
             $written += $n;
         }
     }
 
-    public static function read($socket, int $length): string
+    public static function read($socket, int $length, ?LoggerInterface $logger = null): string
     {
         $chunk = @fread($socket, $length);
         if ($chunk === false || $chunk === '') {
+            $logger?->error('teleframe.mtproto.socket.read_failed', [
+                'length' => $length,
+            ]);
             throw new RuntimeException('StreamSocket: EOF while reading');
         }
 
         return $chunk;
     }
 
-    public static function readExact($socket, int $length): string
+    public static function readExact($socket, int $length, ?LoggerInterface $logger = null): string
     {
         $buffer = '';
         while (strlen($buffer) < $length) {
-            $buffer .= self::read($socket, $length - strlen($buffer));
+            $buffer .= self::read($socket, $length - strlen($buffer), $logger);
         }
 
         return $buffer;
