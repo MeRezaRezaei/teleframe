@@ -17,7 +17,7 @@ class MessageSearchQueryTest extends IngestTestCase
         // Curated tf_messages: composite PK (account_id, id), peer pair,
         // constructor TEXT, date INTEGER, message TEXT. Legacy columns
         // (message_id/constructor_id/tl_data/message_text/created_at) do not
-        // exist on this surface.
+        // exist on this surface. There is no search_vector tsvector column.
         DB::table('tf_messages')->insert([
             [
                 'account_id' => 1, 'id' => 1, 'peer_type' => 2, 'peer_id' => 1001,
@@ -59,5 +59,33 @@ class MessageSearchQueryTest extends IngestTestCase
     {
         $results = (new MessageSearchQuery)->search(1, 'hello', peerId: 1001);
         $this->assertCount(2, $results);
+    }
+
+    public function test_search_with_peer_pair_filters_type_and_id(): void
+    {
+        // Same peer_id but different peer_type is a DIFFERENT peer.
+        DB::table('tf_messages')->insert([
+            'account_id' => 1, 'id' => 4, 'peer_type' => 1, 'peer_id' => 1001,
+            'constructor' => 'message', 'date' => now()->timestamp,
+            'message' => 'hello from a user peer',
+        ]);
+
+        // Only the peer_type=2 rows match.
+        $results = (new MessageSearchQuery)->search(1, 'hello', peerId: 1001, peerType: 2);
+        $this->assertCount(2, $results);
+
+        // Only the peer_type=1 row matches.
+        $results = (new MessageSearchQuery)->search(1, 'hello', peerId: 1001, peerType: 1);
+        $this->assertCount(1, $results);
+        $this->assertSame('hello from a user peer', $results[0]->message);
+    }
+
+    public function test_search_matches_substrings_via_like(): void
+    {
+        // The curated dial has no tsvector/GIN — substring LIKE is the whole
+        // truth on every driver.
+        $results = (new MessageSearchQuery)->search(1, 'quick brown');
+        $this->assertCount(1, $results);
+        $this->assertSame('the quick brown fox', $results[0]->message);
     }
 }

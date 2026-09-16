@@ -7,51 +7,28 @@ namespace MeRezaRezaei\Teleframe\Ingest\Queries;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Full-text search on tf_messages. Uses Postgres tsvector + GIN index
- * when available, with a LIKE fallback for SQLite (tests).
+ * LIKE-based search on tf_messages.
+ *
+ * The curated tf_messages dial ships no tsvector/GIN index, so all drivers
+ * (Postgres, SQLite) go through the same LIKE path.
  */
 final class MessageSearchQuery
 {
     /**
-     * Search messages by query string, returning results ranked by relevance.
+     * Search messages by query string using a LIKE match on the message column.
      *
      * @return array<int, object>
      */
-    public function search(int $accountId, string $query, ?int $peerId = null, int $limit = 50): array
-    {
-        $driver = DB::getDriverName();
-
-        if ($driver === 'pgsql') {
-            return $this->searchPgsql($accountId, $query, $peerId, $limit);
-        }
-
-        return $this->searchLike($accountId, $query, $peerId, $limit);
-    }
-
-    private function searchPgsql(int $accountId, string $query, ?int $peerId, int $limit): array
-    {
-        $builder = DB::table('tf_messages')
-            ->where('account_id', $accountId)
-            ->whereRaw('search_vector @@ plainto_tsquery(\'english\', ?)', [$query])
-            ->select('*')->selectRaw("ts_rank(search_vector, plainto_tsquery('english', ?)) AS rank", [$query])
-            ->orderByDesc('rank')
-            ->limit($limit);
-
-        if ($peerId !== null) {
-            $builder->where('peer_id', $peerId);
-        }
-
-        return $builder->get()->all();
-    }
-
-    private function searchLike(int $accountId, string $query, ?int $peerId, int $limit): array
+    public function search(int $accountId, string $query, ?int $peerId = null, ?int $peerType = null, int $limit = 50): array
     {
         $builder = DB::table('tf_messages')
             ->where('account_id', $accountId)
             ->where('message', 'LIKE', '%'.$query.'%')
             ->limit($limit);
 
-        if ($peerId !== null) {
+        if ($peerId !== null && $peerType !== null) {
+            $builder->where('peer_type', $peerType)->where('peer_id', $peerId);
+        } elseif ($peerId !== null) {
             $builder->where('peer_id', $peerId);
         }
 
