@@ -138,6 +138,36 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Telegram Web Client (embedded official client — Phase 1)
+    |--------------------------------------------------------------------------
+    | Serves the rebuilt official Telegram Web client (telegram-tt / Web A)
+    | from the package's built static bundle (tgweb/dist) under a single
+    | route, registered from your app's provider:
+    |
+    |     Route::telegramWeb();            // GET /tg/{path?} (SPA fallback)
+    |     Route::telegramWeb('web/tg');    // custom prefix
+    |
+    | - enabled: off by default; the route 404s until the bundle exists and
+    |   this flag is on (TELEGRAM_WEB_ENABLED=true).
+    | - api_id / api_hash: MUST match the credentials baked into the bundle
+    |   at build time (tgweb/build.sh). Defaults to the top-level
+    |   TELEGRAM_API_ID / TELEGRAM_API_HASH above.
+    | - dist_path: override the default package tgweb/dist location.
+    |
+    | Callers may attach their own middleware (web, auth, tg.miniapp, ...):
+    |
+    |     Route::telegramWeb()->middleware(['web', 'auth']);
+    */
+    'telegram_web' => [
+        'enabled' => env('TELEGRAM_WEB_ENABLED', false),
+        'api_id' => env('TELEGRAM_API_ID'),
+        'api_hash' => env('TELEGRAM_API_HASH'),
+        'dist_path' => env('TELEGRAM_WEB_DIST'),
+        'prefix' => env('TELEGRAM_WEB_PREFIX', 'tg'),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Schema Mirror (regeneration sources + curated migration dial)
     |--------------------------------------------------------------------------
     */

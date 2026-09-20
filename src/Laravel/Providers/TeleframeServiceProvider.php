@@ -42,6 +42,7 @@ use MeRezaRezaei\Teleframe\Laravel\Console\VaultAddAccountCommand;
 use MeRezaRezaei\Teleframe\Laravel\Console\VaultAddAppCommand;
 use MeRezaRezaei\Teleframe\Laravel\Console\VaultListCommand;
 use MeRezaRezaei\Teleframe\Laravel\Console\VaultUseDefaultCommand;
+use MeRezaRezaei\Teleframe\Laravel\Http\Controllers\TelegramWebController;
 use MeRezaRezaei\Teleframe\Laravel\Http\Controllers\TelegramWebhookController;
 use MeRezaRezaei\Teleframe\Laravel\Http\Middleware\VerifyMiniAppInitData;
 use MeRezaRezaei\Teleframe\Laravel\MirrorIngesterFactory;
@@ -372,6 +373,18 @@ class TeleframeServiceProvider extends ServiceProvider
             // Register Route Macro for simple Webhook endpoint declaration
             $router->macro('telegramWebhook', function (string $uri = 'telegram/webhook') use ($router) {
                 return $router->post($uri, TelegramWebhookController::class);
+            });
+
+            // Register Route Macro for the embedded Telegram Web client
+            // (telegram-tt / Web A bundle served from tgweb/dist).
+            // GET /tg/{path?} with SPA fallback, protected by the caller's
+            // own middleware (web / auth / tg.miniapp / ...).
+            $router->macro('telegramWeb', function (string $uri = 'tg') use ($router) {
+                $uri = trim($uri, '/');
+
+                return $router->get($uri.'/{path?}', TelegramWebController::class)
+                    ->where('path', '.*')
+                    ->name('telegram.web');
             });
         }
 

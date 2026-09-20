@@ -17,3 +17,7 @@ packages/*/.phpunit.cache/
 
 # orchestral/testbench boots a Laravel app rooted here and requires this cache dir
 bootstrap/cache/
+
+# embedded Telegram Web client (telegram-tt) — cloned source + node_modules + built dist
+# (npm output is not portable; rebuild via bin/build-tgweb.sh)
+/tgweb/
