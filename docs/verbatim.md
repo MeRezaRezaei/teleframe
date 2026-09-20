@@ -2,29 +2,36 @@
 
 > The user's raw words are the fixed point of the work. Full history lives in `docs/verbatim/YYYY-MM-DD-<slug>.md`. The latest day is copied in full below. See `docs/verbatim-coverage.md` for the source inventory and coverage ledger.
 
-> Repo-side verbatim (pre-dates the chat extraction era): `docs/verbatims/teleframe-vision.md` — the framework vision (Laravel patterns copied into a Telegram framework), committed 2026-09-13 as`6be43eb5`. It is the earliest raw vision; the chat extraction below starts 2026-09-12.
+> Repo-side verbatim (pre-dates the chat extraction era): `docs/verbatims/teleframe-vision.md` — the framework vision (Laravel patterns copied into a Telegram framework), committed 2026-09-13 as `6be43eb5`. It is the earliest raw vision; the chat extraction below spans 2026-09-03 → 2026-09-20 (extended 2026-09-20 to the teleframe-origin sessions; see the coverage ledger).
 
 ## History index
 
 | Date | File | Verbatim entries |
 |---|---|---|
+| 2026-09-03 | `docs/verbatim/2026-09-03-teleframe-origin.md` | 2 |
+| 2026-09-04 | `docs/verbatim/2026-09-04-package-decomposition.md` | 9 |
+| 2026-09-05 | `docs/verbatim/2026-09-05-engine-extraction.md` | 3 |
+| 2026-09-06 | `docs/verbatim/2026-09-06-teleframe-naming-and-merge.md` | 16 |
+| 2026-09-07 | `docs/verbatim/2026-09-07-teleclient-merge.md` | 34 |
+| 2026-09-08 | `docs/verbatim/2026-09-08-consolidation.md` | 10 |
+| 2026-09-09 | `docs/verbatim/2026-09-09-app-core-design.md` | 53 |
 | 2026-09-12 | `docs/verbatim/2026-09-12-telegram-relational-migrations-and-package-structure.md` | 2 |
-| 2026-09-13 | `docs/verbatim/2026-09-13-framework-vision-and-skill-seeding.md` | 31 |
-| 2026-09-14 | `docs/verbatim/2026-09-14-nf5-schema-remediation-and-progress-rally.md` | 43 |
+| 2026-09-13 | `docs/verbatim/2026-09-13-framework-vision-and-skill-seeding.md` | 29 |
+| 2026-09-14 | `docs/verbatim/2026-09-14-nf5-schema-remediation-and-progress-rally.md` | 41 |
 | 2026-09-15 | `docs/verbatim/2026-09-15-mysql-truth-false-positive-fix-and-domain-curation.md` | 20 |
-| 2026-09-16 | `docs/verbatim/2026-09-16-parallel-subagent-speedup-and-deep-wire-psr3.md` | 31 |
+| 2026-09-16 | `docs/verbatim/2026-09-16-parallel-subagent-speedup-and-deep-wire-psr3.md` | 23 |
 | 2026-09-17 | `docs/verbatim/2026-09-17-update-state-backfill-full-history.md` | 1 |
-| 2026-09-18 | `docs/verbatim/2026-09-18-gap-sweep-queries-depth-and-proxy-tunneling.md` | 6 |
+| 2026-09-18 | `docs/verbatim/2026-09-18-gap-sweep-queries-depth-and-proxy-tunneling.md` | 2 |
 | 2026-09-19 | `docs/verbatim/2026-09-19-os-stop-resume.md` | 1 |
-| 2026-09-20 | `docs/verbatim/2026-09-20-verbatim-history-rebuild-and-control-layer.md` | 28 |
+| 2026-09-20 | `docs/verbatim/2026-09-20-verbatim-history-rebuild-and-control-layer.md` | 37 |
 
 ## Latest verbatim — 2026-09-20 (full copy)
 
 # Verbatim — 2026-09-20 (verbatim history rebuild and control layer)
 
-> Source: user (role=user) text parts from main-agent sessions (build/goal/codeg) in opencode for this repo (directories: teleframe, teleframe-psr3, teleframe-automation-6-run-47, teleframe-automation-7-run-48). Extracted 2026-09-20 from `~/.local/share/opencode/opencode.db` (read-only). Stored byte-for-byte; nothing paraphrased or trimmed. Spelling left as the user wrote it.
+> Source: user (role=user) text parts from main-agent sessions (build/goal/codeg) in opencode for this repo (directories: teleframe, teleframe-psr3, teleframe-automation-6-run-47, teleframe-automation-7-run-48, plus the teleframe-origin sessions under projects/tele and /home/me). Extracted 2026-09-20 from `~/.local/share/opencode/opencode.db` (read-only). Stored byte-for-byte; nothing paraphrased or trimmed. Spelling left as the user wrote it.
 
-**Sessions in this day:** 3 · **verbatim entries:** 28
+**Sessions in this day:** 3 · **verbatim entries:** 37
 
 ## Session: Finding parallel async sub-agent skills
 - opencode session id: `ses_f4260557fffeSUyt2I4Ljtn4La`
@@ -87,6 +94,12 @@
 `08:38:01 UTC`
 > ok its time to use the skill to make sure the skill does not include my personal info it seems you made a lot of them there
 
+`13:09:48 UTC`
+> ok i need another update to skill and its one thing that is in fornt of eye but did not weriten dirctly and agent wont do it as a relsult its the whole reason for multi paralel asnync nested subagets are for making things faster and it must do as much as possible in paralel suing the thing the full power possible
+
+`13:14:22 UTC`
+> make sure its installed the right version for aour agents too
+
 ## Session: Find past verbatim history in repo and chats
 - opencode session id: `ses_f42066417ffeCCWIS4k5rvS4Vt`
 - agent: `goal` · created: 2026-09-20 08:41:48 UTC
@@ -121,3 +134,24 @@
 
 `09:47:13 UTC`
 > do you mean the verbatim is done?
+
+`10:07:25 UTC`
+> .
+
+`10:14:45 UTC`
+> i expect the work to be done withion hours using multi paralele sub agent skills i gave you use the full power the maximum agent and subagent and nested subagents to make it as fast as poosible and use the full power
+
+`10:16:05 UTC`
+> i expect the work to be done withion hours using multi paralele sub agent skills i gave you use the full power the maximum agent and subagent and nested subagents to make it as fast as poosible and use the full power
+
+`10:17:05 UTC`
+> i expect the work to be done withion hours using multi paralele sub agent skills i gave you use the full power the maximum agent and subagent and nested subagents to make it as fast as poosible and use the full power
+
+`12:55:08 UTC`
+> the goal is do not stop unti the full verbatim is done
+
+`12:55:22 UTC`
+> some intruption happend lets continue
+
+`13:39:19 UTC`
+> some intruption happend lets continue

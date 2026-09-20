@@ -1,46 +1,61 @@
 # Verbatim Coverage Ledger — teleframe
 
-Maintained per the verbatim-goal-anchoring skill. Sources searched 2026-09-20 while rebuilding the verbatim history after session `ses_f42066417ffeCCWIS4k5rvS4Vt` broke mid-task. Status: `done` (extracted), `empty` (no user content), `mirror` (duplicate of opencode.db, no extra content), `n/a` (not bound).
+Maintained per the verbatim-goal-anchoring skill. Sources searched 2026-09-20 during the rebuild (`ses_f42066417` continuation) and the completion wave (V1–V4 audit + F content-fix). Status: `done` (extracted), `empty` (no user content), `mirror` (duplicates of opencode.db, no extra content), `n/a` (not applicable), `unsalvageable` (referenced but no retrievable body).
 
 ## 1. Source inventory
 
 | Source | Location | Status | Notes |
 |---|---|---|---|
-| opencode main sessions | `~/.local/share/opencode/opencode.db`, dirs `teleframe` (42), `teleframe-psr3` (1), `teleframe-automation-6-run-47` (1), `teleframe-automation-7-run-48` (10) | done | user text parts from main-agent sessions (`build`/`goal`/`codeg`); 163 verbatim entries 2026-09-12 → 2026-09-20 |
-| opencode subagent sessions | same db, agent `general`/`explore`/`goal-verify` in the teleframe dirs (24 in main dir) | excluded | agent-authored dispatch prompts + reports, not user verbatim (rule from 2026-09-20 rebuild ruling) |
-| repo-side vision verbatim | `docs/verbatims/teleframe-vision.md` | done | raw framework-vision text, committed `6be43eb5` (2026-09-13); referenced, not duplicated |
-| codeg classic | `~/.local/share/codeg/codeg.db`, folders 42/45/46/43 (teleframe paths) | empty | zero conversations bound to teleframe folders; mirror of opencode sessions, no extra content |
-| codeg app | `~/.local/share/app.codeg/chat-sessions/` | empty | only `.opencode/goals` scaffolding in a 2026-09-06 session dir; no teleframe transcripts |
-| in-repo `.agent-data/`, docs | `teleframe/.agent-data/`, `docs/` | n/a | no other chat transcripts or verbatim stores; `docs/verbatims/` only holds the vision doc |
-| Nowledge Mem | `nowledge_mem_search "verbatim teleframe"` | n/a | no prior teleframe verbatim ledger; general raw-verbatim rule exists |
+| opencode main sessions (canonical) | `~/.local/share/opencode/opencode.db` | done | 66 core teleframe/tgweb sessions in the teleframe dirs (55 in `projects/teleframe`, 1 `teleframe-psr3`, 1 `teleframe-automation-6-run-47`, 9 `teleframe-automation-7-run-48`; 6762 msgs / 29223 parts), PLUS 5 teleframe-origin main-agent sessions: `ses_f9ab17d2d` (`/home/me`, 2026-09-03), `ses_f948ee367` (`projects/tele`, 09-04→09-09), `ses_f7a16fc6` (`projects/tele`, 09-09), `ses_f79ac6da8` (fork of f7a16fc6, 09-09), `ses_f41d0a883` (`projects/teleframe`, 09-20). 282 verbatim entries 2026-09-03 → 2026-09-20 (16 days). |
+| opencode subagent sessions | same db | excluded | agent `general`/`explore`/`goal-verify` dispatch prompts + reports are agent-authored, not user verbatim (ruling §5). |
+| repo-side vision verbatim | `docs/verbatims/teleframe-vision.md` | done | raw framework-vision text, committed `6be43eb5` (2026-09-13); referenced, not duplicated. |
+| codeg classic | `~/.local/share/codeg/codeg.db` | mirror | mirror-only db (no message table). 11 conversations bound to teleframe folders (8 `teleframe` + 1 `psr3` + 1 `automation-6` + 1 `automation-7`; the 2 largest ids 247/248 hold 164/220 msgs); their `external_ids` point at opencode.db sessions — duplicates of the canonical source, ZERO unique verbatim. |
+| codeg app | `~/.local/share/app.codeg/chat-sessions/` | empty | only `.opencode/goals` scaffolding in one 2026-09-06 session dir; no teleframe transcripts. |
+| opencode CLI sessions (`cli-*`) | opencode stores / Nowledge Mem index | unsalvageable | ids `1789895551-6a674f`, `1789895619-6a674f`, `1787960154-477473` survive only as residual keywords inside the Nowledge Mem LanceDB index; no session body is retrievable from any store. |
+| other AI-tool stores | `~/.claude`, `~/.codex`, `~/.cursor`(+server), `~/.gemini`, other top-level `~/.local/share/*.db` | empty | existence scan 2026-09-20: no file containing `teleframe` (claude holds no persisted content; live lock observed on teleframe-psr3 only). |
+| in-repo `.agent-data/`, docs | `teleframe/.agent-data/`, `docs/` | n/a | no chat transcripts; `docs/verbatims/` holds only the vision doc; `docs/verbatim/` is this ledger's own output (16 day files). |
+| ancestor-era repos | `projects/tele` (64 sess), `projects/teleproto` (145), `MadelineProto` (88), `telegram-client` (1) | excluded | separate-repo history predating the teleframe origin (see ruling §5). |
 
 ## 2. Per-day coverage
 
 | Date | Sessions | Verbatim entries | Status |
 |---|---|---|---|
+| 2026-09-03 | 1 | 2 | done (origin: combine teleproto/telegram-client) |
+| 2026-09-04 | 1 | 9 | done (package decomposition) |
+| 2026-09-05 | 1 | 3 | done (engine extraction) |
+| 2026-09-06 | 1 | 16 | done (teleframe naming + merge) |
+| 2026-09-07 | 1 | 34 | done (teleclient→teleframe merge) |
+| 2026-09-08 | 1 | 10 | done (consolidation / git discipline) |
+| 2026-09-09 | 3 | 53 | done (app-core design; 11+15+27 across 3 sessions incl. fork #2) |
 | 2026-09-12 | 1 | 2 | done |
-| 2026-09-13 | 6 | 31 | done |
-| 2026-09-14 | 1 | 43 | done |
+| 2026-09-13 | 6 | 29 | done (2 agent dispatch prompts removed) |
+| 2026-09-14 | 1 | 41 | done (2 pty_exited control blocks removed) |
 | 2026-09-15 | 3 | 20 | done |
-| 2026-09-16 | 1 | 31 | done |
+| 2026-09-16 | 1 | 23 | done (8 pty_exited blocks removed) |
 | 2026-09-17 | 1 | 1 | done |
-| 2026-09-18 | 1 | 6 | done |
+| 2026-09-18 | 1 | 2 | done (4 pty_exited blocks removed) |
 | 2026-09-19 | 1 | 1 | done |
-| 2026-09-20 | 3 | 28 | done |
+| 2026-09-20 | 3 | 36 | done — appends while the day is ongoing |
 
-## 3. Duplicate fork sessions (identical content → stored once under canonical)
+Total: **282 entries, 16 message-days** (2026-09-03 → 2026-09-20), all byte-verified against the DB (zero diffs after the F fix pass).
 
-- none detected (no byte-identical fork sets in the teleframe main-agent sessions)
+## 3. Fork / duplicate sessions
+
+- `ses_f79ac6da8ffezUnmLsR9DjrpBV` — fork #2 of `ses_f7a16fc6` ("app core design", 2026-09-09) with 27 real user parts; stored as its own entries (non-duplicate content). No byte-identical fork sets exist; 28 same-text repeats in the corpus are distinct DB rows at distinct timestamps (genuine re-sends).
+- Lineage handled by the origin extraction: `ses_f948ee367` (long-running `projects/tele` build session) spans 09-04→09-09 and was split per UTC day; fork #2 above overlaps it on 09-09 — entries kept separately, dedupe (ts,text) applied.
 
 ## 4. Resume-attempt sessions
 
-- `ses_f41d0a883ffen5qffhDJWVPN6G` (2026-09-20, goal) — "Resume session ses_f42066417…"; its user prompt ("this is the last broken session… find it read it and continue it") is a real verbatim entry, kept inline in the 2026-09-20 file.
-- `ses_f42066417ffeCCWIS4k5rvS4Vt` (2026-09-20, goal) — the broken session itself; its guidance "when one goal is done you should not stop it the verbatim contains the next goal you should only change the goal and continue" is the active goal-chaining rule (2026-09-20).
+- `ses_f41d0a883ffen5qffhDJWVPN6G` (2026-09-20, goal) — "Resume session ses_f42066417…"; real verbatim entries kept inline (incl. the 10:07–10:17 and 12:55 turns).
+- `ses_f42066417ffeCCWIS4k5rvS4Vt` (2026-09-20, goal) — the broken session; its guidance "when one goal is done you should not stop it the verbatim contains the next goal you should only change the goal and continue" is the active goal-chaining rule (2026-09-20).
 
 ## 5. Ruling
 
-- Verbatim = user (role=user) text parts of main-agent sessions (`build`/`goal`/`codeg`) for this repo, stored byte-for-byte (spelling untouched, per user rule). Pasted skill documentation inside user messages is kept inline — it is user-supplied context.
-- Subagent dispatch prompts (agent `general`/`explore`/`goal-verify`) are agent-authored → excluded.
-- `synthetic:true` parts (goal-plugin auto-continuations, compaction notices) are control-plane text → excluded.
+- Verbatim = user (role=user) text parts of main-agent sessions (`build`/`goal`/`codeg`) for this repo, across ALL teleframe/tgweb-relevant directories plus the teleframe-origin sessions (the `/home/me` origin and `projects/tele` sessions that birth the repo), stored byte-for-byte (spelling untouched, per user rule). Pasted skill documentation inside user messages is kept inline — it is user-supplied context.
+- **DB text is authoritative**: CRLF and all bytes are preserved exactly; entries are never normalized or re-stamped from memory.
+- Subagent dispatch prompts (agent `general`/`explore`/`goal-verify`) are agent-authored → excluded. On 2026-09-20, 2 such prompts that had slipped into the 09-13 file were removed.
+- `synthetic:true` parts (goal-plugin auto-continuations, compaction notices) are control-plane text → excluded. On 2026-09-20 the 14 `<pty_exited>` process-exit control blocks (with their `Use pty_read…` hints) that had slipped into 09-14/16/18 were removed — they are machine text, not user words; the CRLF fidelity issue they carried is dissolved by removal.
 - Duplicate parts (same timestamp+text) within a session are stored once.
-- Coverage: 9 message-days 2026-09-12 → 2026-09-20 are `done`. Ongoing sessions append to the current day's file.
+- Ancestor-era sessions (`projects/tele` beyond the 4 origin sessions, `projects/teleproto`, `MadelineProto`, `telegram-client`) are archived-repo history, not this repo's verbatim → excluded; recorded in §1 for transparency. Re-opening them is a possible future extension if the operator asks for the pre-teleframe era.
+- `cli-*` handoff sessions are unsalvageable (no body in any store) → excluded with cause.
+- Extraction is reproducible: `bin/build-verbatim-teleframe.py` (committed 2026-09-20) re-generates the full set; ongoing sessions append to the current day's file.

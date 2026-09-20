@@ -1,12 +1,12 @@
 # Verbatim — 2026-09-15 (mysql truth false positive fix and domain curation)
 
-> Source: user (role=user) text parts from main-agent sessions (build/goal/codeg) in opencode for this repo (directories: teleframe, teleframe-psr3, teleframe-automation-6-run-47, teleframe-automation-7-run-48). Extracted 2026-09-20 from `~/.local/share/opencode/opencode.db` (read-only). Stored byte-for-byte; nothing paraphrased or trimmed. Spelling left as the user wrote it.
+> Source: user (role=user) text parts from main-agent sessions (build/goal/codeg) in opencode for this repo (directories: teleframe, teleframe-psr3, teleframe-automation-6-run-47, teleframe-automation-7-run-48, plus the teleframe-origin sessions under projects/tele and /home/me). Extracted 2026-09-20 from `~/.local/share/opencode/opencode.db` (read-only). Stored byte-for-byte; nothing paraphrased or trimmed. Spelling left as the user wrote it.
 
 **Sessions in this day:** 3 · **verbatim entries:** 20
 
 ## Session: Teleframe NF5 schema remediation
 - opencode session id: `ses_f644f15b1ffej1LL5ug8M4YGeW`
-- agent: `goal` · created: 2026-09-13 16:54:18 UTC
+- agent: `goal` · created: 2026-09-13 17:05:58 UTC
 
 `05:09:53 UTC`
 > hey the tables in the mysql is still the same shit and you are continusly false posite reaching goal what the fuck is worng with you

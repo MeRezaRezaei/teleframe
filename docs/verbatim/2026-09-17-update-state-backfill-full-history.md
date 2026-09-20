@@ -1,6 +1,6 @@
 # Verbatim — 2026-09-17 (update state backfill full history)
 
-> Source: user (role=user) text parts from main-agent sessions (build/goal/codeg) in opencode for this repo (directories: teleframe, teleframe-psr3, teleframe-automation-6-run-47, teleframe-automation-7-run-48). Extracted 2026-09-20 from `~/.local/share/opencode/opencode.db` (read-only). Stored byte-for-byte; nothing paraphrased or trimmed. Spelling left as the user wrote it.
+> Source: user (role=user) text parts from main-agent sessions (build/goal/codeg) in opencode for this repo (directories: teleframe, teleframe-psr3, teleframe-automation-6-run-47, teleframe-automation-7-run-48, plus the teleframe-origin sessions under projects/tele and /home/me). Extracted 2026-09-20 from `~/.local/share/opencode/opencode.db` (read-only). Stored byte-for-byte; nothing paraphrased or trimmed. Spelling left as the user wrote it.
 
 **Sessions in this day:** 1 · **verbatim entries:** 1
 

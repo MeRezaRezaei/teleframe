@@ -1,8 +1,8 @@
 # Verbatim — 2026-09-16 (parallel subagent speedup and deep wire psr3)
 
-> Source: user (role=user) text parts from main-agent sessions (build/goal/codeg) in opencode for this repo (directories: teleframe, teleframe-psr3, teleframe-automation-6-run-47, teleframe-automation-7-run-48). Extracted 2026-09-20 from `~/.local/share/opencode/opencode.db` (read-only). Stored byte-for-byte; nothing paraphrased or trimmed. Spelling left as the user wrote it.
+> Source: user (role=user) text parts from main-agent sessions (build/goal/codeg) in opencode for this repo (directories: teleframe, teleframe-psr3, teleframe-automation-6-run-47, teleframe-automation-7-run-48, plus the teleframe-origin sessions under projects/tele and /home/me). Extracted 2026-09-20 from `~/.local/share/opencode/opencode.db` (read-only). Stored byte-for-byte; nothing paraphrased or trimmed. Spelling left as the user wrote it.
 
-**Sessions in this day:** 1 · **verbatim entries:** 31
+**Sessions in this day:** 1 · **verbatim entries:** 23
 
 ## Session: New session - 2026-09-15T15:39:07.801Z
 - opencode session id: `ses_f5a472f66ffexZcMla3G7cJmC8`
@@ -50,112 +50,8 @@
 `17:57:48 UTC`
 > your investigation is not enough i said the full live app in use should be tested agains real situation the full sync the full update shit and you are making me angry by being lazy
 
-`18:56:29 UTC`
-> <pty_exited>
-> ID: pty_31b9d285
-> Description: Teleframe daemon polling real account
-> Exit Code: 1
-> TimeoutSeconds: none
-> Timed Out: no
-> Output Lines: 11
-> Last Line:  INFO Daemon stopped. 
-> </pty_exited>
-> 
-> Process failed. Use pty_read with the pattern parameter to search for errors in the output.
-
-`19:08:04 UTC`
-> <pty_exited>
-> ID: pty_38ea7d62
-> Description: Teleframe daemon polling real account (live)
-> Exit Code: 1
-> TimeoutSeconds: none
-> Timed Out: no
-> Output Lines: 11
-> Last Line:  INFO Daemon stopped. 
-> </pty_exited>
-> 
-> Process failed. Use pty_read with the pattern parameter to search for errors in the output.
-
-`19:13:37 UTC`
-> <pty_exited>
-> ID: pty_38ea7d62
-> Description: Teleframe daemon polling real account (live)
-> Exit Code: 1
-> TimeoutSeconds: none
-> Timed Out: no
-> Output Lines: 11
-> Last Line:  INFO Daemon stopped. 
-> </pty_exited>
-> 
-> Process failed. Use pty_read with the pattern parameter to search for errors in the output.
-
-`19:40:42 UTC`
-> <pty_exited>
-> ID: pty_38ea7d62
-> Description: Teleframe daemon polling real account (live)
-> Exit Code: 1
-> TimeoutSeconds: none
-> Timed Out: no
-> Output Lines: 11
-> Last Line:  INFO Daemon stopped. 
-> </pty_exited>
-> 
-> Process failed. Use pty_read with the pattern parameter to search for errors in the output.
-
-`19:44:54 UTC`
-> <pty_exited>
-> ID: pty_38ea7d62
-> Description: Teleframe daemon polling real account (live)
-> Exit Code: 1
-> TimeoutSeconds: none
-> Timed Out: no
-> Output Lines: 11
-> Last Line:  INFO Daemon stopped. 
-> </pty_exited>
-> 
-> Process failed. Use pty_read with the pattern parameter to search for errors in the output.
-
 `20:13:34 UTC`
 > your last command seems stucked
-
-`20:36:05 UTC`
-> <pty_exited>
-> ID: pty_98edb1a8
-> Description: Angular frontend dev server for smoke test
-> Exit Code: 1
-> TimeoutSeconds: none
-> Timed Out: no
-> Output Lines: 69
-> Last Line: ^C[?25h
-> </pty_exited>
-> 
-> Process failed. Use pty_read with the pattern parameter to search for errors in the output.
-
-`20:38:36 UTC`
-> <pty_exited>
-> ID: pty_8433eaa8
-> Description: Teleframe backend API on 8085
-> Exit Code: 0
-> TimeoutSeconds: 600
-> Timed Out: yes
-> Output Lines: 22
-> Last Line:  2026-09-16 22:36:56 /api/telegram/start .. ~ 1s
-> </pty_exited>
-> 
-> Process reached its PTY timeout and was stopped automatically. Use pty_read to inspect the final output.
-
-`20:46:29 UTC`
-> <pty_exited>
-> ID: pty_2aaff7cc
-> Description: Angular dev server with corrected proxy
-> Exit Code: 0
-> TimeoutSeconds: 600
-> Timed Out: yes
-> Output Lines: 51
-> Last Line:   ➜  press h + enter to show help
-> </pty_exited>
-> 
-> Process reached its PTY timeout and was stopped automatically. Use pty_read to inspect the final output.
 
 `21:02:16 UTC`
 > continue
