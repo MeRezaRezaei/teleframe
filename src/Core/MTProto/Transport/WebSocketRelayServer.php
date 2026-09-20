@@ -1,0 +1,373 @@
+<?php
+
+declare(strict_types=1);
+
+namespace MeRezaRezaei\Teleframe\Core\MTProto\Transport;
+
+use RuntimeException;
+
+/**
+ * Single-connection obfuscated2 relay terminal for BROWSER clients — the
+ * WebSocket half of the control layer's transport scaffold (raw TCP is
+ * RelayServer; wss://…/apiws is this class).
+ *
+ * The vendored GramJS client cannot dial raw TCP: it upgrades to
+ * WebSocket (`PromisedWebSockets` → wss://host/port/apiws, RFC6455) and runs
+ * its obfuscated2 transport INSIDE binary messages. This terminal performs
+ * the server side of that stack:
+ *
+ *   1. RFC6455 opening handshake (validates the upgrade request, answers 101
+ *      with the computed Sec-WebSocket-Accept).
+ *   2. Reads the client's obfuscated2 64-byte header from the binary-message
+ *      byte stream, routes on the little-endian int16 DC id at decrypted
+ *      bytes 60-62 (falling back to the configured default DC — the vendored
+ *      tgweb client writes no dc id, see RelayServer).
+ *   3. Pumps a bidirectional byte stream: client binary-message payloads are
+ *      decrypted with the from-client key pair before they are written
+ *      upstream; upstream plaintext is encrypted with the to-client pair and
+ *      re-framed as binary messages. Control frames (ping/pong/close) are
+ *      answered per RFC6455 without touching the obfuscated2 stream.
+ *
+ * WebSocket frames are a byte-STREAM carrier: the relay concatenates every
+ * data-frame payload into one wire stream (the client does the same on its
+ * read side), so transport framing (abridged/intermediate/secure) is
+ * preserved verbatim on both legs, exactly as in RelayServer.
+ *
+ * Silent by design — nothing is logged and invalid clients are simply
+ * closed. Same ctor shape as RelayServer so tests can point the upstream
+ * resolver at loopback peers.
+ */
+class WebSocketRelayServer
+{
+    /** @var callable(int, string): resource */
+    private readonly mixed $upstreamResolver;
+
+    private readonly ?int $defaultDcId;
+
+    /**
+     * @param  string  $listenHost  bind host (loopback by default)
+     * @param  int  $port  bind port; 0 asks the OS for an ephemeral port
+     * @param  callable(int $dcId, string $protocol): resource|null|null  $upstreamResolver
+     *                                                                                       injectable upstream connector (tests supply a loopback peer);
+     *                                                                                       null resolves to the real dc{id}.telegram.org:443 host
+     * @param  int|null  $defaultDcId  fallback DC for clients that leave bytes
+     *                                 60-62 of the header random (the vendored
+     *                                 Telegram Web client writes no dc id); null
+     *                                 disables the fallback and out-of-range DCs
+     *                                 are rejected
+     */
+    public function __construct(
+        private readonly string $listenHost = '127.0.0.1',
+        private readonly int $port = 443,
+        ?callable $upstreamResolver = null,
+        ?int $defaultDcId = null,
+    ) {
+        $this->upstreamResolver = $upstreamResolver ?? static function (int $dcId, string $protocol) {
+            $socket = @stream_socket_client("tcp://dc{$dcId}.telegram.org:443", $errno, $errstr, 3.0);
+
+            return $socket === false ? null : $socket;
+        };
+        $this->defaultDcId = $defaultDcId;
+    }
+
+    /** @return resource a listening TCP server socket */
+    public function listen()
+    {
+        $server = @stream_socket_server("tcp://{$this->listenHost}:{$this->port}", $errno, $errstr);
+        if ($server === false) {
+            throw new RuntimeException("WebSocketRelayServer: listen failed on {$this->listenHost}:{$this->port}: {$errstr} ({$errno})");
+        }
+
+        return $server;
+    }
+
+    /**
+     * Accept and terminate one browser client connection to completion.
+     * Invalid clients (refused handshake, bad header, refused upstream,
+     * premature close) are dropped silently; the loop keeps living.
+     *
+     * @param  resource  $server  the listening socket from listen()
+     * @param  float  $acceptTimeoutSeconds  stream_socket_accept timeout
+     *                                       (a short tick lets stop-flag loops poll)
+     */
+    public function serveOnce($server, float $acceptTimeoutSeconds = 30): void
+    {
+        $client = @stream_socket_accept($server, $acceptTimeoutSeconds);
+        if (! is_resource($client)) {
+            return;
+        }
+
+        $upstream = null;
+        try {
+            // --- RFC6455 opening handshake -----------------------------------
+            $key = WebSocketFrameCodec::parseHandshake($this->readHandshakeRequest($client));
+            if ($key === null) {
+                return;
+            }
+            self::writeAll($client, WebSocketFrameCodec::handshakeResponse($key));
+
+            // --- obfuscated2 header over the WS byte stream ------------------
+            // $carry holds partial-frame wire bytes; $stream accumulates the
+            // decoded data-frame payloads (the obfuscated2 byte stream).
+            $carry = '';
+            $stream = '';
+            while (strlen($stream) < Obfuscated2Codec::HEADER_SIZE) {
+                $chunk = $this->readClientPump($client, $carry);
+                if ($chunk === null) {
+                    return; // client closed mid-header (or sent a close frame)
+                }
+                $stream .= $chunk;
+            }
+
+            $header = substr($stream, 0, Obfuscated2Codec::HEADER_SIZE);
+            $parsed = Obfuscated2Codec::parseHeader($header);
+
+            $dcId = $this->resolveDcId($parsed['dc_id']);
+            if ($dcId === null) {
+                return;
+            }
+
+            $upstream = ($this->upstreamResolver)($dcId, $parsed['protocol']);
+            if (! is_resource($upstream)) {
+                return;
+            }
+
+            $cipher = Obfuscated2Cipher::fromParsedHeader($parsed);
+            $this->pump($client, $upstream, $cipher, substr($stream, Obfuscated2Codec::HEADER_SIZE));
+        } catch (Obfuscated2Exception|RuntimeException) {
+            // Invalid or interrupted client; nothing to log by design.
+        } finally {
+            if (is_resource($upstream)) {
+                fclose($upstream);
+            }
+            if (is_resource($client)) {
+                fclose($client);
+            }
+        }
+    }
+
+    /** Serve clients forever until the process is stopped. */
+    public function acceptLoop(): void
+    {
+        $server = $this->listen();
+        try {
+            for (; ;) {
+                $this->serveOnce($server);
+            }
+        } finally {
+            fclose($server);
+        }
+    }
+
+    /**
+     * Reads the HTTP handshake request (up to the blank-line terminator).
+     *
+     * @param  resource  $client
+     */
+    private function readHandshakeRequest($client): string
+    {
+        $buffer = '';
+        while (! str_contains($buffer, "\r\n\r\n")) {
+            $chunk = @fread($client, 8192);
+            if ($chunk === false || $chunk === '') {
+                throw new RuntimeException('WebSocketRelayServer: client closed during the handshake');
+            }
+            $buffer .= $chunk;
+            if (strlen($buffer) > 16 * 1024) {
+                throw new RuntimeException('WebSocketRelayServer: handshake request too large');
+            }
+        }
+
+        return $buffer;
+    }
+
+    /**
+     * One read pass over the client's WS byte stream: drains every complete
+     * frame in the socket buffer, answers control frames, and returns the
+     * concatenated data-frame payload newly available (or null on close).
+     *
+     * @param  resource  $client
+     * @param  string  $carry  unconsumed partial-frame bytes (in/out)
+     */
+    private function readClientPump($client, string &$carry): ?string
+    {
+        $chunk = @fread($client, 8192);
+        if ($chunk === false || $chunk === '') {
+            return null;
+        }
+        $carry .= $chunk;
+
+        return $this->drainFrames($client, $carry);
+    }
+
+    /**
+     * Decodes every complete frame from $carry (in/out), answering control
+     * frames. Returns the concatenation of the data-frame payloads, or null
+     * when a close frame was received (the caller should tear down).
+     *
+     * @param  resource  $client
+     */
+    private function drainFrames($client, string &$carry): ?string
+    {
+        $out = '';
+        for (; ;) {
+            $frame = WebSocketFrameCodec::parseFrame($carry);
+            if ($frame === null) {
+                return $out; // incomplete frame — wait for more bytes
+            }
+            $carry = substr($carry, self::frameLength($frame));
+            $opcode = $frame['opcode'];
+
+            if ($opcode === WebSocketFrameCodec::OPCODE_PING) {
+                self::writeAll($client, WebSocketFrameCodec::frame(WebSocketFrameCodec::OPCODE_PONG, $frame['payload']));
+
+                continue;
+            }
+            if ($opcode === WebSocketFrameCodec::OPCODE_CLOSE) {
+                return null; // RFC6455 close handshake initiator → close our side
+            }
+            if (
+                $opcode === WebSocketFrameCodec::OPCODE_BINARY
+                || $opcode === WebSocketFrameCodec::OPCODE_CONTINUATION
+            ) {
+                $out .= $frame['payload'];
+
+                continue;
+            }
+            // TEXT (0x1) and PONG (0xA) frames carry no wire data — ignore.
+        }
+    }
+
+    /** @param array{opcode: int, payload: string, masked: bool} $frame */
+    private static function frameLength(array $frame): int
+    {
+        $len = strlen($frame['payload']);
+        $header = 2;
+        if ($len >= 126 && $len <= 0xFFFF) {
+            $header += 2;
+        } elseif ($len > 0xFFFF) {
+            $header += 8;
+        }
+
+        return $header + strlen($frame['payload']) + ($frame['masked'] ? 4 : 0);
+    }
+
+    /**
+     * Header-decoded DC ids out of the accepted range (or absent, when the
+     * client left bytes 60-62 random) fall back to the configured default
+     * DC; without one, null rejects the connection.
+     */
+    private function resolveDcId(int $headerDcId): ?int
+    {
+        if ($headerDcId >= 1 && $headerDcId <= 150) {
+            return $headerDcId;
+        }
+
+        return $this->defaultDcId;
+    }
+
+    /**
+     * Bidirectional byte-stream pump: client WS data frames decrypt → write
+     * upstream; upstream plaintext encrypts → re-frame as WS binary
+     * messages. Mirrors RelayServer::pump (stream_select, 1s tick, write
+     * halves shut down on the peer's EOF) but the client leg carries
+     * RFC6455 framing.
+     *
+     * @param  resource  $client  WebSocket client socket (post-handshake)
+     * @param  resource  $upstream  already-connected upstream TCP socket
+     * @param  string  $lead  payload bytes already read with the header
+     */
+    public function pump($client, $upstream, Obfuscated2Cipher $cipher, string $lead = ''): void
+    {
+        stream_set_blocking($client, true);
+        stream_set_blocking($upstream, true);
+
+        if ($lead !== '') {
+            // The client sent the header and its first payload frame in one
+            // TCP segment; those payload bytes are already decrypted here
+            // (fromParsedHeader seeded the from-client keystream at 64).
+            self::writeAll($upstream, $cipher->xcrypt($lead, true));
+        }
+
+        $clientAlive = true;
+        $upstreamAlive = true;
+        $carry = '';
+
+        while ($clientAlive || $upstreamAlive) {
+            $read = [];
+            if ($clientAlive) {
+                $read[] = $client;
+            }
+            if ($upstreamAlive) {
+                $read[] = $upstream;
+            }
+
+            $write = null;
+            $except = null;
+            $ready = @stream_select($read, $write, $except, 1, 0);
+            if ($ready === false) {
+                break;
+            }
+            if ($ready === 0) {
+                continue;
+            }
+
+            foreach ($read as $socket) {
+                if ($socket === $client) {
+                    if (! $clientAlive) {
+                        continue;
+                    }
+                    $chunk = @fread($client, 8192);
+                    if ($chunk === false || $chunk === '') {
+                        $clientAlive = false;
+                        @stream_socket_shutdown($upstream, STREAM_SHUT_WR);
+
+                        continue;
+                    }
+                    $carry .= $chunk;
+                    $payloads = $this->drainFrames($client, $carry);
+                    if ($payloads === null) {
+                        $clientAlive = false; // client sent a WS close frame
+                        @stream_socket_shutdown($upstream, STREAM_SHUT_WR);
+
+                        continue;
+                    }
+                    if ($payloads !== '') {
+                        self::writeAll($upstream, $cipher->xcrypt($payloads, true));
+                    }
+                } else {
+                    if (! $upstreamAlive) {
+                        continue;
+                    }
+                    $data = @fread($upstream, 8192);
+                    if ($data === false || $data === '') {
+                        $upstreamAlive = false;
+                        @stream_socket_shutdown($client, STREAM_SHUT_WR);
+
+                        continue;
+                    }
+                    self::writeAll($client, WebSocketFrameCodec::frame(WebSocketFrameCodec::OPCODE_BINARY, $cipher->xcrypt($data, false)));
+                }
+            }
+        }
+
+        fclose($client);
+        fclose($upstream);
+    }
+
+    /**
+     * @param  resource  $socket
+     */
+    private static function writeAll($socket, string $bytes): void
+    {
+        $total = strlen($bytes);
+        $written = 0;
+        while ($written < $total) {
+            $n = @fwrite($socket, substr($bytes, $written));
+            if ($n === false || $n === 0) {
+                throw new RuntimeException('WebSocketRelayServer: write to peer failed');
+            }
+            $written += $n;
+        }
+    }
+}

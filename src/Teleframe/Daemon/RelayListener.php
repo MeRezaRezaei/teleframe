@@ -5,18 +5,21 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Daemon;
 
 use MeRezaRezaei\Teleframe\Core\MTProto\Transport\RelayServer;
+use MeRezaRezaei\Teleframe\Core\MTProto\Transport\WebSocketRelayServer;
 use Psr\Log\LoggerInterface;
 
 /**
  * One account's obfuscated2 relay listen loop.
  *
- * Wraps a RelayServer whose upstream resolver is pinned to that account's
- * real Telegram DC (dc{id}.telegram.org unless the command overrides it).
- * The listener owns the listen socket for its whole lifetime and ticks
- * `serveOnce` with a short accept deadline so a stop() flag is honoured
- * promptly (signals, supervision) instead of blocking 30s per accept.
+ * Wraps a relay terminal — the raw-TCP RelayServer (native/desktop clients)
+ * or the WebSocketRelayServer (browser clients, wss://…/apiws) — whose
+ * upstream resolver is pinned to that account's real Telegram DC
+ * (dc{id}.telegram.org unless the command overrides it). The listener owns
+ * the listen socket for its whole lifetime and ticks `serveOnce` with a
+ * short accept deadline so a stop() flag is honoured promptly (signals,
+ * supervision) instead of blocking 30s per accept.
  *
- * Silent by default; errors that escape RelayServer's per-client guard
+ * Silent by default; errors that escape the terminal's per-client guard
  * (e.g. listen-bind failures) go to the injected logger when one exists.
  */
 final class RelayListener
@@ -27,7 +30,7 @@ final class RelayListener
     private bool $shouldStop = false;
 
     public function __construct(
-        private readonly RelayServer $relay,
+        private readonly RelayServer|WebSocketRelayServer $relay,
         private readonly ?LoggerInterface $logger = null,
     ) {}
 

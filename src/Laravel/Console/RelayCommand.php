@@ -7,6 +7,7 @@ namespace MeRezaRezaei\Teleframe\Laravel\Console;
 use Closure;
 use Illuminate\Console\Command;
 use MeRezaRezaei\Teleframe\Core\MTProto\Transport\RelayServer;
+use MeRezaRezaei\Teleframe\Core\MTProto\Transport\WebSocketRelayServer;
 use MeRezaRezaei\Teleframe\Daemon\RelayListener;
 use Psr\Log\LoggerInterface;
 use Throwable;
@@ -21,6 +22,11 @@ use Throwable;
  * obfuscated2 clients that can mint a relay ticket (vault scope) — the
  * tgweb getDC() patch points patched web clients here.
  *
+ * The client leg is a raw TCP RelayServer by default (native clients) or a
+ * WebSocketRelayServer with `--socket=websocket` (browser clients — the
+ * tgweb client dials wss://…/apiws, RFC6455 framing around the same
+ * obfuscated2 stream).
+ *
  * SIGINT/SIGTERM stop the listeners gracefully when pcntl is available.
  * `--once` runs a single bounded accept pass per listener and exits.
  */
@@ -29,11 +35,12 @@ class RelayCommand extends Command
     protected $signature = 'teleframe:relay
         {--once : Run one bounded accept pass per listener and exit}
         {--host= : Override the relay listen host}
+        {--socket=tcp : Client-leg socket type: tcp (native obfuscated2) or websocket (wss://…/apiws browser)}
         {--account= : Restrict to a single account config (account_id)}';
 
     protected $description = 'Obfuscated2 relay daemon: per-account listeners, upstream = real DC';
 
-    /** @var Closure(string, int, callable(int, string): (resource|null)): RelayServer */
+    /** @var Closure(string, int, callable(int, string): (resource|null), string): (RelayServer|WebSocketRelayServer) */
     private $serverFactory;
 
     private ?LoggerInterface $logger;
@@ -44,7 +51,9 @@ class RelayCommand extends Command
     ) {
         parent::__construct();
 
-        $this->serverFactory = $serverFactory ?? static fn (string $host, int $port, callable $resolver): RelayServer => new RelayServer($host, $port, $resolver);
+        $this->serverFactory = $serverFactory ?? static fn (string $host, int $port, callable $resolver, string $socket): RelayServer|WebSocketRelayServer => $socket === 'websocket'
+            ? new WebSocketRelayServer($host, $port, $resolver)
+            : new RelayServer($host, $port, $resolver);
         $this->logger = $logger;
     }
 
@@ -93,13 +102,13 @@ class RelayCommand extends Command
             $upstreamDisplay = $upstreamHost ?? "dc{$dcId}.telegram.org";
 
             $listeners[] = new RelayListener(
-                ($this->serverFactory)($host, $port, $this->upstreamResolver($dcId, $upstreamHost, $upstreamPort)),
+                ($this->serverFactory)($host, $port, $this->upstreamResolver($dcId, $upstreamHost, $upstreamPort), (string) $this->option('socket')),
                 $this->logger,
             );
 
             $this->components->twoColumnDetail(
                 sprintf('account %s', (string) ($account['account_id'] ?? $index)),
-                sprintf('dc%d listener %s:%d → upstream %s:%d', $dcId, $host, $port, $upstreamDisplay, $upstreamPort),
+                sprintf('dc%d %s listener %s:%d → upstream %s:%d', $dcId, (string) $this->option('socket'), $host, $port, $upstreamDisplay, $upstreamPort),
             );
         }
 

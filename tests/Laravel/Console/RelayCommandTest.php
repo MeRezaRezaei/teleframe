@@ -7,6 +7,7 @@ namespace MeRezaRezaei\Teleframe\Tests\Laravel\Console;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\Artisan;
 use MeRezaRezaei\Teleframe\Core\MTProto\Transport\Obfuscated2Cipher;
+use MeRezaRezaei\Teleframe\Core\MTProto\Transport\WebSocketFrameCodec;
 use MeRezaRezaei\Teleframe\Laravel\Console\RelayCommand;
 use MeRezaRezaei\Teleframe\Tests\Core\MTProto\Transport\Obfuscated2CodecTest;
 use MeRezaRezaei\Teleframe\Tests\Schema\TestCase;
@@ -147,6 +148,183 @@ final class RelayCommandTest extends TestCase
             fclose($statusTest);
             $this->reapChild($pid);
         }
+    }
+
+    public function test_websocket_socket_option_roundtrips_through_the_command_layer(): void
+    {
+        if (! function_exists('pcntl_fork')) {
+            self::markTestSkipped('pcntl_fork required for the relay child');
+        }
+
+        $listenerPort = $this->freePort();
+
+        $upstream = stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
+        self::assertIsResource($upstream, "upstream bind failed: {$errstr} ({$errno})");
+        [, $upstreamPort] = explode(':', stream_socket_get_name($upstream, false));
+
+        config()->set('teleframe.relay', [
+            'enabled' => true,
+            'listen_host' => '127.0.0.1',
+            'accounts' => [[
+                'account_id' => 7,
+                'dc_id' => 5,
+                'port' => $listenerPort,
+                'upstream_host' => '127.0.0.1',
+                'upstream_port' => (int) $upstreamPort,
+            ]],
+        ]);
+
+        [$statusRelay, $statusTest] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+
+        $pid = pcntl_fork();
+        if ($pid === -1) {
+            self::markTestSkipped('pcntl_fork failed');
+        }
+
+        if ($pid === 0) {
+            // Child: the real command layer, websocket socket leg — one pass.
+            fclose($statusTest);
+            $exit = Artisan::call('teleframe:relay', ['--once' => true, '--socket' => 'websocket']);
+            @fwrite($statusRelay, (string) $exit);
+            fclose($statusRelay);
+            $this->childExit();
+        }
+
+        fclose($statusRelay);
+        $client = null;
+        $upstreamLeg = null;
+        try {
+            $deadline = microtime(true) + self::DEADLINE_S;
+            $client = $this->connectWithRetry($listenerPort, $deadline);
+            self::assertIsResource($client, 'client never reached the relay listener');
+
+            // RFC6455 opening handshake, then the obfuscated2 header + one
+            // encrypted payload as MASKED binary WS messages (browser shape).
+            $this->performHandshake($client);
+
+            $header = $this->syntheticHeader(5, 'intermediate');
+            $cipher = Obfuscated2Cipher::fromHeader($header);
+            $payload = 'ws-relay-cmd-roundtrip-payload';
+
+            $this->sendBinary($client, $header);
+            $this->sendBinary($client, $cipher->xcrypt($payload, true));
+
+            // The child's upstream resolver now dials the fake upstream DC.
+            $upstreamLeg = @stream_socket_accept($upstream, 5);
+            self::assertIsResource($upstreamLeg, 'relay child never connected upstream');
+
+            self::assertSame($payload, $this->readExact($upstreamLeg, strlen($payload), $deadline), 'upstream must receive the decrypted payload');
+
+            // Upstream → relay → client: reply, re-encrypted and re-framed
+            // as an unmasked WS binary message on the client leg.
+            $reply = 'ws-relay-cmd-echo-reply';
+            $this->writeAll($upstreamLeg, pack('V', strlen($reply)).$reply);
+            [$replyLen, $replyBody] = $this->readEncryptedBinaryFrame($client, $cipher, $deadline);
+            self::assertSame(strlen($reply), $replyLen);
+            self::assertSame($reply, $replyBody);
+
+            // Close both legs so the child's pump drains fully, serveOnce returns,
+            // and the child writes its exit status before we assert on it.
+            fclose($client);
+            $client = null;
+            fclose($upstreamLeg);
+            $upstreamLeg = null;
+
+            self::assertSame('0', $this->readStatus($statusTest, $deadline), 'relay command child must exit SUCCESS');
+        } finally {
+            if (is_resource($client)) {
+                fclose($client);
+            }
+            if (is_resource($upstreamLeg)) {
+                fclose($upstreamLeg);
+            }
+            fclose($upstream);
+            fclose($statusTest);
+            $this->reapChild($pid);
+        }
+    }
+
+    /**
+     * Performs the RFC6455 client side of the handshake against the command's
+     * websocket listener.
+     *
+     * @param  resource  $socket
+     */
+    private function performHandshake($socket): void
+    {
+        $key = base64_encode(random_bytes(16));
+        $this->writeAll($socket, "GET /apiws HTTP/1.1\r\n"
+            ."Host: 127.0.0.1\r\n"
+            ."Upgrade: websocket\r\n"
+            ."Connection: Upgrade\r\n"
+            ."Sec-WebSocket-Key: {$key}\r\n"
+            ."Sec-WebSocket-Version: 13\r\n"
+            ."\r\n");
+
+        $response = '';
+        $deadline = microtime(true) + 2.0;
+        while (! str_contains($response, "\r\n\r\n")) {
+            if (microtime(true) >= $deadline) {
+                throw new RuntimeException('RelayCommandTest: handshake response timed out');
+            }
+            $chunk = @fread($socket, 8192);
+            if ($chunk === false || $chunk === '') {
+                usleep(1000);
+
+                continue;
+            }
+            $response .= $chunk;
+        }
+
+        self::assertStringStartsWith('HTTP/1.1 101', $response, 'relay must answer 101 Switching Protocols');
+        self::assertStringContainsString(
+            WebSocketFrameCodec::acceptKey($key),
+            $response,
+            'relay must echo the computed Sec-WebSocket-Accept',
+        );
+    }
+
+    /**
+     * Sends $bytes as one masked WS binary message (RFC6455 client framing).
+     *
+     * @param  resource  $socket
+     */
+    private function sendBinary($socket, string $bytes): void
+    {
+        $this->writeAll($socket, WebSocketFrameCodec::frame(WebSocketFrameCodec::OPCODE_BINARY, $bytes, mask: true));
+    }
+
+    /**
+     * Reads the re-encrypted WS reply and returns the decrypted length+body.
+     *
+     * @param  resource  $socket
+     * @return array{int, string}
+     */
+    private function readEncryptedBinaryFrame($socket, Obfuscated2Cipher $cipher, float $deadline): array
+    {
+        $wire = '';
+        $frame = null;
+        while ($frame === null) {
+            if (microtime(true) >= $deadline) {
+                throw new RuntimeException('RelayCommandTest: WS reply frame timed out');
+            }
+            $chunk = @fread($socket, 8192);
+            if ($chunk === false || $chunk === '') {
+                usleep(1000);
+
+                continue;
+            }
+            $wire .= $chunk;
+            $frame = WebSocketFrameCodec::parseFrame($wire);
+        }
+
+        self::assertFalse($frame['masked'], 'server frames must NOT be masked');
+        self::assertSame(WebSocketFrameCodec::OPCODE_BINARY, $frame['opcode']);
+
+        $encrypted = $frame['payload'];
+        $length = unpack('V', $cipher->xcrypt(substr($encrypted, 0, 4), false))[1];
+
+        return [$length, $cipher->xcrypt(substr($encrypted, 4), false)];
     }
 
     /** @return resource|null */

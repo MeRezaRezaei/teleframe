@@ -9,15 +9,18 @@ use MeRezaRezaei\Teleframe\Backup\InMemoryVault;
 use MeRezaRezaei\Teleframe\Bus\RedisStreamSink;
 use MeRezaRezaei\Teleframe\Bus\RouteTable;
 use MeRezaRezaei\Teleframe\Bus\StreamSchema;
+use MeRezaRezaei\Teleframe\Core\MTProto\Transport\WebSocketFrameCodec;
+use MeRezaRezaei\Teleframe\Core\MTProto\Transport\WebSocketRelayServer;
 use MeRezaRezaei\Teleframe\Daemon\AccountWorker;
 use MeRezaRezaei\Teleframe\Handler\HandlerRegistry;
 use MeRezaRezaei\Teleframe\Handler\InMemoryCache;
 use MeRezaRezaei\Teleframe\Handler\Pipeline;
 use MeRezaRezaei\Teleframe\Handler\Update;
 use MeRezaRezaei\Teleframe\Handler\UpdateDispatcher;
-use MeRezaRezaei\Teleframe\Ingest\Events\UpdateStored;
 use MeRezaRezaei\Teleframe\Ingest\EntityAggregator;
+use MeRezaRezaei\Teleframe\Ingest\Events\UpdateStored;
 use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
+use MeRezaRezaei\Teleframe\Realtime\CentrifugoBridge;
 use MeRezaRezaei\Teleframe\Realtime\ChannelNames;
 use MeRezaRezaei\Teleframe\Realtime\HttpCentrifugoBridge;
 use MeRezaRezaei\Teleframe\Schema\Generator\SchemaRegenerator;
@@ -29,6 +32,7 @@ use MeRezaRezaei\Teleframe\Tests\Support\ArrayCache;
 use MeRezaRezaei\Teleframe\Tests\Support\ArrayContainer;
 use MeRezaRezaei\Teleframe\Tests\Support\ArrayRedis;
 use PHPUnit\Framework\TestCase;
+use Psr\SimpleCache\CacheInterface;
 
 /**
  * Mirrors bin/standalone-smoke.php: every merged module must be loadable and
@@ -52,14 +56,14 @@ final class PlainPhpLoadTest extends TestCase
 
     public function test_ingestor_constructs_without_laravel(): void
     {
-        $ingestor = new UpdateIngestor();
+        $ingestor = new UpdateIngestor;
 
         self::assertInstanceOf(UpdateIngestor::class, $ingestor);
     }
 
     public function test_public_face_constructs_from_ingest_singletons(): void
     {
-        $teleclient = new Teleclient(new UpdateIngestor(), new EntityAggregator());
+        $teleclient = new Teleclient(new UpdateIngestor, new EntityAggregator);
 
         self::assertInstanceOf(Teleclient::class, $teleclient);
     }
@@ -73,7 +77,7 @@ final class PlainPhpLoadTest extends TestCase
 
     public function test_bus_sink_and_route_table_bind_to_the_memory_double(): void
     {
-        $redis = new ArrayRedis();
+        $redis = new ArrayRedis;
 
         self::assertInstanceOf(RouteTable::class, new RouteTable($redis));
         self::assertInstanceOf(RedisStreamSink::class, new RedisStreamSink($redis, 42));
@@ -88,7 +92,7 @@ final class PlainPhpLoadTest extends TestCase
 
     public function test_backup_memory_vault_constructs(): void
     {
-        self::assertInstanceOf(InMemoryVault::class, new InMemoryVault());
+        self::assertInstanceOf(InMemoryVault::class, new InMemoryVault);
     }
 
     public function test_schema_loader_parses_without_config(): void
@@ -100,7 +104,7 @@ final class PlainPhpLoadTest extends TestCase
 
     public function test_schema_regenerator_loads_the_committed_sources(): void
     {
-        $scheme = (new SchemaRegenerator())->loadScheme(dirname(__DIR__, 2) . '/schema/sources');
+        $scheme = (new SchemaRegenerator)->loadScheme(dirname(__DIR__, 2).'/schema/sources');
 
         self::assertNotSame([], $scheme->types());
     }
@@ -121,9 +125,9 @@ final class PlainPhpLoadTest extends TestCase
 
     public function test_handler_stack_constructs_without_laravel(): void
     {
-        $registry = new HandlerRegistry();
-        $sends = new InMemoryCache();
-        $dispatcher = new UpdateDispatcher($registry, new Pipeline(), new ArrayContainer(), $sends);
+        $registry = new HandlerRegistry;
+        $sends = new InMemoryCache;
+        $dispatcher = new UpdateDispatcher($registry, new Pipeline, new ArrayContainer, $sends);
 
         self::assertInstanceOf(UpdateDispatcher::class, $dispatcher);
         self::assertInstanceOf(HandlerRegistry::class, $registry);
@@ -132,17 +136,17 @@ final class PlainPhpLoadTest extends TestCase
 
     public function test_fake_dispatcher_constructs_and_runs_the_real_pipeline(): void
     {
-        $registry = new HandlerRegistry();
+        $registry = new HandlerRegistry;
         $fired = 0;
         $registry->onMessage(static function (Update $u) use (&$fired): void {
             $fired++;
         });
-        $sends = new ArrayCache();
+        $sends = new ArrayCache;
 
         $fake = new FakeDispatcher(
             [['update' => ['_' => 'updateNewMessage'], 'account_id' => 7]],
             $registry,
-            new ArrayContainer(),
+            new ArrayContainer,
             $sends,
         );
         $result = $fake->run();
@@ -166,17 +170,17 @@ final class PlainPhpLoadTest extends TestCase
 
     public function test_centrifugo_bridge_interface_exists(): void
     {
-        self::assertTrue(interface_exists(\MeRezaRezaei\Teleframe\Realtime\CentrifugoBridge::class));
+        self::assertTrue(interface_exists(CentrifugoBridge::class));
     }
 
     public function test_teleframe_facade_constructs_without_laravel(): void
     {
-        $registry = new HandlerRegistry();
-        $sends = new ArrayCache();
-        $container = new ArrayContainer();
+        $registry = new HandlerRegistry;
+        $sends = new ArrayCache;
+        $container = new ArrayContainer;
         $container->set(HandlerRegistry::class, $registry);
-        $container->set(UpdateDispatcher::class, new UpdateDispatcher($registry, new Pipeline(), $container, $sends));
-        $container->set(\Psr\SimpleCache\CacheInterface::class, $sends);
+        $container->set(UpdateDispatcher::class, new UpdateDispatcher($registry, new Pipeline, $container, $sends));
+        $container->set(CacheInterface::class, $sends);
 
         $teleframe = new Teleframe($container);
         $fired = 0;
@@ -188,5 +192,28 @@ final class PlainPhpLoadTest extends TestCase
         self::assertInstanceOf(Teleframe::class, $teleframe);
         self::assertSame(1, $fired);
         self::assertCount(1, $results);
+    }
+
+    public function test_web_socket_frame_codec_loads_and_decodes_a_binary_frame(): void
+    {
+        self::assertTrue(class_exists(WebSocketFrameCodec::class));
+
+        $frame = WebSocketFrameCodec::frame(
+            WebSocketFrameCodec::OPCODE_BINARY,
+            'smoke-payload',
+        );
+        $parsed = WebSocketFrameCodec::parseFrame($frame);
+
+        self::assertNotNull($parsed);
+        self::assertSame('smoke-payload', $parsed['payload']);
+    }
+
+    public function test_web_socket_relay_server_constructs_without_connecting(): void
+    {
+        // Constructing must never dial the wire (same lazy rule as the
+        // RelayServer / AccountRelay seam).
+        $relay = new WebSocketRelayServer;
+
+        self::assertInstanceOf(WebSocketRelayServer::class, $relay);
     }
 }

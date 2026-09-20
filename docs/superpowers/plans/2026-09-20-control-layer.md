@@ -1,9 +1,7 @@
 # Control Layer — "sit in the middle"
 
 **Date:** 2026-09-20
-**Status:** IN PROGRESS — Waves A + B + Wave 1 landed at `1b21b016`; Wave 2 (relay terminal + listener + config + tests) landed at `c8fd1d38`
-(obfuscated2 relay transport, presence registry/controller, update stream,
-tgweb getDC hook); patched-GramJS transport terminal + Waves D/E deferred
+**Status:** IN PROGRESS — Waves A + B + Wave 1 landed at `1b21b016`; Wave 2 (relay terminal + listener + config + tests) landed at `c8fd1d38`; Wave C shape #2 (WebSocket `/apiws` terminal for browser clients) landed at `079e61c1`+ (`WebSocketFrameCodec`, `WebSocketRelayServer`, `teleframe:relay --socket=websocket`); patched-GramJS transport patch + Waves D/E deferred
 
 ## Goal (verbatim)
 
@@ -126,13 +124,36 @@ Control after Wave B), phpstan L5 clean, `bin/standalone-smoke.php` exit 0.
 
 ## Remaining (next waves)
 
-- **Wave C shape #2 — patched-GramJS WS/HTTP transport terminal (~1–2d):**
-  the true "connect to our system" path. The RelayServer obfuscated2 side
-  shipped in Wave 1; this is the *client-in*. Bridge the patched client's
-  WebSocket/HTTP transport directly into `EncryptedConnection` with a managed
-  vault session; multi-account switching = swap the scope resolver behind the
-  ticket. Relay JSON transport stays **design-only** until this terminal
-  exists (see Wave-1 decision above).
+- **Wave C shape #2 — client-in terminal landed (`079e61c1`+).** The browser
+  cannot dial raw TCP: the vendored GramJS client dials `wss://…/apiws`
+  (RFC6455) and runs the SAME obfuscated2 transport inside binary WS
+  messages (`PromisedWebSockets` concatenates frames into one byte stream —
+  verified against the vendored `TCPObfuscated.ts` + `PromisedWebSockets.ts`).
+  Landed:
+  - `src/Core/MTProto/Transport/WebSocketFrameCodec.php` — server-side
+    RFC6455: handshake parse + accept-key, frame build (unmasked server
+    frames), masked client-frame decode, extended lengths, incomplete-frame
+    boundary (callers loop-read), ping/pong/close surfaced to the caller.
+    Zero regex, per src/Core discipline. RFC6455 §1.3 accept-vector tested.
+  - `src/Core/MTProto/Transport/WebSocketRelayServer.php` — same shape as
+    `RelayServer` (listenHost/port/resolver/defaultDcId; silent; invalid
+    clients dropped): WS handshake → obfuscated2 header over the WS byte
+    stream → dcId route (default-DC fallback for the tgweb no-dc-id header)
+    → byte-stream pump (client frames decrypt → upstream; upstream encrypt →
+    re-frame as binary WS messages; ping→pong).
+  - `src/Teleframe/Daemon/RelayListener.php` widened to accept either
+    terminal; `teleframe:relay --socket=websocket` selects the WS terminal
+    per-account.
+  - Tests: `WebSocketFrameCodecTest` (10) + `WebSocketRelayServerTest` (3,
+    forked-child loopback, GramJS-shaped header over masked WS frames,
+    default-dc routing, bad-handshake drop) + WS case in `RelayCommandTest`
+    (real command layer end-to-end).
+  - Still deferred from Wave C shape #2: bridging the patched client's
+    transport directly into `EncryptedConnection` with a managed vault
+    session (observe/modify/filter path); the `--socket=websocket` terminal
+    is the relay ("accept-mode") path — it terminates obfuscated2 + routes
+    on dcId exactly like the raw-TCP terminal. `apiw1` (HTTP fallback, the
+    `HttpStream` transport in GramJS) is NOT yet served.
 - **Wave D — client patch + bake:**
   `tgweb-patches/0001-getdc-host-override.patch` + `build-tgweb.sh` shipped
   the `getDC()`/endpoint hook + bake path already; remaining work is the

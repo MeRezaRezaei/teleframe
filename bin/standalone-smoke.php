@@ -13,7 +13,7 @@ declare(strict_types=1);
  * below so the phpunit Standalone suite mirrors this proof.
  */
 
-require __DIR__ . '/../vendor/autoload.php';
+require __DIR__.'/../vendor/autoload.php';
 
 use Illuminate\Contracts\Events\Dispatcher as EventsDispatcher;
 use MeRezaRezaei\Teleframe\Backfill\BackfillWorker;
@@ -29,24 +29,31 @@ use MeRezaRezaei\Teleframe\Bus\RedisConnectionContract;
 use MeRezaRezaei\Teleframe\Bus\RedisStreamSink;
 use MeRezaRezaei\Teleframe\Bus\RouteTable;
 use MeRezaRezaei\Teleframe\Bus\StreamSchema;
+use MeRezaRezaei\Teleframe\Core\MTProto\Transport\WebSocketFrameCodec;
+use MeRezaRezaei\Teleframe\Core\MTProto\Transport\WebSocketRelayServer;
 use MeRezaRezaei\Teleframe\Daemon\AccountWorker;
+use MeRezaRezaei\Teleframe\Handler\HandlerMatcher;
 use MeRezaRezaei\Teleframe\Handler\HandlerRegistry;
 use MeRezaRezaei\Teleframe\Handler\InMemoryCache;
+use MeRezaRezaei\Teleframe\Handler\Middleware\EchoEliminator;
 use MeRezaRezaei\Teleframe\Handler\Pipeline;
 use MeRezaRezaei\Teleframe\Handler\Update;
 use MeRezaRezaei\Teleframe\Handler\UpdateDispatcher;
-use MeRezaRezaei\Teleframe\Ingest\Events\UpdateStored;
 use MeRezaRezaei\Teleframe\Ingest\EntityAggregator;
+use MeRezaRezaei\Teleframe\Ingest\Events\UpdateStored;
 use MeRezaRezaei\Teleframe\Ingest\IdentityLock;
 use MeRezaRezaei\Teleframe\Ingest\PayloadWalker;
 use MeRezaRezaei\Teleframe\Ingest\RouteIdempotency;
 use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
-use MeRezaRezaei\Teleframe\Schema\Generator\SchemaRegenerator;
-use MeRezaRezaei\Teleframe\Schema\Generator\TeleframeSchemeLoader;
+use MeRezaRezaei\Teleframe\Realtime\CentrifugoBridge;
 use MeRezaRezaei\Teleframe\Realtime\ChannelNames;
 use MeRezaRezaei\Teleframe\Realtime\HttpCentrifugoBridge;
+use MeRezaRezaei\Teleframe\Schema\Generator\SchemaRegenerator;
+use MeRezaRezaei\Teleframe\Schema\Generator\TeleframeSchemeLoader;
 use MeRezaRezaei\Teleframe\Teleclient;
 use MeRezaRezaei\Teleframe\Teleframe;
+use MeRezaRezaei\Teleframe\Testing\FakeDispatcher;
+use Psr\Container\ContainerInterface;
 use Psr\SimpleCache\CacheInterface;
 
 /** Minimal in-memory RedisConnectionContract double (no laravel redis). */
@@ -86,9 +93,15 @@ final class SmokeRedis implements RedisConnectionContract
         return $out;
     }
 
-    public function xack(string $stream, string $group, array $ids): int { return count($ids); }
+    public function xack(string $stream, string $group, array $ids): int
+    {
+        return count($ids);
+    }
 
-    public function hgetall(string $key): array { return $this->hashes[$key] ?? []; }
+    public function hgetall(string $key): array
+    {
+        return $this->hashes[$key] ?? [];
+    }
 
     public function hset(string $key, string $field, string $value): int
     {
@@ -126,11 +139,20 @@ final class SmokeRedis implements RedisConnectionContract
         return $removed;
     }
 
-    public function llen(string $key): int { return count($this->streams[$key] ?? []); }
+    public function llen(string $key): int
+    {
+        return count($this->streams[$key] ?? []);
+    }
 
-    public function hget(string $key, string $field): ?string { return $this->hashes[$key][$field] ?? null; }
+    public function hget(string $key, string $field): ?string
+    {
+        return $this->hashes[$key][$field] ?? null;
+    }
 
-    public function expire(string $key, int $seconds): bool { return true; }
+    public function expire(string $key, int $seconds): bool
+    {
+        return true;
+    }
 }
 
 /**
@@ -138,15 +160,14 @@ final class SmokeRedis implements RedisConnectionContract
  * resolves the singleton registry/dispatcher and shares ONE sends cache
  * between the facade's send path and the echo eliminator.
  */
-final class StackContainer implements \Psr\Container\ContainerInterface
+final class StackContainer implements ContainerInterface
 {
     private ?UpdateDispatcher $dispatcher = null;
 
     public function __construct(
         private readonly HandlerRegistry $registry,
         private readonly InMemoryCache $sends,
-    ) {
-    }
+    ) {}
 
     public function get(string $id): mixed
     {
@@ -157,10 +178,10 @@ final class StackContainer implements \Psr\Container\ContainerInterface
             return $this->sends;
         }
         if ($id === UpdateDispatcher::class) {
-            return $this->dispatcher ??= new UpdateDispatcher($this->registry, new Pipeline(), $this, $this->sends);
+            return $this->dispatcher ??= new UpdateDispatcher($this->registry, new Pipeline, $this, $this->sends);
         }
 
-        throw new \RuntimeException('smoke stack: ' . $id . ' not bound');
+        throw new RuntimeException('smoke stack: '.$id.' not bound');
     }
 
     public function has(string $id): bool
@@ -179,7 +200,10 @@ final class SmokeDispatcher implements EventsDispatcher
 
     public function listen($events, $listener = null): void {}
 
-    public function hasListeners($eventName): bool { return false; }
+    public function hasListeners($eventName): bool
+    {
+        return false;
+    }
 
     public function subscribe($subscriber): void {}
 
@@ -197,7 +221,10 @@ final class SmokeDispatcher implements EventsDispatcher
         return $halt ? $event : null;
     }
 
-    public function getListeners($eventName): array { return []; }
+    public function getListeners($eventName): array
+    {
+        return [];
+    }
 
     public function push($event, $payload = []): void {}
 
@@ -208,22 +235,21 @@ final class SmokeDispatcher implements EventsDispatcher
     public function forgetPushed(): void {}
 }
 
-$ingestor = new UpdateIngestor(events: new SmokeDispatcher());
-$entities = new EntityAggregator();
+$ingestor = new UpdateIngestor(events: new SmokeDispatcher);
+$entities = new EntityAggregator;
 
 $checks = [
     // Ingest
     'Ingest\UpdateStored loads' => static fn (): bool => class_exists(UpdateStored::class),
     'Ingest\UpdateStored is a plain DTO' => static fn (): bool => class_uses(UpdateStored::class) === [],
-    'Ingest\RouteIdempotency constructs' => static fn (): bool => new RouteIdempotency() instanceof RouteIdempotency,
+    'Ingest\RouteIdempotency constructs' => static fn (): bool => new RouteIdempotency instanceof RouteIdempotency,
     'Ingest\UpdateIngestor constructs (fake dispatcher)' => static fn (): bool => $ingestor instanceof UpdateIngestor,
     'Ingest\EntityAggregator constructs' => static fn (): bool => $entities instanceof EntityAggregator,
     'Ingest\IdentityLock loads' => static fn (): bool => class_exists(IdentityLock::class),
     'Ingest\PayloadWalker loads' => static fn (): bool => class_exists(PayloadWalker::class),
 
     // Public face
-    'Teleclient constructs (two ingestor singletons)' => static fn (): bool =>
-        new Teleclient($ingestor, $entities) instanceof Teleclient,
+    'Teleclient constructs (two ingestor singletons)' => static fn (): bool => new Teleclient($ingestor, $entities) instanceof Teleclient,
 
     // Bus
     'Bus\StreamSchema loads' => static fn (): bool => class_exists(StreamSchema::class),
@@ -233,13 +259,11 @@ $checks = [
         return StreamSchema::decode(StreamSchema::encode($entry)) === $entry;
     },
 
-    'Bus\RouteTable constructs (redis double)' => static fn (): bool =>
-        new RouteTable(new SmokeRedis()) instanceof RouteTable,
-    'Bus\RedisStreamSink constructs (redis double)' => static fn (): bool =>
-        new RedisStreamSink(new SmokeRedis(), 42) instanceof RedisStreamSink,
+    'Bus\RouteTable constructs (redis double)' => static fn (): bool => new RouteTable(new SmokeRedis) instanceof RouteTable,
+    'Bus\RedisStreamSink constructs (redis double)' => static fn (): bool => new RedisStreamSink(new SmokeRedis, 42) instanceof RedisStreamSink,
     'Bus\RedisStreamSink writes to the stream' => static function (): bool {
         $received = 0;
-        $redis = new SmokeRedis();
+        $redis = new SmokeRedis;
         $sink = new RedisStreamSink($redis, 42);
 
         $sink->handle(['_' => 'updateNewMessage', 'seq' => 9]);
@@ -248,14 +272,13 @@ $checks = [
     },
 
     // Backfill
-    'Backfill\FetchQueue constructs' => static fn (): bool => new FetchQueue() instanceof FetchQueue,
-    'Backfill\BackfillWorker constructs (scripted sleep)' => static fn (): bool =>
-        new BackfillWorker(10, 3600, static fn (int $s): bool => true) instanceof BackfillWorker,
+    'Backfill\FetchQueue constructs' => static fn (): bool => new FetchQueue instanceof FetchQueue,
+    'Backfill\BackfillWorker constructs (scripted sleep)' => static fn (): bool => new BackfillWorker(10, 3600, static fn (int $s): bool => true) instanceof BackfillWorker,
 
     // Backup
-    'Backup\VaultCrypto constructs' => static fn (): bool => new VaultCrypto() instanceof VaultCrypto,
-    'Backup\Chunker constructs' => static fn (): bool => new Chunker() instanceof Chunker,
-    'Backup\InMemoryVault constructs' => static fn (): bool => new InMemoryVault() instanceof InMemoryVault,
+    'Backup\VaultCrypto constructs' => static fn (): bool => new VaultCrypto instanceof VaultCrypto,
+    'Backup\Chunker constructs' => static fn (): bool => new Chunker instanceof Chunker,
+    'Backup\InMemoryVault constructs' => static fn (): bool => new InMemoryVault instanceof InMemoryVault,
     'Backup\BackupRunner loads' => static fn (): bool => class_exists(BackupRunner::class),
     'Backup\Pruner loads' => static fn (): bool => class_exists(Pruner::class),
     'Backup\Restorer loads' => static fn (): bool => class_exists(Restorer::class),
@@ -268,8 +291,8 @@ $checks = [
         return $scheme !== null && $scheme->types() !== [];
     },
     'Schema\SchemaRegenerator::loadScheme (committed sources)' => static function (): bool {
-        $regenerator = new SchemaRegenerator();
-        $scheme = $regenerator->loadScheme(__DIR__ . '/../schema/sources');
+        $regenerator = new SchemaRegenerator;
+        $scheme = $regenerator->loadScheme(__DIR__.'/../schema/sources');
 
         return $scheme->types() !== [];
     },
@@ -278,7 +301,7 @@ $checks = [
     'Daemon\AccountWorker constructs (injected factories, no wire)' => static fn (): bool => new AccountWorker(
         ['account_id' => 1, 'flood_cap_seconds' => 3600],
         static function (): void {
-            throw new \RuntimeException('scope factory invoked — smoke never touches the wire');
+            throw new RuntimeException('scope factory invoked — smoke never touches the wire');
         },
         null,
         static fn (int $s): bool => true,
@@ -286,20 +309,20 @@ $checks = [
 
     // Handler (Phase 3)
     'Handler substrate constructs (registry/pipeline/update/dispatcher/cache)' => static function (): bool {
-        $registry = new HandlerRegistry();
-        $dispatcher = new UpdateDispatcher($registry, new Pipeline(), new StackContainer($registry, new InMemoryCache()), new InMemoryCache(), []);
+        $registry = new HandlerRegistry;
+        $dispatcher = new UpdateDispatcher($registry, new Pipeline, new StackContainer($registry, new InMemoryCache), new InMemoryCache, []);
 
         return Update::fromBus(['_' => 'x'], 1) instanceof Update
             && $dispatcher instanceof UpdateDispatcher;
     },
     'FakeRunningMode drives the REAL pipeline plain-PHP' => static function (): bool {
-        $registry = new HandlerRegistry();
+        $registry = new HandlerRegistry;
         $fired = 0;
         $registry->onMessage(static function (Update $u) use (&$fired): void {
             $fired++;
         });
-        $sends = new InMemoryCache();
-        $fake = new \MeRezaRezaei\Teleframe\Testing\FakeDispatcher(
+        $sends = new InMemoryCache;
+        $fake = new FakeDispatcher(
             [['update' => ['_' => 'updateNewMessage'], 'account_id' => 7]],
             $registry,
             new StackContainer($registry, $sends),
@@ -310,18 +333,18 @@ $checks = [
         return $fired === 1 && count($result['dispatched']) === 1;
     },
     'Q2 echo elimination in the REAL pipeline (plain-PHP)' => static function (): bool {
-        $registry = new HandlerRegistry();
+        $registry = new HandlerRegistry;
         $fired = 0;
         $registry->onMessage(static function (?Update $u) use (&$fired): void {
             $fired++;
         });
-        $sends = new InMemoryCache();
-        $eliminator = new \MeRezaRezaei\Teleframe\Handler\Middleware\EchoEliminator(
+        $sends = new InMemoryCache;
+        $eliminator = new EchoEliminator(
             $sends,
-            new \MeRezaRezaei\Teleframe\Handler\HandlerMatcher($registry),
+            new HandlerMatcher($registry),
         );
         $eliminator->remember(7, ['random_id' => 'r-1']);
-        $fake = new \MeRezaRezaei\Teleframe\Testing\FakeDispatcher(
+        $fake = new FakeDispatcher(
             [['update' => ['_' => 'updateNewMessage', 'random_id' => 'r-1'], 'account_id' => 7]],
             $registry,
             new StackContainer($registry, $sends),
@@ -332,9 +355,9 @@ $checks = [
         return $fired === 0; // echo eliminated before the handler ran
     },
     'Teleframe facade composes + onMessage + run (plain-PHP)' => static function (): bool {
-        $registry = new HandlerRegistry();
-        $sends = new InMemoryCache();
-        $teleframe = new \MeRezaRezaei\Teleframe\Teleframe(new StackContainer($registry, $sends));
+        $registry = new HandlerRegistry;
+        $sends = new InMemoryCache;
+        $teleframe = new Teleframe(new StackContainer($registry, $sends));
         $fired = 0;
         $teleframe->onMessage(static function (?Update $u) use (&$fired): void {
             $fired++;
@@ -344,19 +367,15 @@ $checks = [
         return $fired === 1;
     },
     // Realtime (Phase 4)
-    'Realtime\ChannelNames accountUpdates format' => static fn (): bool =>
-        ChannelNames::accountUpdates(42) === 'account:42:updates',
-    'Realtime\ChannelNames accountMessages format' => static fn (): bool =>
-        ChannelNames::accountMessages(42, 99) === 'account:42:messages:99',
-    'Realtime\HttpCentrifugoBridge constructs' => static fn (): bool =>
-        new HttpCentrifugoBridge('http://localhost:8000/api', 'key', 'secret') instanceof HttpCentrifugoBridge,
-    'Realtime\CentrifugoBridge interface exists' => static fn (): bool =>
-        interface_exists(\MeRezaRezaei\Teleframe\Realtime\CentrifugoBridge::class),
+    'Realtime\ChannelNames accountUpdates format' => static fn (): bool => ChannelNames::accountUpdates(42) === 'account:42:updates',
+    'Realtime\ChannelNames accountMessages format' => static fn (): bool => ChannelNames::accountMessages(42, 99) === 'account:42:messages:99',
+    'Realtime\HttpCentrifugoBridge constructs' => static fn (): bool => new HttpCentrifugoBridge('http://localhost:8000/api', 'key', 'secret') instanceof HttpCentrifugoBridge,
+    'Realtime\CentrifugoBridge interface exists' => static fn (): bool => interface_exists(CentrifugoBridge::class),
 
     'Facade send writes the elimination registry; echo consumed by dispatcher' => static function (): bool {
-        $registry = new HandlerRegistry();
-        $sends = new InMemoryCache();
-        $teleframe = new \MeRezaRezaei\Teleframe\Teleframe(new StackContainer($registry, $sends));
+        $registry = new HandlerRegistry;
+        $sends = new InMemoryCache;
+        $teleframe = new Teleframe(new StackContainer($registry, $sends));
         $fired = 0;
         $teleframe->onMessage(static function (?Update $u) use (&$fired): void {
             $fired++;
@@ -366,19 +385,42 @@ $checks = [
 
         return $fired === 0; // the recorded send's echo never re-entered the handler
     },
+
+    // Relay terminal (Wave C): RFC6455 codec + WS obfuscated2 terminal
+    'WebSocketFrameCodec decodes a built binary frame' => static function (): bool {
+        $frame = WebSocketFrameCodec::frame(
+            WebSocketFrameCodec::OPCODE_BINARY,
+            'smoke-payload',
+        );
+        $parsed = WebSocketFrameCodec::parseFrame($frame);
+
+        return $parsed !== null && $parsed['payload'] === 'smoke-payload';
+    },
+    'WebSocketRelayServer constructs without dialing (injected resolver)' => static function (): bool {
+        $relay = new WebSocketRelayServer(
+            '127.0.0.1',
+            4443,
+            static function (int $dcId, string $protocol): void {
+                throw new RuntimeException('resolver invoked — smoke never dials');
+            },
+        );
+
+        return $relay instanceof WebSocketRelayServer;
+    },
 ];
 
 $failed = false;
 foreach ($checks as $label => $check) {
     try {
         $ok = $check();
-    } catch (\Throwable $e) {
+    } catch (Throwable $e) {
         printf("  ✗ %s — %s: %s\n", $label, $e::class, $e->getMessage());
         $failed = true;
+
         continue;
     }
     printf("%s %s\n", $ok ? '  ✓' : '  ✗', $label);
-    $failed = $failed || !$ok;
+    $failed = $failed || ! $ok;
 }
 
 exit($failed ? 1 : 0);
