@@ -8,6 +8,7 @@ use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\Artisan;
 use MeRezaRezaei\Teleframe\Core\MTProto\Transport\Obfuscated2Cipher;
 use MeRezaRezaei\Teleframe\Laravel\Console\RelayCommand;
+use MeRezaRezaei\Teleframe\Tests\Core\MTProto\Transport\Obfuscated2CodecTest;
 use MeRezaRezaei\Teleframe\Tests\Schema\TestCase;
 use RuntimeException;
 
@@ -32,11 +33,6 @@ final class RelayCommandTest extends TestCase
         // testbench kernel is never left without it.
         $this->app->make(Kernel::class)->registerCommand(new RelayCommand);
     }
-
-    private const NONCE = "\x41\x42\x43\x44\x45\x46\x47\x48\x49\x4A\x4B\x4C\x4D\x4E\x4F\x50"
-        ."\x51\x52\x53\x54\x55\x56\x57\x58\x59\x5A\x5B\x5C\x5D\x5E\x5F\x60";
-
-    private const IV = "\x61\x62\x63\x64\x65\x66\x67\x68\x69\x6A\x6B\x6C\x6D\x6E\x6F\x70";
 
     private const DEADLINE_S = 2.0;
 
@@ -177,17 +173,14 @@ final class RelayCommandTest extends TestCase
         return (int) $port;
     }
 
+    /**
+     * Builds a client-shaped 64-byte obfuscated2 header (GramJS initHeader
+     * semantics): nonce at 0-8, raw key window at 8-56, tag+dcId+padding
+     * encrypted under the from-client keystream at offset 56.
+     */
     private function syntheticHeader(int $dcId, string $protocol): string
     {
-        $tag = $protocol === 'intermediate' ? "\xEF\xEF\xEF\xEF" : "\xEE\xEE\xEE\xEE";
-        $protocolByte = $protocol === 'intermediate' ? "\xEF" : "\xEE";
-
-        return substr_replace(substr_replace(
-            $tag.str_repeat("\x00", 52).$protocolByte.str_repeat("\x00", 3).chr($dcId).str_repeat("\x00", 3),
-            self::NONCE,
-            8,
-            32,
-        ), self::IV, 40, 16);
+        return Obfuscated2CodecTest::clientHeader($dcId, $protocol);
     }
 
     /** @param resource $socket */

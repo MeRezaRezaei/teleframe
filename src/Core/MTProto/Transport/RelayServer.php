@@ -76,10 +76,12 @@ class RelayServer
      * silently; the loop keeps living.
      *
      * @param  resource  $server  the listening socket from listen()
+     * @param  float  $acceptTimeoutSeconds  stream_socket_accept timeout
+     *                                       (a short tick lets stop-flag loops poll)
      */
-    public function serveOnce($server): void
+    public function serveOnce($server, float $acceptTimeoutSeconds = 30): void
     {
-        $client = @stream_socket_accept($server, 30);
+        $client = @stream_socket_accept($server, $acceptTimeoutSeconds);
         if (! is_resource($client)) {
             return;
         }
