@@ -1,7 +1,9 @@
 # Control Layer — "sit in the middle"
 
 **Date:** 2026-09-20
-**Status:** IN PROGRESS — Waves A + B landed; transports deferred (next window)
+**Status:** IN PROGRESS — Waves A + B + Wave 1 landed at `1b21b016`; Wave 2 (relay terminal + listener + config + tests) landed at `c8fd1d38`
+(obfuscated2 relay transport, presence registry/controller, update stream,
+tgweb getDC hook); patched-GramJS transport terminal + Waves D/E deferred
 
 ## Goal (verbatim)
 
@@ -76,30 +78,71 @@ Phase 1 (serve telegram-tt / Web A at `/tg`) shipped 2026-09-20
   endpoint; no session string.
 - Tests: `tests/Teleframe/Control/AccountRelayTest.php` (5).
 
+### Wave 1 — obfuscated2 relay transport + presence (`1b21b016`)
+
+Delivered the obfuscated2 transport the plan called out (Wave C shape #1) and
+the presence/moderation surface.
+
+- `src/Core/MTProto/Transport/Obfuscated2Codec.php` +
+  `Obfuscated2Cipher.php` + `Obfuscated2Exception.php` + `RelayServer.php` —
+  MTProxy-style 64-byte header parse/validate (unknown-tag →
+  `Obfuscated2Exception`), no-secret AES-256-CTR key derivation, single
+  connection `stream_select` pump, dcId-routed upstream
+  (`tcp://dc{dcId}.telegram.org:443`), invalid-header/interrupted clients
+  exit silently (catch → close sockets, never crash the accept loop).
+  Loopback-tested only (no live wire).
+- `src/Laravel/Services/RelayScope.php` + `RelaySessionResolver.php` +
+  `RelayFactory.php` — vault session → `TeleframeClient::user` scope; context
+  fixed at build time, scope is a **lazy closure** (constructing never reads
+  the vault, never builds a client, never dials); session strings never
+  logged/returned.
+- `src/Teleframe/Control/RelaySession.php` + `RelaySessionRegistry.php` —
+  PSR-16-backed presence registry, key `relay:session:{accountId}`, **TTL
+  300s** by default, refreshed on each heartbeat.
+- `src/Laravel/Http/Controllers/Dashboard/RelayPresenceController.php` +
+  routes in `DashboardRoutes.php` — `GET accounts/{id}/presence` and
+  `POST accounts/{id}/presence/touch` (heartbeat).
+- `src/Teleframe/Control/AccountUpdateStream.php` — bus update → INBOUND
+  `RelayMessage` → filters → publisher; `start`/`next`/`stop` + registry
+  hooks; fakes-only tests.
+- `tgweb-patches/0001-getdc-host-override.patch` + `bin/build-tgweb.sh` —
+  `getTelegramWebLiveEndpoint()`/`getTelegramWebLiveUrl()` added beside
+  `getDisplayName` (`src/lib/gramjs/Utils.ts` choke point): runtime
+  `window.TELEGRAM_WEB_LIVE_ENDPOINT` wins, else build-time bake via
+  `TELEGRAM_WEB_LIVE_ENDPOINT`/`TG_DC_HOST` envs; **unset → stock Telegram
+  endpoints, byte-identical default**.
+- **Wave-2 design decision (recorded, not coded):** the relay JSON transport
+  is **NOT patched**. `tgweb-patches/README.md` documents it as design only —
+  patching would invent a wire format no client-addressable endpoint speaks;
+  revisit after the transport terminal (Wave-C shape #2) exists.
+- Tests: six new files (`Obfuscated2CodecTest`, `RelayServerTest`,
+  `RelayPresenceTest`, `RelayFactoryTest`, `RelaySessionResolverTest`,
+  `AccountUpdateStreamTest`) — 31 tests, 117 assertions on the wave-1 track,
+  verified at `1b21b016`; commit suite-level gates: 37 tests/134 assertions,
+  phpstan 0, smoke exit 0.
+
 Gates after each wave: full phpunit green (1203 tests after Wave A, +5
 Control after Wave B), phpstan L5 clean, `bin/standalone-smoke.php` exit 0.
 
 ## Remaining (next waves)
 
-- **Wave C — relay transport (the big one):** PHP endpoint terminating the
-  patched client's connection. Two viable shapes per research:
-  1. obfuscated2 relay: `stream_socket_server` + AES-CTR
-     (`aes-256-ctr`, openssl present) + obfuscated2 header parse/validate
-     (64-byte header; tag `efefefef`/`eeeeeeee`/`dddddddd`; dcId at
-     bytes 60–62; keys = SHA256(header[8:40] ‖ secret) / reversed; IVs
-     header[40:56]) + reuse `FrameCodec::receiveAbridgedMessage`/`PacketCodec`
-     upstream (~3–4d).
-  2. patched-GramJS WS/HTTP transport bridging directly into
-     `EncryptedConnection` with a managed vault session (~1–2d) — the true
-     "connect to our system" path; multi-account switching = swap the
-     scope resolver behind the ticket.
-- **Wave D — client patch + bake:** `getDC()` override + transport patch in
-  `tgweb/`, rebuild dist with `TG_DC_HOST` (worker bundle
-  `dist/worker-*.js` carries the baked hosts; runtime dist patching is not
-  viable). Requires `TELEGRAM_API_ID`/`HASH` build env.
+- **Wave C shape #2 — patched-GramJS WS/HTTP transport terminal (~1–2d):**
+  the true "connect to our system" path. The RelayServer obfuscated2 side
+  shipped in Wave 1; this is the *client-in*. Bridge the patched client's
+  WebSocket/HTTP transport directly into `EncryptedConnection` with a managed
+  vault session; multi-account switching = swap the scope resolver behind the
+  ticket. Relay JSON transport stays **design-only** until this terminal
+  exists (see Wave-1 decision above).
+- **Wave D — client patch + bake:**
+  `tgweb-patches/0001-getdc-host-override.patch` + `build-tgweb.sh` shipped
+  the `getDC()`/endpoint hook + bake path already; remaining work is the
+  Wave-C shape-#2 transport patch as a second tgweb patch, and the actual
+  dist rebuild. Requires `TELEGRAM_API_ID`/`HASH` build env.
 - **Wave E — presence/switch UX:** `/accounts/{slug}/live` presence feed on
   the existing Centrifugo bridge (`account:{id}:updates` channels); account
-  switch in the dashboard shell.
+  switch in the dashboard shell. The presence **registry + API half** landed
+  in Wave 1 (`RelayPresenceController`, `RelaySessionRegistry`); feed
+  plumbing + shell switch remain.
 
 ## Constraints
 
