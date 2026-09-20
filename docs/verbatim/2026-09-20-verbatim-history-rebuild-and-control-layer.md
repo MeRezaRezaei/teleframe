@@ -1,0 +1,101 @@
+# Verbatim — 2026-09-20 (verbatim history rebuild and control layer)
+
+> Source: user (role=user) text parts from main-agent sessions (build/goal/codeg) in opencode for this repo (directories: teleframe, teleframe-psr3, teleframe-automation-6-run-47, teleframe-automation-7-run-48). Extracted 2026-09-20 from `~/.local/share/opencode/opencode.db` (read-only). Stored byte-for-byte; nothing paraphrased or trimmed. Spelling left as the user wrote it.
+
+**Sessions in this day:** 3 · **verbatim entries:** 28
+
+## Session: Finding parallel async sub-agent skills
+- opencode session id: `ses_f4260557fffeSUyt2I4Ljtn4La`
+- agent: `goal` · created: 2026-09-20 07:17:16 UTC
+
+`07:17:16 UTC`
+> read the executing plan the writing plan the sub agent driven skill and find tdhe skill that lets you know how to make paralel  async sub agent driven with possible sub agent more than one step sub agent i mean the sub agent calling another sub agent for maximum speed of production i need you to read the curernt skills about these things and searching the npx skill market for ffinding better skills for doing soemthing like this and tell me what you found
+
+`07:28:01 UTC`
+> install them read them and finally i need a master akill tha refrences them as how it should work for me i have several paralel agent with high toekn per second and the thing is i want them to work orgnized and parael ansyc using mulit subagent to let me take advantage from they being fast and deal with the dissadvantsge of them low 200 k context window and the final step is integrating with the goal plugin it means the agent recives agoal from me and i call it to do it with this new skill we are goin to make and continues doing it until the goal fullfiles and for managing context uses two stratgy one make more subagents for sub tasks and two using knowldge mem as the ultimate memeroy of system that it sould use to be able to make it throgh for this you must read the knowldge mem skills too to let you put them in proper place
+
+`07:33:55 UTC`
+> yes
+
+`07:34:58 UTC`
+> yes
+
+`07:41:17 UTC`
+> ok i need to store the new skill in my npx npm github i dont know somewhere and stores it for later and also storing all realted skills it usese or used to make th master one
+
+`07:43:23 UTC`
+> ?
+
+`07:51:32 UTC`
+> ok and the requiremets are having knowldge mem working having opencode goal plugin and codeg as opencode goal runner i just want to make sure these are there only answer me if the read me says this
+
+`07:54:15 UTC`
+> ok do the github chores for it make a ralse config tech and so on so the thing really becomes somethign and lisence is mit
+
+`07:58:58 UTC`
+> why open hands is added tom y repo ?? only tell me the reason
+
+`08:01:18 UTC`
+> fix the shit open hand and remove it from my github too
+
+`08:03:35 UTC`
+> fix the shit open hand and remove it from my github too
+
+`08:05:50 UTC`
+> i dont need you to change other repos only manae the curernt one we here workin on
+
+`08:07:21 UTC`
+> hey delete the repo on my gh acocunt and racraete it since still the open hand is there as ocntributor
+
+`08:16:50 UTC`
+> good now the final step is this is how i work and my skill should follow this i make some raw log text for my porjects and i ask my ai to sotre my full verbatim in the repo as raw verbatim and only fixes the spelling in case i have one so there should be always a verbatim in docs and the goal of the sysem find meaning only when you read the verbatim but the verbatim is full of detials one after the other and one round of ai cant cover full of them also not sasarily a subagent needs to read the verbatim its for the main agent most of the times but verbatim is the raw thing in my mind that i said to my agent as what i think and two thing we shoudl manage is one after a context compaction agent should not lost the way but it would if it does not know the verbatim so the main agent the one that is cotrolling the rest should always read the verbatim each time a context compaction happens and the goal of the work is threfore driven from the verbatim and adjusted with what has happend until now this way agent wont lose the path to my goal and i need this skill to be aware and work like this
+
+`08:23:48 UTC`
+> is it done?
+
+`08:26:54 UTC`
+> i restarted the open code now lets do a smoke test
+
+`08:33:38 UTC`
+> ok its time to use the skill to make sure the skill does not include my personal info it seems you made a lot of them there
+
+`08:36:58 UTC`
+> ok its time to use the skill to make sure the skill does not include my personal info it seems you made a lot of them there
+
+`08:38:01 UTC`
+> ok its time to use the skill to make sure the skill does not include my personal info it seems you made a lot of them there
+
+## Session: Find past verbatim history in repo and chats
+- opencode session id: `ses_f42066417ffeCCWIS4k5rvS4Vt`
+- agent: `goal` · created: 2026-09-20 08:41:48 UTC
+
+`08:41:48 UTC`
+> use the goal skill and first i need you to find out all my past verbatim in this repo and chats inside codeg or opencode that has been done for this repo so the verbatim hostory remakes
+
+`09:00:25 UTC`
+> where is the verbatims ??
+
+`09:01:34 UTC`
+> the place is verbatim is not important just read the skill set goal and continue
+
+`09:07:21 UTC`
+> the place is verbatim is not important just read the skill set goal and continue
+
+`09:17:41 UTC`
+> hey when one goal is done you shold not stop it the verbatim contains the next goal you should only change the goal and ocntinue
+
+`09:31:40 UTC`
+> hey when one goal is done you shold not stop it the verbatim contains the next goal you should only change the goal and ocntinue
+
+`09:36:10 UTC`
+> hey when one goal is done you shold not stop it the verbatim contains the next goal you should only change the goal and ocntinue
+
+## Session: Resume session ses_f42066417ffeCCWIS4k5rvS4Vt
+- opencode session id: `ses_f41d0a883ffen5qffhDJWVPN6G`
+- agent: `goal` · created: 2026-09-20 09:43:14 UTC
+
+`09:43:14 UTC`
+> this is the last broken session for this project i need yo uto find it read it and continue it ses_f42066417ffeCCWIS4k5rvS4Vt
+
+`09:47:13 UTC`
+> do you mean the verbatim is done?
