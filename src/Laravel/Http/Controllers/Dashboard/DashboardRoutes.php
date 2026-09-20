@@ -63,6 +63,10 @@ final class DashboardRoutes
             $router->get('accounts', [AccountsController::class, 'index'])->name('teleframe.accounts.index');
             $router->delete('accounts/{id}', [AccountsController::class, 'destroy'])->whereNumber('id')->name('teleframe.accounts.destroy');
 
+            // Control layer: per-account relay ticket (mint + single-use redeem).
+            $router->post('accounts/{id}/ticket', [RelayTicketController::class, 'store'])->whereNumber('id')->name('teleframe.accounts.ticket');
+            $router->post('relay/redeem', [RelayTicketController::class, 'redeem'])->name('teleframe.relay.redeem');
+
             // Telegram phone-login flow (stateful, parked in cache).
             $router->post('telegram/start', [TelegramLoginController::class, 'start'])->name('teleframe.telegram.start');
             $router->post('telegram/verify', [TelegramLoginController::class, 'verify'])->name('teleframe.telegram.verify');

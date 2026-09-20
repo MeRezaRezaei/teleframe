@@ -164,6 +164,12 @@ return [
         'api_hash' => env('TELEGRAM_API_HASH'),
         'dist_path' => env('TELEGRAM_WEB_DIST'),
         'prefix' => env('TELEGRAM_WEB_PREFIX', 'tg'),
+        // Control layer ("sit in the middle"): where a patched web client
+        // connects to OUR relay instead of Telegram's DCs. Empty = not yet
+        // provisioned; the accounts API then omits the live_endpoint field.
+        'live_endpoint' => env('TELEGRAM_WEB_LIVE_ENDPOINT'),
+        // Lifetime of a minted per-account relay ticket (single-use).
+        'ticket_ttl_minutes' => (int) env('TELEGRAM_RELAY_TICKET_TTL_MINUTES', 10),
     ],
 
     /*

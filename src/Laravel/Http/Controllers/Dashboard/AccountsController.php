@@ -24,7 +24,14 @@ final class AccountsController extends Controller
             ->map(fn (TelegramAccount $account): array => self::payload($account))
             ->values();
 
-        return response()->json(['accounts' => $accounts]);
+        $payload = ['accounts' => $accounts];
+
+        $endpoint = config('teleframe.telegram_web.live_endpoint');
+        if (is_string($endpoint) && $endpoint !== '') {
+            $payload['live_endpoint'] = $endpoint;
+        }
+
+        return response()->json($payload);
     }
 
     public function destroy(Request $request, int $id): JsonResponse
