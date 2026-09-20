@@ -49,7 +49,7 @@ public function handle(): void
     // Each worker owns its Client + connection + salt,
     // built from the encrypted session string it alone loads:
     $sessionString = Crypt::decryptString($account->telegram_session);
-    $user = TP::fromSession($sessionString);
+    $user = TF::fromSession($sessionString);
 
     (new UpdatePollerService(new RedisStreamSink()))
         ->pollUser($user, pts: $account->pts, date: $account->date, qts: $account->qts);
@@ -65,7 +65,7 @@ TelegramAccount::query()->pluck('id')->each(
 
 Because `maxTime`/`timeout` are `0`, each job polls until Horizon restarts it on deploy. The poller's `stop()` and its interruptible backoff sleep (`UpdatePollerService::MAX_BACKOFF_SECONDS`) keep shutdowns and FLOOD_WAIT windows well-behaved inside those long-lived workers.
 
-For **bots**, the same layout applies — swap `pollUser()` for `pollBot(TP::bot($account->bot_token))`, one process per bot token.
+For **bots**, the same layout applies — swap `pollUser()` for `pollBot(TF::bot($account->bot_token))`, one process per bot token.
 
 ---
 
@@ -117,7 +117,7 @@ $results['me'][0]['id'];   // key => decoded result, input key order preserved
 $results['state']['pts'];  // each result is the same decoded array call() returns
 
 // Or via the service passthrough on the default user scope:
-TP::callMany([...]);       // MeRezaRezaei\Teleframe\Laravel\Services\TeleframeClient::callMany
+TF::callMany([...]);       // MeRezaRezaei\Teleframe\Laravel\Services\TeleframeClient::callMany
 ```
 
 **Live-measured** (production DC4, warm connection, 2026-08-29, `php examples/batch-bench.php`):

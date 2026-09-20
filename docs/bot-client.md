@@ -92,7 +92,7 @@ use MeRezaRezaei\Teleframe\Laravel\Facades\TF;
 Event::listen(TelegramUpdateReceived::class, function (TelegramUpdateReceived $event) {
     $msg = $event->getMessage();
     if ($msg && ($msg['text'] ?? '') === '/start') {
-        TP::bot($event->botToken)->sendMessage($msg['chat']['id'], 'Hello! Bot is live on Teleframe.');
+        TF::bot($event->botToken)->sendMessage($msg['chat']['id'], 'Hello! Bot is live on Teleframe.');
     }
 });
 ```
@@ -107,7 +107,7 @@ You can also run your bots directly over Telegram's native binary **MTProto 2.0 
 use MeRezaRezaei\Teleframe\Laravel\Facades\TF;
 use MeRezaRezaei\Teleframe\Core\Types\InputPeer;
 
-$botMtproto = TP::botMtproto('123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11');
+$botMtproto = TF::botMtproto('123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11');
 $botMtproto->login();
 
 // Send message via native MTProto 2.0
