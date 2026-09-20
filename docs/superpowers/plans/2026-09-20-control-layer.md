@@ -1,7 +1,7 @@
 # Control Layer — "sit in the middle"
 
 **Date:** 2026-09-20
-**Status:** IN PROGRESS — Waves A + B + Wave 1 landed at `1b21b016`; Wave 2 (relay terminal + listener + config + tests) landed at `c8fd1d38`; Wave C shape #2 (WebSocket `/apiws` terminal for browser clients) landed at `079e61c1`+ (`WebSocketFrameCodec`, `WebSocketRelayServer`, `teleframe:relay --socket=websocket`); patched-GramJS transport patch + Waves D/E deferred
+**Status:** IN PROGRESS — Waves A + B + Wave 1 landed at `1b21b016`; Wave 2 (relay terminal + listener + config + tests) landed at `c8fd1d38`; Wave C shape #2 (WebSocket `/apiws` terminal for browser clients) landed at `f4d4ff9a` (`WebSocketFrameCodec`, `WebSocketRelayServer`, `teleframe:relay --socket=websocket`); patched-GramJS transport patch + Waves D/E deferred
 
 ## Goal (verbatim)
 
@@ -124,7 +124,7 @@ Control after Wave B), phpstan L5 clean, `bin/standalone-smoke.php` exit 0.
 
 ## Remaining (next waves)
 
-- **Wave C shape #2 — client-in terminal landed (`079e61c1`+).** The browser
+- **Wave C shape #2 — client-in terminal landed (`f4d4ff9a`).** The browser
   cannot dial raw TCP: the vendored GramJS client dials `wss://…/apiws`
   (RFC6455) and runs the SAME obfuscated2 transport inside binary WS
   messages (`PromisedWebSockets` concatenates frames into one byte stream —
