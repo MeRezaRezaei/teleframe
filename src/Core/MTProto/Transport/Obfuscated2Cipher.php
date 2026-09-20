@@ -14,8 +14,14 @@ namespace MeRezaRezaei\Teleframe\Core\MTProto\Transport;
  *
  *   - xcrypt($data, fromClient: true)  — data received FROM the client is
  *     decrypted with decrypt_key/decrypt_iv before it is relayed upstream;
+ *     the client encrypted its 64-byte header through this direction first
+ *     and kept only the encrypted tail, so the header already consumed the
+ *     first 64 keystream bytes — construct via parseHeader()/fromHeader()
+ *     (or seedHeaderBytes(64)) so payload traffic continues at offset 64.
  *   - xcrypt($data, fromClient: false) — upstream plaintext is encrypted with
- *     encrypt_key/encrypt_iv on its way back to the client.
+ *     encrypt_key/encrypt_iv on its way back to the client (offset 0 — the
+ *     server-side header the client decrypts its tail with is the from-client
+ *     keystream, not this one).
  *
  * Own PSR-4 file (not a sibling in Obfuscated2Codec.php) because composer's
  * optimized classmap only autoloads the class whose name matches the file.
@@ -36,36 +42,25 @@ final class Obfuscated2Cipher
         private readonly string $encryptIv,
     ) {}
 
-    public static function fromHeader(string $header): self
+    /**
+     * @param  array{dc_id: int, protocol: string, decryptKey: string, encryptKey: string, decryptIv: string, encryptIv: string}  $parsed
+     */
+    public static function fromParsedHeader(array $parsed): self
     {
-        $parsed = Obfuscated2Codec::parseHeader($header);
-
-        return new self(
+        $cipher = new self(
             $parsed['decryptKey'],
             $parsed['encryptKey'],
             $parsed['decryptIv'],
             $parsed['encryptIv'],
         );
+        $cipher->fromClientFed = Obfuscated2Codec::HEADER_SIZE;
+
+        return $cipher;
     }
 
-    public function decryptKey(): string
+    public static function fromHeader(string $header): self
     {
-        return $this->decryptKey;
-    }
-
-    public function encryptKey(): string
-    {
-        return $this->encryptKey;
-    }
-
-    public function decryptIv(): string
-    {
-        return $this->decryptIv;
-    }
-
-    public function encryptIv(): string
-    {
-        return $this->encryptIv;
+        return self::fromParsedHeader(Obfuscated2Codec::parseHeader($header));
     }
 
     /**
@@ -81,10 +76,10 @@ final class Obfuscated2Cipher
         }
 
         if ($fromClient) {
-            $out = self::ctrXor($data, $this->decryptKey, $this->decryptIv, $this->fromClientFed);
+            $out = self::xcryptAt($data, $this->decryptKey, $this->decryptIv, $this->fromClientFed);
             $this->fromClientFed += $length;
         } else {
-            $out = self::ctrXor($data, $this->encryptKey, $this->encryptIv, $this->toClientFed);
+            $out = self::xcryptAt($data, $this->encryptKey, $this->encryptIv, $this->toClientFed);
             $this->toClientFed += $length;
         }
 
@@ -100,7 +95,7 @@ final class Obfuscated2Cipher
      * re-issuing a counter already consumed. Straightforward string functions
      * only — zero regex, per the src/Core discipline.
      */
-    private static function ctrXor(string $data, string $key, string $iv, int $offset): string
+    public static function xcryptAt(string $data, string $key, string $iv, int $offset): string
     {
         $length = strlen($data);
         $skip = $offset & 0x0F;

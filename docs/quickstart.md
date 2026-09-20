@@ -16,10 +16,10 @@ Copy-paste recipes against real Teleframe APIs. Every snippet assumes `use MeRez
 ```php
 use MeRezaRezaei\Teleframe\Laravel\Facades\TF;
 
-TP::bot()->sendMessage(chatId: '@mychannel', text: 'Deploy finished ✅');
+TF::bot()->sendMessage(chatId: '@mychannel', text: 'Deploy finished ✅');
 
 // custom token at runtime (multi-bot):
-TP::bot('123456:ABC-DEF...')->sendMessage(chatId: 987654321, text: 'Direct ping');
+TF::bot('123456:ABC-DEF...')->sendMessage(chatId: 987654321, text: 'Direct ping');
 ```
 
 **.env:** `TELEGRAM_BOT_TOKEN=...`
@@ -38,7 +38,7 @@ php artisan teleframe:login --phone=+1234567890
 
 ```php
 // 2. Anywhere in Laravel — reads TELEGRAM_USER_SESSION + API creds from .env
-$user = TP::user();
+$user = TF::user();
 
 $user->sendMessage(peer: '@mychannel', text: 'Hello from my own account!');
 
@@ -70,9 +70,9 @@ $history = $user->call('messages.getHistory', [
 > ```
 >
 > ```php
-> $user = TP::userFromVault('main');          // user (MTProto session)
-> $bot = TP::botFromVault('my-bot');          // bot (HTTP token-only)
-> $mtBot = TP::botFromVault('my-bot', 'mtproto'); // bot over MTProto
+> $user = TF::userFromVault('main');          // user (MTProto session)
+> $bot = TF::botFromVault('my-bot');          // bot (HTTP token-only)
+> $mtBot = TF::botFromVault('my-bot', 'mtproto'); // bot over MTProto
 > ```
 
 ---
@@ -124,7 +124,7 @@ $name = $decrypted['personal_details']['first_name']; // verified identity data
 **When:** upload files to Telegram straight from S3/MinIO/local disk — never fully in memory (512 KB parts, big-file path automatic > 10 MB).
 
 ```php
-$user = TP::user();
+$user = TF::user();
 $fileId = random_int(1, PHP_INT_MAX);
 $md5 = hash_init('md5');
 foreach (\MeRezaRezaei\Teleframe\Laravel\Media\StorageMedia::readFromDisk('exports/report.pdf', disk: 's3') as $part) {

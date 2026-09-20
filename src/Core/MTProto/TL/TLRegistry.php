@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Core\MTProto\TL;
 
 use InvalidArgumentException;
+use MeRezaRezaei\Teleframe\Core\MTProto\TL\Schema\UserScopeSchema;
+use MeRezaRezaei\Teleframe\Schema\SchemaArtifacts;
 
 /**
  * Constructor-name ↔ CRC32-id registry built from canonical TL schema lines.
@@ -19,7 +21,7 @@ use InvalidArgumentException;
  */
 class TLRegistry
 {
-    public const VECTOR = 0x1cb5c415;
+    public const VECTOR = 0x1CB5C415;
 
     /** @var array<string, int> name => id */
     protected static array $ids = [];
@@ -174,7 +176,7 @@ class TLRegistry
             self::register($line);
         }
         // Full constructor closure for the documented scope methods (layer 227)
-        foreach (\MeRezaRezaei\Teleframe\Core\MTProto\TL\Schema\UserScopeSchema::LINES as $line) {
+        foreach (UserScopeSchema::LINES as $line) {
             self::register($line);
         }
 
@@ -184,11 +186,11 @@ class TLRegistry
         // documentAttributeVideo fields overrunning into string bytes).
         foreach (['api_full.tl', 'mtproto_full.tl'] as $file) {
             try {
-                $path = \MeRezaRezaei\Teleframe\Schema\SchemaArtifacts::source($file);
+                $path = SchemaArtifacts::source($file);
             } catch (\Throwable) {
-                $path = __DIR__ . '/../../../schema/sources/' . $file;
+                $path = __DIR__.'/../../../schema/sources/'.$file;
             }
-            if (!is_file($path)) {
+            if (! is_file($path)) {
                 continue;
             }
             foreach (file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $raw) {
@@ -196,7 +198,7 @@ class TLRegistry
                 if ($line === '' || $line[0] === '/' || str_starts_with($line, '---')) {
                     continue;
                 }
-                if (!str_contains($line, '#') || str_contains($line, '{')) {
+                if (! str_contains($line, '#') || str_contains($line, '{')) {
                     // id-less cosmetic lines: curated SCHEMA owns them;
                     // brace `{X:Type}` generic wrappers are hand-built at call sites.
                     continue;
@@ -208,7 +210,6 @@ class TLRegistry
                 try {
                     self::register($line);
                 } catch (\Throwable $e) {
-                    if (getenv('TL_BOOT_DEBUG')) { @file_put_contents('/tmp/opencode/tl-skipped.log', $line . ' ||| ' . $e->getMessage() . "\n", FILE_APPEND); }
                     continue; // generic wrapper lines ({X:Type}) are hand-built at call sites
                 }
             }
@@ -240,6 +241,7 @@ class TLRegistry
         $space = strpos($line, ' ');
         $firstToken = $space === false ? $line : substr($line, 0, $space);
         $hash = strpos($firstToken, '#');
+
         return $hash === false ? $firstToken : substr($firstToken, 0, $hash);
     }
 
@@ -261,18 +263,20 @@ class TLRegistry
     public static function id(string $constructorName): int
     {
         self::boot();
-        if (!isset(static::$ids[$constructorName])) {
+        if (! isset(static::$ids[$constructorName])) {
             throw new InvalidArgumentException("TLRegistry: unknown constructor '{$constructorName}'");
         }
+
         return static::$ids[$constructorName];
     }
 
     public static function signature(string $constructorName): string
     {
         self::boot();
-        if (!isset(static::$signatures[$constructorName])) {
+        if (! isset(static::$signatures[$constructorName])) {
             throw new InvalidArgumentException("TLRegistry: unknown constructor '{$constructorName}'");
         }
+
         return static::$signatures[$constructorName];
     }
 
@@ -283,12 +287,14 @@ class TLRegistry
     public static function signatureOf(string $name): ParsedSignature
     {
         self::boot();
+
         return static::$parsed[$name] ?? throw new InvalidArgumentException("TLRegistry: unknown constructor '{$name}'");
     }
 
     public static function nameOf(int $id): ?string
     {
         self::boot();
+
         return static::$names[$id] ?? null;
     }
 
@@ -299,6 +305,6 @@ class TLRegistry
      */
     public static function crc32Canonical(string $line): int
     {
-        return (int)sprintf('%u', crc32($line));
+        return (int) sprintf('%u', crc32($line));
     }
 }
