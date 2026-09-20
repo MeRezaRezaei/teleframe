@@ -382,9 +382,9 @@ class Client
             return $this->session;
         }
 
-        $plain = PlainConnection::connect($host, $port);
+        $plain = PlainConnection::connect($host, $port, logger: $this->logger);
         try {
-            $generated = AuthKeyFactory::generate($plain, $this->session->dcId);
+            $generated = AuthKeyFactory::generate($plain, $this->session->dcId, $this->logger);
             $this->logger->info('teleframe.mtproto.handshake.ok', [
                 'dc' => $this->session->dcId ?? 2,
             ]);
@@ -430,7 +430,7 @@ class Client
         }
         try {
             $socket = StreamSocket::createConnection($host, $port, logger: $this->logger);
-            FrameCodec::writeInit($socket);
+            FrameCodec::writeInit($socket, $this->logger);
         } catch (RuntimeException $e) {
             throw new RuntimeException("MTProto connect to {$host}:{$port} failed: ".$e->getMessage(), 0, $e);
         }

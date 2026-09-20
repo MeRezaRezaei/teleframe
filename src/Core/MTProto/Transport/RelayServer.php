@@ -11,7 +11,9 @@ use RuntimeException;
  * layer's transport scaffold (the other, /apiws, serves the browser).
  *
  * Terminates a stock MTProxy-style client: reads the 64-byte obfuscated2
- * header (no secret, "accept" mode), routes on the DC id at byte 60, then
+ * header (no secret, "accept" mode), routes on the little-endian int16 DC
+ * id at decrypted bytes 60-62 (falling back to the configured default DC
+ * when the client wrote none), then
  * pumps a bidirectional byte stream between the client and an upstream TCP
  * peer. Client ciphertext is decrypted with the from-client key pair before
  * it is written upstream; upstream plaintext is encrypted with the
@@ -29,23 +31,32 @@ class RelayServer
     /** @var callable(int, string): resource */
     private readonly mixed $upstreamResolver;
 
+    private readonly ?int $defaultDcId;
+
     /**
      * @param  string  $listenHost  bind host (loopback by default)
      * @param  int  $port  bind port; 0 asks the OS for an ephemeral port
      * @param  callable(int $dcId, string $protocol): resource|null|null  $upstreamResolver
      *                                                                                       injectable upstream connector (tests supply a loopback peer);
      *                                                                                       null resolves to the real dc{id}.telegram.org:443 host
+     * @param  int|null  $defaultDcId  fallback DC for clients that leave bytes
+     *                                 60-62 of the header random (the vendored
+     *                                 Telegram Web client writes no dc id); null
+     *                                 disables the fallback and out-of-range DCs
+     *                                 are rejected
      */
     public function __construct(
         private readonly string $listenHost = '127.0.0.1',
         private readonly int $port = 443,
         ?callable $upstreamResolver = null,
+        ?int $defaultDcId = null,
     ) {
         $this->upstreamResolver = $upstreamResolver ?? static function (int $dcId, string $protocol) {
             $socket = @stream_socket_client("tcp://dc{$dcId}.telegram.org:443", $errno, $errstr, 3.0);
 
             return $socket === false ? null : $socket;
         };
+        $this->defaultDcId = $defaultDcId;
     }
 
     /** @return resource a listening TCP server socket */
@@ -78,12 +89,17 @@ class RelayServer
             $header = self::readExact($client, Obfuscated2Codec::HEADER_SIZE);
             $parsed = Obfuscated2Codec::parseHeader($header);
 
-            $upstream = ($this->upstreamResolver)($parsed['dc_id'], $parsed['protocol']);
+            $dcId = $this->resolveDcId($parsed['dc_id']);
+            if ($dcId === null) {
+                return;
+            }
+
+            $upstream = ($this->upstreamResolver)($dcId, $parsed['protocol']);
             if (! is_resource($upstream)) {
                 return;
             }
 
-            $cipher = Obfuscated2Cipher::fromHeader($header);
+            $cipher = Obfuscated2Cipher::fromParsedHeader($parsed);
             $this->pump(
                 $client,
                 static fn (string $bytes): string => $cipher->xcrypt($bytes, true),
@@ -113,6 +129,20 @@ class RelayServer
         } finally {
             fclose($server);
         }
+    }
+
+    /**
+     * Header-decoded DC ids out of the accepted range (or absent, when the
+     * client left bytes 60-62 random) fall back to the configured default
+     * DC; without one, null rejects the connection.
+     */
+    private function resolveDcId(int $headerDcId): ?int
+    {
+        if ($headerDcId >= 1 && $headerDcId <= 150) {
+            return $headerDcId;
+        }
+
+        return $this->defaultDcId;
     }
 
     /**

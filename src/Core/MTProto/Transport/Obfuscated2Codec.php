@@ -5,26 +5,33 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Core\MTProto\Transport;
 
 /**
- * The obfuscated2 (MTProxy-style) transport codec — the transport-level side
+ * The obfuscated2 (MTProto-style) transport codec — the transport-level side
  * of the control layer's relay terminal for NATIVE/desktop clients that can
  * speak raw TCP (browser clients cannot; they use /apiws, see the plans).
  *
- * Wire shape (no secret): a client opens a TCP connection and sends exactly
- * 64 header bytes:
+ * Wire shape (no secret — the "accept" mode; matches the Telegram transport
+ * obfuscation spec as implemented by TDesktop/MTProxy/GramJS): the client
+ * opens a TCP connection and sends exactly 64 header bytes:
  *
- *   - bytes 0-3   big-endian tag: 0xEEEEEEEE=abridged, 0xEFEFEFEF=intermediate,
+ *   - bytes 0-7   random (first byte must not be 0xef; bytes 0-4 must not
+ *                 collide with a plain-transport init marker; bytes 4-8
+ *                 must not be all zero)
+ *   - bytes 8-56  48 random bytes the keys are derived from
+ *   - bytes 56-60 protocol tag, ENCRYPTED with the from-client keystream:
+ *                 0xEFEFEFEF=abridged, 0xEEEEEEEE=intermediate,
  *                 0xDDDDDDDD=secure-intermediate
- *   - bytes 8-40  32 random bytes the keys are derived from
- *   - bytes 40-56 the 16-byte IV
- *   - byte 56     protocol byte: 0xEE=abridged, 0xEF=intermediate, 0xDD=secure
- *   - byte 60     DC id (bytes 61-63 are the padding the client chose)
+ *   - bytes 60-62 DC id as little-endian int16, ENCRYPTED likewise
+ *   - bytes 62-64 random padding, ENCRYPTED likewise
  *
- * Key/IV derivation (no secret — the "accept" mode; THESE ARE CONTRACTS):
- *   decrypt_key = SHA256(header[8:40])       encrypt_key = SHA256(reverse(header[8:40]))
- *   decrypt_iv  = header[40:56]              encrypt_iv  = reverse(header[40:56])
+ * Key/IV derivation (no secret):
+ *   from-client (server decrypt): key = header[8:40],   iv = header[40:56]
+ *   to-client   (server encrypt): key = rev[0:32],      iv = rev[32:48]
+ *     where rev = reverse(header[8:56]) — one 48-byte blob reversal
  *
- * AES-256-CTR, counter starts at zero and advances monotonically per
- * direction for the whole TCP connection. Straightforward string functions
+ * The encrypted tail is decrypted with the from-client AES-256-CTR keystream
+ * at offset 56 (the client encrypts the full 64-byte header with its
+ * to-server cipher and keeps only bytes 56-64), so payload traffic continues
+ * at keystream offset 64 in that direction. Straightforward string functions
  * only — zero regex, per the src/Core discipline.
  */
 class Obfuscated2Codec
@@ -37,18 +44,11 @@ class Obfuscated2Codec
 
     public const PROTOCOL_SECURE_INTERMEDIATE = 'secure-intermediate';
 
-    /** @var array<string, string> tag (bytes 0-3) per protocol, big-endian */
+    /** @var array<string, string> encrypted tag (header bytes 56-60) per protocol */
     private const TAGS = [
-        self::PROTOCOL_ABRIDGED => "\xEE\xEE\xEE\xEE",
-        self::PROTOCOL_INTERMEDIATE => "\xEF\xEF\xEF\xEF",
+        self::PROTOCOL_ABRIDGED => "\xEF\xEF\xEF\xEF",
+        self::PROTOCOL_INTERMEDIATE => "\xEE\xEE\xEE\xEE",
         self::PROTOCOL_SECURE_INTERMEDIATE => "\xDD\xDD\xDD\xDD",
-    ];
-
-    /** @var array<string, string> protocol byte at offset 56 per protocol */
-    private const PROTOCOL_BYTES = [
-        self::PROTOCOL_ABRIDGED => "\xEE",
-        self::PROTOCOL_INTERMEDIATE => "\xEF",
-        self::PROTOCOL_SECURE_INTERMEDIATE => "\xDD",
     ];
 
     /**
@@ -63,8 +63,8 @@ class Obfuscated2Codec
      *     encryptIv: string,
      * }
      *
-     * @throws Obfuscated2Exception on wrong length, unknown tag, or a tag that
-     *                              contradicts the protocol byte at offset 56
+     * @throws Obfuscated2Exception on wrong length or an encrypted tag that
+     *                              matches no known transport
      */
     public static function parseHeader(string $header): array
     {
@@ -74,30 +74,49 @@ class Obfuscated2Codec
             );
         }
 
-        $tag = substr($header, 0, 4);
+        // Raw key material: one 48-byte window, read forward for the
+        // from-client direction and reversed as a whole for the to-client
+        // direction (per the transport obfuscation spec).
+        $window = substr($header, 8, 48);
+        $reversed = strrev($window);
+
+        $decryptKey = substr($window, 0, 32);
+        $decryptIv = substr($window, 32, 16);
+        $encryptKey = substr($reversed, 0, 32);
+        $encryptIv = substr($reversed, 32, 16);
+
+        // The tail (bytes 56-64) travels encrypted with the from-client
+        // keystream at offset 56 — the client ran its whole 64-byte header
+        // through the cipher and kept only the encrypted tail.
+        $tail = Obfuscated2Cipher::xcryptAt(
+            substr($header, 56, 8),
+            $decryptKey,
+            $decryptIv,
+            56,
+        );
+
+        $tag = substr($tail, 0, 4);
         $protocol = array_search($tag, self::TAGS, true);
         if ($protocol === false) {
             throw new Obfuscated2Exception(
-                'Obfuscated2Codec: invalid obfuscated2 magic — unknown tag 0x'.bin2hex($tag)
+                'Obfuscated2Codec: invalid obfuscated2 magic — decrypted tag 0x'.bin2hex($tag)
             );
         }
 
-        $protocolByte = $header[56];
-        if ($protocolByte !== self::PROTOCOL_BYTES[$protocol]) {
-            throw new Obfuscated2Exception(
-                'Obfuscated2Codec: tag 0x'.bin2hex($tag).' contradicts protocol byte 0x'.bin2hex($protocolByte)
-            );
+        // DC id: little-endian int16 at decrypted bytes 60-62 (test DCs can
+        // be negative; bytes 62-64 are padding the client chose).
+        $dcId = unpack('v', substr($tail, 4, 2))[1];
+        if ($dcId > 0x7FFF) {
+            $dcId -= 0x10000;
         }
-
-        $random = substr($header, 8, 32);
 
         return [
-            'dc_id' => ord($header[60]),
+            'dc_id' => $dcId,
             'protocol' => $protocol,
-            'decryptKey' => hash('sha256', $random, true),
-            'encryptKey' => hash('sha256', strrev($random), true),
-            'decryptIv' => substr($header, 40, 16),
-            'encryptIv' => strrev(substr($header, 40, 16)),
+            'decryptKey' => $decryptKey,
+            'encryptKey' => $encryptKey,
+            'decryptIv' => $decryptIv,
+            'encryptIv' => $encryptIv,
         ];
     }
 }
