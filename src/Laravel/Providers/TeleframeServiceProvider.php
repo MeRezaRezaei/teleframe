@@ -36,6 +36,7 @@ use MeRezaRezaei\Teleframe\Laravel\Console\IngestGateCommand;
 use MeRezaRezaei\Teleframe\Laravel\Console\LoginCommand;
 use MeRezaRezaei\Teleframe\Laravel\Console\PollCommand;
 use MeRezaRezaei\Teleframe\Laravel\Console\RegenerateCommand;
+use MeRezaRezaei\Teleframe\Laravel\Console\RelayCommand;
 use MeRezaRezaei\Teleframe\Laravel\Console\SchemaAuditCommand;
 use MeRezaRezaei\Teleframe\Laravel\Console\SchemaUpdateCommand;
 use MeRezaRezaei\Teleframe\Laravel\Console\VaultAddAccountCommand;
@@ -360,6 +361,7 @@ class TeleframeServiceProvider extends ServiceProvider
                 BackfillCommand::class,
                 BackupCommand::class,
                 DaemonCommand::class,
+                RelayCommand::class,
             ]);
 
             $this->loadMigrationsFrom(dirname(__DIR__).'/Migrations');

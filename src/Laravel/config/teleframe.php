@@ -174,6 +174,29 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Relay daemon (obfuscated2 transport terminal — `teleframe:relay`)
+    |--------------------------------------------------------------------------
+    |
+    | One RelayListener per `accounts` entry. Each listener serves obfuscated2
+    | clients (the patched tgweb getDC() choke point) and terminates them at
+    | the account's real Telegram DC: dc{dc_id}.telegram.org:443 unless
+    | `upstream_host` / `upstream_port` override it (loopback testing).
+    |
+    | 'port_base': base port for listeners without their own `port`;
+    |             0 = ephemeral (each listener binds a free port).
+    */
+    'relay' => [
+        'enabled' => env('TELEGRAM_RELAY_ENABLED', false),
+        'listen_host' => env('TELEGRAM_RELAY_LISTEN_HOST', '127.0.0.1'),
+        'port_base' => (int) env('TELEGRAM_RELAY_PORT_BASE', 0),
+        'upstream_host' => env('TELEGRAM_RELAY_UPSTREAM'),
+        'upstream_port' => (int) env('TELEGRAM_RELAY_UPSTREAM_PORT', 443),
+        // ['account_id' => int, 'dc_id' => int, 'port' => int?, 'upstream_host' => string?, 'upstream_port' => int?]
+        'accounts' => [],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Schema Mirror (regeneration sources + curated migration dial)
     |--------------------------------------------------------------------------
     */

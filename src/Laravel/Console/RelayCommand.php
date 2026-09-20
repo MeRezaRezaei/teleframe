@@ -1,0 +1,164 @@
+<?php
+
+declare(strict_types=1);
+
+namespace MeRezaRezaei\Teleframe\Laravel\Console;
+
+use Closure;
+use Illuminate\Console\Command;
+use MeRezaRezaei\Teleframe\Core\MTProto\Transport\RelayServer;
+use MeRezaRezaei\Teleframe\Daemon\RelayListener;
+use Psr\Log\LoggerInterface;
+use Throwable;
+
+/**
+ * artisan teleframe:relay — the obfuscated2 relay terminal daemon.
+ *
+ * Reads config('teleframe.relay'): every entry in `accounts` runs one
+ * RelayListener whose upstream is the account's real Telegram DC
+ * (dc{id}.telegram.org:443, overridable per account via `upstream_host` /
+ * globally via `upstream_host` + `upstream_port`). The listeners only serve
+ * obfuscated2 clients that can mint a relay ticket (vault scope) — the
+ * tgweb getDC() patch points patched web clients here.
+ *
+ * SIGINT/SIGTERM stop the listeners gracefully when pcntl is available.
+ * `--once` runs a single bounded accept pass per listener and exits.
+ */
+class RelayCommand extends Command
+{
+    protected $signature = 'teleframe:relay
+        {--once : Run one bounded accept pass per listener and exit}
+        {--host= : Override the relay listen host}
+        {--account= : Restrict to a single account config (account_id)}';
+
+    protected $description = 'Obfuscated2 relay daemon: per-account listeners, upstream = real DC';
+
+    /** @var Closure(string, int, callable(int, string): (resource|null)): RelayServer */
+    private $serverFactory;
+
+    private ?LoggerInterface $logger;
+
+    public function __construct(
+        ?callable $serverFactory = null,
+        ?LoggerInterface $logger = null,
+    ) {
+        parent::__construct();
+
+        $this->serverFactory = $serverFactory ?? static fn (string $host, int $port, callable $resolver): RelayServer => new RelayServer($host, $port, $resolver);
+        $this->logger = $logger;
+    }
+
+    public function handle(): int
+    {
+        $config = config('teleframe.relay', []);
+
+        if (! ($config['enabled'] ?? false)) {
+            $this->components->error('Relay is disabled. Set config("teleframe.relay.enabled") to true (TELEGRAM_RELAY_ENABLED=true).');
+
+            return self::FAILURE;
+        }
+
+        $accounts = $config['accounts'] ?? [];
+        if ($accounts === [] || ! is_array($accounts)) {
+            $this->components->error('No relay accounts configured. Add entries to config("teleframe.relay.accounts").');
+            $this->line("Example: ['accounts' => [['account_id' => 123456, 'dc_id' => 2, 'port' => 8443]]]");
+
+            return self::FAILURE;
+        }
+
+        $optionAccount = $this->option('account');
+        if ($optionAccount !== null) {
+            $accounts = array_values(array_filter(
+                $accounts,
+                static fn (array $account): bool => (string) ($account['account_id'] ?? '') === (string) $optionAccount,
+            ));
+            if ($accounts === []) {
+                $this->components->error("No relay account '{$optionAccount}' configured.");
+
+                return self::FAILURE;
+            }
+        }
+
+        $host = (string) $this->option('host') ?: (string) ($config['listen_host'] ?? '127.0.0.1');
+        $defaultUpstreamHost = $config['upstream_host'] ?? null;
+        $defaultUpstreamPort = (int) ($config['upstream_port'] ?? 443);
+        $portBase = (int) ($config['port_base'] ?? 0);
+
+        $listeners = [];
+        foreach (array_values($accounts) as $index => $account) {
+            $dcId = (int) ($account['dc_id'] ?? 1);
+            $port = (int) ($account['port'] ?? $portBase + $index);
+            $upstreamHost = $account['upstream_host'] ?? $defaultUpstreamHost;
+            $upstreamPort = (int) ($account['upstream_port'] ?? $defaultUpstreamPort);
+            $upstreamDisplay = $upstreamHost ?? "dc{$dcId}.telegram.org";
+
+            $listeners[] = new RelayListener(
+                ($this->serverFactory)($host, $port, $this->upstreamResolver($dcId, $upstreamHost, $upstreamPort)),
+                $this->logger,
+            );
+
+            $this->components->twoColumnDetail(
+                sprintf('account %s', (string) ($account['account_id'] ?? $index)),
+                sprintf('dc%d listener %s:%d → upstream %s:%d', $dcId, $host, $port, $upstreamDisplay, $upstreamPort),
+            );
+        }
+
+        // Surface bind failures before entering the loop.
+        foreach ($listeners as $listener) {
+            try {
+                $listener->listenSocket();
+            } catch (Throwable $e) {
+                $this->components->error("Relay listener failed to bind: {$e->getMessage()}");
+
+                return self::FAILURE;
+            }
+        }
+
+        if ($this->option('once')) {
+            foreach ($listeners as $listener) {
+                $listener->runPass();
+            }
+
+            return self::SUCCESS;
+        }
+
+        $stop = function () use (&$listeners): void {
+            foreach ($listeners as $listener) {
+                $listener->stop();
+            }
+        };
+
+        if (\function_exists('pcntl_async_signals')) {
+            pcntl_async_signals(true);
+            @pcntl_signal(SIGINT, $stop);
+            @pcntl_signal(SIGTERM, $stop);
+        }
+
+        $this->components->info('Relay terminal listening. Ctrl+C to stop.');
+        while (true) {
+            $alive = false;
+            foreach ($listeners as $listener) {
+                $alive = $listener->runPass() || $alive;
+            }
+            if (! $alive) {
+                break;
+            }
+        }
+
+        $this->components->info('Relay terminal stopped.');
+
+        return self::SUCCESS;
+    }
+
+    /** Pins a listener to its account's DC; upstream host/port overridable for loopback tests. */
+    private function upstreamResolver(int $accountDcId, ?string $hostOverride, int $portOverride): Closure
+    {
+        $host = $hostOverride ?? "dc{$accountDcId}.telegram.org";
+
+        return static function (int $dcId, string $protocol) use ($host, $portOverride) {
+            $socket = @stream_socket_client("tcp://{$host}:{$portOverride}", $errno, $errstr, 3.0);
+
+            return $socket === false ? null : $socket;
+        };
+    }
+}
