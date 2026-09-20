@@ -1,0 +1,145 @@
+# tgweb-patches — relay patches for the vendored telegram-web client
+
+Patches in this directory are applied on top of the bare `tgweb/` checkout
+(upstream `Ajaxy/telegram-tt`, HEAD `9cb10b2`), by
+`bin/build-tgweb.sh`, before `npm run build`. They let the browser client
+connect THROUGH this package's relay instead of Telegram's own servers, gated
+on an endpoint flag so the default build behaves byte-for-byte like stock.
+
+Owned by W2 (this dir is tracked in the parent repo; `tgweb/` stays
+gitignored).
+
+## Patch list
+
+| Patch | What it does |
+| --- | --- |
+| `0001-getdc-host-override.patch` | Live-endpoint override for the DC selection + connection-address path. When the endpoint flag is set, every DC resolves to the relay endpoint for the chosen transports; when it is unset the stock `zws{N}.web.telegram.org` / `apiws` / `apiw1` behavior is unchanged. |
+| `0002-relay-json-transport.patch` | DOES NOT EXIST as code. See the "JSON relay transport — feasibility design" section below; a JSON wire transport is not implementable within the current client shape, so we document the design instead of shipping a broken patch. |
+
+### 0001 — live-endpoint override (5 source files, minimal)
+
+Flag resolution (highest wins):
+
+1. `globalThis.TELEGRAM_WEB_LIVE_ENDPOINT` — runtime global. On the main
+   thread this is `window.TELEGRAM_WEB_LIVE_ENDPOINT`; the code reads
+   `globalThis`, so the same gate also works wherever GramJS executes.
+2. Build-time bake: env `TELEGRAM_WEB_LIVE_ENDPOINT` (or `TG_DC_HOST`) at
+   `vite build` time. `bin/build-tgweb.sh` forwards these into the build env;
+   `vite.config.ts` maps them to `TG_TELEGRAM_WEB_LIVE_ENDPOINT`, which is
+   statically inlined into BOTH the main bundle and the worker bundle.
+
+Changes:
+
+- `src/lib/gramjs/Utils.ts` — `getDC()` (the single DC choke point,
+  `src/lib/gramjs/Utils.ts:182` stock) now returns the relay host/port when
+  the flag is set (`parseTelegramWebLiveEndpoint`), and unchanged DCs
+  otherwise. Adds exported helpers `getTelegramWebLiveEndpoint()` and
+  `getTelegramWebLiveUrl(transportScheme)`. All five `zws{N}` DC ids resolve
+  to the one relay endpoint — the relay routes per ticket/account server-side,
+  so the `downloadDC`/`-1` distinction is intentionally dropped while relayed.
+- `src/lib/gramjs/extensions/PromisedWebSockets.ts` — `getWebSocketLink()`
+  (`:81` stock) returns the relay URL verbatim when the flag is set and the
+  endpoint is a `ws(s)` target (or a bare hostname → `wss://{host}/apiws`);
+  otherwise stock `wss://{host}:{port}/apiws[_test][_premium]`.
+- `src/lib/gramjs/extensions/HttpStream.ts` — `HttpStream.getURL()` (`:67`
+  stock) same override for the HTTP long-poll transport (`https://{host}/apiw1`
+  for a bare hostname; `http(s)` endpoints used verbatim).
+- `vite.config.ts` — adds `TG_TELEGRAM_WEB_LIVE_ENDPOINT` to the `setViteEnv`
+  block (`:174`) so `import.meta.env.TG_TELEGRAM_WEB_LIVE_ENDPOINT` is a real
+  build-time constant.
+- `src/@types/global.d.ts` — types the new `ImportMetaEnv` key.
+
+Scheme handling: a `wss://` endpoint only drives the WebSocket transport (the
+HTTP fallback keeps its stock URL so it can still reach `apiw1`); an `https://`
+endpoint only drives the HTTP transport. This mirrors the existing
+dual-transport design where the WS connection is primary
+(`TelegramClient.ts:319-334`: `_connection` = `ConnectionTCPObfuscated`,
+`_fallbackConnection` = `HttpConnection`).
+
+## How to build with them
+
+LIVE GATE — a full dist rebuild requires real Telegram credentials and is NOT
+performed in CI or by default:
+
+```bash
+# 1. Create credentials at my.telegram.org (the same pair the engine uses is fine).
+
+# 2. Bake the relay endpoint into the bundle AND point it at the relay:
+TELEGRAM_API_ID=12345 TELEGRAM_API_HASH=abcdef \
+TELEGRAM_WEB_LIVE_ENDPOINT='wss://relay.example.com/apiws' \
+./bin/build-tgweb.sh
+# TG_DC_HOST='relay.example.com' is accepted as an alias for the bare-host form.
+
+# 3. The built dist/worker-*.js carries the baked endpoint (GramJS runs inside
+#    the web worker, so a main-thread window global would NOT reach it — use
+#    the bake for relay builds).
+```
+
+Runtime-only override (no bake): host the built bundle and set
+`window.TELEGRAM_WEB_LIVE_ENDPOINT` before the app boots. This works wherever
+the code executes on the main thread; for the worker path rely on the baked
+env (`src/api/gramjs/worker/worker.ts` instantiates the client, so
+`document`/`window` are not its global scope).
+
+When neither env nor runtime global is set, the bundle is stock Telegram Web A:
+all DCs resolve to `zws{N}[.-1].web.telegram.org`, port 443, and transports
+build stock `wss://…/apiws` / `https://…/apiw1` URLs.
+
+## Verifying the patches
+
+```bash
+git -C tgweb apply --check ../tgweb-patches/0001-getdc-host-override.patch
+```
+
+`bin/build-tgweb.sh` runs the same checks (`git apply --check`) before applying
+each patch and fails loudly on a mismatch.
+
+## JSON relay transport — feasibility design (instead of patch 0002)
+
+**Decision: implementable as a CODE patch? NO. Documented design below.**
+Accuracy beats a fake patch: a JSON transport is not feasible within the
+current client transport abstraction, and inventing a wire format is
+explicitly against the settled contracts (do NOT invent formats — match what
+EXISTS).
+
+Why it is not feasible in scope, with file:line evidence:
+
+1. The client's end-to-end RPC path is **binary MTProto over an obfuscated
+   framing**, not JSON:
+   - Default connection is `ConnectionTCPObfuscated` (transport-obfuscated
+     WebSocket), HTTP long-poll as fallback — `src/lib/gramjs/client/TelegramClient.ts:127-128`.
+   - Connections are built from a host/port DC object and handed to a
+     `MTProtoSender` — `TelegramClient.ts:319-334` (main), `TelegramClient.ts:604-622` (exported senders).
+   - Every transport encodes the auth-key-encrypted MTProto message stream via
+     `Connection`/`ObfuscatedConnection` (`src/lib/gramjs/network/connection/Connection.ts:176-211`),
+     the obfuscated2 handshake (`TCPObfuscated.ts:39-79`) and the abridged
+     packet codec (`TCPAbridged.ts:12-64`). There is no point in this chain
+     where a plaintext TL request exists as a JSON-serializable value.
+2. **No client-addressable JSON endpoint exists.** The only settled network
+   contracts are the account-control surface (Wave A): `POST
+   /teleframe/relay/redeem` consumes a ticket once and returns
+   `{ok, account_id, dc_id}` — a server-side redeem, not a stream. The Wave-B
+   `RelayMessage` value object
+   (`src/Teleframe/Control/RelayMessage.php`) is an in-process PHP
+   abstraction (outbound/inbound, `withMethod`/`withParams` rewrite,
+   `replace` short-circuit), not a wire format. The relay transport endpoint
+   that would terminate a client connection is Wave C — "the big one" — and is
+   explicitly documented as NOT landed (see
+   `docs/superpowers/plans/2026-09-20-control-layer.md`, "Remaining").
+3. The research ruling for this wave (Wave D) is the **getDC bake + patched
+   transport bridging into the package's `EncryptedConnection`** — i.e. the
+   client keeps speaking binary MTProto-over-WebSocket and the relay swaps the
+   scoped vault session behind the ticket. A `{ticket}` → `{result|update}`
+   JSON wire would require (a) inventing method-invoke + update-stream
+   contracts the server does not expose, (b) a new endpoint (Wave C work), and
+   (c) a parallel update-delivery path that bypasses the entire
+   `difference`/`handleGramJsUpdate` pipeline that the UI depends on
+   (`src/api/gramjs/methods/client.ts:131`). All three are out of scope here.
+
+**Design sketch (for the Wave-C + Wave-D continuation, not this patch set):**
+a thin `Connection`/`HttpStream`-style transport that speaks the exact
+`RelayMessage` envelope over the same relay socket, redeeming the ticket
+server-side and receiving `{result|update}` frames, would only become
+meaningful once Wave C lands the terminus endpoint; until then the binary
+MTProto-over-WebSocket path (patch 0001 + the existing transports) is the
+correct client contract.

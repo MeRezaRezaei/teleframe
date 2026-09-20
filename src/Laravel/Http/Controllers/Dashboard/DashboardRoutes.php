@@ -67,6 +67,10 @@ final class DashboardRoutes
             $router->post('accounts/{id}/ticket', [RelayTicketController::class, 'store'])->whereNumber('id')->name('teleframe.accounts.ticket');
             $router->post('relay/redeem', [RelayTicketController::class, 'redeem'])->name('teleframe.relay.redeem');
 
+            // Control layer: per-account relay presence (+ manual heartbeat).
+            $router->get('accounts/{id}/presence', [RelayPresenceController::class, 'show'])->whereNumber('id')->name('teleframe.accounts.presence');
+            $router->post('accounts/{id}/presence/touch', [RelayPresenceController::class, 'touch'])->whereNumber('id')->name('teleframe.accounts.presence.touch');
+
             // Telegram phone-login flow (stateful, parked in cache).
             $router->post('telegram/start', [TelegramLoginController::class, 'start'])->name('teleframe.telegram.start');
             $router->post('telegram/verify', [TelegramLoginController::class, 'verify'])->name('teleframe.telegram.verify');

@@ -17,6 +17,11 @@
 # Optional:
 #   TGWEB_REPO   upstream clone URL            (default: https://github.com/Ajaxy/telegram-tt)
 #   TGWEB_BRANCH branch/tag to build           (default: master)
+#   TELEGRAM_WEB_LIVE_ENDPOINT  relay endpoint baked into the bundle so the
+#                               client connects through the package's relay
+#                               (e.g. wss://relay.example.com/apiws).
+#   TG_DC_HOST                  bare-host alias for TELEGRAM_WEB_LIVE_ENDPOINT
+#                               (e.g. relay.example.com → wss://relay:443/apiws).
 #   TELEGRAM_WEB_ENABLED=1  export into the environment after building so the
 #                           Laravel config key teleframe.telegram_web.enabled
 #                           turns the route on.
@@ -39,6 +44,14 @@ fi
 
 cd tgweb
 
+echo ">> applying tgweb-patches/*.patch"
+for patch in ../tgweb-patches/*.patch; do
+    [ -e "${patch}" ] || continue
+    echo "   ${patch}"
+    git apply --check "${patch}"
+    git apply "${patch}"
+done
+
 if [ ! -d node_modules ]; then
     echo ">> installing dependencies (npm ci)"
     npm ci
@@ -47,6 +60,8 @@ fi
 echo ">> building the bundle (api_id=${TELEGRAM_API_ID})"
 TELEGRAM_API_ID="${TELEGRAM_API_ID}" \
 TELEGRAM_API_HASH="${TELEGRAM_API_HASH}" \
+TG_DC_HOST="${TG_DC_HOST:-}" \
+TELEGRAM_WEB_LIVE_ENDPOINT="${TELEGRAM_WEB_LIVE_ENDPOINT:-}" \
 npm run build
 
 echo
