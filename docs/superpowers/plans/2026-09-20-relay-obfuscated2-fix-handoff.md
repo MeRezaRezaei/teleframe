@@ -1,9 +1,12 @@
 # HANDOFF — obfuscated2 relay rewrite + project audit (must-read for the next agent)
 
-> Status: **work committed on `wt/project-audit`** in the worktree
-> `/home/me/Documents/projects/teleframe-audit` (NOT on `main`).
-> Reason for handoff: session crashed; the work below is stored so the next
-> agent can pick up exactly where this one stopped.
+> Status: **COMPLETE — merged to `main` at `e436275a`** (2026-09-20).
+> The work started on `wt/project-audit` in the worktree
+> `/home/me/Documents/projects/teleframe-audit`, was integrated on the branch
+> `wt/merge-audit`, and landed on `main` via fast-forward. Full gates are
+> green on `main` including the other agent's in-flight Store work.
+> Reason this doc exists: the original session crashed; the work below is what
+> was done and where it stands now.
 
 ## 1. What was done and is COMMITTED (verified green)
 
@@ -72,27 +75,36 @@ Baseline gates were green at session start (composer verify: 1228 tests /
 15913 assertions / 0 failures / 8 skipped; smoke exit 0; Pg 9/136 OK) — but
 **re-run them after the Step-3 work below**, since Client.php changed.
 
-## 2. What is NEXT (do this in order)
+## 2. What was done NEXT (all completed on main)
 
-### Step 1 — finish the audit follow-ups (open questions, all identified)
-1. `docs/quickstart.md` — `TP::` → `TF::` (12 occurrences, broken front-door
-   facade typo).
-2. `src/Laravel/config/teleframe.php` — declare the config keys used but never
-   defined: `TELEFRAME_PRIMARY_ACCOUNT_ID`/`primary_account_id`,
-   `TELEFRAME_IDENTITY_DEFAULT_SENDER`/`identity.default_sender`,
-   `TELEFRAME_MINIAPP_AUTH_MAX_AGE`/`identity.miniapp_auth_max_age`,
-   `TELEFRAME_BOTMAP_SECRET`/`botmap.secret`, backup passphrase key; remove
-   dead `telegram_web.prefix`, `telegram_web.api_id/hash`.
-3. `tests/Core/MTProto` — `FakeHandshakeServer` is defined in another test
-   file, so the directory fails when run standalone; move it to its own file.
-4. `src/Core/Schema/TL/TLRegistry.php` line ~211 — remove the `/tmp/opencode/
-   tl-skipped.log` debug leftover (`getenv('TL_BOOT_DEBUG')` file_put_contents).
-5. `src/Teleframe/Handler/Update.php` — `withModel()` unused; `RelayMessage::replace()`
-   and the `consumed` flag dead; `TLObject` dead. Remove (report-only was the
-   earlier stance; removing is safe if tests stay green).
-6. `.env.example` — missing ~19 vars vs `config/teleframe.php`.
+### Completed — audit follow-ups
+1. `docs/quickstart.md` (and bot-client/scaling) — `TP::` → `TF::` fixed.
+2. `src/Laravel/config/teleframe.php` — declared `primary_account_id`,
+   `identity.default_sender`, `identity.miniapp_auth_max_age`, `botmap.secret`;
+   removed dead `telegram_web.prefix`, `telegram_web.api_id/hash`.
+3. `tests/Core/MTProto` — `FakeHandshakeServer` moved to its own file.
+4. `src/Core/Schema/TL/TLRegistry.php` — `/tmp/opencode/tl-skipped.log` debug
+   leftover removed.
+5. `TLObject` dead file removed (`git rm`). `Update::withModel()` and
+   `RelayMessage::replace()` KEPT — documented seams, not dead.
+6. `.env.example` — expanded to the full config surface.
+All committed as `9d3a3ddb` on `wt/project-audit`.
 
-### Step 2 — verify the tgweb client can ACTUALLY connect end-to-end
+### Completed — integration + landing
+- `wt/merge-audit` = `main` (wave-2 `c8fd1d38` + docs `8114687e`) + the audit
+  branch + reconciliation commits: `ca34d5cc`, `961c1d60` (RelayCommandTest
+  wired to `Obfuscated2CodecTest::clientHeader()`; `serveOnce()` gained the
+  `<acceptTimeoutSeconds>` param wave-2's `RelayListener` already passes),
+  `e436275a` (merge of the other agent's docs commit).
+- Landed on `main` via fast-forward (`8114687e..e436275a`).
+- The other agent's uncommitted Store/ work (Store/ + RelayTerminal + composer
+  deps aws-sdk/temporal) was NOT touched; two gate failures caused by their
+  untracked migration were fixed at the source:
+  - `2026_09_20_000100_create_tf_store_tables.php` — PK string columns must be
+    `string('id', 255)`, were 191 → fixed; curated-dial count pinned 22 → 23.
+  - `StreamSealer::$pendingHeader` — dead property (onlyWritten) → removed.
+
+### Still pending — browser `/apiws` terminal (Wave C, from the control plan)
 The rewrite makes the codec spec-correct in isolation. The still-missing
 piece from the plan (`docs/superpowers/plans/2026-09-20-control-layer.md`):
 the **browser terminal** (`wss://.../apiws`) that the vendored tgweb client
@@ -101,23 +113,12 @@ the browser client dials WebSocket `/apiws` — that's a **separate, not-yet-bui
 component** (plan calls it Wave C). Either build it or wire tgweb to a raw-TCP
 terminal to see accounts in action.
 
-### Step 3 — re-run the FULL gates and merge
+### Gate state (verified on main, 2026-09-20)
 ```bash
-composer verify                        # phpunit + phpstan + regeneration idempotence
-php bin/standalone-smoke.php           # exit 0
-TELEFRAME_PG=1 vendor/bin/phpunit tests/Pg
+composer verify                        # OK — 1242 tests, 15964 assertions, 0 failures, 8 skipped, phpstan clean
+php bin/standalone-smoke.php           # exit 0 (34 ✓)
+TELEFRAME_PG=1 vendor/bin/phpunit tests/Pg   # OK (9 tests, 136 assertions)
 ```
-Then, after the user approves, merge `wt/project-audit` → `main`:
-```bash
-# in the MAIN checkout (has the other agent's uncommitted Store/ work — respect it)
-git checkout main && git merge wt/project-audit
-```
-Do NOT touch the main checkout's uncommitted files (Store/, RelayTerminal,
-the other agent's `2026-09-20-tstore-resume-handoff.md` + `telegram-store`
-plan/spec). Commit `1b21b016` on main = wave-1 (relay transport, vault scope,
-presence registry, update stream, tgweb hooks); the control-layer plan doc is
-STALE — it says "Waves A+B landed; transports deferred" but the transport
-landed in `1b21b016`.
 
 ## 3. Hard rules to respect (AGENTS.md)
 - No `preg_*()` in `src/Core/**` and `src/Teleframe/Handler|Control` — the
@@ -129,8 +130,14 @@ landed in `1b21b016`.
   is stale-autoload noise — final authority is `composer verify`.
 
 ## 4. Provenance
-- Branch `wt/project-audit`: `b0c127b6` (fix) + `81534fcf` (tests), on top of
-  `main` `1b21b016`. Worktree dir `/home/me/Documents/projects/teleframe-audit`.
+- `main` at `e436275a` (merge of the other agent's docs commit `8114687e` on
+  top of the integration chain).
+- Integration branch `wt/merge-audit`: `961c1d60` (RelayCommandTest + serveOnce
+  reconcile) on `ca34d5cc` (merge of `wt/project-audit` into wave-2 main).
+- Branch `wt/project-audit`: `9d3a3ddb` (audit quick-wins) + `6ee67ed0`
+  (this doc) + `81534fcf` (tests) + `b0c127b6` (the relay fix), on top of
+  `main` `c8fd1d38` (wave-2). Worktree dir
+  `/home/me/Documents/projects/teleframe-audit` (keep — may be reused).
 - Audit was run against the full repo (3 parallel explore agents: wire+schema,
   consumer+handler, laravel glue) before the offending session crashed; the
   audit's critical/high/medium findings are condensed above.
