@@ -36,7 +36,28 @@ final class WebSocketFrameCodecTest extends TestCase
             ."Origin: http://example.com\r\n"
             ."\r\n";
 
-        self::assertSame('dGhlIHNhbXBsZSBub25jZQ==', WebSocketFrameCodec::parseHandshake($request));
+        $handshake = WebSocketFrameCodec::parseHandshake($request);
+        self::assertNotNull($handshake);
+        self::assertSame('dGhlIHNhbXBsZSBub25jZQ==', $handshake['key']);
+        self::assertNull($handshake['subprotocol'], 'no subprotocol offered → negotiated none');
+    }
+
+    public function test_parse_handshake_negotiates_the_binary_subprotocol(): void
+    {
+        // MTProto's WebSocket transport requires the client to offer the
+        // `binary` subprotocol; GramJS connects with new WebSocket(url, 'binary').
+        $request = "GET /apiws HTTP/1.1\r\n"
+            ."Host: example.com\r\n"
+            ."Upgrade: websocket\r\n"
+            ."Connection: Upgrade\r\n"
+            ."Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+            ."Sec-WebSocket-Protocol: chat, binary\r\n"
+            ."Sec-WebSocket-Version: 13\r\n"
+            ."\r\n";
+
+        $handshake = WebSocketFrameCodec::parseHandshake($request);
+        self::assertNotNull($handshake);
+        self::assertSame('binary', $handshake['subprotocol']);
     }
 
     public function test_parse_handshake_rejects_non_get_and_missing_upgrade(): void
@@ -59,6 +80,18 @@ final class WebSocketFrameCodecTest extends TestCase
         self::assertStringStartsWith('HTTP/1.1 101', $response);
         self::assertStringContainsString('Upgrade: websocket', $response);
         self::assertStringContainsString('Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=', $response);
+        self::assertStringNotContainsString(
+            'Sec-WebSocket-Protocol:',
+            $response,
+            'no subprotocol negotiated → none echoed',
+        );
+    }
+
+    public function test_handshake_response_echoes_the_negotiated_binary_subprotocol(): void
+    {
+        $response = WebSocketFrameCodec::handshakeResponse('dGhlIHNhbXBsZSBub25jZQ==', 'binary');
+
+        self::assertStringContainsString('Sec-WebSocket-Protocol: binary', $response);
     }
 
     public function test_server_frames_roundtrip_unmasked(): void

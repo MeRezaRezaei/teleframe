@@ -252,12 +252,15 @@ final class RelayCommandTest extends TestCase
      */
     private function performHandshake($socket): void
     {
+        // GramJS-shape: offers the `binary` subprotocol MTProto's WebSocket
+        // transport requires and the server must echo.
         $key = base64_encode(random_bytes(16));
         $this->writeAll($socket, "GET /apiws HTTP/1.1\r\n"
             ."Host: 127.0.0.1\r\n"
             ."Upgrade: websocket\r\n"
             ."Connection: Upgrade\r\n"
             ."Sec-WebSocket-Key: {$key}\r\n"
+            ."Sec-WebSocket-Protocol: binary\r\n"
             ."Sec-WebSocket-Version: 13\r\n"
             ."\r\n");
 
@@ -281,6 +284,11 @@ final class RelayCommandTest extends TestCase
             WebSocketFrameCodec::acceptKey($key),
             $response,
             'relay must echo the computed Sec-WebSocket-Accept',
+        );
+        self::assertStringContainsString(
+            'Sec-WebSocket-Protocol: binary',
+            $response,
+            'relay must echo the negotiated binary subprotocol',
         );
     }
 

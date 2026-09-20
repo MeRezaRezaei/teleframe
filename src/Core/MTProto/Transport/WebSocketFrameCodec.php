@@ -17,7 +17,9 @@ namespace MeRezaRezaei\Teleframe\Core\MTProto\Transport;
  *
  * Responsibilities:
  *   - parseHandshake(): validate the client's HTTP 101-upgrade request and
- *     extract Sec-WebSocket-Key (the opening handshake).
+ *     negotiate the `binary` subprotocol MTProto's WebSocket transport
+ *     requires (GramJS offers `Sec-WebSocket-Protocol: binary`; browsers
+ *     enforce the server echo).
  *   - acceptKey(): the RFC6455 accept value (base64(sha1(key . GUID))),
  *     HTTP/1.1 101 response builder for the server side of the handshake.
  *   - frame()/parseFrame(): build server→client frames (unmasked) and
@@ -65,10 +67,19 @@ final class WebSocketFrameCodec
 
     /**
      * Parses a server-side HTTP opening handshake request. Returns the
-     * client's Sec-WebSocket-Key, or null when the request is not a valid
-     * websocket upgrade (missing key / upgrade header / not a GET).
+     * client's Sec-WebSocket-Key plus the negotiated subprotocol (null when
+     * the client offered none; 'binary' when MTProto's required subprotocol
+     * is offered), or null when the request is not a valid websocket upgrade
+     * (missing key / upgrade header / not a GET).
+     *
+     * MTProto's WebSocket transport REQUIRES the client to offer the
+     * `binary` subprotocol (core.telegram.org/mtproto/transports#websocket)
+     * and the server to echo it — browsers enforce the echo and fail the
+     * upgrade without it. GramJS always connects with `binary`.
+     *
+     * @return array{key: string, subprotocol: string|null}|null
      */
-    public static function parseHandshake(string $request): ?string
+    public static function parseHandshake(string $request): ?array
     {
         $lines = explode("\r\n", $request);
         if (! str_starts_with($lines[0], 'GET ')) {
@@ -78,6 +89,7 @@ final class WebSocketFrameCodec
         $upgrading = false;
         $connecting = false;
         $key = null;
+        $offersBinary = false;
 
         foreach (array_slice($lines, 1) as $line) {
             if ($line === '') {
@@ -96,6 +108,13 @@ final class WebSocketFrameCodec
                 $connecting = true;
             } elseif ($name === 'sec-websocket-key') {
                 $key = $value;
+            } elseif ($name === 'sec-websocket-protocol') {
+                // Comma-separated subprotocol list, case-insensitive.
+                foreach (explode(',', $value) as $protocol) {
+                    if (strtolower(trim($protocol)) === 'binary') {
+                        $offersBinary = true;
+                    }
+                }
             }
         }
 
@@ -103,18 +122,28 @@ final class WebSocketFrameCodec
             return null;
         }
 
-        return $key;
+        return [
+            'key' => $key,
+            'subprotocol' => $offersBinary ? 'binary' : null,
+        ];
     }
 
     /**
      * Builds the HTTP/1.1 101 response for the client's Sec-WebSocket-Key.
+     * Echoes the subprotocol negotiated by parseHandshake (null when the
+     * client offered none — a plain RFC6455 connection is fine too).
      */
-    public static function handshakeResponse(string $key): string
+    public static function handshakeResponse(string $key, ?string $subprotocol = null): string
     {
+        $protocolLine = $subprotocol === null
+            ? ''
+            : 'Sec-WebSocket-Protocol: '.$subprotocol."\r\n";
+
         return "HTTP/1.1 101 Switching Protocols\r\n"
             ."Upgrade: websocket\r\n"
             ."Connection: Upgrade\r\n"
             .'Sec-WebSocket-Accept: '.self::acceptKey($key)."\r\n"
+            .$protocolLine
             ."\r\n";
     }
 

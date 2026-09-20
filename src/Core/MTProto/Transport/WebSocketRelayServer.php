@@ -100,11 +100,15 @@ class WebSocketRelayServer
         $upstream = null;
         try {
             // --- RFC6455 opening handshake -----------------------------------
-            $key = WebSocketFrameCodec::parseHandshake($this->readHandshakeRequest($client));
-            if ($key === null) {
+            // parseHandshake returns the client's Sec-WebSocket-Key plus the
+            // negotiated subprotocol (the `binary` subprotocol MTProto's
+            // WebSocket transport requires browsers to offer); the server
+            // echoes both so the browser accepts the upgrade.
+            $handshake = WebSocketFrameCodec::parseHandshake($this->readHandshakeRequest($client));
+            if ($handshake === null) {
                 return;
             }
-            self::writeAll($client, WebSocketFrameCodec::handshakeResponse($key));
+            self::writeAll($client, WebSocketFrameCodec::handshakeResponse($handshake['key'], $handshake['subprotocol']));
 
             // --- obfuscated2 header over the WS byte stream ------------------
             // $carry holds partial-frame wire bytes; $stream accumulates the
