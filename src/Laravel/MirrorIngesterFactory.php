@@ -61,7 +61,9 @@ final class MirrorIngesterFactory
         );
 
         return static function (array $update, int $accountId) use ($ingester, $catalog, $resolver): void {
-            $ctor = (string) ($update['_'] ?? '');
+            $payload = self::unwrapUpdate($update);
+
+            $ctor = (string) ($payload['_'] ?? '');
             $entry = $ctor === '' ? null : $catalog->tableForCtor($ctor);
             if ($entry === null) {
                 return; // no mirror table for this constructor — nothing to store
@@ -73,7 +75,7 @@ final class MirrorIngesterFactory
             $ingester->ingest(
                 DB::connection(),
                 $accountId,
-                $update,
+                $payload,
                 $entry->tfName,
                 static function (array $payload) use ($modelClass, $accountId, $table) {
                     unset($payload['_']); // ctor marker is not a column
@@ -160,5 +162,46 @@ final class MirrorIngesterFactory
         }
 
         return self::$modelIndex[$tfName] ?? throw new \RuntimeException("No curated mirror model for table {$tfName} (curated dial regression).");
+    }
+
+    /**
+     * Update wrappers whose inner payload is the mirror's fact surface.
+     * The catalog is entity-keyed (message → tf_messages, channel →
+     * tf_chats, groupCall → tf_group_calls, ...) while the bus carries full
+     * updates — so the seam resolves the fact table from the update's inner
+     * entity, exactly like the chunk decomposer does for getDifference
+     * vectors (absent fact → no row). Signal-only updates (updateChannel,
+     * updateChannelTooLong, ...) carry bare ids, not facts, and deliberate
+     * nothing to store.
+     *
+     * @var array<string, string> update constructor → inner fact field
+     */
+    private const UPDATE_FACT_FIELD = [
+        'updateNewMessage' => 'message',
+        'updateNewChannelMessage' => 'message',
+        'updateEditMessage' => 'message',
+        'updateEditChannelMessage' => 'message',
+        'updateGroupCall' => 'call',
+    ];
+
+    /**
+     * The seam accepts either an entity payload (message, channel, ...)
+     * directly or an update wrapper carrying one — unwrap the wrapper to
+     * its inner fact before resolving the mirror table.
+     *
+     * @param  array<string, mixed>  $update
+     * @return array<string, mixed>
+     */
+    private static function unwrapUpdate(array $update): array
+    {
+        $ctor = (string) ($update['_'] ?? '');
+
+        if (! isset(self::UPDATE_FACT_FIELD[$ctor])) {
+            return $update; // entity payload or a non-fact update — pass through
+        }
+
+        $inner = $update[self::UPDATE_FACT_FIELD[$ctor]] ?? null;
+
+        return is_array($inner) ? $inner : $update;
     }
 }

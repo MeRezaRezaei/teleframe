@@ -264,6 +264,16 @@ class UpdatePollerService
 
         while ($this->running) {
             try {
+                // Bootstrap: Telegram rejects updates.getDifference(pts=0,
+                // date=0) with PERSISTENT_TIMESTAMP_EMPTY (live-observed).
+                // A cursorless first poll must learn the persistent timestamp
+                // via updates.getState before requesting the difference
+                // window. Inside the try so getState FloodWait obeys the
+                // standard backoff policy.
+                if ($this->sequenceState['pts'] === 0 && $this->sequenceState['date'] === 0) {
+                    $this->bootstrapFromGetState($user);
+                }
+
                 $kind = $this->fetchUserDifference($user, $onUpdate);
 
                 if ($kind !== self::KIND_SLICE && $kind !== self::KIND_TOO_LONG) {
@@ -282,6 +292,30 @@ class UpdatePollerService
                 $this->interruptibleSleep(self::secondsToWait($e));
             }
         }
+    }
+
+    /**
+     * Bootstrap the polling cursor from updates.getState.
+     *
+     * Telegram rejects updates.getDifference(pts=0, date=0) with
+     * PERSISTENT_TIMESTAMP_EMPTY — a cursorless first poll must learn the
+     * server's state before requesting the difference window. Sets
+     * gapPending=true (the adopted state is the resync origin) and adopts
+     * pts/date/qts/seq from the server response.
+     *
+     * @param  UserAccountScope  $user
+     */
+    private function bootstrapFromGetState(UserAccountScope $user): void
+    {
+        $state = $user->call('updates.getState');
+
+        $this->sequenceState = [
+            'pts'  => (int) ($state['pts'] ?? 0),
+            'date' => (int) ($state['date'] ?? 0),
+            'qts'  => (int) ($state['qts'] ?? 0),
+            'seq'  => (int) ($state['seq'] ?? 0),
+        ];
+        $this->gapPending = true;
     }
 
     /**

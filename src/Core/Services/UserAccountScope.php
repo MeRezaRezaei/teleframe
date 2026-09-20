@@ -4,21 +4,26 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Core\Services;
 
+use MeRezaRezaei\Teleframe\Core\Entities\EntityParser;
 use MeRezaRezaei\Teleframe\Core\MTProto\Client as MTProtoClient;
 use MeRezaRezaei\Teleframe\Core\MTProto\SessionData;
 use MeRezaRezaei\Teleframe\Core\Types\InputChannel;
+use MeRezaRezaei\Teleframe\Core\Types\InputContact;
+use MeRezaRezaei\Teleframe\Core\Types\InputMedia;
+use MeRezaRezaei\Teleframe\Core\Types\InputPeer;
 use MeRezaRezaei\Teleframe\Core\Types\InputUser;
+use MeRezaRezaei\Teleframe\Laravel\Media\StorageMedia;
 
 /**
  * Scoped User MTProto operations with typed helper methods and full PHPDoc method mappings.
  *
- * @see \MeRezaRezaei\Teleframe\Core\Types\InputPeer
- * @see \MeRezaRezaei\Teleframe\Core\Types\InputUser
- * @see \MeRezaRezaei\Teleframe\Core\Types\InputChannel
- * @see \MeRezaRezaei\Teleframe\Core\Types\InputContact
- * @see \MeRezaRezaei\Teleframe\Core\Types\InputMedia
- * @see \MeRezaRezaei\Teleframe\Core\Entities\EntityParser
- * @see \MeRezaRezaei\Teleframe\Laravel\Media\StorageMedia
+ * @see InputPeer
+ * @see InputUser
+ * @see InputChannel
+ * @see InputContact
+ * @see InputMedia
+ * @see EntityParser
+ * @see StorageMedia
  */
 class UserAccountScope
 {
@@ -43,14 +48,15 @@ class UserAccountScope
         if ($name === 'session') {
             return $this->mtproto->session ?? $this->session;
         }
+
         return null;
     }
 
     /**
      * Executes any raw Telegram MTProto method directly (Layer 227+).
      *
-     * @param string $method MTProto method name (e.g. 'messages.sendMessage', 'users.getFullUser')
-     * @param array<string, mixed> $params Parameter payload matching Telegram schema
+     * @param  string  $method  MTProto method name (e.g. 'messages.sendMessage', 'users.getFullUser')
+     * @param  array<string, mixed>  $params  Parameter payload matching Telegram schema
      * @return array<string, mixed>
      */
     public function call(string $method, array $params = []): array
@@ -59,19 +65,20 @@ class UserAccountScope
         if ($this->mtproto->session !== null) {
             $this->session = $this->mtproto->session;
         }
+
         return $res;
     }
 
     /**
      * Sends a text message to a user, group, or channel.
      *
-     * @param int|string|array<string, mixed> $peer Target username (@user), peer ID, or InputPeer array
-     * @param string $text Message content
-     * @param array<string, mixed> $options Optional settings (entities, reply_to_msg_id, schedule_date)
+     * @param  int|string|array<string, mixed>  $peer  Target username (@user), peer ID, or InputPeer array
+     * @param  string  $text  Message content
+     * @param  array<string, mixed>  $options  Optional settings (entities, reply_to_msg_id, schedule_date)
      * @return array<string, mixed> Updates or Sent Message object
      *
-     * @see \MeRezaRezaei\Teleframe\Core\Types\InputPeer
-     * @see \MeRezaRezaei\Teleframe\Core\Entities\EntityParser
+     * @see InputPeer
+     * @see EntityParser
      */
     public function sendMessage(int|string|array $peer, string $text, array $options = []): array
     {
@@ -85,14 +92,14 @@ class UserAccountScope
     /**
      * Sends media (photo, document, video, etc.) to a chat or channel.
      *
-     * @param int|string|array<string, mixed> $peer Target chat or channel
-     * @param array<string, mixed> $media InputMedia array (e.g. inputMediaUploadedPhoto, inputMediaUploadedDocument)
-     * @param string $message Optional caption text
-     * @param array<string, mixed> $options
+     * @param  int|string|array<string, mixed>  $peer  Target chat or channel
+     * @param  array<string, mixed>  $media  InputMedia array (e.g. inputMediaUploadedPhoto, inputMediaUploadedDocument)
+     * @param  string  $message  Optional caption text
+     * @param  array<string, mixed>  $options
      * @return array<string, mixed>
      *
-     * @see \MeRezaRezaei\Teleframe\Core\Types\InputPeer
-     * @see \MeRezaRezaei\Teleframe\Core\Types\InputMedia
+     * @see InputPeer
+     * @see InputMedia
      */
     public function sendMedia(int|string|array $peer, array $media, string $message = '', array $options = []): array
     {
@@ -107,10 +114,10 @@ class UserAccountScope
     /**
      * Sends a reaction (emoji) to a message.
      *
-     * @param int|string|array<string, mixed> $peer Target chat
-     * @param int $msgId Target message ID
-     * @param list<array<string, mixed>>|string $reaction Emoji string (e.g. '👍') or reaction array
-     * @param array<string, mixed> $options
+     * @param  int|string|array<string, mixed>  $peer  Target chat
+     * @param  int  $msgId  Target message ID
+     * @param  list<array<string, mixed>>|string  $reaction  Emoji string (e.g. '👍') or reaction array
+     * @param  array<string, mixed>  $options
      * @return array<string, mixed> Updates object
      */
     public function sendReaction(int|string|array $peer, int $msgId, array|string $reaction = '👍', array $options = []): array
@@ -129,10 +136,10 @@ class UserAccountScope
     /**
      * Pins a message in a chat or channel.
      *
-     * @param int|string|array<string, mixed> $peer Target chat
-     * @param int $msgId Message ID to pin
-     * @param bool $silent Pin silently without notifying users
-     * @param bool $pmOneSide Pin only for self in private chat
+     * @param  int|string|array<string, mixed>  $peer  Target chat
+     * @param  int  $msgId  Message ID to pin
+     * @param  bool  $silent  Pin silently without notifying users
+     * @param  bool  $pmOneSide  Pin only for self in private chat
      * @return array<string, mixed>
      */
     public function pinMessage(int|string|array $peer, int $msgId, bool $silent = false, bool $pmOneSide = false): array
@@ -148,7 +155,7 @@ class UserAccountScope
     /**
      * Unpins all messages in a chat or channel.
      *
-     * @param int|string|array<string, mixed> $peer Target chat
+     * @param  int|string|array<string, mixed>  $peer  Target chat
      * @return array<string, mixed>
      */
     public function unpinAllMessages(int|string|array $peer): array
@@ -161,12 +168,12 @@ class UserAccountScope
     /**
      * Retrieves chat message history.
      *
-     * @param int|string|array<string, mixed> $peer Target chat or channel
-     * @param int $limit Number of messages to retrieve (default: 50, max: 100)
-     * @param int $offsetId Offset message ID for pagination (0 = latest)
+     * @param  int|string|array<string, mixed>  $peer  Target chat or channel
+     * @param  int  $limit  Number of messages to retrieve (default: 50, max: 100)
+     * @param  int  $offsetId  Offset message ID for pagination (0 = latest)
      * @return array<string, mixed> messages.messagesSlice or messages.channelMessages
      *
-     * @see \MeRezaRezaei\Teleframe\Core\Types\InputPeer
+     * @see InputPeer
      */
     public function getHistory(int|string|array $peer, int $limit = 50, int $offsetId = 0): array
     {
@@ -185,10 +192,10 @@ class UserAccountScope
     /**
      * Search for messages within a specific chat or channel.
      *
-     * @param int|string|array<string, mixed> $peer Target chat
-     * @param string $query Text query
-     * @param int $limit Number of results
-     * @param array<string, mixed> $options
+     * @param  int|string|array<string, mixed>  $peer  Target chat
+     * @param  string  $query  Text query
+     * @param  int  $limit  Number of results
+     * @param  array<string, mixed>  $options
      * @return array<string, mixed>
      */
     public function searchMessages(int|string|array $peer, string $query, int $limit = 50, array $options = []): array
@@ -211,8 +218,8 @@ class UserAccountScope
     /**
      * Marks messages as read in a chat or channel.
      *
-     * @param int|string|array<string, mixed> $peer Target chat
-     * @param int $maxId All message IDs up to this ID are marked as read (0 = all)
+     * @param  int|string|array<string, mixed>  $peer  Target chat
+     * @param  int  $maxId  All message IDs up to this ID are marked as read (0 = all)
      * @return array<string, mixed>
      */
     public function readHistory(int|string|array $peer, int $maxId = 0): array
@@ -226,8 +233,8 @@ class UserAccountScope
     /**
      * Retrieves the user's dialog list (active chats).
      *
-     * @param int $limit Number of dialogs to fetch (default: 50)
-     * @param int $offsetDate Offset timestamp for pagination
+     * @param  int  $limit  Number of dialogs to fetch (default: 50)
+     * @param  int  $offsetDate  Offset timestamp for pagination
      * @return array<string, mixed>
      */
     public function getDialogs(int $limit = 50, int $offsetDate = 0): array
@@ -242,12 +249,43 @@ class UserAccountScope
     }
 
     /**
+     * One page of the dialog list with a full cursor (date / id / peer) —
+     * the primitive the backfill DialogDiscovery walker pages with. Unlike
+     * getDialogs(), every offset component is caller-controlled, which is
+     * what lets discovery enumerate EVERY dialog instead of just the first
+     * page.
+     *
+     * @param  array<string, mixed>  $offsetPeer  InputPeer to skip to (default inputPeerEmpty)
+     * @return array<string, mixed> messages.dialogs / messages.dialogsSlice
+     */
+    public function getDialogsPage(int $limit = 100, int $offsetDate = 0, int $offsetId = 0, array $offsetPeer = ['_' => 'inputPeerEmpty']): array
+    {
+        return $this->call('messages.getDialogs', [
+            'offset_date' => $offsetDate,
+            'offset_id' => $offsetId,
+            'offset_peer' => $offsetPeer,
+            'limit' => $limit,
+            'hash' => 0,
+        ]);
+    }
+
+    /**
+     * Current update state (pts/qts/date/seq) — the "state of update".
+     *
+     * @return array<string, mixed> updates.state
+     */
+    public function getState(): array
+    {
+        return $this->call('updates.getState');
+    }
+
+    /**
      * Retrieves full user profile information.
      *
-     * @param int|array<string, mixed> $user User ID or InputUser array
+     * @param  int|array<string, mixed>  $user  User ID or InputUser array
      * @return array<string, mixed> users.userFull
      *
-     * @see \MeRezaRezaei\Teleframe\Core\Types\InputUser
+     * @see InputUser
      */
     public function getFullUser(int|array $user): array
     {
@@ -261,10 +299,10 @@ class UserAccountScope
     /**
      * Retrieves full channel or supergroup information.
      *
-     * @param int|array<string, mixed> $channel Channel ID or InputChannel array
+     * @param  int|array<string, mixed>  $channel  Channel ID or InputChannel array
      * @return array<string, mixed> messages.chatFull
      *
-     * @see \MeRezaRezaei\Teleframe\Core\Types\InputChannel
+     * @see InputChannel
      */
     public function getFullChannel(int|array $channel): array
     {
@@ -278,7 +316,7 @@ class UserAccountScope
     /**
      * Joins a public or private channel/supergroup.
      *
-     * @param int|string|array<string, mixed> $channel Target channel ID or InputChannel
+     * @param  int|string|array<string, mixed>  $channel  Target channel ID or InputChannel
      * @return array<string, mixed> Updates object
      */
     public function joinChannel(int|string|array $channel): array
@@ -293,7 +331,7 @@ class UserAccountScope
     /**
      * Leaves a channel or supergroup.
      *
-     * @param int|string|array<string, mixed> $channel Target channel ID or InputChannel
+     * @param  int|string|array<string, mixed>  $channel  Target channel ID or InputChannel
      * @return array<string, mixed> Updates object
      */
     public function leaveChannel(int|string|array $channel): array
@@ -308,16 +346,16 @@ class UserAccountScope
     /**
      * Creates a new Channel or Supergroup.
      *
-     * @param string $title Channel title
-     * @param string $about Channel description
-     * @param bool $megagroup True to create a supergroup/gigagroup, False for broadcast channel
-     * @param bool $forImport True if importing chat history
+     * @param  string  $title  Channel title
+     * @param  string  $about  Channel description
+     * @param  bool  $megagroup  True to create a supergroup/gigagroup, False for broadcast channel
+     * @param  bool  $forImport  True if importing chat history
      * @return array<string, mixed> Updates object
      */
     public function createChannel(string $title, string $about = '', bool $megagroup = false, bool $forImport = false): array
     {
         return $this->call('channels.createChannel', [
-            'broadcast' => !$megagroup,
+            'broadcast' => ! $megagroup,
             'megagroup' => $megagroup,
             'for_import' => $forImport,
             'title' => $title,
@@ -328,8 +366,8 @@ class UserAccountScope
     /**
      * Invites users to a channel or supergroup.
      *
-     * @param int|string|array<string, mixed> $channel Target channel
-     * @param list<array<string, mixed>|int> $users Array of User IDs or InputUser objects
+     * @param  int|string|array<string, mixed>  $channel  Target channel
+     * @param  list<array<string, mixed>|int>  $users  Array of User IDs or InputUser objects
      * @return array<string, mixed> Updates object
      */
     public function inviteToChannel(int|string|array $channel, array $users): array
@@ -351,10 +389,8 @@ class UserAccountScope
     /**
      * Retrieves participants (members, admins, banned, etc.) in a channel or supergroup.
      *
-     * @param int|string|array<string, mixed> $channel
-     * @param array<string, mixed> $filter ChannelParticipantsFilter (e.g. channelParticipantsRecent, channelParticipantsAdmins)
-     * @param int $offset
-     * @param int $limit
+     * @param  int|string|array<string, mixed>  $channel
+     * @param  array<string, mixed>  $filter  ChannelParticipantsFilter (e.g. channelParticipantsRecent, channelParticipantsAdmins)
      * @return array<string, mixed> channels.channelParticipants
      */
     public function getParticipants(int|string|array $channel, array $filter = [], int $offset = 0, int $limit = 50): array
@@ -375,7 +411,7 @@ class UserAccountScope
     /**
      * Retrieves address book contacts with Telegram accounts.
      *
-     * @param int $hash Hash of current contact list
+     * @param  int  $hash  Hash of current contact list
      * @return array<string, mixed> contacts.contacts
      */
     public function getContacts(int $hash = 0): array
@@ -386,10 +422,10 @@ class UserAccountScope
     /**
      * Imports contacts into the user's address book.
      *
-     * @param list<array<string, mixed>> $contacts Array of InputContact objects
+     * @param  list<array<string, mixed>>  $contacts  Array of InputContact objects
      * @return array<string, mixed> contacts.importedContacts
      *
-     * @see \MeRezaRezaei\Teleframe\Core\Types\InputContact
+     * @see InputContact
      */
     public function importContacts(array $contacts): array
     {
@@ -401,7 +437,7 @@ class UserAccountScope
     /**
      * Deletes contacts from the address book.
      *
-     * @param list<array<string, mixed>|int> $userIds Array of User IDs or InputUser objects
+     * @param  list<array<string, mixed>|int>  $userIds  Array of User IDs or InputUser objects
      * @return array<string, mixed>
      */
     public function deleteContacts(array $userIds): array
@@ -418,8 +454,6 @@ class UserAccountScope
     /**
      * Searches contacts and global Telegram users by query.
      *
-     * @param string $query
-     * @param int $limit
      * @return array<string, mixed> contacts.found
      */
     public function searchContacts(string $query, int $limit = 50): array
@@ -433,9 +467,6 @@ class UserAccountScope
     /**
      * Updates user's first name, last name, and bio (about).
      *
-     * @param string|null $firstName
-     * @param string|null $lastName
-     * @param string|null $about
      * @return array<string, mixed> User object
      */
     public function updateProfile(?string $firstName = null, ?string $lastName = null, ?string $about = null): array
@@ -457,7 +488,7 @@ class UserAccountScope
     /**
      * Changes user's @username.
      *
-     * @param string $username New username without @
+     * @param  string  $username  New username without @
      * @return array<string, mixed>
      */
     public function updateUsername(string $username): array
@@ -468,7 +499,6 @@ class UserAccountScope
     /**
      * Checks if a username is available.
      *
-     * @param string $username
      * @return array<string, mixed>
      */
     public function checkUsername(string $username): array
@@ -479,7 +509,7 @@ class UserAccountScope
     /**
      * Updates online/offline presence status.
      *
-     * @param bool $offline If true, set offline; if false, set online
+     * @param  bool  $offline  If true, set offline; if false, set online
      * @return array<string, mixed>
      */
     public function updateStatus(bool $offline = false): array
@@ -500,9 +530,9 @@ class UserAccountScope
     /**
      * Forwards one or more messages to another chat.
      *
-     * @param int|string|array<string, mixed> $fromPeer Source chat/channel
-     * @param int|string|array<string, mixed> $toPeer Destination chat/channel
-     * @param list<int> $messageIds Message IDs to forward
+     * @param  int|string|array<string, mixed>  $fromPeer  Source chat/channel
+     * @param  int|string|array<string, mixed>  $toPeer  Destination chat/channel
+     * @param  list<int>  $messageIds  Message IDs to forward
      * @return array<string, mixed>
      */
     public function forwardMessages(int|string|array $fromPeer, int|string|array $toPeer, array $messageIds): array
@@ -511,15 +541,15 @@ class UserAccountScope
             'from_peer' => $this->normalizePeer($fromPeer),
             'to_peer' => $this->normalizePeer($toPeer),
             'id' => $messageIds,
-            'random_id' => array_map(fn() => random_int(1, PHP_INT_MAX), $messageIds),
+            'random_id' => array_map(fn () => random_int(1, PHP_INT_MAX), $messageIds),
         ]);
     }
 
     /**
      * Deletes messages from a chat.
      *
-     * @param list<int> $messageIds
-     * @param bool $revoke Whether to delete for everyone (true) or just self (false)
+     * @param  list<int>  $messageIds
+     * @param  bool  $revoke  Whether to delete for everyone (true) or just self (false)
      * @return array<string, mixed>
      */
     public function deleteMessages(array $messageIds, bool $revoke = true): array
@@ -533,7 +563,7 @@ class UserAccountScope
     /**
      * Normalize peer representation to standard MTProto peer input.
      *
-     * @param int|string|array<string, mixed> $peer
+     * @param  int|string|array<string, mixed>  $peer
      * @return int|string|array<string, mixed>
      */
     protected function normalizePeer(int|string|array $peer): int|string|array

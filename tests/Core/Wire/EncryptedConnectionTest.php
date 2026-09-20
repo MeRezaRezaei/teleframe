@@ -34,7 +34,7 @@ class EncryptedConnectionTest extends TestCase
      * invokeWithLayer#da9b0d0d {X:Type} layer:int query:!X = X
      * followed by layer 227 and initConnection#... with the inner query.
      */
-    public function testFirstQueryIsWrappedInInvokeWithLayerAndInitConnection(): void
+    public function test_first_query_is_wrapped_in_invoke_with_layer_and_init_connection(): void
     {
         $body = EncryptedConnection::buildFirstQueryBody(227, [
             'api_id' => 12345,
@@ -47,7 +47,7 @@ class EncryptedConnectionTest extends TestCase
             'query' => ['_' => 'help.getNearestDc'],
         ]);
 
-        $this->assertSame(pack('V', 0xda9b0d0d), substr($body, 0, 4)); // invokeWithLayer golden
+        $this->assertSame(pack('V', 0xDA9B0D0D), substr($body, 0, 4)); // invokeWithLayer golden
         $this->assertSame(227, unpack('V', substr($body, 4, 4))[1]);    // layer
 
         // The generic wrapper is fully decodable: layer + nested initConnection + query.
@@ -62,7 +62,7 @@ class EncryptedConnectionTest extends TestCase
         $this->assertSame(['_' => 'help.getNearestDc'], $decoded['query']['query']);
     }
 
-    public function testUnwrapResultIfGzippedInflatesAndDecodesPackedData(): void
+    public function test_unwrap_result_if_gzipped_inflates_and_decodes_packed_data(): void
     {
         $inner = TLEncoder::encodeObject('rpc_error', ['error_code' => 420, 'error_message' => 'TEST_GZIP']);
         $bin = TLEncoder::encodeObject('gzip_packed', ['packed_data' => gzencode($inner, 9)]);
@@ -76,7 +76,7 @@ class EncryptedConnectionTest extends TestCase
         $this->assertSame('TEST_GZIP', $result['error_message']);
     }
 
-    public function testUnwrapResultIfGzippedReturnsPlainResultAsIs(): void
+    public function test_unwrap_result_if_gzipped_returns_plain_result_as_is(): void
     {
         $plain = self::nearestDcPayload();
         $this->assertSame($plain, EncryptedConnection::unwrapResultIfGzipped($plain));
@@ -88,7 +88,7 @@ class EncryptedConnectionTest extends TestCase
      * the client call() must encrypt a proper invokeWithLayer request which
      * the test then decrypts back and inspects.
      */
-    public function testCallRoundTripOverSocketPair(): void
+    public function test_call_round_trip_over_socket_pair(): void
     {
         [$clientSock, $serverSock] = $this->socketPair();
         $authKey = random_bytes(256);
@@ -105,7 +105,7 @@ class EncryptedConnectionTest extends TestCase
         $this->assertSame(self::nearestDcPayload(), $result);
 
         $req = $this->decryptFakeServerRequest($serverSock, $authKey);
-        $this->assertSame(pack('V', 0xda9b0d0d), substr($req['payload'], 0, 4));
+        $this->assertSame(pack('V', 0xDA9B0D0D), substr($req['payload'], 0, 4));
         $this->assertSame(1, $req['seq_no']);           // first content message: odd seq_no (2n+1)
         $this->assertSame(0, $req['message_id'] % 4);   // client msg_id ≡ 0 (mod 4) per MadelineProto/TDLib
         $this->assertGreaterThan(0, $req['message_id']);
@@ -120,7 +120,7 @@ class EncryptedConnectionTest extends TestCase
         fclose($serverSock);
     }
 
-    public function testCallRetriesWithNewServerSaltAfterBadServerSalt(): void
+    public function test_call_retries_with_new_server_salt_after_bad_server_salt(): void
     {
         [$clientSock, $serverSock] = $this->socketPair();
         $authKey = random_bytes(256);
@@ -152,7 +152,7 @@ class EncryptedConnectionTest extends TestCase
         fclose($serverSock);
     }
 
-    public function testCallThrowsTelegramExceptionOnRpcError(): void
+    public function test_call_throws_telegram_exception_on_rpc_error(): void
     {
         [$clientSock, $serverSock] = $this->socketPair();
         $authKey = random_bytes(256);
@@ -176,7 +176,7 @@ class EncryptedConnectionTest extends TestCase
         fclose($serverSock);
     }
 
-    public function testCallInflatesGzipPackedRpcResult(): void
+    public function test_call_inflates_gzip_packed_rpc_result(): void
     {
         [$clientSock, $serverSock] = $this->socketPair();
         $authKey = random_bytes(256);
@@ -196,7 +196,54 @@ class EncryptedConnectionTest extends TestCase
         fclose($serverSock);
     }
 
-    public function testCallSkipsTransientNewSessionCreatedAndMsgsAckFrames(): void
+    public function test_call_inflates_gzip_packed_whole_message_body(): void
+    {
+        [$clientSock, $serverSock] = $this->socketPair();
+        $authKey = random_bytes(256);
+        $session = new SessionData(dcId: 2, authKey: $authKey);
+        $conn = $this->idPinnedConn($this->pinnedConn(new EncryptedConnection($session, $clientSock)));
+
+        // Live-observed: large responses have the WHOLE message body wrapped
+        // in gzip_packed (not just rpc_result.result). Decode must unwrap at
+        // the message-body level before the rpc_result demux.
+        $this->seedFakeServerResponse($serverSock, $authKey, TLEncoder::encodeObject('gzip_packed', [
+            'packed_data' => gzencode(TLEncoder::encodeObject('rpc_result', [
+                'req_msg_id' => $this->pinnedMessageIdBase() + 4,
+                'result' => self::nearestDcPayload(),
+            ]), 9),
+        ]));
+
+        $this->assertSame(self::nearestDcPayload(), $conn->call('help.getNearestDc'));
+
+        $conn->close();
+        fclose($serverSock);
+    }
+
+    public function test_call_batch_inflates_gzip_packed_message_body_inside_container(): void
+    {
+        [$clientSock, $serverSock] = $this->socketPair();
+        $authKey = random_bytes(256);
+        $session = new SessionData(dcId: 2, authKey: $authKey);
+        $conn = $this->idPinnedConn($this->pinnedConn(new EncryptedConnection($session, $clientSock, apiId: 12345)));
+        $pin = $this->pinnedMessageIdBase();
+
+        $this->seedFakeServerResponse($serverSock, $authKey, self::nakedResultContainer([
+            [$pin + 4, TLEncoder::encodeObject('gzip_packed', [
+                'packed_data' => gzencode(TLEncoder::encodeObject('rpc_result', [
+                    'req_msg_id' => $pin + 4,
+                    'result' => self::nearestDcPayload(),
+                ]), 9),
+            ])],
+        ]));
+
+        $got = $conn->callBatch(['nearest' => TLEncoder::encodeObject('help.getNearestDc', [])]);
+        $this->assertSame(['nearest' => self::nearestDcPayload()], $got);
+
+        $conn->close();
+        fclose($serverSock);
+    }
+
+    public function test_call_skips_transient_new_session_created_and_msgs_ack_frames(): void
     {
         [$clientSock, $serverSock] = $this->socketPair();
         $authKey = random_bytes(256);
@@ -205,10 +252,10 @@ class EncryptedConnectionTest extends TestCase
 
         // new_session_created first_msg_id:long unique_id:long server_salt:long
         $this->seedFakeServerResponse($serverSock, $authKey,
-            pack('V', TLRegistry::id('new_session_created')) . pack('P', 1) . pack('P', 2) . pack('P', 3));
+            pack('V', TLRegistry::id('new_session_created')).pack('P', 1).pack('P', 2).pack('P', 3));
         // msgs_ack msg_ids:Vector<long>
         $this->seedFakeServerResponse($serverSock, $authKey,
-            pack('V', TLRegistry::id('msgs_ack')) . TLSerializer::packVector([111, 222], TLSerializer::packLong(...)));
+            pack('V', TLRegistry::id('msgs_ack')).TLSerializer::packVector([111, 222], TLSerializer::packLong(...)));
         $this->seedFakeServerResponse($serverSock, $authKey, $this->cannedNearestDcResult($this->pinnedMessageIdBase() + 4));
 
         $this->assertSame(self::nearestDcPayload(), $conn->call('help.getNearestDc'));
@@ -217,14 +264,35 @@ class EncryptedConnectionTest extends TestCase
         fclose($serverSock);
     }
 
-    public function testCallThrowsAfterTooManyConsecutiveTransientMessages(): void
+    public function test_call_skips_out_of_band_updates_container_while_awaiting_rpc_result(): void
+    {
+        [$clientSock, $serverSock] = $this->socketPair();
+        $authKey = random_bytes(256);
+        $session = new SessionData(dcId: 2, authKey: $authKey);
+        $conn = $this->idPinnedConn($this->pinnedConn(new EncryptedConnection($session, $clientSock)));
+
+        // Live-observed: the server pushes an `updates` container ahead of
+        // the messages.getDialogs rpc_result. It is NOT the answer — the
+        // reader must consume and skip it, then keep reading.
+        $empty = TLSerializer::packVector([], TLSerializer::packLong(...));
+        $this->seedFakeServerResponse($serverSock, $authKey,
+            pack('V', TLRegistry::id('updates')).$empty.$empty.$empty.pack('V', 0).pack('V', 0));
+        $this->seedFakeServerResponse($serverSock, $authKey, $this->cannedNearestDcResult($this->pinnedMessageIdBase() + 4));
+
+        $this->assertSame(self::nearestDcPayload(), $conn->call('help.getNearestDc'));
+
+        $conn->close();
+        fclose($serverSock);
+    }
+
+    public function test_call_throws_after_too_many_consecutive_transient_messages(): void
     {
         [$clientSock, $serverSock] = $this->socketPair();
         $authKey = random_bytes(256);
         $session = new SessionData(dcId: 2, authKey: $authKey);
         $conn = $this->pinnedConn(new EncryptedConnection($session, $clientSock));
 
-        $msgsAck = pack('V', TLRegistry::id('msgs_ack')) . TLSerializer::packVector([], TLSerializer::packLong(...));
+        $msgsAck = pack('V', TLRegistry::id('msgs_ack')).TLSerializer::packVector([], TLSerializer::packLong(...));
         for ($i = 0; $i < 4; $i++) {
             $this->seedFakeServerResponse($serverSock, $authKey, $msgsAck);
         }
@@ -240,7 +308,7 @@ class EncryptedConnectionTest extends TestCase
         fclose($serverSock);
     }
 
-    public function testCallWithoutSocketThrows(): void
+    public function test_call_without_socket_throws(): void
     {
         $session = new SessionData(dcId: 2, authKey: random_bytes(256));
         $conn = new EncryptedConnection($session);
@@ -250,7 +318,7 @@ class EncryptedConnectionTest extends TestCase
         $conn->call('help.getNearestDc');
     }
 
-    public function testSecondCallUsesBareConstructorWithoutWrapper(): void
+    public function test_second_call_uses_bare_constructor_without_wrapper(): void
     {
         [$clientSock, $serverSock] = $this->socketPair();
         $authKey = random_bytes(256);
@@ -266,7 +334,7 @@ class EncryptedConnectionTest extends TestCase
 
         $this->decryptFakeServerRequest($serverSock, $authKey); // discard first (wrapped)
         $second = $this->decryptFakeServerRequest($serverSock, $authKey);
-        $this->assertNotSame(pack('V', 0xda9b0d0d), substr($second['payload'], 0, 4));
+        $this->assertNotSame(pack('V', 0xDA9B0D0D), substr($second['payload'], 0, 4));
         $offset = 0;
         $decoded = TLDecoder::decodeObject($second['payload'], $offset);
         $this->assertSame('help.getConfig', $decoded['_']);
@@ -275,7 +343,7 @@ class EncryptedConnectionTest extends TestCase
         fclose($serverSock);
     }
 
-    public function testCloseIsIdempotent(): void
+    public function test_close_is_idempotent(): void
     {
         [$clientSock, $serverSock] = $this->socketPair();
         $session = new SessionData(dcId: 2, authKey: random_bytes(256));
@@ -298,7 +366,7 @@ class EncryptedConnectionTest extends TestCase
      * msg_ids — can be pre-seeded before the blocking call runs; afterwards
      * parseClientNakedContainer proves the client really sent those ids.
      */
-    public function testBatchOfTwoReturnsBothResultsKeyedCorrectly(): void
+    public function test_batch_of_two_returns_both_results_keyed_correctly(): void
     {
         [$clientSock, $serverSock] = $this->socketPair();
         $authKey = random_bytes(256);
@@ -330,7 +398,7 @@ class EncryptedConnectionTest extends TestCase
         // The sent container must be well-formed naked encoding with correct
         // inner msg_id/seqno conventions.
         $sent = $this->decryptFakeServerRequest($serverSock, $authKey);
-        $this->assertSame(0x73f1f8dc, unpack('V', substr($sent['payload'], 0, 4))[1]);
+        $this->assertSame(0x73F1F8DC, unpack('V', substr($sent['payload'], 0, 4))[1]);
         $inner = self::parseClientNakedContainer($sent['payload']);
         $this->assertCount(2, $inner);
         $this->assertSame('help.getNearestDc', $inner[0]['body']['_']);
@@ -352,7 +420,7 @@ class EncryptedConnectionTest extends TestCase
         fclose($serverSock);
     }
 
-    public function testSingleEntryBatchWorks(): void
+    public function test_single_entry_batch_works(): void
     {
         [$clientSock, $serverSock] = $this->socketPair();
         $authKey = random_bytes(256);
@@ -373,7 +441,7 @@ class EncryptedConnectionTest extends TestCase
         fclose($serverSock);
     }
 
-    public function testBatchRpcErrorResolvesWithThatKeysMethodContext(): void
+    public function test_batch_rpc_error_resolves_with_that_keys_method_context(): void
     {
         [$clientSock, $serverSock] = $this->socketPair();
         $authKey = random_bytes(256);
@@ -409,7 +477,7 @@ class EncryptedConnectionTest extends TestCase
         fclose($serverSock);
     }
 
-    public function testBatchResendsWholeContainerOnceAfterBadServerSalt(): void
+    public function test_batch_resends_whole_container_once_after_bad_server_salt(): void
     {
         [$clientSock, $serverSock] = $this->socketPair();
         $authKey = random_bytes(256);
@@ -448,8 +516,8 @@ class EncryptedConnectionTest extends TestCase
         $second = $this->decryptFakeServerRequest($serverSock, $authKey);
         // both attempts carry a well-formed container; the resend uses the fresh
         // salt and fresh (strictly increasing) outer + inner ids
-        $this->assertSame(0x73f1f8dc, unpack('V', substr($first['payload'], 0, 4))[1]);
-        $this->assertSame(0x73f1f8dc, unpack('V', substr($second['payload'], 0, 4))[1]);
+        $this->assertSame(0x73F1F8DC, unpack('V', substr($first['payload'], 0, 4))[1]);
+        $this->assertSame(0x73F1F8DC, unpack('V', substr($second['payload'], 0, 4))[1]);
         $this->assertSame(0, $first['server_salt']);
         $this->assertSame($newSalt, $second['server_salt']);
         $this->assertGreaterThan($first['message_id'], $second['message_id']);
@@ -463,7 +531,7 @@ class EncryptedConnectionTest extends TestCase
         fclose($serverSock);
     }
 
-    public function testBatchOverMessageLimitThrowsBeforeSending(): void
+    public function test_batch_over_message_limit_throws_before_sending(): void
     {
         $session = new SessionData(dcId: 2, authKey: random_bytes(256));
         $conn = new EncryptedConnection($session); // deliberately socket-less
@@ -477,7 +545,7 @@ class EncryptedConnectionTest extends TestCase
         }
     }
 
-    public function testEmptyBatchReturnsEmptyArrayWithoutSending(): void
+    public function test_empty_batch_returns_empty_array_without_sending(): void
     {
         $session = new SessionData(dcId: 2, authKey: random_bytes(256));
         $conn = new EncryptedConnection($session); // socket-less: must not even look at it
@@ -485,14 +553,14 @@ class EncryptedConnectionTest extends TestCase
         $this->assertSame([], $conn->callBatch([]));
     }
 
-    public function testBatchThrowsAfterPoisonFrameCap(): void
+    public function test_batch_throws_after_poison_frame_cap(): void
     {
         [$clientSock, $serverSock] = $this->socketPair();
         $authKey = random_bytes(256);
         $session = new SessionData(dcId: 2, authKey: $authKey);
         $conn = $this->pinnedConn(new EncryptedConnection($session, $clientSock));
 
-        $msgsAck = pack('V', TLRegistry::id('msgs_ack')) . TLSerializer::packVector([], TLSerializer::packLong(...));
+        $msgsAck = pack('V', TLRegistry::id('msgs_ack')).TLSerializer::packVector([], TLSerializer::packLong(...));
         $cap = 2 * 3 + 10;
         for ($i = 0; $i < $cap; $i++) {
             $this->seedFakeServerResponse($serverSock, $authKey, $msgsAck);
@@ -517,7 +585,7 @@ class EncryptedConnectionTest extends TestCase
      * contract is "set only while a batch is being sent/received". After a
      * batch rpc_error throws, no batch is in flight anymore: it must be null.
      */
-    public function testBatchStateClearedAfterRpcError(): void
+    public function test_batch_state_cleared_after_rpc_error(): void
     {
         [$clientSock, $serverSock] = $this->socketPair();
         $authKey = random_bytes(256);
@@ -550,7 +618,7 @@ class EncryptedConnectionTest extends TestCase
      * throw happens before any I/O, so the connection must be left as it
      * was found — batchRequestBodies null, no bytes on the wire.
      */
-    public function testBatchStateClearedAfterContainerBytesBoundsFailure(): void
+    public function test_batch_state_cleared_after_container_bytes_bounds_failure(): void
     {
         [$clientSock, $serverSock] = $this->socketPair();
         $session = new SessionData(dcId: 2, authKey: random_bytes(256));
@@ -593,6 +661,7 @@ class EncryptedConnectionTest extends TestCase
             $chunks[] = $chunk;
         }
         stream_set_blocking($socket, true);
+
         return $chunks;
     }
 
@@ -613,6 +682,7 @@ class EncryptedConnectionTest extends TestCase
     private function idPinnedConn(EncryptedConnection $conn): EncryptedConnection
     {
         (new \ReflectionProperty(EncryptedConnection::class, 'lastMessageId'))->setValue($conn, $this->pinnedMessageIdBase());
+
         return $conn;
     }
 
@@ -620,17 +690,18 @@ class EncryptedConnectionTest extends TestCase
      * Builds a server -> client naked msg_container whose entries carry
      * server-style msg_ids (odd — from the server's clock ≢ ours).
      *
-     * @param list<array{0: int, 1: string}> $entries [msg_id, body] pairs
+     * @param  list<array{0: int, 1: string}>  $entries  [msg_id, body] pairs
      */
     private static function nakedResultContainer(array $entries): string
     {
-        $bin = pack('V', 0x73f1f8dc) . pack('V', count($entries));
+        $bin = pack('V', 0x73F1F8DC).pack('V', count($entries));
         foreach ($entries as $i => [$msgId, $body]) {
             $bin .= pack('P', $msgId)          // msg_id
-                . pack('V', ($i + 1) * 2 - 1)  // seqno (odd — server content)
-                . pack('V', strlen($body))
-                . $body;
+                .pack('V', ($i + 1) * 2 - 1)  // seqno (odd — server content)
+                .pack('V', strlen($body))
+                .$body;
         }
+
         return $bin;
     }
 
@@ -661,6 +732,7 @@ class EncryptedConnectionTest extends TestCase
             ];
             $offset += $bodyLen;
         }
+
         return $messages;
     }
 
@@ -673,6 +745,7 @@ class EncryptedConnectionTest extends TestCase
         $this->assertNotFalse($pair);
         stream_set_timeout($pair[0], 5);
         stream_set_timeout($pair[1], 5);
+
         return $pair;
     }
 
@@ -683,6 +756,7 @@ class EncryptedConnectionTest extends TestCase
     private function pinnedConn(EncryptedConnection $conn): EncryptedConnection
     {
         (new \ReflectionProperty(EncryptedConnection::class, 'sessionId'))->setValue($conn, 0x5E5510A1);
+
         return $conn;
     }
 

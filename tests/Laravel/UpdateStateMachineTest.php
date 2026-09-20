@@ -177,6 +177,33 @@ final class UpdateStateMachineTest extends TestCase
     // updates.difference: state adoption + payload streaming
     // ------------------------------------------------------------------
 
+    public function testCursorlessPollBootstrapsViaGetStateBeforeDifference(): void
+    {
+        $captured = [];
+        $calls = [];
+        $poller = new UpdatePollerService($this->capturingSink($captured));
+        $scope = $this->fakeScope([
+            // First poll with no prior state: Telegram rejects
+            // getDifference(pts=0, date=0) with PERSISTENT_TIMESTAMP_EMPTY.
+            // The poller MUST learn the server cursor via updates.getState first.
+            ['_' => 'updates.state', 'pts' => 161723, 'date' => 1789581716, 'qts' => 0, 'seq' => 202, 'unread_count' => 39200],
+            [
+                '_' => 'updates.differenceEmpty',
+                'pts' => 161723, 'date' => 1789581716, 'seq' => 202, 'qts' => 0,
+            ],
+        ], $calls, fn () => $poller->stop());
+
+        $poller->pollUser($scope);
+
+        $this->assertCount(2, $calls);
+        $this->assertSame('updates.getState', $calls[0]['method']);
+        $this->assertSame('updates.getDifference', $calls[1]['method']);
+        $this->assertSame(161723, $calls[1]['params']['pts']);
+        $this->assertSame(1789581716, $calls[1]['params']['date']);
+        $this->assertSame(0, $calls[1]['params']['qts']);
+        $this->assertSame(['pts' => 161723, 'date' => 1789581716, 'qts' => 0, 'seq' => 202], $poller->getSequenceState());
+    }
+
     public function testDifferenceAdoptsStateAndStreamsEveryPayloadKind(): void
     {
         $captured = [];
@@ -229,7 +256,8 @@ final class UpdateStateMachineTest extends TestCase
             fn () => $poller->stop()
         );
 
-        $poller->pollUser($scope);
+        // Resumed from a known window (pts 7/date 30): no getState bootstrap.
+        $poller->pollUser($scope, pts: 7, date: 30, qts: 0);
 
         $this->assertSame([], $captured);
         $this->assertSame(['pts' => 7, 'date' => 30, 'qts' => 0, 'seq' => 2], $poller->getSequenceState());
@@ -262,7 +290,7 @@ final class UpdateStateMachineTest extends TestCase
             ],
         ], $calls, fn () => $poller->stop());
 
-        $poller->pollUser($scope);
+        $poller->pollUser($scope, pts: 0, date: 1, qts: 0);
 
         // Both windows fetched, second request continues from the
         // intermediate pts (5), not the original window (0).
@@ -348,7 +376,8 @@ final class UpdateStateMachineTest extends TestCase
             ];
             $scope = $this->fakeScope([$noProgress, $noProgress, $noProgress], $calls, fn () => $poller->stop());
 
-            $poller->pollUser($scope);
+            // Resumed from a known window (pts 0/date 1): no getState bootstrap.
+            $poller->pollUser($scope, pts: 0, date: 1, qts: 0);
 
             return array_map(fn (array $c): int => $c['params']['pts'], $calls);
         });
@@ -453,7 +482,8 @@ final class UpdateStateMachineTest extends TestCase
             ],
         ], $calls, fn () => $poller->stop());
 
-        $poller->pollUser($scope);
+        // Resumed from a known window (pts 0/date 1): no getState bootstrap.
+        $poller->pollUser($scope, pts: 0, date: 1, qts: 0);
 
         // Raw passthrough: channel_id context preserved on every update.
         $this->assertCount(3, $captured);

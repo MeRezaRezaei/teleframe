@@ -127,8 +127,10 @@ final class AccountWorkerTest extends TestCase
         $factory = self::factory([FakeUserScope::flood(300)]);
 
         $checks = 0;
+        // loop-top, bootstrap pre-flight (getState), difference pre-flight,
+        // then one chunk into the flood sleep lands the stop.
         $shouldStop = static function () use (&$checks): bool {
-            return ++$checks > 3; // loop-top, pre-flight, then one chunk into the flood sleep
+            return ++$checks > 4;
         };
 
         $worker = new AccountWorker(

@@ -32,7 +32,14 @@ final class StreamSchema
     /**
      * Serialize an entry to its canonical JSON form.
      *
-     * @param array{account_id: int, update: array<string, mixed>, ts: int} $entry
+     * Real Telegram payloads may carry invalid UTF-8 (binary in message
+     * text/entities); JSON_INVALID_UTF8_SUBSTITUTE keeps the daemon sink
+     * resilient by replacing such bytes with U+FFFD, matching PHP's
+     * json_decode() of any UTF-8 source. JSON_THROW_ON_ERROR still guards
+     * genuine structural errors.
+     *
+     * @param  array{account_id: int, update: array<string, mixed>, ts: int}  $entry
+     *
      * @throws JsonException When the update payload is not JSON-encodable.
      */
     public static function encode(array $entry): string
@@ -43,14 +50,20 @@ final class StreamSchema
             'ts' => (int) $entry['ts'],
         ];
 
-        return json_encode($canonical, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        return json_encode(
+            $canonical,
+            JSON_THROW_ON_ERROR
+                | JSON_UNESCAPED_SLASHES
+                | JSON_UNESCAPED_UNICODE
+                | JSON_INVALID_UTF8_SUBSTITUTE,
+        );
     }
 
     /**
      * Reverse of encode(); normalizes scalar types back to the canonical shape.
      *
-     * @param string $payload
      * @return array{account_id: int, update: array<string, mixed>, ts: int}
+     *
      * @throws JsonException When the payload is not valid JSON.
      * @throws InvalidArgumentException When the payload is valid JSON but not a canonical entry.
      */
@@ -58,17 +71,17 @@ final class StreamSchema
     {
         $decoded = json_decode($payload, true, 512, JSON_THROW_ON_ERROR);
 
-        if (!is_array($decoded)) {
-            throw new InvalidArgumentException('Bus entry must be a JSON object, got: ' . $payload);
+        if (! is_array($decoded)) {
+            throw new InvalidArgumentException('Bus entry must be a JSON object, got: '.$payload);
         }
 
         foreach (['account_id', 'update', 'ts'] as $key) {
-            if (!array_key_exists($key, $decoded)) {
-                throw new InvalidArgumentException('Bus entry is missing the "' . $key . '" key.');
+            if (! array_key_exists($key, $decoded)) {
+                throw new InvalidArgumentException('Bus entry is missing the "'.$key.'" key.');
             }
         }
 
-        if (!is_array($decoded['update'])) {
+        if (! is_array($decoded['update'])) {
             throw new InvalidArgumentException('Bus entry "update" must be an object.');
         }
 

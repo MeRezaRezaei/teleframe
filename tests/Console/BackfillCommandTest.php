@@ -26,8 +26,30 @@ final class BackfillCommandTest extends IngestTestCase
     public function test_requires_account_and_peer(): void
     {
         $this->artisan('teleframe:backfill')
-            ->expectsOutput('Both --account=<id> and --peer=<peer> are required.')
+            ->expectsOutput('Both --account=<id> and --peer=<peer> are required (or pass --full/--discover).')
             ->assertExitCode(1);
+    }
+
+    public function test_discover_only_enumerates_dialogs_without_writing(): void
+    {
+        $scope = new ScriptedHistoryScope([]);
+        $scope->dialogPages = [[
+            '_' => 'messages.dialogsSlice',
+            'count' => 1,
+            'dialogs' => [
+                ['_' => 'dialog', 'peer' => ['_' => 'peerUser', 'user_id' => 7], 'top_message' => 20, 'date' => 9],
+            ],
+            'chats' => [],
+            'users' => [['_' => 'user', 'id' => 7, 'access_hash' => '777']],
+        ]];
+        $this->bindScope($scope);
+
+        $this->artisan('teleframe:backfill', ['--account' => 7, '--discover' => true])
+            ->expectsOutput('discovered 1 dialog(s) for account=7')
+            ->assertExitCode(0);
+
+        self::assertSame(0, DB::table('tf_messages')->where('account_id', 7)->count(), '--discover never writes');
+        self::assertSame([], $scope->historyCalls, '--discover never crawls history');
     }
 
     public function test_full_backfill_prints_per_peer_and_total_lines(): void
@@ -108,6 +130,70 @@ final class BackfillCommandTest extends IngestTestCase
         self::assertArrayHasKey('teleframe:backfill', $kernel->all());
     }
 
+    public function test_state_prints_updates_state(): void
+    {
+        $scope = new ScriptedHistoryScope(['chat' => [[], []]]);
+        $scope->state = ['_' => 'updates.state', 'pts' => 4242, 'qts' => 3, 'date' => 1_700_000_000, 'seq' => 7];
+        $this->bindScope($scope);
+
+        $this->artisan('teleframe:backfill', ['--account' => 7, '--peer' => ['chat'], '--state' => true, '--budget' => 10])
+            ->expectsOutput('state {pts:4242, qts:3, date:1700000000, seq:7}')
+            ->assertExitCode(0);
+    }
+
+    public function test_full_discovers_every_dialog_and_backfills_each(): void
+    {
+        $scope = new ScriptedHistoryScope([
+            'inputPeerChannel' => [
+                [['id' => 10, '_' => 'message', 'message' => 'chan', 'date' => 1, 'out' => false, 'peer_id' => ['_' => 'peerChannel', 'channel_id' => 100]]],
+                [],
+            ],
+            'inputPeerUser' => [
+                [['id' => 20, '_' => 'message', 'message' => 'dm', 'date' => 2, 'out' => false, 'peer_id' => ['_' => 'peerUser', 'user_id' => 7]]],
+                [],
+            ],
+        ]);
+        $scope->dialogPages = [[
+            '_' => 'messages.dialogsSlice',
+            'count' => 2,
+            'dialogs' => [
+                ['_' => 'dialog', 'peer' => ['_' => 'peerChannel', 'channel_id' => 100], 'top_message' => 10, 'date' => 10],
+                ['_' => 'dialog', 'peer' => ['_' => 'peerUser', 'user_id' => 7], 'top_message' => 20, 'date' => 9],
+            ],
+            'chats' => [['_' => 'channel', 'id' => 100, 'access_hash' => '555']],
+            'users' => [['_' => 'user', 'id' => 7, 'access_hash' => '777']],
+        ]];
+        $this->bindScope($scope);
+
+        $this->artisan('teleframe:backfill', ['--account' => 7, '--full' => true, '--budget' => 10])
+            ->expectsOutput('discovered 2 dialog(s) for account=7')
+            ->assertExitCode(0);
+
+        self::assertSame(2, DB::table('tf_messages')->where('account_id', 7)->count());
+        self::assertSame(1, DB::table('tf_messages')->where('account_id', 7)->where('id', 10)->where('peer_id', 100)->count());
+        self::assertSame(1, DB::table('tf_messages')->where('account_id', 7)->where('id', 20)->where('peer_id', 7)->count());
+    }
+
+    public function test_full_resumes_a_budget_stopped_peer_until_the_queue_drains(): void
+    {
+        // Five single-message pages then exhaustion; budget 6 halves to 3
+        // requests per pass, so the peer needs two passes to finish.
+        $pages = [];
+        for ($i = 0; $i < 5; $i++) {
+            $pages[] = [['id' => 500 - $i, '_' => 'message', 'message' => "m$i", 'date' => 1_700_000_000, 'out' => false, 'peer_id' => ['_' => 'peerUser', 'user_id' => 7]]];
+        }
+        $pages[] = [];
+
+        $scope = new ScriptedHistoryScope(['chat' => $pages]);
+        $this->bindScope($scope);
+
+        $this->artisan('teleframe:backfill', ['--account' => 7, '--peer' => ['chat'], '--full' => true, '--budget' => 6])
+            ->expectsOutput('backfill account=7 {messages:5, requests:6, status:done} — 1 done, 0 dead, 0 queued')
+            ->assertExitCode(0);
+
+        self::assertSame(5, DB::table('tf_messages')->where('account_id', 7)->count());
+    }
+
     private function bindScope(UserAccountScope $scope): void
     {
         $this->app->instance(BackfillCommand::SCOPE_RESOLVER_KEY, static fn (): UserAccountScope => $scope);
@@ -115,15 +201,29 @@ final class BackfillCommandTest extends IngestTestCase
 }
 
 /**
- * Canned messages.getHistory scope: a script of pages per peer (DESC
- * order like the wire); a Throwable step is thrown. Records calls.
+ * Canned messages.getHistory / messages.getDialogs scope: a script of pages
+ * per peer (DESC order like the wire); a Throwable step is thrown. Records
+ * calls. Dialog pages are served in order; history is keyed by the InputPeer
+ * constructor (inputPeerUser / inputPeerChat / inputPeerChannel).
  */
 final class ScriptedHistoryScope extends FakeUserScope
 {
     /** @var list<array{int, int}> */
     public array $historyCalls = [];
 
-    private int $cursor = 0;
+    /** @var array<string, mixed> the updates.state answer */
+    public array $state = ['_' => 'updates.state', 'pts' => 0, 'qts' => 0, 'date' => 0, 'seq' => 0];
+
+    /** @var list<array<string, mixed>> dialogs responses, in order */
+    public array $dialogPages = [];
+
+    /** @var list<array<string, mixed>> recorded getDialogs params */
+    public array $dialogsCalls = [];
+
+    private int $dialogCursor = 0;
+
+    /** @var array<string, int> per-peer script cursor */
+    private array $cursors = [];
 
     /** @param array<string, list<array<string, mixed>|Throwable>> $script */
     public function __construct(private readonly array $script)
@@ -133,23 +233,42 @@ final class ScriptedHistoryScope extends FakeUserScope
 
     public function call(string $method, array $params = []): array
     {
-        if ($method !== 'messages.getHistory') {
-            return ['_' => 'rpc_result', 'method' => $method, 'params' => $params];
-        }
+        return match ($method) {
+            'messages.getHistory' => $this->history($params),
+            'messages.getDialogs' => $this->dialogs($params),
+            'updates.getState' => $this->state,
+            default => ['_' => 'rpc_result', 'method' => $method, 'params' => $params],
+        };
+    }
 
+    /** @param array<string, mixed> $params */
+    private function history(array $params): array
+    {
         $this->historyCalls[] = [(int) ($params['offset_id'] ?? 0), (int) ($params['limit'] ?? 0)];
 
         $rawPeer = $params['peer'] ?? '';
         $peer = is_array($rawPeer) ? (string) ($rawPeer['_'] ?? 'peer') : (string) $rawPeer;
 
-        $step = $this->script[$peer][$this->cursor]
+        $step = $this->script[$peer][$this->cursors[$peer] ?? 0]
             ?? throw new RuntimeException('ScriptedHistoryScope script exhausted for '.$peer);
-        $this->cursor++;
+        $this->cursors[$peer] = ($this->cursors[$peer] ?? 0) + 1;
 
         if ($step instanceof Throwable) {
             throw $step;
         }
 
         return ['_' => 'messages.messagesSlice', 'count' => 1000, 'messages' => $step];
+    }
+
+    /** @param array<string, mixed> $params */
+    private function dialogs(array $params): array
+    {
+        $this->dialogsCalls[] = $params;
+
+        if (! isset($this->dialogPages[$this->dialogCursor])) {
+            return ['_' => 'messages.dialogs', 'dialogs' => [], 'users' => [], 'chats' => []];
+        }
+
+        return $this->dialogPages[$this->dialogCursor++];
     }
 }

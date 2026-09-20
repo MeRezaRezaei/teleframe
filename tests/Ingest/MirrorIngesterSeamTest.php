@@ -211,4 +211,56 @@ final class MirrorIngesterSeamTest extends TestbenchTestCase
         self::assertSame(0, (int) $row->peer_type, 'unresolvable peer → curated 0 default, not a fake placement');
         self::assertSame(0, (int) $row->peer_id, 'unresolvable peer → curated 0 default, not a fake placement');
     }
+
+    public function test_update_wrapper_unwraps_to_its_inner_entity(): void
+    {
+        $this->migrateMirror();
+
+        $ingester = $this->app->make(DaemonCommand::MIRROR_INGESTER_KEY);
+
+        // The bus carries full updates (updateNewChannelMessage & friends), and
+        // the verbatim says updates are one half of the absolute truth — they
+        // must land in the relational DB. The mirror catalog is entity-keyed
+        // (message → tf_messages, channel → tf_chats, groupCall →
+        // tf_group_calls), so the seam resolves the fact table from the
+        // update's INNER entity, exactly like the chunk decomposer does.
+        $ingester([
+            '_' => 'updateNewChannelMessage',
+            'message' => [
+                '_' => 'message',
+                'id' => 21,
+                'peer_id' => ['_' => 'peerChannel', 'channel_id' => 900],
+                'date' => 1726000000,
+                'message' => 'wrapper unwrapped',
+                'out' => false,
+            ],
+            'pts' => 101,
+            'pts_count' => 1,
+        ], 42);
+
+        $row = DB::table('tf_messages')->where('account_id', 42)->where('id', 21)->first();
+        self::assertNotNull($row, 'update wrapper → inner message fact stores');
+        self::assertSame('wrapper unwrapped', $row->message);
+        self::assertSame(3, (int) $row->peer_type, 'peerChannel → canonical peer type 3');
+        self::assertSame(900, (int) $row->peer_id, 'channel_id → canonical peer id');
+    }
+
+    public function test_signal_update_without_an_entity_stores_nothing(): void
+    {
+        $this->migrateMirror();
+
+        $ingester = $this->app->make(DaemonCommand::MIRROR_INGESTER_KEY);
+
+        // updateChannelTooLong carries a bare channel_id — a sync signal, no
+        // fact payload. The mirror has nothing to place (absent fact → no
+        // row), matching the chunk decomposer's ephemeral-wrapper note.
+        $ingester([
+            '_' => 'updateChannelTooLong',
+            'channel_id' => 900,
+            'pts' => 101,
+        ], 42);
+
+        self::assertSame(0, DB::table('tf_messages')->count(), 'signal-only update → no phantom row');
+        self::assertSame(0, DB::table('tf_chats')->count(), 'signal-only update → no phantom chat row');
+    }
 }

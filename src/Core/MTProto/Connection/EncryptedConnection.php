@@ -47,6 +47,14 @@ class EncryptedConnection
     private const MAX_TRANSIENT_MESSAGES = 3;
 
     /**
+     * Generous cap on server-pushed update containers consumed while awaiting
+     * an rpc_result. Unlike msgs_ack these can arrive in bursts (a busy
+     * account flushing its update queue), so this is far larger than the
+     * transient cap — it only exists to stop an adversarial/unbounded stream.
+     */
+    private const MAX_OUT_OF_BAND_UPDATES = 10_000;
+
+    /**
      * Poison cap for stray rpc_results in call(): foreign results (req_msg_id
      * not ours) are skipped — at most this many, then the stream is declared
      * broken (poison-cap style, mirroring the batch frame cap). One in-flight
@@ -532,6 +540,7 @@ class EncryptedConnection
 
             $offset = 0;
             $decoded = TLDecoder::decodeObject($payload, $offset);
+            $decoded = self::unwrapResultIfGzipped($decoded);
             if ($this->absorbBatchBody($decoded, $pending, $results) === 'bad_server_salt') {
                 return null;
             }
@@ -557,7 +566,7 @@ class EncryptedConnection
             $bodyLen = unpack('V', substr($payload, $offset, 4))[1];
             $offset += 4;
             $bodyOffset = 0;
-            $messages[] = TLDecoder::decodeObject(substr($payload, $offset, $bodyLen), $bodyOffset);
+            $messages[] = self::unwrapResultIfGzipped(TLDecoder::decodeObject(substr($payload, $offset, $bodyLen), $bodyOffset));
             $offset += $bodyLen;
         }
 
@@ -666,6 +675,21 @@ class EncryptedConnection
     }
 
     /**
+     * Update-container constructors the server pushes OUT OF BAND while an RPC
+     * reply is pending (live-observed: messages.getDialogs is preceded by an
+     * `updates` container). These are not the rpc_result, so they must be
+     * consumed and skipped, not returned as the answer. Losing a push is
+     * safe: the pts-based poller re-fetches anything missed via
+     * updates.getDifference.
+     *
+     * @return list<string>
+     */
+    protected static function outOfBandUpdateConstructors(): array
+    {
+        return ['updates', 'updatesCombined', 'updateShort', 'updateShortMessage', 'updateShortChatMessage', 'updateShortSentMessage'];
+    }
+
+    /**
      * Reads encrypted frames until the reply for THIS request arrives.
      * rpc_results are demultiplexed strictly by req_msg_id: a result
      * answering another request (a batch sibling left unread after a
@@ -681,7 +705,9 @@ class EncryptedConnection
     protected function receiveDecodedResponse(int $expectedMsgId): array
     {
         $transientIds = self::transientConstructorIds();
+        $outOfBandCtors = self::outOfBandUpdateConstructors();
         $transients = 0;
+        $outOfBand = 0;
         $strays = 0;
         while (true) {
             $frame = FrameCodec::receiveAbridgedMessage($this->socket);
@@ -718,11 +744,27 @@ class EncryptedConnection
                     continue; // container held only transients/strays; keep reading
                 }
 
+                if (in_array($actionable['message']['_'] ?? '', $outOfBandCtors, true)) {
+                    self::countOutOfBandUpdate($outOfBand);
+
+                    continue; // server-pushed update container, not our rpc_result
+                }
+
                 return $actionable['message'];
             }
 
             $offset = 0;
             $decoded = TLDecoder::decodeObject($payload, $offset);
+            // Telegram may gzip the WHOLE message body (live-observed on
+            // large updates.getDifference responses), not just rpc_result's
+            // inner result field: unwrap before the rpc_result demux.
+            $decoded = self::unwrapResultIfGzipped($decoded);
+            if (($decoded['_'] ?? '') !== 'rpc_result'
+                && in_array($decoded['_'] ?? '', $outOfBandCtors, true)) {
+                self::countOutOfBandUpdate($outOfBand);
+
+                continue; // unsolicited update push while the reply is pending
+            }
             if (($decoded['_'] ?? '') === 'rpc_result') {
                 $reqId = (int) $decoded['req_msg_id'];
                 if ($reqId !== $expectedMsgId) {
@@ -759,6 +801,20 @@ class EncryptedConnection
     }
 
     /**
+     * Counts one consumed out-of-band update push against its generous cap.
+     */
+    protected static function countOutOfBandUpdate(int &$outOfBand): void
+    {
+        $outOfBand++;
+        if ($outOfBand > self::MAX_OUT_OF_BAND_UPDATES) {
+            throw new RuntimeException(sprintf(
+                'EncryptedConnection: more than %d out-of-band update container(s) while awaiting an rpc_result',
+                self::MAX_OUT_OF_BAND_UPDATES,
+            ));
+        }
+    }
+
+    /**
      * Parses a naked-encoded msg_container payload. Returns the first
      * actionable decoded body — one whose rpc_result req_msg_id matches the
      * awaited request, or any non-rpc_result non-transient body — or null
@@ -787,6 +843,8 @@ class EncryptedConnection
 
             $bodyOffset = 0;
             $body = TLDecoder::decodeObject($bodyBin, $bodyOffset);
+            // Container inner bodies can be whole-body gzip_packed too.
+            $body = self::unwrapResultIfGzipped($body);
             $name = (string) ($body['_'] ?? '');
 
             if ($name === 'new_session_created') {

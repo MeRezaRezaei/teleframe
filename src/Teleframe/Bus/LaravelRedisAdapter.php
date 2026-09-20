@@ -32,9 +32,7 @@ use LogicException;
  */
 final class LaravelRedisAdapter implements RedisConnectionContract
 {
-    public function __construct(private readonly IlluminateConnection $connection)
-    {
-    }
+    public function __construct(private readonly IlluminateConnection $connection) {}
 
     public function xadd(string $stream, string $id, array $fields): string
     {
@@ -59,7 +57,7 @@ final class LaravelRedisAdapter implements RedisConnectionContract
             $result = [];
             foreach ($raw ?? [] as [$stream, $entries]) {
                 foreach ($entries as [$entryId, $flat]) {
-                    $result[$stream][$entryId] = self::pair($flat);
+                    $result[self::logicalName($stream, array_keys($streams))][$entryId] = self::pair($flat);
                 }
             }
 
@@ -71,7 +69,12 @@ final class LaravelRedisAdapter implements RedisConnectionContract
         /** @var array<string, array<string, array<string, string>>>|null $raw */
         $raw = $this->connection->command('xreadgroup', [$group, $consumer, $keys, $count]);
 
-        return $raw ?? [];
+        $result = [];
+        foreach ($raw ?? [] as $physical => $entries) {
+            $result[self::logicalName($physical, array_keys($streams))] = $entries;
+        }
+
+        return $result;
     }
 
     public function xack(string $stream, string $group, array $ids): int
@@ -107,7 +110,7 @@ final class LaravelRedisAdapter implements RedisConnectionContract
         unset($channel, $handler);
 
         throw new LogicException(
-            'LaravelRedisAdapter cannot honor the synchronous loopback subscribe() semantic; ' .
+            'LaravelRedisAdapter cannot honor the synchronous loopback subscribe() semantic; '.
             'bind the in-memory double in tests and use a dedicated pub/sub loop in daemons.',
         );
     }
@@ -147,13 +150,40 @@ final class LaravelRedisAdapter implements RedisConnectionContract
         return $this->connection instanceof PredisConnection;
     }
 
+    /**
+     * Map a reply stream name back to the logical name the caller
+     * requested. Laravel's redis connections usually apply a client-side
+     * key prefix (e.g. "laravel-database-") and Redis echoes the PHYSICAL
+     * name in XREADGROUP replies; callers look up StreamSchema::STREAM, so
+     * replies must be keyed by the logical (unprefixed) name. The longest
+     * prefix-strip that yields a requested name wins; with no prefix (or no
+     * match) the physical name is kept — byte-stable for unprefixed setups.
+     *
+     * @param  string  $physical  stream name as echoed by Redis
+     * @param  list<string>  $requested  logical names the caller asked for
+     */
+    private static function logicalName(string $physical, array $requested): string
+    {
+        $match = '';
+        $longest = -1;
+
+        foreach ($requested as $logical) {
+            if ($logical !== '' && str_ends_with($physical, $logical) && strlen($logical) > $longest) {
+                $match = $logical;
+                $longest = strlen($logical);
+            }
+        }
+
+        return $match !== '' ? $match : $physical;
+    }
+
     private function toInt(mixed $value): int
     {
         return is_int($value) ? $value : (int) $value;
     }
 
     /**
-     * @param list<string> $flat
+     * @param  list<string>  $flat
      * @return array<string, string>
      */
     private static function pair(array $flat): array

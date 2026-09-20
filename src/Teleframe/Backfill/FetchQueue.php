@@ -84,6 +84,24 @@ final class FetchQueue
     }
 
     /**
+     * Re-queue a claimed peer at the BACK without attempt accounting: the
+     * full-history loop uses this so one deep peer (many pages) that hits the
+     * per-pass budget does not starve every other peer, while still keeping
+     * its pending slot for the next pass. The resume cursor lives with the
+     * caller (BackfillCommand), not the queue.
+     */
+    public function requeueBack(string $peer): void
+    {
+        if (! isset($this->attempts[$peer])) {
+            $this->attempts[$peer] = 0;
+        }
+
+        if (! in_array($peer, $this->pending, true)) {
+            $this->pending[] = $peer;
+        }
+    }
+
+    /**
      * Record a failed run for a claimed peer: attempts++, then re-queue —
      * unless this was the MAX_ATTEMPTS-th failure, which dead-letters the
      * peer with $reason instead (mirrors the fork's fail()).

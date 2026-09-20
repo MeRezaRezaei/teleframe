@@ -30,6 +30,24 @@ final class StreamSchemaTest extends TestCase
         self::assertStringStartsWith('{"account_id":42,"update":', $first);
     }
 
+    public function test_encode_substitutes_invalid_utf8_instead_of_throwing(): void
+    {
+        // Real Telegram payloads carry binary/invalid UTF-8 (e.g. message text).
+        // encode() must substitute (U+FFFD) rather than throw — the daemon sink
+        // feeds this path and a JsonException would trip the failure ladder.
+        $payload = "\xC3\x28"; // invalid UTF-8 sequence
+        $entry = [
+            'account_id' => 1,
+            'update' => ['_' => 'updateNewMessage', 'message' => ['text' => $payload]],
+            'ts' => 1_758_000_000,
+        ];
+
+        $encoded = StreamSchema::encode($entry);
+
+        self::assertStringContainsString("\xEF\xBF\xBD", $encoded); // U+FFFD
+        self::assertStringNotContainsString("\xC3\x28", $encoded);
+    }
+
     public function test_roundtrip_preserves_entry(): void
     {
         $entry = [
@@ -61,7 +79,7 @@ final class StreamSchemaTest extends TestCase
     }
 
     /**
-     * @param class-string<\Throwable> $exception
+     * @param  class-string<\Throwable>  $exception
      */
     #[DataProvider('malformedPayloadProvider')]
     public function test_decode_rejects_malformed_payloads(string $payload, string $exception): void

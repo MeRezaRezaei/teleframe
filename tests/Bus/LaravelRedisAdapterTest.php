@@ -7,10 +7,10 @@ namespace MeRezaRezaei\Teleframe\Tests\Bus;
 use Illuminate\Container\Container;
 use Illuminate\Redis\Connections\Connection as IlluminateConnection;
 use Illuminate\Redis\RedisManager;
-use MeRezaRezaei\Teleframe\Bus\LaravelRedisAdapter;
 use LogicException;
-use PHPUnit\Framework\TestCase;
+use MeRezaRezaei\Teleframe\Bus\LaravelRedisAdapter;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
 use Throwable;
 
 /**
@@ -38,8 +38,8 @@ final class LaravelRedisAdapterTest extends TestCase
         $manager = self::liveManager($driver);
         $adapter = new LaravelRedisAdapter($manager->connection('default'));
 
-        $stream = self::prefix() . ':s';
-        $hash = self::prefix() . ':h';
+        $stream = self::prefix().':s';
+        $hash = self::prefix().':h';
         $adapter->del($stream, $hash);
 
         // xadd: contract order (id before fields) regardless of driver quirks
@@ -69,10 +69,10 @@ final class LaravelRedisAdapterTest extends TestCase
         // llen across key kinds (stream entries, hash fields, missing)
         self::assertSame(2, $adapter->llen($stream));
         self::assertSame(1, $adapter->llen($hash));
-        self::assertSame(0, $adapter->llen(self::prefix() . ':nope'));
+        self::assertSame(0, $adapter->llen(self::prefix().':nope'));
 
         // publish without receivers, del
-        self::assertSame(0, $adapter->publish(self::prefix() . ':chan', 'x'));
+        self::assertSame(0, $adapter->publish(self::prefix().':chan', 'x'));
         self::assertSame(1, $adapter->del($hash));
     }
 
@@ -83,20 +83,59 @@ final class LaravelRedisAdapterTest extends TestCase
         $adapter = new LaravelRedisAdapter($manager->connection('default'));
 
         $this->expectException(LogicException::class);
-        $adapter->subscribe('chan', static function (): void {
-        });
+        $adapter->subscribe('chan', static function (): void {});
+    }
+
+    /**
+     * A Laravel connection usually carries a client-side key prefix
+     * (e.g. "laravel-database-"). Redis echoes the PHYSICAL (prefixed)
+     * stream name in XREADGROUP replies; the adapter must return the
+     * LOGICAL names the caller requested so lookup by StreamSchema::STREAM
+     * keeps working (the daemon's ingest path depends on this).
+     */
+    #[DataProvider('driverProvider')]
+    public function test_xreadgroup_returns_requested_keys_under_a_prefix(string $driver): void
+    {
+        $manager = self::liveManager($driver, prefix: 'adapter-test-pfx-');
+        $adapter = new LaravelRedisAdapter($manager->connection('default'));
+
+        $stream = self::prefix(); // logical name; the client prefixes it on the wire
+        $adapter->del($stream);
+        $id = $adapter->xadd($stream, '*', ['account_id' => '42', 'update' => '{"x":1}']);
+        self::createGroup($manager->connection('default'), $stream);
+
+        $read = $adapter->xreadgroup('tg-test', 'c1', [$stream => 10]);
+
+        self::assertArrayHasKey($stream, $read, 'reply must be keyed by the requested logical stream name');
+        self::assertSame($id, array_key_first($read[$stream]));
+        $adapter->del($stream);
     }
 
     /**
      * @return RedisManager&object
      */
-    private static function liveManager(string $driver): RedisManager
+    private static function liveManager(string $driver, string $prefix = ''): RedisManager
     {
         $explicit = getenv('TELECLIENT_REDIS_TEST_HOST') !== false;
         $host = getenv('TELECLIENT_REDIS_TEST_HOST') ?: '127.0.0.1';
         $port = (int) (getenv('TELECLIENT_REDIS_TEST_PORT') ?: 6379);
 
-        $manager = new RedisManager(new Container(), $driver, ['default' => ['host' => $host, 'port' => $port]]);
+        $connection = ['host' => $host, 'port' => $port];
+
+        if (($password = getenv('TELECLIENT_REDIS_TEST_PASSWORD')) !== false && $password !== '') {
+            // predis auths via the "parameters" option; phpredis via the connection config.
+            if ($driver === 'predis') {
+                $connection['options'] = ['parameters' => ['password' => $password]];
+            } else {
+                $connection['password'] = $password;
+            }
+        }
+
+        if ($prefix !== '') {
+            $connection['prefix'] = $prefix;
+        }
+
+        $manager = new RedisManager(new Container, $driver, ['default' => $connection]);
 
         // Probe beyond TCP: a server that answers PING (a password-protected
         // one is "present" but unusable without credentials).
@@ -126,6 +165,6 @@ final class LaravelRedisAdapterTest extends TestCase
 
     private static function prefix(): string
     {
-        return 'tg-client-test:' . getmypid() . ':' . random_int(1000, 9999);
+        return 'tg-client-test:'.getmypid().':'.random_int(1000, 9999);
     }
 }

@@ -217,7 +217,12 @@ class UpdatePollerTest extends TestCase
                     throw new RpcFloodWaitException(3, 'FLOOD_WAIT_3', 420);
                 }
                 if ($this->attempts === 2) {
+                    // Cursorless first poll: getState bootstrap retries after
+                    // the flood-wait backoff, then the difference resumes.
                     $this->backoffSeconds = ((float)hrtime(true) - $this->thrownAt) / 1e9;
+                    return ['_' => 'updates.state', 'pts' => 10, 'date' => 20, 'qts' => 0, 'seq' => 0];
+                }
+                if ($this->attempts === 3) {
                     return [
                         'state' => ['pts' => 10, 'date' => 20, 'qts' => 0],
                         'new_messages' => [['id' => 7, 'message' => 'hi']],
@@ -234,7 +239,7 @@ class UpdatePollerTest extends TestCase
 
         $poller->pollUser($user);
 
-        $this->assertSame(3, $user->attempts);
+        $this->assertSame(4, $user->attempts);
         $this->assertCount(1, $captured);
         $this->assertSame('updateNewMessage', $captured[0]['update']['_']);
         $this->assertGreaterThanOrEqual(3.0, $user->backoffSeconds);
