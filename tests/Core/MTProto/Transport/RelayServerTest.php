@@ -22,12 +22,68 @@ use RuntimeException;
  */
 final class RelayServerTest extends TestCase
 {
-    private const NONCE = "\x41\x42\x43\x44\x45\x46\x47\x48\x49\x4A\x4B\x4C\x4D\x4E\x4F\x50"
-        ."\x51\x52\x53\x54\x55\x56\x57\x58\x59\x5A\x5B\x5C\x5D\x5E\x5F\x60";
-
-    private const IV = "\x61\x62\x63\x64\x65\x66\x67\x68\x69\x6A\x6B\x6C\x6D\x6E\x6F\x70";
-
     private const DEADLINE_S = 1.2;
+
+    public function test_relay_roundtrips_a_header_with_no_dc_id_via_the_default_dc(): void
+    {
+        if (! function_exists('pcntl_fork')) {
+            self::markTestSkipped('pcntl_fork required for the forked relay child');
+        }
+
+        // The vendored Telegram Web client writes NO dc id — bytes 60-62 of
+        // the header stay random, decoding out of the accepted range — so
+        // the relay must route via its configured default DC.
+        $header = $this->syntheticHeader(0xFEDC, 'intermediate');
+        $payload = 'default-dc-ping';
+
+        [$upstreamRelay, $upstreamTest] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+
+        $relay = new RelayServer(
+            '127.0.0.1',
+            0,
+            static function (int $dcId, string $protocol) use ($upstreamRelay) {
+                return $dcId === 2 && $protocol === 'intermediate' ? $upstreamRelay : null;
+            },
+            2,
+        );
+
+        $listen = $relay->listen();
+        $port = $this->listeningPort($listen);
+
+        $client = null;
+        $pid = pcntl_fork();
+        if ($pid === -1) {
+            self::markTestSkipped('pcntl_fork failed');
+        }
+
+        if ($pid === 0) {
+            fclose($upstreamTest);
+            $relay->serveOnce($listen);
+            self::childExit();
+        }
+
+        fclose($upstreamRelay);
+        try {
+            $client = stream_socket_client("tcp://127.0.0.1:{$port}", $errno, $errstr, 2.0);
+            self::assertIsResource($client, "client connect failed: {$errstr} ({$errno})");
+
+            $clientCipher = Obfuscated2Cipher::fromHeader($header);
+
+            $frame = pack('V', strlen($payload)).$payload;
+            $this->writeAll($client, $header);
+            $this->writeAll($client, $clientCipher->xcrypt($frame, true));
+
+            $deadline = microtime(true) + self::DEADLINE_S;
+            self::assertSame($payload, $this->readIntermediateFrame($upstreamTest, $deadline));
+        } finally {
+            if (is_resource($client)) {
+                fclose($client);
+            }
+            fclose($upstreamTest);
+            fclose($listen);
+            $this->reapChild($pid);
+        }
+    }
 
     public function test_relay_roundtrips_an_intermediate_frame_through_the_loopback(): void
     {
@@ -133,9 +189,11 @@ final class RelayServerTest extends TestCase
             $client = stream_socket_client("tcp://127.0.0.1:{$port}", $errno, $errstr, 2.0);
             self::assertIsResource($client, "client connect failed: {$errstr} ({$errno})");
 
-            // Tag 0x00EFEFEF is not a known obfuscated2 magic.
+            // Flip a bit inside the encrypted tail — the decrypted tag
+            // becomes garbage, which is what a non-obfuscated2 connection
+            // (or corruption) looks like.
             $bogus = $this->syntheticHeader(5, 'intermediate');
-            $bogus[0] = "\x00";
+            $bogus[56] = $bogus[56] ^ "\xFF";
             $this->writeAll($client, $bogus);
 
             // The relay must close the client without ever calling the resolver.
@@ -312,24 +370,13 @@ final class RelayServerTest extends TestCase
         exit(0);
     }
 
+    /**
+     * Builds a client-shaped 64-byte obfuscated2 header (GramJS initHeader
+     * semantics): nonce at 0-8, raw key window at 8-56, tag+dcId+padding
+     * encrypted under the from-client keystream at offset 56.
+     */
     private function syntheticHeader(int $dcId, string $protocol): string
     {
-        $tag = match ($protocol) {
-            'intermediate' => "\xEF\xEF\xEF\xEF",
-            'abridged' => "\xEE\xEE\xEE\xEE",
-            default => throw new \InvalidArgumentException("unused protocol {$protocol}"),
-        };
-        $protocolByte = match ($protocol) {
-            'intermediate' => "\xEF",
-            'abridged' => "\xEE",
-            default => throw new \InvalidArgumentException("unused protocol {$protocol}"),
-        };
-
-        return substr_replace(substr_replace(
-            $tag.str_repeat("\x00", 52).$protocolByte.str_repeat("\x00", 3).chr($dcId).str_repeat("\x00", 3),
-            self::NONCE,
-            8,
-            32,
-        ), self::IV, 40, 16);
+        return Obfuscated2CodecTest::clientHeader($dcId, $protocol);
     }
 }
