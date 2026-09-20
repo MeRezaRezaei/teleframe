@@ -80,7 +80,7 @@
     ],
     "scripts": {
         "test": "phpunit",
-        "stan": "phpstan analyse -c phpstan.neon.dist",
+        "stan": "phpstan.phar analyse -c phpstan.neon.dist",
         "verify": [
             "@test",
             "@stan"
