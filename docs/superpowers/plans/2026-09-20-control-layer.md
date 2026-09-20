@@ -174,3 +174,26 @@ Control after Wave B), phpstan L5 clean, `bin/standalone-smoke.php` exit 0.
 - `tgweb/` stays gitignored; tracked artifacts are `bin/build-tgweb.sh` +
   patch files only.
 - Layer 227 wire vs 229 schema gap stays intentional.
+## Consumer / harness app — pinned so no agent ever forgets it (added 2026-09-21)
+
+The relay's true "connect-to-our-system" client-in lives in a **separate harness
+Laravel app** (NOT in this repo): `/home/me/Documents/projects/teleframe-app`.
+
+- It is a git Laravel install consuming teleframe via **composer path-repo**
+  (`"url": "/home/me/Documents/projects/teleframe"`) — wired live to this engine.
+- Its `config/teleframe.php` documents the **managed-vault session** contract
+  (`telegram_accounts` daemon rows resolved at runtime from `.env` session
+  strings) — exactly the seam Wave C shape #2 bridges the patched client INTO.
+- `.env` (with real `TELEGRAM_API_ID/HASH` + session strings) is **gitignored** —
+  verified presence-only, never committed. The user states they already loaded a
+  real Telegram session into it.
+- GATE-REALITY: TELEGRAM_API_ID/HASH are present in the harness `.env` but NOT
+  exported in the shell here, and no on-disk `.session`/`auth_key` file was found
+  during recovery. So: the harness is DIALABLE via the harness app as the
+  terminal, but nothing has been *dialed-without-verification* — never claim a
+  live session without first dialing it against the real harness.
+- SEQUENCE (next Wave C shape #2): bridge the patched client's WS/HTTP transport
+  (in the harness app's Route/web seam) directly into `EncryptedConnection` with
+  the managed vault session held by the harness; multi-account switching = swap
+  the scope resolver behind the RelayScope ticket (the `RelayScope`/
+  `RelayScopeResolver` seam this repo already ships).
