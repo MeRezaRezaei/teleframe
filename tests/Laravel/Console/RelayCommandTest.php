@@ -118,10 +118,12 @@ final class RelayCommandTest extends TestCase
             $this->writeAll($client, $header);
             $this->writeAll($client, $cipher->xcrypt($payload, true));
 
-            // The child's upstream resolver now dials the fake upstream DC.
+            // The child's upstream resolver now dials the fake upstream DC and
+            // writes the abridged init byte (FrameCodec::writeInit parity).
             $upstreamLeg = @stream_socket_accept($upstream, 5);
             self::assertIsResource($upstreamLeg, 'relay child never connected upstream');
 
+            self::assertSame("\xef", $this->readExact($upstreamLeg, 1, $deadline), 'upstream must receive the abridged init byte');
             self::assertSame($payload, $this->readExact($upstreamLeg, strlen($payload), $deadline), 'upstream must receive the decrypted payload');
 
             // Upstream → relay → client: reply, re-encrypted on the client leg.
@@ -209,10 +211,12 @@ final class RelayCommandTest extends TestCase
             $this->sendBinary($client, $header);
             $this->sendBinary($client, $cipher->xcrypt($payload, true));
 
-            // The child's upstream resolver now dials the fake upstream DC.
+            // The child's upstream resolver now dials the fake upstream DC and
+            // writes the abridged init byte (FrameCodec::writeInit parity).
             $upstreamLeg = @stream_socket_accept($upstream, 5);
             self::assertIsResource($upstreamLeg, 'relay child never connected upstream');
 
+            self::assertSame("\xef", $this->readExact($upstreamLeg, 1, $deadline), 'upstream must receive the abridged init byte');
             self::assertSame($payload, $this->readExact($upstreamLeg, strlen($payload), $deadline), 'upstream must receive the decrypted payload');
 
             // Upstream → relay → client: reply, re-encrypted and re-framed

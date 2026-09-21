@@ -53,8 +53,14 @@ class RelayServer
     ) {
         $this->upstreamResolver = $upstreamResolver ?? static function (int $dcId, string $protocol) {
             $socket = @stream_socket_client("tcp://dc{$dcId}.telegram.org:443", $errno, $errstr, 3.0);
+            if ($socket === false) {
+                return null;
+            }
+            // Terminated client framing must reach the DC as plain abridged
+            // (FrameCodec::writeInit parity) — the sole init byte.
+            @fwrite($socket, "\xef");
 
-            return $socket === false ? null : $socket;
+            return $socket;
         };
         $this->defaultDcId = $defaultDcId;
     }

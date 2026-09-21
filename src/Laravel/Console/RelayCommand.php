@@ -166,8 +166,16 @@ class RelayCommand extends Command
 
         return static function (int $dcId, string $protocol) use ($host, $portOverride) {
             $socket = @stream_socket_client("tcp://{$host}:{$portOverride}", $errno, $errstr, 3.0);
+            if ($socket === false) {
+                return null;
+            }
+            // The relay terminates the client's obfuscated2 transport and
+            // forwards plain (decrypted) framing upstream; the upstream peer
+            // (a real DC or the engine's plain dial) expects the abridged
+            // init byte before the first frame (FrameCodec::writeInit parity).
+            @fwrite($socket, "\xef");
 
-            return $socket === false ? null : $socket;
+            return $socket;
         };
     }
 }

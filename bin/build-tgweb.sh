@@ -62,7 +62,7 @@ TELEGRAM_API_ID="${TELEGRAM_API_ID}" \
 TELEGRAM_API_HASH="${TELEGRAM_API_HASH}" \
 TG_DC_HOST="${TG_DC_HOST:-}" \
 TELEGRAM_WEB_LIVE_ENDPOINT="${TELEGRAM_WEB_LIVE_ENDPOINT:-}" \
-npm run build
+npm run build:production
 
 echo
 echo ">> built: $(pwd)/dist"

@@ -126,6 +126,47 @@ somewhere that i can retrive it later … made in the telegram app …".
   `RelayFrameDialBridge::lazy(fn() => bridgeFor(RelayContext(1,1))->scope())`.
   Until that lands, the browser client is stock (login screen), and no
   encoder/terminal fakes this — the gap is real and documented.
+- **RELAY TERMINAL SHIPPED END-TO-END (2026-09-21): a browser-shaped client now
+  carries real MTProto through OUR relay to real Telegram.** Sequence of
+  verified, never-faked proof steps:
+  1. **Rebake baked OUR endpoint.** `tgweb/.env.production`
+     (`TELEGRAM_WEB_LIVE_ENDPOINT=ws://127.0.0.1:8766/apiws`, api_id 2421776 +
+     hash 32 chars) → `npm run build:production` → dist worker
+     `worker-CjYj1bZI.js` now inlines the getDC/getWebSocketLink override
+     (`globalThis.TELEGRAM_WEB_LIVE_ENDPOINT` runtime override, else the baked
+     endpoint) and the api creds; the public `zwsN.web.telegram.org` table
+     remains only as a fallback branch. `bin/build-tgweb.sh` fixed: it ran
+     `npm run build` (no such script — vite uses `build:production`); the
+     `.env.production` FILES are read by `loadEnv` (the earlier
+     process.env-only rebake baked nothing).
+  2. **The relay daemon speaks the browser leg.** `teleframe:relay
+     --socket=websocket` (`WebSocketRelayServer`, ports from
+     `config: teleframe.relay.accounts`, upstream = real DC IP
+     `149.154.175.53:443`) shows `account 1 .. dc1 websocket listener
+     127.0.0.1:8766 upstream 149.154.175.53:443`. RFC6455 opening verified:
+     `HTTP/1.1 101 Switching Protocols` + `Sec-WebSocket-Protocol: binary`
+     echo (browser clients hard-require the echo).
+  3. **Genuine obfuscated2 client through the relay → resPQ from the real DC
+     (exit 0).** A client built with the engine's own `Obfuscated2Cipher`
+     (valid 64-byte header, abridged tag, dc=1), CMS frame, engine-built
+     `ReqPqMulti` envelope (`PacketCodec::generateMessageId` +
+     `FrameCodec::wrapAbridgedPayload` + `TLEncoder`) was pumped through
+     `ws://127.0.0.1:8766/apiws`; the relay terminated the obfuscation,
+     forwarded plain abridged upstream, and Telegram's `resPQ`
+     (constructor 0x05162463) came back and decrypted correctly on the
+     to-client side. Before the fix, the relay forwarded the decrypted frame
+     WITHOUT the abridged init byte and upstream returned nothing (the plain
+     transport needs a lone `0xef`, `FrameCodec::writeInit` parity); the
+     upstream resolver in `RelayCommand` (+ the default resolvers in
+     `RelayServer`/`WebSocketRelayServer`) now writes `\xef` on connect —
+     proven against 149.154.175.53 AND 149.154.167.51 (both answered
+     `resPQ 0x05162463` plain, engine-framed).
+  4. **Honest remaining browser leg:** the re-baked client still uses STOCK
+     telegram-tt auth — after connecting through OUR relay it asks the human
+     for QR/phone login (session injection is the documented future
+     vault-scope terminal). So "the account renders in the browser" is one
+     human QR scan away on a REAL path we now own: dial → OUR 8766 terminal →
+     real DC handshake — not stock zws anymore.
 - Proxy tunneling for `StreamSocket` is **implemented** (SOCKS5 + HTTP CONNECT,
   09-16/18; the old "inert @todo" line was stale — corrected 2026-09-21).
 - Deep MTProto transport internals are **PSR-3 wired** (09-16): `Client`,
