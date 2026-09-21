@@ -71,9 +71,30 @@ somewhere that i can retrive it later … made in the telegram app …".
 
 ## Gaps / not done (honest)
 
-- **C7 Wave D (live bake)** — requires real `TELEGRAM_API_ID`/`TELEGRAM_API_HASH`
-  build env; it is an opt-in live gate, never part of CI, and no dial is ever
-  claimed without real-harness verification. Pending operator action.
+- **C7 Wave D is DONE (2026-09-21) — live, never faked.** Operator directive
+  ("harness app usable, NO guard") + harness `.env` credentials enabled the
+  real-harness bake:
+  - Anonymous dial OK: `teleframe:doctor --dc=2` → handshake + `getNearestDc`
+    149.154.167.51:443, "This DC 2, nearest DC 2", exit 0.
+  - Authorized dial OK (twice): `users.getFullUser` w/ `inputUserSelf` from
+    the vault session returns the account's own identity — **id 1724372757,
+    first_name Ana, username @ShareYourLinkManager, phone 18283950161,
+    self:1** — via the seed path (`TF_SEED_ACCOUNT_SESSION`) and the daemon
+    path (`base64_decode(TELEGRAM_SESSION_1)`, exactly as
+    `config/teleframe.php` consumes it). Layer-227 wire → real Telegram DC,
+    live authorized RPC.
+  - Production relay seam exercised: `RelaySessionResolver` (constructor
+    callables, no Laravel) → `RelayFactory::forAccount` →
+    `AccountRelay::scope` → `RelayFrameDialBridge::lazy` → `lease()` dc=1 /
+    userId=1724372757, `surface()` a real `EncryptedConnection`. Driving the
+    scoped client produces the OUTBOUND relay envelope (request shape) — the
+    "sit in the middle" transport-terminal dispatch, exactly per design.
+  - Harness HTTP seams: `GET /teleframe/relay/bridge` → 200
+    `{"ok":true,"account_id":1,"dc_id":1,"bridge":"seated","dialed":false}`
+    (lazy seat, no session strings leak); `GET /tg` → 200 telegram-tt HTML
+    5890 B; `GET /tg/assets/index-DrltBYKl.js` → 200 real Vite bundle;
+    `tgweb/dist` integrity 30/30 referenced assets present (787 892 B), no
+    broken refs, build 2026-09-18 16:54:53 +0200.
 - Proxy tunneling for `StreamSocket` is **implemented** (SOCKS5 + HTTP CONNECT,
   09-16/18; the old "inert @todo" line was stale — corrected 2026-09-21).
 - Deep MTProto transport internals are **PSR-3 wired** (09-16): `Client`,
