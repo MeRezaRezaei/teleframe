@@ -197,11 +197,34 @@ Control after Wave B), phpstan L5 clean, `bin/standalone-smoke.php` exit 0.
   Remaining is ONLY the actual dist rebuild (bake), which is a live opt-in
   gate requiring real `TELEGRAM_API_ID`/`HASH` build env + harness
   verification — never faked, never part of CI.
-- **Wave E — presence/switch UX:** `/accounts/{slug}/live` presence feed on
-  the existing Centrifugo bridge (`account:{id}:updates` channels); account
-  switch in the dashboard shell. The presence **registry + API half** landed
-  in Wave 1 (`RelayPresenceController`, `RelaySessionRegistry`); feed
-  plumbing + shell switch remain.
+- **Wave E — presence/switch UX (LANDED 2026-09-21):** the presence feed
+  plumbing + account switch landed:
+  - `PresenceFeed` (`src/Teleframe/Realtime/`) — deterministic, at-most-once
+    announce: EVERY announce() publishes the registry's current status
+    (`online=false` when no session) onto `account:{id}:updates`; failures
+    are logged + dropped, never thrown (mirrors
+    `UpdateStoredCentrifugoListener`). Plain PHP, injected bridge + registry,
+    no credentials in the payload.
+  - `RelayPresenceController` fans every `show`/`touch` out through the feed,
+    resolved from the container ONLY when the realtime bridge is bound (hosts
+    without one stay silent). Not a method dependency — Laravel treats a
+    class-typed parameter with a default value as never-resolve, so the
+    optional feed is pulled from the container in the method body.
+  - `RelayAccountsCatalog` (`src/Teleframe/Control/`) — "which of MY relayed
+    accounts are live right now and what are they": registry `active()` +
+    injected label/dc resolver (Eloquent row, cache, ...); entries carry no
+    session strings; plain PHP.
+  - `RelayActiveAccount` (`src/Laravel/Services/`) — renders ONE vault account
+    ACTIVE for the relay: `switchTo()` persists the opaque context under the
+    fixed key `relay:active:account` (never the session string) and returns a
+    fresh fully-lazy `RelayTerminal` (`RelayFactory::terminalFor()`, no dial);
+    `current()` reads the persisted context back.
+  - `RelaySwitchController` (`POST accounts/{id}/switch`, route
+    `teleframe.accounts.switch`) — tenant-scoped exactly like the ticket
+    seam: 404 foreign/unknown account, 401 unauth, 422 sessionless.
+    Multi-account switching = swap the scope resolver behind the ticket.
+  - Gates: full `composer verify` runs 1335 tests / 16294 assertions (phpstan
+    L5 clean; smoke exit 0).
 
 ## Constraints
 
