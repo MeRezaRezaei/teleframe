@@ -16,10 +16,12 @@ use MeRezaRezaei\Teleframe\Handler\UpdateDispatcher;
 use MeRezaRezaei\Teleframe\Ingest\EntityAggregator;
 use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
 use MeRezaRezaei\Teleframe\Laravel\Console\BackupCommand;
+use MeRezaRezaei\Teleframe\Laravel\Console\TstoreCommand;
 use MeRezaRezaei\Teleframe\Mirror\Models\TfChannel;
 use MeRezaRezaei\Teleframe\Mirror\Models\TfChat;
 use MeRezaRezaei\Teleframe\Mirror\Models\TfUser;
 use MeRezaRezaei\Teleframe\Schema\Generator\SchemaRegenerator;
+use MeRezaRezaei\Teleframe\Store\StoreService;
 use Psr\Container\ContainerInterface;
 use Psr\SimpleCache\CacheInterface;
 
@@ -131,6 +133,26 @@ final class Teleframe
         $factory = $this->container->get(BackupCommand::VAULT_FACTORY_KEY);
 
         return $factory($setId);
+    }
+
+    /**
+     * The TStore archive (S1–S11): the account-scoped StoreService seeding
+     * the Telegram-backed encrypted object store. Resolves the bind under
+     * TstoreCommand::SERVICE_KEY, so `Teleframe::store()->put(...)` and the
+     * `teleframe:tstore` CLI share one service instance.
+     */
+    public function store(): StoreService
+    {
+        if (! $this->container->has(TstoreCommand::SERVICE_KEY)) {
+            throw new \RuntimeException('no tstore service bound in the container');
+        }
+
+        $service = $this->container->get(TstoreCommand::SERVICE_KEY);
+        if (! $service instanceof StoreService) {
+            throw new \RuntimeException(TstoreCommand::SERVICE_KEY.' must bind a '.StoreService::class);
+        }
+
+        return $service;
     }
 
     /**

@@ -37,6 +37,25 @@ Maintained per the verbatim-goal-anchoring skill. Sources searched 2026-09-20 du
 | 2026-09-19 | 1 | 1 | done |
 | 2026-09-20 | 3 | 36 | done — appends while the day is ongoing |
 
+## 2b. 2026-09-20 storage directive (codeg session, ~14:30 UTC) — NEW chain
+
+The new verbatim (docs/verbatim.md tail) decomposes into these chunks:
+
+| # | Chunk | Status |
+|---|---|---|
+| S1 | Backup→Store: archiving capability (post data to TG for later use elsewhere) | done ✓W6/W7 (StoreService put/get, `teleframe:tstore`) |
+| S2 | Per-file visibility: sealed (password) OR raw (no password) | done ✓W1/W6 (StreamSealer, `--mode raw\|sealed`) |
+| S3 | Data-channel kind: index Telegram final hashes of media (file_reference/unique_id + our sha256) | done ✓W3/W6/W9 (tf_store_media, index walk, live listener, `archiveMessageMedia`; content sha256 lazy) |
+| S4 | File posts carry pretty-printed JSON metadata as markdown (spottable in Telegram) | done ✓W1 (TFSTORE1 marker + fenced pretty JSON) |
+| S5 | Channel registry structures pushed so any fresh login rediscovers data/backup channels | done ✓W1/W2/W6 (ChannelRegistry, sync) |
+| S6 | Channel-as-bucket MinIO hot cache: fetch TG → MinIO fast delivery, evict cold, API intact, separate from Laravel storage | done ✓W4 (MemoryHotCache/MinioHotCache, TTL+LRU prune, fail-soft) |
+| S7 | Laravel facade like Filesystem but Telegram-backed | done ✓W7 (`TStore` facade, `Teleframe::store()`) |
+| S8 | 4 GiB chunk manager (Telegram exact cap) | done ✓W1/W2 (ChunkPlanner 512 KiB parts, premium 4 GiB / free 2 GiB) |
+| S9 | Upload queue or no-queue; RabbitMQ queue (baremetal) | done ✓W5 (SyncUploadQueue + AmqpUploadQueue, tstore.upload) |
+| S10 | Temporal schedules (baremetal) | done ✓W8 (SchedulePublisher seam + NullSchedulePublisher bound; TemporalSchedulePublisher in agent D wave) |
+| S11 | Update-handler substrate + single-shot Telegram usable for all of it | done ✓W6/W7/W9 (StoreService handler helper, CLI one-shot, `UpdateStoredTstoreListener`; single-shot semantics proven by test) |
+ |
+
 Total: **282 entries, 16 message-days** (2026-09-03 → 2026-09-20), all byte-verified against the DB (zero diffs after the F fix pass).
 
 ## 3. Fork / duplicate sessions

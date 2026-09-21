@@ -296,4 +296,46 @@ return [
             ],
         ],
     ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | TStore (Telegram-backed encrypted archive — S1–S11)
+    |--------------------------------------------------------------------------
+    | - account_id: the MTProto account whose dialogs host the store buckets
+    |   (teleframe-store:* channels). Required for put/get to resolve a
+    |   channel factory scope; '' = unconfigured (facade calls throw).
+    | - passphrase: default object passphrase ('' = raw by default).
+    | - cache: 'memory' (default; in-heap TTL+LRU) or 'minio' (path-style
+    |   127.0.0.1:9010, graceful when down — reads fall through to the wire).
+    | - bucket_prefix: channel title prefix used for classification.
+    | - max_parts / premium: 4 GiB manager switches (premium raises the cap).
+    | - queue: 'sync' (inline) or 'amqp' (ext-amqp, durable tstore.upload);
+    |   enqueue defers uploads to `teleframe:tstore work`.
+    | - schedules: 'null' (off) or 'temporal' (127.0.0.1:7233 default ns).
+    */
+    'tstore' => [
+        'account_id' => (int) env('TELEFRAME_TSTORE_ACCOUNT', 0),
+        'passphrase' => env('TELEFRAME_TSTORE_PASSPHRASE', ''),
+        'cache' => env('TELEFRAME_TSTORE_CACHE', 'memory'),
+        'cache_ttl_seconds' => (int) env('TELEFRAME_TSTORE_CACHE_TTL', 600),
+        'cache_max_bytes' => (int) env('TELEFRAME_TSTORE_CACHE_MAX_BYTES', 67108864),
+        'bucket_prefix' => env('TELEFRAME_TSTORE_BUCKET_PREFIX', 'teleframe-store:'),
+        'premium' => (bool) env('TELEFRAME_TSTORE_PREMIUM', false),
+        'queue' => env('TELEFRAME_TSTORE_QUEUE', 'sync'),
+        'amqp' => [
+            'host' => env('TELEFRAME_TSTORE_AMQP_HOST', '127.0.0.1'),
+            'port' => (int) env('TELEFRAME_TSTORE_AMQP_PORT', 5672),
+            'vhost' => env('TELEFRAME_TSTORE_AMQP_VHOST', '/'),
+            'user' => env('TELEFRAME_TSTORE_AMQP_USER', 'guest'),
+            'password' => env('TELEFRAME_TSTORE_AMQP_PASSWORD', 'guest'),
+        ],
+        'schedules' => env('TELEFRAME_TSTORE_SCHEDULES', 'null'),
+        'schedules_dsn' => env('TELEFRAME_TSTORE_TEMPORAL_DSN', '127.0.0.1:7233'),
+        'schedules_namespace' => env('TELEFRAME_TSTORE_TEMPORAL_NAMESPACE', 'default'),
+        // W9: optional live indexing — index media from data-channel updates
+        // as they land (S3/S11). Off by default: reconciliation via the
+        // `teleframe:tstore index` one-shot is always available and exact;
+        // the listener is a promptness optimization for busy data channels.
+        'listen' => (bool) env('TELEFRAME_TSTORE_LISTEN', false),
+    ],
 ];

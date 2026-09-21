@@ -1,0 +1,97 @@
+<?php
+
+declare(strict_types=1);
+
+namespace MeRezaRezaei\Teleframe\Tests\Store\Queue;
+
+use MeRezaRezaei\Teleframe\Store\Queue\AmqpUploadQueue;
+use PHPUnit\Framework\TestCase;
+use RuntimeException;
+
+/**
+ * AmqpUploadQueue (verbatim S9, plan W5): ext-amqp direct queue.
+ * Offline coverage: unconfigured/broker-down behaviour surfaces as the
+ * loud RuntimeException the spec demands (the "sync queue is default;
+ * choosing amqp is choosing the broker" contract).
+ *
+ * Live-gated roundtrip (TELEFRAME_LIVE_AMQP=1): publish → consume with
+ * manual ack against the local RabbitMQ (127.0.0.1:5672) — requires a
+ * broker, so it is never part of CI.
+ */
+final class AmqpUploadQueueTest extends TestCase
+{
+    private function queue(): AmqpUploadQueue
+    {
+        return new AmqpUploadQueue([
+            'host' => '127.0.0.1',
+            'port' => 9999, // nothing listens here — deterministic down broker
+            'connect_timeout' => 1,
+            'read_timeout' => 1,
+        ]);
+    }
+
+    public function test_without_ext_amqp_constructor_throws_loudly(): void
+    {
+        // The constructor's guard is class_exists(AMQPConnection). With the
+        // extension loaded the guard passes and the down-broker path is the
+        // loud failure; both must produce the RuntimeException contract.
+        $this->expectException(RuntimeException::class);
+        $this->queue()->enqueue([
+            'account_id' => 7,
+            'bucket' => 'media-pool',
+            'name' => 'a.zip',
+            'mode' => 'sealed',
+            'source_path' => '/tmp/a',
+            'size' => 1,
+        ]);
+    }
+
+    public function test_consume_without_broker_is_loud(): void
+    {
+        $this->expectException(RuntimeException::class);
+        $this->queue()->consume(static function (array $payload): void {});
+    }
+
+    public function test_is_async_reports_true(): void
+    {
+        if (! getenv('TELEFRAME_LIVE_AMQP')) {
+            // isAsync is pure metadata — construct without touching the broker.
+            $queue = new AmqpUploadQueue(['host' => '127.0.0.1', 'port' => 5672]);
+            $this->assertTrue($queue->isAsync());
+
+            return;
+        }
+        $this->assertTrue($this->queue()->isAsync());
+    }
+
+    public function test_live_roundtrip_publish_and_consume_per_ack(): void
+    {
+        if (! getenv('TELEFRAME_LIVE_AMQP')) {
+            self::markTestSkipped('live RabbitMQ gate: set TELEFRAME_LIVE_AMQP=1');
+        }
+
+        $queue = new AmqpUploadQueue(['host' => '127.0.0.1', 'port' => 5672]);
+        $queue->purge();
+        $queue->enqueue([
+            'account_id' => 7,
+            'bucket' => 'media-pool',
+            'name' => 'live-a.zip',
+            'mode' => 'sealed',
+            'source_path' => '/tmp/live-a',
+            'size' => 42,
+        ]);
+
+        $seen = null;
+        $handled = $queue->consume(function (array $payload) use (&$seen): void {
+            $seen = $payload;
+        }, max: 1);
+
+        // consume acks each job after the handler ran.
+        $this->assertSame(1, $handled);
+        $this->assertSame('live-a.zip', $seen['name'] ?? null);
+
+        // ack happened: a second drain finds nothing left.
+        $again = $queue->consume(static function (array $payload): void {}, max: 5);
+        $this->assertSame(0, $again, 'acked job must not redeliver');
+    }
+}

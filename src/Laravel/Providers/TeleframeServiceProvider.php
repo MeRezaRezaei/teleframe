@@ -9,6 +9,7 @@ use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Contracts\Events\Dispatcher as EventDispatcher;
 use Illuminate\Redis\RedisManager;
 use Illuminate\Routing\Router;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\ServiceProvider;
 use MeRezaRezaei\Teleframe\Backup\InMemoryVault;
 use MeRezaRezaei\Teleframe\Backup\TelegramVault;
@@ -39,6 +40,7 @@ use MeRezaRezaei\Teleframe\Laravel\Console\RegenerateCommand;
 use MeRezaRezaei\Teleframe\Laravel\Console\RelayCommand;
 use MeRezaRezaei\Teleframe\Laravel\Console\SchemaAuditCommand;
 use MeRezaRezaei\Teleframe\Laravel\Console\SchemaUpdateCommand;
+use MeRezaRezaei\Teleframe\Laravel\Console\TstoreCommand;
 use MeRezaRezaei\Teleframe\Laravel\Console\VaultAddAccountCommand;
 use MeRezaRezaei\Teleframe\Laravel\Console\VaultAddAppCommand;
 use MeRezaRezaei\Teleframe\Laravel\Console\VaultListCommand;
@@ -49,13 +51,28 @@ use MeRezaRezaei\Teleframe\Laravel\Http\Middleware\VerifyMiniAppInitData;
 use MeRezaRezaei\Teleframe\Laravel\MirrorIngesterFactory;
 use MeRezaRezaei\Teleframe\Laravel\Models\UpdateRoutingRule;
 use MeRezaRezaei\Teleframe\Laravel\Realtime\UpdateStoredCentrifugoListener;
+use MeRezaRezaei\Teleframe\Laravel\Realtime\UpdateStoredTstoreListener;
 use MeRezaRezaei\Teleframe\Laravel\Services\RoutingPeerResolver;
 use MeRezaRezaei\Teleframe\Laravel\Services\TeleframeAuthService;
 use MeRezaRezaei\Teleframe\Laravel\Services\TeleframeClient;
+use MeRezaRezaei\Teleframe\Laravel\Store\AwsSdkS3Gateway;
+use MeRezaRezaei\Teleframe\Laravel\Store\MinioHotCache;
+use MeRezaRezaei\Teleframe\Laravel\Store\S3GatewayContract;
 use MeRezaRezaei\Teleframe\Realtime\CentrifugoBridge;
 use MeRezaRezaei\Teleframe\Realtime\HttpCentrifugoBridge;
 use MeRezaRezaei\Teleframe\Schema\Eloquent\AccountContext;
 use MeRezaRezaei\Teleframe\Schema\Generator\SchemaRegenerator;
+use MeRezaRezaei\Teleframe\Store\Cache\HotCacheContract;
+use MeRezaRezaei\Teleframe\Store\Cache\MemoryHotCache;
+use MeRezaRezaei\Teleframe\Store\Index\EloquentStoreIndex;
+use MeRezaRezaei\Teleframe\Store\Index\MemoryStoreIndex;
+use MeRezaRezaei\Teleframe\Store\Index\StoreIndexContract;
+use MeRezaRezaei\Teleframe\Store\Queue\AmqpUploadQueue;
+use MeRezaRezaei\Teleframe\Store\Queue\SyncUploadQueue;
+use MeRezaRezaei\Teleframe\Store\Queue\UploadQueueContract;
+use MeRezaRezaei\Teleframe\Store\Schedules\NullSchedulePublisher;
+use MeRezaRezaei\Teleframe\Store\StoreService;
+use MeRezaRezaei\Teleframe\Store\TelegramStoreChannel;
 use MeRezaRezaei\Teleframe\Teleclient;
 use MeRezaRezaei\Teleframe\Teleframe;
 use MeRezaRezaei\Teleframe\Vault\Vault;
@@ -318,6 +335,109 @@ class TeleframeServiceProvider extends ServiceProvider
                 );
             });
         }
+
+        // ── TStore (S1–S11): six public container seams, defaulted from
+        // teleframe.tstore config. Hosts rebind any key. The service is
+        // resolvable even unconfigured (memory index + memory cache + sync
+        // queue; the channel factory throws on first bucket use without a
+        // scope resolver), so `buckets`/`ls` scaffolding works pre-creds.
+        /** @var ConfigRepository $config */
+        $config = $this->app->make('config');
+
+        $this->app->bind(TstoreCommand::CHANNEL_FACTORY_KEY, static function ($app) use ($config): callable {
+            return static function (string $bucket) use ($app, $config): TelegramStoreChannel {
+                $accountId = (int) ($config->get('teleframe.tstore.account_id') ?? 0);
+                if ($accountId <= 0) {
+                    throw new RuntimeException(
+                        'tstore channel factory needs teleframe.tstore.account_id '
+                        .'(a daemon.accounts account_id) — configure it or bind '.TstoreCommand::CHANNEL_FACTORY_KEY.' yourself.',
+                    );
+                }
+
+                $resolver = $app->make(BackfillCommand::SCOPE_RESOLVER_KEY);
+                if (! $resolver instanceof \Closure && ! is_string($resolver)) {
+                    throw new RuntimeException(
+                        BackfillCommand::SCOPE_RESOLVER_KEY.' must bind a callable(int): UserAccountScope',
+                    );
+                }
+
+                $scope = $resolver($accountId);
+
+                return TelegramStoreChannel::forScope($scope, $bucket);
+            };
+        });
+
+        $this->app->bind(TstoreCommand::INDEX_KEY, static function (): StoreIndexContract {
+            return class_exists('Illuminate\Support\Facades\Schema') && Schema::hasTable('tf_store_buckets')
+                ? new EloquentStoreIndex
+                : new MemoryStoreIndex;
+        });
+
+        $this->app->bind(TstoreCommand::HOT_CACHE_KEY, static function ($app) use ($config): HotCacheContract {
+            $cache = (string) ($config->get('teleframe.tstore.cache') ?? 'memory');
+            $ttl = (int) ($config->get('teleframe.tstore.cache_ttl_seconds') ?? 600);
+            $maxBytes = (int) ($config->get('teleframe.tstore.cache_max_bytes') ?? 67_108_864);
+
+            if ($cache === 'memory') {
+                return new MemoryHotCache(ttlSeconds: $ttl, maxBytes: $maxBytes);
+            }
+
+            if ($cache === 'minio') {
+                /** @var S3GatewayContract $gateway */
+                $gateway = $app->make(S3GatewayContract::class);
+
+                return new MinioHotCache($gateway, $ttl, $maxBytes);
+            }
+
+            throw new RuntimeException("unknown tstore cache driver \"{$cache}\" — expected memory|minio.");
+        });
+
+        $this->app->bind(S3GatewayContract::class, static function (): S3GatewayContract {
+            return new AwsSdkS3Gateway([
+                'endpoint' => 'http://127.0.0.1:9010',
+                'region' => 'us-east-1',
+                'bucket' => 'teleframe-tstore',
+                'key' => (string) env('TELEFRAME_TSTORE_MINIO_KEY', 'minioadmin'),
+                'secret' => (string) env('TELEFRAME_TSTORE_MINIO_SECRET', 'minioadmin'),
+                'use_path_style' => true,
+            ]);
+        });
+
+        $this->app->bind(TstoreCommand::QUEUE_KEY, static function () use ($config): UploadQueueContract {
+            $driver = (string) ($config->get('teleframe.tstore.queue') ?? 'sync');
+
+            if ($driver === 'sync') {
+                return new SyncUploadQueue;
+            }
+
+            if ($driver === 'amqp') {
+                return new AmqpUploadQueue([
+                    'host' => (string) ($config->get('teleframe.tstore.amqp.host') ?? '127.0.0.1'),
+                    'port' => (int) ($config->get('teleframe.tstore.amqp.port') ?? 5672),
+                    'vhost' => (string) ($config->get('teleframe.tstore.amqp.vhost') ?? '/'),
+                    'user' => (string) ($config->get('teleframe.tstore.amqp.user') ?? 'guest'),
+                    'pass' => (string) ($config->get('teleframe.tstore.amqp.password') ?? 'guest'),
+                ]);
+            }
+
+            throw new RuntimeException("unknown tstore queue driver \"{$driver}\" — expected sync|amqp.");
+        });
+
+        // Schedules seam (W8): null by default — probe-only until a host
+        // rebinds a real SchedulePublisher (Temporal default in config).
+        $this->app->singleton(TstoreCommand::SCHEDULES_KEY, static fn () => new NullSchedulePublisher);
+
+        $this->app->singleton(TstoreCommand::SERVICE_KEY, static function ($app) use ($config): StoreService {
+            return new StoreService(
+                accountId: (int) ($config->get('teleframe.tstore.account_id') ?? 0),
+                channelFactory: $app->make(TstoreCommand::CHANNEL_FACTORY_KEY),
+                index: $app->make(TstoreCommand::INDEX_KEY),
+                cache: $app->make(TstoreCommand::HOT_CACHE_KEY),
+                queue: $app->make(TstoreCommand::QUEUE_KEY),
+                allowCachedPlaintext: false,
+                premium: (bool) ($config->get('teleframe.tstore.premium') ?? false),
+            );
+        });
     }
 
     public function boot(): void
@@ -362,6 +482,7 @@ class TeleframeServiceProvider extends ServiceProvider
                 BackupCommand::class,
                 DaemonCommand::class,
                 RelayCommand::class,
+                TstoreCommand::class,
             ]);
 
             $this->loadMigrationsFrom(dirname(__DIR__).'/Migrations');
@@ -403,6 +524,14 @@ class TeleframeServiceProvider extends ServiceProvider
             // unconfigured mirror stays silent (no external side effects).
             if ((string) $this->app->make('config')->get('teleframe.realtime.url', '') !== '') {
                 $events->listen(UpdateStored::class, UpdateStoredCentrifugoListener::class);
+            }
+
+            // TStore live media indexing (W9): opt-in via
+            // teleframe.tstore.listen. Presence rows land immediately for
+            // declared data channels; identity is reconciled by the walk.
+            if ((bool) $this->app->make('config')->get('teleframe.tstore.listen', false)
+                && ($this->app->bound(UpdateStoredTstoreListener::class) || $this->app->make('config')->get('teleframe.tstore.account_id', 0) > 0)) {
+                $events->listen(UpdateStored::class, UpdateStoredTstoreListener::class);
             }
         }
     }

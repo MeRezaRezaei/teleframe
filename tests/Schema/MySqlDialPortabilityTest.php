@@ -36,8 +36,8 @@ final class MySqlDialPortabilityTest extends TestCase
     private const MIGRATION_DIR = self::PACKAGE_ROOT.'/src/Laravel/Migrations';
 
     /**
-     * Exactly 22 files in the curated dial as of 601169cb:
-     *   - 16 hand-authored tf_* domain migrations
+     * Exactly 23 files in the curated dial as of 601169cb:
+     *   - 17 hand-authored tf_* domain migrations (incl. tf_store tables)
      *   -  5 app-owned migrations (user_bindings, telegram_apps,
      *     telegram_accounts, add_user_id_to_telegram_accounts,
      *     tg_update_routing)
@@ -45,7 +45,7 @@ final class MySqlDialPortabilityTest extends TestCase
      * ShipDialGoldenTest asserts the same set within 16..25 bounds; this
      * pins the count so a regenerate/curation slip changes the number.
      */
-    private const CURATED_DIAL_COUNT = 22;
+    private const CURATED_DIAL_COUNT = 23;
 
     public function test_curated_dial_has_exactly_22_migrations(): void
     {

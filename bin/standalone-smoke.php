@@ -50,6 +50,12 @@ use MeRezaRezaei\Teleframe\Realtime\ChannelNames;
 use MeRezaRezaei\Teleframe\Realtime\HttpCentrifugoBridge;
 use MeRezaRezaei\Teleframe\Schema\Generator\SchemaRegenerator;
 use MeRezaRezaei\Teleframe\Schema\Generator\TeleframeSchemeLoader;
+use MeRezaRezaei\Teleframe\Store\Cache\MemoryHotCache;
+use MeRezaRezaei\Teleframe\Store\Index\MemoryStoreIndex;
+use MeRezaRezaei\Teleframe\Store\ObjectManifest;
+use MeRezaRezaei\Teleframe\Store\Queue\SyncUploadQueue;
+use MeRezaRezaei\Teleframe\Store\Schedules\NullSchedulePublisher;
+use MeRezaRezaei\Teleframe\Store\StoreService;
 use MeRezaRezaei\Teleframe\Teleclient;
 use MeRezaRezaei\Teleframe\Teleframe;
 use MeRezaRezaei\Teleframe\Testing\FakeDispatcher;
@@ -283,6 +289,57 @@ $checks = [
     'Backup\Pruner loads' => static fn (): bool => class_exists(Pruner::class),
     'Backup\Restorer loads' => static fn (): bool => class_exists(Restorer::class),
     'Backup\Verifier loads' => static fn (): bool => class_exists(Verifier::class),
+
+    // TStore (W1-W9): every Store module plain-PHP constructible
+    'Store\ObjectManifest builds+validates a v2 manifest offline' => static function (): bool {
+        $manifest = ObjectManifest::new('smoke.bin', 3, str_repeat('a', 64), ObjectManifest::MODE_RAW, 'application/octet-stream', null, []);
+        $reparsed = ObjectManifest::fromArray($manifest->toArray());
+
+        return $reparsed->name() === 'smoke.bin' && $reparsed->mode() === ObjectManifest::MODE_RAW;
+    },
+    'Store\MemoryStoreIndex upserts + finds + lists' => static function (): bool {
+        $index = new MemoryStoreIndex;
+        $index->upsertBucket(1, 'data:x', ['kind' => 'data', 'channel_id' => 5]);
+
+        return $index->findBucket(1, 'data:x') !== null && count($index->listBuckets(1, 'data')) === 1;
+    },
+    'Store\MemoryHotCache constructs + remembers' => static function (): bool {
+        $cache = new MemoryHotCache(ttlSeconds: 60, maxBytes: 1024);
+        $cache->put('smoke', str_repeat('a', 64), 0, 'bytes');
+
+        return $cache->get('smoke', str_repeat('a', 64), 0) === 'bytes';
+    },
+    'Store\SyncUploadQueue enqueues single jobs (no wire)' => static function (): bool {
+        $queue = new SyncUploadQueue;
+        $queue->enqueue([
+            'account_id' => 1,
+            'bucket' => 'b',
+            'name' => 'n',
+            'mode' => 'raw',
+            'source_path' => '/tmp/smoke.bin',
+            'size' => 3,
+        ]);
+
+        return ! $queue->isAsync();
+    },
+    'Store\NullSchedulePublisher describes a skipped implementation' => static function (): bool {
+        $publisher = new NullSchedulePublisher;
+
+        return str_contains($publisher->describe(), 'Schedule driver: null');
+    },
+    'Store\StoreService constructs with offline ports only' => static function (): bool {
+        $service = new StoreService(
+            accountId: 1,
+            channelFactory: static function (string $bucket): never {
+                throw new RuntimeException('channel factory invoked — smoke constructs only');
+            },
+            index: new MemoryStoreIndex,
+            cache: new MemoryHotCache(ttlSeconds: 60, maxBytes: 1024),
+            queue: new SyncUploadQueue,
+        );
+
+        return $service instanceof StoreService;
+    },
 
     // Schema
     'Schema\TeleframeSchemeLoader::parseString' => static function (): bool {

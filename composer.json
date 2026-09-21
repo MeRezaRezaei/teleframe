@@ -45,6 +45,7 @@
         "vlucas/phpdotenv": "^5.6"
     },
     "require-dev": {
+        "aws/aws-sdk-php": "^3.395",
         "chillerlan/php-qrcode": "^6.0",
         "fakerphp/faker": "^1.23",
         "laravel/pint": "^1.13",
@@ -54,7 +55,8 @@
         "phpstan/phpstan": "^1.10 || ^2.0",
         "phpunit/phpunit": "^12.0",
         "spatie/laravel-ignition": "^2.4",
-        "spaze/phpstan-disallowed-calls": "^4.14"
+        "spaze/phpstan-disallowed-calls": "^4.14",
+        "temporal/sdk": "^2.19"
     },
     "autoload": {
         "psr-4": {
@@ -95,7 +97,8 @@
             ],
             "aliases": {
                 "TF": "MeRezaRezaei\\Teleframe\\Laravel\\Facades\\TF",
-                "Teleframe": "MeRezaRezaei\\Teleframe\\Laravel\\Facades\\Teleframe"
+                "Teleframe": "MeRezaRezaei\\Teleframe\\Laravel\\Facades\\Teleframe",
+                "TStore": "MeRezaRezaei\\Teleframe\\Laravel\\Facades\\TStore"
             }
         }
     },

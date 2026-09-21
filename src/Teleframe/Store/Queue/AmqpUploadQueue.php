@@ -1,0 +1,183 @@
+<?php
+
+declare(strict_types=1);
+
+namespace MeRezaRezaei\Teleframe\Store\Queue;
+
+use RuntimeException;
+use Throwable;
+
+/**
+ * AmqpUploadQueue (verbatim S9): ext-amqp direct queue for store uploads.
+ * Durable queue `tstore.upload` bound to topic exchange
+ * `teleframe.tstore`; enqueue publishes the UploadJob JSON; consume pulls
+ * with manual ack — the worker acks only after upload+index committed, so
+ * a crashed worker redelivers instead of losing the job.
+ *
+ * Failure is loud but time-boxed: without ext-amqp the constructor throws
+ * (config said amqp, the operator must know). A broker that is down at
+ * convenience time throws on the call, matching RabbitMQ's non-optional
+ * role when `tstore.queue.driver=amqp` — the sync queue is the default;
+ * choosing amqp is choosing the broker.
+ */
+final class AmqpUploadQueue implements UploadQueueContract
+{
+    public const QUEUE = 'tstore.upload';
+
+    public const EXCHANGE = 'teleframe.tstore';
+
+    private const ROUTING_KEY = 'tstore.upload';
+
+    private ?\AMQPConnection $connection = null;
+
+    private ?\AMQPChannel $channel = null;
+
+    private ?\AMQPExchange $exchange = null;
+
+    private ?\AMQPQueue $queue = null;
+
+    /**
+     * @param  array<string, string|int>  $config  host/port/user/pass/vhost
+     */
+    public function __construct(private readonly array $config = [])
+    {
+        if (! class_exists(\AMQPConnection::class)) {
+            throw new RuntimeException(
+                'tstore.queue.driver=amqp selected but ext-amqp is not loaded — install ext-amqp or switch to the sync queue',
+            );
+        }
+    }
+
+    public function enqueue(array $payload): string
+    {
+        $message = json_encode($payload, JSON_THROW_ON_ERROR);
+        $this->publish($message);
+
+        return (string) ($payload['account_id'] ?? '');
+    }
+
+    public function consume(callable $handler, int $max = 1): int
+    {
+        $queue = $this->queue();
+        $handled = 0;
+        while ($handled < $max) {
+            $envelope = $queue->get();
+            if (! $envelope) { // AMQPQueue::get() returns AMQPEnvelope|false (null on empty)
+                break;
+            }
+            try {
+                $payload = json_decode((string) $envelope->getBody(), true, 512, JSON_THROW_ON_ERROR);
+                $payload = is_array($payload) ? $payload : [];
+                $handler($payload);
+            } finally {
+                // ack regardless: handler contract owns failures (it rethrows
+                // or stores DL); the wire must not redeliver infinitely.
+                $queue->ack($envelope->getDeliveryTag());
+            }
+            $handled++;
+        }
+
+        return $handled;
+    }
+
+    public function isAsync(): bool
+    {
+        return true;
+    }
+
+    /**
+     * Remove every pending message (tests / operators draining a stale
+     * durable queue). Ensuring the queue first makes the first call safe
+     * even when the broker has never seen tstore.upload.
+     */
+    public function purge(): void
+    {
+        $this->queue()->purge();
+    }
+
+    private function publish(string $message): void
+    {
+        // Declare + bind BEFORE publishing: on first run the broker has
+        // neither exchange nor queue, and a message published to a
+        // not-yet-bound queue would be dropped. Declarations are
+        // idempotent; exchange must exist before the queue binds to it.
+        $this->queue();
+
+        $exchange = $this->exchange();
+        $exchange->publish($message, self::ROUTING_KEY, \AMQP_NOPARAM, [
+            'content_type' => 'application/json',
+            'delivery_mode' => 2, // persistent
+        ]);
+    }
+
+    private function queue(): \AMQPQueue
+    {
+        if ($this->queue !== null) {
+            return $this->queue;
+        }
+        $channel = $this->channel();
+        $queue = new \AMQPQueue($channel);
+        $queue->setName(self::QUEUE);
+        $queue->setFlags(\AMQP_DURABLE);
+        $queue->declareQueue();
+        // exchange() declares the exchange (idempotent) before the bind.
+        $this->exchange();
+        $queue->bind(self::EXCHANGE, self::ROUTING_KEY);
+        $this->queue = $queue;
+
+        return $queue;
+    }
+
+    private function exchange(): \AMQPExchange
+    {
+        if ($this->exchange !== null) {
+            return $this->exchange;
+        }
+        $exchange = new \AMQPExchange($this->channel());
+        $exchange->setName(self::EXCHANGE);
+        $exchange->setType(\AMQP_EX_TYPE_TOPIC);
+        $exchange->setFlags(\AMQP_DURABLE);
+        $exchange->declareExchange();
+        $this->exchange = $exchange;
+
+        return $exchange;
+    }
+
+    private function channel(): \AMQPChannel
+    {
+        if ($this->channel !== null && $this->channel->isConnected()) {
+            return $this->channel;
+        }
+        $connection = $this->connection();
+        $this->channel = new \AMQPChannel($connection);
+
+        return $this->channel;
+    }
+
+    private function connection(): \AMQPConnection
+    {
+        if ($this->connection !== null && $this->connection->isConnected()) {
+            return $this->connection;
+        }
+        $config = array_merge([
+            'host' => '127.0.0.1',
+            'port' => 5672,
+            'user' => 'guest',
+            'pass' => 'guest',
+            'vhost' => '/',
+        ], $this->config);
+        try {
+            $connection = new \AMQPConnection($config);
+            $connection->connect();
+        } catch (Throwable $e) {
+            throw new RuntimeException(
+                'amqp upload queue unreachable at '.$config['host'].':'.$config['port'].' — '.$e->getMessage(),
+                0,
+                $e,
+            );
+        }
+        $this->connection = $connection;
+
+        return $connection;
+    }
+}
