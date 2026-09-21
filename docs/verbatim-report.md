@@ -95,6 +95,37 @@ somewhere that i can retrive it later … made in the telegram app …".
     5890 B; `GET /tg/assets/index-DrltBYKl.js` → 200 real Vite bundle;
     `tgweb/dist` integrity 30/30 referenced assets present (787 892 B), no
     broken refs, build 2026-09-18 16:54:53 +0200.
+- **REAL ACCOUNT ACTION (2026-09-21, visible end-to-end).** The vault account
+  acted in real Telegram through the engine, and its action is verifiable by
+  read-back:
+  - `messages.sendMessage` to `inputPeerSelf` (Saved Messages) over the live
+    Layer-227 wire via `TeleframeClient::fromSession` + `mtproto->live()`:
+    **message_id=101074, peer=self, elapsed=406ms, exit 0**.
+  - `messages.getHistory` read-back (same live session) shows the account's
+    real Saved Messages, **#1 id=101074 `message | ping`** — OUR message, top
+    of the real Telegram chat, before the account's own prior messages.
+    This is the verbatim "accounts in action just like what i see in real
+    telegram" at the message level: the engine sent AND the engine read a real
+    Telegram message from a real managed-vault account.
+  - Plain-PHP chain (no Laravel boot): `EnvFile::read` → `fromSession($session,
+    $apiId, $apiHash)` → `$scope->mtproto->live()` → `sendMessage` /
+    `call('messages.getHistory', …)` — the `->live()` flag is load-bearing
+    (`TeleframeClient::user()` omits it).
+- **BROWSER-VISIBLE GAP (honest, 2026-09-21): the /tg web client does NOT yet
+  log into the vault session as-shipped.** Root cause, traced with file:line:
+  (1) the served `tgweb/dist` bundle is **stock telegram-tt** — `getDC`/
+  `getWebSocketLink` patches (tgweb-patches) are NOT baked; it dials
+  `wss://zwsN.web.telegram.org` and asks for its own QR/phone login;
+  (2) `/apiws` is a **pure obfuscated2 byte-proxy** (`teleframe:relay
+  --socket=websocket` → `WebSocketRelayServer`, `RelayCommand.php:163-172`) —
+  it does NOT terminate into the vault scope; `RelaySessionResolver` +
+  `RelayFactory::bridgeFor` (the REAL vault-scope seam) are unwired to any
+  socket. **Build path to close it:** rebake tgweb with
+  `TELEGRAM_WEB_LIVE_ENDPOINT='wss://127.0.0.1:8765/apiws'`, then implement a
+  `/apiws`-server that pumps WS binary frames into
+  `RelayFrameDialBridge::lazy(fn() => bridgeFor(RelayContext(1,1))->scope())`.
+  Until that lands, the browser client is stock (login screen), and no
+  encoder/terminal fakes this — the gap is real and documented.
 - Proxy tunneling for `StreamSocket` is **implemented** (SOCKS5 + HTTP CONNECT,
   09-16/18; the old "inert @todo" line was stale — corrected 2026-09-21).
 - Deep MTProto transport internals are **PSR-3 wired** (09-16): `Client`,
