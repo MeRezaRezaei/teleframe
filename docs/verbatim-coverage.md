@@ -37,6 +37,27 @@ Maintained per the verbatim-goal-anchoring skill. Sources searched 2026-09-20 du
 | 2026-09-19 | 1 | 1 | done |
 | 2026-09-20 | 3 | 36 | done — appends while the day is ongoing |
 
+## 2c. 2026-09-20/21 control-layer chain ("sit in the middle") — relay seam
+
+The verbatim 2026-09-20 tail ("the fact is we are sittign in the middle of
+telegram an dowrld …") plus the goal-chain rule ("when one goal is done you
+shold not stop it the verbatim contains the next goal you should only change
+the goal and continue") drive a second decomposition — the Control/relay lane:
+
+| # | Chunk | Status |
+|---|---|---|
+| C1 | Obfuscated2 relay transport terminal (`RelayServer`, Wire-spec proxy inert; `RelayListener`/`RelayCommand` daemon terminal) | done ✓ 2026-09-20 Wave 2 contiguous jump + `c8fd1d38` |
+| C2 | Observe/modify/filter onion + per-account lazy `AccountRelay` (`RelayFilter`/`RelayPipeline`, filter onion shared on both legs) | done ✓ (Wave 2 + Wave-C package) |
+| C3 | Update-stream bridge (bus → INBOUND relay message) | done ✓ (`AccountUpdateStream`) |
+| C4 | Wave-C shape #2 — patched client WS/HTTP transport bridges into `EncryptedConnection` with a managed vault session: `RelayTerminal` (transport terminal, OUTBOUND dispatch → RPC reply as INBOUND, lazy scope) + `RelayFrameDialBridge` (seats managed vault `SessionData` behind a lazily-dialed `EncryptedConnection`, `withFramePump()`, `swapScopeResolver()` multi-account switch) | done ✓ 2026-09-21 `8c9f1a6e` |
+| C5 | Multi-account = swap the scope resolver behind the ticket (`RelayFactory::terminalFor` shares one lazy resolver with the filter onion) | done ✓ 2026-09-21 `8c9f1a6e` |
+| C6 | Client-in harness connective (teleframe-app path-repo consumer, `tgweb-patches` getDC hook, `RelayPresenceController`) | done ✓ (`531c6a23` pins the harness; presence API) |
+| C7 | Wave D — live bake + second tgweb patch (needs `TELEGRAM_API_ID`/`HASH` build env) | pending |
+| C8 | Wave E — presence-switch UX | pending |
+
+Legal byte-blocks per the 2026-09-20 directive arrive latest in this file (and
+its by-day copy), commit-by-commit per the goal chain.
+
 ## 2b. 2026-09-20 storage directive (codeg session, ~14:30 UTC) — NEW chain
 
 The new verbatim (docs/verbatim.md tail) decomposes into these chunks:
