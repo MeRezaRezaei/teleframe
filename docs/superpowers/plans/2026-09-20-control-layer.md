@@ -197,6 +197,15 @@ Control after Wave B), phpstan L5 clean, `bin/standalone-smoke.php` exit 0.
   Remaining is ONLY the actual dist rebuild (bake), which is a live opt-in
   gate requiring real `TELEGRAM_API_ID`/`HASH` build env + harness
   verification — never faked, never part of CI.
+  The harness app (`teleframe-app`, a real Laravel install consuming this
+  engine via path-repo) gained the client-in seam 2026-09-21:
+  `GET /teleframe/relay/bridge` → `RelayBridgeController` builds
+  `RelayFrameDialBridge::lazy()` per config daemon account and returns
+  `{ok, account_id, dc_id, bridge:'seated', dialed:false}` — identity-only,
+  no session decode, zero dialing, proven by `RelayBridgeTest` (Feature).
+  The LIVE dial proof (a baked tgweb client actually connecting through the
+  relay) is an explicit user-opt-in step against the real harness; it is
+  never faked and never part of CI.
 - **Wave E — presence/switch UX (LANDED 2026-09-21):** the presence feed
   plumbing + account switch landed:
   - `PresenceFeed` (`src/Teleframe/Realtime/`) — deterministic, at-most-once
