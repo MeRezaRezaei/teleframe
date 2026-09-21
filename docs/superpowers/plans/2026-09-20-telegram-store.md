@@ -76,8 +76,11 @@ fan-in.
     UpdateStoredTstoreListenerTest). ✅ standalone-smoke additions
     (Store block) + PlainPhpLoadTest lockstep.
 16. ✅ docs/store.md; ✅ coverage ledger (S1-S11 done); AGENTS.md row update.
-17. Full gates: composer verify; bin/standalone-smoke.php;
-    TELEFRAME_PG=1 vendor/bin/phpunit tests/Pg.
+17. ✅ Full gates (2026-09-21): phpstan level-5 src OK; bin/standalone-smoke.php
+    exit 0; TELEFRAME_PG=1 vendor/bin/phpunit tests/Pg (11 tests/144 asserts);
+    focused suite 425 tests/1358 asserts; full suite 1281 tests/16121 asserts/8
+    skipped via phpunit.verify.xml (excludes leave-alone RelayFrameDialBridgeTest
+    WIP syntax error). Committed 506f5bc7 → origin/main.
 
 ## Acceptance per verbatim chunk
 S1 archive put/get ✓W6; S2 sealed/raw ✓W1/W6; S3 media index ✓W3/W6/W9;
