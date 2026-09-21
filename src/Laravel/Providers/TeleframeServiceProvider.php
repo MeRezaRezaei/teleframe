@@ -16,6 +16,7 @@ use MeRezaRezaei\Teleframe\Backup\TelegramVault;
 use MeRezaRezaei\Teleframe\Backup\VaultInterface;
 use MeRezaRezaei\Teleframe\Bus\LaravelRedisAdapter;
 use MeRezaRezaei\Teleframe\Bus\RedisConnectionContract;
+use MeRezaRezaei\Teleframe\Control\RelaySessionRegistry;
 use MeRezaRezaei\Teleframe\Core\Services\UserAccountScope;
 use MeRezaRezaei\Teleframe\Daemon\AccountWorker;
 use MeRezaRezaei\Teleframe\Handler\HandlerRegistry;
@@ -60,6 +61,7 @@ use MeRezaRezaei\Teleframe\Laravel\Store\MinioHotCache;
 use MeRezaRezaei\Teleframe\Laravel\Store\S3GatewayContract;
 use MeRezaRezaei\Teleframe\Realtime\CentrifugoBridge;
 use MeRezaRezaei\Teleframe\Realtime\HttpCentrifugoBridge;
+use MeRezaRezaei\Teleframe\Realtime\PresenceFeed;
 use MeRezaRezaei\Teleframe\Schema\Eloquent\AccountContext;
 use MeRezaRezaei\Teleframe\Schema\Generator\SchemaRegenerator;
 use MeRezaRezaei\Teleframe\Store\Cache\HotCacheContract;
@@ -332,6 +334,18 @@ class TeleframeServiceProvider extends ServiceProvider
                     (string) $config->get('teleframe.realtime.url', ''),
                     (string) $config->get('teleframe.realtime.apikey', ''),
                     (string) $config->get('teleframe.realtime.secret', ''),
+                );
+            });
+
+            $this->app->singleton(PresenceFeed::class, static function ($app): PresenceFeed {
+                $registry = $app->make(RelaySessionRegistry::class);
+                if (! $registry instanceof RelaySessionRegistry) {
+                    throw new RuntimeException('teleframe: RelaySessionRegistry must be bound for PresenceFeed.');
+                }
+
+                return new PresenceFeed(
+                    $app->make(CentrifugoBridge::class),
+                    $registry,
                 );
             });
         }

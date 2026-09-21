@@ -71,6 +71,11 @@ final class DashboardRoutes
             $router->get('accounts/{id}/presence', [RelayPresenceController::class, 'show'])->whereNumber('id')->name('teleframe.accounts.presence');
             $router->post('accounts/{id}/presence/touch', [RelayPresenceController::class, 'touch'])->whereNumber('id')->name('teleframe.accounts.presence.touch');
 
+            // Control layer: render one vault account ACTIVE for the relay
+            // (account switch — the dashboard shell calls this, then re-dials
+            // the terminal the switch returns).
+            $router->post('accounts/{id}/switch', [RelaySwitchController::class, 'store'])->whereNumber('id')->name('teleframe.accounts.switch');
+
             // Telegram phone-login flow (stateful, parked in cache).
             $router->post('telegram/start', [TelegramLoginController::class, 'start'])->name('teleframe.telegram.start');
             $router->post('telegram/verify', [TelegramLoginController::class, 'verify'])->name('teleframe.telegram.verify');

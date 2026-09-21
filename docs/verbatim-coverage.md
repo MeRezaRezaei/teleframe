@@ -52,8 +52,8 @@ the goal and continue") drive a second decomposition — the Control/relay lane:
 | C4 | Wave-C shape #2 — patched client WS/HTTP transport bridges into `EncryptedConnection` with a managed vault session: `RelayTerminal` (transport terminal, OUTBOUND dispatch → RPC reply as INBOUND, lazy scope) + `RelayFrameDialBridge` (seats managed vault `SessionData` behind a lazily-dialed `EncryptedConnection`, `withFramePump()`, `swapScopeResolver()` multi-account switch) | done ✓ 2026-09-21 `8c9f1a6e` |
 | C5 | Multi-account = swap the scope resolver behind the ticket (`RelayFactory::terminalFor` shares one lazy resolver with the filter onion) | done ✓ 2026-09-21 `8c9f1a6e` |
 | C6 | Client-in harness connective (teleframe-app path-repo consumer, `tgweb-patches` getDC hook, `RelayPresenceController`) | done ✓ (`531c6a23` pins the harness; presence API) |
-| C7 | Wave D — live bake + second tgweb patch (needs `TELEGRAM_API_ID`/`HASH` build env) | pending |
-| C8 | Wave E — presence-switch UX | pending |
+| C7 | Wave D — live bake + second tgweb patch (needs `TELEGRAM_API_ID`/`HASH` build env) | code seam LANDED ✓ 2026-09-21 `bb0142eb` (`RelayFactory::bridgeFor` + `RelayFrameDialBridge::lazy`); bake itself = live opt-in gate, never faked |
+| C8 | Wave E — presence-switch UX (presence feed onto `account:{id}:updates` + `RelaySwitchController`/`RelayActiveAccount` switch + `RelayAccountsCatalog` switch menu; provider-bound `PresenceFeed`; `bridgeFor()`/`lazy()` client-in connective) | done ✓ 2026-09-21 (this wave, commit after `8c9f1a6e`) |
 
 Legal byte-blocks per the 2026-09-20 directive arrive latest in this file (and
 its by-day copy), commit-by-commit per the goal chain.
