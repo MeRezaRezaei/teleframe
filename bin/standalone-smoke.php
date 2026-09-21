@@ -29,6 +29,7 @@ use MeRezaRezaei\Teleframe\Bus\RedisConnectionContract;
 use MeRezaRezaei\Teleframe\Bus\RedisStreamSink;
 use MeRezaRezaei\Teleframe\Bus\RouteTable;
 use MeRezaRezaei\Teleframe\Bus\StreamSchema;
+use MeRezaRezaei\Teleframe\Control\RelayContext;
 use MeRezaRezaei\Teleframe\Control\RelayMessage;
 use MeRezaRezaei\Teleframe\Control\RelayTerminal;
 use MeRezaRezaei\Teleframe\Core\MTProto\Connection\EncryptedConnection;
@@ -50,6 +51,8 @@ use MeRezaRezaei\Teleframe\Ingest\IdentityLock;
 use MeRezaRezaei\Teleframe\Ingest\PayloadWalker;
 use MeRezaRezaei\Teleframe\Ingest\RouteIdempotency;
 use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
+use MeRezaRezaei\Teleframe\Laravel\Services\RelayFactory;
+use MeRezaRezaei\Teleframe\Laravel\Services\RelaySessionResolver;
 use MeRezaRezaei\Teleframe\Realtime\CentrifugoBridge;
 use MeRezaRezaei\Teleframe\Realtime\ChannelNames;
 use MeRezaRezaei\Teleframe\Realtime\HttpCentrifugoBridge;
@@ -505,6 +508,39 @@ $checks = [
         return $bridge->surface() === $conn
             && $bridge->lease() === $session
             && ! $conn->isInited();
+    },
+    'RelayFactory::bridgeFor builds a lazy frame-dial bridge without resolving the vault' => static function (): bool {
+        $resolved = 0;
+        $factory = new RelayFactory(new RelaySessionResolver(
+            vaultLoader: static fn (string $ref, int $dc): ?string => 'smoke-bridge',
+            clientFactory: function (string $session, int $dc) use (&$resolved): object {
+                $resolved++;
+
+                return new class($session)
+                {
+                    public SessionData $session;
+
+                    public function __construct(string $session)
+                    {
+                        $this->session = new SessionData(4, $session);
+                    }
+
+                    public function getSession(): SessionData
+                    {
+                        return $this->session;
+                    }
+                };
+            },
+        ));
+
+        $bridge = $factory->bridgeFor(new RelayContext(accountId: 7, dcId: 4, label: 'grace'));
+        $resolvedAtBuild = $resolved;
+        $seated = $bridge->surface();
+
+        return $bridge instanceof RelayFrameDialBridge
+            && $resolvedAtBuild === 0
+            && $seated->lastSessionData()->authKey === 'smoke-bridge'
+            && ! $seated->isInited();
     },
 ];
 

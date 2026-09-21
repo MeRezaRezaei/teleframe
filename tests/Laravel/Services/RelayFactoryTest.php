@@ -8,6 +8,9 @@ use MeRezaRezaei\Teleframe\Control\AccountRelay;
 use MeRezaRezaei\Teleframe\Control\RelayContext;
 use MeRezaRezaei\Teleframe\Control\RelayFilter;
 use MeRezaRezaei\Teleframe\Control\RelayMessage;
+use MeRezaRezaei\Teleframe\Core\MTProto\Connection\EncryptedConnection;
+use MeRezaRezaei\Teleframe\Core\MTProto\SessionData;
+use MeRezaRezaei\Teleframe\Core\MTProto\Transport\RelayFrameDialBridge;
 use MeRezaRezaei\Teleframe\Laravel\Services\RelayFactory;
 use MeRezaRezaei\Teleframe\Laravel\Services\RelayScope;
 use MeRezaRezaei\Teleframe\Laravel\Services\RelaySessionResolver;
@@ -140,6 +143,100 @@ final class RelayFactoryTest extends TestCase
         self::assertSame(0, $resolved, 'inbound must never dial the bound client');
         self::assertFalse($terminal->resolved());
     }
+
+    public function test_bridge_for_account_stays_lazy_until_first_use(): void
+    {
+        $resolved = 0;
+        $factory = new RelayFactory(new RelaySessionResolver(
+            vaultLoader: static fn (string $ref, int $dc): ?string => 'bridge-session',
+            clientFactory: function (string $session, int $dc) use (&$resolved): object {
+                $resolved++;
+
+                return new BridgeStubClient(new SessionData($dc, $session));
+            },
+        ));
+
+        $bridge = $factory->bridgeFor(new RelayContext(accountId: 7, dcId: 4, label: 'grace'));
+
+        self::assertInstanceOf(RelayFrameDialBridge::class, $bridge, 'bridgeFor() yields the frame-dial bridge');
+        self::assertSame(0, $resolved, 'building the bridge must never touch the resolver / read the vault');
+    }
+
+    public function test_bridge_surface_is_seated_on_the_same_account_scope_the_onion_uses(): void
+    {
+        $client = new BridgeStubClient(new SessionData(4, 'bridge-session'));
+        $factory = new RelayFactory(new RelaySessionResolver(
+            vaultLoader: static fn (string $ref, int $dc): ?string => 'bridge-session',
+            clientFactory: static fn (string $session, int $dc): object => $client,
+        ));
+        $ctx = new RelayContext(accountId: 7, dcId: 4, label: 'grace');
+
+        $relay = $factory->forAccount($ctx);
+        $scope = $relay->scope();
+        $bridge = $factory->bridgeFor($ctx);
+
+        self::assertSame($scope->client, $factory->forAccount($ctx)->scope()->client, 'the onion scope client is the same instance forAccount() returns');
+        self::assertSame($scope->client->getSession(), $bridge->surface()->lastSessionData(), 'the bridge connection is seated on the very scope client session the onion resolves');
+        self::assertSame('bridge-session', $bridge->surface()->lastSessionData()->authKey);
+        self::assertFalse($bridge->surface()->isInited(), 'seating the bridge never dials');
+    }
+
+    public function test_bridge_swap_scope_resolver_switches_account_without_build_time_read(): void
+    {
+        $resolved = 0;
+        $factory = new RelayFactory(new RelaySessionResolver(
+            vaultLoader: static fn (string $ref, int $dc): ?string => 'swap-'.$ref,
+            clientFactory: function (string $session, int $dc) use (&$resolved): object {
+                $resolved++;
+
+                return new BridgeStubClient(new SessionData($dc, $session));
+            },
+        ));
+
+        $ctxA = new RelayContext(accountId: 7, dcId: 4, label: 'grace');
+        $ctxB = new RelayContext(accountId: 9, dcId: 2, label: 'zoe');
+
+        $bridge = $factory->bridgeFor($ctxA);
+
+        self::assertSame(0, $resolved, 'building the switchable bridge must never read the vault');
+
+        self::assertSame('swap-7', $bridge->surface()->lastSessionData()->authKey, 'first use seats account A');
+        $resolvedAfterFirst = $resolved;
+
+        $bridge->swapScopeResolver(static fn (): mixed => $factory->forAccount($ctxB)->scope());
+
+        self::assertSame($resolvedAfterFirst, $resolved, 'swapping the scope resolver behind the ticket reads no vault at build');
+        self::assertSame('swap-9', $bridge->surface()->lastSessionData()->authKey, 'the swap re-seats the same bridge on account B');
+        self::assertSame($resolvedAfterFirst + 1, $resolved, 're-seating resolves the swapped account exactly once, on use');
+        self::assertFalse($bridge->surface()->isInited(), 'the re-seated bridge still never dials');
+    }
+
+    public function test_terminal_outbound_and_bridge_frame_pump_share_one_account(): void
+    {
+        $client = new BridgeStubClient(new SessionData(4, 'e2e-session'));
+        $factory = new RelayFactory(new RelaySessionResolver(
+            vaultLoader: static fn (string $ref, int $dc): ?string => 'e2e-session',
+            clientFactory: static fn (string $session, int $dc): object => $client,
+        ));
+        $ctx = new RelayContext(accountId: 7, dcId: 4, label: 'grace');
+
+        $terminal = $factory->terminalFor($ctx);
+        $bridge = $factory->bridgeFor($ctx);
+
+        $pumped = [];
+        $reply = $terminal(new RelayMessage(RelayMessage::OUTBOUND, 'messages.sendMessage', ['peer' => 1]));
+        $bridge->withFramePump(static function (EncryptedConnection $connection, mixed $frame) use (&$pumped): void {
+            $pumped[] = [$connection, $frame];
+        });
+        $bridge->pumpFrame(['op' => 'update', 'seq' => 3]);
+
+        self::assertSame([['messages.sendMessage', ['peer' => 1]]], $client->calls, 'the outbound leg dispatches through the bound account client');
+        self::assertSame(RelayMessage::INBOUND, $reply->direction);
+        self::assertCount(1, $pumped, 'the inbound frame reaches the seated pump');
+        self::assertSame(['op' => 'update', 'seq' => 3], $pumped[0][1]);
+        self::assertSame($client->getSession(), $pumped[0][0]->lastSessionData(), 'the pump terminal is seated on the very session the outbound leg used');
+        self::assertFalse($pumped[0][0]->isInited(), 'pumping a frame never dials');
+    }
 }
 
 /**
@@ -175,6 +272,34 @@ final class TerminalStubClient
 {
     /** @var list<array{0: string, 1: array<string, mixed>}> */
     public array $calls = [];
+
+    /** @param array<string, mixed> $params */
+    public function call(string $method, array $params = []): array
+    {
+        $this->calls[] = [$method, $params];
+
+        return ['_' => $method, 'ok' => true];
+    }
+}
+
+/**
+ * Bridge-shaped relayed user-client: the same call() recorder as
+ * TerminalStubClient PLUS the UserAccountScope-shaped getSession() surface
+ * the frame-dial bridge seats its EncryptedConnection from — so a
+ * RelayFactory test can prove the bridge terminates against the exact
+ * session the outbound leg uses, with zero network and no session string.
+ */
+final class BridgeStubClient
+{
+    /** @var list<array{0: string, 1: array<string, mixed>}> */
+    public array $calls = [];
+
+    public function __construct(public readonly SessionData $session) {}
+
+    public function getSession(): SessionData
+    {
+        return $this->session;
+    }
 
     /** @param array<string, mixed> $params */
     public function call(string $method, array $params = []): array

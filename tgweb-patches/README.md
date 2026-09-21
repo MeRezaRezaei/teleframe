@@ -94,6 +94,34 @@ git -C tgweb apply --check ../tgweb-patches/0001-getdc-host-override.patch
 `bin/build-tgweb.sh` runs the same checks (`git apply --check`) before applying
 each patch and fails loudly on a mismatch.
 
+## Server-side terminus (LANDED 2026-09-21)
+
+The server-side terminus a patched client's transport terminates into is
+LANDED (Wave C shape #2, commit `8c9f1a6e`, extended 2026-09-21 by
+`RelayFactory::bridgeFor()`): a relayed vault account's scope is bound to the
+client-in seam with zero dialing, zero vault reads at build, and no session
+string ever crossing the seam.
+
+- `RelayFactory::terminalFor($ctx)` — OUTBOUND `RelayMessage`s from the
+  account's filter onion dispatch through the vault account client; the RPC
+  reply comes back as the produced INBOUND message.
+- `RelayFactory::bridgeFor($ctx)` — the client-in frame-dial seam returns a
+  `RelayFrameDialBridge` whose `surface()` is an `EncryptedConnection` lazily
+  seated on the SAME vault account scope the onion/terminal resolve
+  (`RelayFrameDialBridge::lazy()` derives the connection + `SessionData` from
+  the scope client's `getSession()` on first use). A patched client's binary
+  frames terminate into it via `pumpFrame()`. Building a bridge never resolves
+  the vault, never decodes a session string, and never dials — the socket
+  opens lazily on the first RPC.
+- Multi-account switching is unchanged in spirit:
+
+  `RelayFrameDialBridge::swapScopeResolver()` = swap the scope resolver behind
+  the ticket; the SAME bridge re-seats on the other account on next use.
+
+The live dist rebuild / bake remains an OPT-IN gate (real
+`TELEGRAM_API_ID`/`TELEGRAM_API_HASH`), is NOT part of CI, and no dial is ever
+claimed without real-harness verification. Zero credentials cross these seams.
+
 ## JSON relay transport — feasibility design (instead of patch 0002)
 
 **Decision: implementable as a CODE patch? NO. Documented design below.**
@@ -122,24 +150,28 @@ Why it is not feasible in scope, with file:line evidence:
    `RelayMessage` value object
    (`src/Teleframe/Control/RelayMessage.php`) is an in-process PHP
    abstraction (outbound/inbound, `withMethod`/`withParams` rewrite,
-   `replace` short-circuit), not a wire format. The relay transport endpoint
-   that would terminate a client connection is Wave C — "the big one" — and is
-   explicitly documented as NOT landed (see
-   `docs/superpowers/plans/2026-09-20-control-layer.md`, "Remaining").
+   `replace` short-circuit), not a wire format. The relay terminus that now
+   exists server-side (see "Server-side terminus (LANDED 2026-09-21)")
+   terminates BINARY MTProto frames into a vault-seated `EncryptedConnection`
+   — it deliberately does NOT add a JSON endpoint.
 3. The research ruling for this wave (Wave D) is the **getDC bake + patched
    transport bridging into the package's `EncryptedConnection`** — i.e. the
    client keeps speaking binary MTProto-over-WebSocket and the relay swaps the
    scoped vault session behind the ticket. A `{ticket}` → `{result|update}`
    JSON wire would require (a) inventing method-invoke + update-stream
-   contracts the server does not expose, (b) a new endpoint (Wave C work), and
+   contracts the server does not expose, (b) a JSON endpoint the landed
+   client-in terminus deliberately does not add (see "Server-side terminus
+   (LANDED 2026-09-21)" — it terminates binary MTProto frames, not JSON), and
    (c) a parallel update-delivery path that bypasses the entire
    `difference`/`handleGramJsUpdate` pipeline that the UI depends on
    (`src/api/gramjs/methods/client.ts:131`). All three are out of scope here.
 
-**Design sketch (for the Wave-C + Wave-D continuation, not this patch set):**
-a thin `Connection`/`HttpStream`-style transport that speaks the exact
-`RelayMessage` envelope over the same relay socket, redeeming the ticket
-server-side and receiving `{result|update}` frames, would only become
-meaningful once Wave C lands the terminus endpoint; until then the binary
-MTProto-over-WebSocket path (patch 0001 + the existing transports) is the
-correct client contract.
+**Design verdict (post-terminus):** the JSON transport design is permanently
+shelved. A thin `Connection`/`HttpStream`-style transport speaking a
+`RelayMessage` envelope over the relay socket would still require the three
+out-of-scope items above, and the terminus that now exists terminates the
+client's existing binary MTProto-over-WebSocket path into a vault-seated
+`EncryptedConnection` (`RelayTerminal`/`RelayFrameDialBridge` via
+`RelayFactory::terminalFor()` + `bridgeFor()`) — so no new wire format is
+needed or wanted: patch 0001 + the existing transports terminating into the
+landed server terminus remain the correct client contract.

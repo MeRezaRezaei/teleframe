@@ -1,7 +1,7 @@
 # Control Layer — "sit in the middle"
 
 **Date:** 2026-09-20
-**Status:** IN PROGRESS — Waves A + B + Wave 1 landed at `1b21b016`; Wave 2 (relay terminal + listener + config + tests) landed at `c8fd1d38`; Wave C shape #2 (WebSocket `/apiws` terminal for browser clients) landed at `f4d4ff9a` (`WebSocketFrameCodec`, `WebSocketRelayServer`, `teleframe:relay --socket=websocket`); the client-in bridging seam (Wave-C-shape-#2 observe/modify/filter path) landed 2026-09-21 (`RelayTerminal`, `RelayFrameDialBridge`, `RelayFactory::terminalFor`); patched-GramJS transport patch + Waves D/E deferred
+**Status:** IN PROGRESS — Waves A + B + Wave 1 landed at `1b21b016`; Wave 2 (relay terminal + listener + config + tests) landed at `c8fd1d38`; Wave C shape #2 (WebSocket `/apiws` terminal for browser clients) landed at `f4d4ff9a` (`WebSocketFrameCodec`, `WebSocketRelayServer`, `teleframe:relay --socket=websocket`); the client-in bridging seam (Wave-C-shape-#2 observe/modify/filter path) landed 2026-09-21 (`RelayTerminal`, `RelayFrameDialBridge`, `RelayFactory::terminalFor`); Wave E (presence feed + account switch) landed 2026-09-21 (`PresenceFeed`, `RelayAccountsCatalog`, `RelayActiveAccount`, `RelaySwitchController`); patched-GramJS transport patch + Wave D deferred
 
 ## Goal (verbatim)
 
@@ -182,11 +182,21 @@ Control after Wave B), phpstan L5 clean, `bin/standalone-smoke.php` exit 0.
     `Teleframe` suite; full `composer verify` now runs 1310 tests / 16199
     assertions (phpstan L5 clean; smoke exit 0). Stale scratch
     `phpunit.verify.xml` (excluded a then-WIP bridge test) removed.
-- **Wave D — client patch + bake:**
+- **Wave D — client-in bridging seam + bake:**
   `tgweb-patches/0001-getdc-host-override.patch` + `build-tgweb.sh` shipped
-  the `getDC()`/endpoint hook + bake path already; remaining work is the
-  Wave-C shape-#2 transport patch as a second tgweb patch, and the actual
-  dist rebuild. Requires `TELEGRAM_API_ID`/`HASH` build env.
+  the `getDC()`/endpoint hook + bake path. The server-side client-in bridge
+  is LANDED (2026-09-21, `8c9f1a6e` + `RelayFactory::bridgeFor()`):
+  `RelayFactory::bridgeFor($ctx)` returns a `RelayFrameDialBridge` whose
+  `surface()` is an `EncryptedConnection` lazily seated (via
+  `RelayFrameDialBridge::lazy()`) on the SAME vault account scope
+  `forAccount()`/`terminalFor()` resolve — building it never reads the vault,
+  decodes a session string, or dials; `swapScopeResolver()` re-seats the same
+  bridge on another account behind the ticket. tgweb-patches README's stale
+  "Wave C terminus NOT landed" ruling refreshed to reflect the landed seam;
+  the JSON-wire 0002 design stays permanently shelved (no invented formats).
+  Remaining is ONLY the actual dist rebuild (bake), which is a live opt-in
+  gate requiring real `TELEGRAM_API_ID`/`HASH` build env + harness
+  verification — never faked, never part of CI.
 - **Wave E — presence/switch UX:** `/accounts/{slug}/live` presence feed on
   the existing Centrifugo bridge (`account:{id}:updates` channels); account
   switch in the dashboard shell. The presence **registry + API half** landed
