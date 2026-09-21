@@ -79,6 +79,67 @@ final class RelayFactoryTest extends TestCase
         self::assertSame($message, $result, 'the default terminal passes the message through unchanged');
         self::assertSame(['messages.getDialogs'], $seen->recorded(), 'every pushed filter sees the in-flight message');
     }
+
+    public function test_terminal_for_account_stays_lazy_until_first_outbound(): void
+    {
+        $resolved = 0;
+        $factory = new RelayFactory(new RelaySessionResolver(
+            vaultLoader: static fn (string $ref, int $dc): ?string => 'terminal-session',
+            clientFactory: function (string $session, int $dc) use (&$resolved): object {
+                $resolved++;
+
+                return new TerminalStubClient;
+            },
+        ));
+
+        $terminal = $factory->terminalFor(new RelayContext(accountId: 7, dcId: 4, label: 'grace'));
+
+        self::assertFalse($terminal->resolved(), 'terminalFor() must not resolve the scope');
+        self::assertSame(0, $resolved, 'building the terminal must never touch the resolver');
+
+        $terminal(new RelayMessage(RelayMessage::OUTBOUND, 'messages.getDialogs', []));
+
+        self::assertSame(1, $resolved, 'the scope resolves lazily exactly once, on the first outbound');
+        self::assertTrue($terminal->resolved());
+    }
+
+    public function test_terminal_for_account_dispatches_outbound_against_the_same_relay_scope(): void
+    {
+        $client = new TerminalStubClient;
+        $factory = new RelayFactory(new RelaySessionResolver(
+            vaultLoader: static fn (string $ref, int $dc): ?string => 'terminal-session',
+            clientFactory: static fn (string $session, int $dc): object => $client,
+        ));
+
+        $terminal = $factory->terminalFor(new RelayContext(accountId: 7, dcId: 4, label: 'grace'));
+
+        $reply = $terminal(new RelayMessage(RelayMessage::OUTBOUND, 'messages.sendMessage', ['peer' => 1]));
+
+        self::assertSame([['messages.sendMessage', ['peer' => 1]]], $client->calls, 'the terminal dispatches through the bound scope client');
+        self::assertSame(RelayMessage::INBOUND, $reply->direction, 'the RPC reply flows back inbound');
+        self::assertSame(['_' => 'messages.sendMessage', 'ok' => true], $reply->params);
+    }
+
+    public function test_terminal_for_account_passes_inbound_without_resolving_or_dialing(): void
+    {
+        $resolved = 0;
+        $factory = new RelayFactory(new RelaySessionResolver(
+            vaultLoader: static fn (string $ref, int $dc): ?string => 'inbound-session',
+            clientFactory: function (string $session, int $dc) use (&$resolved): object {
+                $resolved++;
+
+                return new TerminalStubClient;
+            },
+        ));
+
+        $terminal = $factory->terminalFor(new RelayContext(accountId: 7, dcId: 4, label: 'grace'));
+
+        $message = new RelayMessage(RelayMessage::INBOUND, 'update', ['_' => 'updateNewMessage']);
+
+        self::assertSame($message, $terminal($message), 'inbound belongs to the update stream leg, not the terminal');
+        self::assertSame(0, $resolved, 'inbound must never dial the bound client');
+        self::assertFalse($terminal->resolved());
+    }
 }
 
 /**
@@ -101,5 +162,25 @@ final class RecordingFilter implements RelayFilter
     public function recorded(): array
     {
         return $this->seen;
+    }
+}
+
+/**
+ * Fake relayed user-client: records every call() the RelayTerminal's
+ * default executor makes and answers with a canned RPC result, so the
+ * factory-bound terminal can be proven end-to-end without a network or
+ * any session string.
+ */
+final class TerminalStubClient
+{
+    /** @var list<array{0: string, 1: array<string, mixed>}> */
+    public array $calls = [];
+
+    /** @param array<string, mixed> $params */
+    public function call(string $method, array $params = []): array
+    {
+        $this->calls[] = [$method, $params];
+
+        return ['_' => $method, 'ok' => true];
     }
 }

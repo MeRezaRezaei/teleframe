@@ -29,6 +29,11 @@ use MeRezaRezaei\Teleframe\Bus\RedisConnectionContract;
 use MeRezaRezaei\Teleframe\Bus\RedisStreamSink;
 use MeRezaRezaei\Teleframe\Bus\RouteTable;
 use MeRezaRezaei\Teleframe\Bus\StreamSchema;
+use MeRezaRezaei\Teleframe\Control\RelayMessage;
+use MeRezaRezaei\Teleframe\Control\RelayTerminal;
+use MeRezaRezaei\Teleframe\Core\MTProto\Connection\EncryptedConnection;
+use MeRezaRezaei\Teleframe\Core\MTProto\SessionData;
+use MeRezaRezaei\Teleframe\Core\MTProto\Transport\RelayFrameDialBridge;
 use MeRezaRezaei\Teleframe\Core\MTProto\Transport\WebSocketFrameCodec;
 use MeRezaRezaei\Teleframe\Core\MTProto\Transport\WebSocketRelayServer;
 use MeRezaRezaei\Teleframe\Daemon\AccountWorker;
@@ -463,6 +468,43 @@ $checks = [
         );
 
         return $relay instanceof WebSocketRelayServer;
+    },
+
+    // Client-in terminal (Wave C shape #2): the "connect to our system" path
+    'RelayTerminal dispatches outbound + produces the inbound reply (fake scope)' => static function (): bool {
+        $client = new class
+        {
+            /** @var list<array{0: string, 1: array<string, mixed>}> */
+            public array $calls = [];
+
+            /** @param array<string, mixed> $params */
+            public function call(string $method, array $params = []): array
+            {
+                $this->calls[] = [$method, $params];
+
+                return ['_' => $method, 'ok' => true];
+            }
+        };
+        $terminal = new RelayTerminal(static fn (): object => (object) ['client' => $client]);
+        $reply = $terminal(new RelayMessage(RelayMessage::OUTBOUND, 'messages.getDialogs', ['limit' => 7]));
+
+        return $client->calls === [['messages.getDialogs', ['limit' => 7]]]
+            && $reply->direction === RelayMessage::INBOUND
+            && $reply->params === ['_' => 'messages.getDialogs', 'ok' => true];
+    },
+    'RelayFrameDialBridge constructs + seats a pump without dialing' => static function (): bool {
+        $session = new SessionData(1, 'smoke-arm');
+        $conn = new EncryptedConnection($session);
+        $bridge = (new RelayFrameDialBridge($conn, $session, null))->withFramePump(
+            static function (EncryptedConnection $connection, mixed $frame): void {
+                // Seating only — the encrypted socket opens lazily on the first RPC.
+            },
+        );
+        $bridge->pumpFrame(['op' => 'ping']);
+
+        return $bridge->surface() === $conn
+            && $bridge->lease() === $session
+            && ! $conn->isInited();
     },
 ];
 

@@ -1,7 +1,7 @@
 # Control Layer — "sit in the middle"
 
 **Date:** 2026-09-20
-**Status:** IN PROGRESS — Waves A + B + Wave 1 landed at `1b21b016`; Wave 2 (relay terminal + listener + config + tests) landed at `c8fd1d38`; Wave C shape #2 (WebSocket `/apiws` terminal for browser clients) landed at `f4d4ff9a` (`WebSocketFrameCodec`, `WebSocketRelayServer`, `teleframe:relay --socket=websocket`); patched-GramJS transport patch + Waves D/E deferred
+**Status:** IN PROGRESS — Waves A + B + Wave 1 landed at `1b21b016`; Wave 2 (relay terminal + listener + config + tests) landed at `c8fd1d38`; Wave C shape #2 (WebSocket `/apiws` terminal for browser clients) landed at `f4d4ff9a` (`WebSocketFrameCodec`, `WebSocketRelayServer`, `teleframe:relay --socket=websocket`); the client-in bridging seam (Wave-C-shape-#2 observe/modify/filter path) landed 2026-09-21 (`RelayTerminal`, `RelayFrameDialBridge`, `RelayFactory::terminalFor`); patched-GramJS transport patch + Waves D/E deferred
 
 ## Goal (verbatim)
 
@@ -148,12 +148,40 @@ Control after Wave B), phpstan L5 clean, `bin/standalone-smoke.php` exit 0.
     forked-child loopback, GramJS-shaped header over masked WS frames,
     default-dc routing, bad-handshake drop) + WS case in `RelayCommandTest`
     (real command layer end-to-end).
-  - Still deferred from Wave C shape #2: bridging the patched client's
-    transport directly into `EncryptedConnection` with a managed vault
-    session (observe/modify/filter path); the `--socket=websocket` terminal
-    is the relay ("accept-mode") path — it terminates obfuscated2 + routes
-    on dcId exactly like the raw-TCP terminal. `apiw1` (HTTP fallback, the
-    `HttpStream` transport in GramJS) is NOT yet served.
+  - Still deferred from Wave C shape #2: the patched-GramJS transport patch
+    + dist rebuild (`apiw1` HTTP fallback, the `HttpStream` transport in
+    GramJS, is NOT yet served).
+- **Wave C shape #2 bridging seam (observe/modify/filter path) — LANDED 2026-09-21**
+  (committed with the WebSocket `/apiws` wave-4a gate). The `--socket=websocket`
+  terminal above is the relay ("accept") path — it terminates obfuscated2 +
+  routes on dcId like the raw-TCP terminal. The TRUE "connect to our system"
+  client-in seam joins the patched client's transport directly into a managed
+  vault session:
+  - `src/Teleframe/Control/RelayTerminal.php` — the `RelayPipeline` transport
+    terminal: OUTBOUND `RelayMessage`s dispatch against the bound account
+    client (via `RelayScope::client`, whose `call(string, array)` surface
+    matches `UserAccountScope`), and the RPC reply returns as the produced
+    INBOUND `RelayMessage`. Scope resolves lazily once on the FIRST outbound
+    (`resolved()`), never at construction; INBOUND passes straight through
+    (it belongs to `AccountUpdateStream`'s leg, running the identical onion).
+  - `src/Core/MTProto/Transport/RelayFrameDialBridge.php` — the frame-dial
+    seam for the patched client: seats the managed vault `SessionData` behind
+    a lazily-dialed `EncryptedConnection` (`surface()`), injects a
+    `withFramePump()` callable that pushes inbound frames into the connection,
+    and `swapScopeResolver()` is the multi-account switch point — swap the
+    resolver behind the ticket, never rebuild the bridge.
+  - `src/Laravel/Services/RelayFactory::terminalFor()` — production wiring:
+    an `AccountRelay` and the `RelayTerminal` for the SAME account share the
+    exact lazy scope resolver (`RelaySessionResolver`), so the filter onion
+    and the transport terminal always operate on one vault account.
+  - Tests: `RelayTerminalTest` (10), `RelayFrameDialBridgeTest` (1),
+    3 new `RelayFactoryTest` cases; `bin/standalone-smoke.php` gained
+    RelayTerminal + RelayFrameDialBridge checks (plain-PHP constructible).
+    **Coverage-gap fix:** `tests/Teleframe/` was missing from
+    `phpunit.xml.dist` — Control-seam tests were never gated. Added the
+    `Teleframe` suite; full `composer verify` now runs 1310 tests / 16199
+    assertions (phpstan L5 clean; smoke exit 0). Stale scratch
+    `phpunit.verify.xml` (excluded a then-WIP bridge test) removed.
 - **Wave D — client patch + bake:**
   `tgweb-patches/0001-getdc-host-override.patch` + `build-tgweb.sh` shipped
   the `getDC()`/endpoint hook + bake path already; remaining work is the

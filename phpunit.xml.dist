@@ -61,5 +61,8 @@
         <testsuite name="Realtime">
             <directory>tests/Realtime</directory>
         </testsuite>
+        <testsuite name="Teleframe">
+            <directory>tests/Teleframe</directory>
+        </testsuite>
     </testsuites>
 </phpunit>
