@@ -194,3 +194,8 @@ check; the user states a real session was provisioned. If Wave-C shape #2 needs 
 DIAL, TELEGRAM_API_ID/HASH must be present at build/run time — verify live before
 claiming a dial, never fake it.
 
+## Session: repo-management-consolidation (goal, codeg, 2026-09-21)
+
+`09:40 UTC`
+> we had several crash in serveral session working in diffrent things and i need the full repo to bbe mamanged again and makes it sstatus and path clear pllus soting repoot on what has been done all merged to main
+

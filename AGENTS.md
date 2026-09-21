@@ -12,7 +12,7 @@ here under `MeRezaRezaei\Teleframe\*`).
 | Layer | Location | What it is |
 | --- | --- | --- |
 | MTProto wire | `src/Core/MTProto/` | Raw binary: `Client`, `Connection/EncryptedConnection` (handshake, blocking `call()` + `callBatch()`, `invokeWithLayer` wrap), `Crypto/` (DH, 2FA SRP), `TL/` (zero-regex registry + codec), `Transport/`, `SessionData`. Wire speaks **Layer 227** (`EncryptedConnection::LAYER`). |
-| Schema + Methods | `src/Core/Schema/`, `src/Core/Methods/` (+ `Generated/`), `src/Bot/Methods/Generated/` | `MethodRegistry` loads `schema/methods-mtproto.json` + `schema/methods-botapi.json`; `SchemaDiffer` audits; `Methods::__callStatic` resolves fluent groups. Schema catalog = **Layer 229** (`composer extra.telegram-layer`). The 227-wire vs 229-schema gap is intentional — never "fix" it. |
+| Schema + Methods | `src/Core/Schema/`, `src/Core/Methods/` (+ `Generated/`), `src/Bot/Methods/Generated/` | `MethodRegistry` loads `src/Schema/schema/methods-mtproto.json` + `src/Schema/schema/methods-botapi.json`; `SchemaDiffer` audits; `Methods::__callStatic` resolves fluent groups. Schema catalog = **Layer 229** (`composer extra.telegram-layer`). The 227-wire vs 229-schema gap is intentional — never "fix" it. |
 | Services | `src/Laravel/Services/`, `src/Bot/Services/`, `src/Core/Services/` | `TeleframeClient` (entry: `user`/`fromSession`/`bot`/`botMtproto`), scopes, `TeleframeAuthService` (phone/QR/bot login), update polling. |
 | Exceptions | `src/Core/Exceptions/` | `TelegramException` base, `DcMigrationException`, `Rpc/` typed catalog + `RpcExceptionResolver`. |
 | Consumer modules | `src/Teleframe/{Ingest,Bus,Daemon,Backfill,Backup,Control}/` | Tenant-scoped Ingest (Postgres truth, `UpdateStored` event), Redis stream Bus (`tg:stream:updates`, consumer group `teleclient`, route table `tg:bus:routes`, DL `tg:stream:dead-letter`), multi-account `Daemon`, quota-aware `BackfillWorker`, encrypted `Backup` vault. `Control` = relay seam ("sit in the middle"): `RelayMessage`/`RelayFilter`/`RelayPipeline` onion + lazy `AccountRelay` (built by `RelayFactory`/`RelaySessionResolver` in `src/Laravel/Services/`; vault scope, never dials at construction), `AccountUpdateStream` (bus → INBOUND relay message), PSR-16 `RelaySessionRegistry`, transport terminal `RelayTerminal` (OUTBOUND → bound client `call()`, reply → INBOUND) wired by `RelayFactory::terminalFor`, client-in frame-dial seam `RelayFrameDialBridge` (managed vault `SessionData` → lazily-dialed `EncryptedConnection`, `withFramePump()`, `swapScopeResolver()` = multi-account switch; `lazy()`/`RelayFactory::bridgeFor()` derive the connection from a live scope's `getSession()` on first use — both plain-PHP-constructible), obfuscated2 transport terminal `RelayServer`/`Obfuscated2Codec` in `src/Core/MTProto/Transport/`, presence API + feed + switch (`GET/POST accounts/{id}/presence`, `POST accounts/{id}/switch` → `RelayPresenceController`/`RelaySwitchController` + `Realtime\PresenceFeed` → `account:{id}:updates` via `CentrifugoBridge`, `Control\RelayAccountsCatalog` switch menu; `Laravel\Services\RelayActiveAccount` persists the ACTIVE context in PSR-16, never a session string), `tgweb-patches/` client getDC hook. |
@@ -25,12 +25,14 @@ here under `MeRezaRezaei\Teleframe\*`).
 
 Carry `@generated` markers; overwritten by the schema pipeline:
 
-- `schema/methods-*.json`, `schema/sources/*.tl` — update via
-  `php artisan teleframe:schema-update` (diff + regenerate + stamp, NO migrate).
-- `generated/**` (models, data, factories) + `src/Laravel/Migrations/` (curated
-  ship dial) — `php artisan teleframe:regenerate [--ship]` / `php bin/regenerate`.
+- `src/Schema/schema/methods-*.json`, `src/Schema/schema/sources/*.tl` — update
+  via `php artisan teleframe:schema-update` (diff + regenerate + stamp, NO
+  migrate).
+- `src/Schema/Generated/**` (models, data, factories) + `src/Laravel/Migrations/`
+  (curated ship dial) — `php artisan teleframe:regenerate [--ship]` /
+  `php bin/regenerate`.
 - `src/{Core,Bot}/Methods/Generated/*.php` — regenerate after editing
-  `schema/config/curated-methods.json`.
+  `src/Schema/config/curated-methods.json`.
 - `src/Schema/skills/telegram-methods/*.md` — generated from the catalog
   (`bin/generate-skill-files.php`, 30 files, `<!-- @generated -->` stamped).
 - `src/Core/Exceptions/Rpc/RpcErrorCatalog.php` — regenerated from the
@@ -55,7 +57,7 @@ Carry `@generated` markers; overwritten by the schema pipeline:
 Run before declaring work done (from repo root):
 
 ```bash
-composer verify        # phpunit + phpstan (level 5, src only) + regeneration idempotence
+composer verify        # phpunit + phpstan (level 5, src only); regeneration idempotence is a separate regen gate
 php bin/standalone-smoke.php   # exit 0 = every module plain-PHP-constructible
 TELEFRAME_PG=1 vendor/bin/phpunit tests/Pg   # Postgres truth track (unix-socket peer auth)
 ```
@@ -74,11 +76,15 @@ mirrors `src/`, one test class per file.
   `UpdateDispatcher` logs handler failures, `TeleframeClient` logs RPC/batch
   failures at `error` level and ALWAYS rethrows — logging never swallows.
   Unconfigured, the engine is byte-for-byte silent (NullLogger). Deep MTProto
-  transport internals (`Core\MTProto`) are the next extension point, not yet
-  wired.
-- **StreamSocket proxy tunneling not implemented.** `StreamSocket` accepts a
-  `proxy` config (SOCKS5/HTTP shape) but connects directly — `@todo` in the
-  class. Wire-path spec's proxy option remains inert by design.
+  transport internals (`Core\MTProto`) are PSR-3 wired too (2026-09-16):
+  `Client`, `PlainConnection`/`EncryptedConnection`, `StreamSocket`,
+  `FrameCodec`, and `AuthKeyFactory` all accept an optional
+  `Psr\Log\LoggerInterface`; the provider still resolves to `NullLogger` by
+  default, so silence is preserved.
+- **StreamSocket proxy tunneling implemented (2026-09-16/18).** `StreamSocket`
+  supports SOCKS5 and HTTP/S CONNECT proxy hops (`connectViaProxy`,
+  `httpTunnel`, `socks5Tunnel`), with TLS applied to the tunneled stream, not
+  the proxy hop; a proxy entry missing host/port falls back to direct.
 - **PSR-7/17 not used** (by design): `illuminate/http` is the HTTP seam inside
   Laravel; MTProto is raw TCP. PSR-17 becomes relevant only if raw HTTP
   handling is added outside Laravel.
