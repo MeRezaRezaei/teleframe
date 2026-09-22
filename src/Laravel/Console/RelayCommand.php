@@ -11,6 +11,7 @@ use MeRezaRezaei\Teleframe\Core\MTProto\Transport\VaultMtprotoAnswerer;
 use MeRezaRezaei\Teleframe\Core\MTProto\Transport\WebSocketRelayServer;
 use MeRezaRezaei\Teleframe\Daemon\RelayListener;
 use MeRezaRezaei\Teleframe\Laravel\Services\RelayVaultTerminalFactory;
+use phpseclib3\Crypt\RSA;
 use Psr\Log\LoggerInterface;
 use Throwable;
 
@@ -115,13 +116,28 @@ class RelayCommand extends Command
         // vault_terminal.rsa_key) seats the browser, and every RPC dispatches
         // against the ACTIVE vault account scope. A missing/invalid key is
         // surfaced BEFORE any listen socket binds.
+        //
+        // Host apps that published an older teleframe config (no
+        // vault_terminal block) still opt in through the TF_RELAY_VAULT_TERMINAL
+        // / TF_RELAY_RSA_KEY envs; the key value is the PEM itself or a path
+        // to a PEM file.
+        $configVault = (array) ($config['vault_terminal'] ?? []);
+        $vaultEnabled = (bool) ($configVault['enabled'] ?? (bool) env('TF_RELAY_VAULT_TERMINAL', false));
         $answerer = null;
-        if ((bool) ($config['vault_terminal']['enabled'] ?? false) && (string) $this->option('socket') === 'websocket') {
+        if ($vaultEnabled && (string) $this->option('socket') === 'websocket') {
             try {
-                $vaultFactory = ($this->vaultFactoryResolver)();
+                $rsaKeyValue = (string) ($configVault['rsa_key'] ?? (string) env('TF_RELAY_RSA_KEY', ''));
+                if ($rsaKeyValue !== '' && is_file($rsaKeyValue)) {
+                    $rsaKeyValue = (string) file_get_contents($rsaKeyValue);
+                }
+                if (trim($rsaKeyValue) === '' || ! (RSA::load($rsaKeyValue) instanceof RSA)) {
+                    $this->components->error('Vault terminal failed to start: teleframe.relay.vault_terminal.rsa_key is unset or not a valid RSA private key');
+
+                    return self::FAILURE;
+                }
                 $answerer = new VaultMtprotoAnswerer(
-                    $vaultFactory->dispatch(),
-                    $vaultFactory->rsaPrivateKey(),
+                    ($this->vaultFactoryResolver)()->dispatch(),
+                    $rsaKeyValue,
                     $this->logger,
                 );
             } catch (Throwable $e) {
