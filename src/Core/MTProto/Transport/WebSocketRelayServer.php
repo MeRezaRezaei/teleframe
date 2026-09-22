@@ -44,6 +44,9 @@ class WebSocketRelayServer
 
     private readonly ?int $defaultDcId;
 
+    /** @var callable(resource, Obfuscated2Cipher, string, int, string): void|null */
+    private readonly mixed $answerer;
+
     /**
      * @param  string  $listenHost  bind host (loopback by default)
      * @param  int  $port  bind port; 0 asks the OS for an ephemeral port
@@ -55,12 +58,21 @@ class WebSocketRelayServer
      *                                 Telegram Web client writes no dc id); null
      *                                 disables the fallback and out-of-range DCs
      *                                 are rejected
+     * @param  callable(resource $client, Obfuscated2Cipher $cipher, string $lead, int $dcId, string $protocol): void|null  $answerer
+     *                                                                                                                                 optional terminal seam: when set, a parsed
+     *                                                                                                                                 client is handed to the callable INSTEAD of
+     *                                                                                                                                 dialing an upstream and pumping bytes. The
+     *                                                                                                                                 callable owns the connection (build a
+     *                                                                                                                                 WebSocketObfuscated2Link from the cipher +
+     *                                                                                                                                 lead), and the client socket is closed on
+     *                                                                                                                                 its return. null keeps the byte-proxy path.
      */
     public function __construct(
         private readonly string $listenHost = '127.0.0.1',
         private readonly int $port = 443,
         ?callable $upstreamResolver = null,
         ?int $defaultDcId = null,
+        ?callable $answerer = null,
     ) {
         $this->upstreamResolver = $upstreamResolver ?? static function (int $dcId, string $protocol) {
             $socket = @stream_socket_client("tcp://dc{$dcId}.telegram.org:443", $errno, $errstr, 3.0);
@@ -74,6 +86,7 @@ class WebSocketRelayServer
             return $socket;
         };
         $this->defaultDcId = $defaultDcId;
+        $this->answerer = $answerer;
     }
 
     /** @return resource a listening TCP server socket */
@@ -137,13 +150,24 @@ class WebSocketRelayServer
                 return;
             }
 
+            $cipher = Obfuscated2Cipher::fromParsedHeader($parsed);
+            $lead = substr($stream, Obfuscated2Codec::HEADER_SIZE);
+
+            if ($this->answerer !== null) {
+                // Terminal seam: an answerer (e.g. VaultMtprotoAnswerer)
+                // consumes the plaintext duplex directly and never dials an
+                // upstream — stock clients keep the byte-proxy path below.
+                ($this->answerer)($client, $cipher, $lead, $dcId, $parsed['protocol']);
+
+                return;
+            }
+
             $upstream = ($this->upstreamResolver)($dcId, $parsed['protocol']);
             if (! is_resource($upstream)) {
                 return;
             }
 
-            $cipher = Obfuscated2Cipher::fromParsedHeader($parsed);
-            $this->pump($client, $upstream, $cipher, substr($stream, Obfuscated2Codec::HEADER_SIZE));
+            $this->pump($client, $upstream, $cipher, $lead);
         } catch (Obfuscated2Exception|RuntimeException) {
             // Invalid or interrupted client; nothing to log by design.
         } finally {
@@ -281,7 +305,9 @@ class WebSocketRelayServer
      * upstream; upstream plaintext encrypts → re-frame as WS binary
      * messages. Mirrors RelayServer::pump (stream_select, 1s tick, write
      * halves shut down on the peer's EOF) but the client leg carries
-     * RFC6455 framing.
+     * RFC6455 framing — the decrypt boundary lives in
+     * WebSocketObfuscated2Link (readPlain/writePlain), so the byte-proxy and
+     * the answerer share one implementation.
      *
      * @param  resource  $client  WebSocket client socket (post-handshake)
      * @param  resource  $upstream  already-connected upstream TCP socket
@@ -292,16 +318,10 @@ class WebSocketRelayServer
         stream_set_blocking($client, true);
         stream_set_blocking($upstream, true);
 
-        if ($lead !== '') {
-            // The client sent the header and its first payload frame in one
-            // TCP segment; those payload bytes are already decrypted here
-            // (fromParsedHeader seeded the from-client keystream at 64).
-            self::writeAll($upstream, $cipher->xcrypt($lead, true));
-        }
+        $link = new WebSocketObfuscated2Link($client, $cipher, $lead);
 
         $clientAlive = true;
         $upstreamAlive = true;
-        $carry = '';
 
         while ($clientAlive || $upstreamAlive) {
             $read = [];
@@ -327,23 +347,18 @@ class WebSocketRelayServer
                     if (! $clientAlive) {
                         continue;
                     }
-                    $chunk = @fread($client, 8192);
-                    if ($chunk === false || $chunk === '') {
+                    // stream_select guarantees readability; timeout 0 keeps
+                    // the link non-blocking ('' = partial frame, keep going;
+                    // null = WS close frame / EOF → half-close upstream).
+                    $plain = $link->readPlain(0);
+                    if ($plain === null) {
                         $clientAlive = false;
                         @stream_socket_shutdown($upstream, STREAM_SHUT_WR);
 
                         continue;
                     }
-                    $carry .= $chunk;
-                    $payloads = $this->drainFrames($client, $carry);
-                    if ($payloads === null) {
-                        $clientAlive = false; // client sent a WS close frame
-                        @stream_socket_shutdown($upstream, STREAM_SHUT_WR);
-
-                        continue;
-                    }
-                    if ($payloads !== '') {
-                        self::writeAll($upstream, $cipher->xcrypt($payloads, true));
+                    if ($plain !== '') {
+                        self::writeAll($upstream, $plain);
                     }
                 } else {
                     if (! $upstreamAlive) {
@@ -356,12 +371,12 @@ class WebSocketRelayServer
 
                         continue;
                     }
-                    self::writeAll($client, WebSocketFrameCodec::frame(WebSocketFrameCodec::OPCODE_BINARY, $cipher->xcrypt($data, false)));
+                    $link->writePlain($data);
                 }
             }
         }
 
-        fclose($client);
+        $link->close();
         fclose($upstream);
     }
 

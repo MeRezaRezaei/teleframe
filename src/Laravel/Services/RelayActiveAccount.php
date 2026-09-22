@@ -20,12 +20,20 @@ use Psr\SimpleCache\CacheInterface;
  * the first outbound dispatch). current() reads the persisted context so a
  * shared relay / dashboard shell knows whose terminal is bound.
  *
+ * Alongside the context, switchTo() bumps a monotonic generation under the
+ * fixed key `relay:active:generation` (starts at 1 on the first switch).
+ * Long-lived consumers (VaultMtprotoAnswerer's dispatch factory) compare
+ * currentGeneration() on every RPC to detect that the ACTIVE account
+ * changed and re-seat their cached scope without reading the vault.
+ *
  * The session string itself is a credential and never enters this class or
  * the cache: only the immutable RelayContext fields are persisted.
  */
 final class RelayActiveAccount
 {
     private const KEY = 'relay:active:account';
+
+    private const GENERATION_KEY = 'relay:active:generation';
 
     public function __construct(
         private readonly CacheInterface $cache,
@@ -44,7 +52,31 @@ final class RelayActiveAccount
             ], JSON_THROW_ON_ERROR),
         );
 
+        $this->cache->set(self::GENERATION_KEY, $this->currentGeneration() + 1);
+
         return $this->factory->terminalFor($ctx);
+    }
+
+    /**
+     * The monotonic switch generation: 0 when nothing has been switched,
+     * then 1, 2, ... after each switchTo(). Consumers re-seat their cached
+     * scope whenever this value changes.
+     */
+    public function currentGeneration(): int
+    {
+        $raw = $this->cache->get(self::GENERATION_KEY);
+
+        if (is_int($raw)) {
+            return $raw >= 0 ? $raw : 0;
+        }
+
+        if (! is_string($raw) || $raw === '') {
+            return 0;
+        }
+
+        $generation = filter_var($raw, FILTER_VALIDATE_INT);
+
+        return $generation === false || $generation < 0 ? 0 : $generation;
     }
 
     /** The currently active account context, or null when none is switched. */

@@ -7,8 +7,10 @@ namespace MeRezaRezaei\Teleframe\Laravel\Console;
 use Closure;
 use Illuminate\Console\Command;
 use MeRezaRezaei\Teleframe\Core\MTProto\Transport\RelayServer;
+use MeRezaRezaei\Teleframe\Core\MTProto\Transport\VaultMtprotoAnswerer;
 use MeRezaRezaei\Teleframe\Core\MTProto\Transport\WebSocketRelayServer;
 use MeRezaRezaei\Teleframe\Daemon\RelayListener;
+use MeRezaRezaei\Teleframe\Laravel\Services\RelayVaultTerminalFactory;
 use Psr\Log\LoggerInterface;
 use Throwable;
 
@@ -27,6 +29,15 @@ use Throwable;
  * tgweb client dials wss://…/apiws, RFC6455 framing around the same
  * obfuscated2 stream).
  *
+ * Vault /apiws terminal: when config('teleframe.relay.vault_terminal.enabled')
+ * is true, each websocket listener carries a VaultMtprotoAnswerer over the
+ * server's answerer seam — the browser seats the relay's own DH handshake
+ * (relay-local RSA key from vault_terminal.rsa_key) and every RPC is
+ * dispatched against the ACTIVE vault account scope
+ * (RelayVaultTerminalFactory::dispatch, RelayActiveAccount generation)
+ * instead of byte-forwarding to Telegram. The raw-TCP leg always stays the
+ * byte proxy; the vault terminal is a browser (/apiws) path.
+ *
  * SIGINT/SIGTERM stop the listeners gracefully when pcntl is available.
  * `--once` runs a single bounded accept pass per listener and exits.
  */
@@ -40,20 +51,25 @@ class RelayCommand extends Command
 
     protected $description = 'Obfuscated2 relay daemon: per-account listeners, upstream = real DC';
 
-    /** @var Closure(string, int, callable(int, string): (resource|null), string): (RelayServer|WebSocketRelayServer) */
+    /** @var Closure(string, int, callable(int, string): (resource|null), string, callable|null): (RelayServer|WebSocketRelayServer) */
     private $serverFactory;
+
+    /** @var Closure(): RelayVaultTerminalFactory */
+    private $vaultFactoryResolver;
 
     private ?LoggerInterface $logger;
 
     public function __construct(
         ?callable $serverFactory = null,
         ?LoggerInterface $logger = null,
+        ?callable $vaultFactoryResolver = null,
     ) {
         parent::__construct();
 
-        $this->serverFactory = $serverFactory ?? static fn (string $host, int $port, callable $resolver, string $socket): RelayServer|WebSocketRelayServer => $socket === 'websocket'
-            ? new WebSocketRelayServer($host, $port, $resolver)
+        $this->serverFactory = $serverFactory ?? static fn (string $host, int $port, callable $resolver, string $socket, ?callable $answerer = null): RelayServer|WebSocketRelayServer => $socket === 'websocket'
+            ? new WebSocketRelayServer($host, $port, $resolver, null, $answerer)
             : new RelayServer($host, $port, $resolver);
+        $this->vaultFactoryResolver = $vaultFactoryResolver ?? static fn (): RelayVaultTerminalFactory => app(RelayVaultTerminalFactory::class);
         $this->logger = $logger;
     }
 
@@ -93,6 +109,28 @@ class RelayCommand extends Command
         $defaultUpstreamPort = (int) ($config['upstream_port'] ?? 443);
         $portBase = (int) ($config['port_base'] ?? 0);
 
+        // Vault /apiws terminal: when enabled, the websocket listeners hand
+        // each parsed browser client to a VaultMtprotoAnswerer instead of
+        // dialing Telegram — the relay's own DH handshake (RSA key from
+        // vault_terminal.rsa_key) seats the browser, and every RPC dispatches
+        // against the ACTIVE vault account scope. A missing/invalid key is
+        // surfaced BEFORE any listen socket binds.
+        $answerer = null;
+        if ((bool) ($config['vault_terminal']['enabled'] ?? false) && (string) $this->option('socket') === 'websocket') {
+            try {
+                $vaultFactory = ($this->vaultFactoryResolver)();
+                $answerer = new VaultMtprotoAnswerer(
+                    $vaultFactory->dispatch(),
+                    $vaultFactory->rsaPrivateKey(),
+                    $this->logger,
+                );
+            } catch (Throwable $e) {
+                $this->components->error("Vault terminal failed to start: {$e->getMessage()}");
+
+                return self::FAILURE;
+            }
+        }
+
         $listeners = [];
         foreach (array_values($accounts) as $index => $account) {
             $dcId = (int) ($account['dc_id'] ?? 1);
@@ -102,7 +140,7 @@ class RelayCommand extends Command
             $upstreamDisplay = $upstreamHost ?? "dc{$dcId}.telegram.org";
 
             $listeners[] = new RelayListener(
-                ($this->serverFactory)($host, $port, $this->upstreamResolver($dcId, $upstreamHost, $upstreamPort), (string) $this->option('socket')),
+                ($this->serverFactory)($host, $port, $this->upstreamResolver($dcId, $upstreamHost, $upstreamPort), (string) $this->option('socket'), $answerer),
                 $this->logger,
             );
 

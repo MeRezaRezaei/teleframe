@@ -7,10 +7,14 @@ namespace MeRezaRezaei\Teleframe\Tests\Laravel\Console;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\Artisan;
 use MeRezaRezaei\Teleframe\Core\MTProto\Transport\Obfuscated2Cipher;
+use MeRezaRezaei\Teleframe\Core\MTProto\Transport\RelayServer;
+use MeRezaRezaei\Teleframe\Core\MTProto\Transport\VaultMtprotoAnswerer;
 use MeRezaRezaei\Teleframe\Core\MTProto\Transport\WebSocketFrameCodec;
+use MeRezaRezaei\Teleframe\Core\MTProto\Transport\WebSocketRelayServer;
 use MeRezaRezaei\Teleframe\Laravel\Console\RelayCommand;
 use MeRezaRezaei\Teleframe\Tests\Core\MTProto\Transport\Obfuscated2CodecTest;
 use MeRezaRezaei\Teleframe\Tests\Schema\TestCase;
+use phpseclib3\Crypt\RSA;
 use RuntimeException;
 
 /**
@@ -246,6 +250,89 @@ final class RelayCommandTest extends TestCase
             fclose($statusTest);
             $this->reapChild($pid);
         }
+    }
+
+    /**
+     * The vault /apiws terminal wiring: with
+     * config('teleframe.relay.vault_terminal.enabled') true and the relay RSA
+     * key set, every websocket listener must carry a VaultMtprotoAnswerer
+     * over its answerer seam (built from the container's
+     * RelayVaultTerminalFactory — dispatch() + rsaPrivateKey()). No network,
+     * no credentials; `--once` with no client just does a bounded accept tick.
+     */
+    public function test_vault_terminal_wires_the_answerer_into_the_websocket_listener(): void
+    {
+        $key = RSA::createKey(2048);
+        $captured = null;
+        $command = new RelayCommand(
+            static function (string $host, int $port, callable $resolver, string $socket, ?callable $answerer = null) use (&$captured) {
+                $captured = $answerer;
+
+                return $socket === 'websocket'
+                    ? new WebSocketRelayServer($host, $port, $resolver, null, $answerer)
+                    : new RelayServer($host, $port, $resolver);
+            },
+        );
+        $this->app->make(Kernel::class)->registerCommand($command);
+
+        config()->set('teleframe.relay', [
+            'enabled' => true,
+            'listen_host' => '127.0.0.1',
+            'accounts' => [['account_id' => 7, 'dc_id' => 5, 'port' => 0]],
+            'vault_terminal' => ['enabled' => true, 'rsa_key' => $key->toString('PKCS1')],
+        ]);
+
+        self::assertSame(RelayCommand::SUCCESS, Artisan::call('teleframe:relay', ['--once' => true, '--socket' => 'websocket']));
+        self::assertInstanceOf(VaultMtprotoAnswerer::class, $captured, 'the websocket listener must carry the vault answerer');
+    }
+
+    /**
+     * The vault terminal is a browser (/apiws) path: on the raw-TCP leg the
+     * answerer stays unset and the listener keeps the byte-proxy server.
+     */
+    public function test_vault_terminal_does_not_wire_the_answerer_into_the_tcp_listener(): void
+    {
+        $key = RSA::createKey(2048);
+        $captured = 'unset';
+        $command = new RelayCommand(
+            static function (string $host, int $port, callable $resolver, string $socket, ?callable $answerer = null) use (&$captured) {
+                $captured = $answerer;
+
+                return $socket === 'websocket'
+                    ? new WebSocketRelayServer($host, $port, $resolver, null, $answerer)
+                    : new RelayServer($host, $port, $resolver);
+            },
+        );
+        $this->app->make(Kernel::class)->registerCommand($command);
+
+        config()->set('teleframe.relay', [
+            'enabled' => true,
+            'listen_host' => '127.0.0.1',
+            'accounts' => [['account_id' => 7, 'dc_id' => 5, 'port' => 0]],
+            'vault_terminal' => ['enabled' => true, 'rsa_key' => $key->toString('PKCS1')],
+        ]);
+
+        self::assertSame(RelayCommand::SUCCESS, Artisan::call('teleframe:relay', ['--once' => true, '--socket' => 'tcp']));
+        self::assertNull($captured, 'the raw-TCP leg stays the byte proxy, no answerer');
+    }
+
+    /**
+     * Enabling the vault terminal without its RSA identity is a hard failure:
+     * the command must surface the missing key before any listener binds.
+     */
+    public function test_vault_terminal_without_rsa_key_returns_failure(): void
+    {
+        $command = new RelayCommand;
+        $this->app->make(Kernel::class)->registerCommand($command);
+
+        config()->set('teleframe.relay', [
+            'enabled' => true,
+            'listen_host' => '127.0.0.1',
+            'accounts' => [['account_id' => 7, 'dc_id' => 5, 'port' => 0]],
+            'vault_terminal' => ['enabled' => true, 'rsa_key' => ''],
+        ]);
+
+        self::assertSame(RelayCommand::FAILURE, Artisan::call('teleframe:relay', ['--once' => true, '--socket' => 'websocket']));
     }
 
     /**

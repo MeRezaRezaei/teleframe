@@ -14,7 +14,8 @@ gitignored).
 | Patch | What it does |
 | --- | --- |
 | `0001-getdc-host-override.patch` | Live-endpoint override for the DC selection + connection-address path. When the endpoint flag is set, every DC resolves to the relay endpoint for the chosen transports; when it is unset the stock `zws{N}.web.telegram.org` / `apiws` / `apiw1` behavior is unchanged. |
-| `0002-relay-json-transport.patch` | DOES NOT EXIST as code. See the "JSON relay transport — feasibility design" section below; a JSON wire transport is not implementable within the current client shape, so we document the design instead of shipping a broken patch. |
+| `0002-relay-server-key.patch` | Lets the browser client accept the package's relay RSA server key during MTProto master-key auth. When the key flag is set (`TELEGRAM_WEB_RELAY_SERVER_KEY` runtime global, or the build-time bake), the relay key `{fingerprint, n, e}` is merged into GramJS's `SERVER_KEYS` map so `resPQ.serverPublicKeyFingerprints` lookup succeeds; when it is unset the stock Telegram server keys are unchanged. |
+| `0003-relay-json-transport.patch` | DOES NOT EXIST as code. See the "JSON relay transport — feasibility design" section below; a JSON wire transport is not implementable within the current client shape, so we document the design instead of shipping a broken patch. |
 
 ### 0001 — live-endpoint override (5 source files, minimal)
 
@@ -55,6 +56,47 @@ endpoint only drives the HTTP transport. This mirrors the existing
 dual-transport design where the WS connection is primary
 (`TelegramClient.ts:319-334`: `_connection` = `ConnectionTCPObfuscated`,
 `_fallbackConnection` = `HttpConnection`).
+
+### 0002 — relay server RSA key (3 source files, minimal)
+
+MTProto master-key auth (`Authenticator.ts` Step 2) loops
+`resPQ.serverPublicKeyFingerprints` and looks each up in GramJS's `SERVER_KEYS`;
+a relayed connection presents the package's own RSA key, so the client would
+throw `SecurityError 'Step 2 could not find a valid key for fingerprints'`
+unless that key is accepted. This patch merges the relay key into the map.
+
+Key resolution (highest wins):
+
+1. `globalThis.TELEGRAM_WEB_RELAY_SERVER_KEY` — runtime global. A single string
+   `"fingerprint:n:e"` (colon-separated decimal strings, e.g.
+   `"-1234567890123456789:2147483647:65537"`), split on `:` and parsed with
+   `BigInt`/`Number` into `{fingerprint, n, e}`. On the main thread this is
+   `window.TELEGRAM_WEB_RELAY_SERVER_KEY`; the code reads `globalThis`, so the
+   same gate works wherever GramJS executes.
+2. Build-time bake: the three env vars `TELEGRAM_WEB_RELAY_SERVER_KEY_FP`,
+   `TELEGRAM_WEB_RELAY_SERVER_KEY_N`, `TELEGRAM_WEB_RELAY_SERVER_KEY_E` at
+   `vite build` time, all three required together. `vite.config.ts` maps them
+   to `TG_TELEGRAM_WEB_RELAY_SERVER_KEY_{FP,N,E}`, statically inlined into the
+   bundle via `import.meta.env`.
+
+Changes:
+
+- `src/lib/gramjs/crypto/RSA.ts` — reads the key gate (`getRelayServerKey`) and
+  merges the relay key into the `SERVER_KEYS` map (`addRelayServerKey`, wrapping
+  the existing `reduce` — the `const` binding is never reassigned). `encrypt()`
+  and the `Authenticator.ts` fingerprint lookup then resolve the relay key by
+  fingerprint exactly like the stock keys.
+- `vite.config.ts` — adds the three keys to the `setViteEnv` block so
+  `import.meta.env.TG_TELEGRAM_WEB_RELAY_SERVER_KEY_{FP,N,E}` are real
+  build-time constants.
+- `src/@types/global.d.ts` — types the three new `ImportMetaEnv` keys.
+
+Fingerprints are SIGNED bigints in this codebase (negative magnitude, matching
+GramJS convention) — bake the relay fingerprint as its signed decimal form.
+
+When neither the runtime global nor the bake is set, the map is byte-for-byte
+identical to stock and the default build is unchanged. Only the stock
+Telegram keys are accepted.
 
 ## How to build with them
 
@@ -122,7 +164,7 @@ The live dist rebuild / bake remains an OPT-IN gate (real
 `TELEGRAM_API_ID`/`TELEGRAM_API_HASH`), is NOT part of CI, and no dial is ever
 claimed without real-harness verification. Zero credentials cross these seams.
 
-## JSON relay transport — feasibility design (instead of patch 0002)
+## JSON relay transport — feasibility design (instead of patch 0003)
 
 **Decision: implementable as a CODE patch? NO. Documented design below.**
 Accuracy beats a fake patch: a JSON transport is not feasible within the

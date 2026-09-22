@@ -225,6 +225,15 @@ return [
         'upstream_port' => (int) env('TELEGRAM_RELAY_UPSTREAM_PORT', 443),
         // ['account_id' => int, 'dc_id' => int, 'port' => int?, 'upstream_host' => string?, 'upstream_port' => int?]
         'accounts' => [],
+        // Vault /apiws terminal: instead of byte-forwarding the browser to
+        // Telegram, play the relay's own DH handshake and dispatch every RPC
+        // against the ACTIVE vault account scope (VaultMtprotoAnswerer).
+        // 'rsa_key' is the relay-local PEM private key whose {fingerprint,
+        // n, e} the patched tgweb build registers as a trusted SERVER_KEY.
+        'vault_terminal' => [
+            'enabled' => (bool) env('TF_RELAY_VAULT_TERMINAL', false),
+            'rsa_key' => env('TF_RELAY_RSA_KEY', ''),
+        ],
     ],
 
     /*

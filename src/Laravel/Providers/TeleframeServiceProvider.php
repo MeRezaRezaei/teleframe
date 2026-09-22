@@ -53,6 +53,9 @@ use MeRezaRezaei\Teleframe\Laravel\MirrorIngesterFactory;
 use MeRezaRezaei\Teleframe\Laravel\Models\UpdateRoutingRule;
 use MeRezaRezaei\Teleframe\Laravel\Realtime\UpdateStoredCentrifugoListener;
 use MeRezaRezaei\Teleframe\Laravel\Realtime\UpdateStoredTstoreListener;
+use MeRezaRezaei\Teleframe\Laravel\Services\RelayActiveAccount;
+use MeRezaRezaei\Teleframe\Laravel\Services\RelayFactory;
+use MeRezaRezaei\Teleframe\Laravel\Services\RelayVaultTerminalFactory;
 use MeRezaRezaei\Teleframe\Laravel\Services\RoutingPeerResolver;
 use MeRezaRezaei\Teleframe\Laravel\Services\TeleframeAuthService;
 use MeRezaRezaei\Teleframe\Laravel\Services\TeleframeClient;
@@ -318,6 +321,17 @@ class TeleframeServiceProvider extends ServiceProvider
         });
 
         $this->app->singleton(TeleframeAuthService::class);
+
+        // Relay vault /apiws terminal: builds the dispatch callable
+        // VaultMtprotoAnswerer consumes (ACTIVE vault account scope, re-seated
+        // on RelayActiveAccount generation bumps). RelayFactory /
+        // RelayActiveAccount are auto-wired (RelaySessionResolver all-default;
+        // the framework cache.store backs the PSR-16 ACTIVE context).
+        $this->app->singleton(RelayVaultTerminalFactory::class, static fn ($app): RelayVaultTerminalFactory => new RelayVaultTerminalFactory(
+            $app->make(RelayFactory::class),
+            $app->make(RelayActiveAccount::class),
+            $app->make(LoggerInterface::class),
+        ));
 
         // Realtime projection (Phase 4): when teleframe.realtime.url is set,
         // every stored update fan-outs to the per-account Centrifugo
