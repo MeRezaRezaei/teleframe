@@ -116,3 +116,14 @@ All canonical bus constants are single-sourced in `StreamSchema`; `tg:bus:reload
 | Clean checks | Checks 1, 2, 3, 4 green; Check 5 (MirrorCatalog) acceptable |
 
 No action required beyond the two LOW nits (shared shape constant; one misleading message string).
+---
+
+## Disposition — R2-HR-2 (2026-09-23, verification pass)
+
+**ACCEPTED-DEBT (cosmetic message wording).** Reality re-checked at HEAD: the thrown
+message still reads "first base column must be an identity (scalar/peer)"
+(`src/Schema/Mirror/MirrorCatalog.php:101`) while the predicate correctly admits
+`FK→…`. No functional risk — valid FK-keyed catalogs never hit this branch, so the
+string can only mislead a debugging human on a genuinely degenerate catalog.
+Doc/string-only fix deferred to the MirrorCatalog cosmetic batch (report rec #7);
+not worth a behavior-adjacent edit on its own.

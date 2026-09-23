@@ -237,3 +237,11 @@ factorization is caught exactly as the official server does.
 
 Note: R2-MS-2 / R2-MS-4..9 (LOW/INFO) remain untouched — not part of this
 disposition.
+---
+
+## Disposition — R2-MS-9 (2026-09-23, verification pass)
+
+**INFORMATIONAL (closed).** Style-only deviation: `AuthKeyFactory.php:163` still
+uses `!==` for the cleartext nonce echo. The nonce travels in cleartext, so a
+timing leak has no practical value; every digest compare in the handshake already
+uses `hash_equals`. No action required — finding closed as informational.

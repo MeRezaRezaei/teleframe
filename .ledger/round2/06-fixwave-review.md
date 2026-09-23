@@ -218,3 +218,49 @@ Suite: `vendor/bin/phpunit --do-not-cache-result tests/Schema/Mirror/MirrorCoreC
 New assertion counts: 17 tests / 59 assertions for this suite (previously
 14 tests / 53 assertions, re-verified against HEAD); +3 tests / +6 assertions
 from the dispose.
+---
+
+## Dispositions — R2-FR-5..FR-9 (2026-09-23, verification pass)
+
+### R2-FR-5 — LOW — ACCEPTED-DEBT (test-strength debt)
+Reality re-checked: layer regex still `\d+` at HEAD
+(`ConsoleCommandsCoverageTest.php:170`). The existing dry-run assertions are
+genuine (exit 0 + byte-untouched repo comparison is real, per this register's own
+verification); only strengthening — pin layer to the committed manifest value and
+assert non-empty `methods` arrays — is missing. Low value: a silent-EMPTY
+regeneration would surface immediately in the regen idempotence gate (run1 vs
+run2 diff + manifest hash). Strengthening deferred; accepted.
+
+### R2-FR-6 — LOW — ACCEPTED-DEBT (CI skip-gate debt)
+Reality re-checked: `setUp()` still skips wholesale when `tgweb/dist` is absent
+(`TelegramWebControllerTest.php:40-41`). The skip condition is correct (dist IS
+the whole fixture — W-05's fix), and locally with dist present the suite runs
+7/7 including the traversal check. The gap is CI-only: dist-agnostic route +
+directory-traversal tests don't run on a clean checkout. Splitting the suite (or
+shipping a stub marker) deferred; accepted — local gates cover it today.
+
+### R2-FR-7 — LOW — ACCEPTED-DEBT (runtime-coupling debt)
+Reality re-checked: wiring unchanged at HEAD; `bin/` still never references
+`MirrorCatalog` (grep empty), so the recommended regen-gate check is not in
+place. Fail-fast at ingest start is defensible (no half-built catalog escapes);
+the blast radius (bad catalog fail-stops `ingest`/`ingest:gate` at runtime rather
+than at generation) is a deliberate trade of the relaxation. Adding a catalog
+`fromEntries`/`assertInvariants` call to the regen gate deferred to the
+MirrorCatalog cosmetic batch; accepted for now.
+
+### R2-FR-8 — LOW — ACCEPTED-DEBT (cosmetic assertion debt)
+Reality re-checked: `assertTrue(true)` still at `MirrorCoreCoverageTest.php:134`
+and the redundant `'#'` assert still at `ParsedSignatureUserScopeTest.php:72`.
+Both are harmless no-ops after real assertions — the suites' teeth come from the
+R2-FR-1 reject fixtures and the `hasExplicitId` assert, not from these lines.
+Drop deferred to the next touch of those files; accepted.
+
+### R2-FR-9 — LOW — ACCEPTED-DEBT (latent global-state debt)
+Reality re-checked: both leaks still present at HEAD — Capsule connection
+resolver left installed (`IngestQueryCoverageTest.php:133-134`) and
+`default_account` reset after the assertion, not in `finally`
+(`StoreVaultDaemonCoverageTest.php:107-111`). Both are latent-only per this
+register's own analysis: the resolver is overwritten whenever a Testbench app
+boots and current suite ordering is safe; the config leak fires only if an
+assertion throws between set and reset. `tearDown()` covers the unguard case
+(R2-FR-2). Hardening deferred; accepted.

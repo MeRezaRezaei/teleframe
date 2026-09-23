@@ -63,3 +63,40 @@ Date: 2026-09-23. HEAD: 5e7e447c. Read-only pass; only this file written.
 ## Disposition — R2-TC-01 (2026-09-23)
 
 **FIXED.** Honest second path taken: the generator does NOT chunk FK migrations — `MigrationGenerator.php` docblock (:16-17) removed FK migrations entirely and `stats()` hardcodes `fk_count => 0` (:80); `FK_BUCKET_SIZE` was never defined in src/. The dead test (`test_fk_files_are_bucketed_within_lock_budget`, `tests/Schema/MigrationGeneratorTest.php:61-76`) was rewritten as `test_fk_migrations_are_not_emitted` asserting real behavior: no `foreign_keys` files, no `ADD CONSTRAINT` in any emitted migration, `stats()['fk_count'] === 0`. Undefined-constant landmine removed. Result: `tests/Schema/MigrationGeneratorTest.php` → **OK (10 tests, 73 assertions, 0 skipped)**; `php -l` clean on both files; phpstan level 5 clean on the src file.
+---
+
+## Dispositions — R2-TC-03..TC-07 (2026-09-23, verification pass)
+
+### R2-TC-03 — MEDIUM — ACCEPTED-DEBT (coverage debt)
+Reality re-checked: still zero test refs at HEAD. `AccountRouteSeeder` is a
+74-line plain-testable seeder (`seed()` catch-all routing row + cache refresh,
+`forget()` cache drop); no behavioral gap — the routing row it writes is exercised
+end-to-end by the Ingest suites. Direct unit test (idempotent seed, missing-table
+→ 0, forget cascade) deferred to a future coverage pass; not ship-blocking.
+
+### R2-TC-04 — MEDIUM — BLOCKED (env-blocked; block reason stands)
+Reality re-checked: the six `LaravelRedisAdapterTest` cases still skip on local
+NOAUTH. Block reason stands — running them requires test redis credentials or an
+unauthenticated loopback redis instance, which is an environment/config change
+outside this repo's test code. Opt-in gate is legitimate; unblock by provisioning
+CI/test redis creds (report rec #5).
+
+### R2-TC-05 — MEDIUM — ACCEPTED-DEBT (coverage debt)
+Reality re-checked: still zero test refs at HEAD. `StorageMedia::readFromDisk`
+chunked streaming (`is_big`/`total_parts`) and its two error paths are
+straightforward, but need a Laravel disk/Flysystem test harness that does not
+exist yet. Error paths are fail-loud (exceptions), so silent regression risk is
+low. Direct test deferred to a future coverage pass; not ship-blocking.
+
+### R2-TC-06 — MEDIUM — ACCEPTED-DEBT (coverage debt)
+Reality re-checked: still the only 1-of-17 console commands with zero test refs
+at HEAD. The heavy lifting (`SchemaRegenerator`) is already well tested; only
+option plumbing (`--force/--ship/--prune`) and the `shipDial()` config fallback
+are unexercised. Wrapper-level test (W-19 `ConsoleCommandsCoverageTest` pattern)
+deferred to a future coverage pass; not ship-blocking.
+
+### R2-TC-07 — LOW — ACCEPTED-DEBT (cosmetic locator drift)
+Reality re-checked: `tests/Core/Wire/` and `tests/New/` still exist at HEAD.
+Coverage itself is real and strong (verified in the finding); only the directory
+names lag the `src/Core/MTProto/…` / Ingest moves. Register itself frames the
+rename as optional cosmetic with no behavioral gap. Rename deferred; accepted.
