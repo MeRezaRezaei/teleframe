@@ -16,6 +16,7 @@ use MeRezaRezaei\Teleframe\Core\MTProto\Transport\Obfuscated2Cipher;
 use MeRezaRezaei\Teleframe\Core\MTProto\Transport\WebSocketFrameCodec;
 use MeRezaRezaei\Teleframe\Core\Support\EnvFile;
 use MeRezaRezaei\Teleframe\Laravel\Console\RelayCommand;
+use MeRezaRezaei\Teleframe\Laravel\Services\RelayTicketBroker;
 use MeRezaRezaei\Teleframe\Tests\Core\MTProto\Transport\Obfuscated2CodecTest;
 use MeRezaRezaei\Teleframe\Tests\Schema\TestCase;
 use phpseclib3\Crypt\RSA;
@@ -99,6 +100,10 @@ final class VaultTerminalLiveTest extends TestCase
 
         [$statusRelay, $statusTest] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
 
+        // W-02: mint the one-shot relay ticket BEFORE forking — the child's
+        // cache is copy-on-write, so the command's redeem must see it.
+        $ticket = app(RelayTicketBroker::class)->mint(7)['ticket'];
+
         $pid = pcntl_fork();
         if ($pid === -1) {
             self::markTestSkipped('pcntl_fork failed');
@@ -122,9 +127,10 @@ final class VaultTerminalLiveTest extends TestCase
             $client = $this->connectWithRetry($listenerPort, $deadline);
             self::assertIsResource($client, 'client never reached the vault terminal listener');
 
-            // RFC6455 handshake, then the obfuscated2 header as its own masked
-            // WS binary message (VaultMtprotoAnswererTest mechanics).
-            $this->performHandshake($client);
+            // RFC6455 handshake (W-02: presents the pre-fork minted ticket),
+            // then the obfuscated2 header as its own masked WS binary message
+            // (VaultMtprotoAnswererTest mechanics).
+            $this->performHandshake($client, $ticket);
 
             $header = Obfuscated2CodecTest::clientHeader(5, 'abridged');
             $this->sendBinary($client, $header);
@@ -199,15 +205,18 @@ final class VaultTerminalLiveTest extends TestCase
 
     /**
      * Performs the RFC6455 client side of the handshake against the command's
-     * websocket listener (GramJS shape, `binary` subprotocol).
+     * websocket listener (GramJS shape, `binary` subprotocol). W-02: the
+     * command's vault terminal now demands a one-shot relay ticket, so the
+     * parent presents the pre-fork minted one (Authorization Bearer).
      *
      * @param  resource  $socket
      */
-    private function performHandshake($socket): void
+    private function performHandshake($socket, string $ticket): void
     {
         $key = base64_encode(random_bytes(16));
         $this->writeAll($socket, "GET /apiws HTTP/1.1\r\n"
             ."Host: 127.0.0.1\r\n"
+            ."Authorization: Bearer {$ticket}\r\n"
             ."Upgrade: websocket\r\n"
             ."Connection: Upgrade\r\n"
             ."Sec-WebSocket-Key: {$key}\r\n"

@@ -1,0 +1,91 @@
+FINAL GATES — VERIFIER-V1 — worktree /home/me/Documents/projects/teleframe-inspect (HEAD 6de04a7e, branch inspection/2026-09-22-senior-test)
+Date: 2026-09-23
+
+=====================================================================
+STEP 1 — AUTOLOAD PROOF (worktree-first bootstrap exercises worktree src)
+=====================================================================
+Command: php -r "require '/home/me/Documents/projects/teleframe-inspect/tests/bootstrap.php'; echo (new ReflectionClass('...'))->getFileName(), PHP_EOL;"
+Result: PASS
+  MeRezaRezaei\Teleframe\Schema\Generator\SchemaRegenerator → /home/me/Documents/projects/teleframe-inspect/src/Schema/Generator/SchemaRegenerator.php
+  MeRezaRezaei\Teleframe\Teleframe                         → /home/me/Documents/projects/teleframe-inspect/src/Teleframe/Teleframe.php
+NOTE: The task brief's example FQCN 'MeRezaRezaei\Teleframe\Schema\SchemaRegenerator' does NOT exist in this repo
+(PSR-4 namespace is ...\Schema\Generator\SchemaRegenerator; composer maps MeRezaRezaei\Teleframe\Schema\ → src/Schema/).
+Proof run with the real FQCN; both resolve to THIS worktree's src. PASS.
+
+=====================================================================
+STEP 2a — php -l on every changed PHP file (git status vs HEAD)
+=====================================================================
+Command (repo root): for f in $(git status --short | grep -E '\.php($| )' | grep -oE 'src/[^ ]+\.php|tests/[^ ]+\.php'); do [ -f "$f" ] && php -l "$f"; done
+Result: PASS — 61 files linted, 0 parse failures. No php -l errors anywhere.
+
+=====================================================================
+STEP 2b — vendor/bin/phpunit (full suite as configured in phpunit.xml.dist)
+=====================================================================
+Command: vendor/bin/phpunit --do-not-cache-result
+Result: PASS
+  Tests: 1637, Assertions: 24570, Skipped: 10, Failures: 0, Errors: 0
+  Output: "OK, but some tests were skipped!"
+  Time: 01:26.639
+Skip notes: 10 skipped = pcntl_fork / live-gated method skips (VaultTerminalLiveTest, RelayCommandTest,
+WebSocketRelayServerTest, LiveVaultSmokeTest, Redis/AMQP live gates). PG track DID NOT skip here — local
+Postgres reachable (collation-version WARNINGs only, non-fatal).
+
+=====================================================================
+STEP 2c — composer verify (phpunit + phpstan level 5 src only + smoke)
+=====================================================================
+Command: composer verify
+Result: PASS (exit code 0)
+  phpunit: Tests: 1637, Assertions: 24570, Skipped: 10, Failures/Errors: 0 — OK
+  phpstan: "[OK] No errors"
+  smoke: exit 0 (standalone-smoke ran as @smoke script)
+
+=====================================================================
+STEP 2d — php bin/standalone-smoke.php
+=====================================================================
+Command: php bin/standalone-smoke.php >/tmp/smoke.log 2>&1; echo $?
+Result: PASS — exit 0. Full smoke sweep green, ending:
+  ✓ RelayTerminal dispatches outbound + produces the inbound reply (fake scope)
+  ✓ RelayFrameDialBridge constructs + seats a pump without dialing
+  ✓ RelayFactory::bridgeFor builds a lazy frame-dial bridge without resolving the vault
+
+=====================================================================
+STEP 2e — regen idempotence (php bin/regenerate --ship twice)
+=====================================================================
+Command: php bin/regenerate --ship  (run twice from repo root)
+Result: PASS
+  Baseline (before regen):          git status --short | wc -l = 73
+  After 1st run (exit 0):           wc -l = 73
+  After 2nd run (exit 0):           wc -l = 73
+  Second run added ZERO new changes → idempotent.
+  Generated file mtimes (src/Schema/Generated/Data/Methods/InitConnectionData.php etc.) unchanged by the
+  runs (epoch 1790141318, before run start 1790146992) → regen did NOT rewrite anything on disk.
+  Restore: none required (no files rewritten). Worktree left exactly as before the gate
+  (61 changed PHP files + previous 73-status-state).
+
+=====================================================================
+STEP 2f — TELEFRAME_PG=1 vendor/bin/phpunit tests/Pg
+=====================================================================
+Command: TELEFRAME_PG=1 vendor/bin/phpunit --do-not-cache-result tests/Pg
+Result: PASS (NOT skipped — local Postgres reachable via unix-socket peer auth)
+  Tests: 11, Assertions: 144 — OK. Non-fatal collation-version WARNINGs only.
+
+=====================================================================
+POST-GATE OBSERVATION — concurrent writer in this worktree
+=====================================================================
+After the gates completed (09:03-09:04, during ledger write), two files NOT present in the
+initial `git status` appeared/changed with fresh mtimes:
+  M tests/Laravel/LiveSessionAdapterTest.php        (mt 09:03:47)  — tracked, now modified
+  ?? tests/Teleframe/Control/RelayPipelineTest.php  (mt 09:04:40)  — new untracked (W-18)
+Neither was written by any gate command here (phpunit/phpstan/smoke/regen are read-only on src/tests;
+regen mtimes verified unchanged). A concurrent agent is writing into this same worktree.
+Both files lint clean (php -l PASS). They were NOT part of the 61-file lint set (arrived after lint) and
+NOT part of the 1637-test suite run (arrived after phpunit). Re-verified post-hoc:
+main-tree untouched; vendor/ symlink intact; no generated artifacts rewritten (idempotence holds).
+
+=====================================================================
+OVERALL: ALL GATES PASS
+Autoload proof, php -l, full phpunit, composer verify, standalone-smoke,
+regen idempotence, Pg track — no failures, no skips attributable to missing
+Pg env. Contract honored: only .ledger/final-gates.txt written + status line
+appended; no production code or tests modified; vendor/ untouched; main tree
+/home/me/Documents/projects/teleframe untouched.

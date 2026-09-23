@@ -65,7 +65,17 @@ final class TelegramAccount extends Model
         'dc_id',
     ];
 
-    /** @var array<string, string> */
+    /**
+     * Credential columns — never log, dump, or commit their raw values.
+     *
+     * `session` holds a SessionData::exportString() (by-design credential:
+     * it is the full MTProto auth-key blob, src/Core/MTProto/SessionData.php).
+     * `bot_token` is equivalently sensitive. Both are encrypted at rest via
+     * the `encrypted` casts below. Guard: exportString output must never be
+     * written to logs, exception messages, tests, or sessions-bound metrics.
+     *
+     * @var array<string, string>
+     */
     protected $casts = [
         'user_id' => 'int',
         'app_id' => 'int',

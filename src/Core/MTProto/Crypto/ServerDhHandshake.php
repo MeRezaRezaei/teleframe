@@ -38,6 +38,9 @@ use RuntimeException;
  */
 final class ServerDhHandshake
 {
+    /** Minimum relay RSA modulus size (W-08) — below is trivially factorable. */
+    public const MIN_RELAY_RSA_BITS = 2048;
+
     private const STATE_AWAITING_DH_PARAMS = 'awaiting_dh_params';
 
     private const STATE_AWAITING_CLIENT_DH = 'awaiting_client_dh';
@@ -295,6 +298,11 @@ final class ServerDhHandshake
      * Loads the relay-local RSA private key once: PKCS#1 DER -> components
      * (modulus / public exponent / private exponent) for the raw RSA unwrap.
      *
+     * The CA 521-bit generation-D roundtrip is rejected here (W-08): a
+     * modulus under 2048 bits is trivially factorable and must never seat a
+     * terminal key. Keys smaller than the floor are refused at load time,
+     * not at first client handshake.
+     *
      * @return array{modulus: BigInteger, publicExponent: BigInteger, privateExponent: BigInteger}
      */
     private function rsa(): array
@@ -313,6 +321,11 @@ final class ServerDhHandshake
             $components = PKCS1::load((string) base64_decode($body, true));
             if (! isset($components['modulus'], $components['publicExponent'], $components['privateExponent'])) {
                 throw new RuntimeException('ServerDhHandshake: RSA private key components could not be extracted');
+            }
+            if ($components['modulus']->getLength() < self::MIN_RELAY_RSA_BITS) {
+                throw new RuntimeException('ServerDhHandshake: relay RSA private key is only '
+                    .$components['modulus']->getLength()
+                    .' bits; at least '.self::MIN_RELAY_RSA_BITS.' bits required');
             }
             $this->rsa = [
                 'modulus' => $components['modulus'],

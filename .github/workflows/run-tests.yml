@@ -28,6 +28,9 @@ jobs:
       - name: Full verify chain
         run: composer verify
 
+      - name: Standalone plain-PHP constructibility
+        run: php bin/standalone-smoke.php
+
   # Night W3: PostgreSQL track — the sqlite matrix cannot see native uuid
   # columns, DEFERRABLE INITIALLY DEFERRED cross-type FKs, or the FULL
   # 637-migration generated set (sqlite tests only run the 112-file dial +

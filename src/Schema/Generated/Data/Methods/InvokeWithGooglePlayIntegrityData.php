@@ -19,7 +19,6 @@ final class InvokeWithGooglePlayIntegrityData extends Data
     }
 
     public function __construct(
-    public mixed ${X,
     public string $nonce,
     public string $token,
     public mixed $query,

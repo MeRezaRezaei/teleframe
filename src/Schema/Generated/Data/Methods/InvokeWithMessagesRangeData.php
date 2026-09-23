@@ -19,7 +19,6 @@ final class InvokeWithMessagesRangeData extends Data
     }
 
     public function __construct(
-    public mixed ${X,
     public mixed $range,
     public mixed $query,
     ) {

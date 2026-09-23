@@ -19,7 +19,6 @@ final class InvokeWithReCaptchaData extends Data
     }
 
     public function __construct(
-    public mixed ${X,
     public string $token,
     public mixed $query,
     ) {

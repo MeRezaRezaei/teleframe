@@ -1,0 +1,57 @@
+ M bin/build-tgweb.sh
+ M bin/standalone-smoke.php
+ M docs/handlers.md
+ M docs/verbatim-coverage.md
+ M docs/verbatim-goals.md
+ M docs/verbatim-report.md
+ M docs/verbatim.md
+ M phpunit.xml.dist
+ M src/Core/MTProto/Connection/MtprotoServerSession.php
+ M src/Core/MTProto/Transport/VaultMtprotoAnswerer.php
+ M src/Laravel/Console/DaemonCommand.php
+ M src/Laravel/Console/RelayCommand.php
+ M src/Laravel/Http/Controllers/TelegramWebController.php
+ D src/Laravel/Migrations/2026_09_14_000001_create_tg_update_routing_table.php
+ D src/Laravel/Migrations/2026_09_14_200001_create_tf_users_tables.php
+ D src/Laravel/Migrations/2026_09_14_200002_create_tf_chats_tables.php
+ D src/Laravel/Migrations/2026_09_14_200003_create_tf_channels_tables.php
+ D src/Laravel/Migrations/2026_09_14_200004_create_tf_dialogs_tables.php
+ D src/Laravel/Migrations/2026_09_14_200010_create_tf_messages_tables.php
+ D src/Laravel/Migrations/2026_09_14_200011_create_tf_message_entities_tables.php
+ D src/Laravel/Migrations/2026_09_14_200012_create_tf_message_medias_tables.php
+ D src/Laravel/Migrations/2026_09_14_200020_create_tf_documents_tables.php
+ D src/Laravel/Migrations/2026_09_14_200021_create_tf_photos_tables.php
+ D src/Laravel/Migrations/2026_09_14_200022_create_tf_web_pages_tables.php
+ D src/Laravel/Migrations/2026_09_14_200023_create_tf_sticker_sets_tables.php
+ D src/Laravel/Migrations/2026_09_14_200030_create_tf_updates_tables.php
+ D src/Laravel/Migrations/2026_09_14_200031_create_tf_channel_participants_tables.php
+ D src/Laravel/Migrations/2026_09_14_200040_create_tf_stars_business_tables.php
+ D src/Laravel/Migrations/2026_09_14_200041_create_tf_bots_tables.php
+ D src/Laravel/Migrations/2026_09_14_200050_create_tf_misc_tables.php
+ D src/Laravel/Migrations/2026_09_14_299999_create_tf_foreign_keys.php
+ D src/Laravel/Migrations/2026_09_20_000100_create_tf_store_tables.php
+ M src/Laravel/Providers/TeleframeServiceProvider.php
+ M src/Teleframe/Daemon/Daemon.php
+ M src/Teleframe/Handler/Handler.php
+ M src/Teleframe/Handler/HandlerRegistry.php
+ M src/Teleframe/Teleframe.php
+ M tests/Core/MTProto/Transport/VaultMtprotoAnswererTest.php
+ M tests/Handler/HandlerRegistryTest.php
+ M tests/Schema/MySqlDialPortabilityTest.php
+ M tgweb-patches/0001-getdc-host-override.patch
+ M tgweb-patches/0002-relay-server-key.patch
+ M tgweb-patches/README.md
+?? bin/live-hot-reload-proof.php
+?? docs/evidence/
+?? docs/verbatim/2026-09-22-company-account-hot-reload-listen-react.md
+?? src/Laravel/Models/TfAccount.php
+?? src/Teleframe/AccountLifecycle/
+?? storage/
+?? tests/Control/
+?? tests/Handler/ObserveApiTest.php
+?? tests/Handler/ObserveBotKindTest.php
+?? tests/Ingest/HotReloadLiveTest.php
+?? tests/Ingest/MirrorIngesterFactoryRoutingCacheTest.php
+?? tests/Laravel/Http/TelegramWebControllerTest.php
+?? tests/Laravel/Models/
+?? tgweb-patches/0003-relay-config-channel.patch

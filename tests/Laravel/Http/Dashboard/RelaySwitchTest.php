@@ -18,9 +18,10 @@ use RuntimeException;
 /**
  * Control-layer account switch (Wave E): tenant-scoped like the ticket /
  * presence seams, renders the target account ACTIVE for the relay via the
- * persisted relay:active:account key, and stays fully lazy — the switch
- * request never builds a client or dials (its resolver factory throws if
- * called). live_endpoint is only advertised when configured.
+ * tenant-namespaced relay:active:account:<owner> key (W-09), and stays fully
+ * lazy — the switch request never builds a client or dials (its resolver
+ * factory throws if called). live_endpoint is only advertised when
+ * configured.
  */
 final class RelaySwitchTest extends TestCase
 {
@@ -88,13 +89,53 @@ final class RelaySwitchTest extends TestCase
             ->assertJsonPath('account_id', (int) $account->getKey())
             ->assertJsonPath('live_endpoint', null);
 
-        $current = app(RelayActiveAccount::class)->current();
+        $current = app(RelayActiveAccount::class)->currentFor($this->scopeId($user));
         self::assertNotNull($current);
         self::assertSame((int) $account->getKey(), $current->accountId);
         self::assertSame(2, $current->dcId);
         self::assertSame('mine', $current->label);
         self::assertSame(0, $this->clientCalls, 'the switch must not build a client / dial');
         self::assertSame(0, $this->vaultLoaderCalls, 'the switch must not read the vault');
+        self::assertNull(
+            app(RelayActiveAccount::class)->current(),
+            'W-09: a tenant switch must not write the shared GLOBAL active context',
+        );
+    }
+
+    public function test_switching_one_tenant_does_not_repoint_another_tenant(): void
+    {
+        DashboardRoutes::register();
+
+        $alice = $this->makeUser('alice@example.test');
+        $bob = $this->makeUser('bob@example.test');
+        $aliceAccount = $this->makeAccount($alice, 'alice-acc', 'session-string-a');
+        $bobAccount = $this->makeAccount($bob, 'bob-acc', 'session-string-b');
+
+        // Bob switches his own account first.
+        $this->actingAs($bob)
+            ->postJson("/teleframe/accounts/{$bobAccount->getKey()}/switch")
+            ->assertOk();
+
+        self::assertSame(
+            (int) $bobAccount->getKey(),
+            app(RelayActiveAccount::class)->currentFor($this->scopeId($bob))?->accountId,
+        );
+
+        // Alice then switches hers — Bob's context must be untouched (W-09).
+        $this->actingAs($alice)
+            ->postJson("/teleframe/accounts/{$aliceAccount->getKey()}/switch")
+            ->assertOk();
+
+        self::assertSame(
+            (int) $aliceAccount->getKey(),
+            app(RelayActiveAccount::class)->currentFor($this->scopeId($alice))?->accountId,
+            'Alice renders her own account ACTIVE within her tenant scope',
+        );
+        self::assertSame(
+            (int) $bobAccount->getKey(),
+            app(RelayActiveAccount::class)->currentFor($this->scopeId($bob))?->accountId,
+            'W-09: switching tenant A must not re-point tenant B',
+        );
     }
 
     public function test_switch_advertises_live_endpoint_when_configured(): void
@@ -138,6 +179,12 @@ final class RelaySwitchTest extends TestCase
             'email' => $email,
             'password' => 'secret',
         ]);
+    }
+
+    /** Mirrors RelaySwitchController::scopeId() — the tenant namespace (W-09). */
+    private function scopeId(TestUser $user): string
+    {
+        return $user::class.'#'.$user->getKey();
     }
 
     private function makeAccount(TestUser $user, string $label, ?string $session): TelegramAccount

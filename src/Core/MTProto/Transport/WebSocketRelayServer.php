@@ -33,6 +33,19 @@ use RuntimeException;
  * read side), so transport framing (abridged/intermediate/secure) is
  * preserved verbatim on both legs, exactly as in RelayServer.
  *
+ * Auth (W-02): the raw RFC6455 upgrade authenticates nobody, so a vault
+ * terminal deployed behind it must gate the socket. When a $ticketValidator
+ * is configured the relay REQUIRES the client to present a one-shot relay
+ * ticket (minted by POST accounts/{id}/ticket, consumed by the
+ * RelayTicketBroker) during the HTTP upgrade — via an
+ * `Authorization: Bearer <ticket>` header or a `?ticket=<ticket>` query
+ * param on the request line. The ticket is redeemed exactly once (one-shot
+ * per socket session), the socket is bound to the granted session, and any
+ * client without a valid ticket is rejected with an HTTP 401 protocol error
+ * before the 101 upgrade. The granted session rides through to the answerer
+ * as its 6th argument so a socket can only reach a terminal that validated
+ * a ticket.
+ *
  * Silent by design — nothing is logged and invalid clients are simply
  * closed. Same ctor shape as RelayServer so tests can point the upstream
  * resolver at loopback peers.
@@ -44,8 +57,11 @@ class WebSocketRelayServer
 
     private readonly ?int $defaultDcId;
 
-    /** @var callable(resource, Obfuscated2Cipher, string, int, string): void|null */
+    /** @var callable(resource, Obfuscated2Cipher, string, int, string, int|null): void|null */
     private readonly mixed $answerer;
+
+    /** @var callable(string): int|null|null */
+    private readonly mixed $ticketValidator;
 
     /**
      * @param  string  $listenHost  bind host (loopback by default)
@@ -58,14 +74,25 @@ class WebSocketRelayServer
      *                                 Telegram Web client writes no dc id); null
      *                                 disables the fallback and out-of-range DCs
      *                                 are rejected
-     * @param  callable(resource $client, Obfuscated2Cipher $cipher, string $lead, int $dcId, string $protocol): void|null  $answerer
-     *                                                                                                                                 optional terminal seam: when set, a parsed
-     *                                                                                                                                 client is handed to the callable INSTEAD of
-     *                                                                                                                                 dialing an upstream and pumping bytes. The
-     *                                                                                                                                 callable owns the connection (build a
-     *                                                                                                                                 WebSocketObfuscated2Link from the cipher +
-     *                                                                                                                                 lead), and the client socket is closed on
-     *                                                                                                                                 its return. null keeps the byte-proxy path.
+     * @param  callable(resource $client, Obfuscated2Cipher $cipher, string $lead, int $dcId, string $protocol, ?int $ticketAccountId): void|null  $answerer
+     *                                                                                                                                                        optional terminal seam: when set, a parsed
+     *                                                                                                                                                        client is handed to the callable INSTEAD of
+     *                                                                                                                                                        dialing an upstream and pumping bytes. A 6th
+     *                                                                                                                                                        optional int carries the ticket-granted account
+     *                                                                                                                                                        id (null = no validator configured). The callable
+     *                                                                                                                                                        owns the connection (build a
+     *                                                                                                                                                        WebSocketObfuscated2Link from the cipher +
+     *                                                                                                                                                        lead), and the client socket is closed on
+     *                                                                                                                                                        its return. null keeps the byte-proxy path.
+     * @param  callable(string $ticket): int|null|null  $ticketValidator
+     *                                                                    optional auth gate (W-02): when set, every socket
+     *                                                                    must present a one-shot relay ticket during the HTTP
+     *                                                                    upgrade (Authorization Bearer or ?ticket=); the
+     *                                                                    callable redeems the ticket and returns the granted
+     *                                                                    account id, or null to reject. One-shot, session-
+     *                                                                    bound: the ticket dies with the first use and the
+     *                                                                    granted socket keeps its session. null disables the
+     *                                                                    gate (byte-proxy paths).
      */
     public function __construct(
         private readonly string $listenHost = '127.0.0.1',
@@ -73,6 +100,7 @@ class WebSocketRelayServer
         ?callable $upstreamResolver = null,
         ?int $defaultDcId = null,
         ?callable $answerer = null,
+        ?callable $ticketValidator = null,
     ) {
         $this->upstreamResolver = $upstreamResolver ?? static function (int $dcId, string $protocol) {
             $socket = @stream_socket_client("tcp://dc{$dcId}.telegram.org:443", $errno, $errstr, 3.0);
@@ -87,6 +115,7 @@ class WebSocketRelayServer
         };
         $this->defaultDcId = $defaultDcId;
         $this->answerer = $answerer;
+        $this->ticketValidator = $ticketValidator;
     }
 
     /** @return resource a listening TCP server socket */
@@ -123,10 +152,33 @@ class WebSocketRelayServer
             // negotiated subprotocol (the `binary` subprotocol MTProto's
             // WebSocket transport requires browsers to offer); the server
             // echoes both so the browser accepts the upgrade.
-            $handshake = WebSocketFrameCodec::parseHandshake($this->readHandshakeRequest($client));
+            $request = $this->readHandshakeRequest($client);
+            $handshake = WebSocketFrameCodec::parseHandshake($request);
             if ($handshake === null) {
                 return;
             }
+
+            // --- Auth gate (W-02) ---------------------------------------------
+            // The RFC6455 upgrade validates no caller identity, so a configured
+            // ticketValidator makes the ticket the entrance fee: the client must
+            // present a one-shot relay ticket (Authorization Bearer or ?ticket=
+            // on the request line) and the validator must redeem it. One-shot per
+            // socket session: a ticket spent here is gone for every other socket,
+            // and the granted session is bound to THIS socket for its lifetime.
+            // Missing/invalid tickets get an HTTP 401 protocol error before the
+            // 101 upgrade ever leaves the server.
+            $ticketAccountId = null;
+            if ($this->ticketValidator !== null) {
+                $ticket = self::extractTicket($request);
+                $granted = $ticket === null ? null : ($this->ticketValidator)($ticket);
+                if ($granted === null || $granted < 1) {
+                    self::writeAll($client, "HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+
+                    return;
+                }
+                $ticketAccountId = $granted;
+            }
+
             self::writeAll($client, WebSocketFrameCodec::handshakeResponse($handshake['key'], $handshake['subprotocol']));
 
             // --- obfuscated2 header over the WS byte stream ------------------
@@ -156,8 +208,10 @@ class WebSocketRelayServer
             if ($this->answerer !== null) {
                 // Terminal seam: an answerer (e.g. VaultMtprotoAnswerer)
                 // consumes the plaintext duplex directly and never dials an
-                // upstream — stock clients keep the byte-proxy path below.
-                ($this->answerer)($client, $cipher, $lead, $dcId, $parsed['protocol']);
+                // upstream — stock clients keep the byte-proxy path below. The
+                // ticket-granted account id (if a validator was configured)
+                // rides in for session binding.
+                ($this->answerer)($client, $cipher, $lead, $dcId, $parsed['protocol'], $ticketAccountId);
 
                 return;
             }
@@ -213,6 +267,52 @@ class WebSocketRelayServer
         }
 
         return $buffer;
+    }
+
+    /**
+     * Pulls the client's one-shot relay ticket out of a raw HTTP upgrade
+     * request: `Authorization: Bearer <ticket>` first, then a
+     * `?ticket=<ticket>` query param on the request line. String functions
+     * only — zero regex, per the src/Core discipline.
+     *
+     * @return string|null null when the request carries no ticket
+     */
+    private static function extractTicket(string $request): ?string
+    {
+        $lines = explode("\r\n", $request);
+
+        foreach (array_slice($lines, 1) as $line) {
+            $colon = strpos($line, ':');
+            if ($colon === false) {
+                continue;
+            }
+            if (strtolower(trim(substr($line, 0, $colon))) !== 'authorization') {
+                continue;
+            }
+            $value = trim(substr($line, $colon + 1));
+            if (str_starts_with(strtolower($value), 'bearer ')) {
+                $ticket = trim(substr($value, 7));
+                if ($ticket !== '') {
+                    return $ticket;
+                }
+            }
+        }
+
+        $parts = explode(' ', $lines[0]);
+        $target = (string) ($parts[1] ?? '');
+        $queryAt = strpos($target, '?');
+        if ($queryAt !== false) {
+            foreach (explode('&', (string) substr($target, $queryAt + 1)) as $pair) {
+                if (str_starts_with($pair, 'ticket=')) {
+                    $ticket = (string) substr($pair, 7);
+                    if ($ticket !== '') {
+                        return $ticket;
+                    }
+                }
+            }
+        }
+
+        return null;
     }
 
     /**

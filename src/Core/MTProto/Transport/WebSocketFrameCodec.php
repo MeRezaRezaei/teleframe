@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Core\MTProto\Transport;
 
+use InvalidArgumentException;
+use RuntimeException;
+
 /**
  * Server-side RFC6455 WebSocket codec — the framing layer of the control
  * layer's /apiws terminal (browser clients).
@@ -26,6 +29,11 @@ namespace MeRezaRezaei\Teleframe\Core\MTProto\Transport;
  *     parse client→server frames (mandatorily masked, unmasked in place).
  *     Control frames (ping/pong/close) are surfaced to the caller and a
  *     close-reply frame can be produced with closeFrame().
+ *   - frame-size bound: a declared frame length above MAX_FRAME_LENGTH
+ *     throws WebSocketFrameTooLargeException (close code 1009) straight
+ *     from the header, before any body bytes are awaited — a client that
+ *     declares an enormous length and trickle-feeds the body can no longer
+ *     pin the relay reader open.
  *
  * Straightforward string functions only — zero regex, per the src/Core
  * discipline (same as Obfuscated2Codec).
@@ -43,6 +51,15 @@ final class WebSocketFrameCodec
     public const OPCODE_PING = 0x9;
 
     public const OPCODE_PONG = 0xA;
+
+    /** Hard cap on the accepted frame payload length (16 MiB). */
+    public const MAX_FRAME_LENGTH = 16777216;
+
+    /** RFC6455 §7.4.1 normal closure. */
+    public const CLOSE_NORMAL = 1000;
+
+    /** RFC6455 §7.4.1 "message too big" — the oversized-frame rejection code. */
+    public const CLOSE_MESSAGE_TOO_BIG = 1009;
 
     /** RFC6455 §1.3 magic GUID appended to the client key for acceptKey(). */
     private const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
@@ -216,6 +233,13 @@ final class WebSocketFrameCodec
             $offset = 10;
         }
 
+        // Enforce the 16 MiB bound from the header alone: a declared length
+        // above MAX_FRAME_LENGTH — or a 64-bit length field that wrapped to a
+        // negative int — must be rejected before the caller buffers the body.
+        if ($len < 0 || $len > self::MAX_FRAME_LENGTH) {
+            throw new WebSocketFrameTooLargeException($len, self::MAX_FRAME_LENGTH);
+        }
+
         if ($masked) {
             if ($length < $offset + 4) {
                 return null;
@@ -245,6 +269,21 @@ final class WebSocketFrameCodec
     }
 
     /**
+     * Builds a close frame (RFC6455 §5.5.1): the 16-bit close code in the
+     * first two payload bytes, optional UTF-8 reason after it. Server-sent
+     * frames are unmasked. The codec's 1009 rejection can be echoed back
+     * with closeFrame(self::CLOSE_MESSAGE_TOO_BIG, 'message too big').
+     */
+    public static function closeFrame(int $code = self::CLOSE_NORMAL, string $reason = ''): string
+    {
+        if ($code < 0 || $code > 0xFFFF) {
+            throw new InvalidArgumentException('close code must be a 16-bit unsigned integer');
+        }
+
+        return self::frame(self::OPCODE_CLOSE, pack('n', $code).$reason);
+    }
+
+    /**
      * Human-readable opcode name (for logging/diagnostics only).
      */
     public static function opcodeName(int $opcode): string
@@ -253,4 +292,26 @@ final class WebSocketFrameCodec
     }
 
     private function __construct() {}
+}
+
+/**
+ * Thrown by WebSocketFrameCodec::parseFrame() when a declared frame length
+ * exceeds MAX_FRAME_LENGTH. Carries the RFC6455 "message too big" close code
+ * (1009) so a caller can both abort the read loop and reply with an
+ * RFC-conformant close frame.
+ *
+ * Declared near the codec so the throw site stays self-contained; it is
+ * never constructed in isolation by callers.
+ */
+final class WebSocketFrameTooLargeException extends RuntimeException
+{
+    public function __construct(int|float $declaredLength, int $maxLength)
+    {
+        parent::__construct(
+            'WebSocket frame too large: declared '.(string) $declaredLength.' bytes exceeds the '.$maxLength.'-byte maximum',
+            self::CLOSE_CODE,
+        );
+    }
+
+    public const CLOSE_CODE = WebSocketFrameCodec::CLOSE_MESSAGE_TOO_BIG;
 }

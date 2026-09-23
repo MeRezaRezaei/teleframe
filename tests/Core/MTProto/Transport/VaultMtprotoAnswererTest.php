@@ -55,6 +55,14 @@ final class VaultMtprotoAnswererTest extends TestCase
 {
     private const DEADLINE_S = 5.0;
 
+    /** Leftover probe bytes so a multi-line burst is not dropped (W-02). */
+    private string $probeBuffer = '';
+
+    protected function setUp(): void
+    {
+        $this->probeBuffer = '';
+    }
+
     /** @var array{0: string, 1: string}|null [private PKCS1, public PKCS1] — the relay's DH keypair */
     private static ?array $pair = null;
 
@@ -97,7 +105,14 @@ final class VaultMtprotoAnswererTest extends TestCase
         };
 
         $answerer = new VaultMtprotoAnswerer($dispatch, $private);
-        $relay = new WebSocketRelayServer('127.0.0.1', 0, answerer: $answerer);
+        // W-02: the terminal now requires a one-shot relay ticket at the WS
+        // upgrade. Wrap the answerer to record the ticket-granted account id
+        // the relay passes through — proving the socket is session-bound.
+        $wrappedAnswerer = static function ($client, $cipher, $lead, int $dcId, string $protocol, ?int $ticketAccountId = null) use ($answerer, $probeRelay): void {
+            fwrite($probeRelay, json_encode(['granted_account' => $ticketAccountId])."\n");
+            ($answerer)($client, $cipher, $lead, $dcId, $protocol, $ticketAccountId);
+        };
+        $relay = new WebSocketRelayServer('127.0.0.1', 0, answerer: $wrappedAnswerer, ticketValidator: static fn (string $ticket): ?int => $ticket === 'test-ticket' ? 42 : null);
         $listen = $relay->listen();
         $port = $this->listeningPort($listen);
 
@@ -164,6 +179,11 @@ final class VaultMtprotoAnswererTest extends TestCase
 
             // --- Assertion A: the recorded vault dispatch is help.getConfig,
             // against the vault SessionData (never an anonymous auth). ---
+            // First the W-02 grant record (written when the answerer seated
+            // the socket), then the dispatch record.
+            $granted = $this->readProbeLine($probeTest);
+            self::assertNotNull($granted, 'the relay must pass the ticket-granted account id through');
+            self::assertSame(42, $granted['granted_account'], 'the socket must be bound to the ticket-granted account');
             $probeLine = $this->readProbeLine($probeTest);
             self::assertNotNull($probeLine, 'dispatch must have written its record');
             self::assertSame(['scope' => 'A', 'method' => 'help.getConfig', 'vault_key_sha' => hash('sha256', $vaultKey)], $probeLine);
@@ -212,7 +232,14 @@ final class VaultMtprotoAnswererTest extends TestCase
         };
 
         $answerer = new VaultMtprotoAnswerer($dispatch, $private);
-        $relay = new WebSocketRelayServer('127.0.0.1', 0, answerer: $answerer);
+        // W-02: the terminal now requires a one-shot relay ticket at the WS
+        // upgrade. Wrap the answerer to record the ticket-granted account id
+        // the relay passes through — proving the socket is session-bound.
+        $wrappedAnswerer = static function ($client, $cipher, $lead, int $dcId, string $protocol, ?int $ticketAccountId = null) use ($answerer, $probeRelay): void {
+            fwrite($probeRelay, json_encode(['granted_account' => $ticketAccountId])."\n");
+            ($answerer)($client, $cipher, $lead, $dcId, $protocol, $ticketAccountId);
+        };
+        $relay = new WebSocketRelayServer('127.0.0.1', 0, answerer: $wrappedAnswerer, ticketValidator: static fn (string $ticket): ?int => $ticket === 'test-ticket' ? 42 : null);
         $listen = $relay->listen();
         $port = $this->listeningPort($listen);
 
@@ -266,6 +293,10 @@ final class VaultMtprotoAnswererTest extends TestCase
             $first = TLDecoder::decodeObject($firstReply['payload'], $offset);
             self::assertSame('rpc_result', $first['_']);
             self::assertSame($m1, $first['req_msg_id']);
+
+            $granted = $this->readProbeLine($probeTest);
+            self::assertNotNull($granted, 'the relay must pass the ticket-granted account id through');
+            self::assertSame(42, $granted['granted_account'], 'the socket must be bound to the ticket-granted account');
 
             $line1 = $this->readProbeLine($probeTest);
             self::assertNotNull($line1);
@@ -580,6 +611,7 @@ final class VaultMtprotoAnswererTest extends TestCase
         $key = base64_encode(random_bytes(16));
         $this->writeAll($socket, "GET /apiws HTTP/1.1\r\n"
             ."Host: 127.0.0.1\r\n"
+            ."Authorization: Bearer test-ticket\r\n"
             ."Upgrade: websocket\r\n"
             ."Connection: Upgrade\r\n"
             ."Sec-WebSocket-Key: {$key}\r\n"
@@ -635,17 +667,16 @@ final class VaultMtprotoAnswererTest extends TestCase
     private function readProbeLine($socket): ?array
     {
         @stream_set_blocking($socket, false);
-        $buffer = '';
         $deadline = microtime(true) + self::DEADLINE_S;
         while (microtime(true) < $deadline) {
+            if (str_contains($this->probeBuffer, "\n")) {
+                [$line, $this->probeBuffer] = explode("\n", $this->probeBuffer, 2);
+
+                return json_decode($line, true);
+            }
             $chunk = @fread($socket, 4096);
             if ($chunk !== false && $chunk !== '') {
-                $buffer .= $chunk;
-                if (str_contains($buffer, "\n")) {
-                    [$line] = explode("\n", $buffer, 2);
-
-                    return json_decode($line, true);
-                }
+                $this->probeBuffer .= $chunk;
 
                 continue;
             }

@@ -1,0 +1,45 @@
+  ✓ Ingest\UpdateStored loads
+  ✓ Ingest\UpdateStored is a plain DTO
+  ✓ Ingest\RouteIdempotency constructs
+  ✓ Ingest\UpdateIngestor constructs (fake dispatcher)
+  ✓ Ingest\EntityAggregator constructs
+  ✓ Ingest\IdentityLock loads
+  ✓ Ingest\PayloadWalker loads
+  ✓ Teleclient constructs (two ingestor singletons)
+  ✓ Bus\StreamSchema loads
+  ✓ Bus\StreamSchema encode/decode round-trip
+  ✓ Bus\RouteTable constructs (redis double)
+  ✓ Bus\RedisStreamSink constructs (redis double)
+  ✓ Bus\RedisStreamSink writes to the stream
+  ✓ Backfill\FetchQueue constructs
+  ✓ Backfill\BackfillWorker constructs (scripted sleep)
+  ✓ Backup\VaultCrypto constructs
+  ✓ Backup\Chunker constructs
+  ✓ Backup\InMemoryVault constructs
+  ✓ Backup\BackupRunner loads
+  ✓ Backup\Pruner loads
+  ✓ Backup\Restorer loads
+  ✓ Backup\Verifier loads
+  ✓ Store\ObjectManifest builds+validates a v2 manifest offline
+  ✓ Store\MemoryStoreIndex upserts + finds + lists
+  ✓ Store\MemoryHotCache constructs + remembers
+  ✓ Store\SyncUploadQueue enqueues single jobs (no wire)
+  ✓ Store\NullSchedulePublisher describes a skipped implementation
+  ✓ Store\StoreService constructs with offline ports only
+  ✓ Schema\TeleframeSchemeLoader::parseString
+  ✓ Schema\SchemaRegenerator::loadScheme (committed sources)
+  ✓ Daemon\AccountWorker constructs (injected factories, no wire)
+  ✓ Handler substrate constructs (registry/pipeline/update/dispatcher/cache)
+  ✓ FakeRunningMode drives the REAL pipeline plain-PHP
+  ✓ Q2 echo elimination in the REAL pipeline (plain-PHP)
+  ✓ Teleframe facade composes + onMessage + run (plain-PHP)
+  ✓ Realtime\ChannelNames accountUpdates format
+  ✓ Realtime\ChannelNames accountMessages format
+  ✓ Realtime\HttpCentrifugoBridge constructs
+  ✓ Realtime\CentrifugoBridge interface exists
+  ✓ Facade send writes the elimination registry; echo consumed by dispatcher
+  ✓ WebSocketFrameCodec decodes a built binary frame
+  ✓ WebSocketRelayServer constructs without dialing (injected resolver)
+  ✓ RelayTerminal dispatches outbound + produces the inbound reply (fake scope)
+  ✓ RelayFrameDialBridge constructs + seats a pump without dialing
+  ✓ RelayFactory::bridgeFor builds a lazy frame-dial bridge without resolving the vault

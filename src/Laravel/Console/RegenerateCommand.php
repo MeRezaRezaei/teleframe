@@ -16,7 +16,8 @@ final class RegenerateCommand extends Command
         {--force : Bypass the ±30% constructor-count sanity gate}
         {--schemas= : Scheme directory (default: package schema/sources/ mirror)}
         {--out= : Output directory (default: package root)}
-        {--ship : Also publish the curated migration subset to <out>/src/Laravel/Migrations (dial: config teleframe.ship_namespaces)}';
+        {--ship : Also publish the curated migration subset to <out>/src/Laravel/Migrations (dial: config teleframe.ship_namespaces)}
+        {--prune : With --ship: remove stale GENERATED-banner migrations from the ship dir (default preserves and warns about them)}';
 
     protected $description = 'Regenerate migrations/models/DTOs/factories from tracked TL schemes';
 
@@ -30,6 +31,7 @@ final class RegenerateCommand extends Command
 
         $engine->force((bool) $this->option('force'));
         $engine->shipNamespaces($this->option('ship') ? $this->shipDial() : null);
+        $engine->prune($this->option('ship') && $this->option('prune'));
         $result = $engine->regenerate($schemas, $out);
         $c = $result['counts'];
 
@@ -46,7 +48,11 @@ final class RegenerateCommand extends Command
                 $s['dir'],
                 implode(', ', $s['namespaces']),
             ));
+            foreach ($s['left'] as $name) {
+                $this->warn(sprintf('left in place (never purged without an explicit allow-list match): %s', $name));
+            }
         }
+
         return self::SUCCESS;
     }
 

@@ -50,12 +50,12 @@ final class Daemon
     private array $lastErrors = [];
 
     /**
-     * @param list<array<string, mixed>> $accountsConfig per-account {account_id, ...} shapes
-     *        (same configs AccountWorker consumes)
-     * @param callable(array<string, mixed>): WorkerInterface $workerFactory builds the
-     *        supervised worker for one account config
-     * @param (callable(int): int)|null $sleep injectable sleeper (tests)
-     * @param (callable(): int)|null $now injectable clock (tests)
+     * @param  list<array<string, mixed>>  $accountsConfig  per-account {account_id, ...} shapes
+     *                                                      (same configs AccountWorker consumes)
+     * @param  callable(array<string, mixed>): WorkerInterface  $workerFactory  builds the
+     *                                                                          supervised worker for one account config
+     * @param  (callable(int): int)|null  $sleep  injectable sleeper (tests)
+     * @param  (callable(): int)|null  $now  injectable clock (tests)
      */
     public function __construct(
         private readonly array $accountsConfig,
@@ -176,10 +176,23 @@ final class Daemon
     }
 
     /**
-     * @param array<int, array{worker: WorkerInterface, failures: int, isolated_until: int}> $accounts
+     * All-fail give-up predicate: true ONLY when the set is non-empty AND
+     * every account has climbed the whole backoff ladder (failures >= the
+     * number of BACKOFF_LADDER rungs).
+     *
+     * EMPTY INPUT ⇒ FALSE, deliberately: run() already treats a zero-account
+     * roster as a clean no-op (returns 0), so an empty set reaching here must
+     * never flip into the exit-1 give-up path (a no-seat rotation is not a
+     * failure). Defined + pinned by DaemonAllFailedW42Test.
+     *
+     * @param  array<int, array{worker: WorkerInterface, failures: int, isolated_until: int}>  $accounts
      */
     private function allFailed(array $accounts): bool
     {
+        if ($accounts === []) {
+            return false;
+        }
+
         $rungs = count(self::BACKOFF_LADDER);
 
         foreach ($accounts as $account) {
@@ -195,7 +208,7 @@ final class Daemon
      * Nothing is tickable (every account cooling): sleep to the earliest
      * cooldown expiry in stop-responsive 1s chunks.
      *
-     * @param array<int, array{worker: WorkerInterface, failures: int, isolated_until: int}> $accounts
+     * @param  array<int, array{worker: WorkerInterface, failures: int, isolated_until: int}>  $accounts
      */
     private function sleepToEarliestCooldown(array $accounts): void
     {

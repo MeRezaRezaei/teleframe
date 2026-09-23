@@ -19,7 +19,6 @@ final class InvokeAfterMsgData extends Data
     }
 
     public function __construct(
-    public mixed ${X,
     public int $msgId,
     public mixed $query,
     ) {

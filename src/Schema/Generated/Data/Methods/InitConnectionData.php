@@ -19,7 +19,6 @@ final class InitConnectionData extends Data
     }
 
     public function __construct(
-    public mixed ${X,
     public int $flags,
     public int $apiId,
     public string $deviceModel,

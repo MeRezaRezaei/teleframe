@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
-         bootstrap="vendor/autoload.php"
+         bootstrap="tests/bootstrap.php"
          colors="true">
     <testsuites>
         <testsuite name="Core">
@@ -64,5 +64,28 @@
         <testsuite name="Teleframe">
             <directory>tests/Teleframe</directory>
         </testsuite>
+        <testsuite name="Store">
+            <directory>tests/Store</directory>
+        </testsuite>
+        <testsuite name="Vault">
+            <directory>tests/Vault</directory>
+        </testsuite>
+        <testsuite name="Mirror">
+            <directory>tests/Mirror</directory>
+        </testsuite>
+        <testsuite name="New">
+            <directory>tests/New</directory>
+        </testsuite>
     </testsuites>
+    <source>
+        <include>
+            <directory>src</directory>
+        </include>
+    </source>
+    <!--
+        Coverage source filter is configured above (src/). A report is not
+        wired here so plain `composer verify` runs stay green without a
+        coverage driver; generate one on demand (gitignored target):
+        XDEBUG_MODE=coverage vendor/bin/phpunit coverage-html .phpunit.cache/coverage
+    -->
 </phpunit>

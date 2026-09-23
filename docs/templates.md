@@ -41,9 +41,9 @@ existing entity machinery (`src/Core/Entities/EntityParser`): declared
 ```php
 <?php // resources/views/telegram/buy.php
 
-use MeRezaRezaei\Teleframe\Message\EntityParser;
+use MeRezaRezaei\Teleframe\Message\MarkdownEntityParser;
 
-$plan = EntityParser::spans('Buy now', [
+$plan = MarkdownEntityParser::spans('Buy now', [
     ['type' => 'bold', 'offset' => 0, 'length' => 3],
     ['type' => 'text_link', 'offset' => 4, 'length' => 3, 'url' => 'https://example.com/buy'],
 ]);

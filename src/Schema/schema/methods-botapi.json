@@ -1,6 +1,7 @@
 {
     "_generated": true,
     "api": "bot-http",
+    "layer": 229,
     "source": "PaulSonOfLars/telegram-bot-api-spec api.json",
     "methods": {
         "addStickerToSet": {

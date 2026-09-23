@@ -1,0 +1,3 @@
+ docs/verbatim-goals.md | 168 ++++++++++----------------------------
+ docs/verbatim.md       | 217 ++-----------------------------------------------
+ 2 files changed, 53 insertions(+), 332 deletions(-)

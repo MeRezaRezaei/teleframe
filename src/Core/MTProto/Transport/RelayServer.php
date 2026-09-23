@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Core\MTProto\Transport;
 
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 use RuntimeException;
 
 /**
@@ -25,13 +27,30 @@ use RuntimeException;
  * dc{id}.telegram.org:443 host) so tests can point the relay at a local
  * loopback peer. Silent by design — nothing is logged and invalid clients
  * are simply closed.
+ *
+ * Auth (W-10): the raw TCP leg has NO caller identity, so binding it to a
+ * non-loopback interface without a shared secret (e.g. TF_RELAY_TCP_SECRET)
+ * just opens an anonymous proxying endpoint. When $acceptSecret is set, a
+ * client must first send the acceptance token (see acceptToken) as the
+ * opening bytes of the connection — a pre-header HMAC challenge that is
+ * checked before any obfuscated2 header is read or any byte is proxied.
+ * listen() additionally refuses to bind non-loopback hosts when no secret
+ * is configured: an explicit internet-facing bind must come with the guard,
+ * or the relay fails loudly instead of silently exposing an open proxy.
  */
 class RelayServer
 {
+    /** Raw-bytes length of the acceptance token (64 hex chars). */
+    public const AUTH_TOKEN_BYTES = 64;
+
     /** @var callable(int, string): resource */
     private readonly mixed $upstreamResolver;
 
     private readonly ?int $defaultDcId;
+
+    private readonly ?string $acceptSecret;
+
+    private readonly LoggerInterface $logger;
 
     /**
      * @param  string  $listenHost  bind host (loopback by default)
@@ -44,12 +63,24 @@ class RelayServer
      *                                 Telegram Web client writes no dc id); null
      *                                 disables the fallback and out-of-range DCs
      *                                 are rejected
+     * @param  string|null  $acceptSecret  optional shared-secret guard (W-10):
+     *                                     when set, serveOnce demands the
+     *                                     acceptance token (acceptToken) as the
+     *                                     connection's opening bytes before
+     *                                     touching the obfuscated2 header; when
+     *                                     null the raw leg accepts like a classic
+     *                                     MTProxy "accept" mode. listen() refuses
+     *                                     non-loopback binds without a secret.
+     * @param  LoggerInterface|null  $logger  PSR-3 logger (NullLogger default —
+     *                                        the engine stays silent unconfigured)
      */
     public function __construct(
         private readonly string $listenHost = '127.0.0.1',
         private readonly int $port = 443,
         ?callable $upstreamResolver = null,
         ?int $defaultDcId = null,
+        ?string $acceptSecret = null,
+        ?LoggerInterface $logger = null,
     ) {
         $this->upstreamResolver = $upstreamResolver ?? static function (int $dcId, string $protocol) {
             $socket = @stream_socket_client("tcp://dc{$dcId}.telegram.org:443", $errno, $errstr, 3.0);
@@ -63,11 +94,51 @@ class RelayServer
             return $socket;
         };
         $this->defaultDcId = $defaultDcId;
+        $this->acceptSecret = $acceptSecret;
+        $this->logger = $logger ?? new NullLogger;
+    }
+
+    /**
+     * The shared-secret acceptance token a client must send as the opening
+     * bytes of the connection when the relay runs with an acceptSecret.
+     * Deterministic from the secret, so the daemon and its configured
+     * clients agree without any key exchange: HMAC-SHA256 over a fixed
+     * purpose string, hex-encoded to exactly AUTH_TOKEN_BYTES characters.
+     *
+     * Null bytes on the wire are avoided by the hex encoding, and the
+     * comparison at serveOnce is timing-safe (hash_equals).
+     */
+    public static function acceptToken(string $secret): string
+    {
+        return hash_hmac('sha256', 'teleframe-relay-accept-v1', $secret);
+    }
+
+    /**
+     * True for hosts that cannot be reached from another machine: the IPv4
+     * loopback range, IPv6 loopback, and the `localhost` alias. Every other
+     * host (including the wildcard binds) is potentially internet-facing.
+     */
+    public static function isLoopbackHost(string $host): bool
+    {
+        $host = strtolower(trim($host));
+        if ($host === 'localhost' || $host === '::1') {
+            return true;
+        }
+
+        return str_starts_with($host, '127.');
     }
 
     /** @return resource a listening TCP server socket */
     public function listen()
     {
+        // W-10: an explicit non-loopback bind without a shared secret would
+        // be an anonymous open proxy. Refuse it loudly rather than serving.
+        if ($this->acceptSecret === null && ! self::isLoopbackHost($this->listenHost)) {
+            $this->logger->warning('teleframe.relay.refused.non-loopback-bind-without-secret');
+
+            throw new RuntimeException("RelayServer: refusing non-loopback bind {$this->listenHost}:{$this->port} without an accept secret (set TF_RELAY_TCP_SECRET / teleframe.relay.tcp_secret)");
+        }
+
         $server = @stream_socket_server("tcp://{$this->listenHost}:{$this->port}", $errno, $errstr);
         if ($server === false) {
             throw new RuntimeException("RelayServer: listen failed on {$this->listenHost}:{$this->port}: {$errstr} ({$errno})");
@@ -78,8 +149,8 @@ class RelayServer
 
     /**
      * Accept and terminate one client connection to completion. Invalid
-     * clients (bad header, refused upstream, premature close) are dropped
-     * silently; the loop keeps living.
+     * clients (missing/bad acceptance token, bad header, refused upstream,
+     * premature close) are dropped silently; the loop keeps living.
      *
      * @param  resource  $server  the listening socket from listen()
      * @param  float  $acceptTimeoutSeconds  stream_socket_accept timeout
@@ -94,6 +165,17 @@ class RelayServer
 
         $upstream = null;
         try {
+            // W-10: with an acceptSecret configured, the opening bytes must be
+            // the acceptance token, checked BEFORE any obfuscated2 header is
+            // parsed or any byte is proxied upstream. A missing or invalid
+            // token drops the connection exactly like a bad header.
+            if ($this->acceptSecret !== null) {
+                $token = self::readExact($client, self::AUTH_TOKEN_BYTES);
+                if (! hash_equals(self::acceptToken($this->acceptSecret), $token)) {
+                    return;
+                }
+            }
+
             $header = self::readExact($client, Obfuscated2Codec::HEADER_SIZE);
             $parsed = Obfuscated2Codec::parseHeader($header);
 

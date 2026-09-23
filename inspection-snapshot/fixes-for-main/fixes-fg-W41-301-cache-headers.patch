@@ -1,0 +1,30 @@
+diff --git a/src/Laravel/Http/Controllers/TelegramWebController.php b/src/Laravel/Http/Controllers/TelegramWebController.php
+index 093d5c2..aa67b9c 100644
+--- a/src/Laravel/Http/Controllers/TelegramWebController.php
++++ b/src/Laravel/Http/Controllers/TelegramWebController.php
+@@ -153,7 +153,15 @@ final class TelegramWebController
+             $uri .= '/';
+         }
+ 
+-        return new RedirectResponse($uri, 301);
++        // 301 is cached permanently by browsers/proxies — forbid it. If the
++        // SPA mount path ever changes, cached clients must not hold the old
++        // slashless URL as the canonical location, and intermediates must not
++        // cache the redirect either (W-41). The HTML shell itself already
++        // carries no-store via serveFile().
++        $redirect = new RedirectResponse($uri, 301);
++        $redirect->headers->set('Cache-Control', 'no-store, no-cache, must-revalidate');
++
++        return $redirect;
+     }
+ 
+     private function serveFile(string $file): BinaryFileResponse
+@@ -165,7 +173,7 @@ final class TelegramWebController
+         $response = response()->file($file, [
+             'Content-Type' => $mime,
+             'Cache-Control' => $ext === 'html'
+-                ? 'no-cache, no-store, must-revalidate'
++                ? 'no-store, no-cache, must-revalidate'
+                 : 'public, max-age=31536000, immutable',
+         ]);
+ 

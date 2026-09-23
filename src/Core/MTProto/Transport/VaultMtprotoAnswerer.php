@@ -47,6 +47,13 @@ use Throwable;
  *
  * Silent by default (NullLogger), PSR-3 metadata only. Zero regex: string
  * functions / unpack only, per the src/Core discipline.
+ *
+ * Auth (W-02): the answerer only runs the vault session for sockets the
+ * WebSocketRelayServer authenticated with a one-shot relay ticket — the 6th
+ * invoke argument is the granted account id. `$ticketRequired` defaults to
+ * true: an invoke with no granted id (no validator configured on the relay,
+ * or a socket that slipped past the gate) is closed immediately as a
+ * protocol error, before any DH step or non-auth RPC dispatch can run.
  */
 final class VaultMtprotoAnswerer
 {
@@ -59,13 +66,17 @@ final class VaultMtprotoAnswerer
 
     private LoggerInterface $logger;
 
+    private bool $ticketRequired;
+
     public function __construct(
         callable $dispatch,
         private readonly string $rsaPrivateKeyPem,
         ?LoggerInterface $logger = null,
+        bool $ticketRequired = true,
     ) {
         $this->dispatch = $dispatch;
         $this->logger = $logger ?? new NullLogger;
+        $this->ticketRequired = $ticketRequired;
     }
 
     /**
@@ -76,9 +87,21 @@ final class VaultMtprotoAnswerer
      * @param  resource  $client  the WebSocket client socket (post-handshake)
      * @param  string  $lead  decrypted-at-64 payload bytes that arrived with
      *                        the 64-byte header
+     * @param  int|null  $ticketAccountId  the account id granted by the one-shot
+     *                                     relay ticket the relay redeemed at the
+     *                                     WS upgrade (null = no validator was
+     *                                     configured). When $ticketRequired is
+     *                                     true, null closes the socket with a
+     *                                     protocol error before anything runs.
      */
-    public function __invoke($client, Obfuscated2Cipher $cipher, string $lead, int $dcId, string $protocol): void
+    public function __invoke($client, Obfuscated2Cipher $cipher, string $lead, int $dcId, string $protocol, ?int $ticketAccountId = null): void
     {
+        if ($this->ticketRequired && ($ticketAccountId === null || $ticketAccountId < 1)) {
+            $this->logger->warning('teleframe.mtproto.answerer.refused.unauthenticated');
+
+            return;
+        }
+
         $link = new WebSocketObfuscated2Link($client, $cipher, $lead, $this->logger);
         $buffer = '';
         $phase = 'handshake';
