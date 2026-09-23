@@ -24,6 +24,16 @@
 #                               relay (e.g. wss://relay.example.com/apiws).
 #   TG_DC_HOST                  bare-host alias for TELEGRAM_WEB_LIVE_ENDPOINT
 #                               (e.g. relay.example.com → wss://relay:443/apiws).
+#   TELEGRAM_WEB_RELAY_TICKET_URL  same-origin Laravel ticket-mint endpoint
+#                               baked into relay-bootstrap.js (e.g.
+#                               /teleframe/accounts/1/ticket) so the GramJS
+#                               worker can present ?ticket= on every WS dial
+#                               (relay W-02 one-shot ticket gate).
+#   TELEGRAM_WEB_RELAY_BEARER   optional bearer token for the ticket-mint
+#                               fetch (token-authenticated hosts / harnesses);
+#                               production usually relies on the page's own
+#                               host session cookie (same-origin fetch) and
+#                               leaves this unset.
 #   TELEGRAM_WEB_ENABLED=1  export into the environment after building so the
 #                           Laravel config key teleframe.telegram_web.enabled
 #                           turns the route on.
@@ -91,6 +101,14 @@ if [ -n "${TELEGRAM_WEB_LIVE_ENDPOINT:-}" ]; then
 fi
 if [ -n "${TELEGRAM_WEB_RELAY_SERVER_KEY_FP:-}" ] && [ -n "${TELEGRAM_WEB_RELAY_SERVER_KEY_N:-}" ]; then
   printf 'globalThis.TELEGRAM_WEB_RELAY_SERVER_KEY=%s;\n' "$(relay_js_quote "${TELEGRAM_WEB_RELAY_SERVER_KEY_FP}:${TELEGRAM_WEB_RELAY_SERVER_KEY_N}:${TELEGRAM_WEB_RELAY_SERVER_KEY_E:-65537}")" >> dist/relay-bootstrap.js
+  RELAY_BOOTSTRAP=true
+fi
+if [ -n "${TELEGRAM_WEB_RELAY_TICKET_URL:-}" ]; then
+  printf 'globalThis.TELEGRAM_WEB_RELAY_TICKET_URL=%s;\n' "$(relay_js_quote "$TELEGRAM_WEB_RELAY_TICKET_URL")" >> dist/relay-bootstrap.js
+  RELAY_BOOTSTRAP=true
+fi
+if [ -n "${TELEGRAM_WEB_RELAY_BEARER:-}" ]; then
+  printf 'globalThis.TELEGRAM_WEB_RELAY_BEARER=%s;\n' "$(relay_js_quote "$TELEGRAM_WEB_RELAY_BEARER")" >> dist/relay-bootstrap.js
   RELAY_BOOTSTRAP=true
 fi
 

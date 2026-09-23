@@ -1,5 +1,5 @@
 diff --git a/src/@types/global.d.ts b/src/@types/global.d.ts
-index 35195d5e..be0bc08a 100644
+index a128cf4..674dc3b 100644
 --- a/src/@types/global.d.ts
 +++ b/src/@types/global.d.ts
 @@ -18,6 +18,9 @@ interface ImportMetaEnv {
@@ -13,7 +13,7 @@ index 35195d5e..be0bc08a 100644
  }
  
 diff --git a/src/lib/gramjs/crypto/RSA.ts b/src/lib/gramjs/crypto/RSA.ts
-index 27647129..d1ac77e2 100644
+index 2764712..520fc11 100644
 --- a/src/lib/gramjs/crypto/RSA.ts
 +++ b/src/lib/gramjs/crypto/RSA.ts
 @@ -8,7 +8,45 @@ import {
@@ -73,7 +73,7 @@ index 27647129..d1ac77e2 100644
  /**
   * Encrypts the given data known the fingerprint to be used
 diff --git a/vite.config.ts b/vite.config.ts
-index 455f3a5d..a6cb132c 100644
+index ecaf484..a230e29 100644
 --- a/vite.config.ts
 +++ b/vite.config.ts
 @@ -185,6 +185,9 @@ export default defineConfig(({ mode }): UserConfig => {

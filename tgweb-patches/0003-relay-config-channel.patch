@@ -1,25 +1,5 @@
-index 5a7efcb..3a41886 100644
---- a/src/api/gramjs/worker/types.ts
-+++ b/src/api/gramjs/worker/types.ts
-@@ -51,11 +51,16 @@ export type WorkerMessageEvent = {
-   data: WorkerMessageData;
- };
- 
-+export type RelayConfig = {
-+  webLiveEndpoint?: string;
-+  serverKey?: string;
-+};
-+
- export type OriginPayload =
-   {
-     type: 'initApi';
-     messageId?: string;
--    args: [ApiInitialArgs, LocalDb];
-+    args: [ApiInitialArgs, LocalDb, RelayConfig?];
-   }
-   |
-   {
-index 8c56862..fff6350 100644
+diff --git a/src/api/gramjs/worker/connector.ts b/src/api/gramjs/worker/connector.ts
+index 8c56862..f16634d 100644
 --- a/src/api/gramjs/worker/connector.ts
 +++ b/src/api/gramjs/worker/connector.ts
 @@ -3,7 +3,7 @@ import type { TypedBroadcastChannel } from '../../../util/browser/multitab';
@@ -31,7 +11,7 @@ index 8c56862..fff6350 100644
  
  import { DEBUG, IGNORE_UNHANDLED_ERRORS } from '../../../config';
  import { IS_TAURI } from '../../../util/browser/globalEnvironment';
-@@ -73,6 +73,19 @@ export function initApiOnMasterTab(initialArgs: ApiInitialArgs) {
+@@ -73,6 +73,36 @@ export function initApiOnMasterTab(initialArgs: ApiInitialArgs) {
    });
  }
  
@@ -55,18 +35,20 @@ index 8c56862..fff6350 100644
 +  const webLiveEndpoint = (globalThis as { TELEGRAM_WEB_LIVE_ENDPOINT?: string }).TELEGRAM_WEB_LIVE_ENDPOINT
 +    || import.meta.env.VITE_TELEGRAM_WEB_LIVE_ENDPOINT || undefined;
 +  const serverKey = (globalThis as { TELEGRAM_WEB_RELAY_SERVER_KEY?: string }).TELEGRAM_WEB_RELAY_SERVER_KEY;
++  const ticketUrl = (globalThis as { TELEGRAM_WEB_RELAY_TICKET_URL?: string }).TELEGRAM_WEB_RELAY_TICKET_URL || undefined;
++  const bearer = (globalThis as { TELEGRAM_WEB_RELAY_BEARER?: string }).TELEGRAM_WEB_RELAY_BEARER || undefined;
 +  if (!webLiveEndpoint && import.meta.env.VITE_TELEGRAM_WEB_LIVE_ENDPOINT) {
 +    console.warn('[teleframe] VITE_TELEGRAM_WEB_LIVE_ENDPOINT is set but the relay-bootstrap.js '
 +      + 'global was absent when initApi collected the relay config (script-order/extraction '
 +      + 'problem) — relay wiring skipped; client stays on stock transport.');
 +  }
-+  return webLiveEndpoint || serverKey ? { webLiveEndpoint, serverKey } : undefined;
++  return webLiveEndpoint || serverKey || ticketUrl ? { webLiveEndpoint, serverKey, ticketUrl, bearer } : undefined;
 +}
 +
  let updateCallback: OnApiUpdate;
  
  let localApiRequestsQueue: { fnName: any; args: any; deferred: Deferred<any> }[] = [];
-@@ -111,7 +124,7 @@ export function initApi(onUpdate: OnApiUpdate, initialArgs: ApiInitialArgs) {
+@@ -111,7 +141,7 @@ export function initApi(onUpdate: OnApiUpdate, initialArgs: ApiInitialArgs) {
  
    return makeRequest({
      type: 'initApi',
@@ -75,10 +57,35 @@ index 8c56862..fff6350 100644
    }).then(() => {
      isInited = true;
  
-index 2a8291c..c31b0db 100644
+diff --git a/src/api/gramjs/worker/types.ts b/src/api/gramjs/worker/types.ts
+index 5a7efcb..60a7041 100644
+--- a/src/api/gramjs/worker/types.ts
++++ b/src/api/gramjs/worker/types.ts
+@@ -51,11 +51,18 @@ export type WorkerMessageEvent = {
+   data: WorkerMessageData;
+ };
+ 
++export type RelayConfig = {
++  webLiveEndpoint?: string;
++  serverKey?: string;
++  ticketUrl?: string;
++  bearer?: string;
++};
++
+ export type OriginPayload =
+   {
+     type: 'initApi';
+     messageId?: string;
+-    args: [ApiInitialArgs, LocalDb];
++    args: [ApiInitialArgs, LocalDb, RelayConfig?];
+   }
+   |
+   {
+diff --git a/src/api/gramjs/worker/worker.ts b/src/api/gramjs/worker/worker.ts
+index 2a8291c..396888d 100644
 --- a/src/api/gramjs/worker/worker.ts
 +++ b/src/api/gramjs/worker/worker.ts
-@@ -54,6 +54,17 @@ onmessage = ({ data }: OriginMessageEvent) => {
+@@ -54,6 +54,23 @@ onmessage = ({ data }: OriginMessageEvent) => {
      switch (payload.type) {
        case 'initApi': {
          const { messageId, args } = payload;
@@ -91,15 +98,22 @@ index 2a8291c..c31b0db 100644
 +          if (relay.serverKey) {
 +            relayGlobals.TELEGRAM_WEB_RELAY_SERVER_KEY = relay.serverKey;
 +          }
++          if (relay.ticketUrl) {
++            relayGlobals.TELEGRAM_WEB_RELAY_TICKET_URL = relay.ticketUrl;
++          }
++          if (relay.bearer) {
++            relayGlobals.TELEGRAM_WEB_RELAY_BEARER = relay.bearer;
++          }
 +          Object.assign(globalThis, relayGlobals);
 +        }
          initApi(onUpdate, args[0], args[1]).then(() => {
            if (messageId) {
              sendToOrigin({
-index 520fc11..1e40caa 100644
+diff --git a/src/lib/gramjs/crypto/RSA.ts b/src/lib/gramjs/crypto/RSA.ts
+index 520fc11..02f8a80 100644
 --- a/src/lib/gramjs/crypto/RSA.ts
 +++ b/src/lib/gramjs/crypto/RSA.ts
-@@ -38,15 +38,17 @@ function getRelayServerKey() {
+@@ -38,15 +38,57 @@ function getRelayServerKey() {
    return BAKED_RELAY_SERVER_KEY;
  }
  
@@ -154,9 +168,7 @@ index 520fc11..1e40caa 100644
 +  override [Symbol.iterator](): IterableIterator<[bigint, { n: bigint; e: number }]> {
 +    this.ensureRelayKey();
 +    return super[Symbol.iterator]();
-+  }
-  }
- }
+   }
 -  return keys;
  }
  
@@ -165,7 +177,7 @@ index 520fc11..1e40caa 100644
    {
      fingerprint: BigInt('-3414540481677951611'),
      n: BigInt(
-@@ -71,10 +73,7 @@ export const SERVER_KEYS = addRelayServerKey([
+@@ -71,10 +113,7 @@ export const SERVER_KEYS = addRelayServerKey([
      ),
      e: 65537,
    },
@@ -177,4 +189,3 @@ index 520fc11..1e40caa 100644
  
  /**
   * Encrypts the given data known the fingerprint to be used
-
