@@ -399,7 +399,7 @@ Source of truth for the verbatim: `docs/verbatim.md` in THIS worktree.
 > read-only constraint applied to Cycle I only and is historical; the user
 > later granted implementation on main (request #3 verbatim).
 
-- [ ] **Do the remaining / left-over work (the 6 NOT-DONE findings), merge
+- [x] **Do the remaining / left-over work (the 6 NOT-DONE findings), merge
       and push, then return to the verbatim and scan for weakness again.**
       Verbatim slice: *"do the remaining also do the left over work and merge
       and again after that return to verbatim and scan for weakness"*
@@ -428,3 +428,21 @@ Source of truth for the verbatim: `docs/verbatim.md` in THIS worktree.
         11/4451 (all 547 UserScopeSchema LINES parse, official #ids, no
         dupes) — BUT everything is UNCOMMITTED on main @ `5bc1ab3e`;
         full gates not yet re-run; push pending; round-2 scan pending.
+      - **DONE (2026-09-23).** Evidence: all 6 findings shipped with green
+        suites (commits `5e7e447c` fix wave, `05e9f3a2` round-2 fixes,
+        `05e9f3a2`+report commit — pushed to origin main); gates at
+        `05e9f3a2`: composer verify exit 0 (1776 tests / 29572 assertions /
+        10 skipped / phpstan level 5 0 errors), standalone-smoke exit 0,
+        Pg track RUN PASS (11 / 144), regen idempotence PASS (run1==run2,
+        manifest `0b5d3c1aa3d0`, 664 types), migrations 24 preserved,
+        php -l clean. Round-2 read-only scan: 6 parallel inspectors +
+        fix wave + verification pass — report
+        `docs/test-reports/2026-09-23-senior-inspection-round2.md`,
+        34 findings: 0 CRITICAL · 3 HIGH (R2-WH-1 read-only bypass FIXED,
+        R2-TC-01 dead FK test FIXED, R2-TC-02 S3 gateway tests FIXED —
+        each VERIFIED-FIXED with passing test counts) · 9 MEDIUM · 21 LOW ·
+        1 INFO, ALL dispositioned, VERIFY-FAILED 0. Mirrors fixed:
+        `MirrorCatalog::assertInvariants` phantom `@param $entries` removed
+        (phpstan blocker); Obfuscated2 header guards enforced; fresh
+        per-handshake random semiprime (was constant 101·65537).
+        Cycle 7 success criteria 1-5 all met.
