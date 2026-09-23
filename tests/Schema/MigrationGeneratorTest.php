@@ -58,21 +58,20 @@ final class MigrationGeneratorTest extends TestCase
         self::assertStringContainsString("\$table->unique('route_id', 'ux_", $routes);
     }
 
-    public function test_fk_files_are_bucketed_within_lock_budget(): void
+    public function test_fk_migrations_are_not_emitted(): void
     {
         $files = self::generate();
-        $fkFiles = array_filter(array_keys($files), static fn (string $n): bool => str_contains($n, 'foreign_keys'));
-        // mini.tl has no cross-type FK targets, so FK files may be empty
-        if ($fkFiles === []) {
-            self::markTestSkipped('No FK migration files in mini.tl fixture');
+        // FK migrations were removed from the pipeline (spec §4: domain tables
+        // only); the generator never chunks cross-type FKs into buckets.
+        $fkFiles = array_filter(
+            array_keys($files),
+            static fn (string $n): bool => str_contains($n, 'foreign_keys'),
+        );
+        self::assertSame([], array_values($fkFiles));
+        foreach ($files as $content) {
+            self::assertStringNotContainsString('ADD CONSTRAINT', $content);
         }
-        foreach ($fkFiles as $name) {
-            self::assertLessThanOrEqual(
-                MigrationGenerator::FK_BUCKET_SIZE,
-                substr_count($files[$name], 'ADD CONSTRAINT'),
-                "{$name} must hold at most FK_BUCKET_SIZE ALTERs (PG lock budget)",
-            );
-        }
+        self::assertSame(0, (new MigrationGenerator)->stats()['fk_count']);
     }
 
     public function test_deterministic(): void

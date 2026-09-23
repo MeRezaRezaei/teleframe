@@ -108,6 +108,46 @@ final class Obfuscated2CodecTest extends TestCase
         self::assertSame(5, Obfuscated2Codec::parseHeader($header)['dc_id']);
     }
 
+    public function test_header_leading_with_the_abridged_init_byte_is_rejected(): void
+    {
+        // First byte 0xEF is the plain-abridged init marker — a raw abridged
+        // stream, not an obfuscated2 header.
+        $header = self::clientHeader(5, 'abridged');
+        $header[0] = "\xEF";
+
+        self::expectException(Obfuscated2Exception::class);
+        self::expectExceptionMessage('0xEF');
+
+        Obfuscated2Codec::parseHeader($header);
+    }
+
+    public function test_header_with_all_zero_bytes_4_to_8_is_rejected(): void
+    {
+        // A degenerate all-zero keystream window is a plaintext transport
+        // giveaway and must not key-derive.
+        $header = self::clientHeader(5, 'abridged');
+        $header[4] = $header[5] = $header[6] = $header[7] = "\x00";
+
+        self::expectException(Obfuscated2Exception::class);
+        self::expectExceptionMessage('all zero');
+
+        Obfuscated2Codec::parseHeader($header);
+    }
+
+    public function test_header_colliding_with_an_intermediate_init_tag_is_rejected(): void
+    {
+        // Bytes 0-4 matching a cleartext intermediate init tag (\xEE x4) is
+        // not an obfuscated2 header — the tag belongs inside the encrypted
+        // tail, never in the open nonce prefix.
+        $header = self::clientHeader(5, 'intermediate');
+        $header[0] = $header[1] = $header[2] = $header[3] = "\xEE";
+
+        self::expectException(Obfuscated2Exception::class);
+        self::expectExceptionMessage('plain-transport init marker');
+
+        Obfuscated2Codec::parseHeader($header);
+    }
+
     public function test_too_short_header_is_rejected(): void
     {
         self::expectException(Obfuscated2Exception::class);

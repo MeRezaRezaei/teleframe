@@ -230,6 +230,39 @@ final class ServerDhHandshakeTest extends TestCase
         ]), 'server_nonce mismatch');
     }
 
+    public function test_every_handshake_issues_a_fresh_random_semiprime_pq(): void
+    {
+        [$private] = self::pair();
+        $nonce = str_repeat("\x5a", 16);
+
+        $resA = (array) (new ServerDhHandshake($private))->handle((object) ['_' => 'req_pq_multi', 'nonce' => $nonce]);
+        $resB = (array) (new ServerDhHandshake($private))->handle((object) ['_' => 'req_pq_multi', 'nonce' => $nonce]);
+
+        $pqA = (string) $resA['pq'];
+        $pqB = (string) $resB['pq'];
+
+        $this->assertNotSame($pqA, $pqB, 'pq must be fresh per handshake, not the constant 101*65537');
+        $this->assertNotSame(
+            ["\x65", "\x01\x00\x01"], // [101, 65537] big-endian, smaller first
+            PqFactorizer::factorize($pqA),
+            'the factor pair must not be the hardcoded 101/65537'
+        );
+
+        foreach ([$pqA, $pqB] as $pq) {
+            $bits = (new BigInteger(bin2hex($pq), 16))->getLength();
+            $this->assertGreaterThanOrEqual(62, $bits, 'pq must be a ~64-bit semiprime, not a 21-bit constant');
+            $this->assertLessThanOrEqual(64, $bits, 'pq stays within the fattable 64-bit window');
+
+            [$p, $q] = PqFactorizer::factorize($pq);
+            $this->assertTrue(
+                (new BigInteger(bin2hex($pq), 16))->equals(
+                    (new BigInteger(bin2hex($p), 16))->multiply(new BigInteger(bin2hex($q), 16))
+                ),
+                'client-factorable p*q must refactor into the issued pq'
+            );
+        }
+    }
+
     /** Drives AuthKeyFactory::generate() through the full exchange against the server under test. */
     private function generateViaServer(ServerDhHandshake $server): SessionData
     {

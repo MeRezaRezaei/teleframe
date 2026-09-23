@@ -134,6 +134,63 @@ final class MirrorCoreCoverageTest extends TestCase
         self::assertTrue(true);
     }
 
+    public function test_assert_invariants_rejects_empty_first_base_column(): void
+    {
+        $this->expectException(MirrorSchemaException::class);
+        $this->expectExceptionMessage('tf_adversarial');
+        $this->expectExceptionMessage("''");
+
+        // fromEntries() asserts the populated catalog before returning.
+        MirrorCatalog::fromEntries([
+            'tf_adversarial' => [
+                'tl' => 'Foo',
+                'ctors' => ['foo'],
+                'base' => [['', 'VARCHAR(64) NOT NULL']],
+                'bools' => [],
+                'children' => [],
+            ],
+        ]);
+    }
+
+    public function test_assert_invariants_rejects_1n_child_first_base_column(): void
+    {
+        $this->expectException(MirrorSchemaException::class);
+        $this->expectExceptionMessage('tf_adversarial');
+        $this->expectExceptionMessage('parent_participants');
+        $this->expectExceptionMessage('1:N child');
+
+        // fromEntries() asserts the populated catalog before returning.
+        MirrorCatalog::fromEntries([
+            'tf_adversarial' => [
+                'tl' => 'Foo',
+                'ctors' => ['foo'],
+                'base' => [['parent_participants', '1:N child']],
+                'bools' => [],
+                'children' => [],
+            ],
+        ]);
+    }
+
+    public function test_assert_invariants_accepts_natural_key_first_base_column(): void
+    {
+        $catalog = MirrorCatalog::fromEntries([
+            'tf_links' => [
+                'tl' => 'WebLink',
+                'ctors' => ['webLink'],
+                'base' => [
+                    ['link', 'TEXT NOT NULL'],
+                    ['title', 'TEXT NOT NULL'],
+                ],
+                'bools' => ['has_thumb'],
+                'children' => [],
+            ],
+        ]);
+
+        $catalog->assertInvariants();
+        self::assertTrue($catalog->has('tf_links'));
+        self::assertSame('tf_links', $catalog->tableForCtor('webLink')?->tfName);
+    }
+
     public function test_unknown_table_throws(): void
     {
         $this->expectException(MirrorSchemaException::class);

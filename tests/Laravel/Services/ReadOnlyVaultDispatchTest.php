@@ -65,10 +65,41 @@ final class ReadOnlyVaultDispatchTest extends TestCase
         $dispatch = new ReadOnlyVaultDispatch($this->recorder($calls), $scope);
         $scope->begin();
 
-        foreach (['help.getConfig', 'updates.getState', 'channels.getChannels', 'photos.getUserPhotos', 'auth.exportLoginToken', 'contacts.getContacts'] as $method) {
+        foreach (['updates.getState', 'channels.getChannels', 'photos.getUserPhotos', 'auth.exportLoginToken', 'contacts.getContacts'] as $method) {
             $result = $dispatch($method, []);
             self::assertSame(['_' => $method, 'ok' => true], $result, $method.' rides the allow-list prefix contract');
         }
+    }
+
+    public function test_help_namespace_read_shapes_pass_and_writes_are_refused(): void
+    {
+        $calls = [];
+        $scope = new ReadOnlyScope;
+        $dispatch = new ReadOnlyVaultDispatch($this->recorder($calls), $scope);
+        $scope->begin();
+
+        $result = $dispatch('help.getConfig', []);
+        self::assertSame(['_' => 'help.getConfig', 'ok' => true], $result, 'help.getConfig is a catalog read shape and MUST pass');
+
+        foreach (['help.editUserInfo', 'help.saveAppLog', 'help.setBotUpdatesStatus', 'help.acceptTermsOfService', 'help.hidePromoData', 'help.dismissSuggestion'] as $method) {
+            $result = $dispatch($method, []);
+            self::assertSame('rpc_error', $result['_'], $method.' is a help WRITE and must be refused');
+            self::assertSame('READONLY_SCOPE_FORBIDDEN', $result['error_message']);
+        }
+        self::assertSame([['help.getConfig', []]], $calls, 'no refused help write reaches the underlying dispatch');
+    }
+
+    public function test_messages_search_read_shape_passes_through(): void
+    {
+        $calls = [];
+        $scope = new ReadOnlyScope;
+        $dispatch = new ReadOnlyVaultDispatch($this->recorder($calls), $scope);
+        $scope->begin();
+
+        $result = $dispatch('messages.search', ['peer' => 1, 'q' => 'hello']);
+
+        self::assertSame([['messages.search', ['peer' => 1, 'q' => 'hello']]], $calls, 'messages.search is the catalog read primitive');
+        self::assertSame(['_' => 'messages.search', 'ok' => true], $result);
     }
 
     public function test_contacts_namespace_never_whitelists_its_writes(): void

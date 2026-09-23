@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Tests\Teleframe;
 
 use Illuminate\Database\Capsule\Manager as Capsule;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Schema\Blueprint;
 use MeRezaRezaei\Teleframe\Core\Contracts\SignalSink;
 use MeRezaRezaei\Teleframe\Daemon\AccountPoller;
@@ -35,6 +36,15 @@ use MeRezaRezaei\Teleframe\Vault\VaultConfig;
  */
 final class StoreVaultDaemonCoverageTest extends TestCase
 {
+    // Eloquent mass-assignment guarding is process-global; the TfStore*
+    // model tests unguard() inside withStoreTables. Assert no unguarded
+    // state leaks past this suite into later in-process suites.
+    protected function tearDown(): void
+    {
+        self::assertFalse(Model::isUnguarded(), 'mass-assignment guard must be restored');
+        parent::tearDown();
+    }
+
     // ---- AccountPoller: supervised error policy ----
 
     private static function poller(): AccountPoller
@@ -250,23 +260,27 @@ final class StoreVaultDaemonCoverageTest extends TestCase
         $this->withStoreTables(function (Capsule $capsule): void {
             TfStoreObject::unguard();
 
-            $object = new TfStoreObject;
-            $object->account_id = 1;
-            $object->name = 'dir/file.bin';
-            $object->size = 12;
-            $object->mode = 'sealed';
-            $object->chunks = [['n' => 0, 'offset' => 0, 'size' => 12, 'sha256' => 'abc']];
-            $object->metadata = ['ver' => 'TFSTORE1'];
-            $object->created_at_unix = 1000;
-            $object->updated_at_unix = 2000;
-            $object->save();
+            try {
+                $object = new TfStoreObject;
+                $object->account_id = 1;
+                $object->name = 'dir/file.bin';
+                $object->size = 12;
+                $object->mode = 'sealed';
+                $object->chunks = [['n' => 0, 'offset' => 0, 'size' => 12, 'sha256' => 'abc']];
+                $object->metadata = ['ver' => 'TFSTORE1'];
+                $object->created_at_unix = 1000;
+                $object->updated_at_unix = 2000;
+                $object->save();
 
-            $fresh = TfStoreObject::query()->where('account_id', 1)->where('name', 'dir/file.bin')->first();
+                $fresh = TfStoreObject::query()->where('account_id', 1)->where('name', 'dir/file.bin')->first();
 
-            self::assertSame(12, (int) $fresh->size);
-            self::assertSame('sealed', $fresh->mode);
-            self::assertSame([['n' => 0, 'offset' => 0, 'size' => 12, 'sha256' => 'abc']], $fresh->chunks);
-            self::assertSame(['ver' => 'TFSTORE1'], $fresh->metadata);
+                self::assertSame(12, (int) $fresh->size);
+                self::assertSame('sealed', $fresh->mode);
+                self::assertSame([['n' => 0, 'offset' => 0, 'size' => 12, 'sha256' => 'abc']], $fresh->chunks);
+                self::assertSame(['ver' => 'TFSTORE1'], $fresh->metadata);
+            } finally {
+                TfStoreObject::reguard();
+            }
         });
     }
 
@@ -275,20 +289,24 @@ final class StoreVaultDaemonCoverageTest extends TestCase
         $this->withStoreTables(function (Capsule $capsule): void {
             TfStoreBucket::unguard();
 
-            $bucket = new TfStoreBucket;
-            $bucket->account_id = 1;
-            $bucket->bucket = 'main';
-            $bucket->channel_id = 999;
-            $bucket->access_hash = -12345;
-            $bucket->kind = 'store';
-            $bucket->created_at_unix = 1000;
-            $bucket->save();
+            try {
+                $bucket = new TfStoreBucket;
+                $bucket->account_id = 1;
+                $bucket->bucket = 'main';
+                $bucket->channel_id = 999;
+                $bucket->access_hash = -12345;
+                $bucket->kind = 'store';
+                $bucket->created_at_unix = 1000;
+                $bucket->save();
 
-            $fresh = TfStoreBucket::query()->where('account_id', 1)->where('bucket', 'main')->first();
+                $fresh = TfStoreBucket::query()->where('account_id', 1)->where('bucket', 'main')->first();
 
-            self::assertSame(999, (int) $fresh->channel_id);
-            self::assertSame(-12345, (int) $fresh->access_hash);
-            self::assertSame('store', $fresh->kind);
+                self::assertSame(999, (int) $fresh->channel_id);
+                self::assertSame(-12345, (int) $fresh->access_hash);
+                self::assertSame('store', $fresh->kind);
+            } finally {
+                TfStoreBucket::reguard();
+            }
         });
     }
 }

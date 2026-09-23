@@ -24,6 +24,19 @@ final class AwsSdkS3Gateway implements S3GatewayContract
      */
     public function __construct(private readonly array $config) {}
 
+    /**
+     * Test seam: pre-bind an already-built S3Client so unit tests can
+     * drive the gateway without constructing the real SDK client (and
+     * without hitting the network). Production never calls this — the
+     * client stays lazy-initialized on first real use.
+     */
+    public function withClient(S3Client $client): self
+    {
+        $this->client = $client;
+
+        return $this;
+    }
+
     public function get(string $key): string|false
     {
         try {
@@ -76,22 +89,24 @@ final class AwsSdkS3Gateway implements S3GatewayContract
 
     private function client(): S3Client
     {
+        if ($this->client !== null) {
+            return $this->client;
+        }
+
         if (! class_exists(S3Client::class)) {
             throw new RuntimeException('aws/aws-sdk-php not installed');
         }
 
-        if ($this->client === null) {
-            $this->client = new S3Client([
-                'version' => 'latest',
-                'region' => $this->config['region'],
-                'endpoint' => $this->config['endpoint'],
-                'use_path_style_endpoint' => $this->config['use_path_style'],
-                'credentials' => [
-                    'key' => $this->config['key'],
-                    'secret' => $this->config['secret'],
-                ],
-            ]);
-        }
+        $this->client = new S3Client([
+            'version' => 'latest',
+            'region' => $this->config['region'],
+            'endpoint' => $this->config['endpoint'],
+            'use_path_style_endpoint' => $this->config['use_path_style'],
+            'credentials' => [
+                'key' => $this->config['key'],
+                'secret' => $this->config['secret'],
+            ],
+        ]);
 
         return $this->client;
     }

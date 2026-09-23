@@ -49,11 +49,6 @@ final class ServerDhHandshake
 
     private const DH_G = 3;
 
-    /** pq = 101 * 65537 — the small semiprime any client PqFactorizer splits instantly */
-    private const PQ_FACTOR_1 = 101;
-
-    private const PQ_FACTOR_2 = 65537;
-
     /** @var array{modulus: BigInteger, publicExponent: BigInteger, privateExponent: BigInteger}|null */
     private ?array $rsa = null;
 
@@ -139,7 +134,7 @@ final class ServerDhHandshake
 
         $this->nonce = $nonce;
         $this->serverNonce = random_bytes(16);
-        $this->pq = (new BigInteger(self::PQ_FACTOR_1))->multiply(new BigInteger(self::PQ_FACTOR_2))->toBytes();
+        $this->pq = $this->freshPq();
         $this->state = self::STATE_AWAITING_CLIENT_DH;
 
         return (object) [
@@ -149,6 +144,25 @@ final class ServerDhHandshake
             'pq' => $this->pq,
             'server_public_key_fingerprints' => [$this->fingerprintWireValue()],
         ];
+    }
+
+    /**
+     * A fresh random semiprime for THIS handshake only: two random primes in
+     * [2^31, 2^32) — product ~62-64 bits, the fattable window the MTProto
+     * spec reserves for pq (spec: p,q random primes in [2^31, 2^63), pq
+     * issued fresh per req_pq_multi). Issuing a per-session pq forces the
+     * client to actually factor it inside req_DH_params instead of caching
+     * p/q for a constant: a replayed or skipped factorization is caught by
+     * the p*q === pq check on the next step. No secret must be retained —
+     * the client returns p/q and the product is verified by multiplication,
+     * exactly as the official server treats a req_DH_params.
+     */
+    private function freshPq(): string
+    {
+        $p = BigInteger::randomPrime(32);
+        $q = BigInteger::randomPrime(32);
+
+        return $p->multiply($q)->toBytes();
     }
 
     /** @param array<string, mixed> $req */

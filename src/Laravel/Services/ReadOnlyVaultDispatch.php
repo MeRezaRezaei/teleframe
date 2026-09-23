@@ -21,7 +21,10 @@ use Closure;
  * Namespaces that also carry writes are never prefix-whitelisted whole:
  * contacts read shapes are `contacts.get*` plus the exact
  * search/resolveUsername/resolvePhone names — contacts.addContact/import/
- * block/delete are NOT on the list and are refused. auth.* /
+ * block/delete are NOT on the list and are refused. The same holds for the
+ * `help.` namespace: only its `help.get*` read shapes are listed by exact
+ * name — help.editUserInfo/saveAppLog/setBotUpdatesStatus/acceptTermsOfService/
+ * hidePromoData/dismissSuggestion are NOT and are refused. auth.* /
  * account.getAccountTtl / users.getUsers never reach the vault
  * dispatch anyway (VaultMtprotoAnswerer answers them locally), but they stay
  * listed so the contract is complete regardless of future routing.
@@ -39,7 +42,6 @@ final class ReadOnlyVaultDispatch
 
     /** Prefix contract: every method under these namespaces is a read shape. */
     private const READ_ONLY_PREFIXES = [
-        'help.',
         'updates.',
         'contacts.get',
         'channels.get',
@@ -62,6 +64,7 @@ final class ReadOnlyVaultDispatch
         'messages.getSearch',
         'messages.getMessageEditData',
         'messages.getPeerDialogs',
+        'messages.search', // catalog read primitive (LOW R2-WH-3); messages.getSearch does not exist in the schema
         'messages.getChats',
         'messages.getFullChat',
         'messages.checkChatInvite',
@@ -75,6 +78,30 @@ final class ReadOnlyVaultDispatch
         'account.getNotifySettings',
         'account.getContactSignUpNotification',
         'account.checkUsername',
+        // help.* read shapes only (HIGH R2-WH-1): the catalog's non-get
+        // help.* methods — help.editUserInfo, saveAppLog, setBotUpdatesStatus,
+        // acceptTermsOfService, hidePromoData, dismissSuggestion — mutate state
+        // and MUST NOT be listed. Every name below verified against
+        // src/Schema/schema/methods-mtproto.json.
+        'help.getAppConfig',
+        'help.getAppUpdate',
+        'help.getCdnConfig',
+        'help.getConfig',
+        'help.getCountriesList',
+        'help.getDeepLinkInfo',
+        'help.getInviteText',
+        'help.getNearestDc',
+        'help.getPassportConfig',
+        'help.getPeerColors',
+        'help.getPeerProfileColors',
+        'help.getPremiumPromo',
+        'help.getPromoData',
+        'help.getRecentMeUrls',
+        'help.getSupport',
+        'help.getSupportName',
+        'help.getTermsOfServiceUpdate',
+        'help.getTimezonesList',
+        'help.getUserInfo',
     ];
 
     /** @var Closure(string, array<string, mixed>): array<string, mixed> */
