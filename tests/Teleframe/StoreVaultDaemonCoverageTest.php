@@ -1,0 +1,294 @@
+<?php
+
+declare(strict_types=1);
+
+namespace MeRezaRezaei\Teleframe\Tests\Teleframe;
+
+use Illuminate\Database\Capsule\Manager as Capsule;
+use Illuminate\Database\Schema\Blueprint;
+use MeRezaRezaei\Teleframe\Core\Contracts\SignalSink;
+use MeRezaRezaei\Teleframe\Daemon\AccountPoller;
+use MeRezaRezaei\Teleframe\Store\Index\Models\TfStoreBucket;
+use MeRezaRezaei\Teleframe\Store\Index\Models\TfStoreMedia;
+use MeRezaRezaei\Teleframe\Store\Index\Models\TfStoreObject;
+use MeRezaRezaei\Teleframe\Store\Queue\SyncUploadQueue;
+use MeRezaRezaei\Teleframe\Store\Queue\UploadQueueContract;
+use MeRezaRezaei\Teleframe\Store\Schedules\NullSchedulePublisher;
+use MeRezaRezaei\Teleframe\Store\Schedules\SchedulePublisher;
+use MeRezaRezaei\Teleframe\Tests\Schema\TestCase;
+use MeRezaRezaei\Teleframe\Vault\VaultConfig;
+
+/**
+ * W-22: AccountPoller, SchedulePublisher, UploadQueueContract, TfStore*
+ * models and VaultConfig previously had ZERO direct test references (the
+ * W-03 suite wiring was done; these named classes were still untested).
+ *
+ *  - AccountPoller: the supervised-poller policy inversion — rethrow except
+ *    when stop() won the race (clean break). Pure errorLoopAction contract.
+ *  - VaultConfig: env-driven default-account resolution (config() wins, env
+ *    fallback, identity chain) — exercised with putenv bounds.
+ *  - SchedulePublisher / UploadQueueContract: the seam contract itself is
+ *    pinned via the shipped null/sync drivers (install shape, enqueue id,
+ *    consume drain count, isAsync flag).
+ *  - TfStore* Eloquent models: table/keys/timestamps/guarded + JSON casts on
+ *    a real sqlite schema.
+ */
+final class StoreVaultDaemonCoverageTest extends TestCase
+{
+    // ---- AccountPoller: supervised error policy ----
+
+    private static function poller(): AccountPoller
+    {
+        return (new class extends AccountPoller {})->withSignalSink(
+            new class implements SignalSink
+            {
+                public function gapDetected(string $kind, array $context): void {}
+
+                public function resynced(array $state, int $accountId): void {}
+            },
+        );
+    }
+
+    public function test_account_poller_rethrows_non_stop_errors(): void
+    {
+        $poller = self::poller();
+
+        $action = (function (): string {
+            return $this->errorLoopAction(new \RuntimeException('flood wait'));
+        })->call($poller);
+
+        self::assertSame('rethrow', $action);
+    }
+
+    public function test_account_poller_breaks_when_stop_won_the_race(): void
+    {
+        $poller = self::poller();
+        $poller->stop(); // stop() flips $running = false → the only permitted break
+
+        $action = (function (): string {
+            return $this->errorLoopAction(new \RuntimeException('whatever'));
+        })->call($poller);
+
+        self::assertSame('break', $action);
+    }
+
+    public function test_account_poller_fresh_instance_resets_running_flag(): void
+    {
+        // Loop entrance (pollBot/pollUser) sets running=true on EVERY run;
+        // AccountWorker constructs a fresh AccountPoller per cycle, so a
+        // stopped poller is never reused. A fresh instance must behave as
+        // running (rethrow), not inherit the previous stop.
+        $stopped = self::poller();
+        $stopped->stop();
+        self::assertSame('break', (function (): string {
+            return $this->errorLoopAction(new \RuntimeException('x'));
+        })->call($stopped));
+
+        $fresh = self::poller();
+        self::assertSame('rethrow', (function (): string {
+            return $this->errorLoopAction(new \RuntimeException('x'));
+        })->call($fresh));
+    }
+
+    // ---- VaultConfig: default-account resolution ----
+
+    public function test_vault_default_account_prefers_config(): void
+    {
+        config()->set('teleframe.vault.default_account', 'config-account');
+
+        self::assertSame('config-account', VaultConfig::defaultAccountId());
+
+        config()->set('teleframe.vault.default_account', null);
+    }
+
+    public function test_vault_default_account_falls_back_to_env(): void
+    {
+        config()->set('teleframe.vault.default_account', null);
+        $prev = getenv('TELEFRAME_DEFAULT_ACCOUNT_ID');
+        putenv('TELEFRAME_DEFAULT_ACCOUNT_ID=env-account');
+
+        try {
+            self::assertSame('env-account', VaultConfig::defaultAccountId());
+        } finally {
+            putenv('TELEFRAME_DEFAULT_ACCOUNT_ID='.($prev === false ? '' : $prev));
+        }
+    }
+
+    public function test_vault_default_account_prefers_env_over_identity_chain(): void
+    {
+        config()->set('teleframe.vault.default_account', null);
+        $prev = getenv('TELEFRAME_DEFAULT_ACCOUNT_ID');
+        putenv('TELEFRAME_DEFAULT_ACCOUNT_ID=42');
+
+        try {
+            self::assertSame('42', VaultConfig::defaultAccountId());
+        } finally {
+            putenv('TELEFRAME_DEFAULT_ACCOUNT_ID='.($prev === false ? '' : $prev));
+        }
+    }
+
+    // ---- Queue + schedule seams pinned via shipped drivers ----
+
+    public function test_sync_queue_enqueue_returns_job_id(): void
+    {
+        $queue = new SyncUploadQueue;
+        $id = $queue->enqueue([
+            'account_id' => 1,
+            'bucket' => 'main',
+            'name' => 'dir/file.bin',
+            'mode' => 'sealed',
+            'source_path' => '/tmp/file.bin',
+            'size' => 3,
+            'chunk_shas' => [],
+        ]);
+
+        self::assertSame('1', $id); // sync job id = account_id
+    }
+
+    public function test_sync_queue_consume_is_noop_drain(): void
+    {
+        // The sync driver has nothing pending: consume() drains 0 jobs
+        // (an async worker asking a sync driver finds none).
+        $queue = new SyncUploadQueue;
+        $handled = [];
+
+        $consumed = $queue->consume(function (array $payload) use (&$handled): void {
+            $handled[] = $payload['name'];
+        }, max: 5);
+
+        self::assertSame(0, $consumed);
+        self::assertSame([], $handled);
+    }
+
+    public function test_sync_queue_is_not_async(): void
+    {
+        self::assertFalse((new SyncUploadQueue)->isAsync());
+    }
+
+    public function test_null_schedule_publisher_describes_and_installs(): void
+    {
+        $publisher = new NullSchedulePublisher;
+
+        // install() returns per-schedule 'skipped' state (schedules off).
+        self::assertSame(
+            ['sweep' => 'skipped (null schedule driver)'],
+            $publisher->install(['sweep' => ['every' => '1h']]),
+        );
+        self::assertStringContainsString('schedules are off', $publisher->describe());
+    }
+
+    public function test_queue_and_schedule_seams_are_contract_bound(): void
+    {
+        // The production driver satisfies the seam contract (swappable behind
+        // Teleframe::store()->put() and W8 tstore schedules).
+        self::assertInstanceOf(UploadQueueContract::class, new SyncUploadQueue);
+        self::assertInstanceOf(SchedulePublisher::class, new NullSchedulePublisher);
+    }
+
+    // ---- TfStore* Eloquent models (real sqlite schema) ----
+
+    private function withStoreTables(callable $fn): void
+    {
+        $capsule = new Capsule;
+        $capsule->addConnection(['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '']);
+        $capsule->setAsGlobal();
+        $capsule->bootEloquent();
+
+        $capsule->schema()->create('tf_store_buckets', function (Blueprint $t): void {
+            $t->unsignedBigInteger('account_id');
+            $t->string('bucket');
+            $t->bigInteger('channel_id');
+            $t->bigInteger('access_hash');
+            $t->string('kind');
+            $t->integer('created_at_unix');
+            $t->primary(['account_id', 'bucket']);
+        });
+        $capsule->schema()->create('tf_store_objects', function (Blueprint $t): void {
+            $t->unsignedBigInteger('account_id');
+            $t->string('name');
+            $t->bigInteger('size');
+            $t->string('mode');
+            $t->text('chunks');
+            $t->text('metadata');
+            $t->integer('created_at_unix');
+            $t->integer('updated_at_unix');
+            $t->primary(['account_id', 'name']);
+        });
+        $capsule->schema()->create('tf_store_media', function (Blueprint $t): void {
+            $t->unsignedBigInteger('account_id');
+            $t->string('bucket');
+            $t->bigInteger('msg_id');
+            $t->bigInteger('doc_id');
+            $t->bigInteger('access_hash');
+            $t->string('file_reference');
+            $t->string('content_sha256')->nullable();
+            $t->bigInteger('size');
+            $t->integer('indexed_at_unix');
+            $t->primary(['account_id', 'bucket', 'msg_id']);
+        });
+
+        $fn($capsule);
+    }
+
+    public function test_tf_store_models_are_non_incrementing_without_timestamps(): void
+    {
+        self::assertFalse((new TfStoreBucket)->getIncrementing());
+        self::assertFalse((new TfStoreBucket)->usesTimestamps());
+        self::assertSame('tf_store_buckets', (new TfStoreBucket)->getTable());
+
+        self::assertFalse((new TfStoreObject)->getIncrementing());
+        self::assertFalse((new TfStoreObject)->usesTimestamps());
+        self::assertSame('tf_store_objects', (new TfStoreObject)->getTable());
+
+        self::assertFalse((new TfStoreMedia)->getIncrementing());
+        self::assertFalse((new TfStoreMedia)->usesTimestamps());
+        self::assertSame('tf_store_media', (new TfStoreMedia)->getTable());
+    }
+
+    public function test_tf_store_object_round_trips_json_casts(): void
+    {
+        $this->withStoreTables(function (Capsule $capsule): void {
+            TfStoreObject::unguard();
+
+            $object = new TfStoreObject;
+            $object->account_id = 1;
+            $object->name = 'dir/file.bin';
+            $object->size = 12;
+            $object->mode = 'sealed';
+            $object->chunks = [['n' => 0, 'offset' => 0, 'size' => 12, 'sha256' => 'abc']];
+            $object->metadata = ['ver' => 'TFSTORE1'];
+            $object->created_at_unix = 1000;
+            $object->updated_at_unix = 2000;
+            $object->save();
+
+            $fresh = TfStoreObject::query()->where('account_id', 1)->where('name', 'dir/file.bin')->first();
+
+            self::assertSame(12, (int) $fresh->size);
+            self::assertSame('sealed', $fresh->mode);
+            self::assertSame([['n' => 0, 'offset' => 0, 'size' => 12, 'sha256' => 'abc']], $fresh->chunks);
+            self::assertSame(['ver' => 'TFSTORE1'], $fresh->metadata);
+        });
+    }
+
+    public function test_tf_store_bucket_round_trips_int_casts(): void
+    {
+        $this->withStoreTables(function (Capsule $capsule): void {
+            TfStoreBucket::unguard();
+
+            $bucket = new TfStoreBucket;
+            $bucket->account_id = 1;
+            $bucket->bucket = 'main';
+            $bucket->channel_id = 999;
+            $bucket->access_hash = -12345;
+            $bucket->kind = 'store';
+            $bucket->created_at_unix = 1000;
+            $bucket->save();
+
+            $fresh = TfStoreBucket::query()->where('account_id', 1)->where('bucket', 'main')->first();
+
+            self::assertSame(999, (int) $fresh->channel_id);
+            self::assertSame(-12345, (int) $fresh->access_hash);
+            self::assertSame('store', $fresh->kind);
+        });
+    }
+}

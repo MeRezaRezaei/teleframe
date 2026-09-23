@@ -100,3 +100,21 @@ provider problems, NOT an instruction to throttle. The orchestrator MUST
 always dispatch at full power (all independent agents in one parallel burst),
 and re-dispatch failed dispatches immediately. This directive is part of the
 verbatim (fix cycle).
+
+---
+
+## User request #3 (2026-09-23, fix-wave completion + merge + re-scan)
+
+> do the remaining also do the left over work and merge and again after that
+> return to verbatim and scan for weakness
+
+Resolution note: complete the six NOT-DONE findings from the senior
+inspection Fix Status appendix (W-05, W-19, W-20, W-21, W-22, W-35) with
+tests where feasible, run the full gates, commit and push to GitHub
+(`MeRezaRezaei/teleframe`), then re-read this verbatim and run a FRESH
+weakness scan (round 2) against the project, storing the new report in
+`docs/test-reports/` and fixing or explicitly blocking any CRITICAL/HIGH
+findings it surfaces. The 429/full-power note above applies. This continues
+request #2 ("fix them all"), it does not narrow it. The multi-parallel skill
+cycle (static infinite goal in both plugins; dynamic goals in
+`docs/verbatim-goals.md`) governs execution.

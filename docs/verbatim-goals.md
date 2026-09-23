@@ -392,3 +392,39 @@ Source of truth for the verbatim: `docs/verbatim.md` in THIS worktree.
         wave (expected, re-derived by the generator fix); vendor symlinked
         (do not delete); main tree occupied by the other agent (read-only
         for us); WIP-only code lives only in inspection-snapshot/wip/.
+
+## Cycle 7 — Fix-wave completion: remaining findings + gates + merge/push + round-2 scan (2026-09-23)
+
+> NOTE: this cycle runs in the MAIN worktree — the inspection worktree's
+> read-only constraint applied to Cycle I only and is historical; the user
+> later granted implementation on main (request #3 verbatim).
+
+- [ ] **Do the remaining / left-over work (the 6 NOT-DONE findings), merge
+      and push, then return to the verbatim and scan for weakness again.**
+      Verbatim slice: *"do the remaining also do the left over work and merge
+      and again after that return to verbatim and scan for weakness"*
+      - Objective: implement W-05, W-19, W-20, W-21, W-22, W-35 (the six
+        NOT-DONE entries in the inspection report's Fix Status appendix),
+        run the full gates (composer verify, standalone-smoke, regen
+        idempotence, migrations preserved), commit + push main to origin
+        (GitHub `MeRezaRezaei/teleframe`), then run a fresh read-only senior
+        weakness scan (round 2) per the verbatim, store the report in
+        `docs/test-reports/`, fix or explicitly block every CRITICAL/HIGH
+        finding it surfaces, and update the verbatim docs (full-power note,
+        cycle close-out).
+      - Success criteria: 1) all 6 findings implemented with tests where
+        feasible, honest docs where a live/env gate blocks; 2) `composer
+        verify` exit 0 (phpunit + phpstan L5), standalone-smoke exit 0,
+        regen idempotent, migrations preserved; 3) committed and pushed to
+        origin; 4) round-2 report in `docs/test-reports/` with a fresh
+        weakness register, every CRITICAL/HIGH fixed or explicitly blocked
+        with reasons; 5) verbatim docs updated and verified against the goal.
+      - Reality it faces: all six findings are implemented this session with
+        green local suites — W-05 skip gate; W-19 7 tests/19 assertions;
+        W-20 14/53 + real latent defect fixed (`MirrorCatalog::
+        assertInvariants()` was dead code, its "first base column id|peer"
+        rule violated by 10 curated natural-key tables; predicate corrected
+        and wired into `fromEntries()`); W-21 9/17; W-22 14/31; W-35
+        11/4451 (all 547 UserScopeSchema LINES parse, official #ids, no
+        dupes) — BUT everything is UNCOMMITTED on main @ `5bc1ab3e`;
+        full gates not yet re-run; push pending; round-2 scan pending.

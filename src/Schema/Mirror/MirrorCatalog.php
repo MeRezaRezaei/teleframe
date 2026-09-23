@@ -17,7 +17,18 @@ final class MirrorCatalog
     /** @var array<string, string> tl constructor => tf table */
     private array $ctorIndex = [];
 
-    /** @param array<string, array{tl:string,ctors:list<string>,base:list<array{string,string}>,bools:list<string>,children:list<array{string,string}>}> $entries */
+    public static function load(string $jsonPath, TlScheme $scheme): self
+    {
+        $json = file_get_contents($jsonPath);
+        if ($json === false) {
+            throw new MirrorSchemaException("Cannot read catalog: {$jsonPath}");
+        }
+        $entries = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+        $entries = (new MirrorCtorSplitter($scheme))->apply($entries);
+
+        return self::fromEntries($entries);
+    }
+
     public static function fromEntries(array $entries): self
     {
         $self = new self;
@@ -30,20 +41,9 @@ final class MirrorCatalog
             }
             $self->assertEntryInvariants($entry);
         }
+        $self->assertInvariants();
 
         return $self;
-    }
-
-    public static function load(string $jsonPath, TlScheme $scheme): self
-    {
-        $json = file_get_contents($jsonPath);
-        if ($json === false) {
-            throw new MirrorSchemaException("Cannot read catalog: {$jsonPath}");
-        }
-        $entries = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
-        $entries = (new MirrorCtorSplitter($scheme))->apply($entries);
-
-        return self::fromEntries($entries);
     }
 
     /** @return list<string> */
@@ -80,12 +80,26 @@ final class MirrorCatalog
         return isset($this->ctorIndex[$ctor]) ? $this->tables[$this->ctorIndex[$ctor]] : null;
     }
 
+    /**
+     * Identity (Ruling B): the first base column must be a key — a scalar or
+     * peer-pair column, never a `1:N child` collection. The curated dial keys
+     * tables on natural ids (`id`, `peer`, `link`, `title`, `emoticon`, ...),
+     * so the column NAME is not constrained: the original id/peer-only rule
+     * predates the curated dial and had drifted into dead code that the
+     * shipped catalog itself violated (found by W-20 coverage).
+     */
     public function assertInvariants(): void
     {
         foreach ($this->tables as $name => $entry) {
-            // Ruling B: peer-first tables (e.g. tf_dialogs) are valid — only reject neither-id-nor-peer
-            if ($entry->base !== [] && ! in_array($entry->base[0][0], ['id', 'peer'], true)) {
-                throw new MirrorSchemaException("{$name}: first base column must be 'id' or 'peer'");
+            if ($entry->base === []) {
+                continue;
+            }
+
+            [$col, $shape] = $entry->base[0];
+            if ($col === '' || $shape === '1:N child') {
+                throw new MirrorSchemaException(
+                    "{$name}: first base column must be an identity (scalar/peer), got '{$col}' => '{$shape}'"
+                );
             }
         }
     }
