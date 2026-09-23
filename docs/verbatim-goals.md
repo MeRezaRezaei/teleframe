@@ -187,7 +187,7 @@ Source of truth for the verbatim: `docs/verbatim.md` in THIS worktree.
 
 ## Cycle 4 — Company-wide account: hot reload + programmatic listen/react
 
-- [ ] **2026-09-22 directive: singleton handler + Redis-two recon + company-
+- [x] **2026-09-22 directive: singleton handler + Redis-two recon + company-
       account programmability.** Verbatim slice (2026-09-22, full): *"the
       handler is a singale ton … it must be unelsss things will not work
       properly and also the handler should hot load acocunts and bots and
@@ -446,3 +446,38 @@ Source of truth for the verbatim: `docs/verbatim.md` in THIS worktree.
         (phpstan blocker); Obfuscated2 header guards enforced; fresh
         per-handshake random semiprime (was constant 101·65537).
         Cycle 7 success criteria 1-5 all met.
+
+## Cycle 8 — Browser-visible E2E: `/tg` renders the real vault account (2026-09-23, extraction #1)
+
+- [ ] **Browser-visible E2E — `/tg` renders the real managed vault account's
+      chats with no stock QR/phone login, and `POST accounts/{id}/switch`
+      visibly re-seats the relay terminal and the browser follows.**
+      Verbatim slice: *"so we can just have a telegram web client to show
+      user what is inside our telegram accounts and in the middle we can
+      control what data is passing to the client like we can show all
+      accounts related to one user just by passing them as accounts the
+      person can switch between them … i need you to install version b of
+      telegram in this package and let it connect to our system so i can see
+      the accounts in action just like what i see in real telegram"*
+      (2026-09-17 + 2026-09-22 verbatim; Cycles 2/3 carry-over).
+      - Objective: complete the browser-visible render + account-switch UX
+        that Cycles 2/3 kept deferred ("human-in-browser step — browser MCP
+        unavailable"); every server-side prerequisite is shipped and proven
+        (wire resPQ with vault FP, auth-shim, dc_id root-cause fix, dist
+        bootstrap globals).
+      - Success criteria: a real browser loads `/tg` against the
+        vault-terminal relay (`TF_RELAY_VAULT_TERMINAL=1` +
+        `TF_RELAY_RSA_KEY`) and sees the vault account's real chats with NO
+        stock QR/phone login screen; `POST accounts/{id}/switch` bumps the
+        terminal generation, re-seats via RelayActiveAccount, and `/tg`
+        visibly follows; evidence (screenshots + probe output) stored in
+        `docs/evidence/` with gates green or recorded as opt-in live E2E.
+      - Reality it faces: stack RUNNING (web 8765 pid 667848/667817, relay
+        8767 pid 1939814), `/tg` HTTP 200, bridge seated; probe exit 0 —
+        7 steps PASS with real dispatch (help.getConfig, updates.getState,
+        users.getFullUser); key FP `682211241910461304` is the CURRENT
+        vault PEM FP (the old `7cdc937b43f4e7a3` doc value is stale — that
+        key is deleted). Evidence:
+        `docs/evidence/2026-09-23-cycle8-stack-up.md`. Browser MCP is now
+        AVAILABLE in this session (conductor has browser tools) so the
+        human-in-browser step is actionable.

@@ -84,7 +84,7 @@ final class MtprotoServerSessionTest extends TestCase
 
         $message = PacketCodec::decryptPacket($frame, $key, fromServer: true, expectedSessionId: $sessionId);
         $this->assertSame(1, $message['message_id'] & 1, 'server msg_id must be ODD (GramJS SERVER_MSG_ID_PARITY = 1n)');
-        $this->assertSame(0, $message['seq_no'] & 1, 'new_session_created is a service message with EVEN seq_no');
+        $this->assertSame(1, $message['seq_no'] & 1, 'new_session_created is CONTENT-related with ODD seq_no (GramJS MTProtoState.isMessageSequenceInvalid rejects an even seq_no)');
         $this->assertSame($serverSalt, $message['server_salt']);
 
         $offset = 0;
@@ -271,6 +271,68 @@ final class MtprotoServerSessionTest extends TestCase
             $this->assertGreaterThan($last, $message['message_id'], 'server msg_id must be strictly increasing');
             $last = $message['message_id'];
         }
+    }
+
+    public function test_server_frames_obey_gramjs_sequence_rules(): void
+    {
+        // Replays GramJS MTProtoState.validateIncomingMessages over a realistic
+        // server-side frame stream (the /apiws terminal's exact write pattern):
+        // new_session_created -> [pong | rpc_result]* -> msgs_ack. The opening
+        // new_session_created MUST be content-related (odd seq_no) or GramJS
+        // throws a SecurityError ("Invalid encrypted packet"). Every server
+        // msg_id must be ODD and strictly increasing and every seq_no strictly
+        // increasing across adjacent (msg_id-ordered) messages.
+        $key = $this->authKey();
+        $sessionId = random_int(1, PHP_INT_MAX);
+        $serverSalt = random_int(1, PHP_INT_MAX);
+        $session = $this->session($key, $sessionId, $serverSalt);
+
+        $clientId = $this->clientTimeBase();
+        $request = $this->layeredBody(['_' => 'help.getConfig']);
+        $decoded = $session->decodeRequest($this->clientEnvelope($request, $clientId, 1, $key, $sessionId, $serverSalt));
+
+        $frames = [$session->serverSessionCreated()];
+
+        foreach ($decoded as $req) {
+            $frames[] = $session->encodeResponse($req['original_msg_id'], 'help.getConfig', ['_' => 'boolTrue']);
+        }
+        $frames[] = $session->encodeAck($clientId);
+
+        $lastMsgId = 0;
+        $lastContentSeq = 0;
+        $lastServiceSeq = 0;
+        foreach ($frames as $frame) {
+            $message = PacketCodec::decryptPacket($frame, $key, fromServer: true, expectedSessionId: $sessionId);
+            $msgId = (int) $message['message_id'];
+            $seqNo = (int) $message['seq_no'];
+            $offset = 0;
+            $obj = TLDecoder::decodeObject($message['payload'], $offset);
+            $ctor = (string) ($obj['_'] ?? '?');
+
+            $this->assertSame(1, $msgId & 1, "{$ctor} msg_id must be ODD");
+            $this->assertGreaterThan($lastMsgId, $msgId, "{$ctor} msg_id must be strictly increasing");
+            $lastMsgId = $msgId;
+
+            if ($ctor === 'new_session_created') {
+                $this->assertSame(1, $seqNo & 1, 'new_session_created must be content-related (odd seq_no), GramJS isMessageSequenceInvalid rejects even');
+            }
+            if ($ctor === 'msgs_ack' || $ctor === 'pong') {
+                $this->assertSame(0, $seqNo & 1, "{$ctor} must be a service message (even seq_no)");
+                $this->assertGreaterThan($lastServiceSeq, $seqNo, "{$ctor} seq_no must be strictly increasing (ordered by msg_id)");
+                $lastServiceSeq = $seqNo;
+            } else {
+                $this->assertSame(1, $seqNo & 1, "{$ctor} must be a content message (odd seq_no)");
+                $this->assertGreaterThan($lastContentSeq, $seqNo, "{$ctor} seq_no must be strictly increasing (ordered by msg_id)");
+                $lastContentSeq = $seqNo;
+            }
+            $this->assertGreaterThanOrEqual(0, $seqNo);
+        }
+
+        // Adjacent-order sanity: service seq must sit BETWEEN the content seqs
+        // around it, exactly the increasing 1,2,3,4... the GramJS adjacency
+        // check (prev > next || prev === next odd) needs.
+        $this->assertSame(1, (int) PacketCodec::decryptPacket($frames[0], $key, fromServer: true)['seq_no']);
+        $this->assertCount(3, $frames, 'nsc + one rpc_result + one msgs_ack');
     }
 
     public function test_rejects_auth_key_that_is_not256_bytes(): void

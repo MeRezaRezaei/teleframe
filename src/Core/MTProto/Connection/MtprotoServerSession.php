@@ -27,9 +27,13 @@ use RuntimeException;
  *  - Server msg_id parity is ODD (msg_id & 1 == 1) — GramJS MTProtoState.ts
  *    SERVER_MSG_ID_PARITY = 1n — while the client's ids are ≡ 0 (mod 4).
  *  - Content-related server messages (rpc_result, updates push) carry an ODD,
- *    strictly increasing seq_no; service messages (new_session_created, pong,
- *    msgs_ack) an EVEN seq_no on a shared content counter (mirrors
- *    EncryptedConnection::nextContentSeqNo/nextContainerSeqNo).
+ *    strictly increasing seq_no; service messages (pong, msgs_ack) an EVEN
+ *    seq_no on a shared content counter (mirrors
+ *    EncryptedConnection::nextContentSeqNo/nextContainerSeqNo). new_session_created
+ *    is the one exception: the MTProto spec requires it to be CONTENT-related
+ *    (odd seq_no) — GramJS MTProtoState.isMessageSequenceInvalid rejects an
+ *    even-seq_no new_session_created with a SecurityError, so the opening
+ *    frame is encoded with an odd seq_no like a content message.
  *  - decodeRequest unwraps msg_container (0x73F1F8DC), invokeWithLayer,
  *    initConnection and the hand-built invokeAfterMsg (0xCB9F372D, not in the
  *    registry) down to the innermost method and params, and returns one request
@@ -97,11 +101,15 @@ final class MtprotoServerSession
     }
 
     /**
-     * The server's opening message: a packed new_session_created frame
-     * (service message, even seq_no, odd server msg_id; first_msg_id echoes
-     * the frame's own msg_id per the common server implementation, unique_id
-     * is server-chosen randomness). Sent to the client immediately after the
-     * DH handshake seats the auth key.
+     * The server's opening message: a packed new_session_created frame. The
+     * MTProto spec treats this notification as CONTENT-related — its seq_no is
+     * ODD (the first content counter slot), while pong/msgs_ack stay EVEN —
+     * because GramJS MTProtoState.isMessageSequenceInvalid throws a
+     * SecurityError on an even-seq_no new_session_created ("Invalid encrypted
+     * packet", reconnect + HTTP fallback). Odd server msg_id; first_msg_id
+     * echoes the frame's own msg_id per the common server implementation,
+     * unique_id is server-chosen randomness. Sent to the client immediately
+     * after the DH handshake seats the auth key.
      */
     public function serverSessionCreated(): string
     {
@@ -113,7 +121,7 @@ final class MtprotoServerSession
             'server_salt' => $this->serverSalt,
         ]);
 
-        return $this->encodeOutbound($body, content: false, messageId: $msgId);
+        return $this->encodeOutbound($body, content: true, messageId: $msgId);
     }
 
     /**
