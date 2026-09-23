@@ -15,6 +15,15 @@ use MeRezaRezaei\Teleframe\Core\Entities\EntityParser as CoreEntityParser;
  * text plus optionally declared `{offset, length, type}` spans — into the
  * engine's entity array shape `{'_' => 'messageEntity*', offset, length, …}`.
  *
+ * CONTRACT (W-17): both entity parsers share the same wire contract —
+ * `{'_' => 'messageEntity*', offset, length}` in UTF-16 code units, with
+ * `offset`/`length` as ints, `_` as the Telegram `MessageEntity` constructor
+ * name; text always travels with its entities so the two can never drift.
+ * See `MeRezaRezaei\Teleframe\Core\Entities\EntityParser` for the DOM / token
+ * stream side; this class is the Message-layer adapter. The name was chosen
+ * to remove the `Message\EntityParser` vs `Core\Entities\EntityParser`
+ * collision — always import `MeRezaRezaei\Teleframe\Message\MarkdownEntityParser`.
+ *
  * Decision (documented for the 5d report):
  *   - REUSED: the entity shape (`'_'`, `offset`, `length` in UTF-16 code
  *     units) and the UTF-16 length primitive (`CoreEntityParser::
@@ -32,7 +41,7 @@ use MeRezaRezaei\Teleframe\Core\Entities\EntityParser as CoreEntityParser;
  * types or extra keys throw `InvalidArgumentException` — fail fast at
  * compile time, not send time.
  */
-final class EntityParser
+final class MarkdownEntityParser
 {
     /** Bot API `MessageEntity.type` → engine `messageEntity*` constructor. */
     public const TYPE_ALIASES = [
@@ -76,12 +85,12 @@ final class EntityParser
     /**
      * Convert the conventional span input into the engine's entity shape.
      *
-     * @param string                       $text  plain text the entities point into
-     * @param list<array<string, mixed>>   $spans declared `{offset,length,type}` spans
+     * @param  string  $text  plain text the entities point into
+     * @param  list<array<string, mixed>>  $spans  declared `{offset,length,type}` spans
      * @return array{text: string, entities: list<array<string, mixed>>}
      *
      * @throws InvalidArgumentException on unknown type, unknown extra key,
-     *         non-numeric or out-of-bounds offset/length, or overlapping spans
+     *                                  non-numeric or out-of-bounds offset/length, or overlapping spans
      */
     public static function spans(string $text, array $spans): array
     {
@@ -142,7 +151,7 @@ final class EntityParser
     }
 
     /**
-     * @param array<string, mixed> $span
+     * @param  array<string, mixed>  $span
      * @return array<string, mixed>
      */
     private static function normalizeSpan(string $text, array $span): array
@@ -219,7 +228,7 @@ final class EntityParser
     /**
      * Telegram entities must not overlap; enforce the sorted span list.
      *
-     * @param list<array<string, mixed>> $entities sorted by offset
+     * @param  list<array<string, mixed>>  $entities  sorted by offset
      */
     private static function assertNoOverlap(array $entities): void
     {

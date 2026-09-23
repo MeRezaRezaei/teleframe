@@ -1,0 +1,8 @@
+# MAIN-TREE baseline diff --stat (2026-09-22 ~14:39, read-only).
+# Reference for the untouched-proof; byte-identity checked at the end.
+
+ tests/Schema/MySqlDialPortabilityTest.php          |  10 +-
+ tgweb-patches/0001-getdc-host-override.patch       |  25 +-
+ tgweb-patches/0002-relay-server-key.patch          |  30 +-
+ tgweb-patches/README.md                            | 111 +++++--
+ 21 files changed, 1360 insertions(+), 309 deletions(-)

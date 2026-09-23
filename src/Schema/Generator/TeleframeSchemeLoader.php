@@ -42,18 +42,20 @@ final class TeleframeSchemeLoader
 
     public static function parseFile(string $path): TlScheme
     {
-        if (!is_file($path)) {
+        if (! is_file($path)) {
             throw new TlParseException("scheme file not found: {$path}");
         }
+
         return self::parseString((string) file_get_contents($path), $path);
     }
 
     /** "// LAYER N" comment scan over a file (0 when absent). */
     public static function layerFromFile(string $path): int
     {
-        if (!is_file($path)) {
+        if (! is_file($path)) {
             return 0;
         }
+
         return self::layerFromComment((string) file_get_contents($path));
     }
 
@@ -74,10 +76,12 @@ final class TeleframeSchemeLoader
             }
             if ($line === '---types---' || $line === '---functions---') {
                 $mode = $line === '---functions---' ? 'functions' : 'types';
+
                 continue;
             }
             self::parseDefinition($line, $mode, $scheme, $file, $lineNo + 1);
         }
+
         return $scheme;
     }
 
@@ -90,17 +94,18 @@ final class TeleframeSchemeLoader
         }
         // this package's committed copies of the owner's full layer mirror
         // (schema/sources/TL_telegram_v227.tl + TL_mtproto_v1.tl + TL_secret.tl)
-        $packageSources = dirname(__DIR__, 3) . '/schema/sources';
-        if (glob($packageSources . '/*.tl') !== []) {
+        $packageSources = dirname(__DIR__, 3).'/schema/sources';
+        if (glob($packageSources.'/*.tl') !== []) {
             return $packageSources;
         }
+
         // teleframe IS the engine now — the vendored-mirror fallbacks are gone.
         return $packageSources;
     }
 
     private static function configuredSourcesDir(): ?string
     {
-        if (!function_exists('config')) {
+        if (! function_exists('config')) {
             return null;
         }
         try {
@@ -108,6 +113,7 @@ final class TeleframeSchemeLoader
         } catch (\Throwable) {
             return null; // config() helper present but no app container bound
         }
+
         return is_string($value) && $value !== '' ? $value : null;
     }
 
@@ -116,15 +122,15 @@ final class TeleframeSchemeLoader
     {
         foreach (explode("\n", $tl) as $raw) {
             $line = trim($raw);
-            if (!str_starts_with($line, '//')) {
+            if (! str_starts_with($line, '//')) {
                 continue;
             }
             $rest = ltrim(substr($line, 2));
-            if (!str_starts_with($rest, 'LAYER')) {
+            if (! str_starts_with($rest, 'LAYER')) {
                 continue;
             }
             $tail = substr($rest, 5);
-            if ($tail === '' || !ctype_space($tail[0])) {
+            if ($tail === '' || ! ctype_space($tail[0])) {
                 continue;
             }
             $num = trim($tail);
@@ -132,6 +138,7 @@ final class TeleframeSchemeLoader
                 return (int) $num;
             }
         }
+
         return 0;
     }
 
@@ -144,6 +151,7 @@ final class TeleframeSchemeLoader
         }
         if (str_contains($line, '{t:Type}') || str_contains($line, '{X:Type}')) {
             self::addGeneric($line, $mode, $scheme, $where);
+
             return;
         }
 
@@ -163,6 +171,7 @@ final class TeleframeSchemeLoader
         }
         $space = strpos($line, ' ');
         $name = $space === false ? $line : substr($line, 0, $space);
+
         return in_array($name, self::CORE_TYPE_NAMES, true);
     }
 
@@ -176,9 +185,9 @@ final class TeleframeSchemeLoader
         $params = [];
         foreach ($parsed->fields as $field) {
             $raw = $field['flagWord'] !== null
-                ? $field['flagWord'] . '.' . $field['bit'] . '?' . $field['type']
+                ? $field['flagWord'].'.'.$field['bit'].'?'.$field['type']
                 : $field['type'];
-            $token = $field['name'] . ':' . $raw;
+            $token = $field['name'].':'.$raw;
             $params[] = new TlParam($field['name'], $raw, $token);
         }
 
@@ -189,7 +198,7 @@ final class TeleframeSchemeLoader
         }
 
         $id = $parsed->hasExplicitId ? $parsed->id : self::crc($def->canonical());
-        if (!$parsed->hasExplicitId) {
+        if (! $parsed->hasExplicitId) {
             // Id-less lines (mtproto.tl tls* family): recompute via the ported
             // TlCanon pipeline — never invent.
             if ($def instanceof TlMethod) {
@@ -197,6 +206,7 @@ final class TeleframeSchemeLoader
             } else {
                 $scheme->addConstructor(new TlConstructor($def->name, $id, $def->allParams(), $def->resultType));
             }
+
             return;
         }
 
@@ -226,7 +236,7 @@ final class TeleframeSchemeLoader
     private static function addGeneric(string $line, string $mode, TlScheme $scheme, string $where): void
     {
         $eq = strpos($line, ' = ');
-        if ($eq === false || !str_ends_with($line, ';')) {
+        if ($eq === false || ! str_ends_with($line, ';')) {
             throw new TlParseException("bad generic definition at {$where}: {$line}");
         }
         $lhs = substr($line, 0, $eq);
@@ -259,16 +269,28 @@ final class TeleframeSchemeLoader
                 if ($token === '') {
                     continue;
                 }
+                // "{X:Type}"/"{t:Type}" generic args are type-variable fillers
+                // (fork semantics: generators skip generic params), NOT
+                // name:type params — their braces must never be colon-split
+                // into name "{X" / type "Type}" or the DTO emits an invalid
+                // "${X" promoted-property declaration (W-01).
+                $genericArg = self::genericArgName($token);
+                if ($genericArg !== null) {
+                    $params[] = new TlParam($genericArg, $token, $token);
+
+                    continue;
+                }
                 $colon = strpos($token, ':');
                 if ($colon !== false && $colon > 0 && $colon + 1 < strlen($token)) {
                     $params[] = new TlParam(substr($token, 0, $colon), substr($token, $colon + 1), $token);
+
                     continue;
                 }
                 $params[] = new TlParam('__generic__', $token, $token);
             }
         }
 
-        $canonical = implode(' ', array_filter([$name, $tail, '= ' . $rhs], static fn (string $p): bool => $p !== ''));
+        $canonical = implode(' ', array_filter([$name, $tail, '= '.$rhs], static fn (string $p): bool => $p !== ''));
         if ($mode === 'functions') {
             $def = new TlMethod($name, $hasId ? $id : self::crc($canonical), $params, $rhs);
             $scheme->addMethod($def);
@@ -282,6 +304,17 @@ final class TeleframeSchemeLoader
                 self::recordCrcMismatch($scheme, $def->name, $id, $def->canonical());
             }
         }
+    }
+
+    /** Regex-free "{X:Type}"/"{t:Type}" generic-arg check; returns the arg name or null. */
+    private static function genericArgName(string $token): ?string
+    {
+        if (strlen($token) < 8 || ! str_starts_with($token, '{') || ! str_ends_with($token, ':Type}')) {
+            return null;
+        }
+        $name = substr($token, 1, -6);
+
+        return ctype_alpha($name) ? $name : null;
     }
 
     private static function recordCrcMismatch(TlScheme $scheme, string $name, int $statedId, string $canonical): void

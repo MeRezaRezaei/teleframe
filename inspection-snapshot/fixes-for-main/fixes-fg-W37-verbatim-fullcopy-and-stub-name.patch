@@ -1,0 +1,46 @@
+diff --git a/docs/verbatim.md b/docs/verbatim.md
+index 7e672e9..d66f8c6 100644
+--- a/docs/verbatim.md
++++ b/docs/verbatim.md
+@@ -1,6 +1,6 @@
+ # Project Verbatim (rolling history) — teleframe
+ 
+-> The user's raw words are the fixed point of the work. Full history lives in `docs/verbatim/YYYY-MM-DD-<slug>.md`. The latest day is copied in full below. See `docs/verbatim-coverage.md` for the source inventory and coverage ledger.
++> The user's raw words are the fixed point of the work. Full history lives in `docs/verbatim/YYYY-MM-DD-<slug>.md`. The latest day's digest is reproduced below (the full copy always lives in `docs/verbatim/`). See `docs/verbatim-coverage.md` for the source inventory and coverage ledger.
+ 
+ > Repo-side verbatim (pre-dates the chat extraction era): `docs/verbatims/teleframe-vision.md` — the framework vision (Laravel patterns copied into a Telegram framework), committed 2026-09-13 as `6be43eb5`. It is the earliest raw vision; the chat extraction below spans 2026-09-03 → 2026-09-20 (extended 2026-09-20 to the teleframe-origin sessions; see the coverage ledger).
+ 
+@@ -24,9 +24,9 @@
+ | 2026-09-18 | `docs/verbatim/2026-09-18-gap-sweep-queries-depth-and-proxy-tunneling.md` | 2 |
+ | 2026-09-19 | `docs/verbatim/2026-09-19-os-stop-resume.md` | 1 |
+ | 2026-09-20 | `docs/verbatim/2026-09-20-verbatim-history-rebuild-and-control-layer.md` | 37 |
+-| 2026-09-22 | `docs/verbatim/2026-09-22-company-account-hot-reload-listen-react.md` | 2 |
++| 2026-09-22 | `docs/verbatim/2026-09-22-company-account-hot-reload-listen-react.md` | 3 |
+ 
+-## Latest verbatim — 2026-09-22 (full copy)
++## Latest verbatim — 2026-09-22 (digest; full copy: `docs/verbatim/2026-09-22-company-account-hot-reload-listen-react.md`)
+ 
+ # Verbatim — 2026-09-22 (company-wide account: hot reload + programmatic listen/react)
+ 
+@@ -34,7 +34,7 @@
+ > repo (`/home/me/Documents/projects/teleframe`). Stored byte-for-byte; nothing
+ > paraphrased or trimmed. Spelling left as the user wrote it.
+ 
+-**Sessions in this day:** 1 · **verbatim entries:** 2 (drivers of Cycle 4)
++**Sessions in this day:** 1 · **verbatim entries:** 3 (drivers of Cycles 4–6)
+ 
+ ## Session: handler singleton constraint + company-account vision
+ - opencode session id: live main-agent session · 2026-09-22
+diff --git a/tests/Schema/MySqlDialPortabilityTest.php b/tests/Schema/MySqlDialPortabilityTest.php
+index 355e306..2d57fb8 100644
+--- a/tests/Schema/MySqlDialPortabilityTest.php
++++ b/tests/Schema/MySqlDialPortabilityTest.php
+@@ -49,7 +49,7 @@ final class MySqlDialPortabilityTest extends TestCase
+      */
+     private const CURATED_DIAL_COUNT = 24;
+ 
+-    public function test_curated_dial_has_exactly_24_migrations(): void
++    public function test_curated_dial_count_is_pinned(): void
+     {
+         $files = glob(self::MIGRATION_DIR.'/*.php') ?: [];
+         self::assertCount(

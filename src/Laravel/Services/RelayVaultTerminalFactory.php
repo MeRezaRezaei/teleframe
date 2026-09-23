@@ -6,6 +6,7 @@ namespace MeRezaRezaei\Teleframe\Laravel\Services;
 
 use Closure;
 use MeRezaRezaei\Teleframe\Control\AccountRelay;
+use MeRezaRezaei\Teleframe\Control\RelayContext;
 use MeRezaRezaei\Teleframe\Control\RelayMessage;
 use MeRezaRezaei\Teleframe\Control\RelayTerminal;
 use Psr\Log\LoggerInterface;
@@ -28,6 +29,13 @@ use RuntimeException;
  * silent by default). Plain-PHP constructible: the config reader is an
  * injected callable (production default: Laravel's config() helper, resolved
  * only when rsaPrivateKey() is actually read).
+ *
+ * W-09 (tenant-scoped ACTIVE): an optional ``$scope`` namespaces the
+ * active-context reads to RelayActiveAccount::currentFor() /
+ * currentGenerationFor(), so a factory wired for tenant A re-seats only when
+ * A's OWN generation changes — a switch in tenant B writes a different PSR-16
+ * key and never pivots this terminal. With no scope (the provider's shared
+ * singleton) the factory preserves the legacy global behavior exactly.
  */
 final class RelayVaultTerminalFactory
 {
@@ -46,6 +54,9 @@ final class RelayVaultTerminalFactory
      *                                             ReadOnlyVaultDispatch so a read-only scope (Laravel-user
      *                                             session) refuses state-changing RPCs; null keeps the raw
      *                                             dispatch with zero overhead (standalone default)
+     * @param  string|null  $scope  optional tenant/peer scope narrowing the
+     *                              ACTIVE-context reads (W-09); null keeps the
+     *                              legacy global behavior
      */
     public function __construct(
         private readonly RelayFactory $factory,
@@ -53,29 +64,53 @@ final class RelayVaultTerminalFactory
         private readonly ?LoggerInterface $logger = null,
         ?callable $config = null,
         private readonly ?ReadOnlyScope $readOnlyScope = null,
+        private readonly ?string $scope = null,
     ) {
         $this->config = Closure::fromCallable($config ?? static fn (string $key, mixed $default = null): mixed => config($key, $default));
     }
 
     /**
+     * The ACTIVE account context the dispatch seats, narrowed to the
+     * factory's tenant/peer scope when one is set (W-09).
+     */
+    private function currentContext(): ?RelayContext
+    {
+        return $this->scope === null
+            ? $this->activeAccount->current()
+            : $this->activeAccount->currentFor($this->scope);
+    }
+
+    /**
+     * The ACTIVE generate state the dispatch re-seats on, narrowed to the
+     * factory's tenant/peer scope when one is set (W-09) — a switch in the
+     * GLOBAL or another tenant's scope does not bump it.
+     */
+    private function currentGenerationScoped(): int
+    {
+        return $this->scope === null
+            ? $this->activeAccount->currentGeneration()
+            : $this->activeAccount->currentGenerationFor($this->scope);
+    }
+
+    /**
      * The vault dispatch callable: re-seats on account switch (generation
-     * change), then runs the outbound RelayMessage through the onion into
-     * the RelayTerminal and hands back the decoded result array. When a
-     * ReadOnlyScope was injected, the closure is wrapped in
-     * ReadOnlyVaultDispatch — a read-only scope (Laravel-user session) is
-     * enforced against the READ-ONLY allow-list, while an unmarked scope
-     * passes every RPC through unchanged.
+     * change within THIS factory's scope), then runs the outbound
+     * RelayMessage through the onion into the RelayTerminal and hands back
+     * the decoded result array. When a ReadOnlyScope was injected, the
+     * closure is wrapped in ReadOnlyVaultDispatch — a read-only scope
+     * (Laravel-user session) is enforced against the READ-ONLY allow-list,
+     * while an unmarked scope passes every RPC through unchanged.
      *
      * @return callable(string $method, array<string, mixed> $params): array<string, mixed>
      */
     public function dispatch(): callable
     {
         $inner = function (string $method, array $params): array {
-            $ctx = $this->activeAccount->current();
-            $generation = $this->activeAccount->currentGeneration();
+            $ctx = $this->currentContext();
+            $generation = $this->currentGenerationScoped();
 
             if ($ctx === null) {
-                throw new RuntimeException('relay vault terminal: no active account — call RelayActiveAccount::switchTo first');
+                throw new RuntimeException('relay vault terminal: no active account — call RelayActiveAccount::switchFor first');
             }
 
             if ($generation !== $this->seatedGeneration || $this->terminal === null) {
@@ -119,11 +154,13 @@ final class RelayVaultTerminalFactory
 
     /**
      * The generation stored by RelayActiveAccount — consumers poll it
-     * (alongside current()) on every dispatch to detect an account switch.
+     * (alongside current()) on every dispatch to detect an account switch
+     * within THIS factory's tenant/peer scope (W-09: without a scope this is
+     * exactly the legacy GLOBAL generation).
      */
     public function currentGeneration(): int
     {
-        return $this->activeAccount->currentGeneration();
+        return $this->currentGenerationScoped();
     }
 
     /**

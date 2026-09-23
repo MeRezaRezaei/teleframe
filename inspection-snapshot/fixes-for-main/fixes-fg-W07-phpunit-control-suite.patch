@@ -1,0 +1,13 @@
+diff --git a/phpunit.xml.dist b/phpunit.xml.dist
+index 272bd96..75991a3 100644
+--- a/phpunit.xml.dist
++++ b/phpunit.xml.dist
+@@ -63,6 +63,8 @@
+         </testsuite>
+         <testsuite name="Teleframe">
+             <directory>tests/Teleframe</directory>
++        </testsuite>
++        <testsuite name="Control">
+             <directory>tests/Control</directory>
+         </testsuite>
+     </testsuites>

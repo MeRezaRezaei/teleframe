@@ -1,0 +1,41 @@
+# MAIN-TREE baseline — MUST stay byte-identical when inspection ends.
+# Captured 2026-09-22 ~14:39 from /home/me/Documents/projects/teleframe
+# (read-only `git status --short`), before ANY inspection work. This proves
+# the inspection never interrupted the other agent.
+
+ M bin/build-tgweb.sh
+ M bin/standalone-smoke.php
+ M docs/handlers.md
+ M docs/verbatim-coverage.md
+ M docs/verbatim-goals.md
+ M docs/verbatim-report.md
+ M docs/verbatim.md
+ M phpunit.xml.dist
+ M src/Laravel/Console/DaemonCommand.php
+ M src/Laravel/Console/RelayCommand.php
+ M src/Laravel/Http/Controllers/TelegramWebController.php
+ M src/Laravel/Providers/TeleframeServiceProvider.php
+ M src/Teleframe/Daemon/Daemon.php
+ M src/Teleframe/Handler/Handler.php
+ M src/Teleframe/Handler/HandlerRegistry.php
+ M src/Teleframe/Teleframe.php
+ M tests/Handler/HandlerRegistryTest.php
+ M tests/Schema/MySqlDialPortabilityTest.php
+ M tgweb-patches/0001-getdc-host-override.patch
+ M tgweb-patches/0002-relay-server-key.patch
+ M tgweb-patches/README.md
+?? bin/live-hot-reload-proof.php
+?? docs/evidence/
+?? docs/verbatim/2026-09-22-company-account-hot-reload-listen-react.md
+?? src/Laravel/Migrations/2026_09_22_000100_create_tf_accounts_table.php
+?? src/Laravel/Models/TfAccount.php
+?? src/Teleframe/AccountLifecycle/
+?? storage/
+?? tests/Control/
+?? tests/Handler/ObserveApiTest.php
+?? tests/Handler/ObserveBotKindTest.php
+?? tests/Ingest/HotReloadLiveTest.php
+?? tests/Ingest/MirrorIngesterFactoryRoutingCacheTest.php
+?? tests/Laravel/Http/TelegramWebControllerTest.php
+?? tests/Laravel/Models/
+?? tgweb-patches/0003-relay-config-channel.patch

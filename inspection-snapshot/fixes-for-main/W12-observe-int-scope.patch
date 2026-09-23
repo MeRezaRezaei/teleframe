@@ -1,0 +1,63 @@
+diff --git a/src/Teleframe/Teleframe.php b/src/Teleframe/Teleframe.php
+index d186ddb..9acf22f 100644
+--- a/src/Teleframe/Teleframe.php
++++ b/src/Teleframe/Teleframe.php
+@@ -338,6 +338,13 @@ final class Teleframe
+             ? $kind
+             : self::KIND_ANY;
+ 
++        // W-12: `observe()` accepts int|string (string = the '*' wildcard).
++        // A numeric-string scope ('7') previously never matched the int
++        // accountId under strict !==; normalize any non-'*' scope to int so
++        // the documented int scope contract holds regardless of how the
++        // caller spelled it.
++        $accountId = $accountId === '*' ? '*' : (int) $accountId;
++
+         return function (Update $update) use ($accountId, $handler, $kind): mixed {
+             if ($accountId !== '*' && $update->accountId !== $accountId) {
+                 return null;
+diff --git a/tests/Handler/ObserveApiTest.php b/tests/Handler/ObserveApiTest.php
+index 15b4925..6669b94 100644
+--- a/tests/Handler/ObserveApiTest.php
++++ b/tests/Handler/ObserveApiTest.php
+@@ -70,6 +70,40 @@ final class ObserveApiTest extends IngestTestCase
+         self::assertSame([7, 8, 9], $seen);
+     }
+ 
++    public function test_observe_accepts_a_numeric_string_scope_like_the_int_form(): void
++    {
++        $seen = [];
++        $this->teleframe->observe('7', function (Update $u) use (&$seen): void {
++            $seen[] = $u->accountId;
++        });
++
++        $results = $this->teleframe->run([
++            ['update' => ['_' => 'updateNewMessage'], 'account_id' => 7, 'ts' => 300],
++            ['update' => ['_' => 'updateNewMessage'], 'account_id' => 8, 'ts' => 301],
++            ['update' => ['_' => 'updateNewMessage'], 'account_id' => 7, 'ts' => 302],
++        ]);
++
++        self::assertSame([7, 7], $seen, 'numeric-string scope must behave exactly like the int scope');
++        self::assertNull($results[1], 'the foreign-account frame is skipped');
++    }
++
++    public function test_observe_numeric_string_and_wildcard_scope_agree_with_the_int_forms(): void
++    {
++        $seen = [];
++        $this->teleframe->observe('7', function (Update $u) use (&$seen): void {
++            $seen[] = 'n';
++        });
++        $this->teleframe->observe(7, function (Update $u) use (&$seen): void {
++            $seen[] = 'i';
++        });
++
++        $this->teleframe->run([
++            ['update' => ['_' => 'updateNewMessage'], 'account_id' => 7, 'ts' => 400],
++        ]);
++
++        self::assertCount(1, $seen, 'first-match-wins: int and numeric-string are the SAME scope — a single registration fires');
++    }
++
+     public function test_observe_handles_string_callables_resolved_from_container(): void
+     {
+         $this->app->instance(RecordObserver::class, new RecordObserver);

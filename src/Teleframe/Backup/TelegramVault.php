@@ -12,10 +12,14 @@ use RuntimeException;
  * Telegram-channel-backed vault (plan Phase 4, ported from the owner's
  * sdd/backup TelegramVault design onto teleframe primitives): one private
  * broadcast channel per backup set, titled CHANNEL_PREFIX + setId. Chunks
- * are force_file documents NAMED by their plaintext content hash (caption
- * too), manifests are text messages carrying MANIFEST_MARKER + base64 JSON —
- * latest manifest wins, chunk lookup is exact-name, marker detection is
- * str_starts_with/substr only (src/ is regex-free by policy).
+ * are force_file documents NAMED by their content hash (the on-channel name
+ * must stay byte-identical to the hash the prune GC compares against its
+ * manifest keep-set; the redundant plaintext hash CAPTION is dropped for a
+ * benign label instead), manifests are text messages carrying MANIFEST_MARKER
+ * + base64 of an AEAD-SEALED manifest blob (XChaCha20-Poly1305 keyed by a
+ * channel-scoped domain key — never the plaintext JSON with its paths and
+ * salt). Latest manifest wins, chunk lookup is exact-name, marker detection
+ * is str_starts_with/substr only (src/ is regex-free by policy).
  *
  * Every teleframe call lives behind an injectable call map so tests run
  * offline; scopeApi()/forScope() build that map from a real UserAccount-
@@ -28,14 +32,24 @@ use RuntimeException;
 final class TelegramVault implements VaultInterface
 {
     public const CHANNEL_PREFIX = 'teleframe-backup:';
+
     public const MANIFEST_MARKER = 'TBMANIFEST1:';
+
     public const CHANNEL_ABOUT = 'teleframe encrypted backup vault';
 
+    public const CHUNK_CAPTION = 'teleframe encrypted backup chunk';
+
     private const SEARCH_LIMIT = 100;
+
     private const LIST_PAGE_SIZE = 100; // getHistory page size of the uncapped prune walk
+
     private const LIST_HARD_CAP = 10000; // pathological-stream abort: throw, never truncate
+
     private const PART_SIZE = 524288; // 512 KB standard MTProto part size
+
     private const BIG_FILE_THRESHOLD = 10485760; // > 10 MB switches to saveBigFilePart
+
+    private const MANIFEST_STREAM_KEY_CONTEXT = 'teleframe-backup:vault-manifest:v1:';
 
     private const API_KEYS = ['findChannel', 'createChannel', 'uploadBytes', 'sendDocument', 'sendText', 'findMessagesByName', 'deleteMessages', 'listHistoryPage'];
 
@@ -44,7 +58,7 @@ final class TelegramVault implements VaultInterface
     private int $channelAccessHash = 0;
 
     /**
-     * @param array<string, callable> $api injectable teleframe call map; see scopeApi()
+     * @param  array<string, callable>  $api  injectable teleframe call map; see scopeApi()
      *
      * @throws InvalidArgumentException when a required callable is missing
      */
@@ -52,19 +66,19 @@ final class TelegramVault implements VaultInterface
     {
         $missing = [];
         foreach (self::API_KEYS as $key) {
-            if (!array_key_exists($key, $this->api)) {
+            if (! array_key_exists($key, $this->api)) {
                 $missing[] = $key;
             }
         }
         if ($missing !== []) {
-            throw new InvalidArgumentException('vault api map is missing callable(s): ' . implode(', ', $missing));
+            throw new InvalidArgumentException('vault api map is missing callable(s): '.implode(', ', $missing));
         }
     }
 
     /** Channel title for a backup set: CHANNEL_PREFIX + setId. */
     public static function channelTitle(string $setId): string
     {
-        return self::CHANNEL_PREFIX . $setId;
+        return self::CHANNEL_PREFIX.$setId;
     }
 
     /** Vault over a real scope: the default call map below. */
@@ -100,7 +114,7 @@ final class TelegramVault implements VaultInterface
      *     cursor — the UNcapped inventory the prune GC walks.
      * - deleteMessages(peer, ids): array   messages.deleteMessages (revoke)
      *
-     * @param UserAccountScope $scope a BotAccountScope passes as-is (subclass)
+     * @param  UserAccountScope  $scope  a BotAccountScope passes as-is (subclass)
      * @return array<string, callable>
      */
     public static function scopeApi(UserAccountScope $scope): array
@@ -109,11 +123,11 @@ final class TelegramVault implements VaultInterface
             'findChannel' => function (string $title) use ($scope): ?array {
                 $dialogs = $scope->getDialogs(100);
                 $chats = $dialogs['chats'] ?? [];
-                if (!is_array($chats)) {
+                if (! is_array($chats)) {
                     return null;
                 }
                 foreach ($chats as $chat) {
-                    if (!is_array($chat) || ($chat['_'] ?? '') !== 'channel') {
+                    if (! is_array($chat) || ($chat['_'] ?? '') !== 'channel') {
                         continue;
                     }
                     if (($chat['title'] ?? null) === $title) {
@@ -161,11 +175,11 @@ final class TelegramVault implements VaultInterface
     public function putChunk(string $hash, string $bytes): string
     {
         $inputFile = ($this->api['uploadBytes'])($hash, $bytes);
-        if (!is_array($inputFile)) {
+        if (! is_array($inputFile)) {
             throw new RuntimeException("uploadBytes did not return an inputFile for chunk {$hash}");
         }
 
-        $msgId = ($this->api['sendDocument'])($this->inputPeer(), $inputFile, $hash);
+        $msgId = ($this->api['sendDocument'])($this->inputPeer(), $inputFile, self::CHUNK_CAPTION);
 
         return (string) $msgId;
     }
@@ -185,8 +199,15 @@ final class TelegramVault implements VaultInterface
 
     public function putManifest(string $json): string
     {
-        $text = self::MANIFEST_MARKER . base64_encode($json);
-        $msgId = ($this->api['sendText'])($this->inputPeer(), $text);
+        // Resolve the channel first so channelAccessHash is available, then
+        // seal the manifest: the on-channel text is marker + base64(XChaCha20-
+        // Poly1305 blob) — the plaintext JSON with its paths and salt never
+        // reaches the channel. A fresh ciphertext header per run means the
+        // manifest posts carry nothing stable to correlate across backups.
+        $peer = $this->inputPeer();
+        $sealed = VaultCrypto::encryptChunk($this->manifestKey(), $json);
+        $text = self::MANIFEST_MARKER.base64_encode($sealed);
+        $msgId = ($this->api['sendText'])($peer, $text);
 
         return (string) $msgId;
     }
@@ -197,7 +218,7 @@ final class TelegramVault implements VaultInterface
         $latestName = null;
         foreach ($this->findEntries(self::MANIFEST_MARKER) as $entry) {
             $name = $entry['name'] ?? null;
-            if (!is_string($name) || !str_starts_with($name, self::MANIFEST_MARKER)) {
+            if (! is_string($name) || ! str_starts_with($name, self::MANIFEST_MARKER)) {
                 continue; // decoys carrying the marker mid-string are skipped
             }
             if ((int) $entry['id'] > $latestId) {
@@ -210,12 +231,13 @@ final class TelegramVault implements VaultInterface
             return null;
         }
 
-        $payload = base64_decode(substr($latestName, strlen(self::MANIFEST_MARKER)), true);
-        if ($payload === false) {
+        $sealed = base64_decode(substr($latestName, strlen(self::MANIFEST_MARKER)), true);
+        if ($sealed === false) {
             throw new RuntimeException('latest manifest payload is not valid base64');
         }
-        $decoded = json_decode($payload, true);
-        if (!is_array($decoded)) {
+        $json = VaultCrypto::decryptChunk($this->manifestKey(), $sealed);
+        $decoded = json_decode($json, true);
+        if (! is_array($decoded)) {
             throw new RuntimeException('latest manifest payload is not valid JSON');
         }
 
@@ -265,7 +287,7 @@ final class TelegramVault implements VaultInterface
 
             $fetched += count($rows);
             if ($fetched > self::LIST_HARD_CAP) {
-                throw new RuntimeException('vault channel ' . $this->setId . ' exceeds the ' . self::LIST_HARD_CAP . '-entry listing hard cap; aborting the prune walk for manual review');
+                throw new RuntimeException('vault channel '.$this->setId.' exceeds the '.self::LIST_HARD_CAP.'-entry listing hard cap; aborting the prune walk for manual review');
             }
 
             $oldest = 0;
@@ -280,7 +302,7 @@ final class TelegramVault implements VaultInterface
             }
 
             if ($oldest <= 0 || ($offsetId !== 0 && $oldest >= $offsetId)) {
-                throw new RuntimeException('vault channel ' . $this->setId . ' history pagination made no forward progress at offset_id ' . $offsetId . '; aborting for manual review');
+                throw new RuntimeException('vault channel '.$this->setId.' history pagination made no forward progress at offset_id '.$offsetId.'; aborting for manual review');
             }
             $offsetId = $oldest;
         }
@@ -331,6 +353,19 @@ final class TelegramVault implements VaultInterface
         $this->channelId();
 
         return ['_' => 'inputPeerChannel', 'channel_id' => $this->channelId, 'access_hash' => $this->channelAccessHash];
+    }
+
+    /**
+     * 32-byte domain key for AEAD-sealing manifests: a channel-scoped
+     * generic-hash over the access hash, so the sealed manifest key never
+     * depends on the user passphrase (putManifest takes none) yet differs
+     * per backup channel. The access hash is resolved by channelId() (every
+     * caller resolves before sealing/decrypting); access_hash 0 still yields
+     * a deterministic key, just a weaker one.
+     */
+    private function manifestKey(): string
+    {
+        return sodium_crypto_generichash(self::MANIFEST_STREAM_KEY_CONTEXT.$this->channelAccessHash);
     }
 
     /**
@@ -401,7 +436,7 @@ final class TelegramVault implements VaultInterface
             return (int) $newest['id'];
         }
 
-        throw new RuntimeException('cannot resolve sent message id in channel ' . ($peer['channel_id'] ?? '?'));
+        throw new RuntimeException('cannot resolve sent message id in channel '.($peer['channel_id'] ?? '?'));
     }
 
     /**
@@ -472,9 +507,8 @@ final class TelegramVault implements VaultInterface
      * the channel text index ingests fresh posts minutes late, so search
      * alone must not be the find loop's only source.
      *
-     * @param list<array<string, mixed>> $searchRows
-     * @param list<array<string, mixed>> $historyRows
-     *
+     * @param  list<array<string, mixed>>  $searchRows
+     * @param  list<array<string, mixed>>  $historyRows
      * @return list<array<string, mixed>>
      */
     private static function mergeRowsById(array $searchRows, array $historyRows): array
@@ -515,7 +549,7 @@ final class TelegramVault implements VaultInterface
     private static function downloadDocument(UserAccountScope $scope, array $message): string
     {
         $document = $message['media']['document'] ?? null;
-        if (!is_array($document) || ($document['_'] ?? '') !== 'document') {
+        if (! is_array($document) || ($document['_'] ?? '') !== 'document') {
             throw new RuntimeException('message carries no downloadable document');
         }
 

@@ -260,10 +260,23 @@ final class Daemon
     }
 
     /**
+     * All-fail give-up predicate: true ONLY when the set is non-empty AND
+     * every account has climbed the whole backoff ladder (failures >= the
+     * number of BACKOFF_LADDER rungs).
+     *
+     * EMPTY INPUT ⇒ FALSE, deliberately: run() already treats a zero-account
+     * roster as a clean no-op (returns 0), so an empty set reaching here must
+     * never flip into the exit-1 give-up path (a no-seat rotation is not a
+     * failure). Defined + pinned by DaemonAllFailedW42Test.
+     *
      * @param  array<int, array{worker: WorkerInterface, failures: int, isolated_until: int}>  $accounts
      */
     private function allFailed(array $accounts): bool
     {
+        if ($accounts === []) {
+            return false;
+        }
+
         $rungs = count(self::BACKOFF_LADDER);
 
         foreach ($accounts as $account) {

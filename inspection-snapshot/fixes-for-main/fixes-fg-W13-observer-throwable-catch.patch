@@ -1,0 +1,25 @@
+diff --git a/src/Teleframe/AccountLifecycle/AccountLifecycleObserver.php b/src/Teleframe/AccountLifecycle/AccountLifecycleObserver.php
+index 5380e4e..f1395ff 100644
+--- a/src/Teleframe/AccountLifecycle/AccountLifecycleObserver.php
++++ b/src/Teleframe/AccountLifecycle/AccountLifecycleObserver.php
+@@ -9,7 +9,6 @@ use Illuminate\Contracts\Events\Dispatcher;
+ use MeRezaRezaei\Teleframe\Bus\RedisConnectionContract;
+ use MeRezaRezaei\Teleframe\Bus\StreamSchema;
+ use MeRezaRezaei\Teleframe\Laravel\Models\TfAccount;
+-use RuntimeException;
+ 
+ /**
+  * Account lifecycle observer (Cycle-4 RFC, sub-item 2) — the "hot event"
+@@ -92,8 +91,10 @@ final class AccountLifecycleObserver
+                 'account_id' => (int) $account->id,
+                 'change' => $change,
+             ], JSON_THROW_ON_ERROR));
+-        } catch (RuntimeException) {
+-            // Bus redis down mid-publish — the reload signal is best-effort.
++        } catch (\Throwable) {
++            // Bus redis down mid-publish (predis ConnectionException, phpredis
++            // RedisException, …) — the reload signal is best-effort; an account
++            // write must never hard-fail on the bus (W-13).
+         }
+     }
+ 

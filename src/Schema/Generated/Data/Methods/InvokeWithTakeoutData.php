@@ -19,7 +19,6 @@ final class InvokeWithTakeoutData extends Data
     }
 
     public function __construct(
-    public mixed ${X,
     public int $takeoutId,
     public mixed $query,
     ) {

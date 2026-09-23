@@ -64,7 +64,7 @@ final class SchemaRegenerator
     }
 
     /**
-     * @return array{counts: array{types:int,constructors:int,methods:int,files:int,tables:int,fks:int}, manifest: array, ship?: array{namespaces:list<string>,count:int,dir:string}}
+     * @return array{counts: array{types:int,constructors:int,methods:int,files:int,tables:int,fks:int}, manifest: array, ship?: array{namespaces:list<string>,count:int,dir:string,left:list<string>}}
      */
     public function regenerate(string $schemasDir, string $outputDir): array
     {
@@ -136,11 +136,39 @@ final class SchemaRegenerator
      *
      * @param  array<string,string>  $tableMap  constructor/child/route table => migration filename
      * @param  array<string,string>  $migFiles  migration filename => content
-     * @return array{namespaces:list<string>,count:int,dir:string}
+     * @return array{namespaces:list<string>,count:int,dir:string,left:list<string>}
      */
     /** Ship-exempt migrations the owning app checks in (ShipDialGoldenTest
-     *  mirrors this contract): the ship purge must never delete them. */
-    private const APP_OWNED_MIGRATIONS = ['2026_09_08_000100_create_tl_user_bindings_table.php', '2026_09_09_000200_create_telegram_apps_table.php', '2026_09_09_000201_create_telegram_accounts_table.php', '2026_09_14_000000_add_user_id_to_telegram_accounts_table.php'];
+     *  mirrors this contract): the ship purge must NEVER delete them.
+     *  Mirrors ShipDialGoldenTest::APP_OWNED_MIGRATIONS plus the W-04
+     *  victim tf_accounts migration (W-04 finding e: register the filename
+     *  before merge). */
+    private const APP_OWNED_MIGRATIONS = [
+        '2026_09_08_000100_create_tl_user_bindings_table.php',
+        '2026_09_09_000200_create_telegram_apps_table.php',
+        '2026_09_09_000201_create_telegram_accounts_table.php',
+        '2026_09_14_000000_add_user_id_to_telegram_accounts_table.php',
+        '2026_09_14_000001_create_tg_update_routing_table.php',
+        '2026_09_22_000100_create_tf_accounts_table.php',
+    ];
+
+    /** Substring of CodeWriter::BANNER ('// GENERATED — do not edit; run
+     *  artisan teleframe:regenerate') that marks a file as a regenerable
+     *  pipeline artifact. A hand-authored migration never carries it and
+     *  must never be purged (W-04): unmatched files are warned + left. */
+    private const GENERATED_BANNER = 'GENERATED — do not edit';
+
+    private bool $pruneStaleGenerated = false;
+
+    /** W-04: opt-in sweep of stale GENERATED-banner migrations left in the
+     *  ship dir. Default (false) never deletes any file outside the ship
+     *  set or allow-list — it warns loudly and leaves them in place. */
+    public function prune(bool $prune = true): self
+    {
+        $this->pruneStaleGenerated = $prune;
+
+        return $this;
+    }
 
     /** Safety gate: refuse to wipe the generated tree when the ctor count
      *  drifts by more than this ratio vs. the committed manifest (pass
@@ -150,32 +178,59 @@ final class SchemaRegenerator
     private function shipMigrations(TlScheme $combined, array $migFiles, string $outputDir): array
     {
         $dir = $outputDir.'/src/Laravel/Migrations';
-        $preserved = [];
-        if (is_dir($dir)) {
-            foreach (glob($dir.'/*.php') as $file) {
-                $name = basename($file);
-                if (in_array($name, self::APP_OWNED_MIGRATIONS, true)) {
-                    $preserved[$name] = file_get_contents($file);
+        if (! is_dir($dir)) {
+            mkdir($dir, 0775, true);
+        }
+
+        // Safe purge (W-04): never a wholesale removeTree — classify each
+        // existing file: ship-set rewrite > allow-listed preserve > stale
+        // generated (banner) unlink ONLY when prune() opted in >
+        // unrecognized hand-authored warn+leave. Default: anything unmatched
+        // is warned loudly and left in place; nothing outside the ship set
+        // or allow-list is ever silently deleted.
+        $left = [];
+        $existing = glob($dir.'/*.php') ?: [];
+        foreach ($existing as $file) {
+            $name = basename($file);
+            if (isset($migFiles[$name])) {
+                file_put_contents($file, $migFiles[$name]);
+                unset($migFiles[$name]);
+            } elseif (in_array($name, self::APP_OWNED_MIGRATIONS, true)) {
+                continue;
+            } elseif (str_contains((string) file_get_contents($file), self::GENERATED_BANNER)) {
+                if ($this->pruneStaleGenerated) {
+                    unlink($file);
+                } else {
+                    $left[] = $name;
+                    error_log(sprintf(
+                        '[teleframe][W-04] leaving GENERATED stale migration in place (pass --prune to sweep regenerable artifacts): %s',
+                        $name,
+                    ), 4);
                 }
+            } else {
+                $left[] = $name;
+                error_log(sprintf(
+                    '[teleframe][W-04] leaving unrecognized hand-authored migration in place (not in ship set, not allow-listed, no GENERATED banner): %s',
+                    $name,
+                ), 4);
             }
         }
-        self::removeTree($dir);
-        mkdir($dir, 0775, true);
 
-        // Ship all domain table migrations + route table (TDLib-style: ~14 files total)
+        // Any freshly shipped entries not already on disk.
         $shipped = [];
-        foreach ($migFiles as $file => $content) {
-            $shipped[$file] = $content;
-        }
-        ksort($shipped);
-        foreach ($shipped as $name => $content) {
+        ksort($migFiles);
+        foreach ($migFiles as $name => $content) {
+            $shipped[$name] = $content;
             file_put_contents($dir.'/'.$name, $content);
         }
-        foreach ($preserved as $name => $content) {
-            file_put_contents($dir.'/'.$name, $content);
-        }
+        sort($left);
 
-        return ['namespaces' => $this->shipNamespaces ?? [], 'count' => count($shipped), 'dir' => $dir];
+        return [
+            'namespaces' => $this->shipNamespaces ?? [],
+            'count' => count($shipped),
+            'dir' => $dir,
+            'left' => $left,
+        ];
     }
 
     /** @param list<string> $files */

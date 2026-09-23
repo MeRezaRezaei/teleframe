@@ -19,7 +19,6 @@ final class InvokeWithApnsSecretData extends Data
     }
 
     public function __construct(
-    public mixed ${X,
     public string $nonce,
     public string $secret,
     public mixed $query,

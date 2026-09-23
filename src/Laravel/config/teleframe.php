@@ -331,6 +331,12 @@ return [
         'bucket_prefix' => env('TELEFRAME_TSTORE_BUCKET_PREFIX', 'teleframe-store:'),
         'premium' => (bool) env('TELEFRAME_TSTORE_PREMIUM', false),
         'queue' => env('TELEFRAME_TSTORE_QUEUE', 'sync'),
+        // AMQP creds default to RabbitMQ's stock guest/guest for local dev.
+        // W-27: in non-dev environments the host app MUST validate these and
+        // fail fast (clear exception) before `teleframe:tstore work` dials the
+        // broker — guest/guest must never reach production. Set
+        // TELEFRAME_TSTORE_AMQP_USER/PASSWORD explicitly (or use a dedicated
+        // broker identity) outside local development.
         'amqp' => [
             'host' => env('TELEFRAME_TSTORE_AMQP_HOST', '127.0.0.1'),
             'port' => (int) env('TELEFRAME_TSTORE_AMQP_PORT', 5672),

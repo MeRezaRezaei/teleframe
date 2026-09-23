@@ -19,7 +19,6 @@ final class InvokeWithLayerData extends Data
     }
 
     public function __construct(
-    public mixed ${X,
     public int $layer,
     public mixed $query,
     ) {

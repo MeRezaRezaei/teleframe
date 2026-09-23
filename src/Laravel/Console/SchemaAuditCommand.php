@@ -28,12 +28,13 @@ class SchemaAuditCommand extends Command
     {
         $root = self::root();
         $schemaDir = self::schemaDir();
-        $tmp = sys_get_temp_dir() . '/teleframe-schema-audit-' . bin2hex(random_bytes(6));
+        $tmp = sys_get_temp_dir().'/teleframe-schema-audit-'.bin2hex(random_bytes(6));
 
         $failure = self::regenerateTo($tmp);
         if ($failure !== null) {
             $this->line("<error>Schema regeneration failed: {$failure}</error>");
             self::cleanup($tmp);
+
             return 1;
         }
 
@@ -47,7 +48,7 @@ class SchemaAuditCommand extends Command
         self::cleanup($tmp);
 
         if ($this->option('write')) {
-            file_put_contents("{$schemaDir}/audit-report.md", $report . "\n");
+            file_put_contents("{$schemaDir}/audit-report.md", $report."\n");
             $this->line('<info>Report written to schema/audit-report.md</info>');
         }
 
@@ -71,7 +72,7 @@ class SchemaAuditCommand extends Command
      */
     public static function schemaDir(): string
     {
-        return self::root() . '/src/Schema/schema';
+        return self::root().'/src/Schema/schema';
     }
 
     /**
@@ -86,12 +87,12 @@ class SchemaAuditCommand extends Command
         $root = self::root();
 
         return [
-            ['name' => 'method-schema', 'bin' => $root . '/bin/generate-method-schema.php'],
-            ['name' => 'botapi-schema', 'bin' => $root . '/bin/generate-botapi-schema.php'],
-            ['name' => 'method-builders', 'bin' => $root . '/bin/generate-method-builders.php'],
-            ['name' => 'skill-files', 'bin' => $root . '/bin/generate-skill-files.php'],
-            ['name' => 'rpc-catalog', 'bin' => $root . '/bin/generate-rpc-catalog.php'],
-            ['name' => 'userscope-schema', 'bin' => $root . '/bin/generate-userscope-schema.php'],
+            ['name' => 'method-schema', 'bin' => $root.'/bin/generate-method-schema.php'],
+            ['name' => 'botapi-schema', 'bin' => $root.'/bin/generate-botapi-schema.php'],
+            ['name' => 'method-builders', 'bin' => $root.'/bin/generate-method-builders.php'],
+            ['name' => 'skill-files', 'bin' => $root.'/bin/generate-skill-files.php'],
+            ['name' => 'rpc-catalog', 'bin' => $root.'/bin/generate-rpc-catalog.php'],
+            ['name' => 'userscope-schema', 'bin' => $root.'/bin/generate-userscope-schema.php'],
         ];
     }
 
@@ -102,7 +103,7 @@ class SchemaAuditCommand extends Command
     public static function regenerateTo(string $outDir): ?string
     {
         $root = self::root();
-        if (!is_dir($outDir) && !mkdir($outDir, 0777, true) && !is_dir($outDir)) {
+        if (! is_dir($outDir) && ! mkdir($outDir, 0777, true) && ! is_dir($outDir)) {
             return "cannot create output dir {$outDir}";
         }
         foreach (['generate-method-schema.php', 'generate-botapi-schema.php'] as $generator) {
@@ -111,28 +112,68 @@ class SchemaAuditCommand extends Command
                 return "php bin/{$generator} exited {$result['exit']}: {$result['output']}";
             }
         }
+        self::stampBotapiLayer($outDir);
+
         return null;
     }
 
     /**
-     * @param array<string, mixed> $oldMtproto
-     * @param array<string, mixed> $newMtproto
-     * @param array<string, mixed> $oldBotapi
-     * @param array<string, mixed> $newBotapi
+     * W-43: the botapi generator emits the envelope without the top-level
+     * `layer` key (only the mtproto generator knows the telegram layer).
+     * Stamp `layer` = the freshly generated mtproto artifact's layer into
+     * methods-botapi.json (placed right after `api`, mirroring the mtproto
+     * envelope key order). Re-runs are byte-stable (idempotent no-op when
+     * the layer already matches). Returns true when a stamp was written.
+     */
+    public static function stampBotapiLayer(string $dir): bool
+    {
+        $mtproto = self::loadArtifact("{$dir}/methods-mtproto.json");
+        $layer = $mtproto['layer'] ?? null;
+        if (! is_int($layer) || $layer <= 0) {
+            return false;
+        }
+        $path = "{$dir}/methods-botapi.json";
+        $botapi = json_decode((string) file_get_contents($path), true);
+        if (! is_array($botapi) || ! isset($botapi['api'])) {
+            throw new RuntimeException("cannot decode botapi artifact {$path}");
+        }
+        if (($botapi['layer'] ?? null) === $layer) {
+            return false;
+        }
+        $stamped = [];
+        foreach ($botapi as $key => $value) {
+            if ($key === 'layer') {
+                continue;
+            }
+            $stamped[$key] = $value;
+            if ($key === 'api') {
+                $stamped['layer'] = $layer;
+            }
+        }
+        file_put_contents($path, json_encode($stamped, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)."\n");
+
+        return true;
+    }
+
+    /**
+     * @param  array<string, mixed>  $oldMtproto
+     * @param  array<string, mixed>  $newMtproto
+     * @param  array<string, mixed>  $oldBotapi
+     * @param  array<string, mixed>  $newBotapi
      */
     public static function buildReport(array $oldMtproto, array $newMtproto, array $oldBotapi, array $newBotapi): string
     {
         return implode("\n\n", [
-            '# Schema audit report — ' . date('Y-m-d H:i:s T'),
+            '# Schema audit report — '.date('Y-m-d H:i:s T'),
             SchemaDiffer::reportSection('mtproto', $oldMtproto, $newMtproto),
             SchemaDiffer::reportSection('bot-http', $oldBotapi, $newBotapi),
-        ]) . "\n";
+        ])."\n";
     }
 
     /**
      * True when any diff reports added/removed/changed methods or a layer bump.
      *
-     * @param array{added: list<string>, removed: list<string>, changed: list<string>, layer: int|null} ...$diffs
+     * @param  array{added: list<string>, removed: list<string>, changed: list<string>, layer: int|null}  ...$diffs
      */
     public static function anyDifference(array ...$diffs): bool
     {
@@ -141,6 +182,7 @@ class SchemaAuditCommand extends Command
                 return true;
             }
         }
+
         return false;
     }
 
@@ -150,9 +192,10 @@ class SchemaAuditCommand extends Command
     public static function loadArtifact(string $path): array
     {
         $decoded = json_decode((string) file_get_contents($path), true);
-        if (!is_array($decoded)) {
-            throw new \RuntimeException("cannot decode artifact {$path}");
+        if (! is_array($decoded)) {
+            throw new RuntimeException("cannot decode artifact {$path}");
         }
+
         return $decoded;
     }
 
@@ -161,7 +204,7 @@ class SchemaAuditCommand extends Command
      * (php bin/generate-*.php). Exempted from the bin-only proc_open
      * policy in phpstan.neon.dist — see the comment there.
      *
-     * @param list<string> $command
+     * @param  list<string>  $command
      * @return array{exit: int, output: string}
      */
     public static function runProcess(array $command, ?string $cwd = null): array
@@ -172,7 +215,7 @@ class SchemaAuditCommand extends Command
             $pipes,
             $cwd,
         );
-        if (!is_resource($proc)) {
+        if (! is_resource($proc)) {
             return ['exit' => -1, 'output' => 'proc_open failed'];
         }
         fclose($pipes[0]);
@@ -181,12 +224,13 @@ class SchemaAuditCommand extends Command
         fclose($pipes[1]);
         fclose($pipes[2]);
         $exit = (int) proc_close($proc);
+
         return ['exit' => $exit, 'output' => trim($output)];
     }
 
     public static function cleanup(string $dir): void
     {
-        if (!is_dir($dir)) {
+        if (! is_dir($dir)) {
             return;
         }
         foreach (['methods-mtproto.json', 'methods-botapi.json'] as $file) {

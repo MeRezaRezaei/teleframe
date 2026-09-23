@@ -12,6 +12,16 @@ use DOMText;
 /**
  * Standard DOM-based HTML & MarkdownV2 Telegram MessageEntity Parser.
  * Uses PHP's native DOMDocument parser to handle nested and malformed tags cleanly.
+ *
+ * CONTRACT (W-17): both entity parsers share the same wire contract —
+ * `{'_' => 'messageEntity*', offset, length}` in UTF-16 code units, with
+ * `offset`/`length` as ints, `_` as the Telegram `MessageEntity` constructor
+ * name; text always travels with its entities so the two can never drift.
+ * This class is the DOM / MarkdownV2 token-stream side; the Message-layer
+ * adapter (conventional `spans()`, `html()`/`markdown()` delegation) lives in
+ * `MeRezaRezaei\Teleframe\Message\MarkdownEntityParser`. The Message layer's
+ * class was renamed away from `EntityParser` so neither the engine nor
+ * consumers can import the wrong one.
  */
 class EntityParser
 {
@@ -29,11 +39,11 @@ class EntityParser
         // Wrap in HTML5 UTF-8 wrapper for DOMDocument
         $doc = new DOMDocument('1.0', 'UTF-8');
         libxml_use_internal_errors(true);
-        $doc->loadHTML('<?xml encoding="UTF-8"><body>' . $html . '</body>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
+        $doc->loadHTML('<?xml encoding="UTF-8"><body>'.$html.'</body>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
         libxml_clear_errors();
 
         $body = $doc->getElementsByTagName('body')->item(0);
-        if (!$body) {
+        if (! $body) {
             return ['text' => strip_tags($html), 'entities' => []];
         }
 
@@ -78,6 +88,7 @@ class EntityParser
                 $plainText .= $nextChar;
                 $utf16Offset += self::getUtf16Length($nextChar);
                 $i++;
+
                 continue;
             }
 
@@ -116,6 +127,7 @@ class EntityParser
                     }
                     $entities[] = $entity;
                     $i = $closePos + 3;
+
                     continue;
                 }
             }
@@ -141,6 +153,7 @@ class EntityParser
                         'length' => $codeLen,
                     ];
                     $i = $closePos + 1;
+
                     continue;
                 }
             }
@@ -175,9 +188,10 @@ class EntityParser
                                 '_' => 'messageEntityCustomEmoji',
                                 'offset' => $startOffset,
                                 'length' => $altLen,
-                                'document_id' => (int)$emojiId,
+                                'document_id' => (int) $emojiId,
                             ];
                             $i = $closeParen + 1;
+
                             continue;
                         }
                     }
@@ -190,6 +204,7 @@ class EntityParser
                 for ($j = $i + 1; $j < $len; $j++) {
                     if ($chars[$j] === '\\') {
                         $j++;
+
                         continue;
                     }
                     if ($chars[$j] === ']') {
@@ -202,6 +217,7 @@ class EntityParser
                     for ($k = $closeBracket + 2; $k < $len; $k++) {
                         if ($chars[$k] === '\\') {
                             $k++;
+
                             continue;
                         }
                         if ($chars[$k] === ')') {
@@ -223,13 +239,14 @@ class EntityParser
                             'url' => $url,
                         ];
                         $i = $closeParen + 1;
+
                         continue;
                     }
                 }
             }
 
             // 6. Two-char delimiters: || (spoiler), __ (underline), ** (bold)
-            $twoChar = ($i + 1 < $len) ? ($c . $chars[$i + 1]) : '';
+            $twoChar = ($i + 1 < $len) ? ($c.$chars[$i + 1]) : '';
             if ($twoChar === '||' || $twoChar === '__' || $twoChar === '**') {
                 $type = match ($twoChar) {
                     '||' => 'messageEntitySpoiler',
@@ -262,6 +279,7 @@ class EntityParser
                     ];
                 }
                 $i += 2;
+
                 continue;
             }
 
@@ -298,6 +316,7 @@ class EntityParser
                     ];
                 }
                 $i++;
+
                 continue;
             }
 
@@ -308,7 +327,7 @@ class EntityParser
         }
 
         // Sort entities by start offset
-        usort($entities, fn($a, $b) => $a['offset'] <=> $b['offset']);
+        usort($entities, fn ($a, $b) => $a['offset'] <=> $b['offset']);
 
         return [
             'text' => $plainText,
@@ -343,7 +362,7 @@ class EntityParser
                         if ($tagName === 'a' && $child->hasAttribute('href')) {
                             $entity['url'] = $child->getAttribute('href');
                         } elseif ($tagName === 'tg-emoji' && $child->hasAttribute('emoji-id')) {
-                            $entity['document_id'] = (int)$child->getAttribute('emoji-id');
+                            $entity['document_id'] = (int) $child->getAttribute('emoji-id');
                         }
 
                         $entities[] = $entity;
@@ -376,6 +395,7 @@ class EntityParser
     public static function getUtf16Length(string $text): int
     {
         $utf16 = mb_convert_encoding($text, 'UTF-16LE', 'UTF-8');
+
         return strlen($utf16) / 2;
     }
 }

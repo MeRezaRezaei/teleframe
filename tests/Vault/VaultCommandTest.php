@@ -34,7 +34,7 @@ final class VaultCommandTest extends TestCase
 
         $this->artisan('teleframe:vault-list')
             ->expectsTable(['Label', 'api_id'], [['teleframe', '12345']])
-            ->expectsTable(['Label', 'Type', 'app_id', 'dc_id'], [['main', 'user', '1', '2']])
+            ->expectsTable(['Label', 'Type', 'Telegram ID', 'app_id', 'dc_id'], [['main', 'user', '—', '1', '2']])
             ->assertOk();
     }
 }

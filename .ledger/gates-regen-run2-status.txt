@@ -1,0 +1,4 @@
+ M docs/verbatim-goals.md
+ M docs/verbatim.md
+?? .ledger/
+?? inspection-snapshot/

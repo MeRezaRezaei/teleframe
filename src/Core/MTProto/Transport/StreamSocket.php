@@ -10,9 +10,54 @@ use RuntimeException;
 /**
  * Standard PHP Stream Socket Transport for Telegram MTProto.
  * Connects directly or tunnels through SOCKS5 / HTTP proxies using standard stream transports.
+ *
+ * TLS on the tunneled target stream is VERIFIED by default (verify_peer +
+ * verify_peer_name, with an optional explicit CA bundle). The
+ * TF_INSECURE_TLS=1 environment opt-out keeps proxy-tunneled development
+ * working against self-signed endpoints; it is off unless explicitly set.
  */
 class StreamSocket
 {
+    /** Recognized truthy values for the TF_INSECURE_TLS opt-out. */
+    private const INSECURE_TLS_TRUE = ['1', 'true', 'yes', 'on'];
+
+    /**
+     * Builds the SSL context options for the tunneled target stream.
+     *
+     * Verified by default: verify_peer + verify_peer_name are on, and the
+     * target's chain is checked against $cafile when given, else PHP's
+     * default CA store. The TF_INSECURE_TLS=1 opt-out disables both (the
+     * proxy-tunneled development path against self-signed endpoints).
+     *
+     * @param  string|null  $cafile  PEM bundle path for the tunneled target's
+     *                               certificate chain; null uses PHP's default store
+     * @return array{verify_peer: bool, verify_peer_name: bool, cafile?: string}
+     */
+    public static function tlsContextOptions(?string $cafile = null): array
+    {
+        if (self::insecureTlsEnabled()) {
+            return ['verify_peer' => false, 'verify_peer_name' => false];
+        }
+
+        $options = ['verify_peer' => true, 'verify_peer_name' => true];
+        if ($cafile !== null && $cafile !== '') {
+            $options['cafile'] = $cafile;
+        }
+
+        return $options;
+    }
+
+    /**
+     * Whether TLS peer verification is disabled for this process
+     * (TF_INSECURE_TLS=1/true/yes/on). Defaults to false — verification on.
+     */
+    public static function insecureTlsEnabled(): bool
+    {
+        $value = getenv('TF_INSECURE_TLS');
+
+        return is_string($value) && in_array(strtolower($value), self::INSECURE_TLS_TRUE, true);
+    }
+
     /**
      * Connects to a Telegram DC socket directly or via a SOCKS5 / HTTP CONNECT proxy.
      *
@@ -32,8 +77,12 @@ class StreamSocket
      * @param  bool  $tls  When true, the tunneled stream is upgraded with TLS via
      *                     stream_socket_enable_crypto() after the proxy handshake. TLS
      *                     wraps the tunneled target stream only — the connection to the
-     *                     proxy itself always stays plain TCP. Ignored for direct (no-proxy)
+     *                     proxy itself always stays plain TCP. The target is VERIFIED
+     *                     (verify_peer + verify_peer_name), against $cafile when given,
+     *                     unless TF_INSECURE_TLS is set. Ignored for direct (no-proxy)
      *                     connections.
+     * @param  string|null  $cafile  Explicit PEM CA bundle for the tunneled target's
+     *                               chain; null uses PHP's default CA store
      * @param  LoggerInterface|null  $logger  PSR-3 logger for socket.connect (optional, never stored as static state)
      * @return resource Writable stream socket
      */
@@ -43,16 +92,14 @@ class StreamSocket
         ?array $proxy = null,
         float $timeout = 10.0,
         bool $tls = false,
-        ?LoggerInterface $logger = null
+        ?LoggerInterface $logger = null,
+        ?string $cafile = null
     ) {
         $options = [
             'socket' => [
                 'tcp_nodelay' => true,
             ],
-            'ssl' => [
-                'verify_peer' => false,
-                'verify_peer_name' => false,
-            ],
+            'ssl' => self::tlsContextOptions($cafile),
         ];
 
         $context = stream_context_create($options);
@@ -97,7 +144,7 @@ class StreamSocket
      * the already-connected tunneled stream, never to the proxy connection itself.
      *
      * @param  array{type?: string, host?: string, port?: int, username?: string, password?: string}  $proxy
-     * @param  array{socket: array{tcp_nodelay: bool}, ssl: array{verify_peer: bool, verify_peer_name: bool}}  $options
+     * @param  array{socket: array{tcp_nodelay: bool}, ssl: array{verify_peer: bool, verify_peer_name: bool, cafile?: string}}  $options
      * @return resource Writable stream socket (tunneled through the proxy)
      */
     private static function connectViaProxy(

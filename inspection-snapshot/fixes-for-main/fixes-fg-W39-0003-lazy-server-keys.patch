@@ -1,0 +1,63 @@
+diff --git a/tgweb-patches/0003-relay-config-channel.patch b/tgweb-patches/0003-relay-config-channel.patch
+index 28be285..28c9654 100644
+--- a/tgweb-patches/0003-relay-config-channel.patch
++++ b/tgweb-patches/0003-relay-config-channel.patch
+@@ -92,14 +107,56 @@ index 520fc11..1e40caa 100644
+ -  const relayKey = getRelayServerKey();
+ -  if (relayKey) {
+ -    keys.set(relayKey.fingerprint, { n: relayKey.n, e: relayKey.e });
+++/**
+++ * Server-key map that materializes the lazily-derived relay key before EVERY
+++ * access: get, has, forEach, entries, keys, values and Symbol.iterator all
+++ * ensure it first, so membership and iteration can never miss it (W-39) —
+++ * callers are not limited to a strict get().
+++ */
+ +class RelayAwareServerKeys extends Map<bigint, { n: bigint; e: number }> {
+-+  override get(fingerprint: bigint) {
+++  private ensureRelayKey(): void {
+ +    const relayKey = getRelayServerKey();
+ +    if (relayKey) {
+ +      this.set(relayKey.fingerprint, { n: relayKey.n, e: relayKey.e });
+ +    }
+++  }
+++
+++  override get(fingerprint: bigint) {
+++    this.ensureRelayKey();
+ +    return super.get(fingerprint);
+-   }
+++  }
+++
+++  override has(fingerprint: bigint) {
+++    this.ensureRelayKey();
+++    return super.has(fingerprint);
+++  }
+++
+++  override forEach(callbackfn: (value: { n: bigint; e: number }, key: bigint, map: Map<bigint, { n: bigint; e: number }>) => void, thisArg?: unknown): void {
+++    this.ensureRelayKey();
+++    super.forEach(callbackfn, thisArg);
+++  }
+++
+++  override entries(): IterableIterator<[bigint, { n: bigint; e: number }]> {
+++    this.ensureRelayKey();
+++    return super.entries();
+++  }
+++
+++  override keys(): IterableIterator<bigint> {
+++    this.ensureRelayKey();
+++    return super.keys();
+++  }
+++
+++  override values(): IterableIterator<{ n: bigint; e: number }> {
+++    this.ensureRelayKey();
+++    return super.values();
+++  }
+++
+++  override [Symbol.iterator](): IterableIterator<[bigint, { n: bigint; e: number }]> {
+++    this.ensureRelayKey();
+++    return super[Symbol.iterator]();
+++  }
++  }
++ }
+ -  return keys;
+  }
+  

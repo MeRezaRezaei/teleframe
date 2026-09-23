@@ -19,7 +19,6 @@ final class InvokeWithBusinessConnectionData extends Data
     }
 
     public function __construct(
-    public mixed ${X,
     public string $connectionId,
     public mixed $query,
     ) {

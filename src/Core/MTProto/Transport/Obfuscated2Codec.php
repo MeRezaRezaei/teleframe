@@ -33,6 +33,13 @@ namespace MeRezaRezaei\Teleframe\Core\MTProto\Transport;
  * to-server cipher and keeps only bytes 56-64), so payload traffic continues
  * at keystream offset 64 in that direction. Straightforward string functions
  * only — zero regex, per the src/Core discipline.
+ *
+ * Auth note (W-10): this codec alone authenticates nobody — the "accept"
+ * mode is an anonymous byte proxy by itself. RelayServer supports an
+ * optional pre-header HMAC guard (acceptSecret / acceptToken) for raw TCP
+ * listeners; when the codec's parseHeader is used by a client leg without
+ * that guard, the listener must stay loopback-bound or be keyed, or it is
+ * an open proxy.
  */
 class Obfuscated2Codec
 {

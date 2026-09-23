@@ -69,22 +69,34 @@ final class SchemaRegeneratorTest extends TestCase
     public function test_regenerate_wipes_stale_outputs(): void
     {
         // Night W4: the wipe path is a shell-free recursive delete; stale
-        // files in nested generated trees (and shipped src/Laravel/Migrations)
-        // must not survive a regeneration.
+        // files in nested generated trees must not survive a regeneration.
+        // The ship dir (src/Laravel/Migrations) is DIFFERENT after W-04:
+        // a banner-less file is hand-authored and must never be purged —
+        // it is preserved and reported in `left`; only a GENERATED-banner
+        // stale migration is swept when prune() is opted in.
         $out = $this->tmpDir('wipe');
         mkdir($out.'/src/Schema/Generated/Models/deep', 0777, true);
         file_put_contents($out.'/src/Schema/Generated/Models/deep/Stale.php', '<?php // stale');
         mkdir($out.'/src/Laravel/Migrations', 0777, true);
-        file_put_contents($out.'/src/Laravel/Migrations/stale.php', '<?php // stale');
+        file_put_contents($out.'/src/Laravel/Migrations/stale.php', '<?php // hand-authored');
+        file_put_contents($out.'/src/Laravel/Migrations/stale-generated.php', '<?php // GENERATED — do not edit; run artisan teleframe:regenerate');
 
-        (new SchemaRegenerator)
-            ->shipNamespaces(['messages'])
-            ->regenerate(self::SOURCES, $out);
+        $engine = (new SchemaRegenerator)->shipNamespaces(['messages']);
+        $result = $engine->regenerate(self::SOURCES, $out);
 
         self::assertFileDoesNotExist($out.'/src/Schema/Generated/Models/deep/Stale.php');
         self::assertFileDoesNotExist($out.'/src/Schema/Generated/Models/deep');
-        self::assertFileDoesNotExist($out.'/src/Laravel/Migrations/stale.php');
         self::assertFileExists($out.'/src/Schema/Generated/Models/TlUser.php');
+        // W-04 default: banner-less hand-authored migration survives, GENERATED stale is kept (warn, not swept).
+        self::assertFileExists($out.'/src/Laravel/Migrations/stale.php');
+        self::assertFileExists($out.'/src/Laravel/Migrations/stale-generated.php');
+        self::assertContains('stale.php', $result['ship']['left']);
+        self::assertContains('stale-generated.php', $result['ship']['left']);
+
+        // prune() opt-in sweeps only the GENERATED-banner file.
+        $engine->prune(true)->regenerate(self::SOURCES, $out);
+        self::assertFileExists($out.'/src/Laravel/Migrations/stale.php', 'hand-authored migration must survive even with --prune');
+        self::assertFileDoesNotExist($out.'/src/Laravel/Migrations/stale-generated.php');
     }
 
     public function test_count_gate_blocks_and_force_bypasses(): void

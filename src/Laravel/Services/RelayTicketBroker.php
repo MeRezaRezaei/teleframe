@@ -4,9 +4,13 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Laravel\Services;
 
+use Illuminate\Cache\RedisStore;
 use Illuminate\Contracts\Cache\Repository;
+use Illuminate\Redis\Connections\PhpRedisConnection;
+use Illuminate\Redis\Connections\PredisConnection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
+use Throwable;
 
 /**
  * One-time relay tickets for the control layer ("sit in the middle").
@@ -20,10 +24,26 @@ use Illuminate\Support\Str;
  * Storage is the host's cache (same transport as the dashboard login flow).
  * The ticket value itself is a 256-bit random string — nothing is
  * derivable from it, and the mapping ticket → account dies with the TTL.
+ *
+ * Redeem atomicity (W-11): the get-then-delete read model has a TOCTOU
+ * window a racing redeemer can slip through, minting a second authenticated
+ * socket from the same ticket. When the underlying store is Redis the
+ * consume is a single atomic GETDEL/Lua script (the common production
+ * store), so redemption is exactly-once even under concurrency; on non-Redis
+ * stores the contract degrades to best-effort and the docblock stays honest
+ * about it.
  */
 final class RelayTicketBroker
 {
     private const CACHE_PREFIX = 'telegram_relay_ticket:';
+
+    private const REDEEM_SCRIPT = <<<'LUA'
+local value = redis.call('GET', KEYS[1])
+if value then
+  redis.call('DEL', KEYS[1])
+end
+return value
+LUA;
 
     private readonly Repository $cache;
 
@@ -59,6 +79,13 @@ final class RelayTicketBroker
     /**
      * Redeem a ticket exactly once. Returns the bound account id, or null
      * when the ticket is unknown, expired, or already consumed.
+     *
+     * On a Redis-backed cache the consume is a single atomic GET+DEL, so a
+     * concurrent redeem of the same ticket necessarily loses the race and
+     * observes null (W-11 — no TOCTOU window). On any other store the
+     * read-then-delete fallback is best-effort: it still guarantees the
+     * ticket die with its first consumption, but two racing redeemers on a
+     * non-atomic store could both observe the payload.
      */
     public function redeem(string $ticket): ?int
     {
@@ -67,7 +94,33 @@ final class RelayTicketBroker
         }
 
         $key = self::CACHE_PREFIX.$ticket;
-        $raw = $this->cache->get($key);
+        $raw = null;
+
+        try {
+            $store = $this->cache instanceof \Illuminate\Cache\Repository
+                ? $this->cache->getStore()
+                : null;
+            if ($store instanceof RedisStore) {
+                $connection = $store->connection();
+                if ($connection instanceof PhpRedisConnection) {
+                    $raw = $connection->eval(self::REDEEM_SCRIPT, 1, $key);
+                } elseif ($connection instanceof PredisConnection) {
+                    $raw = $connection->eval(self::REDEEM_SCRIPT, 1, $key);
+                }
+            }
+        } catch (Throwable) {
+            $raw = null;
+        }
+
+        if ($raw === false || $raw === null) {
+            // Non-Redis store (or a redis connection that refused the eval):
+            // best-effort read-then-delete fallback, the historical contract.
+            $raw = $this->cache->get($key);
+            if (is_string($raw) && $raw !== '') {
+                $this->cache->forget($key);
+            }
+        }
+
         if (! is_string($raw) || $raw === '') {
             return null;
         }
@@ -79,9 +132,6 @@ final class RelayTicketBroker
         if ($accountId === null || $accountId < 1) {
             return null;
         }
-
-        // Single-use: delete first; a concurrent redeem must lose the race.
-        $this->cache->forget($key);
 
         return $accountId;
     }

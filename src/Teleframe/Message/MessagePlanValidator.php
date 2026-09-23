@@ -42,7 +42,7 @@ final class MessagePlanValidator
     ];
 
     /**
-     * @param array<string, mixed> $plan
+     * @param  array<string, mixed>  $plan
      * @return array{text: string, entities: list<array<string, mixed>>, reply_markup?: array<string, mixed>}
      *
      * @throws InvalidMessagePlanException on any unknown key or structural violation
@@ -83,7 +83,7 @@ final class MessagePlanValidator
     }
 
     /**
-     * @param array<string, mixed> $plan
+     * @param  array<string, mixed>  $plan
      */
     private static function assertText(array $plan, string $methodName): void
     {
@@ -96,7 +96,6 @@ final class MessagePlanValidator
     }
 
     /**
-     * @param mixed $entities
      * @return list<array<string, mixed>>
      */
     private static function assertEntities(mixed $entities, string $methodName): array
@@ -118,7 +117,7 @@ final class MessagePlanValidator
     }
 
     /**
-     * @param array<string, mixed> $entity
+     * @param  array<string, mixed>  $entity
      * @return array<string, mixed>
      */
     private static function assertEntity(array $entity, string $methodName): array
@@ -139,7 +138,7 @@ final class MessagePlanValidator
             throw new InvalidMessagePlanException("Entity [{$type}] length must be a positive int.");
         }
 
-        $allowedExtras = EntityParser::ENTITY_EXTRA_KEYS[$type] ?? [];
+        $allowedExtras = MarkdownEntityParser::ENTITY_EXTRA_KEYS[$type] ?? [];
 
         foreach ($entity as $key => $value) {
             if ($key === '_' || $key === 'offset' || $key === 'length') {
@@ -167,7 +166,7 @@ final class MessagePlanValidator
     }
 
     /**
-     * @param array<string, mixed> $entity
+     * @param  array<string, mixed>  $entity
      */
     private static function assertEntityExtraTypes(string $type, array $entity, string $methodName): void
     {
@@ -186,7 +185,6 @@ final class MessagePlanValidator
     }
 
     /**
-     * @param mixed $replyMarkup
      * @return array<string, mixed>
      */
     private static function assertReplyMarkup(mixed $replyMarkup, string $methodName): array
@@ -210,7 +208,7 @@ final class MessagePlanValidator
     /**
      * Locate a param entry by name within a method's params list.
      *
-     * @param list<array{name: string, type: string, flag_word: string|null, bit: int|null, required: bool|null, description: string}> $params
+     * @param  list<array{name: string, type: string, flag_word: string|null, bit: int|null, required: bool|null, description: string}>  $params
      * @return array{name: string, type: string, flag_word: string|null, bit: int|null, required: bool|null, description: string}|null
      */
     private static function param(array $params, string $name): ?array

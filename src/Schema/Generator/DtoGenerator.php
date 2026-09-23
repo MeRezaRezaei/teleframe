@@ -18,6 +18,7 @@ use MeRezaRezaei\Teleframe\Schema\Generator\Model\TlType;
 final class DtoGenerator
 {
     private const TYPES_NS = 'MeRezaRezaei\Teleframe\Schema\Generated\Data\Types';
+
     private const METHODS_NS = 'MeRezaRezaei\Teleframe\Schema\Generated\Data\Methods';
 
     /** @return array<string,string> relative path (Data/...) => content */
@@ -48,6 +49,7 @@ final class DtoGenerator
 
         Naming::assertUnique($classes, 'data class');
         ksort($files);
+
         return $files;
     }
 
@@ -62,16 +64,16 @@ final class DtoGenerator
         $ctors = $type->constructors();
         ksort($ctors);
         foreach ($ctors as $ctor) {
-            $dispatch[] = "        '" . $ctor->name . "' => \\" . self::TYPES_NS . '\\' . Naming::dataClass($ctor->name) . '::class,';
+            $dispatch[] = "        '".$ctor->name."' => \\".self::TYPES_NS.'\\'.Naming::dataClass($ctor->name).'::class,';
         }
 
         $body = [
             '/**',
-            ' * Union DTO base for TL type ' . $type->name . '.',
+            ' * Union DTO base for TL type '.$type->name.'.',
             ' *',
             ' * @method static static hydrate(array $payload)',
             ' */',
-            'abstract class ' . $class . ' extends Data',
+            'abstract class '.$class.' extends Data',
             '{',
             '    /** @var array<string, class-string<self>> */',
             '    protected const DISPATCH = [',
@@ -85,7 +87,7 @@ final class DtoGenerator
             '    public static function hydrate(array $payload): static',
             '    {',
             "        \$class = static::DISPATCH[\$payload['_']]",
-            "            ?? throw new \\InvalidArgumentException('Unknown constructor ' . \$payload['_'] . ' for " . $type->name . "');",
+            "            ?? throw new \\InvalidArgumentException('Unknown constructor ' . \$payload['_'] . ' for ".$type->name."');",
             '        foreach ((new \ReflectionMethod($class, \'__construct\'))->getParameters() as $param) {',
             '            $name = $param->getName();',
             '            if (array_key_exists($name, $payload)) {',
@@ -115,7 +117,7 @@ final class DtoGenerator
             '    }',
             '}',
         ];
-        $files['Types/' . $class . '.php'] = CodeWriter::phpFile(self::TYPES_NS, [
+        $files['Types/'.$class.'.php'] = CodeWriter::phpFile(self::TYPES_NS, [
             'use Spatie\LaravelData\Data;',
             '',
             ...$body,
@@ -132,13 +134,13 @@ final class DtoGenerator
         $props = [];
         $flagBits = [];
         foreach ($ctor->params() as $param) {
-            if ($param->isFiller || $param->kind() === 'generic') {
+            if ($param->isFiller || $param->kind() === 'generic' || ! self::isIdentifier($param->name)) {
                 continue;
             }
-            $props[] = '    public ' . $this->propType($param, $scheme) . ' $' . self::camel($param->name) . ',';
+            $props[] = '    public '.$this->propType($param, $scheme).' $'.self::camel($param->name).',';
             $cond = $param->conditional();
             if ($cond !== null && $param->kind() === 'true') {
-                $flagBits[] = "        '" . self::camel($param->name) . "' => ['" . $cond[0] . "', " . $cond[1] . '],';
+                $flagBits[] = "        '".self::camel($param->name)."' => ['".$cond[0]."', ".$cond[1].'],';
             }
         }
         $docblock = $this->bytesDocblock($ctor);
@@ -156,7 +158,7 @@ final class DtoGenerator
 
         $body = [
             ...$docblock,
-            'final class ' . $class . ' extends ' . Naming::abstractDataClass($type->name),
+            'final class '.$class.' extends '.Naming::abstractDataClass($type->name),
             '{',
             ...$flagConst,
             '    public function __construct(',
@@ -167,7 +169,7 @@ final class DtoGenerator
         ];
         $uses = ['use Spatie\LaravelData\Data;', ''];
         // base class import when in same namespace not needed (same NS); Data needed for from()
-        $files['Types/' . $class . '.php'] = CodeWriter::phpFile(self::TYPES_NS, [
+        $files['Types/'.$class.'.php'] = CodeWriter::phpFile(self::TYPES_NS, [
             'use Spatie\\LaravelData\\Data;',
             '',
             ...$body,
@@ -183,17 +185,17 @@ final class DtoGenerator
 
         $props = [];
         foreach ($method->params() as $param) {
-            if ($param->isFiller || $param->kind() === 'generic') {
+            if ($param->isFiller || $param->kind() === 'generic' || ! self::isIdentifier($param->name)) {
                 continue;
             }
-            $props[] = '    public ' . $this->propType($param, null) . ' $' . self::camel($param->name) . ',';
+            $props[] = '    public '.$this->propType($param, null).' $'.self::camel($param->name).',';
         }
 
         $body = [
-            '/** Request DTO for RPC method ' . $method->name . ' (crc32 ' . sprintf('%08x', $method->id) . '), returns ' . $method->returnType . '. */',
-            'final class ' . $class . ' extends Data',
+            '/** Request DTO for RPC method '.$method->name.' (crc32 '.sprintf('%08x', $method->id).'), returns '.$method->returnType.'. */',
+            'final class '.$class.' extends Data',
             '{',
-            '    public const METHOD = \'' . $method->name . '\';',
+            '    public const METHOD = \''.$method->name.'\';',
             '',
             '    public static function method(): string',
             '    {',
@@ -206,7 +208,7 @@ final class DtoGenerator
             '    }',
             '}',
         ];
-        $files['Methods/' . $class . '.php'] = CodeWriter::phpFile(self::METHODS_NS, [
+        $files['Methods/'.$class.'.php'] = CodeWriter::phpFile(self::METHODS_NS, [
             'use Spatie\\LaravelData\\Data;',
             '',
             ...$body,
@@ -217,7 +219,7 @@ final class DtoGenerator
     {
         $nullable = $param->conditional() !== null ? '?' : '';
         if ($param->kind() === 'vector') {
-            return $nullable . 'array';
+            return $nullable.'array';
         }
         if ($param->kind() === 'ref') {
             $target = $param->baseType();
@@ -225,11 +227,12 @@ final class DtoGenerator
                 || $param->isAny()
                 || str_contains($target, '<')
                 || in_array($target, ['Object', 'Type', 'TLObject', 'X', 'True'], true)
-                || !isset($scheme->types()[$target])
+                || ! isset($scheme->types()[$target])
                 || $scheme->types()[$target]->constructors() === []) {
                 return 'mixed'; // mixed already includes null; no '?' prefix
             }
-            return $nullable . '\\' . self::TYPES_NS . '\\' . Naming::abstractDataClass($target);
+
+            return $nullable.'\\'.self::TYPES_NS.'\\'.Naming::abstractDataClass($target);
         }
         $scalar = match ($param->baseType()) {
             'int', 'long', '#' => 'int',
@@ -241,7 +244,8 @@ final class DtoGenerator
         if ($scalar === null) {
             return 'mixed'; // mixed already includes null; no '?' prefix
         }
-        return $nullable . $scalar;
+
+        return $nullable.$scalar;
     }
 
     /** @return list<string> */
@@ -253,17 +257,31 @@ final class DtoGenerator
                 $bytesParams[] = $param->name;
             }
         }
-        $lines = ['/** DTO for ' . $ctor->name . ' of ' . $ctor->resultType . '.'];
+        $lines = ['/** DTO for '.$ctor->name.' of '.$ctor->resultType.'.'];
         if ($bytesParams !== []) {
             $lines[] = ' *';
-            $lines[] = ' * bytes params carried as base64 strings: ' . implode(', ', $bytesParams);
+            $lines[] = ' * bytes params carried as base64 strings: '.implode(', ', $bytesParams);
         }
         $lines[] = ' */';
+
         return $lines;
     }
 
     private static function camel(string $name): string
     {
         return lcfirst(implode('', array_map('ucfirst', explode('_', $name))));
+    }
+
+    /** Regex-free PHP identifier check (promoted-property names must be legal). */
+    private static function isIdentifier(string $name): bool
+    {
+        if ($name === '') {
+            return false;
+        }
+        if ($name[0] !== '_' && ! ctype_alpha($name[0])) {
+            return false;
+        }
+
+        return strspn($name, 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_') === strlen($name);
     }
 }

@@ -1,0 +1,61 @@
+PHPUnit 12.5.35 by Sebastian Bergmann and contributors.
+
+Runtime:       PHP 8.3.33
+Configuration: /home/me/Documents/projects/teleframe-inspect/phpunit.xml.dist
+
+WARNING:  database "teleproto_night_test" has a collation version mismatch
+DETAIL:  The database was created using collation version 2.39, but the operating system provides version 2.43.
+HINT:  Rebuild all objects in this database that use the default collation and run ALTER DATABASE teleproto_night_test REFRESH COLLATION VERSION, or build PostgreSQL with the right library version.
+WARNING:  database "teleproto_night_test" has a collation version mismatch
+DETAIL:  The database was created using collation version 2.39, but the operating system provides version 2.43.
+HINT:  Rebuild all objects in this database that use the default collation and run ALTER DATABASE teleproto_night_test REFRESH COLLATION VERSION, or build PostgreSQL with the right library version.
+.WARNING:  database "teleproto_night_test" has a collation version mismatch
+DETAIL:  The database was created using collation version 2.39, but the operating system provides version 2.43.
+HINT:  Rebuild all objects in this database that use the default collation and run ALTER DATABASE teleproto_night_test REFRESH COLLATION VERSION, or build PostgreSQL with the right library version.
+.WARNING:  database "teleproto_night_test" has a collation version mismatch
+DETAIL:  The database was created using collation version 2.39, but the operating system provides version 2.43.
+HINT:  Rebuild all objects in this database that use the default collation and run ALTER DATABASE teleproto_night_test REFRESH COLLATION VERSION, or build PostgreSQL with the right library version.
+.WARNING:  database "teleproto_night_test" has a collation version mismatch
+DETAIL:  The database was created using collation version 2.39, but the operating system provides version 2.43.
+HINT:  Rebuild all objects in this database that use the default collation and run ALTER DATABASE teleproto_night_test REFRESH COLLATION VERSION, or build PostgreSQL with the right library version.
+.WARNING:  database "teleproto_night_test" has a collation version mismatch
+DETAIL:  The database was created using collation version 2.39, but the operating system provides version 2.43.
+HINT:  Rebuild all objects in this database that use the default collation and run ALTER DATABASE teleproto_night_test REFRESH COLLATION VERSION, or build PostgreSQL with the right library version.
+WARNING:  database "teleproto_night_test" has a collation version mismatch
+DETAIL:  The database was created using collation version 2.39, but the operating system provides version 2.43.
+HINT:  Rebuild all objects in this database that use the default collation and run ALTER DATABASE teleproto_night_test REFRESH COLLATION VERSION, or build PostgreSQL with the right library version.
+WARNING:  database "teleproto_night_test" has a collation version mismatch
+DETAIL:  The database was created using collation version 2.39, but the operating system provides version 2.43.
+HINT:  Rebuild all objects in this database that use the default collation and run ALTER DATABASE teleproto_night_test REFRESH COLLATION VERSION, or build PostgreSQL with the right library version.
+.WARNING:  database "teleproto_night_test" has a collation version mismatch
+DETAIL:  The database was created using collation version 2.39, but the operating system provides version 2.43.
+HINT:  Rebuild all objects in this database that use the default collation and run ALTER DATABASE teleproto_night_test REFRESH COLLATION VERSION, or build PostgreSQL with the right library version.
+.WARNING:  database "teleproto_night_test" has a collation version mismatch
+DETAIL:  The database was created using collation version 2.39, but the operating system provides version 2.43.
+HINT:  Rebuild all objects in this database that use the default collation and run ALTER DATABASE teleproto_night_test REFRESH COLLATION VERSION, or build PostgreSQL with the right library version.
+.WARNING:  database "teleproto_night_test" has a collation version mismatch
+DETAIL:  The database was created using collation version 2.39, but the operating system provides version 2.43.
+HINT:  Rebuild all objects in this database that use the default collation and run ALTER DATABASE teleproto_night_test REFRESH COLLATION VERSION, or build PostgreSQL with the right library version.
+.WARNING:  database "teleproto_night_test" has a collation version mismatch
+DETAIL:  The database was created using collation version 2.39, but the operating system provides version 2.43.
+HINT:  Rebuild all objects in this database that use the default collation and run ALTER DATABASE teleproto_night_test REFRESH COLLATION VERSION, or build PostgreSQL with the right library version.
+.WARNING:  database "teleproto_night_test" has a collation version mismatch
+DETAIL:  The database was created using collation version 2.39, but the operating system provides version 2.43.
+HINT:  Rebuild all objects in this database that use the default collation and run ALTER DATABASE teleproto_night_test REFRESH COLLATION VERSION, or build PostgreSQL with the right library version.
+WARNING:  database "teleproto_night_test" has a collation version mismatch
+DETAIL:  The database was created using collation version 2.39, but the operating system provides version 2.43.
+HINT:  Rebuild all objects in this database that use the default collation and run ALTER DATABASE teleproto_night_test REFRESH COLLATION VERSION, or build PostgreSQL with the right library version.
+WARNING:  database "teleproto_night_test" has a collation version mismatch
+DETAIL:  The database was created using collation version 2.39, but the operating system provides version 2.43.
+HINT:  Rebuild all objects in this database that use the default collation and run ALTER DATABASE teleproto_night_test REFRESH COLLATION VERSION, or build PostgreSQL with the right library version.
+.WARNING:  database "teleproto_night_test" has a collation version mismatch
+DETAIL:  The database was created using collation version 2.39, but the operating system provides version 2.43.
+HINT:  Rebuild all objects in this database that use the default collation and run ALTER DATABASE teleproto_night_test REFRESH COLLATION VERSION, or build PostgreSQL with the right library version.
+.                                                       11 / 11 (100%)WARNING:  database "teleproto_night_test" has a collation version mismatch
+DETAIL:  The database was created using collation version 2.39, but the operating system provides version 2.43.
+HINT:  Rebuild all objects in this database that use the default collation and run ALTER DATABASE teleproto_night_test REFRESH COLLATION VERSION, or build PostgreSQL with the right library version.
+
+
+Time: 00:03.649, Memory: 61.00 MB
+
+[30;42mOK (11 tests, 144 assertions)[0m

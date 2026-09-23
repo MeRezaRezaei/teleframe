@@ -27,7 +27,7 @@ final class DashboardRoutesTest extends TestCase
         /** @var Route $route */
         $route = RouteFacade::getRoutes()->getByName('teleframe.dashboard');
         self::assertSame('teleframe', $route->uri());
-        self::assertSame(['web', 'auth'], $route->gatherMiddleware());
+        self::assertSame(['web', 'auth', 'tg.readonly'], $route->gatherMiddleware());
     }
 
     public function test_override_prefix_and_middleware(): void
@@ -37,7 +37,7 @@ final class DashboardRoutesTest extends TestCase
         /** @var Route $route */
         $route = RouteFacade::getRoutes()->getByName('teleframe.apps.index');
         self::assertSame('api/apps', $route->uri());
-        self::assertSame(['auth:sanctum'], $route->gatherMiddleware());
+        self::assertSame(['auth:sanctum', 'tg.readonly'], $route->gatherMiddleware());
     }
 
     public function test_all_dashboard_routes_are_registered(): void

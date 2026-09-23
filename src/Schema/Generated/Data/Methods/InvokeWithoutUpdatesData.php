@@ -19,7 +19,6 @@ final class InvokeWithoutUpdatesData extends Data
     }
 
     public function __construct(
-    public mixed ${X,
     public mixed $query,
     ) {
     }

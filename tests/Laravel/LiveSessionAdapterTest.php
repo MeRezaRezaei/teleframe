@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Laravel\Tests;
 
-use PHPUnit\Framework\TestCase;
 use MeRezaRezaei\Teleframe\Core\MTProto\Client;
 use MeRezaRezaei\Teleframe\Core\MTProto\SessionData;
+use PHPUnit\Framework\TestCase;
 
 class LiveSessionAdapterTest extends TestCase
 {
-    public function testSessionExportAndImportString(): void
+    public function test_session_export_and_import_string(): void
     {
         $session = new SessionData(
             dcId: 2,
@@ -31,7 +31,7 @@ class LiveSessionAdapterTest extends TestCase
         $this->assertEquals(987654321, $imported->userId);
     }
 
-    public function testSessionAdapterLoadsFromDatabaseRecord(): void
+    public function test_session_adapter_loads_from_database_record(): void
     {
         $accountRecord = [
             'id' => 123456789,
@@ -62,12 +62,15 @@ class LiveSessionAdapterTest extends TestCase
         $this->assertEquals(2, $response['dc_id']);
     }
 
-    public function testDirectTcpSocketToTelegramDc(): void
+    public function test_direct_tcp_socket_to_telegram_dc(): void
     {
         $dcIp = Client::DC_IPS[2]; // 149.154.167.51
         $port = Client::DEFAULT_PORT; // 443
 
-        $socket = @fsockopen($dcIp, $port, $errno, $errstr, 3.0);
+        // W-36: keep the connect bound to 1s (was 3.0) so a dropped-packet
+        // network cannot stall CI for the full default connect timeout; the
+        // test still marks itself skipped when the DC is unreachable.
+        $socket = @fsockopen($dcIp, $port, $errno, $errstr, 1.0);
         if ($socket) {
             $this->assertIsResource($socket);
             fclose($socket);
