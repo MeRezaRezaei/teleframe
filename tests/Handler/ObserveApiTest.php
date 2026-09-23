@@ -70,6 +70,40 @@ final class ObserveApiTest extends IngestTestCase
         self::assertSame([7, 8, 9], $seen);
     }
 
+    public function test_observe_accepts_a_numeric_string_scope_like_the_int_form(): void
+    {
+        $seen = [];
+        $this->teleframe->observe('7', function (Update $u) use (&$seen): void {
+            $seen[] = $u->accountId;
+        });
+
+        $results = $this->teleframe->run([
+            ['update' => ['_' => 'updateNewMessage'], 'account_id' => 7, 'ts' => 300],
+            ['update' => ['_' => 'updateNewMessage'], 'account_id' => 8, 'ts' => 301],
+            ['update' => ['_' => 'updateNewMessage'], 'account_id' => 7, 'ts' => 302],
+        ]);
+
+        self::assertSame([7, 7], $seen, 'numeric-string scope must behave exactly like the int scope');
+        self::assertNull($results[1], 'the foreign-account frame is skipped');
+    }
+
+    public function test_observe_numeric_string_and_wildcard_scope_agree_with_the_int_forms(): void
+    {
+        $seen = [];
+        $this->teleframe->observe('7', function (Update $u) use (&$seen): void {
+            $seen[] = 'n';
+        });
+        $this->teleframe->observe(7, function (Update $u) use (&$seen): void {
+            $seen[] = 'i';
+        });
+
+        $this->teleframe->run([
+            ['update' => ['_' => 'updateNewMessage'], 'account_id' => 7, 'ts' => 400],
+        ]);
+
+        self::assertCount(1, $seen, 'first-match-wins: int and numeric-string are the SAME scope — a single registration fires');
+    }
+
     public function test_observe_handles_string_callables_resolved_from_container(): void
     {
         $this->app->instance(RecordObserver::class, new RecordObserver);

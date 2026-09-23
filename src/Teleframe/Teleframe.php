@@ -338,6 +338,13 @@ final class Teleframe
             ? $kind
             : self::KIND_ANY;
 
+        // W-12: `observe()` accepts int|string (string = the '*' wildcard).
+        // A numeric-string scope ('7') previously never matched the int
+        // accountId under strict !==; normalize any non-'*' scope to int so
+        // the documented int scope contract holds regardless of how the
+        // caller spelled it.
+        $accountId = $accountId === '*' ? '*' : (int) $accountId;
+
         return function (Update $update) use ($accountId, $handler, $kind): mixed {
             if ($accountId !== '*' && $update->accountId !== $accountId) {
                 return null;

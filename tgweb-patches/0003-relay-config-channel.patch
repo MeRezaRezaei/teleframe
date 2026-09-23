@@ -40,11 +40,26 @@ index 8c56862..fff6350 100644
 + * main thread, where window globals and build-time env values are available;
 + * the worker scope cannot see either, so the worker entry applies these to
 + * its own `globalThis` before any connection is made.
++ *
++ * ORDERING REQUIREMENT (enforced by build, guarded at runtime): the
++ * relay-bootstrap.js `<script src>` that bin/build-tgweb.sh injects into
++ * `<head>` MUST execute BEFORE initApi / initApiOnMasterTab runs — this
++ * function reads its baked globals from `globalThis` at collection time only,
++ * and a bootstrap script running after initApi is missed silently, leaving
++ * the client on stock Telegram transport. The build injects the script tag
++ * ahead of the module script, so it holds by construction; the guard below
++ * turns a silent miss (a script-order or extraction problem elsewhere) into
++ * a visible console warning instead.
 + */
 +function collectRelayConfig(): RelayConfig | undefined {
 +  const webLiveEndpoint = (globalThis as { TELEGRAM_WEB_LIVE_ENDPOINT?: string }).TELEGRAM_WEB_LIVE_ENDPOINT
 +    || import.meta.env.VITE_TELEGRAM_WEB_LIVE_ENDPOINT || undefined;
 +  const serverKey = (globalThis as { TELEGRAM_WEB_RELAY_SERVER_KEY?: string }).TELEGRAM_WEB_RELAY_SERVER_KEY;
++  if (!webLiveEndpoint && import.meta.env.VITE_TELEGRAM_WEB_LIVE_ENDPOINT) {
++    console.warn('[teleframe] VITE_TELEGRAM_WEB_LIVE_ENDPOINT is set but the relay-bootstrap.js '
++      + 'global was absent when initApi collected the relay config (script-order/extraction '
++      + 'problem) — relay wiring skipped; client stays on stock transport.');
++  }
 +  return webLiveEndpoint || serverKey ? { webLiveEndpoint, serverKey } : undefined;
 +}
 +
@@ -92,14 +107,56 @@ index 520fc11..1e40caa 100644
 -  const relayKey = getRelayServerKey();
 -  if (relayKey) {
 -    keys.set(relayKey.fingerprint, { n: relayKey.n, e: relayKey.e });
++/**
++ * Server-key map that materializes the lazily-derived relay key before EVERY
++ * access: get, has, forEach, entries, keys, values and Symbol.iterator all
++ * ensure it first, so membership and iteration can never miss it (W-39) —
++ * callers are not limited to a strict get().
++ */
 +class RelayAwareServerKeys extends Map<bigint, { n: bigint; e: number }> {
-+  override get(fingerprint: bigint) {
++  private ensureRelayKey(): void {
 +    const relayKey = getRelayServerKey();
 +    if (relayKey) {
 +      this.set(relayKey.fingerprint, { n: relayKey.n, e: relayKey.e });
 +    }
++  }
++
++  override get(fingerprint: bigint) {
++    this.ensureRelayKey();
 +    return super.get(fingerprint);
-   }
++  }
++
++  override has(fingerprint: bigint) {
++    this.ensureRelayKey();
++    return super.has(fingerprint);
++  }
++
++  override forEach(callbackfn: (value: { n: bigint; e: number }, key: bigint, map: Map<bigint, { n: bigint; e: number }>) => void, thisArg?: unknown): void {
++    this.ensureRelayKey();
++    super.forEach(callbackfn, thisArg);
++  }
++
++  override entries(): IterableIterator<[bigint, { n: bigint; e: number }]> {
++    this.ensureRelayKey();
++    return super.entries();
++  }
++
++  override keys(): IterableIterator<bigint> {
++    this.ensureRelayKey();
++    return super.keys();
++  }
++
++  override values(): IterableIterator<{ n: bigint; e: number }> {
++    this.ensureRelayKey();
++    return super.values();
++  }
++
++  override [Symbol.iterator](): IterableIterator<[bigint, { n: bigint; e: number }]> {
++    this.ensureRelayKey();
++    return super[Symbol.iterator]();
++  }
+  }
+ }
 -  return keys;
  }
  

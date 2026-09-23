@@ -82,7 +82,7 @@ $pass = static function (string $label, callable $check) use (&$failed): void {
     printf("  ✓ %s\n", $label);
 };
 
-printf("== Redis-two live hot-reload proof — account %d, redis %s\n", $accountId, $dsn);
+printf("== Redis-two live hot-reload proof — account %d, redis %s\n", $accountId, redactDsn($dsn));
 
 // 1. Isolated source-of-truth DB (never the app's).
 if (! extension_loaded('pdo_sqlite')) {
@@ -127,7 +127,7 @@ $pass('isolated sqlite source-of-truth ready ('.$dbPath.')', static function () 
 
 // 2. Live Redis through the production adapter (predis under illuminate).
 $bus = null;
-$pass('live Redis reachable at '.$dsn, static function () use (&$bus, $container, $dsn): bool {
+$pass('live Redis reachable at '.redactDsn($dsn), static function () use (&$bus, $container, $dsn): bool {
     $manager = new RedisManager($container, 'predis', [
         'default' => redisConfig($dsn),
     ]);
@@ -268,4 +268,29 @@ function redisConfig(string $dsn): array
     }
 
     return $config;
+}
+
+/**
+ * DSN with any user-info password removed for display — the harness never
+ * prints credentials into a recordable stream (session-string hygiene, W-15).
+ * parse_url-based; the plain `host[:port]` form carries no password.
+ */
+function redactDsn(string $dsn): string
+{
+    if (! str_contains($dsn, '://')) {
+        return $dsn;
+    }
+
+    $u = parse_url($dsn);
+    if (! is_array($u) || ($u['host'] ?? '') === '') {
+        return '<unparsable-dsn>';
+    }
+
+    $scheme = strtolower((string) ($u['scheme'] ?? 'tcp'));
+    $user = (string) ($u['user'] ?? '');
+    $host = (string) $u['host'];
+    $port = isset($u['port']) ? ':'.(int) $u['port'] : '';
+    $path = (string) ($u['path'] ?? '');
+
+    return sprintf('%s://%s%s%s%s', $scheme, $user !== '' ? $user.'@' : '', $host, $port, $path);
 }

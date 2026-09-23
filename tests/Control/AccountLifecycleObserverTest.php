@@ -411,11 +411,16 @@ final class AccountLifecycleObserverTest extends TestbenchTestCase
 
     private function replayModelBoot(): void
     {
-        // Eloquent boots each model class once per process; re-arm TfAccount's
-        // boot so THIS app owns the observer listener registration.
+        // Eloquent boots each model class once per process; re-arm ONLY
+        // TfAccount's boot slot so THIS app owns the observer listener
+        // registration. Never wipe the process-wide boot map — a global reset
+        // makes every other model re-boot later against whichever app is
+        // current, double-registering or orphaning listeners (W-14).
         $booted = new \ReflectionProperty(Model::class, 'booted');
-        $booted->setValue(null, []);
+        $current = $booted->getValue();
+        unset($current[TfAccount::class]);
+        $booted->setValue(null, $current);
 
-        Model::setEventDispatcher($this->app->make(Dispatcher::class));
+        TfAccount::setEventDispatcher($this->app->make(Dispatcher::class));
     }
 }

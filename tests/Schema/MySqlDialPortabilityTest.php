@@ -49,7 +49,7 @@ final class MySqlDialPortabilityTest extends TestCase
      */
     private const CURATED_DIAL_COUNT = 24;
 
-    public function test_curated_dial_has_exactly_24_migrations(): void
+    public function test_curated_dial_count_is_pinned(): void
     {
         $files = glob(self::MIGRATION_DIR.'/*.php') ?: [];
         self::assertCount(

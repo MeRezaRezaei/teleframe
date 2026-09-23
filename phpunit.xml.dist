@@ -63,6 +63,8 @@
         </testsuite>
         <testsuite name="Teleframe">
             <directory>tests/Teleframe</directory>
+        </testsuite>
+        <testsuite name="Control">
             <directory>tests/Control</directory>
         </testsuite>
         <testsuite name="Store">
