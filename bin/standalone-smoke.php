@@ -51,6 +51,9 @@ use MeRezaRezaei\Teleframe\Ingest\IdentityLock;
 use MeRezaRezaei\Teleframe\Ingest\PayloadWalker;
 use MeRezaRezaei\Teleframe\Ingest\RouteIdempotency;
 use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
+use MeRezaRezaei\Teleframe\Laravel\Http\Middleware\ScopeTelegramReadOnly;
+use MeRezaRezaei\Teleframe\Laravel\Services\ReadOnlyScope;
+use MeRezaRezaei\Teleframe\Laravel\Services\ReadOnlyVaultDispatch;
 use MeRezaRezaei\Teleframe\Laravel\Services\RelayFactory;
 use MeRezaRezaei\Teleframe\Laravel\Services\RelaySessionResolver;
 use MeRezaRezaei\Teleframe\Realtime\CentrifugoBridge;
@@ -380,6 +383,14 @@ $checks = [
         return Update::fromBus(['_' => 'x'], 1) instanceof Update
             && $dispatcher instanceof UpdateDispatcher;
     },
+    'Handler registry singleton shares ONE table per process' => static function (): bool {
+        HandlerRegistry::reset();
+        $a = HandlerRegistry::instance();
+        $b = HandlerRegistry::instance();
+        $a->onMessage('App\\HotHandler');
+
+        return $a === $b && $b->count() === 1;
+    },
     'FakeRunningMode drives the REAL pipeline plain-PHP' => static function (): bool {
         $registry = new HandlerRegistry;
         $fired = 0;
@@ -541,6 +552,51 @@ $checks = [
             && $resolvedAtBuild === 0
             && $seated->lastSessionData()->authKey === 'smoke-bridge'
             && ! $seated->isInited();
+    },
+
+    // Cycle 6: Laravel-session read-only scope is plain-PHP + OFF by default
+    'ReadOnlyScope is off by default, an open frame marks it read-only' => static function (): bool {
+        $scope = new ReadOnlyScope;
+        $wasOff = ! $scope->isReadOnly();
+        $scope->begin();
+        $isOn = $scope->isReadOnly();
+        $scope->end();
+
+        return $wasOff && $isOn && ! $scope->isReadOnly();
+    },
+    'ReadOnlyVaultDispatch refuses a write in scope, passes reads' => static function (): bool {
+        $calls = 0;
+        $scope = new ReadOnlyScope;
+        $dispatch = new ReadOnlyVaultDispatch(
+            static function (string $method, array $params) use (&$calls): array {
+                $calls++;
+
+                return ['_' => $method, 'ok' => true];
+            },
+            $scope,
+        );
+        $scope->begin();
+        $denied = $dispatch('messages.sendMessage', []);
+        $afterDenied = $calls;
+        $passed = $dispatch('messages.getDialogs', ['limit' => 7]);
+        $afterPassed = $calls;
+        $scope->end();
+        $outside = $dispatch('messages.sendMessage', []);
+        $afterOutside = $calls;
+
+        return $denied['_'] === 'rpc_error'
+            && $denied['error_code'] === 400
+            && $denied['error_message'] === 'READONLY_SCOPE_FORBIDDEN'
+            && $afterDenied === 0
+            && $passed['_'] === 'messages.getDialogs'
+            && $afterPassed === 1
+            && $outside['_'] === 'messages.sendMessage'
+            && $afterOutside === 2;
+    },
+    'ScopeTelegramReadOnly middleware constructs plain-PHP (fake auth resolver)' => static function (): bool {
+        $middleware = new ScopeTelegramReadOnly(new ReadOnlyScope, static fn (): bool => true);
+
+        return $middleware instanceof ScopeTelegramReadOnly;
     },
 ];
 

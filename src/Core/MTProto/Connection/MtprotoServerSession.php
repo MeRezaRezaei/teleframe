@@ -7,6 +7,7 @@ namespace MeRezaRezaei\Teleframe\Core\MTProto\Connection;
 use MeRezaRezaei\Teleframe\Core\MTProto\Crypto\PacketCodec;
 use MeRezaRezaei\Teleframe\Core\MTProto\TL\TLDecoder;
 use MeRezaRezaei\Teleframe\Core\MTProto\TL\TLEncoder;
+use MeRezaRezaei\Teleframe\Core\MTProto\TL\TLRegistry;
 use MeRezaRezaei\Teleframe\Core\MTProto\TL\TLSerializer;
 use Psr\Log\LoggerInterface;
 use RuntimeException;
@@ -318,6 +319,20 @@ final class MtprotoServerSession
     }
 
     /**
+     * Encodes the `Object` field of an rpc_result into TL bytes.
+     *
+     * The registry can only re-encode constructors it knows by name, so two
+     * result shapes are handled here before falling back to TLEncoder:
+     *
+     *  - '_' => 'Vector' (root-vector results such as users.getUsers): the
+     *    bare polymorphic Vector<T> (0x1cb5c415) has no registered name and
+     *    TLEncoder::encodeObject would throw, so the wrapper is hand-packed
+     *    and each item encoded via encodeDecodedObject.
+     *  - '_' => 'preencoded': a raw TL object body produced by the answerer,
+     *    the browser-layer escape hatch for constructor ids the local registry
+     *    cannot express (nested objects cannot reach an id override through
+     *    TLEncoder's nested-object branch).
+     *
      * @param  array<string, mixed>  $result
      */
     private function encodeResultObject(array $result): string
@@ -327,7 +342,45 @@ final class MtprotoServerSession
             throw new RuntimeException('MtprotoServerSession: rpc result array is missing its "_" constructor');
         }
 
+        if ($name === 'Vector') {
+            return TLSerializer::packVector(
+                (array) ($result['items'] ?? []),
+                static fn (mixed $item): string => self::encodeDecodedObject($item),
+            );
+        }
+
+        if ($name === 'preencoded') {
+            if (! is_string($result['body'] ?? null) || $result['body'] === '') {
+                throw new RuntimeException('MtprotoServerSession: preencoded rpc result is missing its "body"');
+            }
+
+            return $result['body'];
+        }
+
         return TLEncoder::encodeObject($name, $result);
+    }
+
+    /**
+     * Encodes one decoded object for a root vector, honoring an explicit
+     * browser-layer constructor id ('_id') where the local registry carries
+     * the constructor under a different id (layers disagree): the TLEncoder
+     * output is re-suffixed with the caller's id so the browser decodes it.
+     * Scalar results are untouched by this path.
+     *
+     * @param  mixed  $item  decoded object (array carrying '_')
+     */
+    private static function encodeDecodedObject(mixed $item): string
+    {
+        if (! is_array($item) || ! is_string($item['_'] ?? null) || $item['_'] === '') {
+            throw new RuntimeException('MtprotoServerSession: root-vector items must be decoded objects carrying "_"');
+        }
+
+        $body = TLEncoder::encodeObject($item['_'], $item);
+        if (is_int($item['_id'] ?? null) && $item['_id'] !== TLRegistry::id($item['_'])) {
+            return TLSerializer::packInt($item['_id']).substr($body, 4);
+        }
+
+        return $body;
     }
 
     private function encodeOutbound(string $body, bool $content, ?int $messageId = null): string

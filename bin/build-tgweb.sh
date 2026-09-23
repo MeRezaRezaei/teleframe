@@ -17,9 +17,11 @@
 # Optional:
 #   TGWEB_REPO   upstream clone URL            (default: https://github.com/Ajaxy/telegram-tt)
 #   TGWEB_BRANCH branch/tag to build           (default: master)
-#   TELEGRAM_WEB_LIVE_ENDPOINT  relay endpoint baked into the bundle so the
-#                               client connects through the package's relay
-#                               (e.g. wss://relay.example.com/apiws).
+#   TELEGRAM_WEB_LIVE_ENDPOINT  relay endpoint baked into dist/relay-bootstrap.js
+#                               (same-origin file, referenced by <script src>
+#                               before the module script — CSP 'self'-safe)
+#                               so the client connects through the package's
+#                               relay (e.g. wss://relay.example.com/apiws).
 #   TG_DC_HOST                  bare-host alias for TELEGRAM_WEB_LIVE_ENDPOINT
 #                               (e.g. relay.example.com → wss://relay:443/apiws).
 #   TELEGRAM_WEB_ENABLED=1  export into the environment after building so the
@@ -66,6 +68,24 @@ TELEGRAM_WEB_RELAY_SERVER_KEY_FP="${TELEGRAM_WEB_RELAY_SERVER_KEY_FP:-}" \
 TELEGRAM_WEB_RELAY_SERVER_KEY_N="${TELEGRAM_WEB_RELAY_SERVER_KEY_N:-}" \
 TELEGRAM_WEB_RELAY_SERVER_KEY_E="${TELEGRAM_WEB_RELAY_SERVER_KEY_E:-}" \
 npm run build:production
+
+echo ">> baking runtime relay globals into dist/relay-bootstrap.js"
+# The stock CSP meta (script-src 'self' 'wasm-unsafe-eval' …) blocks inline
+# scripts, so the relay globals live in a same-origin file referenced via
+# <script src> instead of an inline <script>. Idempotent on re-run.
+RELAY_BOOTSTRAP=''
+if [ -n "${TELEGRAM_WEB_LIVE_ENDPOINT:-}" ]; then
+  RELAY_BOOTSTRAP="${RELAY_BOOTSTRAP} globalThis.TELEGRAM_WEB_LIVE_ENDPOINT='${TELEGRAM_WEB_LIVE_ENDPOINT}';\n"
+fi
+if [ -n "${TELEGRAM_WEB_RELAY_SERVER_KEY_FP:-}" ] && [ -n "${TELEGRAM_WEB_RELAY_SERVER_KEY_N:-}" ]; then
+  RELAY_BOOTSTRAP="${RELAY_BOOTSTRAP} globalThis.TELEGRAM_WEB_RELAY_SERVER_KEY='${TELEGRAM_WEB_RELAY_SERVER_KEY_FP}:${TELEGRAM_WEB_RELAY_SERVER_KEY_N}:${TELEGRAM_WEB_RELAY_SERVER_KEY_E:-65537}';\n"
+fi
+if [ -n "$RELAY_BOOTSTRAP" ]; then
+  if ! grep -q 'relay-bootstrap.js' dist/index.html; then
+    printf '%b' "$RELAY_BOOTSTRAP" > dist/relay-bootstrap.js
+    sed -i "s|<script type=\"module\" crossorigin|<script src=\"./relay-bootstrap.js\"></script><script type=\"module\" crossorigin|" dist/index.html
+  fi
+fi
 
 echo
 echo ">> built: $(pwd)/dist"

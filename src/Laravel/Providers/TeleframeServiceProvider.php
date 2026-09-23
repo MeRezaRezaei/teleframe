@@ -24,6 +24,7 @@ use MeRezaRezaei\Teleframe\Handler\InMemoryCache;
 use MeRezaRezaei\Teleframe\Handler\Pipeline;
 use MeRezaRezaei\Teleframe\Handler\Subscriptions\UpdateStoredHandler;
 use MeRezaRezaei\Teleframe\Handler\UpdateDispatcher;
+use MeRezaRezaei\Teleframe\Ingest\AccountRouteSeeder;
 use MeRezaRezaei\Teleframe\Ingest\EntityAggregator;
 use MeRezaRezaei\Teleframe\Ingest\Events\UpdateStored;
 use MeRezaRezaei\Teleframe\Ingest\RoutingSettingsObserver;
@@ -48,11 +49,13 @@ use MeRezaRezaei\Teleframe\Laravel\Console\VaultListCommand;
 use MeRezaRezaei\Teleframe\Laravel\Console\VaultUseDefaultCommand;
 use MeRezaRezaei\Teleframe\Laravel\Http\Controllers\TelegramWebController;
 use MeRezaRezaei\Teleframe\Laravel\Http\Controllers\TelegramWebhookController;
+use MeRezaRezaei\Teleframe\Laravel\Http\Middleware\ScopeTelegramReadOnly;
 use MeRezaRezaei\Teleframe\Laravel\Http\Middleware\VerifyMiniAppInitData;
 use MeRezaRezaei\Teleframe\Laravel\MirrorIngesterFactory;
 use MeRezaRezaei\Teleframe\Laravel\Models\UpdateRoutingRule;
 use MeRezaRezaei\Teleframe\Laravel\Realtime\UpdateStoredCentrifugoListener;
 use MeRezaRezaei\Teleframe\Laravel\Realtime\UpdateStoredTstoreListener;
+use MeRezaRezaei\Teleframe\Laravel\Services\ReadOnlyScope;
 use MeRezaRezaei\Teleframe\Laravel\Services\RelayActiveAccount;
 use MeRezaRezaei\Teleframe\Laravel\Services\RelayFactory;
 use MeRezaRezaei\Teleframe\Laravel\Services\RelayVaultTerminalFactory;
@@ -101,7 +104,7 @@ class TeleframeServiceProvider extends ServiceProvider
         $this->app->singleton(EntityAggregator::class);
         $this->app->singleton(Teleclient::class);
 
-        $this->app->singleton(HandlerRegistry::class);
+        $this->app->singleton(HandlerRegistry::class, static fn (): HandlerRegistry => HandlerRegistry::instance());
 
         // PSR-3 logging seam (gap #1 closed 2026-09-09): a host-registered
         // Psr\Log\LoggerInterface binding wins; otherwise honor the
@@ -161,6 +164,30 @@ class TeleframeServiceProvider extends ServiceProvider
 
             return new RoutingSettingsObserver($cache, $app->make(EventDispatcher::class));
         });
+
+        // Daemon auto-registration seam (Cycle-5 item 2): the route-seeder
+        // default pre-seeds the account-level default rule (peer 0/0,
+        // store_only — same opaque semantics as the UpdateRouter default) and
+        // refreshes the Redis-2 cache when the daemon seats a discovered
+        // account; forget() drops the hot cache on unseat. Cache is
+        // best-effort like RoutingSettingsObserver — a host without a working
+        // bus redis still gets a correct DB-backed default route; only the
+        // hot-path cache write is skipped. Hosts rebind ROUTE_SEEDER_KEY to
+        // swap the routine.
+        $this->app->singleton(AccountRouteSeeder::class, static function ($app): AccountRouteSeeder {
+            $cache = null;
+            try {
+                $cache = new UpdateRoutingCache(
+                    $app->make(RedisConnectionContract::class),
+                    $app->make('db')->connection(),
+                );
+            } catch (RuntimeException) {
+                $cache = null;
+            }
+
+            return new AccountRouteSeeder($app->make('db')->connection(), $cache);
+        });
+        $this->app->bind(DaemonCommand::ROUTE_SEEDER_KEY, static fn ($app): AccountRouteSeeder => $app->make(AccountRouteSeeder::class));
 
         $this->app->singleton(Vault::class);
 
@@ -322,15 +349,30 @@ class TeleframeServiceProvider extends ServiceProvider
 
         $this->app->singleton(TeleframeAuthService::class);
 
+        // Cycle-6 read-only scope carrier (Laravel-user session → read-only
+        // access to the managed telegram/bot accounts). A process singleton:
+        // RelayVaultTerminalFactory gets it injected and wraps its vault
+        // dispatch in ReadOnlyVaultDispatch, and ScopeTelegramReadOnly opens a
+        // request frame on it for every Laravel-user-session request that
+        // reaches the /tg page or the relay switch/presence routes. With no
+        // user session (and no operator-pinned resolver) isReadOnly() stays
+        // false and the standalone client behaves unchanged.
+        $this->app->singleton(ReadOnlyScope::class, static fn (): ReadOnlyScope => new ReadOnlyScope);
+
         // Relay vault /apiws terminal: builds the dispatch callable
         // VaultMtprotoAnswerer consumes (ACTIVE vault account scope, re-seated
         // on RelayActiveAccount generation bumps). RelayFactory /
         // RelayActiveAccount are auto-wired (RelaySessionResolver all-default;
-        // the framework cache.store backs the PSR-16 ACTIVE context).
+        // the framework cache.store backs the PSR-16 ACTIVE context). The
+        // shared ReadOnlyScope is injected so the terminal dispatch enforces
+        // the read-only allow-list while a Laravel-user scope is active (Cycle
+        // 6); the wrapper is a no-op when the scope is unmarked, so standalone
+        // hosts keep byte-for-byte identical behaviour.
         $this->app->singleton(RelayVaultTerminalFactory::class, static fn ($app): RelayVaultTerminalFactory => new RelayVaultTerminalFactory(
             $app->make(RelayFactory::class),
             $app->make(RelayActiveAccount::class),
             $app->make(LoggerInterface::class),
+            readOnlyScope: $app->make(ReadOnlyScope::class),
         ));
 
         // Realtime projection (Phase 4): when teleframe.realtime.url is set,
@@ -521,6 +563,15 @@ class TeleframeServiceProvider extends ServiceProvider
             $router = $this->app['router'];
             $router->aliasMiddleware('tg.miniapp', VerifyMiniAppInitData::class);
 
+            // Cycle-6 host-boundary binding: when the current request carries
+            // a Laravel user session, every /tg page request + relay
+            // switch/presence request opens a read-only scope frame on the
+            // shared ReadOnlyScope, so the vault terminal dispatch refuses
+            // state-changing RPCs. No user session → no frame → the standalone
+            // client keeps its full default behaviour. Register AFTER the
+            // host's session/auth middleware (it only reacts to Auth::check()).
+            $router->aliasMiddleware('tg.readonly', ScopeTelegramReadOnly::class);
+
             // Register Route Macro for simple Webhook endpoint declaration
             $router->macro('telegramWebhook', function (string $uri = 'telegram/webhook') use ($router) {
                 return $router->post($uri, TelegramWebhookController::class);
@@ -529,11 +580,15 @@ class TeleframeServiceProvider extends ServiceProvider
             // Register Route Macro for the embedded Telegram Web client
             // (telegram-tt / Web A bundle served from tgweb/dist).
             // GET /tg/{path?} with SPA fallback, protected by the caller's
-            // own middleware (web / auth / tg.miniapp / ...).
+            // own middleware (web / auth / tg.miniapp / ...). The tg.readonly
+            // middleware rides along: it opens a read-only scope frame only
+            // while a Laravel user session is present, leaving the standalone
+            // (session-less) client fully functional.
             $router->macro('telegramWeb', function (string $uri = 'tg') use ($router) {
                 $uri = trim($uri, '/');
 
                 return $router->get($uri.'/{path?}', TelegramWebController::class)
+                    ->middleware('tg.readonly')
                     ->where('path', '.*')
                     ->name('telegram.web');
             });

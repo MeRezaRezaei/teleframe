@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Laravel\Http\Controllers;
 
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Response;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
@@ -60,7 +61,7 @@ final class TelegramWebController
         'aac' => 'audio/aac',
     ];
 
-    public function __invoke(?string $path = null): Response|BinaryFileResponse
+    public function __invoke(?string $path = null): Response|BinaryFileResponse|RedirectResponse
     {
         if (! config('teleframe.telegram_web.enabled', false)) {
             return new Response('Telegram Web client is not enabled (set TELEGRAM_WEB_ENABLED=true).', 404);
@@ -83,6 +84,17 @@ final class TelegramWebController
         $resolved = realpath($distPath.DIRECTORY_SEPARATOR.$requested);
 
         if ($resolved !== false && str_starts_with($resolved, $distPath) && is_file($resolved)) {
+            // A bare `/tg` resolves straight to index.html via the default
+            // path; it is still the SPA entry and must carry its trailing
+            // slash so the relative ./assets/... references resolve under /tg/.
+            if ($path === null) {
+                $redirect = $this->redirectToTrailingSlash();
+
+                if ($redirect !== null) {
+                    return $redirect;
+                }
+            }
+
             return $this->serveFile($resolved);
         }
 
@@ -91,6 +103,18 @@ final class TelegramWebController
         $last = end($segments);
 
         if (! str_contains($last, '.')) {
+            // The client is HASH-routed but references its assets via
+            // relative URLs (./assets/..., ./redirect.js, ./site.webmanifest),
+            // so it must live on a trailing-slash URL or the browser resolves
+            // those against the site root. 301 marks the trailing slash as the
+            // canonical form (permanent, SEO/cache friendly); 302 would leave
+            // every slash-less hit as a separate "temporary" location.
+            $redirect = $this->redirectToTrailingSlash();
+
+            if ($redirect !== null) {
+                return $redirect;
+            }
+
             $index = $distPath.DIRECTORY_SEPARATOR.'index.html';
 
             if (is_file($index)) {
@@ -99,6 +123,37 @@ final class TelegramWebController
         }
 
         return new Response('Not found.', 404);
+    }
+
+    /**
+     * Moving the SPA to a URL without a trailing slash resolves the bundle's
+     * relative URLs against the site root, so every asset 404s. Redirect to
+     * the trailing-slash form, preserving the query string.
+     */
+    private function redirectToTrailingSlash(): ?RedirectResponse
+    {
+        if (str_ends_with((string) request()->getPathInfo(), '/')) {
+            return null;
+        }
+
+        // `redirect()->to()` formats the target via UrlGenerator::format(),
+        // which trims trailing slashes away — exactly the slash this redirect
+        // exists to add. Build the response raw instead: getRequestUri()
+        // carries the query string and the trailing '/' goes before it
+        // (/tg?x=1 → /tg/?x=1), landing verbatim in the Location header.
+        // 301 marks the trailing slash as canonical (permanent, cache/SEO
+        // friendly); 302 would keep every slash-less hit a separate
+        // "temporary" location.
+        $uri = request()->getRequestUri();
+        $position = strpos($uri, '?');
+
+        if ($position !== false) {
+            $uri = substr($uri, 0, $position).'/'.substr($uri, $position);
+        } else {
+            $uri .= '/';
+        }
+
+        return new RedirectResponse($uri, 301);
     }
 
     private function serveFile(string $file): BinaryFileResponse

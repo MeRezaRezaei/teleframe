@@ -10,9 +10,9 @@ use MeRezaRezaei\Teleframe\Core\Contracts\UpdateSinkInterface;
 use MeRezaRezaei\Teleframe\Core\Exceptions\DcMigrationException;
 use MeRezaRezaei\Teleframe\Core\Exceptions\Rpc\FloodWaitException;
 use MeRezaRezaei\Teleframe\Core\MTProto\SessionData;
+use MeRezaRezaei\Teleframe\Core\Services\UserAccountScope;
 use MeRezaRezaei\Teleframe\Laravel\Services\TeleframeClient;
 use MeRezaRezaei\Teleframe\Laravel\Services\UpdatePollerService;
-use MeRezaRezaei\Teleframe\Core\Services\UserAccountScope;
 use RuntimeException;
 use Throwable;
 
@@ -52,12 +52,13 @@ final class AccountWorker
     private ?array $lastState = null;
 
     /**
-     * @param array<string, mixed> $accountConfig {account_id: positive int, session_string?: string, dc?: int, api_id?: int, api_hash?: string}
-     * @param (callable(array<string, mixed>, int|null): UserAccountScope)|null $scopeFactory
-     *        transport seam: tests inject a fake; the default builds a live teleframe scope
-     *        (SessionData::importString + optional DC override, credentials from the config or TELEGRAM_* env).
-     * @param array{pts?: int, date?: int, qts?: int, seq?: int}|null $resumeState difference cursor to resume from (config-stored)
-     * @param (callable(int): int)|null $sleep injectable sleeper for the FloodWait backoff
+     * @param  array<string, mixed>  $accountConfig  {account_id: positive int, session_string?: string, session_data?: SessionData, dc?: int, api_id?: int, api_hash?: string}
+     * @param  (callable(array<string, mixed>, int|null): UserAccountScope)|null  $scopeFactory
+     *                                                                                           transport seam: tests inject a fake; the default builds a live teleframe scope
+     *                                                                                           (a pre-resolved SessionData from the config or SessionData::importString on the
+     *                                                                                           session_string, optional DC override, credentials from the config or TELEGRAM_* env).
+     * @param  array{pts?: int, date?: int, qts?: int, seq?: int}|null  $resumeState  difference cursor to resume from (config-stored)
+     * @param  (callable(int): int)|null  $sleep  injectable sleeper for the FloodWait backoff
      */
     public function __construct(
         private readonly array $accountConfig,
@@ -94,7 +95,7 @@ final class AccountWorker
     /**
      * Poll until $shouldStop (null = never) or a supervised give-up.
      *
-     * @param (callable(): bool)|null $shouldStop
+     * @param  (callable(): bool)|null  $shouldStop
      */
     public function run(UpdateSinkInterface $sink, ?callable $shouldStop = null): void
     {
@@ -128,6 +129,7 @@ final class AccountWorker
 
                 if ($e instanceof DcMigrationException) {
                     $dc = $e->getDcId(); // rebuild the scope at the new DC, resume the window
+
                     continue;
                 }
 
@@ -153,7 +155,8 @@ final class AccountWorker
      */
     private function stopAware(UserAccountScope $inner, UpdatePollerService $poller, Closure $shouldStop): UserAccountScope
     {
-        return new class ($inner, $poller, $shouldStop) extends UserAccountScope {
+        return new class($inner, $poller, $shouldStop) extends UserAccountScope
+        {
             public function __construct(
                 private readonly UserAccountScope $inner,
                 private readonly UpdatePollerService $poller,
@@ -167,7 +170,7 @@ final class AccountWorker
                 if (($this->shouldStop)()) {
                     $this->poller->stop();
 
-                    throw new RuntimeException('shutdown requested before ' . $method);
+                    throw new RuntimeException('shutdown requested before '.$method);
                 }
 
                 $result = $this->inner->call($method, $params);
@@ -187,7 +190,7 @@ final class AccountWorker
      * Sleep in stop-responsive 1s chunks; the production sleeper is real
      * sleep(), tests inject a recorder.
      *
-     * @param Closure(): bool $shouldStop
+     * @param  Closure(): bool  $shouldStop
      */
     private function interruptibleSleep(int $seconds, Closure $shouldStop): void
     {
@@ -201,8 +204,8 @@ final class AccountWorker
      * strictly higher — the account made progress, so a later failure is
      * NOT consecutive to the earlier one.) No baseline = no progress.
      *
-     * @param array{pts?: int, date?: int, qts?: int, seq?: int}|null $before
-     * @param array{pts: int, date: int, qts: int, seq: int}|null $after
+     * @param  array{pts?: int, date?: int, qts?: int, seq?: int}|null  $before
+     * @param  array{pts: int, date: int, qts: int, seq: int}|null  $after
      */
     private static function progressed(?array $before, ?array $after): bool
     {
@@ -229,15 +232,19 @@ final class AccountWorker
      */
     public static function buildLiveScope(array $config, ?int $dc = null): UserAccountScope
     {
-        $sessionString = (string) ($config['session_string'] ?? '');
+        $session = $config['session_data'] ?? null;
 
-        if ($sessionString === '') {
-            throw new InvalidArgumentException(
-                'account config requires session_string for the live scope factory',
-            );
+        if (! $session instanceof SessionData) {
+            $sessionString = (string) ($config['session_string'] ?? '');
+
+            if ($sessionString === '') {
+                throw new InvalidArgumentException(
+                    'account config requires session_string or session_data for the live scope factory',
+                );
+            }
+
+            $session = SessionData::importString($sessionString);
         }
-
-        $session = SessionData::importString($sessionString);
 
         if ($dc !== null && $dc !== $session->dcId) {
             $session->dcId = $dc; // DcMigration rebuild target

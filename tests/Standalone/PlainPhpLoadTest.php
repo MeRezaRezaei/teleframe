@@ -20,6 +20,9 @@ use MeRezaRezaei\Teleframe\Handler\UpdateDispatcher;
 use MeRezaRezaei\Teleframe\Ingest\EntityAggregator;
 use MeRezaRezaei\Teleframe\Ingest\Events\UpdateStored;
 use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
+use MeRezaRezaei\Teleframe\Laravel\Http\Middleware\ScopeTelegramReadOnly;
+use MeRezaRezaei\Teleframe\Laravel\Services\ReadOnlyScope;
+use MeRezaRezaei\Teleframe\Laravel\Services\ReadOnlyVaultDispatch;
 use MeRezaRezaei\Teleframe\Realtime\CentrifugoBridge;
 use MeRezaRezaei\Teleframe\Realtime\ChannelNames;
 use MeRezaRezaei\Teleframe\Realtime\HttpCentrifugoBridge;
@@ -274,5 +277,31 @@ final class PlainPhpLoadTest extends TestCase
         $relay = new WebSocketRelayServer;
 
         self::assertInstanceOf(WebSocketRelayServer::class, $relay);
+    }
+
+    public function test_read_only_scope_and_dispatch_are_plain_php_constructible(): void
+    {
+        $scope = new ReadOnlyScope;
+        self::assertFalse($scope->isReadOnly(), 'a fresh scope is off by default — standalone behaviour unchanged');
+
+        $scope->begin();
+        self::assertTrue($scope->isReadOnly(), 'an open frame marks the scope read-only');
+        $scope->end();
+
+        $calls = 0;
+        $dispatch = new ReadOnlyVaultDispatch(
+            static function (string $method, array $params) use (&$calls): array {
+                $calls++;
+
+                return ['_' => $method];
+            },
+            $scope,
+        );
+
+        self::assertSame('messages.getDialogs', $dispatch('messages.getDialogs', [])['_'], 'reads pass through');
+        self::assertSame(1, $calls, 'the underlying dispatch was reached exactly once');
+
+        $middleware = new ScopeTelegramReadOnly($scope, static fn (): bool => true);
+        self::assertInstanceOf(ScopeTelegramReadOnly::class, $middleware, 'the route middleware is plain-PHP constructible');
     }
 }

@@ -29,6 +29,15 @@ use Throwable;
  *
  * While every account is cooling down the supervisor sleeps to the
  * earliest cooldown expiry (interruptibly) instead of busy-looping.
+ *
+ * The seated account set is MUTABLE (Cycle-5 item 1): seat()/unseat()
+ * add or remove accounts while run() is going, so a host registering or
+ * deleting tf_accounts rows can hot re-seat workers with zero restart.
+ * seats are keyed by account_id; seat() on an already-seated account is
+ * a no-op (the running worker keeps its connection — no reconnect).
+ * Boot-time accountsConfig stays the bootstrap set; an optional onLoop()
+ * handler runs at the top of every rotation so the host can re-read its
+ * live source (the tf_accounts registry) and diff-seat from it.
  */
 final class Daemon
 {
@@ -46,16 +55,27 @@ final class Daemon
 
     private readonly Closure $now;
 
+    /** @var Closure(): void|null rotation-top handler (see reseat in DaemonCommand) */
+    private ?Closure $onLoop = null;
+
+    /**
+     * The live seated set, keyed by account_id: seeded by bootAccounts()
+     * from the constructor accountsConfig, then mutated by seat()/unseat().
+     *
+     * @var array<int, array{worker: WorkerInterface, failures: int, isolated_until: int}>
+     */
+    private array $accounts = [];
+
     /** @var array<int, string> account_id => message of its last failure */
     private array $lastErrors = [];
 
     /**
-     * @param list<array<string, mixed>> $accountsConfig per-account {account_id, ...} shapes
-     *        (same configs AccountWorker consumes)
-     * @param callable(array<string, mixed>): WorkerInterface $workerFactory builds the
-     *        supervised worker for one account config
-     * @param (callable(int): int)|null $sleep injectable sleeper (tests)
-     * @param (callable(): int)|null $now injectable clock (tests)
+     * @param  list<array<string, mixed>>  $accountsConfig  per-account {account_id, ...} shapes
+     *                                                      (same configs AccountWorker consumes)
+     * @param  callable(array<string, mixed>): WorkerInterface  $workerFactory  builds the
+     *                                                                          supervised worker for one account config
+     * @param  (callable(int): int)|null  $sleep  injectable sleeper (tests)
+     * @param  (callable(): int)|null  $now  injectable clock (tests)
      */
     public function __construct(
         private readonly array $accountsConfig,
@@ -77,6 +97,64 @@ final class Daemon
     }
 
     /**
+     * Register a rotation-top handler: invoked once per main-loop iteration
+     * BEFORE any account ticks, so a host can re-read its live account
+     * source and seat()/unseat() diff-styled. Idempotent — a second call
+     * replaces the previous handler.
+     *
+     * @param  callable(): void  $onLoop
+     */
+    public function onLoop(callable $onLoop): void
+    {
+        $this->onLoop = Closure::fromCallable($onLoop);
+    }
+
+    /**
+     * Seat a worker for one account at runtime (hot re-seat, no restart).
+     * The worker is built lazily by the injected $workerFactory; an already
+     * seated account is LEFT RUNNING (no reconnect).
+     *
+     * @param  array<string, mixed>  $config  per-account {account_id, ...} shape
+     */
+    public function seat(array $config): void
+    {
+        $accountId = (int) ($config['account_id'] ?? 0);
+
+        if ($accountId <= 0) {
+            throw new InvalidArgumentException(
+                'every daemon account config requires a positive int account_id',
+            );
+        }
+
+        if (isset($this->accounts[$accountId])) {
+            return; // keep the seated worker's connection — no reconnect
+        }
+
+        $this->accounts[$accountId] = [
+            'worker' => ($this->workerFactory)($config),
+            'failures' => 0,
+            'isolated_until' => 0,
+        ];
+    }
+
+    /**
+     * Stop supervising one account at runtime (hot re-seat, no restart):
+     * the account leaves the rotation and its last-error state is cleared.
+     */
+    public function unseat(int $accountId): void
+    {
+        unset($this->accounts[$accountId], $this->lastErrors[$accountId]);
+    }
+
+    /**
+     * @return list<int> currently seated account ids (seating order)
+     */
+    public function seatedIds(): array
+    {
+        return array_keys($this->accounts);
+    }
+
+    /**
      * @return array<int, string> account_id => message of the last failure (live view)
      */
     public function lastErrors(): array
@@ -91,19 +169,27 @@ final class Daemon
     {
         $this->installSignalHandlers();
 
-        $accounts = $this->bootAccounts();
+        $this->bootAccounts();
 
-        if ($accounts === []) {
+        if ($this->accounts === []) {
             return 0; // nothing configured to supervise — a clean exit, not a failure
         }
 
         while (! $this->shouldStop) {
+            if ($this->onLoop !== null) {
+                ($this->onLoop)(); // host re-reads its live registry and diff-seats (hot re-seat)
+            }
+
             $tickable = 0;
 
-            foreach ($accounts as $accountId => &$account) {
+            // Iterate a snapshot of ids: onLoop()/seat()/unseat() mutations
+            // land between rotations, never mid-rotation.
+            foreach (array_keys($this->accounts) as $accountId) {
                 if ($this->shouldStop) {
                     break;
                 }
+
+                $account = &$this->accounts[$accountId];
 
                 if (($this->now)() < $account['isolated_until']) {
                     continue; // cooling down after failures — others continue
@@ -124,12 +210,12 @@ final class Daemon
             }
             unset($account);
 
-            if ($this->allFailed($accounts)) {
+            if ($this->allFailed($this->accounts)) {
                 return 1; // every account climbed the whole ladder — let the init system revive us
             }
 
             if ($tickable === 0 && ! $this->shouldStop) {
-                $this->sleepToEarliestCooldown($accounts);
+                $this->sleepToEarliestCooldown($this->accounts);
             }
         }
 
@@ -137,11 +223,11 @@ final class Daemon
     }
 
     /**
-     * @return array<int, array{worker: WorkerInterface, failures: int, isolated_until: int}>
+     * Seed the seated set from the constructor bootstrap configs.
      */
-    private function bootAccounts(): array
+    private function bootAccounts(): void
     {
-        $accounts = [];
+        $this->accounts = [];
 
         foreach ($this->accountsConfig as $config) {
             $accountId = (int) ($config['account_id'] ?? 0);
@@ -152,14 +238,12 @@ final class Daemon
                 );
             }
 
-            $accounts[$accountId] = [
+            $this->accounts[$accountId] = [
                 'worker' => ($this->workerFactory)($config),
                 'failures' => 0,
                 'isolated_until' => 0,
             ];
         }
-
-        return $accounts;
     }
 
     /**
@@ -176,7 +260,7 @@ final class Daemon
     }
 
     /**
-     * @param array<int, array{worker: WorkerInterface, failures: int, isolated_until: int}> $accounts
+     * @param  array<int, array{worker: WorkerInterface, failures: int, isolated_until: int}>  $accounts
      */
     private function allFailed(array $accounts): bool
     {
@@ -195,7 +279,7 @@ final class Daemon
      * Nothing is tickable (every account cooling): sleep to the earliest
      * cooldown expiry in stop-responsive 1s chunks.
      *
-     * @param array<int, array{worker: WorkerInterface, failures: int, isolated_until: int}> $accounts
+     * @param  array<int, array{worker: WorkerInterface, failures: int, isolated_until: int}>  $accounts
      */
     private function sleepToEarliestCooldown(array $accounts): void
     {

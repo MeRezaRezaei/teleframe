@@ -183,3 +183,123 @@ somewhere that i can retrive it later … made in the telegram app …".
   `RelayFactory::bridgeFor builds a lazy frame-dial bridge without resolving
   the vault` and `RelayFrameDialBridge constructs + seats a pump without
   dialing`.
+
+## Cycles 3-5 status (2026-09-22)
+
+The company-account lane (Cycle 4) and its numbered execution list (Cycle 5)
+were audited as of 2026-09-22. Shipped: the singleton-handler constraint, the
+programmatic observe/ignore surface, the account/bot lifecycle hot events +
+`tf_accounts` registry, and the Redis-two reload seam (unit-proven). The
+Cycle-3 browser-render E2E is **server-proven** but the human-in-the-browser
+render/switch check remains open; two Cycle-4/5 gaps are honest and
+deliberately un-blocked: the daemon live re-seat (a documented `@todo`) and a
+LIVE (not unit) Redis-two reload proof. `docs/verbatim.md`'s 2026-09-22 index
+row (1 session · 2 entries) is consistent and was left untouched — Cycles 3-5
+added no new verbatim entries.
+
+- **Browser-render E2E (Cycle 3): server-proven; browser render still open.**
+  `docs/evidence/2026-09-22-cycle3-e2e.md` (operator-restarted stack):
+  `/tg` → 200 on 8765 with the vault RSA + `ws://127.0.0.1:8767/apiws` baked
+  into the served body (dist worker `worker-DkRy9E7g.js`); bridge API →
+  `{"ok":true,"account_id":1,"dc_id":1,"bridge":"seated","dialed":false}`;
+  8767 vault-terminal answered a genuine engine-built obfuscated2 client with
+  `resPQ 0x05162463` carrying fingerprint `7cdc937b43f4e7a3` (exit 0).
+  Remaining (only provable in a browser, not via curl): `/tg` renders a real
+  vault account's chats with NO stock QR/phone login, and
+  `POST accounts/{id}/switch` re-seats the terminal (generation bump) with the
+  switch menu following. Optional live-gated `VaultTerminalLiveTest` (skips by
+  default) exists.
+- **Singleton + observe/ignore + account lifecycle: shipped.** The
+  singleton-handler constraint is met — `HandlerRegistry::instance()` is the
+  one table per process, the Laravel binding delegates, and late
+  `on()`/`onMessage()` registrations are hot (dispatch reads the table live).
+  `Teleframe::observe()` / `ignore()` (§6) + `tests/Handler/ObserveApiTest.php`
+  (7 tests). Account lifecycle shipped: `tf_accounts` registry + `TfAccount`
+  model (+ migration `2026_09_22_000100_create_tf_accounts_table.php`,
+  `session_ref` opaque — never a session string) + `AccountLifecycleObserver`
+  dispatching `AccountAdded` / `AccountRemoved` / `BotAdded` and publishing the
+  best-effort `tg:bus:reload` kind `'accounts'` payload (wired model-side via
+  `booted()`, no provider registration). Seam tests:
+  `tests/Control/AccountLifecycleObserverTest.php`,
+  `tests/Laravel/Models/TfAccountTest.php`. Gates green (composer verify 1367,
+  smoke exit 0).
+- **Redis-two reload: seam-proven (unit); live harness available.** The
+  "two redis" hot-reload layer from the 2026-09-14 verbatim is tracked:
+  `UpdateRouter` answers cache-first from `tg:routing:rules:{account}` (DB
+  source-of-truth fallback); `RoutingSettingsObserver` refreshes the cache,
+  dispatches `RoutingSettingsChanged`, and publishes kind `'routing'` on
+  `tg:bus:reload`; `RoutingEventGateway` emits `UpdateStored` only for
+  `act_on` peers. The daemon ingest seam (`MirrorIngesterFactory`) is proven to
+  answer from that cache and to flip on `refresh()` with zero restart —
+  `tests/Ingest/MirrorIngesterFactoryRoutingCacheTest.php` (2 tests / 11
+  assertions, ArrayRedis double). A LIVE operator-level proof (Cycle-5 item 3:
+  toggle a peer `store_only`↔`act_on` and watch the event stream switch) IS
+  exercised: `tests/Ingest/HotReloadLiveTest.php` (live-gated,
+  `TF_REDIS_TWO_LIVE=1`) + the plain-PHP harness
+  `bin/live-hot-reload-proof.php` both PASS 15 assertions against real Redis —
+  seed `act_on` → observer refreshes `tg:routing:rules:999999001` → flip row
+  to `store_only` → the SAME built router instance answers store_only with
+  zero restart; dedicated hash cleaned post-run (see
+  `docs/evidence/2026-09-22-redis-two-live-proof.md`).
+- **Daemon re-seat: DONE — Cycle-5 item 1 shipped.** `Daemon` now holds a
+  MUTABLE seat set keyed by `account_id` (`src/Teleframe/Daemon/Daemon.php`):
+  `seat()` (no-op on re-seat = no reconnect), `unseat()`, `seatedIds()`,
+  `onLoop()` rotation-top handler. `DaemonCommand` owns `buildDaemon`,
+  `workerFactory → seatWorker`, `armReloadWatch()`/`noteReloadPayload()`
+  (kind `'accounts'`, `JSON_THROW_ON_ERROR`), and `reseatAccounts()` — per
+  rotation the registry (`tf_accounts` enabled rows, config-seed fallback) is
+  diffed via the pure `planReseat` and workers are seated/stopped WITHOUT
+  restart. The `WORKER_FACTORY_KEY` (`teleclient.daemon.worker-factory`)
+  container seam stays fixed (hard rule). `tests/Control/DaemonLiveReseatTest.php`
+  6 tests cover the loop (registry add+remove → seat/stop, stable account kept
+  exactly once), reload payload filtering, unmigrated-registry → config seed.
+Remaining `@todo`: `session_ref → SessionData` resolver (never a session
+   string) — registry rows without seed credentials are warned + skipped until
+   it lands.
+- **Daemon auto-registration + resolver: DONE (2026-09-23).** The `@todo`
+  above is resolved. `DaemonCommand::resolveAccounts` now dials registry-only
+  rows through the `SESSION_RESOLVER_KEY` seam (`session_ref → SessionData`,
+  memoized per ref/process — never a session string); fresh seats fire
+  `AccountAdded`/`BotAdded`, unseats `AccountRemoved` (guarded — a failing
+  listener never kills the loop). New `ROUTE_SEEDER_KEY` seam, default
+  `AccountRouteSeeder`, pre-seeds the catch-all (0,0) `store_only` rule +
+  Redis-2 refresh on seat and forgets the hot cache on unseat;
+  `UpdateRouter::mode()` falls back to that account-wide rule (exact-peer
+  first, no-rule → store_only; `explicitMode()` untouched). Proof:
+  `tests/Control/DaemonAutoRegistrationTest.php` (2 tests) —
+  discovery seat/unseat diff, resolver answer, `AccountAdded`/`BotAdded` fire
+  with kind/label, seeded DB row + `routing` reload, `mode()` answering, cache
+  forgotten on removal, boot-seated accounts untouched. Gates: `tests/Control/`
+  15/95 OK, phpstan 0, smoke 0.
+
+## Cycles 4/6 completion status (2026-09-23)
+
+- **Cycle 6 — Laravel-session read-only scoping: DONE.** Enforcement at the
+  HOST boundary, not in client internals: `Laravel\Services\ReadOnlyVaultDispatch`
+  (invokable `(string,array):array`) wraps the inner closure of
+  `RelayVaultTerminalFactory::dispatch()` when a `ReadOnlyScope` is injected;
+  scope consulted per RPC; refusal = `rpc_error` 400 `READONLY_SCOPE_FORBIDDEN`.
+  Allow-list is zero-regex exact/prefix (`help.*`, `updates.*`, `contacts.get*`,
+  `channels.get*`, `photos.get*`, `auth.export*` + exact reads); anything not
+  listed is refused; `contacts.*` narrowed to read shapes. Flag path:
+  `tg.readonly` middleware (`telegramWeb` macro + `DashboardRoutes` control
+  group) → `ReadOnlyScope::begin()` frame on the shared singleton (guard via
+  injected auth callable, never a concrete user model) → seam consults per RPC;
+  `terminate()` closes the frame; no frame = zero-cost pass-through (standalone
+  unchanged). Proof: `tests/Laravel/Services/ReadOnlyVaultDispatchTest.php`
+  (10 tests / 29 assertions). Docs `docs/handlers.md` §8. Gates: phpunit OK,
+  phpstan 0, smoke 0.
+- **Independent double check (2026-09-23): ledger accurate.** An adversarial
+  goal-verify-style subagent re-checked every new claim in the tree (seam
+  presence, rpc_error shape, zero-regex, no `@generated` edits, no `tgweb/dist`
+  rebuild, no new credentials) and re-ran the gates: phpunit
+  `OK (12 tests, 57 assertions)`, `composer stan` `[OK] No errors`,
+  `php bin/standalone-smoke.php` exit 0 (incl. 3 new ReadOnly checks). Verdict:
+  no discrepancies.
+- **Loop status: stop condition reached.** Three consecutive goal-extraction
+  rounds (2026-09-23) returned no new verbatim goal (287 entries scanned); the
+  verbatim-vs-reality double check passed. No Cycle 7 proposed. Open tracked
+  items are unchanged and explicit: Cycle 3 `/tg` browser-VISIBLE render +
+  `accounts/{id}/switch` re-seat (human-in-browser step; wire + server side
+  fully proven), Cycle 4 main-goal operator-level live toggle proof (the
+  underlying live Redis-two proof PASSed — Cycle-5 item 3).

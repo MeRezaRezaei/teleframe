@@ -72,6 +72,15 @@ final class UpdateRoutingCache
     }
 
     /**
+     * Delete the hot routing cache for one account (best-effort): used when
+     * the account is unseated so stale listen/ignore state is never served.
+     */
+    public function forget(int $accountId): void
+    {
+        $this->redis->del(self::KEY.self::FIELD_SEPARATOR.$accountId);
+    }
+
+    /**
      * Routing mode for a (account, peer) pair, from the Redis cache.
      *
      * @return string|null UpdateRoutingRule::MODE_* or null when no rule cached

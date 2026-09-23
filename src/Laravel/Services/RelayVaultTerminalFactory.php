@@ -42,12 +42,17 @@ final class RelayVaultTerminalFactory
 
     /**
      * @param  callable(string $key, mixed $default): mixed|null  $config  teleframe config reader (default: config())
+     * @param  ReadOnlyScope|null  $readOnlyScope  when injected, dispatch() is wrapped in
+     *                                             ReadOnlyVaultDispatch so a read-only scope (Laravel-user
+     *                                             session) refuses state-changing RPCs; null keeps the raw
+     *                                             dispatch with zero overhead (standalone default)
      */
     public function __construct(
         private readonly RelayFactory $factory,
         private readonly RelayActiveAccount $activeAccount,
         private readonly ?LoggerInterface $logger = null,
         ?callable $config = null,
+        private readonly ?ReadOnlyScope $readOnlyScope = null,
     ) {
         $this->config = Closure::fromCallable($config ?? static fn (string $key, mixed $default = null): mixed => config($key, $default));
     }
@@ -55,13 +60,17 @@ final class RelayVaultTerminalFactory
     /**
      * The vault dispatch callable: re-seats on account switch (generation
      * change), then runs the outbound RelayMessage through the onion into
-     * the RelayTerminal and hands back the decoded result array.
+     * the RelayTerminal and hands back the decoded result array. When a
+     * ReadOnlyScope was injected, the closure is wrapped in
+     * ReadOnlyVaultDispatch — a read-only scope (Laravel-user session) is
+     * enforced against the READ-ONLY allow-list, while an unmarked scope
+     * passes every RPC through unchanged.
      *
      * @return callable(string $method, array<string, mixed> $params): array<string, mixed>
      */
     public function dispatch(): callable
     {
-        return function (string $method, array $params): array {
+        $inner = function (string $method, array $params): array {
             $ctx = $this->activeAccount->current();
             $generation = $this->activeAccount->currentGeneration();
 
@@ -100,6 +109,12 @@ final class RelayVaultTerminalFactory
 
             return $reply->params;
         };
+
+        if ($this->readOnlyScope === null) {
+            return $inner;
+        }
+
+        return new ReadOnlyVaultDispatch($inner, $this->readOnlyScope);
     }
 
     /**

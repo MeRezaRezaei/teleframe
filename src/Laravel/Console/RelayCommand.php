@@ -52,7 +52,7 @@ class RelayCommand extends Command
 
     protected $description = 'Obfuscated2 relay daemon: per-account listeners, upstream = real DC';
 
-    /** @var Closure(string, int, callable(int, string): (resource|null), string, callable|null): (RelayServer|WebSocketRelayServer) */
+    /** @var Closure(string, int, callable(int, string): (resource|null), string, callable|null, int|null): (RelayServer|WebSocketRelayServer) */
     private $serverFactory;
 
     /** @var Closure(): RelayVaultTerminalFactory */
@@ -67,9 +67,9 @@ class RelayCommand extends Command
     ) {
         parent::__construct();
 
-        $this->serverFactory = $serverFactory ?? static fn (string $host, int $port, callable $resolver, string $socket, ?callable $answerer = null): RelayServer|WebSocketRelayServer => $socket === 'websocket'
-            ? new WebSocketRelayServer($host, $port, $resolver, null, $answerer)
-            : new RelayServer($host, $port, $resolver);
+        $this->serverFactory = $serverFactory ?? static fn (string $host, int $port, callable $resolver, string $socket, ?callable $answerer = null, ?int $defaultDcId = null): RelayServer|WebSocketRelayServer => $socket === 'websocket'
+            ? new WebSocketRelayServer($host, $port, $resolver, $defaultDcId, $answerer)
+            : new RelayServer($host, $port, $resolver, $defaultDcId);
         $this->vaultFactoryResolver = $vaultFactoryResolver ?? static fn (): RelayVaultTerminalFactory => app(RelayVaultTerminalFactory::class);
         $this->logger = $logger;
     }
@@ -156,7 +156,7 @@ class RelayCommand extends Command
             $upstreamDisplay = $upstreamHost ?? "dc{$dcId}.telegram.org";
 
             $listeners[] = new RelayListener(
-                ($this->serverFactory)($host, $port, $this->upstreamResolver($dcId, $upstreamHost, $upstreamPort), (string) $this->option('socket'), $answerer),
+                ($this->serverFactory)($host, $port, $this->upstreamResolver($dcId, $upstreamHost, $upstreamPort), (string) $this->option('socket'), $answerer, $dcId),
                 $this->logger,
             );
 

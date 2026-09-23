@@ -6,7 +6,7 @@ Maintained per the verbatim-goal-anchoring skill. Sources searched 2026-09-20 du
 
 | Source | Location | Status | Notes |
 |---|---|---|---|
-| opencode main sessions (canonical) | `~/.local/share/opencode/opencode.db` | done | 66 core teleframe/tgweb sessions in the teleframe dirs (55 in `projects/teleframe`, 1 `teleframe-psr3`, 1 `teleframe-automation-6-run-47`, 9 `teleframe-automation-7-run-48`; 6762 msgs / 29223 parts), PLUS 5 teleframe-origin main-agent sessions: `ses_f9ab17d2d` (`/home/me`, 2026-09-03), `ses_f948ee367` (`projects/tele`, 09-04→09-09), `ses_f7a16fc6` (`projects/tele`, 09-09), `ses_f79ac6da8` (fork of f7a16fc6, 09-09), `ses_f41d0a883` (`projects/teleframe`, 09-20). 282 verbatim entries 2026-09-03 → 2026-09-20 (16 days). |
+| opencode main sessions (canonical) | `~/.local/share/opencode/opencode.db` | done | 66 core teleframe/tgweb sessions in the teleframe dirs (55 in `projects/teleframe`, 1 `teleframe-psr3`, 1 `teleframe-automation-6-run-47`, 9 `teleframe-automation-7-run-48`; 6762 msgs / 29223 parts), PLUS 5 teleframe-origin main-agent sessions: `ses_f9ab17d2d` (`/home/me`, 2026-09-03), `ses_f948ee367` (`projects/tele`, 09-04→09-09), `ses_f7a16fc6` (`projects/tele`, 09-09), `ses_f79ac6da8` (fork of f7a16fc6, 09-09), `ses_f41d0a883` (`projects/teleframe`, 09-20). 282 verbatim entries 2026-09-03 → 2026-09-20 (16 days); 284 with the 2026-09-22 live session (17 days). |
 | opencode subagent sessions | same db | excluded | agent `general`/`explore`/`goal-verify` dispatch prompts + reports are agent-authored, not user verbatim (ruling §5). |
 | repo-side vision verbatim | `docs/verbatims/teleframe-vision.md` | done | raw framework-vision text, committed `6be43eb5` (2026-09-13); referenced, not duplicated. |
 | codeg classic | `~/.local/share/codeg/codeg.db` | mirror | mirror-only db (no message table). 11 conversations bound to teleframe folders (8 `teleframe` + 1 `psr3` + 1 `automation-6` + 1 `automation-7`; the 2 largest ids 247/248 hold 164/220 msgs); their `external_ids` point at opencode.db sessions — duplicates of the canonical source, ZERO unique verbatim. |
@@ -36,6 +36,7 @@ Maintained per the verbatim-goal-anchoring skill. Sources searched 2026-09-20 du
 | 2026-09-18 | 1 | 2 | done (4 pty_exited blocks removed) |
 | 2026-09-19 | 1 | 1 | done |
 | 2026-09-20 | 3 | 36 | done — appends while the day is ongoing |
+| 2026-09-22 | 1 | 4 | done — 4 entries (singleton-handler constraint; Redis-two recon + company-account vision → Cycle 4 §2d; Laravel-session read-only scoping → Cycle 6; "429 is upstream, always full power" process directive, recorded in docs/verbatim/2026-09-22-*.md) |
 
 ## 2c. 2026-09-20/21 control-layer chain ("sit in the middle") — relay seam
 
@@ -75,9 +76,25 @@ The new verbatim (docs/verbatim.md tail) decomposes into these chunks:
 | S9 | Upload queue or no-queue; RabbitMQ queue (baremetal) | done ✓W5 (SyncUploadQueue + AmqpUploadQueue, tstore.upload) |
 | S10 | Temporal schedules (baremetal) | done ✓W8 (SchedulePublisher seam + NullSchedulePublisher bound; TemporalSchedulePublisher in agent D wave) |
 | S11 | Update-handler substrate + single-shot Telegram usable for all of it | done ✓W6/W7/W9 (StoreService handler helper, CLI one-shot, `UpdateStoredTstoreListener`; single-shot semantics proven by test) |
- |
+|
 
-Total: **282 entries, 16 message-days** (2026-09-03 → 2026-09-20), all byte-verified against the DB (zero diffs after the F fix pass).
+## 2d. 2026-09-22 company-account directive (live main-agent session, ~23:xx UTC) — NEW chain
+
+The 2026-09-22 verbatim (docs/verbatim.md tail, 2 entries: the singleton
+constraint; the Redis-two recon + "handle a telegram account for the rest of a
+compnay" vision) decomposes into these chunks:
+
+| # | Chunk | Status |
+|---|---|---|
+| H1 | HandlerRegistry singleton — one table per process (`HandlerRegistry::instance()`), Laravel binding delegates, late `on()`/`onMessage()` registrations hot (dispatch reads the table live) | done ✓ Cycle 4 (composer verify 1367, smoke exit 0) |
+| H2 | Redis-two recon — the 2026-09-14 routing layer IS the real-time listen/ignore control (`tg:bus:reload`, `tg:routing:rules:{account}` hash, `UpdateRouter` cache-first / DB fallback, `RoutingEventGateway`, `RoutingSettingsObserver` → `RoutingSettingsChanged`) | done ✓ Cycle 4 |
+| H3 | Redis-two seam proof — `tests/Ingest/MirrorIngesterFactoryRoutingCacheTest.php`: cache reaches the daemon ingest seam (fresh mode after refresh, no DB hit — spy), null-cache BC path routes from DB truth | done ✓ Cycle 4 (phpunit 1376 OK) |
+| H4 | Company-account observe/react surface — `Teleframe::observe()`/`ignore()`, `docs/handlers.md` §6, `tests/Handler/ObserveApiTest.php` | done ✓ Cycle 4 |
+| H5 | Account/bot lifecycle hot events — `tf_accounts` registry + `TfAccount` + migration, `AccountLifecycleObserver` (`AccountAdded`/`AccountRemoved`/`BotAdded` + best-effort `tg:bus:reload` kind 'accounts' publish), `tests/Control/AccountLifecycleObserverTest.php` + `tests/Laravel/Models/TfAccountTest.php` | done ✓ Cycle 4/5 |
+| H6 | Live daemon re-seat on `tg:bus:reload` 'accounts' — mutable worker set, zero restart | done ✓ Cycle 5 (item 1) — `src/Teleframe/Daemon/Daemon.php` mutable seat set (`seat`/`unseat`/`seatedIds`), `DaemonCommand::reseatAccounts()` per-rotation diff (`planReseat`), `tests/Control/DaemonLiveReseatTest.php` 6 tests; `session_ref → SessionData` resolver `@todo` remains |
+| H7 | Redis-two LIVE hot-reload proof against a running daemon | done ✓ Cycle 5 (item 3) — `tests/Ingest/HotReloadLiveTest.php` (live-gated `TF_REDIS_TWO_LIVE=1`) + `bin/live-hot-reload-proof.php` PASS 15 assertions against real Redis; evidence `docs/evidence/2026-09-22-redis-two-live-proof.md` |
+
+Total: **284 entries, 17 message-days** (2026-09-03 → 2026-09-22), all byte-verified against the DB (zero diffs after the F fix pass).
 
 ## 3. Fork / duplicate sessions
 

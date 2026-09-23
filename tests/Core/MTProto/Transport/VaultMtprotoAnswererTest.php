@@ -13,6 +13,8 @@ use MeRezaRezaei\Teleframe\Core\MTProto\Crypto\PqFactorizer;
 use MeRezaRezaei\Teleframe\Core\MTProto\SessionData;
 use MeRezaRezaei\Teleframe\Core\MTProto\TL\TLDecoder;
 use MeRezaRezaei\Teleframe\Core\MTProto\TL\TLEncoder;
+use MeRezaRezaei\Teleframe\Core\MTProto\TL\TLRegistry;
+use MeRezaRezaei\Teleframe\Core\MTProto\TL\TLSerializer;
 use MeRezaRezaei\Teleframe\Core\MTProto\Transport\FrameCodec;
 use MeRezaRezaei\Teleframe\Core\MTProto\Transport\Obfuscated2Cipher;
 use MeRezaRezaei\Teleframe\Core\MTProto\Transport\VaultMtprotoAnswerer;
@@ -47,6 +49,17 @@ use RuntimeException;
  * Assertion C: a dispatch-side generation bump (RelayActiveAccount::switchTo
  * stand-in) re-seats the second request on vault account B's scope while the
  * browser key and session stay unchanged.
+ * Assertion D: the per-method local-answer table manufactures already-authorized
+ * client-auth primitives — updates.getState stays dispatched (probe), while
+ * users.getUsers (root Vector<User>), auth.exportLoginToken (loginToken),
+ * auth.importLoginToken (loginTokenSuccess), auth.importAuthorization
+ * (auth.authorization), account.registerDevice (boolTrue) and
+ * account.getAccountTtl (accountDaysTTL) never reach the vault. The fake self
+ * user is hand-packed under the BROWSER's user#b1b8cc83 (the vendored gramjs
+ * layer beats the registry's layer-227 user#31774388), proven by decoding with
+ * an overlaid browser user line while the forked answerer keeps the original
+ * registry (so the ctor splice in MtprotoServerSession is exercised, not
+ * masked).
  *
  * Bounded and deterministic (deadline-guarded reads); a stuck child can never
  * hang CI.
@@ -54,6 +67,12 @@ use RuntimeException;
 final class VaultMtprotoAnswererTest extends TestCase
 {
     private const DEADLINE_S = 5.0;
+
+    /** Decrypted abridged bytes not yet peeled into an envelope (carried across nextEnvelope calls). */
+    private string $inPlain = '';
+
+    /** Raw WS bytes not yet framed (carried across nextEnvelope calls). */
+    private string $inWire = '';
 
     /** @var array{0: string, 1: string}|null [private PKCS1, public PKCS1] — the relay's DH keypair */
     private static ?array $pair = null;
@@ -276,9 +295,11 @@ final class VaultMtprotoAnswererTest extends TestCase
             // --- Account switch: bump the generation (RelayActiveAccount::switchTo). ---
             file_put_contents($genFile, '2');
 
-            // --- Second request: users.getUsers(self) on the SAME encrypted
+            // --- Second request: updates.getState on the SAME encrypted
             // session (same browser key + session_id, now with the real salt)
-            // — Assertion C: re-seats onto account B, key unchanged. ---
+            // — Assertion C: re-seats onto account B, key unchanged. (users.
+            // getUsers now answers LOCALLY and never dispatches, so this probe
+            // rides the still-dispatched updates.getState instead.) ---
             $m2 = $this->clientTimeBase() + 4;
             $body2 = EncryptedConnection::buildFirstQueryBody(227, [
                 'api_id' => 1234,
@@ -288,7 +309,7 @@ final class VaultMtprotoAnswererTest extends TestCase
                 'system_lang_code' => 'en',
                 'lang_pack' => '',
                 'lang_code' => 'en',
-                'query' => ['_' => 'users.getUsers', 'id' => [['_' => 'inputUserSelf']]],
+                'query' => ['_' => 'updates.getState'],
             ]);
             $this->sendEncryptedEnvelope($client, $clientCipher, $body2, $browserKey, $sessionId, $serverSalt, 3, $m2);
 
@@ -303,7 +324,7 @@ final class VaultMtprotoAnswererTest extends TestCase
             self::assertNotNull($line2);
             self::assertSame('B', $line2['scope']);
             self::assertSame('B', $line2['seated'], 'the dispatch re-seated on the ACTIVE account');
-            self::assertSame('users.getUsers', $line2['method']);
+            self::assertSame('updates.getState', $line2['method']);
             self::assertSame(hash('sha256', $vaultKeyB), $line2['vault_key_sha']);
 
             // The browser session never changed — both decrypts used the same
@@ -316,6 +337,189 @@ final class VaultMtprotoAnswererTest extends TestCase
             fclose($probeTest);
             fclose($listen);
             @unlink($genFile);
+            $this->reapChild($pid);
+        }
+    }
+
+    public function test_local_auth_table_manufactures_already_authorized_answers(): void
+    {
+        if (! function_exists('pcntl_fork')) {
+            self::markTestSkipped('pcntl_fork required for the forked answerer child');
+        }
+
+        // The shipped registry carries no 'account.getAccountTtl' constructor, so
+        // the request id is registered here under an id-less canonical line (its
+        // crc32, the same convention as help.getConfig). Registered BEFORE the
+        // fork so the parent (request encode) and the forked answerer (request
+        // decode) agree on the id — the browser-ctor overlay below touches only a
+        // scratch payload copy, never this registry.
+        TLRegistry::register('account.getAccountTtl = AccountDaysTTL');
+
+        [$private, $public] = self::pair();
+
+        // The fake vault "upstream": only updates.getState must ever be
+        // dispatched — every auth.* / local-table method has to be answered
+        // locally. The probe socket is the only cross-process channel (the fork
+        // is copy-on-write), exactly like the earlier tests.
+        [$probeRelay, $probeTest] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+        $dispatch = static function (string $method, array $params) use ($probeRelay): array {
+            fwrite($probeRelay, json_encode(['method' => $method])."\n");
+
+            // A real updates.state (all non-flag fields the registry requires),
+            // so the probe round-trip proves a DISPATCHED method answers with a
+            // genuine state object (carrying pts), not a swallowed Bool.
+            return [
+                '_' => 'updates.state',
+                'pts' => 777,
+                'qts' => 0,
+                'date' => 1758000000,
+                'seq' => 9,
+                'unread_count' => 0,
+            ];
+        };
+
+        $answerer = new VaultMtprotoAnswerer($dispatch, $private);
+        $relay = new WebSocketRelayServer('127.0.0.1', 0, answerer: $answerer);
+        $listen = $relay->listen();
+        $port = $this->listeningPort($listen);
+
+        $client = null;
+        $pid = pcntl_fork();
+        if ($pid === -1) {
+            self::markTestSkipped('pcntl_fork failed');
+        }
+
+        if ($pid === 0) {
+            fclose($probeTest);
+            $relay->serveOnce($listen);
+            self::childExit();
+        }
+
+        fclose($probeRelay);
+        try {
+            $client = stream_socket_client("tcp://127.0.0.1:{$port}", $errno, $errstr, 2.0);
+            self::assertIsResource($client, "client connect failed: {$errstr} ({$errno})");
+
+            $this->performHandshake($client);
+
+            $header = Obfuscated2CodecTest::clientHeader(5, 'abridged');
+            $this->sendBinary($client, $header);
+            $clientCipher = Obfuscated2Cipher::fromHeader($header);
+
+            $browserKey = $this->dhHandshake($client, $clientCipher, $public);
+            $sessionId = random_int(1, PHP_INT_MAX);
+            $base = $this->clientTimeBase();
+            $this->inPlain = '';
+            $this->inWire = '';
+
+            // 1. users.getUsers(self) -> root Vector<User>: the KEY regression.
+            // A root-vector result must NOT tear the session down, and its single
+            // item is the fake self user hand-packed under the BROWSER user ctor id.
+            $m1 = $base;
+            $this->sendEncryptedEnvelope($client, $clientCipher, $this->firstQueryBody([
+                '_' => 'users.getUsers',
+                'id' => [['_' => 'inputUserSelf']],
+            ]), $browserKey, $sessionId, 0, 1, $m1);
+
+            // The first encrypted envelope: new_session_created (salt handoff)
+            // precedes the rpc_result of the very first request.
+            $nsc = $this->decryptServerEnvelope($this->nextEnvelope($client, $clientCipher), $browserKey, $sessionId);
+            $offset = 0;
+            $nscDecoded = TLDecoder::decodeObject($nsc['payload'], $offset);
+            self::assertSame('new_session_created', $nscDecoded['_']);
+            self::assertSame($sessionId, $nsc['session_id']);
+            $serverSalt = (int) $nscDecoded['server_salt'];
+
+            $payload1 = $this->readRpcResult($client, $clientCipher, $browserKey, $sessionId, $m1);
+            $ctorPos = strpos($payload1, pack('V', 0xB1B8CC83));
+            self::assertNotFalse($ctorPos, 'users.getUsers must ship the browser user ctor (user#b1b8cc83) — the root vector no longer tears the session down');
+            self::assertSame(pack('V', TLRegistry::VECTOR), substr($payload1, $ctorPos - 8, 4), 'the root Vector wrapper precedes the spliced user');
+            self::assertSame(pack('V', 1), substr($payload1, $ctorPos - 4, 4), 'the root vector carries exactly one user');
+            self::assertSame(pack('P', 1724372757), substr($payload1, $ctorPos + 12, 8), 'the fake self user id (packLong) follows the spliced ctor — flags:# at +4, flags2:# at +8, then id:long at +12');
+            $rpc1 = $this->decodeRpcWithUserCtorOverlay($payload1, $m1);
+            self::assertIsArray($rpc1['result'], 'the root Vector<User> must decode');
+            self::assertCount(1, $rpc1['result'], 'users.getUsers answers a one-element Vector<User>');
+            $user = $rpc1['result'][0];
+            self::assertIsArray($user);
+            self::assertSame('user', $user['_']);
+            self::assertSame(1724372757, $user['id']);
+            self::assertTrue($user['self']);
+
+            // 2. updates.getState stays DISPATCHED: the probe records it and the
+            // result is a real updates.state (carrying pts) — not a local Bool.
+            $m2 = $base + 4;
+            $rpc2 = $this->rpcRoundTrip($client, $clientCipher, $browserKey, $sessionId, $serverSalt, 3, $m2, ['_' => 'updates.getState']);
+            $state = $rpc2['result'];
+            self::assertIsArray($state);
+            self::assertSame('updates.state', $state['_']);
+            self::assertSame(777, $state['pts']);
+
+            // 3. auth.exportLoginToken -> auth.loginToken {expires, token} (QR handout).
+            $m3 = $base + 8;
+            $rpc3 = $this->rpcRoundTrip($client, $clientCipher, $browserKey, $sessionId, $serverSalt, 5, $m3, [
+                '_' => 'auth.exportLoginToken',
+                'api_id' => 1,
+                'api_hash' => '',
+                'except_ids' => [],
+            ]);
+            $loginToken = $rpc3['result'];
+            self::assertSame('auth.loginToken', $loginToken['_']);
+            self::assertIsInt($loginToken['expires']);
+            self::assertIsString($loginToken['token']);
+            self::assertNotSame('', $loginToken['token'], 'the QR token must be non-empty binary');
+
+            // 4. auth.importLoginToken(token) -> auth.loginTokenSuccess whose
+            // nested auth.authorization carries the fake self user (browser ctor,
+            // same raw-bytes + overlay proof as 1).
+            $m4 = $base + 12;
+            $this->sendEncryptedEnvelope($client, $clientCipher, $this->firstQueryBody([
+                '_' => 'auth.importLoginToken',
+                'token' => (string) $loginToken['token'],
+            ]), $browserKey, $sessionId, $serverSalt, 7, $m4);
+            $rpc4 = $this->decodeRpcWithUserCtorOverlay($this->readRpcResult($client, $clientCipher, $browserKey, $sessionId, $m4), $m4);
+            $success = $rpc4['result'];
+            self::assertSame('auth.loginTokenSuccess', $success['_']);
+            $authorization = $success['authorization'];
+            self::assertIsArray($authorization);
+            self::assertSame('auth.authorization', $authorization['_']);
+            $authUser = $authorization['user'];
+            self::assertIsArray($authUser);
+            self::assertSame('user', $authUser['_']);
+            self::assertSame(1724372757, $authUser['id']);
+            self::assertTrue($authUser['self']);
+
+            // 5. account.registerDevice -> boolTrue (heartbeat/local ack). The
+            // query carries every non-flag field of the layer-229 signature.
+            $m5 = $base + 16;
+            $rpc5 = $this->rpcRoundTrip($client, $clientCipher, $browserKey, $sessionId, $serverSalt, 9, $m5, [
+                '_' => 'account.registerDevice',
+                'token_type' => 1,
+                'token' => 'relay-probe',
+                'app_sandbox' => ['_' => 'boolTrue'],
+                'secret' => 'secret',
+                'other_uids' => [],
+            ]);
+            self::assertSame(['_' => 'boolTrue'], $rpc5['result']);
+
+            // 6. account.getAccountTtl -> accountDaysTTL {days: 365}.
+            $m6 = $base + 20;
+            $rpc6 = $this->rpcRoundTrip($client, $clientCipher, $browserKey, $sessionId, $serverSalt, 11, $m6, ['_' => 'account.getAccountTtl']);
+            $ttl = $rpc6['result'];
+            self::assertSame('accountDaysTTL', $ttl['_']);
+            self::assertSame(365, $ttl['days']);
+
+            // The dispatch was hit EXACTLY once (updates.getState) — none of the
+            // locally-answered methods ever reached the vault.
+            $line = $this->readProbeLine($probeTest);
+            self::assertNotNull($line, 'updates.getState must have reached the vault dispatch');
+            self::assertSame('updates.getState', $line['method']);
+            self::assertNull($this->readProbeLine($probeTest, 0.25), 'no locally-answered method may reach the dispatch (registered probe count must be exactly 1)');
+        } finally {
+            if (is_resource($client)) {
+                fclose($client);
+            }
+            fclose($probeTest);
+            fclose($listen);
             $this->reapChild($pid);
         }
     }
@@ -513,6 +717,139 @@ final class VaultMtprotoAnswererTest extends TestCase
     }
 
     /**
+     * Wraps one decoded RPC query in the invokeWithLayer(227)/initConnection
+     * frame the browser sends, with the standard probe metadata (mirrors the
+     * inline build in the earlier tests).
+     *
+     * @param  array<string, mixed>  $query
+     */
+    private function firstQueryBody(array $query): string
+    {
+        return EncryptedConnection::buildFirstQueryBody(227, [
+            'api_id' => 1234,
+            'device_model' => 'PHPUnit',
+            'system_version' => 'Linux',
+            'app_version' => '1.0.0',
+            'system_lang_code' => 'en',
+            'lang_pack' => '',
+            'lang_code' => 'en',
+            'query' => $query,
+        ]);
+    }
+
+    /**
+     * Reads the next server->client envelope over the STATEFUL abridged/WS
+     * buffers ($this->inWire / $this->inPlain), so frames that share one WS
+     * message or TCP segment survive the read of the first (a second rpc_result
+     * coalesced behind a new_session_created would otherwise be consumed and
+     * dropped by the one-shot readEnvelope). Deadline-guarded exactly like
+     * readEnvelope.
+     *
+     * @param  resource  $socket
+     */
+    private function nextEnvelope($socket, Obfuscated2Cipher $cipher, ?float $deadline = null): string
+    {
+        $deadline ??= microtime(true) + self::DEADLINE_S;
+        @stream_set_blocking($socket, false);
+        while (true) {
+            $envelope = $this->peelAbridged($this->inPlain);
+            if ($envelope !== null) {
+                return $envelope;
+            }
+
+            $chunk = @fread($socket, 8192);
+            if ($chunk === false || $chunk === '') {
+                if (microtime(true) >= $deadline) {
+                    throw new RuntimeException('VaultMtprotoAnswererTest: WS frame timed out');
+                }
+                usleep(1000);
+
+                continue;
+            }
+            $this->inWire .= $chunk;
+            while (true) {
+                $frame = WebSocketFrameCodec::parseFrame($this->inWire);
+                if ($frame === null) {
+                    break;
+                }
+                self::assertFalse($frame['masked'], 'server frames must NOT be masked');
+                self::assertSame(WebSocketFrameCodec::OPCODE_BINARY, $frame['opcode']);
+                $this->inWire = substr($this->inWire, self::frameLength($frame));
+                $this->inPlain .= $cipher->xcrypt($frame['payload'], false);
+            }
+        }
+    }
+
+    /**
+     * Reads the rpc_result envelope answering $msgId and returns its RAW
+     * decrypted payload (rpc_result ctor at offset 0). The answerer also
+     * writes a service msgs_ack per request, so any non-rpc_result envelope
+     * (the stale ack left behind by the previous read, or frames coalesced
+     * into the stateful buffers) is skipped. Only the header is peeled here —
+     * the result Object may carry the browser's user ctor id (user#b1b8cc83)
+     * the stock registry cannot decode, so the full decode is deferred to
+     * decodeRpcWithUserCtorOverlay. The frame MUST arrive: a missing
+     * rpc_result (an answerer.closed tear-down) fails the assert, not a hang.
+     *
+     * @param  resource  $socket
+     */
+    private function readRpcResult($socket, Obfuscated2Cipher $cipher, string $browserKey, int $sessionId, int $msgId): string
+    {
+        while (true) {
+            $envelope = $this->decryptServerEnvelope($this->nextEnvelope($socket, $cipher), $browserKey, $sessionId);
+            $payload = $envelope['payload'];
+            $offset = 0;
+            if (TLSerializer::unpackInt($payload, $offset) !== TLRegistry::id('rpc_result')) {
+                continue; // service message (msgs_ack / nsc) — not the answer
+            }
+            self::assertSame($msgId, TLSerializer::unpackLong($payload, $offset), 'the rpc_result must echo the request msg_id');
+
+            return $payload;
+        }
+    }
+
+    /**
+     * Decodes an rpc_result payload whose result carries the BROWSER's user
+     * ctor id (user#b1b8cc83) the stock registry does not know. Registers a
+     * parent-process-only overlay line mapping that id to the same canonical
+     * user fields the wire carried (the fork already happened, so the answerer
+     * child keeps user#31774388 and the splice is proven genuinely on the
+     * wire, not masked), then decodes with the shared TLDecoder.
+     *
+     * @param  array<string, mixed>  $payload  decrypted rpc_result bytes
+     * @return array<string, mixed> $rpc decoded rpc_result
+     */
+    private function decodeRpcWithUserCtorOverlay(string $payload, int $msgId): array
+    {
+        if (TLRegistry::nameOf(0xB1B8CC83) === null) {
+            TLRegistry::register('user#b1b8cc83'.substr(TLRegistry::signature('user'), strlen('user#31774388')));
+        }
+
+        $offset = 0;
+        $rpc = TLDecoder::decodeObject($payload, $offset);
+        self::assertSame('rpc_result', $rpc['_']);
+        self::assertSame($msgId, $rpc['req_msg_id']);
+
+        return $rpc;
+    }
+
+    /**
+     * One full encrypted RPC round trip: wraps $query, sends it on the session
+     * and decodes the answering rpc_result with the registry.
+     *
+     * @param  resource  $socket
+     * @param  array<string, mixed>  $query
+     * @return array<string, mixed> decoded rpc_result
+     */
+    private function rpcRoundTrip($socket, Obfuscated2Cipher $cipher, string $browserKey, int $sessionId, int $salt, int $seqNo, int $msgId, array $query): array
+    {
+        $this->sendEncryptedEnvelope($socket, $cipher, $this->firstQueryBody($query), $browserKey, $sessionId, $salt, $seqNo, $msgId);
+        $offset = 0;
+
+        return TLDecoder::decodeObject($this->readRpcResult($socket, $cipher, $browserKey, $sessionId, $msgId), $offset);
+    }
+
+    /**
      * Strips one abridged frame (varint len/4 prefix + payload) from $buffer.
      *
      * @param  string  $buffer  in/out
@@ -632,11 +969,11 @@ final class VaultMtprotoAnswererTest extends TestCase
      * @param  resource  $socket
      * @return array<string, mixed>|null decoded record, null on timeout
      */
-    private function readProbeLine($socket): ?array
+    private function readProbeLine($socket, float $timeout = self::DEADLINE_S): ?array
     {
         @stream_set_blocking($socket, false);
         $buffer = '';
-        $deadline = microtime(true) + self::DEADLINE_S;
+        $deadline = microtime(true) + $timeout;
         while (microtime(true) < $deadline) {
             $chunk = @fread($socket, 4096);
             if ($chunk !== false && $chunk !== '') {

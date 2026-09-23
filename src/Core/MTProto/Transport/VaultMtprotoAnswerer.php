@@ -10,6 +10,8 @@ use MeRezaRezaei\Teleframe\Core\MTProto\Crypto\PacketCodec;
 use MeRezaRezaei\Teleframe\Core\MTProto\Crypto\ServerDhHandshake;
 use MeRezaRezaei\Teleframe\Core\MTProto\TL\TLDecoder;
 use MeRezaRezaei\Teleframe\Core\MTProto\TL\TLEncoder;
+use MeRezaRezaei\Teleframe\Core\MTProto\TL\TLRegistry;
+use MeRezaRezaei\Teleframe\Core\MTProto\TL\TLSerializer;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use RuntimeException;
@@ -40,6 +42,13 @@ use Throwable;
  *      methods are answered LOCALLY (never forwarded to the vault), so the
  *      stock QR/phone flow can never mint a token or SMS against the real
  *      account and the vault can never be logged out through the client.
+ *      A per-method local-answer table manufactures the client-auth
+ *      primitives (loginToken / loginTokenSuccess / auth.authorization /
+ *      boolTrue / accountDaysTTL / Vector<User>) so the browser observes the
+ *      vault identity as ALREADY AUTHORIZED — the fake self user is hand-
+ *      packed with the browser's constructor id (user#b1b8cc83, the vendored
+ *      gramjs layer) because the local registry carries user#31774388 (the
+ *      layer-227 wire id the vault client needs).
  *
  * The dispatch callable is exactly what RelayVaultTerminalFactory::dispatch()
  * builds for RelayCommand -- so the same WS session re-seats onto whichever
@@ -53,6 +62,15 @@ final class VaultMtprotoAnswerer
     private const MAX_FRAME = 2 * 1024 * 1024;
 
     private const READ_TIMEOUT_S = 5;
+
+    /** The vault account the terminal pretends the browser already authorized. */
+    private const FAKE_USER_ID = 1724372757;
+
+    /** The vendored gramjs browser's user ctor id (user#b1b8cc83). */
+    private const BROWSER_USER_CTOR = 0xB1B8CC83;
+
+    /** accountDaysTTL handed to account.getAccountTtl. */
+    private const ACCOUNT_TTL_DAYS = 365;
 
     /** @var callable(string, array<string, mixed>): array<string, mixed> */
     private $dispatch;
@@ -179,20 +197,47 @@ final class VaultMtprotoAnswerer
     }
 
     /**
-     * Maps one decoded RPC to a decoded result array. auth.* is answered
-     * LOCALLY so the browser's stock login flow can never mint a token or
-     * SMS against the real account and the vault can never be logged out;
-     * everything else goes to the vault dispatch, which is what makes
-     * checkAuthorization (updates.getState / users.getUsers) observe the
-     * vault identity as already-authenticated. A failed vault dispatch is
-     * surfaced as an rpc_error so GramJS handles it instead of hanging.
+     * Maps one decoded RPC to a decoded result array. A per-method local-
+     * answer table (keyed by exact method string, never regex) manufactures
+     * the client-auth primitives so the browser observes the vault identity
+     * as ALREADY AUTHORIZED: the QR handout (auth.loginToken), the already-
+     * authorized hook (auth.loginTokenSuccess / auth.authorization carrying
+     * the fake self user), the multi-DC handoff, the heartbeat Bool, and the
+     * self fetch (root Vector<User> of the fake self user). every OTHER
+     * auth.* keeps the historical Bool answer so the stock login flow can
+     * never mint a token or SMS against the real account and the vault can
+     * never be logged out. Everything else goes to the vault dispatch, which
+     * is what makes checkAuthorization (updates.getState / help.getConfig)
+     * observe the vault identity as already-authenticated. A failed vault
+     * dispatch is surfaced as an rpc_error so GramJS handles it instead of
+     * hanging.
      *
      * @param  array<string, mixed>  $params
      * @return array<string, mixed>
      */
     private function answerMethod(string $method, array $params): array
     {
+        $local = match ($method) {
+            'auth.exportLoginToken' => $this->exportLoginTokenAnswer(),
+            'auth.importLoginToken' => $this->importLoginTokenAnswer(),
+            'auth.importAuthorization' => $this->importAuthorizationAnswer(),
+            'auth.exportAuthorization' => $this->exportAuthorizationAnswer(),
+            'account.registerDevice' => ['_' => 'boolTrue'],
+            'account.getAccountTtl' => $this->getAccountTtlAnswer(),
+            'users.getUsers' => $this->getUsersAnswer(),
+            default => null,
+        };
+
+        if ($local !== null) {
+            $this->logger->warning('teleframe.mtproto.answerer.auth.local', ['method' => $method]);
+
+            return $local;
+        }
+
         if (str_starts_with($method, 'auth.')) {
+            // Any auth.* method outside the table above keeps the historical
+            // Bool answer (valid for auth.cancelCode / auth.logOut): the
+            // vault never sees an auth RPC.
             $this->logger->warning('teleframe.mtproto.answerer.auth.local', ['method' => $method]);
 
             return ['_' => 'boolTrue'];
@@ -221,6 +266,135 @@ final class VaultMtprotoAnswerer
         }
 
         return $result;
+    }
+
+    /**
+     * QR handout: auth.loginToken {expires, token}. Fresh random token — the
+     * very next importLoginToken returns loginTokenSuccess, so whichever
+     * conveyor reaches the "already authorized" hook resolves to the vault
+     * identity without a real scan or SMS.
+     *
+     * @return array<string, mixed>
+     */
+    private function exportLoginTokenAnswer(): array
+    {
+        return [
+            '_' => 'auth.loginToken',
+            'expires' => time() + 60,
+            'token' => random_bytes(32),
+        ];
+    }
+
+    /**
+     * The "already authorized" hook: auth.loginTokenSuccess carrying an
+     * auth.authorization whose user is the fake vault self. Auth flows that
+     * import a login token observe an authorized account immediately.
+     *
+     * @return array<string, mixed>
+     */
+    private function importLoginTokenAnswer(): array
+    {
+        return [
+            '_' => 'preencoded',
+            'body' => TLSerializer::packInt(TLRegistry::id('auth.loginTokenSuccess'))
+                .$this->authorizationBody(),
+        ];
+    }
+
+    /**
+     * Companion-app / multi-DC route to already-authorized: a full
+     * auth.authorization with the fake self user.
+     *
+     * @return array<string, mixed>
+     */
+    private function importAuthorizationAnswer(): array
+    {
+        return ['_' => 'preencoded', 'body' => $this->authorizationBody()];
+    }
+
+    /**
+     * Multi-DC handoff: the exported auth of the fake vault identity, so a
+     * migrated client can re-import onto another DC.
+     *
+     * @return array<string, mixed>
+     */
+    private function exportAuthorizationAnswer(): array
+    {
+        return [
+            '_' => 'auth.exportedAuthorization',
+            'id' => self::FAKE_USER_ID,
+            'bytes' => random_bytes(32),
+        ];
+    }
+
+    /**
+     * accountDaysTTL {days} — the vault account's TTL, already-authorized.
+     *
+     * @return array<string, mixed>
+     */
+    private function getAccountTtlAnswer(): array
+    {
+        return ['_' => 'accountDaysTTL', 'days' => self::ACCOUNT_TTL_DAYS];
+    }
+
+    /**
+     * self fetch: a root Vector<User> of one fake self user. The vector
+     * wrapper (0x1cb5c415) cannot go through TLEncoder — MtprotoServerSession
+     * hand-packs '_' => 'Vector' results.
+     *
+     * @return array<string, mixed>
+     */
+    private function getUsersAnswer(): array
+    {
+        return ['_' => 'Vector', 'items' => [self::fakeSelfUser()]];
+    }
+
+    /**
+     * The captured userInfo used in place of the vault: id 1724372757,
+     * self => true, a minimal-but-valid shape for gramjs hydration. The
+     * '_id' marker carries the BROWSER's user constructor id (user#b1b8cc83)
+     * — the local registry knows user#31774388 (the layer-227 wire id the
+     * vault client needs), so MtprotoServerSession splices the browser id in
+     * when encoding this object (see MtprotoServerSession::encodeDecodedObject).
+     *
+     * @return array<string, mixed>
+     */
+    private static function fakeSelfUser(): array
+    {
+        return [
+            '_' => 'user',
+            '_id' => self::BROWSER_USER_CTOR,
+            'self' => true,
+            'id' => self::FAKE_USER_ID,
+            'access_hash' => 0,
+            'first_name' => 'Ana',
+            'last_name' => '',
+            'username' => 'vault',
+            'phone' => '1724372757',
+            'status' => ['_' => 'userStatusOnline', 'expires' => time() + 300],
+        ];
+    }
+
+    /**
+     * auth.authorization {user: User} as raw TL bytes (flags word zero, no
+     * tmp_sessions / setup_password_required / future_auth_token), with the
+     * nested user hand-packed under the browser's user ctor id. Nested
+     * objects cannot reach a ctor-id override through TLEncoder, so the whole
+     * body is pre-packed here and passed through MtprotoServerSession
+     * untouched ('_' => 'preencoded').
+     */
+    private function authorizationBody(): string
+    {
+        return TLSerializer::packInt(TLRegistry::id('auth.authorization'))
+            .TLSerializer::packInt(0)
+            .TLSerializer::packInt(self::BROWSER_USER_CTOR)
+            .substr($this->registryUserBody(), 4);
+    }
+
+    /** The registry-encoded user body (user#31774388 + fields). */
+    private function registryUserBody(): string
+    {
+        return TLEncoder::encodeObject('user', self::fakeSelfUser());
     }
 
     /**

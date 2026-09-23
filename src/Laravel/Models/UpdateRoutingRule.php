@@ -44,6 +44,18 @@ final class UpdateRoutingRule extends Model
 
     public const MODE_STORE_ONLY = 'store_only';
 
+    /**
+     * The account-level catch-all rule peer (peer_type=0, peer_id=0): the
+     * default route the daemon pre-seeds for a discovered account. When no
+     * rule marks a specific peer, UpdateRouter falls back to it, so an
+     * operator flipping this row (store_only → act_on) changes the default
+     * for the WHOLE account in real time — Teleframe::ignore() with no peer
+     * args writes the same pair.
+     */
+    public const DEFAULT_PEER_TYPE = 0;
+
+    public const DEFAULT_PEER_ID = 0;
+
     /** @var list<string> */
     protected $fillable = [
         'account_id',

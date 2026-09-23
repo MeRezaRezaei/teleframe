@@ -49,7 +49,15 @@ final class DashboardRoutes
         $router = app(Router::class);
         $router->group([
             'prefix' => $prefix ?? (string) ($cfg['prefix'] ?? 'teleframe'),
-            'middleware' => $middleware ?? Arr::wrap($cfg['middleware'] ?? ['web', 'auth']),
+            // tg.readonly (Cycle 6) rides on the host's stack: when a Laravel
+            // user session is present, the relay switch/presence + account
+            // control routes open a read-only scope frame so the vault
+            // terminal dispatch refuses state-changing RPCs. A session-less
+            // host (harness, no guard) is untouched — full behaviour.
+            'middleware' => array_values(array_unique([
+                ...($middleware ?? Arr::wrap($cfg['middleware'] ?? ['web', 'auth'])),
+                'tg.readonly',
+            ])),
         ], static function (Router $router): void {
             // Dashboard index (server-rendered shell).
             $router->get('/', [DashboardController::class, 'index'])->name('teleframe.dashboard');

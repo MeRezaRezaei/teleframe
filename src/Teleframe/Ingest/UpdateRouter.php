@@ -74,6 +74,12 @@ final class UpdateRouter
      * act_on; every other fact (from other people OR our own reflection)
      * is stored but never re-emitted as an event (loop prevention).
      *
+     * Exact per-peer rules win; when none marks the peer, the account-level
+     * catch-all default rule (peer_type=0, peer_id=0 — the row the daemon
+     * pre-seeds for a discovered account) answers, so an operator flipping
+     * that row changes the default for the WHOLE account in real time. With
+     * no rule at all, store_only applies as always.
+     *
      * @return string UpdateRoutingRule::MODE_ACT_ON | UpdateRoutingRule::MODE_STORE_ONLY
      */
     public function mode(int $accountId, int $peerType, int $peerId): string
@@ -82,6 +88,15 @@ final class UpdateRouter
             $cached = $this->cache->mode($accountId, $peerType, $peerId);
             if ($cached !== null) {
                 return $cached;
+            }
+
+            $accountDefault = $this->cache->mode(
+                $accountId,
+                UpdateRoutingRule::DEFAULT_PEER_TYPE,
+                UpdateRoutingRule::DEFAULT_PEER_ID,
+            );
+            if ($accountDefault !== null) {
+                return $accountDefault;
             }
         }
 
@@ -92,6 +107,15 @@ final class UpdateRouter
                 ->where('peer_id', $peerId)
                 ->orderByDesc('priority')
                 ->first();
+
+            if ($rule === null) {
+                // no per-peer rule — fall back to the account-wide catch-all
+                $rule = $this->db->table('tg_update_routing')
+                    ->where('account_id', $accountId)
+                    ->where('peer_type', UpdateRoutingRule::DEFAULT_PEER_TYPE)
+                    ->where('peer_id', UpdateRoutingRule::DEFAULT_PEER_ID)
+                    ->first();
+            }
         } catch (\Exception $e) {
             // Table not yet migrated — no settings yet: store every fact
             // silently (never act on a peer nobody marked).

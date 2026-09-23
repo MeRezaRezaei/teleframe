@@ -12,6 +12,12 @@ namespace MeRezaRezaei\Teleframe\Handler;
  * ``[Class::class, 'method']`` pair, or a plain closure. The dispatcher
  * resolves it lazily through the container at dispatch time, exactly once
  * per update (route matching stays separate — two-stage, Q4).
+ *
+ * ``tag`` is the hot-registration pass-through (Cycle-5): any string a
+ * caller wants to hang on the record — a kind marker, a worker/route label —
+ * defaulting to null (no tag = current behavior). Nothing in the pipeline
+ * reads it; it is identity + introspection data for consumers of the shared
+ * hot table.
  */
 final class Handler
 {
@@ -24,8 +30,9 @@ final class Handler
         public readonly int $priority = 0,
         /** Escape hatch for the Q2 echo eliminator: run even on self-echoes. */
         public readonly bool $onOwn = false,
-    ) {
-    }
+        /** Opaque hot-registration marker; null when untagged. */
+        public readonly ?string $tag = null,
+    ) {}
 
     /**
      * Deterministic content-hash id (Q16-style): stable across deploys and
@@ -40,14 +47,16 @@ final class Handler
 
     private function hashable(): string
     {
+        $tag = $this->tag !== null ? "\0label=".$this->tag : '';
+
         if ($this->handler instanceof \Closure) {
-            return 'closure:' . (++self::$closureSeq);
+            return 'closure:'.(++self::$closureSeq).$tag;
         }
 
         if (is_array($this->handler)) {
-            return implode('::', $this->handler);
+            return implode('::', $this->handler).$tag;
         }
 
-        return $this->handler;
+        return $this->handler.$tag;
     }
 }

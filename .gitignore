@@ -21,3 +21,6 @@ bootstrap/cache/
 # embedded Telegram Web client (telegram-tt) — cloned source + node_modules + built dist
 # (npm output is not portable; rebuild via bin/build-tgweb.sh)
 /tgweb/
+
+# runtime logs
+/storage/logs/*.log

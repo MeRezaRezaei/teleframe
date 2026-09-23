@@ -15,7 +15,7 @@ gitignored).
 | --- | --- |
 | `0001-getdc-host-override.patch` | Live-endpoint override for the DC selection + connection-address path. When the endpoint flag is set, every DC resolves to the relay endpoint for the chosen transports; when it is unset the stock `zws{N}.web.telegram.org` / `apiws` / `apiw1` behavior is unchanged. |
 | `0002-relay-server-key.patch` | Lets the browser client accept the package's relay RSA server key during MTProto master-key auth. When the key flag is set (`TELEGRAM_WEB_RELAY_SERVER_KEY` runtime global, or the build-time bake), the relay key `{fingerprint, n, e}` is merged into GramJS's `SERVER_KEYS` map so `resPQ.serverPublicKeyFingerprints` lookup succeeds; when it is unset the stock Telegram server keys are unchanged. |
-| `0003-relay-json-transport.patch` | DOES NOT EXIST as code. See the "JSON relay transport — feasibility design" section below; a JSON wire transport is not implementable within the current client shape, so we document the design instead of shipping a broken patch. |
+| `0003-relay-config-channel.patch` | Carries the relay config from the MAIN thread into the GramJS worker. `collectRelayConfig()` in `src/api/gramjs/worker/connector.ts` reads the `window` globals (`TELEGRAM_WEB_LIVE_ENDPOINT`, `TELEGRAM_WEB_RELAY_SERVER_KEY`) and the `import.meta.env.VITE_*` values on the main thread and passes them as `args[2]` of the `initApi` worker message; `worker.ts` seeds them into its own `globalThis` before any client is constructed; `src/lib/gramjs/crypto/RSA.ts`'s `RelayAwareServerKeys` lazily registers the relay key on first `get()` at auth time. `import.meta.env` never reaches the worker, so this channel is the delivery path. (The old "json transport" idea never shipped — see the feasibility design section below.) |
 
 ### 0001 — live-endpoint override (5 source files, minimal)
 
@@ -24,10 +24,16 @@ Flag resolution (highest wins):
 1. `globalThis.TELEGRAM_WEB_LIVE_ENDPOINT` — runtime global. On the main
    thread this is `window.TELEGRAM_WEB_LIVE_ENDPOINT`; the code reads
    `globalThis`, so the same gate also works wherever GramJS executes.
-2. Build-time bake: env `TELEGRAM_WEB_LIVE_ENDPOINT` (or `TG_DC_HOST`) at
-   `vite build` time. `bin/build-tgweb.sh` forwards these into the build env;
-   `vite.config.ts` maps them to `TG_TELEGRAM_WEB_LIVE_ENDPOINT`, which is
-   statically inlined into BOTH the main bundle and the worker bundle.
+2. Build-time bake is ONLY into `dist/relay-bootstrap.js`: `bin/build-tgweb.sh`
+   writes `globalThis.TELEGRAM_WEB_LIVE_ENDPOINT` into a same-origin
+   `relay-bootstrap.js` file and injects a `<script src="./relay-bootstrap.js">`
+   before the module script, so the global is set on the main thread before the
+   app boots. External same-origin scripts are allowed by the stock CSP
+   `script-src 'self'` (inline scripts are not).
+   `vite.config.ts` also maps `TELEGRAM_WEB_LIVE_ENDPOINT` /
+   `TG_DC_HOST` to `import.meta.env.VITE_TELEGRAM_WEB_LIVE_ENDPOINT`, but that
+   `import.meta.env` value NEVER reaches the GramJS worker bundle — the worker
+   only sees runtime globals, which reach it over the 0003 init channel.
 
 Changes:
 
@@ -45,9 +51,9 @@ Changes:
 - `src/lib/gramjs/extensions/HttpStream.ts` — `HttpStream.getURL()` (`:67`
   stock) same override for the HTTP long-poll transport (`https://{host}/apiw1`
   for a bare hostname; `http(s)` endpoints used verbatim).
-- `vite.config.ts` — adds `TG_TELEGRAM_WEB_LIVE_ENDPOINT` to the `setViteEnv`
-  block (`:174`) so `import.meta.env.TG_TELEGRAM_WEB_LIVE_ENDPOINT` is a real
-  build-time constant.
+- `vite.config.ts` — maps `TELEGRAM_WEB_LIVE_ENDPOINT` (or `TG_DC_HOST`) to
+  `VITE_TELEGRAM_WEB_LIVE_ENDPOINT` in the `setViteEnv` block; the resulting
+  `import.meta.env` constant is main-thread-only.
 - `src/@types/global.d.ts` — types the new `ImportMetaEnv` key.
 
 Scheme handling: a `wss://` endpoint only drives the WebSocket transport (the
@@ -73,22 +79,27 @@ Key resolution (highest wins):
    `BigInt`/`Number` into `{fingerprint, n, e}`. On the main thread this is
    `window.TELEGRAM_WEB_RELAY_SERVER_KEY`; the code reads `globalThis`, so the
    same gate works wherever GramJS executes.
-2. Build-time bake: the three env vars `TELEGRAM_WEB_RELAY_SERVER_KEY_FP`,
-   `TELEGRAM_WEB_RELAY_SERVER_KEY_N`, `TELEGRAM_WEB_RELAY_SERVER_KEY_E` at
-   `vite build` time, all three required together. `vite.config.ts` maps them
-   to `TG_TELEGRAM_WEB_RELAY_SERVER_KEY_{FP,N,E}`, statically inlined into the
-   bundle via `import.meta.env`.
+2. Build-time bake is ONLY into `dist/relay-bootstrap.js`: `bin/build-tgweb.sh`
+   combines the three env vars `TELEGRAM_WEB_RELAY_SERVER_KEY_FP`,
+   `TELEGRAM_WEB_RELAY_SERVER_KEY_N`, `TELEGRAM_WEB_RELAY_SERVER_KEY_E` (all
+   three required together) into the runtime string `fingerprint:n:e` and sets
+   `globalThis.TELEGRAM_WEB_RELAY_SERVER_KEY` in the baked bootstrap file.
+   `vite.config.ts` separately maps the three to
+   `import.meta.env.VITE_TELEGRAM_WEB_RELAY_SERVER_KEY_{FP,N,E}`, but that
+   `import.meta.env` value never reaches the worker bundle — the worker gets
+   its values over the 0003 init channel.
 
 Changes:
 
-- `src/lib/gramjs/crypto/RSA.ts` — reads the key gate (`getRelayServerKey`) and
-  merges the relay key into the `SERVER_KEYS` map (`addRelayServerKey`, wrapping
-  the existing `reduce` — the `const` binding is never reassigned). `encrypt()`
-  and the `Authenticator.ts` fingerprint lookup then resolve the relay key by
-  fingerprint exactly like the stock keys.
-- `vite.config.ts` — adds the three keys to the `setViteEnv` block so
-  `import.meta.env.TG_TELEGRAM_WEB_RELAY_SERVER_KEY_{FP,N,E}` are real
-  build-time constants.
+- `src/lib/gramjs/crypto/RSA.ts` — gates the relay key (`getRelayServerKey`:
+  the runtime global `TELEGRAM_WEB_RELAY_SERVER_KEY` beats the `VITE_*` build
+  constants) and merges it into the `SERVER_KEYS` map so `encrypt()` and the
+  `Authenticator.ts` fingerprint lookup resolve it exactly like the stock
+  keys. 0002 merges eagerly at module load; 0003 replaces that with the lazy
+  `RelayAwareServerKeys` — see below.
+- `vite.config.ts` — maps `TELEGRAM_WEB_RELAY_SERVER_KEY_{FP,N,E}` to
+  `VITE_TELEGRAM_WEB_RELAY_SERVER_KEY_{FP,N,E}` in the `setViteEnv` block
+  (main-thread-only constants; workers never see them — see 0003).
 - `src/@types/global.d.ts` — types the three new `ImportMetaEnv` keys.
 
 Fingerprints are SIGNED bigints in this codebase (negative magnitude, matching
@@ -98,6 +109,36 @@ When neither the runtime global nor the bake is set, the map is byte-for-byte
 identical to stock and the default build is unchanged. Only the stock
 Telegram keys are accepted.
 
+### 0003 — relay config channel (4 source files, minimal)
+
+Closes the gap between flag resolution and execution: GramJS runs inside the
+web worker, whose bundle never contains `import.meta.env` values and which
+cannot see the main-thread `window` globals. 0003 hand-carries the resolved
+relay config from the main thread into the worker over the existing `initApi`
+worker message.
+
+Flow:
+
+- `src/api/gramjs/worker/types.ts` — new `RelayConfig` type
+  (`{ webLiveEndpoint?, serverKey? }`); the `initApi` `OriginPayload` gains an
+  optional third args slot (`[ApiInitialArgs, LocalDb, RelayConfig?]`).
+- `src/api/gramjs/worker/connector.ts` — new `collectRelayConfig()` reads the
+  `window` globals `TELEGRAM_WEB_LIVE_ENDPOINT` / `TELEGRAM_WEB_RELAY_SERVER_KEY`
+  plus `import.meta.env.VITE_TELEGRAM_WEB_LIVE_ENDPOINT` ON THE MAIN THREAD, and
+  `initApi()` attaches the result as `args[2]` of the `initApi` worker message.
+- `src/api/gramjs/worker/worker.ts` — on `initApi`, seeds `args[2]` into its
+  own `globalThis` (`Object.assign`) BEFORE constructing the client, so the
+  0001/0002 `getTelegramWebLiveEndpoint`/`getRelayServerKey` gates resolve from
+  that scope exactly like a main-thread runtime global.
+- `src/lib/gramjs/crypto/RSA.ts` — `SERVER_KEYS` becomes `RelayAwareServerKeys`
+  (a `Map` subclass) whose `get()` lazily registers the relay key — read from
+  the seeded runtime global — on first call, i.e. at auth time during the
+  `resPQ` fingerprint loop, replacing 0002's eager module-load merge.
+
+Build-time bake is ONLY into `dist/relay-bootstrap.js` (see "How to build"
+below); the current built worker (`worker-DkRy9E7g.js`) ships only the runtime
+key gate and receives its values over this channel.
+
 ## How to build with them
 
 LIVE GATE — a full dist rebuild requires real Telegram credentials and is NOT
@@ -106,22 +147,27 @@ performed in CI or by default:
 ```bash
 # 1. Create credentials at my.telegram.org (the same pair the engine uses is fine).
 
-# 2. Bake the relay endpoint into the bundle AND point it at the relay:
+# 2. Bake the relay endpoint into dist/relay-bootstrap.js and point it at the relay:
 TELEGRAM_API_ID=12345 TELEGRAM_API_HASH=abcdef \
 TELEGRAM_WEB_LIVE_ENDPOINT='wss://relay.example.com/apiws' \
 ./bin/build-tgweb.sh
 # TG_DC_HOST='relay.example.com' is accepted as an alias for the bare-host form.
 
-# 3. The built dist/worker-*.js carries the baked endpoint (GramJS runs inside
-#    the web worker, so a main-thread window global would NOT reach it — use
-#    the bake for relay builds).
+# 3. Relay config is NOT baked into the worker bundle — import.meta.env never
+#    reaches it. Build bakes the globals into dist/relay-bootstrap.js, loaded
+#    via <script src> from dist/index.html (main thread) — same-origin file,
+#    allowed by the stock CSP `script-src 'self'` — and the 0003 init channel
+#    delivers them to the worker, which seeds its own globalThis before
+#    connecting.
 ```
 
 Runtime-only override (no bake): host the built bundle and set
-`window.TELEGRAM_WEB_LIVE_ENDPOINT` before the app boots. This works wherever
-the code executes on the main thread; for the worker path rely on the baked
-env (`src/api/gramjs/worker/worker.ts` instantiates the client, so
-`document`/`window` are not its global scope).
+`window.TELEGRAM_WEB_LIVE_ENDPOINT` (and/or `window.TELEGRAM_WEB_RELAY_SERVER_KEY`)
+before the app boots. The main thread forwards them to the GramJS worker over
+the 0003 init channel (`collectRelayConfig()` → `args[2]`), and `worker.ts`
+seeds its own `globalThis` — the worker cannot read `window` or
+`import.meta.env` directly, so the channel is the delivery path for both baked
+and runtime values.
 
 When neither env nor runtime global is set, the bundle is stock Telegram Web A:
 all DCs resolve to `zws{N}[.-1].web.telegram.org`, port 443, and transports
@@ -135,6 +181,11 @@ git -C tgweb apply --check ../tgweb-patches/0001-getdc-host-override.patch
 
 `bin/build-tgweb.sh` runs the same checks (`git apply --check`) before applying
 each patch and fails loudly on a mismatch.
+
+Apply order matters: 0001 → 0002 → 0003, on a clean tgweb tree (HEAD
+`9cb10b2`). `bin/build-tgweb.sh` applies them in that (lexically sorted) order
+and `git apply --check`es each one before applying, failing loudly on a
+mismatch.
 
 ## Server-side terminus (LANDED 2026-09-21)
 
@@ -164,7 +215,7 @@ The live dist rebuild / bake remains an OPT-IN gate (real
 `TELEGRAM_API_ID`/`TELEGRAM_API_HASH`), is NOT part of CI, and no dial is ever
 claimed without real-harness verification. Zero credentials cross these seams.
 
-## JSON relay transport — feasibility design (instead of patch 0003)
+## JSON relay transport — feasibility design (shelved — distinct from patch 0003)
 
 **Decision: implementable as a CODE patch? NO. Documented design below.**
 Accuracy beats a fake patch: a JSON transport is not feasible within the

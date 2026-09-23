@@ -63,6 +63,7 @@
         </testsuite>
         <testsuite name="Teleframe">
             <directory>tests/Teleframe</directory>
+            <directory>tests/Control</directory>
         </testsuite>
     </testsuites>
 </phpunit>

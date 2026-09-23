@@ -5,15 +5,26 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Laravel\Console;
 
 use Illuminate\Console\Command;
+use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Support\Facades\Redis;
+use JsonException;
+use MeRezaRezaei\Teleframe\AccountLifecycle\AccountAdded;
+use MeRezaRezaei\Teleframe\AccountLifecycle\AccountLifecycleObserver;
+use MeRezaRezaei\Teleframe\AccountLifecycle\AccountRemoved;
+use MeRezaRezaei\Teleframe\AccountLifecycle\BotAdded;
 use MeRezaRezaei\Teleframe\Bus\IngestConsumer;
 use MeRezaRezaei\Teleframe\Bus\LaravelRedisAdapter;
+use MeRezaRezaei\Teleframe\Bus\RedisConnectionContract;
 use MeRezaRezaei\Teleframe\Bus\RedisStreamSink;
 use MeRezaRezaei\Teleframe\Bus\StreamSchema;
+use MeRezaRezaei\Teleframe\Core\MTProto\SessionData;
 use MeRezaRezaei\Teleframe\Daemon\AccountWorker;
 use MeRezaRezaei\Teleframe\Daemon\Daemon;
 use MeRezaRezaei\Teleframe\Daemon\WorkerInterface;
+use MeRezaRezaei\Teleframe\Ingest\AccountRouteSeeder;
+use MeRezaRezaei\Teleframe\Laravel\Models\TfAccount;
 use MeRezaRezaei\Teleframe\Teleclient;
+use Throwable;
 
 /**
  * artisan teleframe:daemon — the multi-account supervisor.
@@ -29,11 +40,71 @@ use MeRezaRezaei\Teleframe\Teleclient;
  * after each account tick, a consumeOnce() pass drains the Redis stream
  * into Postgres. This avoids requiring a separate queue worker for
  * development/single-server deployments.
+ *
+ * DB-backed registry (Cycle-4 sub-item 2): when the tf_accounts table exists
+ * and has rows, the enabled rows become the LIVE account set (the legacy
+ * config seed only supplies dialable credentials — session_string — for the
+ * account_ids the registry lists; registry rows without a matching seed
+ * entry are dialed through the host's session_ref → SessionData resolver
+ * seam when one is bound, warned and skipped otherwise).
+ * When the table is empty or not migrated, the config seed governs as-is.
+ *
+ * Hot re-seat WITHOUT restart (Cycle-5 item 1): the seated worker set is a
+ * mutable map keyed by account_id (self::$workerEntries). Every rotation
+ * the daemon re-reads the tf_accounts registry, diffs it against the seated
+ * set (Daemon::seat()) and seats/stop workers for added/removed accounts,
+ * leaving unchanged accounts running (no reconnect). A tg:bus:reload
+ * 'accounts' payload (AccountLifecycleObserver publishes {kind:'accounts',
+ * account_id, change} on StreamSchema::RELOAD_CHANNEL) is consumed best-
+ * effort when the bus honors the loopback subscribe semantic (in-memory
+ * double); the per-rotation registry re-read is the reliable no-restart
+ * path when no such watcher can run.
+ *
+ * Auto-registration on discovery (Cycle-5 item 2): when a NEW account is
+ * seated, the daemon (1) dispatches AccountAdded / BotAdded on the event
+ * dispatcher, and (2) pre-seeds the account's default route through the
+ * route-seeder seam (AccountRouteSeeder default: a store_only catch-all at
+ * peer 0/0 + a Redis-2 cache refresh) so the router answers for the account
+ * immediately. On unseat it dispatches AccountRemoved and forgets the
+ * account's routing cache. The DB-discovery event path exists ALONGSIDE the
+ * AccountLifecycleObserver's Eloquent path — a host that writes tf_accounts
+ * rows on another process still gets the events locally when the reseat
+ * spots the diff.
+ *
+ * The SESSION_RESOLVER_KEY callable turns an opaque session_ref into
+ * SessionData (never a session string); the default container has no
+ * resolver bound — registry-only accounts (no config-seed entry) are dialed
+ * ONLY when the host binds one.
  */
 class DaemonCommand extends Command
 {
     /** Container seam: callable(array<string,mixed>, int): void — the NF5 mirror ingester (verbatim daily loop). */
     public const MIRROR_INGESTER_KEY = 'teleclient.ingest.mirror-ingester';
+
+    /**
+     * Container seam: callable(array<string,mixed>): array{config, worker, wrapper} —
+     * replaces the default AccountWorker builder in tests (hot re-seat loop
+     * coverage without dialing the wire). Same seam the daemon uses for
+     * boot-time AND re-seat worker builds, so seats stay consistent.
+     */
+    public const WORKER_FACTORY_KEY = 'teleclient.daemon.worker-factory';
+
+    /**
+     * Container seam: callable(string): ?SessionData — turns an OPAQUE
+     * tf_accounts.session_ref into dialable SessionData for registry rows
+     * that have no config-seed credentials (Cycle-5 item 2 discovery). Never
+     * a session string in or out. Unbound by default: registry-only
+     * accounts are dialed only when the host binds one.
+     */
+    public const SESSION_RESOLVER_KEY = 'teleclient.daemon.session-resolver';
+
+    /**
+     * Container seam: object (AccountRouteSeeder default) — pre-seeds the
+     * account-level default route on discovery (seed()) and forgets the hot
+     * routing cache on unseat (forget()). Hosts may rebind any object with
+     * the same two methods.
+     */
+    public const ROUTE_SEEDER_KEY = 'teleclient.daemon.route-seeder';
 
     protected $signature = 'teleframe:daemon
         {--once : Run one supervision cycle per account and exit}
@@ -44,11 +115,25 @@ class DaemonCommand extends Command
 
     private bool $shouldStop = false;
 
+    /** @var array<int, array{config: array<string, mixed>, worker: object, wrapper: WorkerInterface}> */
+    private array $workerEntries = [];
+
+    private bool $reloadRequested = false;
+
+    /**
+     * In-process memo of session_ref → credentials from the resolver seam:
+     * a registry-only account that stays seated is NOT re-resolved on every
+     * rotation. Reset per command run (a fresh handle() re-dials the vault).
+     *
+     * @var array<string, array{session_data: SessionData}|null>
+     */
+    private array $resolvedCredentials = [];
+
     public function handle(): int
     {
-        $accounts = config('teleframe.daemon.accounts', []);
+        $accounts = $this->resolveAccounts();
 
-        if ($accounts === [] || ! is_array($accounts)) {
+        if ($accounts === []) {
             $this->components->error('No daemon accounts configured. Add entries to config("teleframe.daemon.accounts").');
             $this->line('Example config:');
             $this->line("  'daemon' => ['accounts' => [['account_id' => 123456, 'session_string' => env('TELEGRAM_SESSION_123456')]]]");
@@ -77,8 +162,15 @@ class DaemonCommand extends Command
         $this->line('Ctrl+C to stop gracefully.');
         $this->newLine();
 
-        // Boot workers: AccountWorker + RedisStreamSink per account
-        $workers = [];
+        // Warm the reload watcher best-effort: when the bus honors the
+        // loopback subscribe semantic (in-memory double), 'accounts' reload
+        // payloads nudge the next rotation to re-read the registry. A real
+        // pub/sub loop needs its own process, so this is never fatal — the
+        // per-rotation registry re-read is the reliable no-restart path.
+        $this->armReloadWatch();
+
+        // Supervise only configs with a valid positive account_id.
+        $validAccounts = [];
         foreach ($accounts as $config) {
             $accountId = (int) ($config['account_id'] ?? 0);
             if ($accountId <= 0) {
@@ -87,28 +179,20 @@ class DaemonCommand extends Command
                 continue;
             }
 
-            $workers[] = $this->buildWorker($config);
+            $validAccounts[] = $config;
         }
 
-        if ($workers === []) {
+        if ($validAccounts === []) {
             $this->components->error('No valid accounts to supervise.');
 
             return self::FAILURE;
         }
 
-        // Run the daemon supervisor
-        $daemon = new Daemon(
-            accountsConfig: $accounts,
-            workerFactory: function (array $config) use ($workers): WorkerInterface {
-                // Find the pre-built worker matching this account
-                foreach ($workers as $entry) {
-                    if ((int) $entry['config']['account_id'] === (int) $config['account_id']) {
-                        return $entry['wrapper'];
-                    }
-                }
-                throw new \RuntimeException('Worker not found for account '.$config['account_id']);
-            },
-        );
+        // Run the daemon supervisor. Workers are built lazily and recorded
+        // in self::$workerEntries (keyed by account_id); the daemon's loop
+        // re-reads the tf_accounts registry each rotation and re-seats the
+        // set with zero restart (Cycle-5 item 1).
+        $daemon = $this->buildDaemon($validAccounts);
 
         // Install daemon stop handler (SIGTERM/SIGINT → daemon->stop())
         if (function_exists('pcntl_signal')) {
@@ -120,7 +204,11 @@ class DaemonCommand extends Command
         $exitCode = $daemon->run();
 
         // Persist last sequence states after shutdown
-        foreach ($workers as $entry) {
+        foreach ($this->workerEntries as $entry) {
+            if (! $entry['worker'] instanceof AccountWorker) {
+                continue; // host/fake workers have no sequence cursor to persist
+            }
+
             $state = $entry['worker']->lastSequenceState();
             if ($state !== null) {
                 $this->line(sprintf(
@@ -139,14 +227,165 @@ class DaemonCommand extends Command
     }
 
     /**
+     * The daemon's account list: the DB-backed tf_accounts registry when it
+     * has enabled rows, otherwise the config('teleframe.daemon.accounts')
+     * bootstrap seed (Cycle-4 option A — DB is the live registry).
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function resolveAccounts(): array
+    {
+        $seed = (array) config('teleframe.daemon.accounts', []);
+        $registry = $this->registryAccountConfigs();
+
+        if ($registry === []) {
+            return $seed; // table empty / not migrated — the seed still governs
+        }
+
+        $seedById = [];
+        foreach ($seed as $entry) {
+            $seedById[(int) ($entry['account_id'] ?? 0)] = $entry;
+        }
+
+        $resolver = $this->sessionResolver();
+        $memoized = $this->resolvedCredentials;
+
+        $accounts = [];
+        foreach ($registry as $row) {
+            $accountId = (int) $row['account_id'];
+            $credentials = $seedById[$accountId] ?? null;
+
+            if ($credentials === null && $resolver !== null) {
+                $sessionRef = (string) $row['session_ref'];
+
+                if (array_key_exists($sessionRef, $memoized)) {
+                    // Same opaque ref resolved earlier in this process: reuse
+                    // the answer instead of re-dialing the resolver vault on
+                    // every rotation for accounts that stay seated.
+                    $credentials = $memoized[$sessionRef];
+                } else {
+                    // Registry-only discovery: the host's session_ref → SessionData
+                    // resolver provides the dialable credential — never a session
+                    // string.
+                    $session = $resolver($sessionRef);
+                    $credentials = $session instanceof SessionData ? ['session_data' => $session] : null;
+                    $memoized[$sessionRef] = $credentials;
+                }
+
+                if ($credentials === null) {
+                    $this->components->warn(sprintf(
+                        'Registry account %d: the daemon session resolver returned no SessionData — skipped.',
+                        $accountId,
+                    ));
+                }
+            }
+
+            if ($credentials === null) {
+                // No legacy credentials and no resolver answer. session_ref stays
+                // opaque in logs — it is never a session string, but it is also
+                // not printed here by design.
+                $this->components->warn(sprintf(
+                    'Registry account %d has no dialable credentials (config seed) and no session resolver — skipped.',
+                    $accountId,
+                ));
+
+                continue;
+            }
+
+            // Registry shapes membership/DC; the seed (or the resolver)
+            // supplies the live credentials for this id.
+            $accounts[] = array_replace($row, $credentials);
+        }
+
+        $this->resolvedCredentials = $memoized;
+
+        return $accounts;
+    }
+
+    /**
+     * Enabled tf_accounts rows mapped to AccountWorker config shapes.
+     * Best-effort: an unmigrated table reads as empty (config-seed fallback).
+     *
+     * @return list<array{account_id: int, dc: int, kind: string, label: string, session_ref: string}>
+     */
+    private function registryAccountConfigs(): array
+    {
+        try {
+            $rows = TfAccount::query()->where('enabled', true)->orderBy('id')->get();
+        } catch (\Exception) {
+            return []; // tf_accounts not migrated yet
+        }
+
+        $configs = [];
+        foreach ($rows as $row) {
+            $configs[] = [
+                'account_id' => (int) $row->id,
+                'dc' => (int) $row->dc_id,
+                'kind' => (string) $row->kind,
+                'label' => (string) $row->label,
+                'session_ref' => (string) $row->session_ref,
+            ];
+        }
+
+        return $configs;
+    }
+
+    /**
+     * The supervised worker set, keyed by account_id: lazily built by the
+     * daemon's workerFactory (boot AND hot re-seat go through the same
+     * seam), so seats stay consistent and unchanged accounts never rebuild.
+     */
+    private function seatWorker(array $config): void
+    {
+        $accountId = (int) $config['account_id'];
+
+        if (isset($this->workerEntries[$accountId])) {
+            return; // already seated — keep it running, no reconnect
+        }
+
+        $this->workerEntries[$accountId] = $this->buildWorker($config);
+    }
+
+    /**
      * Build the supervised worker wrapper for one account.
      *
-     * @return array{config: array<string, mixed>, worker: AccountWorker, wrapper: WorkerInterface}
+     * @return array{config: array<string, mixed>, worker: object, wrapper: WorkerInterface}
      */
     private function buildWorker(array $config): array
     {
+        $factory = app()->bound(self::WORKER_FACTORY_KEY) ? app(self::WORKER_FACTORY_KEY) : null;
+
+        if (is_callable($factory)) {
+            $entry = $factory($config);
+
+            if (! is_array($entry) || ! isset($entry['config'], $entry['worker'], $entry['wrapper'])) {
+                throw new \RuntimeException(
+                    'The '.self::WORKER_FACTORY_KEY.' factory must return {config, worker, wrapper}.',
+                );
+            }
+
+            $worker = $entry['worker'];
+            $wrapper = $entry['wrapper'];
+
+            if (! is_object($worker)) {
+                throw new \RuntimeException('The '.self::WORKER_FACTORY_KEY.' factory worker must be an object.');
+            }
+
+            if (! $wrapper instanceof WorkerInterface) {
+                throw new \RuntimeException(
+                    'The '.self::WORKER_FACTORY_KEY.' factory wrapper must implement WorkerInterface.',
+                );
+            }
+
+            return [
+                'config' => (array) $entry['config'],
+                'worker' => $worker,
+                'wrapper' => $wrapper,
+            ];
+        }
+
         $accountId = (int) $config['account_id'];
-        $adapter = new LaravelRedisAdapter(Redis::connection());
+        $adapter = $this->busAdapter();
         $sink = new RedisStreamSink($adapter, $accountId);
         $worker = new AccountWorker($config);
 
@@ -172,6 +411,291 @@ class DaemonCommand extends Command
     }
 
     /**
+     * The bus adapter the worker sinks write through: the container-bound
+     * RedisConnectionContract wins (tests bind the in-memory double), the
+     * illuminate/redis facade connection is the production fallback.
+     */
+    private function busAdapter(): RedisConnectionContract
+    {
+        try {
+            return app()->make(RedisConnectionContract::class);
+        } catch (Throwable) {
+            return new LaravelRedisAdapter(Redis::connection());
+        }
+    }
+
+    /**
+     * Build the supervisor for the bootstrap account set, wiring the
+     * rotation-top re-seat: every iteration re-reads the tf_accounts
+     * registry and diff-seats the mutable worker set (hot re-seat).
+     *
+     * @param  list<array<string, mixed>>  $accounts
+     */
+    private function buildDaemon(array $accounts): Daemon
+    {
+        $daemon = new Daemon(
+            accountsConfig: $accounts,
+            workerFactory: function (array $config): WorkerInterface {
+                $this->seatWorker($config);
+
+                return $this->workerEntries[(int) $config['account_id']]['wrapper'];
+            },
+        );
+
+        $daemon->onLoop(fn () => $this->reseatAccounts($daemon));
+
+        return $daemon;
+    }
+
+    /**
+     * Best-effort reload watcher: when the bus honors the loopback
+     * subscribe() semantic, {kind:'accounts'} payloads on the reload
+     * channel nudge the next rotation. A real pub/sub loop needs its own
+     * process (LaravelRedisAdapter refuses), so failures are swallowed —
+     * the registry re-read in reseatAccounts() is the no-restart path.
+     */
+    private function armReloadWatch(): void
+    {
+        try {
+            $this->busAdapter()->subscribe(StreamSchema::RELOAD_CHANNEL, function (string $channel, string $payload): void {
+                $this->noteReloadPayload($payload);
+            });
+        } catch (Throwable) {
+            // no loopback-capable bus → rely on the per-rotation registry re-read
+        }
+    }
+
+    /**
+     * Consume a reload payload (never throws): only a well-formed
+     * {kind:'accounts', ...} nudge counts.
+     */
+    private function noteReloadPayload(string $payload): void
+    {
+        try {
+            $decoded = json_decode($payload, true, 512, JSON_THROW_ON_ERROR);
+        } catch (JsonException) {
+            return;
+        }
+
+        if (is_array($decoded) && ($decoded['kind'] ?? null) === AccountLifecycleObserver::RELOAD_KIND) {
+            $this->reloadRequested = true;
+        }
+    }
+
+    /**
+     * The live-account sync (hot re-seat body): re-read the tf_accounts
+     * registry (or the config-seed fallback), diff it against the seated
+     * set and seat/stop workers for added/removed accounts. Unchanged
+     * accounts are left running — no reconnect. Runs every rotation.
+     *
+     * Discovery side-effects (Cycle-5 item 2): a NEWLY seated account gets
+     * its AccountAdded/BotAdded lifecycle event dispatched and its default
+     * route pre-seeded (so the router answers + a rule row exists); a
+     * stopped account gets AccountRemoved and its routing cache forgotten.
+     */
+    private function reseatAccounts(Daemon $daemon): void
+    {
+        if ($this->reloadRequested) {
+            $this->reloadRequested = false;
+            $this->components->info('Reload signal received — re-reading the account registry.');
+        }
+
+        $desired = [];
+        foreach ($this->resolveAccounts() as $config) {
+            $desired[(int) $config['account_id']] = $config;
+        }
+
+        $plan = $this->planReseat($desired, $daemon->seatedIds());
+
+        foreach ($plan['stop'] as $accountId) {
+            $departedConfig = $this->workerEntries[$accountId]['config'] ?? [];
+            $daemon->unseat($accountId);
+            unset($this->workerEntries[$accountId]);
+            $this->announceRemoved((int) $accountId, $departedConfig);
+            $this->forgetRoute((int) $accountId);
+            $this->components->warn(sprintf(
+                'Stopped AccountWorker for account %d (removed from the tf_accounts registry).',
+                $accountId,
+            ));
+        }
+
+        foreach ($plan['seat'] as $config) {
+            try {
+                $accountId = (int) $config['account_id'];
+                $daemon->seat($config);
+                $this->announceAdded($config);
+                $this->seedRoute($accountId);
+                $this->components->info(sprintf(
+                    'Seated AccountWorker for account %d (new in the tf_accounts registry).',
+                    $accountId,
+                ));
+            } catch (Throwable $e) {
+                $this->components->warn(sprintf(
+                    'Could not seat AccountWorker for account %d: %s',
+                    (int) $config['account_id'],
+                    $e->getMessage(),
+                ));
+            }
+        }
+    }
+
+    /**
+     * The daemon's session-ref resolver seam (SESSION_RESOLVER_KEY):
+     * callable(string): ?SessionData, or null when the host did not bind one.
+     */
+    private function sessionResolver(): ?callable
+    {
+        if (! app()->bound(self::SESSION_RESOLVER_KEY)) {
+            return null;
+        }
+
+        $resolver = app(self::SESSION_RESOLVER_KEY);
+
+        return is_callable($resolver) ? $resolver : null;
+    }
+
+    /**
+     * The daemon's route-seeder seam (ROUTE_SEEDER_KEY): an object exposing
+     * seed(int)/forget(int) (AccountRouteSeeder default) — or null when
+     * nothing is bound.
+     */
+    private function routeSeeder(): ?object
+    {
+        if (! app()->bound(self::ROUTE_SEEDER_KEY)) {
+            return null;
+        }
+
+        $seeder = app(self::ROUTE_SEEDER_KEY);
+
+        return is_object($seeder) ? $seeder : null;
+    }
+
+    /**
+     * Pre-seed the account-level default route on discovery (best-effort):
+     * never blocks a seat when the routing surface is missing.
+     */
+    private function seedRoute(int $accountId): void
+    {
+        try {
+            $seeder = $this->routeSeeder();
+
+            if ($seeder instanceof AccountRouteSeeder) {
+                $seeder->seed($accountId);
+            } elseif (is_callable($seeder)) {
+                $seeder($accountId);
+            }
+        } catch (Throwable) {
+            // a host without the routing surface never blocks discovery
+        }
+    }
+
+    /**
+     * Forget the account's hot routing cache on unseat (best-effort).
+     */
+    private function forgetRoute(int $accountId): void
+    {
+        try {
+            $seeder = $this->routeSeeder();
+
+            if ($seeder instanceof AccountRouteSeeder) {
+                $seeder->forget($accountId);
+            }
+        } catch (Throwable) {
+            // best-effort cache hygiene, never fatal
+        }
+    }
+
+    /**
+     * Dispatch AccountAdded / BotAdded for a newly discovered account. The
+     * event mirrors AccountLifecycleObserver's Eloquent-path payloads, but
+     * fires on the DB-discovery path — the running daemon notifies local
+     * listeners without any TfAccount write going through this process.
+     */
+    private function announceAdded(array $config): void
+    {
+        $events = $this->eventDispatcher();
+        if ($events === null) {
+            return;
+        }
+
+        $accountId = (int) $config['account_id'];
+        $kind = (string) ($config['kind'] ?? TfAccount::KIND_ACCOUNT);
+        $label = isset($config['label']) ? (string) $config['label'] : null;
+
+        try {
+            if ($kind === TfAccount::KIND_BOT) {
+                $events->dispatch(new BotAdded($accountId, $label));
+
+                return;
+            }
+
+            $events->dispatch(new AccountAdded($accountId, TfAccount::KIND_ACCOUNT, $label));
+        } catch (Throwable) {
+            // a failing host listener must never break the daemon loop
+        }
+    }
+
+    /**
+     * Dispatch AccountRemoved for an unseated account (kind/label from the
+     * departing worker's config, best-effort).
+     */
+    private function announceRemoved(int $accountId, array $departedConfig): void
+    {
+        $events = $this->eventDispatcher();
+        if ($events === null) {
+            return;
+        }
+
+        $kind = (string) ($departedConfig['kind'] ?? TfAccount::KIND_ACCOUNT);
+        $label = isset($departedConfig['label']) ? (string) $departedConfig['label'] : null;
+
+        try {
+            $events->dispatch(new AccountRemoved($accountId, $kind, $label));
+        } catch (Throwable) {
+            // a failing host listener must never break the daemon loop
+        }
+    }
+
+    /**
+     * The app's event dispatcher, guarded: a host with no dispatcher (or a
+     * broken container) simply skips lifecycle events.
+     */
+    private function eventDispatcher(): ?Dispatcher
+    {
+        try {
+            return app(Dispatcher::class);
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * Pure diff between the desired registry set and the seated set.
+     *
+     * @param  array<int, array<string, mixed>>  $desired  desired configs keyed by account_id
+     * @param  list<int>  $seatedIds  currently seated account ids
+     * @return array{seat: list<array<string, mixed>>, stop: list<int>}
+     */
+    private function planReseat(array $desired, array $seatedIds): array
+    {
+        $plan = ['seat' => [], 'stop' => []];
+
+        foreach ($desired as $accountId => $config) {
+            if (! in_array($accountId, $seatedIds, true)) {
+                $plan['seat'][] = $config;
+            }
+        }
+
+        foreach ($seatedIds as $accountId) {
+            if (! isset($desired[$accountId])) {
+                $plan['stop'][] = $accountId;
+            }
+        }
+
+        return $plan;
+    }
+
+    /**
      * Ensure the Redis stream consumer group exists (idempotent).
      */
     private function ensureConsumerGroup(): void
@@ -179,7 +703,7 @@ class DaemonCommand extends Command
         try {
             Redis::connection()->command('xgroup', ['CREATE', StreamSchema::STREAM, StreamSchema::GROUP, '0', 'MKSTREAM']);
             $this->components->info('Consumer group "'.StreamSchema::GROUP.'" ready.');
-        } catch (\Throwable $e) {
+        } catch (Throwable $e) {
             // Group already exists — that's fine
             if (! str_contains($e->getMessage(), 'BUSYGROUP')) {
                 $this->components->warn('Consumer group setup: '.$e->getMessage());

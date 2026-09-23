@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe;
 
+use Illuminate\Contracts\Events\Dispatcher;
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Eloquent\Model;
 use MeRezaRezaei\Teleframe\Backup\VaultInterface;
 use MeRezaRezaei\Teleframe\Bus\RouteTable;
@@ -17,6 +19,8 @@ use MeRezaRezaei\Teleframe\Ingest\EntityAggregator;
 use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
 use MeRezaRezaei\Teleframe\Laravel\Console\BackupCommand;
 use MeRezaRezaei\Teleframe\Laravel\Console\TstoreCommand;
+use MeRezaRezaei\Teleframe\Laravel\Models\TfAccount;
+use MeRezaRezaei\Teleframe\Laravel\Models\UpdateRoutingRule;
 use MeRezaRezaei\Teleframe\Mirror\Models\TfChannel;
 use MeRezaRezaei\Teleframe\Mirror\Models\TfChat;
 use MeRezaRezaei\Teleframe\Mirror\Models\TfUser;
@@ -37,6 +41,15 @@ use Psr\SimpleCache\CacheInterface;
  */
 final class Teleframe
 {
+    /** observe() kind filters: 0 = any (no filtering). */
+    public const KIND_ANY = 0;
+
+    /** observe() kind filter: user account ('account' in tf_accounts). */
+    public const KIND_ACCOUNT = 1;
+
+    /** observe() kind filter: bot ('bot' in tf_accounts). */
+    public const KIND_BOT = 2;
+
     public function __construct(
         private readonly ContainerInterface $container,
     ) {}
@@ -74,6 +87,88 @@ final class Teleframe
     public function on(string $match, string|array|\Closure $handler, int $priority = 0, bool $onOwn = false): self
     {
         $this->container->get(HandlerRegistry::class)->on($match, $handler, $priority, $onOwn);
+
+        return $this;
+    }
+
+    /**
+     * A first-class programmatic observe/react surface for company apps: an
+     * ``onMessage``-style ``*`` handler that ALSO carries an account scope.
+     *
+     * Each dispatch first checks the uprate's ``Update->accountId`` against
+     * the scope and skips (null) on mismatch; scope ``'*'`` matches every
+     * account. Registration delegates to the shared handler table through
+     * ``onMessage``, so the wrapped observer flows the REAL pipeline — echo
+     * elimination, replay dedup, priority ordering and first-match-wins all
+     * apply exactly as for any other ``*`` handler.
+     *
+     * The observed closure signature is ``function (Update $update): void``;
+     * the wrapped handler goes through the dispatcher's own parameter
+     * resolution (the existing DI-shaped receiving is not re-invented here).
+     * String / ``[Class::class, 'method']`` handlers are resolved from the
+     * facade's PSR-11 container lazily at dispatch time, like the pipeline.
+     *
+     * Note the substrate's first-match-wins contract: overlapping observers
+     * (same or ``'*'`` scope) see only the highest-priority registration per
+     * update — register one observer per scope, or tune ``$priority``.
+     *
+     * ``$kind`` adds an optional registry-kind filter (``0`` = any, the
+     * existing behavior; ``self::KIND_ACCOUNT`` = user account;
+     * ``self::KIND_BOT`` = bot). When non-zero the wrapped dispatch resolves
+     * the KIND of the frame's ``$update->accountId`` from the ``tf_accounts``
+     * registry and skips the frame unless it matches. Regulatory details:
+     * the filter acts only when the host exposes a DB seam (the container
+     * resolves a connection) — on a plain-PHP / DB-less container every frame
+     * is accepted (conservative, no crash); a frame whose account has no
+     * registry row, or a registry blip mid-run, resolves to a mismatch and is
+     * filtered OUT (strict kind semantics) / accepted (blip), never fatal.
+     */
+    public function observe(int|string $accountId, string|array|\Closure $handler, int $priority = 0, int $kind = self::KIND_ANY): self
+    {
+        $this->container->get(HandlerRegistry::class)->onMessage(
+            $this->accountScoped($accountId, $handler, $kind),
+            $priority,
+        );
+
+        return $this;
+    }
+
+    /**
+     * The programmatic listen/ignore toggle: mark the given (account, peer)
+     * pair ``store_only`` so the ingest event path no longer emits app
+     * events for it — the notify/log-channel use case, controlled in real
+     * time (the ``UpdateRouter`` decision flips on the next lookup).
+     *
+     * Best-effort by design: when the facade's container can resolve the
+     * event dispatcher AND a DB connection the toggle writes a
+     * ``tg_update_routing`` row (mode ``store_only``) through the
+     * ``UpdateRoutingRule`` model — an unmigrated table is swallowed, no-op.
+     * When the container lacks the seam (plain-PHP host) this is a no-op.
+     *
+     * @todo host-only wiring: bind the tg_update_routing writer for the
+     *       plain-PHP container so ignore() is more than a documented no-op.
+     */
+    public function ignore(int $accountId, int $peerType = 0, int $peerId = 0): self
+    {
+        if (! $this->routingWritable()) {
+            return $this;
+        }
+
+        try {
+            UpdateRoutingRule::query()->updateOrCreate(
+                [
+                    'account_id' => $accountId,
+                    'peer_type' => $peerType,
+                    'peer_id' => $peerId,
+                ],
+                [
+                    'mode' => UpdateRoutingRule::MODE_STORE_ONLY,
+                    'priority' => 0,
+                ],
+            );
+        } catch (\Throwable) {
+            // tg_update_routing not yet migrated → best-effort no-op.
+        }
 
         return $this;
     }
@@ -223,6 +318,113 @@ final class Teleframe
         }
 
         throw new \BadMethodCallException("Teleframe::{$name}() is not a facade or module method.");
+    }
+
+    /**
+     * Wrap an observer so each dispatch checks the uprate's account against
+     * the scope; a mismatch is skipped (null-equivalent). Scope ``'*'``
+     * matches every account. The wrapper flows the REAL pipeline (priority,
+     * echo elimination, replay dedup, first-match-wins) and the container
+     * resolution is the dispatcher's — parameter resolution is not
+     * re-invented here, the observable receives the uprate like any handler.
+     *
+     * ``$kind`` (0 = any): an optional registry-kind filter resolved against
+     * the frame's OWN account when the DB seam exists at registration time;
+     * a DB-less container collapses the filter to ``KIND_ANY`` (accept all).
+     */
+    private function accountScoped(int|string $accountId, string|array|\Closure $handler, int $kind = self::KIND_ANY): \Closure
+    {
+        $kind = $kind !== self::KIND_ANY && $this->dbReachable()
+            ? $kind
+            : self::KIND_ANY;
+
+        return function (Update $update) use ($accountId, $handler, $kind): mixed {
+            if ($accountId !== '*' && $update->accountId !== $accountId) {
+                return null;
+            }
+
+            if ($kind !== self::KIND_ANY && ! $this->kindMatches($update->accountId, $kind)) {
+                return null;
+            }
+
+            return $this->invokeObserved($handler, $update);
+        };
+    }
+
+    /**
+     * Does the frame's account carry the requested registry kind? The
+     * ``tf_accounts`` lookup is wrapped: a missing/absent table mid-run is a
+     * conservative accept (never crash); a reachable registry with no row for
+     * the account resolves to a strict mismatch (the frame is filtered out).
+     */
+    private function kindMatches(int $accountId, int $kind): bool
+    {
+        $wanted = $kind === self::KIND_BOT
+            ? TfAccount::KIND_BOT
+            : TfAccount::KIND_ACCOUNT;
+
+        try {
+            $resolved = TfAccount::query()->whereKey($accountId)->value('kind');
+        } catch (\Throwable) {
+            // tf_accounts not migrated / registry blip → accept, never crash.
+            return true;
+        }
+
+        return $resolved === $wanted;
+    }
+
+    /** Resolve + invoke one scoped observer, mirroring the dispatcher's resolution. */
+    private function invokeObserved(string|array|\Closure $handler, Update $update): mixed
+    {
+        if ($handler instanceof \Closure) {
+            return $handler($update);
+        }
+
+        if (is_array($handler)) {
+            /** @var object $instance */
+            $instance = $this->container->get($handler[0]);
+
+            return $instance->{$handler[1]}($update);
+        }
+
+        /** @var object|string|array<mixed> $service */
+        $service = $this->container->get($handler);
+
+        if (is_array($service) || is_string($service)) {
+            return [$service, '__invoke']($update);
+        }
+
+        return ($service instanceof \Closure ? $service : [$service, '__invoke'])($update);
+    }
+
+    /**
+     * Is a DB connection resolvable from the facade's PSR-11 container? The
+     * conservative gate for registry-kind filtering: a plain-PHP container
+     * without the DB seam gets NO kind filter (accept all) — ``observe()``
+     * kind semantics degrade to the pre-bot behavior byte-for-byte.
+     */
+    private function dbReachable(): bool
+    {
+        return $this->container->has(ConnectionInterface::class)
+            || $this->container->has('db')
+            || $this->container->has('db.connection');
+    }
+
+    /**
+     * Is the host seam resolvable so ignore() can write the DB row? The
+     * routing toggle needs the event dispatcher (the Flux of
+     * RoutingSettingsChanged) and a DB connection — vanishing in
+     * plain-PHP containers, where ignore() is a documented no-op.
+     */
+    private function routingWritable(): bool
+    {
+        return
+            $this->container->has(Dispatcher::class)
+            && (
+                $this->container->has(ConnectionInterface::class)
+                || $this->container->has('db')
+                || $this->container->has('db.connection')
+            );
     }
 
     /** @return list<object> */
