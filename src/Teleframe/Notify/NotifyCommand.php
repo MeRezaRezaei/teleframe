@@ -5,7 +5,11 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Notify;
 
 use Illuminate\Console\Command;
+use MeRezaRezaei\Teleframe\Handler\InMemoryCache;
 use MeRezaRezaei\Teleframe\Laravel\Facades\Notify as NotifyFacade;
+use MeRezaRezaei\Teleframe\Store\Schedules\SchedulePublisher;
+use Psr\Log\LoggerInterface;
+use Psr\SimpleCache\CacheInterface;
 use RuntimeException;
 
 /**
@@ -17,12 +21,17 @@ use RuntimeException;
  *   send       — probe one send through the facade (log path)
  *   topics     — list the topic registry rows
  *   work       — drain the async queue (sync driver: nothing to drain)
- *   watch      — watchdog state + check (wave 2 — loud "not shipped")
- *   schedules  — describe the schedule seam (probe/install, wave 2 install)
+ *   watch      — wave-2 watchdog: register/status/touch/check
+ *                (--register=TOPIC --every=SECS, --touch=TOPIC, --check)
+ *   schedules  — wave-2 schedule seam: describe() (default), probe-install
+ *                the watchdog check through it (--install)
  *
  * Every dependency comes from the container through the public bind keys
  * below (mirrors TstoreCommand seams). The provider default resolves from
- * teleframe.notify config; hosts rebind any key.
+ * teleframe.notify config; hosts rebind any key. The watchdog is built
+ * from the container seams here (PSR-16 cache → WatchState, queue →
+ * alert sender, optional PSR-3 logger) with the InMemoryCache fallback —
+ * no watchdog bind key exists yet (integrator wave wires the provider).
  */
 final class NotifyCommand extends Command
 {
@@ -42,9 +51,14 @@ final class NotifyCommand extends Command
         {--brief=teleframe:notify probe : Message text for the send probe}
         {--topic= : Topic override for the send probe (default: level topic)}
         {--level=info : PSR-3 level for the send probe: debug|info|notice|warning|error|critical|alert|emergency}
-        {--max=1 : Job count for work}';
+        {--max=1 : Job count for work}
+        {--register= : Watchdog: watch this topic (needs --every)}
+        {--every= : Watchdog: expected heartbeat interval seconds for --register}
+        {--touch= : Watchdog: record a heartbeat for this topic as observed now}
+        {--check : Watchdog: run the no-show check and print the alerts}
+        {--install : Schedules: probe-install the watchdog check through the schedule seam}';
 
-    protected $description = 'Notification/logger core: send (probe), topics (list), work (drain queue), watch (wave 2), schedules';
+    protected $description = 'Notification/logger core: send (probe), topics (list), work (drain queue), watch (register/status/check), schedules (probe/install)';
 
     public function handle(): int
     {
@@ -119,17 +133,152 @@ final class NotifyCommand extends Command
         return self::SUCCESS;
     }
 
+    /**
+     * Wave-2 watchdog surface (design §8): register a watched topic
+     * (--register/--every), record a heartbeat (--touch), run the
+     * no-show check (--check — alerts land on `{topic}.missing`) and
+     * always print the registration status. No options = status only.
+     */
     private function watch(): int
     {
-        $this->error('teleframe:notify watch needs the wave-2 watchdog (NoShowWatchdog/WatchState) — not shipped in this slice.');
+        $watchdog = $this->watchdog();
 
-        return self::FAILURE;
+        $register = (string) $this->option('register');
+        if ($register !== '') {
+            $every = (int) $this->option('every');
+            if ($every <= 0) {
+                $this->error('--register needs --every=N (expected heartbeat interval in seconds, > 0).');
+
+                return self::FAILURE;
+            }
+            $watchdog->register($register, $every);
+            $this->info("Registered watchdog topic \"{$register}\" (expect a heartbeat every {$every}s — no-show lands on {$register}.missing).");
+        }
+
+        $touch = (string) $this->option('touch');
+        if ($touch !== '') {
+            $watchdog->touch($touch);
+            $this->info("Recorded heartbeat for \"{$touch}\" (last-seen = now).");
+        }
+
+        if ((bool) $this->option('check')) {
+            $alerts = $watchdog->check();
+            if ($alerts === []) {
+                $this->info('Watchdog check: no no-show alerts — every watched topic is within its expected window.');
+            } else {
+                $this->table(
+                    ['topic', 'expected_every_s', 'last_seen_s', 'age_s'],
+                    array_map(static fn (WatchAlert $alert): array => $alert->toRow(), $alerts),
+                );
+                $this->warn(count($alerts).' no-show alert(s) — emitted at alert level and enqueued on the <topic>.missing topic when a notify queue is wired.');
+            }
+        }
+
+        return $this->watchStatus($watchdog);
     }
 
+    /**
+     * Wave-2 schedule seam (design §8): default = describe() the
+     * SchedulePublisher binding (null driver: schedules off); --install
+     * probes install() with the watchdog registrations as the schedule
+     * payload (interval = min over the rows, activity
+     * teleframe.notify.check-no-show) and prints the per-schedule status
+     * the publisher returned.
+     */
     private function schedules(): int
     {
         $publisher = $this->getLaravel()->make(self::SCHEDULES_KEY);
-        $this->info($publisher->describe());
+        if (! $publisher instanceof SchedulePublisher) {
+            throw new RuntimeException(self::SCHEDULES_KEY.' must bind a SchedulePublisher.');
+        }
+
+        if (! (bool) $this->option('install')) {
+            $this->info($publisher->describe());
+
+            return self::SUCCESS;
+        }
+
+        $registrations = $this->watchdog()->registrations();
+        if ($registrations === []) {
+            $this->warn('No watchdog registrations — nothing to install. Register first: teleframe:notify watch --register=backup --every=3600.');
+
+            return self::SUCCESS;
+        }
+
+        $intervals = array_map(
+            static fn (array $registration): int => (int) $registration['expected_every'],
+            $registrations,
+        );
+        $status = $publisher->install([
+            'teleframe.notify.watchdog' => [
+                'interval_seconds' => min($intervals),
+                'activity' => 'teleframe.notify.check-no-show',
+                'registrations' => $registrations,
+            ],
+        ]);
+
+        $rows = [];
+        foreach ($status as $id => $state) {
+            $rows[] = ['schedule' => (string) $id, 'status' => (string) $state];
+        }
+        $this->table(['schedule', 'status'], $rows);
+
+        return self::SUCCESS;
+    }
+
+    /**
+     * Build the wave-2 watchdog from the container seams (no dedicated
+     * bind key yet): PSR-16 cache → WatchState (InMemoryCache fallback,
+     * Teleframe.php pattern), the notify queue → alert sender, optional
+     * PSR-3 logger. Plain-PHP constructible — no provider change needed.
+     */
+    private function watchdog(): NoShowWatchdog
+    {
+        $app = $this->getLaravel();
+
+        $cache = $app->bound(CacheInterface::class) ? $app->make(CacheInterface::class) : null;
+        if (! $cache instanceof CacheInterface) {
+            $cache = new InMemoryCache;
+        }
+
+        $queue = $app->make(self::QUEUE_KEY);
+        $notify = $queue instanceof NotificationQueueContract ? $queue : null;
+
+        $logger = $app->bound(LoggerInterface::class) ? $app->make(LoggerInterface::class) : null;
+        $logger = $logger instanceof LoggerInterface ? $logger : null;
+
+        return new NoShowWatchdog(
+            state: new WatchState($cache),
+            notify: $notify,
+            logger: $logger,
+        );
+    }
+
+    /** Print the registration status table (registrations, last-seen, age, state). */
+    private function watchStatus(NoShowWatchdog $watchdog): int
+    {
+        $registrations = $watchdog->registrations();
+        if ($registrations === []) {
+            $this->info('No watchdog registrations in this process. Register one: teleframe:notify watch --register=backup --every=3600 (the backup heartbeat no-show lands on backup.missing).');
+
+            return self::SUCCESS;
+        }
+
+        $now = time();
+        $rows = [];
+        foreach ($registrations as $topic => $registration) {
+            $expected = (int) $registration['expected_every'];
+            $lastSeen = $watchdog->lastSeen($topic);
+            $elapsed = $lastSeen === null ? null : $now - $lastSeen;
+            $rows[] = [
+                'topic' => $topic,
+                'expect_every_s' => $expected,
+                'last_seen' => $lastSeen === null ? 'never (grace)' : date('c', $lastSeen),
+                'age_s' => $elapsed === null ? '-' : (string) $elapsed,
+                'status' => $lastSeen === null ? 'grace' : ($elapsed > $expected ? 'overdue' : 'ok'),
+            ];
+        }
+        $this->table(['topic', 'expect_every_s', 'last_seen', 'age_s', 'status'], $rows);
 
         return self::SUCCESS;
     }
