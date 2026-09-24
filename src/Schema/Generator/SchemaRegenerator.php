@@ -304,17 +304,11 @@ final class SchemaRegenerator
      */
     private function declarations(TlScheme $scheme): DeclarationRegistry
     {
-        $mirror = TlMirrorDeclarationFactory::fromScheme($scheme);
-        $fromMirror = $mirror instanceof DeclarationRegistry ? $mirror->all() : $mirror;
-        if (! is_array($fromMirror)) {
-            throw new TlRegenerateException('TlMirrorDeclarationFactory::fromScheme() must return a DeclarationRegistry or a declaration map');
-        }
+        $fromMirror = TlMirrorDeclarationFactory::fromScheme($scheme)->all();
 
         $declarations = [];
         foreach ($fromMirror as $entry) {
-            if ($entry instanceof DataDeclaration) {
-                $declarations[$entry->name] = $entry;
-            }
+            $declarations[$entry->name] = $entry;
         }
         foreach (self::businessDeclarations() as $name => $declaration) {
             $declarations[$name] = $declaration;
