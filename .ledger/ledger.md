@@ -219,3 +219,44 @@ re-dispatching all 7.
   context intact). Disk survey at interruption: A1 partial (4/10 constraints),
   A4/A5/A6 empty; post-resume survey: emitters + tests/DataCore landed and
   php -l green, A1 + A5 still writing.
+
+## 2026-09-24 CYCLE 9 SLICE GATE — WAVE B (verification + CI dispatch)
+
+- Bootstrap regen runs (bin/regenerate, async): 3 files emitted per run
+  (business-only surface — curated-methods.json holds METHOD names vs the
+  registry's TYPE declarations → curated TL dial matched nothing; that gap is
+  plan §6 Wave-2 territory, recorded). Layout bug caught: emitters returned
+  'Validators/X.php' while the pipeline wrote into Generated/Validators →
+  doubled dirs (Validators/Validators/X.php); fixed by making emitters return
+  bucket-relative paths (matches DtoGenerator 'Types/X.php' convention).
+- Manifest 'sources' regression: SchemaRegenerator:141 wrote the bucket-loop's
+  last map (Events => path=>content) into manifest['sources'] because the
+  loop reassigned $files (variable shadowing). Fixed: $schemeFiles captured
+  before the loop; sources back to ['TL_mtproto_v1.tl', 'TL_secret.tl',
+  'TL_telegram_v227.tl'].
+- phpunit tests/Schema tests/DataCore round 1: 6 failures → 3 root causes:
+  1) DefaultValue dual-track contract (plan §1 'sometimes' marker in
+     laravelRules() vs §4 generated map dropping it): my inline impl returned
+     [] taking the shortcut; reverted to ['sometimes'] + the EMITTER drops it
+     (ValidatorGenerator::constraintRules skips the raw 'sometimes' before
+     var_export — first attempt compared the var_exported literal and never
+     matched). Also fixed DefaultValue::check() → true ("a default never
+     rejects"). 2) Range::laravelRules() emitted 'numeric' — plan comment
+     leads with 'between:'; dropped 'numeric' (guard stays in check()).
+     3) ObligationFactoryTest::obligationRows returned NUMERIC rows →
+     array_column($rows,'kind') = [] always; made rows associative.
+  4) Golden pin: I had pinned the manifest 'hash' FIELD (Manifest::hash =
+     sha256 of compact ksort'd manifest minus 'hash') but the test pins
+     sha256 of the manifest FILE BYTES → re-pinned to file-bytes hash.
+- Regent determinism confirmed: two consecutive regen runs + the golden
+  test's own temp-double-run all reproduce the committed manifest
+  byte-for-byte. Generated UpdateRoutingRuleValidator matches plan §4 oracle
+  exactly (priority => ['integer','between:0,255'], mode =>
+  ['required','in:act_on,store_only'], ...).
+- COMMITTED manifest pin moved 9f1d33… → fcb5007d75641e… (wave gate value).
+- Commit b28d0ac4 on branch cycle-9-data-core (44 files, +3131/−15): slice =
+  DataCore src+tests, 3 emitters, regenerated Generated/{Validators,Requests,
+  Events} + manifest, golden tests, docs/verbatim.md directive, CI workflow,
+  plan+spec deliverables, ledger. Pushed to origin/cycle-9-data-core.
+- CI: gh workflow run run-tests.yml --ref cycle-9-data-core → run
+  36012440489 (workflow_dispatch) — verdict pending (async watch).

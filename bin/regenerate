@@ -41,7 +41,13 @@ $command->setLaravel($container);
 $application = new Application('teleframe', '1.0.0');
 $application->setAutoExit(false);
 $application->setCatchExceptions(false);
-$application->add($command);
+// Symfony console 8 renamed add() -> addCommand(); the repo floats its
+// composer resolution (lock is gitignored), so CI may resolve either.
+if (method_exists($application, 'addCommand')) {
+    $application->addCommand($command);
+} else {
+    $application->add($command);
+}
 
 $args = array_slice($argv, 1);
 $line = implode(' ', array_merge(['teleframe:regenerate'], array_map('escapeshellarg', $args)));
