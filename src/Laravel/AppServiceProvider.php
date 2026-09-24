@@ -1,0 +1,236 @@
+<?php
+
+declare(strict_types=1);
+
+namespace MeRezaRezaei\Teleframe\Laravel;
+
+use Illuminate\Contracts\Config\Repository;
+use Illuminate\Support\ServiceProvider;
+use MeRezaRezaei\Teleframe\App\AppCall;
+use MeRezaRezaei\Teleframe\App\AppDefinition;
+use MeRezaRezaei\Teleframe\App\AppMode;
+use MeRezaRezaei\Teleframe\App\AppRegistry;
+use MeRezaRezaei\Teleframe\App\AppRuntime;
+use MeRezaRezaei\Teleframe\App\AppSupport;
+use MeRezaRezaei\Teleframe\App\AppTrigger;
+use MeRezaRezaei\Teleframe\Laravel\Console\AppCommand;
+use MeRezaRezaei\Teleframe\Laravel\Services\TeleframeClient;
+use MeRezaRezaei\Teleframe\Store\Schedules\NullSchedulePublisher;
+use MeRezaRezaei\Teleframe\Store\Schedules\SchedulePublisher;
+use RuntimeException;
+
+/**
+ * AppServiceProvider — self-contained wiring for the bot/user app framework
+ * (design §2/§3/§7): config merge (teleframe.app.*, its own config file),
+ * the fixed `teleclient.app.*` seams (registry seeded from
+ * teleframe.app.apps, transport callable, null schedule seam), the composed
+ * AppRuntime service the facade resolves, and the `teleframe:app` command.
+ * Registered via composer.json extra.laravel.providers — deliberately NOT
+ * hooked into TeleframeServiceProvider (parallel-session ownership,
+ * never-commit).
+ *
+ * Seeding is lazy inside the registry singleton closure (resolve-time, never
+ * register-phase — a boot without any resolve of teleclient.app.registry
+ * costs nothing). Config rows map 1:1 onto AppDefinition::define(); an
+ * invalid row throws loud at resolve time, never a silent drop (G6 posture).
+ *
+ * The transport seam binds a callable(AppMode): mixed — the default derives
+ * from the TeleframeClient container singleton (bot() -> BotClient,
+ * user() -> UserAccountScope); a host overrides teleframe.app.transport with
+ * its own callable (vault/dc rules, fakes for tests). Unconfigured, the
+ * first transport use throws loud through TeleframeClient (never
+ * silent-drop).
+ *
+ * The service is constructible even unconfigured: an empty registry, the
+ * null schedule seam ('skipped' posture), and the lazily-throwing transport
+ * — so `teleframe:app list|calls` and pre-credential `register()` work
+ * before any real credentials exist (TStore posture).
+ */
+final class AppServiceProvider extends ServiceProvider
+{
+    /**
+     * The AppRegistry seam (design §7: fixed `teleclient.*` convention; the
+     * AppSupport anchor carries SERVICE_KEY/SCHEDULES_KEY/TRANSPORT_KEY, and
+     * the registry key stays a literal here until AppSupport grows a
+     * REGISTRY_KEY constant — the string is the contract).
+     */
+    private const REGISTRY_KEY = 'teleclient.app.registry';
+
+    public function register(): void
+    {
+        $this->mergeConfigFrom(__DIR__.'/config/app.php', 'teleframe.app');
+
+        /** @var Repository $config */
+        $config = $this->app->make('config');
+
+        $this->registerRegistry($config);
+        $this->registerTransport($config);
+        $this->registerSchedules($config);
+        $this->registerService();
+    }
+
+    public function boot(): void
+    {
+        if (! $this->app->runningInConsole()) {
+            return;
+        }
+
+        $this->publishes([
+            __DIR__.'/config/app.php' => config_path('teleframe-app.php'),
+        ], 'teleframe-app-config');
+
+        $this->commands([
+            AppCommand::class,
+        ]);
+    }
+
+    /**
+     * teleclient.app.registry — AppRegistry seeded from teleframe.app.apps
+     * (design §7/G6). Rows map 1:1 onto AppDefinition::define(); an invalid
+     * row is a CONFIG ERROR and throws loud at resolve time — never a
+     * silent drop. Seeded lazily so an unconfigured install resolves an
+     * empty registry with zero cost.
+     */
+    private function registerRegistry(Repository $config): void
+    {
+        $this->app->singleton(self::REGISTRY_KEY, static function () use ($config): AppRegistry {
+            $registry = new AppRegistry;
+            foreach ((array) ($config->get('teleframe.app.apps') ?? []) as $row) {
+                if (! is_array($row)) {
+                    throw new RuntimeException('teleframe.app.apps rows must be arrays — each row maps 1:1 onto AppDefinition::define().');
+                }
+
+                $registry = $registry->define(self::appDefinition($row));
+            }
+
+            return $registry;
+        });
+    }
+
+    /**
+     * teleclient.app.transport — callable(AppMode): mixed. The provider
+     * default derives from the TeleframeClient container singleton:
+     * AppMode::Bot → TeleframeClient::bot() (BotClient), AppMode::User →
+     * TeleframeClient::user() (UserAccountScope). A host override in
+     * teleframe.app.transport wins verbatim (vault/dc rules per app farm,
+     * fakes for tests). Unconfigured credentials throw loud on first use.
+     */
+    private function registerTransport(Repository $config): void
+    {
+        $this->app->singleton(AppSupport::TRANSPORT_KEY, static function ($app) use ($config): callable {
+            $override = $config->get('teleframe.app.transport');
+            if (is_callable($override)) {
+                return $override;
+            }
+
+            return static function (AppMode $mode) use ($app): mixed {
+                $client = $app->make(TeleframeClient::class);
+                if (! $client instanceof TeleframeClient) {
+                    throw new RuntimeException(AppSupport::TRANSPORT_KEY.' must resolve a '.TeleframeClient::class
+                        .' — unconfigured transport throws loud on first use, never silent-drop.');
+                }
+
+                return $mode === AppMode::Bot
+                    ? $client->bot()
+                    : $client->user();
+            };
+        });
+    }
+
+    /**
+     * teleclient.app.schedules — the SchedulePublisher seam (design §5/§7):
+     * 'null' (the shipped default, probe-only — install() reports
+     * 'skipped (null schedule driver)') or 'temporal' (wave 2 — not yet
+     * shipped, refused loud like the notify amqp driver posture).
+     */
+    private function registerSchedules(Repository $config): void
+    {
+        $this->app->singleton(AppSupport::SCHEDULES_KEY, static function () use ($config): SchedulePublisher {
+            $driver = (string) ($config->get('teleframe.app.schedules') ?? 'null');
+
+            if ($driver === 'null') {
+                return new NullSchedulePublisher;
+            }
+
+            if ($driver === 'temporal') {
+                throw new RuntimeException('teleframe.app.schedules=temporal needs the wave-2 TemporalAppScheduler (the TemporalBackupScheduler pattern over the same SchedulePublisher seam) — null (probe-only) is the shipped default.');
+            }
+
+            throw new RuntimeException("unknown app schedule driver \"{$driver}\" — expected null|temporal.");
+        });
+    }
+
+    /**
+     * teleclient.app.service — the AppRuntime orchestrator (facade
+     * accessor), composed from the three seams above; its transport is the
+     * callable seam (AppRuntime also accepts PSR-3 logger + injected clock,
+     * both defaulted). register() fans into the SHIPPED handler pipeline via
+     * AppResponder; runCall() resolves the transport at call time.
+     */
+    private function registerService(): void
+    {
+        $this->app->singleton(AppSupport::SERVICE_KEY, static function ($app): AppRuntime {
+            return new AppRuntime(
+                registry: $app->make(self::REGISTRY_KEY),
+                schedules: $app->make(AppSupport::SCHEDULES_KEY),
+                transport: $app->make(AppSupport::TRANSPORT_KEY),
+            );
+        });
+    }
+
+    /**
+     * One teleframe.app.apps row → AppDefinition (design §7: rows map 1:1
+     * onto define()'s name/mode/triggers/calls). Trigger rows and call rows
+     * are the same data rows the facade takes. Any malformed row throws
+     * loud — the row IS a decision, a bad one is a config error.
+     *
+     * @param  array<string, mixed>  $row
+     */
+    private static function appDefinition(array $row): AppDefinition
+    {
+        $name = (string) ($row['name'] ?? '');
+        if ($name === '') {
+            throw new RuntimeException('teleframe.app.apps row is missing a name — each row maps 1:1 onto AppDefinition::define(name, mode, triggers, calls).');
+        }
+
+        $mode = AppMode::tryFrom((string) ($row['mode'] ?? ''));
+        if ($mode === null) {
+            throw new RuntimeException("teleframe.app.apps row \"{$name}\" has an invalid mode \"".(string) ($row['mode'] ?? '').'" — expected bot|user.');
+        }
+
+        $triggers = [];
+        foreach ((array) ($row['triggers'] ?? []) as $triggerRow) {
+            if (! is_array($triggerRow)) {
+                throw new RuntimeException("teleframe.app.apps trigger row for \"{$name}\" must be an array (match/handler/priority/on_own).");
+            }
+
+            $handler = $triggerRow['handler'] ?? null;
+            if (! is_string($handler) && ! is_array($handler) && ! $handler instanceof \Closure) {
+                throw new RuntimeException("teleframe.app.apps trigger row for \"{$name}\" needs a handler — PSR-11 invokable string, [Class::class, 'method'], or closure (never a session string).");
+            }
+
+            $triggers[] = AppTrigger::on(
+                (string) ($triggerRow['match'] ?? ''),
+                $handler,
+                (int) ($triggerRow['priority'] ?? 0),
+                (bool) ($triggerRow['on_own'] ?? false),
+            );
+        }
+
+        $calls = [];
+        foreach ((array) ($row['calls'] ?? []) as $callRow) {
+            if (! is_array($callRow)) {
+                throw new RuntimeException("teleframe.app.apps call row for \"{$name}\" must be an array (name/interval_seconds/method/params).");
+            }
+
+            $calls[] = AppCall::every(
+                (string) ($callRow['name'] ?? ''),
+                (int) ($callRow['interval_seconds'] ?? 0),
+                (string) ($callRow['method'] ?? ''),
+                (array) ($callRow['params'] ?? []),
+            );
+        }
+
+        return AppDefinition::define($name, $mode, $triggers, $calls);
+    }
+}

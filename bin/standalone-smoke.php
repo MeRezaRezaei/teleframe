@@ -16,6 +16,17 @@ declare(strict_types=1);
 require __DIR__.'/../vendor/autoload.php';
 
 use Illuminate\Contracts\Events\Dispatcher as EventsDispatcher;
+use MeRezaRezaei\Teleframe\App\AppCall;
+use MeRezaRezaei\Teleframe\App\AppCallSpec;
+use MeRezaRezaei\Teleframe\App\AppDefinition;
+use MeRezaRezaei\Teleframe\App\AppException;
+use MeRezaRezaei\Teleframe\App\AppMode;
+use MeRezaRezaei\Teleframe\App\AppRegistry;
+use MeRezaRezaei\Teleframe\App\AppResponder;
+use MeRezaRezaei\Teleframe\App\AppRuntime;
+use MeRezaRezaei\Teleframe\App\AppSupport;
+use MeRezaRezaei\Teleframe\App\AppTransportResolver;
+use MeRezaRezaei\Teleframe\App\AppTrigger;
 use MeRezaRezaei\Teleframe\Backfill\BackfillWorker;
 use MeRezaRezaei\Teleframe\Backfill\FetchQueue;
 use MeRezaRezaei\Teleframe\Backup\BackupRunner;
@@ -455,6 +466,128 @@ $checks = [
             && $status['backup-dump'] === 'skipped (null schedule driver)'
             && $status['backup-watchdog-check'] === 'skipped (null schedule driver)'
             && str_contains($scheduler->describe(), 'Schedule driver: null');
+    },
+
+    // App (bot/user app framework — 2026-09-24 design §2/§3/§9): every
+    // class plain-PHP constructible — no container, no facade anywhere.
+    'App\AppSupport carries the three fixed seams' => static function (): bool {
+        return AppSupport::SERVICE_KEY === 'teleclient.app.service'
+            && AppSupport::SCHEDULES_KEY === 'teleclient.app.schedules'
+            && AppSupport::TRANSPORT_KEY === 'teleclient.app.transport';
+    },
+    'App\AppMode is a backed enum bot|user' => static function (): bool {
+        return AppMode::Bot instanceof BackedEnum
+            && AppMode::Bot->value === 'bot'
+            && AppMode::User->value === 'user';
+    },
+    'App\AppException is a RuntimeException' => static fn (): bool => new AppException('x') instanceof RuntimeException,
+    'App\AppTrigger::on constructs (shipped matcher grammar only)' => static function (): bool {
+        $trigger = AppTrigger::on('updateNewMessage', static function (Update $u): void {}, priority: 1, onOwn: true);
+        $row = $trigger->toArray();
+
+        return $trigger instanceof AppTrigger
+            && $row['match'] === 'updateNewMessage'
+            && $row['priority'] === 1
+            && $row['on_own'] === true;
+    },
+    'App\AppCall::every constructs (name/interval/method/params)' => static function (): bool {
+        $call = AppCall::every('status-ping', 3600, 'messages.sendMessage', ['peer' => '@ops', 'message' => 'alive']);
+        $row = $call->toArray();
+
+        return $call instanceof AppCall
+            && $row['interval_seconds'] === 3600
+            && $row['method'] === 'messages.sendMessage'
+            && $row['params'] === ['peer' => '@ops', 'message' => 'alive'];
+    },
+    'App\AppDefinition::define constructs + triggerFor resolves' => static function (): bool {
+        $trigger = AppTrigger::on('updateNewMessage', static function (Update $u): void {});
+        $call = AppCall::every('status-ping', 3600, 'messages.sendMessage', ['message' => 'alive']);
+        $app = AppDefinition::define('echo-bot', AppMode::Bot, [$trigger], [$call]);
+
+        return $app->name === 'echo-bot'
+            && $app->mode === AppMode::Bot
+            && $app->triggers === [$trigger]
+            && $app->calls === [$call]
+            && $app->triggerFor('updateNewMessage') === $trigger
+            && $app->triggerFor('missing') === null;
+    },
+    'App\AppRegistry defines + resolves; unknown name throws AppException' => static function (): bool {
+        $app = AppDefinition::define('echo-bot', AppMode::Bot);
+        $registry = (new AppRegistry)->define($app);
+        $unknown = false;
+        try {
+            $registry->resolve('missing');
+        } catch (AppException) {
+            $unknown = true;
+        }
+
+        return $registry->resolve('echo-bot') === $app
+            && $registry->all() === ['echo-bot' => $app]
+            && $unknown;
+    },
+    'App\AppResponder installs triggers onto a plain HandlerRegistry under tag app:{name}' => static function (): bool {
+        $app = AppDefinition::define('echo-bot', AppMode::Bot, [AppTrigger::on('updateNewMessage', static function (Update $u): void {})]);
+        $handlerTable = new HandlerRegistry;
+        $responder = new AppResponder($handlerTable);
+        $installed = $responder->install($app);
+        $seen = $handlerTable->compile();
+        $removed = $responder->uninstall('echo-bot');
+
+        return $installed === 1
+            && count($seen) === 1
+            && $seen[0]->match === 'updateNewMessage'
+            && $seen[0]->tag === 'app:echo-bot'
+            && $removed === 1
+            && $handlerTable->count() === 1; // append-only hot table (design §11): uninstall = tagged-row introspection, rows stay live
+    },
+    'App\AppCallSpec builds the app-call-{name} install payload' => static function (): bool {
+        $app = AppDefinition::define('echo-bot', AppMode::Bot, calls: [
+            AppCall::every('status-ping', 3600, 'messages.sendMessage', ['peer' => '@ops']),
+        ]);
+        $payload = (new AppCallSpec)->installSpec($app)['app-call-status-ping'] ?? null;
+
+        return $payload !== null
+            && $payload['interval_seconds'] === 3600
+            && $payload['activity'] === 'telegram.app.run-call echo-bot status-ping'
+            && $payload['app'] === 'echo-bot'
+            && $payload['call'] === 'status-ping';
+    },
+    'App\AppTransportResolver resolves through an injected callable' => static function (): bool {
+        $resolver = new AppTransportResolver(static fn (AppMode $mode): string => $mode === AppMode::Bot ? 'bot-scope' : 'user-scope');
+
+        return $resolver->resolve(AppMode::Bot) === 'bot-scope'
+            && $resolver->resolveFor(AppDefinition::define('u', AppMode::User)) === 'user-scope';
+    },
+    'App\AppRuntime registers + runs a call + installs calls (faked transport, null seam)' => static function (): bool {
+        // user mode: the mtproto catalog method passes the §5/§6 Q4 mode gate
+        $app = AppDefinition::define('echo-bot', AppMode::User, calls: [
+            AppCall::every('status-ping', 3600, 'messages.sendMessage', ['message' => 'alive']),
+        ]);
+        $invoked = [];
+        $runtime = new AppRuntime(
+            registry: new AppRegistry,
+            schedules: new NullSchedulePublisher,
+            transport: static function (AppMode $mode) use (&$invoked): object {
+                $invoked[] = $mode;
+
+                return new class
+                {
+                    /** @param array<string, mixed> $params */
+                    public function call(string $method, array $params = []): array
+                    {
+                        return ['_' => $method, 'ok' => true];
+                    }
+                };
+            },
+        );
+        $name = $runtime->register($app);
+        $result = $runtime->runCall('echo-bot', 'status-ping');
+        $status = $runtime->installCalls();
+
+        return $name === 'echo-bot'
+            && $result === ['_' => 'messages.sendMessage', 'ok' => true]
+            && $invoked === [AppMode::User]
+            && $status['app-call-status-ping'] === 'skipped (null schedule driver)';
     },
 
     // Schema

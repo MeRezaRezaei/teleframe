@@ -7,6 +7,8 @@ namespace MeRezaRezaei\Teleframe;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Eloquent\Model;
+use MeRezaRezaei\Teleframe\App\AppRuntime;
+use MeRezaRezaei\Teleframe\App\AppSupport;
 use MeRezaRezaei\Teleframe\Backup\VaultInterface;
 use MeRezaRezaei\Teleframe\Bus\RouteTable;
 use MeRezaRezaei\Teleframe\Daemon\Daemon;
@@ -268,6 +270,29 @@ final class Teleframe
         $service = $this->container->get(BackupSupport::SERVICE_KEY);
         if (! $service instanceof DatabaseBackupService) {
             throw new \RuntimeException(BackupSupport::SERVICE_KEY.' must bind a '.DatabaseBackupService::class);
+        }
+
+        return $service;
+    }
+
+    /**
+     * The bot/user app framework orchestrator (design 2026-09-24): declare
+     * an app (name, mode bot|user, chat triggers → handler callbacks,
+     * scheduled telegram calls), register its triggers onto the SHIPPED
+     * handler pipeline, and run its recurring calls through the schedule
+     * seam. Resolves the bind under AppSupport::SERVICE_KEY, so
+     * `Teleframe::app()->register(...)` and the `teleframe:app` CLI share
+     * one AppRuntime instance.
+     */
+    public function app(): AppRuntime
+    {
+        if (! $this->container->has(AppSupport::SERVICE_KEY)) {
+            throw new \RuntimeException('no app service bound in the container');
+        }
+
+        $service = $this->container->get(AppSupport::SERVICE_KEY);
+        if (! $service instanceof AppRuntime) {
+            throw new \RuntimeException(AppSupport::SERVICE_KEY.' must bind a '.AppRuntime::class);
         }
 
         return $service;
