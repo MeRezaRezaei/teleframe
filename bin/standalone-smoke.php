@@ -16,6 +16,7 @@ declare(strict_types=1);
 require __DIR__.'/../vendor/autoload.php';
 
 use Illuminate\Contracts\Events\Dispatcher as EventsDispatcher;
+use Illuminate\Database\Eloquent\Model;
 use MeRezaRezaei\Teleframe\App\AppCall;
 use MeRezaRezaei\Teleframe\App\AppCallSpec;
 use MeRezaRezaei\Teleframe\App\AppDefinition;
@@ -67,6 +68,15 @@ use MeRezaRezaei\Teleframe\Laravel\Services\ReadOnlyScope;
 use MeRezaRezaei\Teleframe\Laravel\Services\ReadOnlyVaultDispatch;
 use MeRezaRezaei\Teleframe\Laravel\Services\RelayFactory;
 use MeRezaRezaei\Teleframe\Laravel\Services\RelaySessionResolver;
+use MeRezaRezaei\Teleframe\Passport\LoginResult;
+use MeRezaRezaei\Teleframe\Passport\MemoryBindingWriter;
+use MeRezaRezaei\Teleframe\Passport\MemoryNonceRegistry;
+use MeRezaRezaei\Teleframe\Passport\PassportConfig;
+use MeRezaRezaei\Teleframe\Passport\PassportKeyLoader;
+use MeRezaRezaei\Teleframe\Passport\PassportLoginException;
+use MeRezaRezaei\Teleframe\Passport\PassportLoginService;
+use MeRezaRezaei\Teleframe\Passport\PassportSupport;
+use MeRezaRezaei\Teleframe\Passport\SessionIdentityResolver;
 use MeRezaRezaei\Teleframe\Realtime\CentrifugoBridge;
 use MeRezaRezaei\Teleframe\Realtime\ChannelNames;
 use MeRezaRezaei\Teleframe\Realtime\HttpCentrifugoBridge;
@@ -588,6 +598,58 @@ $checks = [
             && $result === ['_' => 'messages.sendMessage', 'ok' => true]
             && $invoked === [AppMode::User]
             && $status['app-call-status-ping'] === 'skipped (null schedule driver)';
+    },
+
+    // Passport (2026-09-24 design wave 1): every class plain-PHP
+    // constructible — no container, no facade anywhere.
+    'Passport\PassportSupport carries the six fixed seams' => static function (): bool {
+        return PassportSupport::SERVICE_KEY === 'teleclient.passport.service'
+            && PassportSupport::KEY_LOADER_KEY === 'teleclient.passport.keys'
+            && PassportSupport::NONCES_KEY === 'teleclient.passport.nonces'
+            && PassportSupport::IDENTITY_KEY === 'teleclient.passport.identity'
+            && PassportSupport::WRITER_KEY === 'teleclient.passport.writer'
+            && PassportSupport::CONFIRMER_KEY === 'teleclient.passport.confirmer';
+    },
+    'Passport\PassportLoginException is a RuntimeException' => static fn (): bool => new PassportLoginException('x') instanceof RuntimeException,
+    'Passport\PassportConfig is inert by default (enabled=false)' => static fn (): bool => (new PassportConfig([]))->enabled() === false,
+    'Passport\MemoryNonceRegistry issues a 32-hex nonce and consumes it once' => static function (): bool {
+        $nonces = new MemoryNonceRegistry(900);
+        $nonce = $nonces->issue(7);
+        $consumed = $nonces->consume($nonce);
+        $replay = $nonces->consume($nonce);
+
+        return strlen($nonce) === 32 && $consumed === 7 && $replay === null;
+    },
+    'Passport\LoginResult constructs + toArray shape' => static function (): bool {
+        $user = new class extends Model {};
+        $result = new LoginResult(
+            tgUserId: 42,
+            accountId: 7,
+            user: $user,
+            binding: ['tg_id' => 42, 'account_id' => 7, 'user' => $user],
+            fieldsVerified: ['personal_details', 'email'],
+        );
+        $row = $result->toArray();
+
+        return $result->tgUserId === 42
+            && $row['tg_user_id'] === 42
+            && $row['account_id'] === 7
+            && $row['fields_verified'] === ['personal_details', 'email'];
+    },
+    'Passport\PassportLoginService constructs plain-PHP + silent handleUpdate + issueNonce' => static function (): bool {
+        $service = new PassportLoginService(
+            config: new PassportConfig([]),
+            keys: new PassportKeyLoader('/nonexistent.pem'), // never read — construct only
+            nonces: new MemoryNonceRegistry(900),
+            identity: new SessionIdentityResolver('No\\Such\\UserClass'), // resolve() would need a DB — construct only
+            writer: new MemoryBindingWriter,
+        );
+        $silent = $service->handleUpdate(['_' => 'updateNewMessage', 'message' => ['text' => 'hi']]);
+        $nonce = $service->issueNonce(7);
+
+        return $service->service() === $service
+            && $silent === null
+            && strlen($nonce) === 32;
     },
 
     // Schema

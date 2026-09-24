@@ -79,6 +79,9 @@
         <testsuite name="New">
             <directory>tests/New</directory>
         </testsuite>
+        <testsuite name="Passport">
+            <directory>tests/Passport</directory>
+        </testsuite>
     </testsuites>
     <source>
         <include>

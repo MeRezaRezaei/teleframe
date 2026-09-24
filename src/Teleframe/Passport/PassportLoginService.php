@@ -1,0 +1,288 @@
+<?php
+
+declare(strict_types=1);
+
+namespace MeRezaRezaei\Teleframe\Passport;
+
+use Illuminate\Database\Eloquent\Model;
+use MeRezaRezaei\Teleframe\Core\Passport\PassportDecryptor;
+use Psr\Log\LoggerInterface;
+
+/**
+ * PassportLoginService — THE orchestrator (design §4 G4): webhook update →
+ * decrypt (shipped PassportDecryptor, untouched) → validate → nonce verify
+ * → identity resolve → bind (reused Identity row) → host callback. Every
+ * seam is constructor-injected; zero container/facade/config() calls inside
+ * — plain-PHP constructible (the standalone-smoke gate).
+ *
+ * POSTURE (design §1/§4/§11): inert when unconfigured — enabled=false makes
+ * login() throw loud on first real use, never silent-drop. Every failure is
+ * PSR-3 logged at error level (method names + ms only, NEVER payloads, keys
+ * or passwords) and ALWAYS rethrown — logging never swallows, the host owns
+ * retry/policy (AGENTS.md).
+ *
+ * The onLogin hook is the auth ride (Cycle-8b): this class NEVER calls
+ * Auth::login or writes sessions; it invokes the injected closure (default:
+ * the provider's host-auth ride) so "the package never stops users" stays
+ * literally true. Plain-PHP hosts pass their own hook or null.
+ */
+final class PassportLoginService
+{
+    /**
+     * @param  PassportConfig  $config  the teleframe.passport values (inert by default)
+     * @param  PassportKeyLoader  $keys  PEM path → key — the ONLY key materialization point
+     * @param  NonceRegistry  $nonces  one-time issue/consume replay guard (Memory | PSR-16)
+     * @param  IdentityResolver  $identity  decrypted payload + consumed userId → Laravel user
+     * @param  BindingWriter  $writer  the ONE Eloquent touchpoint (default EloquentBindingWriter)
+     * @param  PasswordConfirmer|null  $confirmer  optional SRP 2FA confirm (G5, default-off)
+     * @param  LoggerInterface|null  $logger  PSR-3, silent when unset (NullLogger posture)
+     * @param  \Closure(Model): void|null  $onLogin  host hook — the auth ride (never Auth::login here)
+     */
+    public function __construct(
+        private readonly PassportConfig $config,
+        private readonly PassportKeyLoader $keys,
+        private readonly NonceRegistry $nonces,
+        private readonly IdentityResolver $identity,
+        private readonly BindingWriter $writer,
+        private readonly ?PasswordConfirmer $confirmer = null,
+        private readonly ?LoggerInterface $logger = null,
+        private readonly ?\Closure $onLogin = null,
+    ) {}
+
+    /**
+     * Run the full §4 chain on a webhook update. The update array and any
+     * derived key material live only inside this call — never in logs,
+     * config or state.
+     *
+     * @param  array<string, mixed>  $update  the webhook payload (Bot API
+     *                                        message.passport_data.credentials
+     *                                        or MTProto SecureCredentialsEncrypted)
+     *
+     * @throws PassportLoginException on every refusal in the chain —
+     *                                not enabled, malformed credentials,
+     *                                decryption/hash failure, refused type,
+     *                                unknown/expired nonce (replay), unresolved
+     *                                identity, missing 2FA password, missing
+     *                                sender id, or a failing binding.
+     */
+    public function login(array $update, ?int $sessionUserId = null): LoginResult
+    {
+        $start = hrtime(true);
+
+        try {
+            return $this->chain($update, $sessionUserId);
+        } catch (PassportLoginException $e) {
+            $this->logFailure('login', $e, $start);
+            throw $e; // already a passport-domain failure — never double-wrap
+        } catch (\Throwable $e) {
+            $this->logFailure('login', $e, $start);
+            throw new PassportLoginException($e->getMessage(), $e);
+        }
+    }
+
+    /**
+     * Webhook-intake convenience: silent null when the update carries NO
+     * passport credentials at all (neither message.passport_data.credentials
+     * nor root data/hash/secret) — the bus/router path for non-passport
+     * updates. An update that DOES carry credentials is routed to login()
+     * and stays loud (malformed payloads are never silently dropped; G1).
+     *
+     * @param  array<string, mixed>  $update
+     */
+    public function handleUpdate(array $update): ?LoginResult
+    {
+        $messageHasCredentials = isset($update['message']['passport_data']['credentials'])
+            && is_array($update['message']['passport_data']['credentials']);
+        $rootHasCredentials = array_key_exists('data', $update)
+            && array_key_exists('hash', $update)
+            && array_key_exists('secret', $update);
+
+        if (! $messageHasCredentials && ! $rootHasCredentials) {
+            return null;
+        }
+
+        return $this->login($update);
+    }
+
+    /**
+     * Issue a fresh one-time nonce bound to $userId (the host starts the
+     * login from an identified web session; the nonce travels to Telegram
+     * inside the passport request, OUT of the package). The decrypted
+     * response must return this exact nonce or consume() refuses.
+     */
+    public function issueNonce(int $userId): string
+    {
+        return $this->nonces->issue($userId);
+    }
+
+    /** The composed service itself — the facade/CLI identity probe. */
+    public function service(): self
+    {
+        return $this;
+    }
+
+    /**
+     * The §4 chain, step by step. Every step is loud on refusal; nothing is
+     * silent except handleUpdate()'s no-credentials gate.
+     *
+     * @param  array<string, mixed>  $update
+     *
+     * @throws PassportLoginException
+     */
+    private function chain(array $update, ?int $sessionUserId): LoginResult
+    {
+        // (a) opt-in gate — inert by default, loud on first real use.
+        if (! $this->config->enabled()) {
+            throw new PassportLoginException('passport login not enabled (configure teleframe.passport)');
+        }
+
+        // (b) intake — Bot API message.passport_data.credentials OR an
+        //     MTProto SecureCredentialsEncrypted array; null → loud.
+        $credentials = EncryptedCredentials::fromUpdate($update);
+        if ($credentials === null) {
+            throw new PassportLoginException(
+                'update carries no passport credentials (message.passport_data.credentials or root data/hash/secret)'
+            );
+        }
+
+        // (c) decrypt — the SHIPPED PassportDecryptor, consumed unchanged.
+        //     RSA-OAEP secret → SHA512(secret+hash) key/iv → AES-256-CBC →
+        //     hash_equals. Nonce presence is ENFORCED at construction.
+        $decrypted = PassportDecryptor::decryptCredentials(
+            $credentials->data,
+            $credentials->secret,
+            $this->keys->key(),
+            $credentials->hash,
+        );
+        $payload = new PassportPayload($decrypted);
+
+        // (d) allowed-types + required-field rules (zero-regex allow-list).
+        (new PassportValueValidator)->validate($payload, $this->config->allowedTypes());
+
+        // (e) ONE-TIME consume — the replay guard (design §11): a replayed
+        //     webhook (queue redelivery) hits an unknown nonce here and is
+        //     refused loud — never a second login.
+        $consumedUserId = $this->nonces->consume($payload->nonce());
+        if ($consumedUserId === null) {
+            throw new PassportLoginException(
+                'unknown or expired passport nonce: the response cannot be replayed'
+            );
+        }
+
+        // (f) identity — the consumed nonce's userId ties the response to
+        //     the web session that started the login; a non-Model resolution
+        //     is refused loud, never a silent drop.
+        $user = $this->identity->resolve($payload, $consumedUserId);
+        if (! $user instanceof Model) {
+            throw new PassportLoginException(
+                'passport login unresolved: no Laravel user for the consumed session (configure the identity seam)'
+            );
+        }
+
+        // (g) optional SRP 2FA re-confirm (G5, default-off): the update's
+        //     `password` field + the injected confirmer seam; a missing
+        //     password or a missing seam is loud, never a skip.
+        if ($this->config->requirePasswordConfirmation()) {
+            $password = (string) ($update['password'] ?? '');
+            if ($password === '') {
+                throw new PassportLoginException(
+                    'passport login requires the 2FA password (teleframe.passport.require_password_confirmation is enabled)'
+                );
+            }
+
+            $confirmer = $this->confirmer;
+            if ($confirmer === null) {
+                throw new PassportLoginException(
+                    'passport login requires a '.PasswordConfirmer::class
+                    .' seam when require_password_confirmation is enabled — bind teleclient.passport.confirmer'
+                );
+            }
+
+            $confirmer->confirm($password);
+        }
+
+        // (h) tg identity — message.from.id ONLY (passport is user-only;
+        //     sender_chat is refused). Digit strings are accepted, 0 refused.
+        $tgId = $this->resolveSenderTgId($update);
+        if ($tgId <= 0) {
+            throw new PassportLoginException(
+                'passport login requires the sender telegram user id (message.from.id) — sender_chat is refused; passport is user-only'
+            );
+        }
+
+        $accountId = $this->config->primaryAccountId();
+        $binding = $this->writer->bind($tgId, $accountId, $user);
+
+        // (i) host hook — the auth ride (Cycle-8b): the package never calls
+        //     Auth::login; the injected hook owns the session. Null = the
+        //     host does its own thing (plain-PHP hosts).
+        $onLogin = $this->onLogin;
+        if ($onLogin !== null) {
+            $onLogin($user);
+        }
+
+        // (j) ONE login outcome.
+        return new LoginResult(
+            tgUserId: $tgId,
+            accountId: $accountId,
+            user: $user,
+            binding: $binding,
+            fieldsVerified: $this->fieldsVerified($payload),
+        );
+    }
+
+    /**
+     * The sender's stable telegram bigint from message.from.id — an int or a
+     * digit string, never 0. Zero regex: the digit-string check is a plain
+     * ltrim() only.
+     *
+     * @param  array<string, mixed>  $update
+     */
+    private function resolveSenderTgId(array $update): int
+    {
+        $from = $update['message']['from'] ?? null;
+        $id = is_array($from) ? ($from['id'] ?? null) : null;
+
+        if (is_int($id)) {
+            return $id;
+        }
+
+        if (is_string($id) && $id !== '' && ltrim($id, '0123456789') === '') {
+            return (int) $id;
+        }
+
+        return 0;
+    }
+
+    /**
+     * The verified secure_data types as a plain list — evidence, not stored.
+     *
+     * @return list<string>
+     */
+    private function fieldsVerified(PassportPayload $payload): array
+    {
+        $fields = [];
+        foreach (array_keys($payload->toArray()['secure_data']) as $key) {
+            $fields[] = $key;
+        }
+
+        return $fields;
+    }
+
+    /**
+     * PSR-3 error with method names + ms ONLY — never payloads, keys,
+     * passwords or nonces (AGENTS.md credentials rule, design §11).
+     */
+    private function logFailure(string $method, \Throwable $e, int $startNanos): void
+    {
+        if ($this->logger === null) {
+            return;
+        }
+
+        $this->logger->error(
+            'PassportLoginService::'.$method.' failed after '
+            .((int) round((hrtime(true) - $startNanos) / 1e6)).' ms',
+            ['exception' => $e::class, 'method' => $method],
+        );
+    }
+}

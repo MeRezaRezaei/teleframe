@@ -1,0 +1,217 @@
+<?php
+
+declare(strict_types=1);
+
+namespace MeRezaRezaei\Teleframe\Laravel;
+
+use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Contracts\Auth\Factory as AuthFactory;
+use Illuminate\Contracts\Auth\StatefulGuard;
+use Illuminate\Contracts\Config\Repository;
+use Illuminate\Contracts\Container\Container;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\ServiceProvider;
+use MeRezaRezaei\Teleframe\Laravel\Console\PassportCommand;
+use MeRezaRezaei\Teleframe\Passport\BindingWriter;
+use MeRezaRezaei\Teleframe\Passport\CacheNonceRegistry;
+use MeRezaRezaei\Teleframe\Passport\EloquentBindingWriter;
+use MeRezaRezaei\Teleframe\Passport\IdentityResolver;
+use MeRezaRezaei\Teleframe\Passport\MemoryNonceRegistry;
+use MeRezaRezaei\Teleframe\Passport\NonceRegistry;
+use MeRezaRezaei\Teleframe\Passport\PassportConfig;
+use MeRezaRezaei\Teleframe\Passport\PassportKeyLoader;
+use MeRezaRezaei\Teleframe\Passport\PassportLoginService;
+use MeRezaRezaei\Teleframe\Passport\PassportSupport;
+use MeRezaRezaei\Teleframe\Passport\PasswordConfirmer;
+use MeRezaRezaei\Teleframe\Passport\SessionIdentityResolver;
+use Psr\Log\LoggerInterface;
+use Psr\SimpleCache\CacheInterface;
+use RuntimeException;
+
+/**
+ * PassportServiceProvider — self-contained wiring for the Telegram Passport
+ * login module (design §2/§7, NotifyServiceProvider/AppServiceProvider
+ * pattern): config merge (teleframe.passport.*, its own config file), the
+ * six fixed `teleclient.passport.*` seams (key loader, nonce registry,
+ * identity resolver, binding writer, confirmer, and the composed service
+ * the facade resolves), the host-auth ride closure, and the
+ * `teleframe:passport` command. Registered via composer.json
+ * extra.laravel.providers — deliberately NOT hooked into
+ * TeleframeServiceProvider (parallel-session ownership, never-commit).
+ *
+ * INERT BY DEFAULT (teleframe.passport.enabled=false): every seam resolves
+ * with memory/default fakes and the service constructs — login() throws loud
+ * only when someone actually calls it (Notify posture). Config rows never
+ * carry sessions, PEM bodies or tokens — only the PEM path (AGENTS.md).
+ *
+ * Host-auth ride (Cycle-8b): the package NEVER calls Auth::login itself; the
+ * service's onLogin hook is the boundary, and its default is this provider's
+ * closure — Auth::guard()->login($user) + session regenerate — installed
+ * ONLY when a Laravel auth factory is actually bound (plain-PHP hosts ride
+ * nothing).
+ */
+final class PassportServiceProvider extends ServiceProvider
+{
+    public function register(): void
+    {
+        $this->mergeConfigFrom(__DIR__.'/config/passport.php', 'teleframe.passport');
+
+        /** @var Repository $config */
+        $config = $this->app->make('config');
+
+        $this->registerKeys($config);
+        $this->registerNonces($config);
+        $this->registerIdentity($config);
+        $this->app->singleton(PassportSupport::WRITER_KEY, static fn (): BindingWriter => new EloquentBindingWriter);
+        $this->app->singleton(PassportSupport::CONFIRMER_KEY, static fn (): PasswordConfirmer => new PasswordConfirmer);
+        $this->registerService($config);
+    }
+
+    public function boot(): void
+    {
+        if (! $this->app->runningInConsole()) {
+            return;
+        }
+
+        $this->publishes([
+            __DIR__.'/config/passport.php' => config_path('teleframe-passport.php'),
+        ], 'teleframe-passport-config');
+
+        $this->commands([
+            PassportCommand::class,
+        ]);
+    }
+
+    /**
+     * teleclient.passport.keys — PassportKeyLoader from
+     * teleframe.passport.private_key_path. The container/config only ever
+     * holds the PATH — key() materializes and caches the PEM in-call.
+     */
+    private function registerKeys(Repository $config): void
+    {
+        $this->app->singleton(PassportSupport::KEY_LOADER_KEY, static function () use ($config): PassportKeyLoader {
+            return new PassportKeyLoader(
+                (string) ($config->get('teleframe.passport.private_key_path') ?? ''),
+            );
+        });
+    }
+
+    /**
+     * teleclient.passport.nonces — NonceRegistry. teleframe.passport.nonce_store
+     * non-empty binds CacheNonceRegistry over the host's PSR-16 cache seam
+     * (durable — nonces must survive between the issuing web session and the
+     * webhook); '' uses the in-process MemoryNonceRegistry (tests /
+     * plain-PHP / unconfigured).
+     */
+    private function registerNonces(Repository $config): void
+    {
+        $this->app->singleton(PassportSupport::NONCES_KEY, static function ($app) use ($config): NonceRegistry {
+            $storeKey = (string) ($config->get('teleframe.passport.nonce_store') ?? '');
+            $ttl = (int) ($config->get('teleframe.passport.nonce_ttl') ?? 900);
+
+            if ($storeKey !== '') {
+                $store = $app->make(CacheInterface::class);
+                if (! $store instanceof CacheInterface) {
+                    throw new RuntimeException(
+                        'teleframe.passport.nonce_store is set but '.CacheInterface::class
+                        .' is not bound — bind a PSR-16 store (or clear nonce_store for the memory registry).'
+                    );
+                }
+
+                return new CacheNonceRegistry($store, $ttl, 'teleframe.passport.nonce.');
+            }
+
+            return new MemoryNonceRegistry($ttl);
+        });
+    }
+
+    /**
+     * teleclient.passport.identity — IdentityResolver. user_lookup=session
+     * (the shipped default) resolves the Laravel user via the host's
+     * auth.providers.users.model class; 'field' (email/phone lookup) and any
+     * other value are refused loud — never a silent fallback.
+     */
+    private function registerIdentity(Repository $config): void
+    {
+        $this->app->singleton(PassportSupport::IDENTITY_KEY, static function () use ($config): IdentityResolver {
+            $lookup = (string) ($config->get('teleframe.passport.user_lookup') ?? 'session');
+
+            if ($lookup === 'session') {
+                return new SessionIdentityResolver(
+                    (string) ($config->get('auth.providers.users.model') ?? ''),
+                );
+            }
+
+            if ($lookup === 'field') {
+                throw new RuntimeException(
+                    'teleframe.passport.user_lookup=field needs FieldIdentityResolver (wave 2) — session is the shipped default.'
+                );
+            }
+
+            throw new RuntimeException(
+                "unknown teleframe.passport.user_lookup \"{$lookup}\" — expected session|field."
+            );
+        });
+    }
+
+    /**
+     * teleclient.passport.service — the PassportLoginService orchestrator
+     * (facade accessor), composed from the five seams + the optional PSR-3
+     * logger + the host-auth ride closure.
+     */
+    private function registerService(Repository $config): void
+    {
+        $this->app->singleton(PassportSupport::SERVICE_KEY, static function ($app) use ($config): PassportLoginService {
+            return new PassportLoginService(
+                config: new PassportConfig((array) ($config->get('teleframe.passport') ?? [])),
+                keys: $app->make(PassportSupport::KEY_LOADER_KEY),
+                nonces: $app->make(PassportSupport::NONCES_KEY),
+                identity: $app->make(PassportSupport::IDENTITY_KEY),
+                writer: $app->make(PassportSupport::WRITER_KEY),
+                confirmer: $app->make(PassportSupport::CONFIRMER_KEY),
+                logger: $app->bound(LoggerInterface::class) ? $app->make(LoggerInterface::class) : null,
+                onLogin: self::hostLoginRide($app),
+            );
+        });
+    }
+
+    /**
+     * The default onLogin hook — the HOST-AUTH RIDE (Cycle-8b): a bare
+     * Auth::guard()->login($user) + session regenerate, installed ONLY when a
+     * Laravel auth factory is actually bound. Plain-PHP hosts get null and do
+     * their own thing in their own onLogin.
+     *
+     * @param  Container  $app
+     */
+    private static function hostLoginRide($app): ?\Closure
+    {
+        if (! $app->bound('auth')) {
+            return null;
+        }
+
+        $auth = $app->make('auth');
+        if (! $auth instanceof AuthFactory) {
+            return null;
+        }
+
+        return static function (Model $user) use ($app): void {
+            $auth = $app->make('auth');
+            if (! $auth instanceof AuthFactory) {
+                return;
+            }
+
+            /** @var StatefulGuard $guard */
+            $guard = $auth->guard();
+            if ($user instanceof Authenticatable) {
+                $guard->login($user);
+            }
+
+            if ($app->bound('session')) {
+                $session = $app->make('session');
+                if (is_object($session) && method_exists($session, 'regenerate')) {
+                    $session->regenerate();
+                }
+            }
+        };
+    }
+}

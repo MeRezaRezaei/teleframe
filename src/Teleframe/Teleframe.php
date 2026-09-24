@@ -26,6 +26,8 @@ use MeRezaRezaei\Teleframe\Laravel\Models\UpdateRoutingRule;
 use MeRezaRezaei\Teleframe\Mirror\Models\TfChannel;
 use MeRezaRezaei\Teleframe\Mirror\Models\TfChat;
 use MeRezaRezaei\Teleframe\Mirror\Models\TfUser;
+use MeRezaRezaei\Teleframe\Passport\PassportLoginService;
+use MeRezaRezaei\Teleframe\Passport\PassportSupport;
 use MeRezaRezaei\Teleframe\Schema\Generator\SchemaRegenerator;
 use MeRezaRezaei\Teleframe\Store\Backup\BackupSupport;
 use MeRezaRezaei\Teleframe\Store\Backup\DatabaseBackupService;
@@ -293,6 +295,32 @@ final class Teleframe
         $service = $this->container->get(AppSupport::SERVICE_KEY);
         if (! $service instanceof AppRuntime) {
             throw new \RuntimeException(AppSupport::SERVICE_KEY.' must bind a '.AppRuntime::class);
+        }
+
+        return $service;
+    }
+
+    /**
+     * The Telegram Passport login orchestrator (design 2026-09-24): a
+     * configured host receives a passport webhook update, decrypts (shipped
+     * PassportDecryptor, untouched), validates, nonce-verifies, resolves the
+     * Laravel user, ensures the binding row and rides the host auth through
+     * the onLogin hook. Resolves the bind under PassportSupport::SERVICE_KEY,
+     * so `Teleframe::passport()->login($update)` and the `Passport` facade
+     * share ONE service instance.
+     *
+     * Unconfigured: resolves (all seams default to memory/fake), login()
+     * throws loud on first real use — never silent-drop.
+     */
+    public function passport(): PassportLoginService
+    {
+        if (! $this->container->has(PassportSupport::SERVICE_KEY)) {
+            throw new \RuntimeException('no passport service bound in the container');
+        }
+
+        $service = $this->container->get(PassportSupport::SERVICE_KEY);
+        if (! $service instanceof PassportLoginService) {
+            throw new \RuntimeException(PassportSupport::SERVICE_KEY.' must bind a '.PassportLoginService::class);
         }
 
         return $service;
