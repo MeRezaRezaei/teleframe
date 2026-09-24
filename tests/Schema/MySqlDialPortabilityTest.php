@@ -36,18 +36,20 @@ final class MySqlDialPortabilityTest extends TestCase
     private const MIGRATION_DIR = self::PACKAGE_ROOT.'/src/Laravel/Migrations';
 
     /**
-     * Exactly 24 files in the curated dial as of 601169cb (cycle-4 sub-item 2
-     * added the tf_accounts runtime registry migration):
-     *   - 18 hand-authored tf_* domain migrations (incl. tf_store tables,
-     *     incl. the tf_accounts runtime account registry)
+     * Exactly 26 files in the curated dial as of 9f71e3dc (cycle-11 backup-store
+     * remainder added the tf_store_backup_runs run ledger + the peer_type column
+     * on tf_store_buckets):
+     *   - 20 hand-authored tf_* domain migrations (incl. tf_store tables,
+     *     incl. the tf_accounts runtime account registry, incl. the
+     *     backup-store run ledger + peer_type alter)
      *   -  5 app-owned migrations (user_bindings, telegram_apps,
      *     telegram_accounts, add_user_id_to_telegram_accounts,
      *     tg_update_routing)
      *   -  1 cross-domain FK wiring (2026_09_14_299999_create_tf_foreign_keys)
-     * ShipDialGoldenTest asserts the same set within 16..25 bounds; this
+     * ShipDialGoldenTest asserts the same set within 16..26 bounds; this
      * pins the count so a regenerate/curation slip changes the number.
      */
-    private const CURATED_DIAL_COUNT = 24;
+    private const CURATED_DIAL_COUNT = 26;
 
     public function test_curated_dial_count_is_pinned(): void
     {

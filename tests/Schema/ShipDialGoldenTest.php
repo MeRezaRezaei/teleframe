@@ -20,6 +20,11 @@ use PHPUnit\Framework\TestCase;
  * - 5 app-owned migrations (user_bindings, telegram_apps, ...)
  * - 21 total in src/Laravel/Migrations
  * - bin/regenerate --ship is a no-op (no generated migrations to copy)
+ *
+ * Grown deliberately since: tf_store tables (2026_09_20, TStore), tf_accounts
+ * runtime registry (2026_09_22), and the backup-store run ledger + peer_type
+ * alter (2026_09_24, 9f71e3dc) — 26 curated files today. The cap bounds
+ * hand-authored curation; a legitimate addition raises it with a record.
  */
 final class ShipDialGoldenTest extends TestCase
 {
@@ -44,7 +49,7 @@ final class ShipDialGoldenTest extends TestCase
     {
         $files = self::migrationFiles(self::SHIP_DIR);
         self::assertGreaterThanOrEqual(16, $files, 'curated dial must have at least 16 migrations (16 curated + 5 app-owned)');
-        self::assertLessThanOrEqual(25, $files, 'curated dial must stay under 25 migrations total');
+        self::assertLessThanOrEqual(26, $files, 'curated dial must stay under 26 migrations total');
     }
 
     public function test_shipped_subset_contains_curated_domains(): void
