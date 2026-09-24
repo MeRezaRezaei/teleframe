@@ -5,6 +5,11 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Laravel\Console;
 
 use Illuminate\Console\Command;
+use MeRezaRezaei\Teleframe\Notify\NoShowWatchdog;
+use MeRezaRezaei\Teleframe\Store\Backup\BackupScheduleSpec;
+use MeRezaRezaei\Teleframe\Store\Backup\BackupSupport;
+use MeRezaRezaei\Teleframe\Store\Backup\DatabaseBackupService;
+use MeRezaRezaei\Teleframe\Store\Backup\DatabaseTarget;
 use MeRezaRezaei\Teleframe\Store\StoreService;
 use RuntimeException;
 
@@ -18,6 +23,12 @@ use RuntimeException;
  * Every dependency comes from the container through the six public bind
  * keys below (mirrors BackfillCommand/BackupCommand seams). The provider
  * default resolves from teleframe.tstore config; hosts rebind any key.
+ *
+ * `backup` and `schedule` (design 2026-09-24 §7) are the store-backup
+ * face: `backup` runs one DB dump → sealed put → run-ledger row →
+ * heartbeat (seams under BackupSupport from StoreBackupServiceProvider);
+ * `schedule` describes the BackupScheduleSpec install payload and the
+ * watchdog registration status for the 'backup' topic.
  */
 final class TstoreCommand extends Command
 {
@@ -39,10 +50,10 @@ final class TstoreCommand extends Command
     /** Container seam: StoreService (built from the four seams above) */
     public const SERVICE_KEY = 'teleclient.tstore.service';
 
-    private const ACTIONS = ['buckets', 'sync', 'put', 'get', 'ls', 'index', 'verify', 'prune', 'work', 'schedules'];
+    private const ACTIONS = ['buckets', 'sync', 'put', 'get', 'ls', 'index', 'verify', 'prune', 'work', 'schedules', 'backup', 'schedule'];
 
     protected $signature = 'teleframe:tstore
-        {action : buckets|sync|put|get|ls|index|verify|prune|work|schedules}
+        {action : buckets|sync|put|get|ls|index|verify|prune|work|schedules|backup|schedule}
         {bucket? : Bucket name (put/get/ls/index/verify)}
         {name? : Object name (put/get/verify)}
         {source? : Source path for put}
@@ -54,7 +65,7 @@ final class TstoreCommand extends Command
         {--max=1 : Job count for work}
         {--out= : Write get output to a file instead of stdout}';
 
-    protected $description = 'Telegram-backed encrypted archive: buckets, sync, put, get, ls, index, verify, prune, work, schedules';
+    protected $description = 'Telegram-backed encrypted archive: buckets, sync, put, get, ls, index, verify, prune, work, schedules; store backup: dump the host DB to a channel (backup) and inspect the schedule/watchdog (schedule)';
 
     protected $aliases = [];
 
@@ -79,6 +90,8 @@ final class TstoreCommand extends Command
                 'prune' => $this->prune(),
                 'work' => $this->work(),
                 'schedules' => $this->schedules(),
+                'backup' => $this->backup(),
+                'schedule' => $this->schedule(),
             };
         } catch (RuntimeException $e) {
             $this->error($e->getMessage());
@@ -269,6 +282,94 @@ final class TstoreCommand extends Command
         $this->info($publisher->describe());
 
         return self::SUCCESS;
+    }
+
+    /**
+     * One store-backup run (design 2026-09-24 §4): DB dump → sealed put
+     * into the configured teleframe-backup: bucket → run-ledger row →
+     * heartbeat. `--queued` hands the upload to the async queue when the
+     * host runs one (sync driver runs inline regardless).
+     *
+     * The target is the config-built default (teleframe.store.backup.
+     * database.*) that StoreBackupServiceProvider binds under
+     * DatabaseTarget::class — the core never fabricates one config-free
+     * (B3 RULING: backup(null) throws), so the CLI resolves it here.
+     */
+    private function backup(): int
+    {
+        // The config-built default target (teleframe.store.backup.
+        // database.*) that StoreBackupServiceProvider binds under
+        // DatabaseTarget::class. Without the provider the container throws
+        // (BindingResolutionException — a RuntimeException, loud through
+        // handle()) — the core never fabricates a target config-free.
+        $target = $this->getLaravel()->make(DatabaseTarget::class);
+
+        $report = $this->backupService()->backup(
+            $target,
+            (bool) $this->option('queued'),
+        );
+
+        $rows = [];
+        foreach ($report->toArray() as $key => $value) {
+            $rows[] = [$key, is_scalar($value) ? (string) $value : json_encode($value, JSON_THROW_ON_ERROR)];
+        }
+
+        $this->table(['key', 'value'], $rows);
+        $this->info('Backup stored: '.$report->name.' → '.$report->bucket
+            .' ('.$report->bytes.' bytes, '.$report->chunks.' chunks, '.$report->mode.($report->queued ? ', queued' : '').').');
+
+        return self::SUCCESS;
+    }
+
+    /**
+     * Describe the backup schedule seam (design §5): the BackupScheduleSpec
+     * install payload + the watchdog registration status for 'backup'.
+     */
+    private function schedule(): int
+    {
+        $spec = $this->scheduleSpec();
+        $this->info($spec->describe());
+
+        $watchdog = $this->getLaravel()->make(BackupSupport::WATCHDOG_KEY);
+        if (! $watchdog instanceof NoShowWatchdog) {
+            $this->info('Watchdog: no seam bound ('.BackupSupport::WATCHDOG_KEY.') — the "backup" heartbeat is not registered.');
+
+            return self::SUCCESS;
+        }
+
+        if ($watchdog->isRegistered('backup')) {
+            $expectEvery = $watchdog->registrations()['backup']['expected_every'];
+            $lastSeen = $watchdog->lastSeen('backup');
+            $this->info('Watchdog: "backup" registered (expectEverySeconds '.$expectEvery.', lastSeen '
+                .($lastSeen === null ? 'never (grace period)' : gmdate('c', $lastSeen)).').');
+        } else {
+            $this->info('Watchdog: "backup" is NOT registered (set teleframe.store.backup.schedule.enabled).');
+        }
+
+        return self::SUCCESS;
+    }
+
+    private function backupService(): DatabaseBackupService
+    {
+        $service = $this->getLaravel()->make(BackupSupport::SERVICE_KEY);
+        if (! $service instanceof DatabaseBackupService) {
+            throw new RuntimeException(BackupSupport::SERVICE_KEY.' must bind a '.DatabaseBackupService::class.'.');
+        }
+
+        return $service;
+    }
+
+    /**
+     * The BackupScheduleSpec for the current interval — built directly from
+     * teleframe.store.backup.schedule.interval_seconds (the core service
+     * has no schedule() accessor: BackupScheduleSpec is a plain-PHP
+     * config→install-payload builder, design §5).
+     */
+    private function scheduleSpec(): BackupScheduleSpec
+    {
+        $interval = (int) ($this->getLaravel()->make('config')->get('teleframe.store.backup.schedule.interval_seconds') ?? 86400);
+
+        return new BackupScheduleSpec($interval);
     }
 
     private function storeService(): StoreService

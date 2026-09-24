@@ -25,6 +25,8 @@ use MeRezaRezaei\Teleframe\Mirror\Models\TfChannel;
 use MeRezaRezaei\Teleframe\Mirror\Models\TfChat;
 use MeRezaRezaei\Teleframe\Mirror\Models\TfUser;
 use MeRezaRezaei\Teleframe\Schema\Generator\SchemaRegenerator;
+use MeRezaRezaei\Teleframe\Store\Backup\BackupSupport;
+use MeRezaRezaei\Teleframe\Store\Backup\DatabaseBackupService;
 use MeRezaRezaei\Teleframe\Store\StoreService;
 use Psr\Container\ContainerInterface;
 use Psr\SimpleCache\CacheInterface;
@@ -245,6 +247,27 @@ final class Teleframe
         $service = $this->container->get(TstoreCommand::SERVICE_KEY);
         if (! $service instanceof StoreService) {
             throw new \RuntimeException(TstoreCommand::SERVICE_KEY.' must bind a '.StoreService::class);
+        }
+
+        return $service;
+    }
+
+    /**
+     * The store-backup orchestrator (design 2026-09-24): dump the host DB
+     * → sealed put into the teleframe-backup: bucket → run ledger →
+     * heartbeat. Resolves the bind under BackupSupport::SERVICE_KEY, so
+     * `Teleframe::storeBackup()->backup()` and the `teleframe:tstore
+     * backup|schedule` CLI share one service instance.
+     */
+    public function storeBackup(): DatabaseBackupService
+    {
+        if (! $this->container->has(BackupSupport::SERVICE_KEY)) {
+            throw new \RuntimeException('no store backup service bound in the container');
+        }
+
+        $service = $this->container->get(BackupSupport::SERVICE_KEY);
+        if (! $service instanceof DatabaseBackupService) {
+            throw new \RuntimeException(BackupSupport::SERVICE_KEY.' must bind a '.DatabaseBackupService::class);
         }
 
         return $service;

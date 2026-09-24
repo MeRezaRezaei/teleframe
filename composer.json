@@ -96,13 +96,15 @@
             "dont-discover": [],
             "providers": [
                 "MeRezaRezaei\\Teleframe\\Laravel\\Providers\\TeleframeServiceProvider",
-                "MeRezaRezaei\\Teleframe\\Laravel\\NotifyServiceProvider"
+                "MeRezaRezaei\\Teleframe\\Laravel\\NotifyServiceProvider",
+                "MeRezaRezaei\\Teleframe\\Laravel\\StoreBackupServiceProvider"
             ],
             "aliases": {
                 "TF": "MeRezaRezaei\\Teleframe\\Laravel\\Facades\\TF",
                 "Teleframe": "MeRezaRezaei\\Teleframe\\Laravel\\Facades\\Teleframe",
                 "TStore": "MeRezaRezaei\\Teleframe\\Laravel\\Facades\\TStore",
-                "Notify": "MeRezaRezaei\\Teleframe\\Laravel\\Facades\\Notify"
+                "Notify": "MeRezaRezaei\\Teleframe\\Laravel\\Facades\\Notify",
+                "StoreBackup": "MeRezaRezaei\\Teleframe\\Laravel\\Facades\\StoreBackup"
             }
         }
     },

@@ -61,6 +61,19 @@ use MeRezaRezaei\Teleframe\Realtime\ChannelNames;
 use MeRezaRezaei\Teleframe\Realtime\HttpCentrifugoBridge;
 use MeRezaRezaei\Teleframe\Schema\Generator\SchemaRegenerator;
 use MeRezaRezaei\Teleframe\Schema\Generator\TeleframeSchemeLoader;
+use MeRezaRezaei\Teleframe\Store\Backup\BackupException;
+use MeRezaRezaei\Teleframe\Store\Backup\BackupRunReport;
+use MeRezaRezaei\Teleframe\Store\Backup\BackupScheduleSpec;
+use MeRezaRezaei\Teleframe\Store\Backup\BackupSupport;
+use MeRezaRezaei\Teleframe\Store\Backup\DatabaseBackupService;
+use MeRezaRezaei\Teleframe\Store\Backup\DatabaseDumper;
+use MeRezaRezaei\Teleframe\Store\Backup\DatabaseTarget;
+use MeRezaRezaei\Teleframe\Store\Backup\DumpResult;
+use MeRezaRezaei\Teleframe\Store\Backup\DumpWorkspace;
+use MeRezaRezaei\Teleframe\Store\Backup\EloquentBackupRunIndex;
+use MeRezaRezaei\Teleframe\Store\Backup\MemoryBackupRunIndex;
+use MeRezaRezaei\Teleframe\Store\Backup\MysqlDumper;
+use MeRezaRezaei\Teleframe\Store\Backup\PostgresDumper;
 use MeRezaRezaei\Teleframe\Store\Cache\MemoryHotCache;
 use MeRezaRezaei\Teleframe\Store\Index\MemoryStoreIndex;
 use MeRezaRezaei\Teleframe\Store\ObjectManifest;
@@ -350,6 +363,82 @@ $checks = [
         );
 
         return $service instanceof StoreService;
+    },
+
+    // Store\Backup (2026-09-24 design wave 1): every class plain-PHP
+    // constructible — no container anywhere.
+    'Store\Backup\DatabaseTarget constructs (no password field)' => static fn (): bool => new DatabaseTarget('mysql', 'db') instanceof DatabaseTarget,
+    'Store\Backup\DatabaseTarget::argc/env carry no password key' => static function (): bool {
+        $argv = (new DatabaseTarget('pgsql', 'db', user: 'u', port: 5432))->argc();
+        $env = (new DatabaseTarget('mysql', 'db'))->env();
+        $blob = implode(' ', $argv).' '.implode(' ', array_keys($env)).' '.implode(' ', array_values($env));
+
+        return stripos($blob, 'PWD') === false && stripos($blob, 'PASSWORD') === false;
+    },
+    'Store\Backup\DumpWorkspace constructs (spool dir seam)' => static function (): bool {
+        return new DumpWorkspace(sys_get_temp_dir()) instanceof DumpWorkspace;
+    },
+    'Store\Backup\DumpWorkspace spool/release lifecycle' => static function (): bool {
+        $dir = sys_get_temp_dir().'/tf-smoke-ws-'.bin2hex(random_bytes(4));
+        $ws = new DumpWorkspace($dir);
+        $spoolA = $ws->spool();
+        $ws->release(keepQueued: true);
+        $queuedKept = file_exists($spoolA['path']);
+        @unlink($spoolA['path']); // the queue worker's unlink job (putFromJob)
+
+        $spoolB = $ws->spool();
+        $ws->release(keepQueued: false);
+        $inlineUnlinked = ! file_exists($spoolB['path']);
+        @rmdir($dir);
+
+        return $queuedKept && $inlineUnlinked;
+    },
+    'Store\Backup\DumpResult constructs + objectName shape' => static function (): bool {
+        $result = new DumpResult('/tmp/x.sql', 42, 'mysql', 'app', 1_700_000_000, 1_700_000_010, 0, '');
+        $name = $result->objectName();
+
+        return $result->toArray()['bytes'] === 42
+            && $name === 'app-'.gmdate('Y-m-d-His', 1_700_000_000).'.sql';
+    },
+    'Store\Backup\BackupException is a RuntimeException' => static fn (): bool => new BackupException('x') instanceof RuntimeException,
+    'Store\Backup\BackupSupport carries the five fixed seams' => static function (): bool {
+        return BackupSupport::SERVICE_KEY === 'teleclient.store.backup.service'
+            && BackupSupport::DUMPER_KEY === 'teleclient.store.backup.dumper'
+            && BackupSupport::INDEX_KEY === 'teleclient.store.backup.index'
+            && BackupSupport::WATCHDOG_KEY === 'teleclient.store.backup.watchdog'
+            && BackupSupport::SCHEDULES_KEY === 'teleclient.store.backup.schedules';
+    },
+    'Store\Backup\MysqlDumper constructs (injectable proc runner)' => static fn (): bool => new MysqlDumper instanceof MysqlDumper,
+    'Store\Backup\PostgresDumper constructs (injectable proc runner)' => static fn (): bool => new PostgresDumper instanceof PostgresDumper,
+    'Store\Backup\EloquentBackupRunIndex constructs (no DB at ctor)' => static fn (): bool => new EloquentBackupRunIndex instanceof EloquentBackupRunIndex,
+    'Store\Backup\BackupRunReport constructs + toArray' => static fn (): bool => (new BackupRunReport('b', 'n', 'mysql', 'db', 1, 2, 'h', 'sealed', 123, false))->toArray()['mode'] === 'sealed',
+    'Store\Backup\BackupScheduleSpec constructs' => static fn (): bool => new BackupScheduleSpec(86400) instanceof BackupScheduleSpec,
+    'Store\Backup\MemoryBackupRunIndex constructs' => static fn (): bool => new MemoryBackupRunIndex instanceof MemoryBackupRunIndex,
+    'Store\Backup\DatabaseBackupService constructs plain-PHP (stub dumper + memory ledger)' => static function (): bool {
+        $dumper = new class implements DatabaseDumper
+        {
+            public function dump(DatabaseTarget $target, DumpWorkspace $workspace): DumpResult
+            {
+                throw new RuntimeException('smoke — stub dumper never runs');
+            }
+        };
+
+        $service = new DatabaseBackupService(
+            accountId: 1,
+            dumper: $dumper,
+            store: new StoreService(
+                accountId: 1,
+                channelFactory: static function (string $bucket): never {
+                    throw new RuntimeException('channel factory invoked — smoke constructs only');
+                },
+                index: new MemoryStoreIndex,
+                cache: new MemoryHotCache(ttlSeconds: 60, maxBytes: 1024),
+                queue: new SyncUploadQueue,
+            ),
+            runs: new MemoryBackupRunIndex,
+        );
+
+        return $service instanceof DatabaseBackupService;
     },
 
     // Schema
