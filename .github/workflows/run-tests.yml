@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 jobs:
   verify:
@@ -30,6 +31,36 @@ jobs:
 
       - name: Standalone plain-PHP constructibility
         run: php bin/standalone-smoke.php
+
+  # Long gate: regeneration idempotence + committed-artifact drift + the
+  # schema/data-core suites. Runs the two-temp-run byte-identity check (the
+  # same gate the cycle waves run locally) so the loop can dispatch it to CI
+  # and poll asynchronously instead of blocking in a long local wait.
+  regen-idempotence:
+    runs-on: ubuntu-latest
+    name: Regen idempotence + drift
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: dom, curl, libxml, mbstring, zip, openssl, hash, json, gmp, bcmath, sodium, pdo, pdo_sqlite, sqlite3, pdo_pgsql
+          coverage: none
+      - name: Install dependencies
+        run: composer install --no-interaction --prefer-dist
+      - name: Regenerate twice into temp dirs (byte-identical trees)
+        run: |
+          php bin/regenerate --out=/tmp/regen-a
+          php bin/regenerate --out=/tmp/regen-b
+          diff -r /tmp/regen-a/src/Schema/Generated /tmp/regen-b/src/Schema/Generated
+      - name: Committed artifacts match a fresh regen (no drift)
+        run: |
+          php bin/regenerate
+          git status --porcelain -- src/Schema/Generated
+          test -z "$(git status --porcelain -- src/Schema/Generated)" \
+            || { echo "ERROR: src/Schema/Generated drift — run php bin/regenerate and commit the result"; exit 1; }
+      - name: Schema + DataCore suites
+        run: vendor/bin/phpunit tests/Schema tests/DataCore
 
   # Night W3: PostgreSQL track — the sqlite matrix cannot see native uuid
   # columns, DEFERRABLE INITIALLY DEFERRED cross-type FKs, or the FULL

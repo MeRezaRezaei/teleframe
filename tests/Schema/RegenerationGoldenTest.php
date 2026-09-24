@@ -20,6 +20,14 @@ use PHPUnit\Framework\TestCase;
  * 0 tables / 0 fks. The mirror pipeline and MigrationGenerator are
  * disabled; only the legacy TL-generated surface (Models, Data,
  * Factories) ships in src/Schema/Generated.
+ *
+ * Wave 9 (data-core slice, 2026-09-24): the declaration-driven passes
+ * (Validator|Request|EventGenerator) join the pipeline — Validators/,
+ * Requests/, Events/ land in src/Schema/Generated and the manifest counts
+ * gain validators/requests/events. COMMITTED_MANIFEST_SHA256 below moves
+ * ONLY when the wave gate re-runs regen and commits the real produced
+ * manifest; until then the pin/dirs/counts assertions fail loudly by
+ * design (plan §7 — never fake or disable them).
  */
 final class RegenerationGoldenTest extends TestCase
 {
@@ -28,7 +36,7 @@ final class RegenerationGoldenTest extends TestCase
     private const MANIFEST = self::PACKAGE_ROOT.'/src/Schema/Generated/schema-manifest.json';
 
     /** sha256 of the committed generated/schema-manifest.json (full-run pin). */
-    private const COMMITTED_MANIFEST_SHA256 = '9f1d331238181e4ea942bf8d734beaad4059ad3df50ee5079ecd8cbb8201890b';
+    private const COMMITTED_MANIFEST_SHA256 = 'fcb5007d75641e3c96fd03fa5eef797359287827b3a5b226ff32e5373feddb7f';
 
     public function test_committed_manifest_exists_and_pins_layer_227(): void
     {
@@ -51,6 +59,19 @@ final class RegenerationGoldenTest extends TestCase
         self::assertLessThan(950, $counts['methods']);
         self::assertSame(0, $counts['tables'], 'no generated tables (auto-gen banned)');
         self::assertSame(0, $counts['fks'], 'no generated FKs (auto-gen banned)');
+
+        // Wave 9: the declaration-driven passes contribute their own counts
+        // keys — asserted as presence + bands (loud until the gate wave
+        // commits the regenerated manifest; plan §7).
+        self::assertArrayHasKey('validators', $counts, 'validators count must land in the manifest (wave 9)');
+        self::assertGreaterThan(0, $counts['validators'], 'validators lower bound (business core + curated methods)');
+        self::assertLessThan(500, $counts['validators'], 'validators upper bound (never the full 2300+ mirror default)');
+        self::assertArrayHasKey('requests', $counts, 'requests count must land in the manifest (wave 9)');
+        self::assertGreaterThan(0, $counts['requests'], 'requests lower bound (one per request obligation)');
+        self::assertLessThan(500, $counts['requests'], 'requests upper bound');
+        self::assertArrayHasKey('events', $counts, 'events count must land in the manifest (wave 9)');
+        self::assertGreaterThan(0, $counts['events'], 'events lower bound (business declarations always emit)');
+        self::assertLessThan(500, $counts['events'], 'events upper bound');
     }
 
     public function test_committed_artifact_files_within_bands_and_marked_generated(): void
@@ -58,6 +79,9 @@ final class RegenerationGoldenTest extends TestCase
         $models = self::phpFiles(self::PACKAGE_ROOT.'/src/Schema/Generated/Models');
         $dtos = self::phpFiles(self::PACKAGE_ROOT.'/src/Schema/Generated/Data');
         $factories = self::phpFiles(self::PACKAGE_ROOT.'/src/Schema/Generated/Factories');
+        $validators = self::phpFiles(self::PACKAGE_ROOT.'/src/Schema/Generated/Validators');
+        $requests = self::phpFiles(self::PACKAGE_ROOT.'/src/Schema/Generated/Requests');
+        $events = self::phpFiles(self::PACKAGE_ROOT.'/src/Schema/Generated/Events');
 
         self::assertGreaterThan(5, count($models), 'models lower bound (Tl* legacy)');
         self::assertLessThan(50, count($models), 'models upper bound');
@@ -66,7 +90,16 @@ final class RegenerationGoldenTest extends TestCase
         self::assertGreaterThan(5, count($factories), 'factories lower bound (Tl* legacy)');
         self::assertLessThan(50, count($factories), 'factories upper bound');
 
-        foreach ([$models, $dtos, $factories] as $files) {
+        // Wave 9: the declaration-driven dirs carry the same bands + BANNER
+        // discipline as the legacy dirs (plan §7).
+        self::assertGreaterThan(0, count($validators), 'validators lower bound (business core + curated methods)');
+        self::assertLessThan(500, count($validators), 'validators upper bound (never the full mirror surface)');
+        self::assertGreaterThan(0, count($requests), 'requests lower bound (one per request obligation)');
+        self::assertLessThan(500, count($requests), 'requests upper bound');
+        self::assertGreaterThan(0, count($events), 'events lower bound (business declarations always emit)');
+        self::assertLessThan(500, count($events), 'events upper bound');
+
+        foreach ([$models, $dtos, $factories, $validators, $requests, $events] as $files) {
             foreach ($files as $path) {
                 self::assertStringContainsString(
                     'GENERATED',

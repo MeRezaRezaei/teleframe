@@ -6,7 +6,10 @@
         "methods": 799,
         "files": 3,
         "tables": 0,
-        "fks": 0
+        "fks": 0,
+        "validators": 1,
+        "requests": 1,
+        "events": 1
     },
     "tables": [],
     "fk_count": 0,
@@ -40,7 +43,7 @@
             "computed": "393b120f"
         }
     },
-    "hash": "0b5d3c1aa3d07201c57a3aff62325150f36b2ddda946cc6f3498413e13f0be17",
+    "hash": "aef6e07cc498f4cd2a6afe0f257ca248371aa5cbc3479ca32769265647c3dc81",
     "sources": [
         "TL_mtproto_v1.tl",
         "TL_secret.tl",

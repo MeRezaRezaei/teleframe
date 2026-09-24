@@ -81,3 +81,141 @@ at full power (every independent agent in one parallel burst) and
 re-dispatches failures immediately. First full-power burst of fix agents:
 2 empty-result (treated as not-done), 5 errored (500/429/admission) →
 re-dispatching all 7.
+
+## 2026-09-24 RE-OPEN — full-verbatim-set coverage (user directive: "you suposed to follow all of my verbatims not only the last one")
+
+- Prior session closed the static goal at a stop condition checked against ONLY the recent requests (#4/#5) in docs/verbatim.md. The user corrected: the cycle must follow ALL verbatims — the full set = docs/verbatim.md + 17 historical files under docs/verbatim/*.md (2416 lines total), never only the last one.
+- Actions: static infinite goal RE-ASSERTED (set_goal, mode normal, no budget fields); new verbatim directive stored in docs/verbatim.md ("follow ALL verbatims" section); full-set extraction wave dispatched (5 parallel read-only subagents, one per date-slice):
+  - slice1 2026-09-03/04/05 (task 7727705f)
+  - slice2 2026-09-06/07/08 (task 42cb8f7a)
+  - slice3 2026-09-09/12/13 (task 7b8ac02d)
+  - slice4 2026-09-14/15/16 (task fa51a250)
+  - slice5 2026-09-17..22 + requests #1-#5 (task b2fe5112)
+- Each returns: covered-promises, uncovered-actionable candidates, false-completes, no-other-goal verdict, verification. Fan-in pending. Stop condition may NOT be claimed until the FULL set yields 3 consecutive empty extractions AND the double check covers every file.
+
+## 2026-09-24 FULL-SET EXTRACTION FAN-IN — 5 slices, 1 real missed goal
+
+- Slice 1 (09-03/04/05, task 7727705f): NO-OTHER-GOAL — package-split superseded by single-package consolidation; plan/spec artifacts exist (docs/superpowers/plans/2026-09-04-package-split.md); process entries only.
+- Slice 2 (09-06/07/08, task 42cb8f7a): NO-OTHER-GOAL — merge/naming/schema-update skill/nutgram research all shipped (AGENTS.md single package, schema-update SKILL.md, unification spec cites graphify).
+- Slice 3 (09-09/12/13, task 7b8ac02d): **ONE ACTIONABLE UNCOVERED GOAL** — 09-09 data-core metamodel ("all aspects of app uses the current core and generates upon it"; requests/validators/events auto-shaped; OO not YAML; PHP/Laravel). Never extracted, never implemented (no spec, grep 0 hits for validator-gen in src/). -> Cycle 9 appended to index.
+- Slice 4 (09-14/15/16, task fa51a250): NO-OTHER-GOAL — 10 promises covered (NF5 mirror + curated migrations shipped BUT untracked in index -> index-coverage note; Redis-two = Cycle 4; backfill shipped).
+- Slice 5 (09-17..22, task b2fe5112): NO-OTHER-GOAL — 6 covered by Cycles 2/4/5/6/8b; TStore shipped OUTSIDE index (plan 2026-09-20-telegram-store.md S1-S11 ✓, commit 506f5bc7) -> index-coverage note.
+- FALSE-COMPLETES: none anywhere (all [x] carry tests/commits/evidence; Cycle 8/8a honestly open).
+- Index updated: Cycle 9 appended + 2 index-coverage notes (NF5 mirror, TStore) so they are never re-extracted.
+- Cycle 9 wave dispatched: gap analysis (task 1b517f52 -> docs/superpowers/specs/2026-09-09-data-core-gap-analysis.md) + OO design (task 93476e94 -> docs/superpowers/plans/2026-09-09-data-core-metamodel-design.md).
+- STOP CONDITION STATUS: NOT met — this full-set run found a goal (streak 0/3 on the full set). The verbatim's own "ask me after" gate is next after the gap writeup.
+
+## 2026-09-24 CRASH-RESUME — Cycle 9 re-dispatched at full width
+
+- Session crashed 2026-09-24 ~15:49 mid Cycle-9 fan-in: gap analysis (task 1b517f52,
+  child session 355) was CANCELLED before writing its spec; OO design (task 93476e94,
+  child session 356) reported "completed" but its file never landed and its result was
+  evicted with the crash (both task ids now unknown/evicted, session 356's delegation
+  result not recoverable, no data-core* file exists anywhere in the repo — verified
+  by find/grep 2026-09-24).
+- Resume per skill Phase 8: static infinite goal RE-ASSERTED (set_goal, mode normal,
+  no budget fields); verbatim + goals index + ledger re-read; STOP CONDITION still NOT
+  met (streak 0/3); no user feedback pending (check_user_feedback clean).
+- Wave CR-1 dispatched SAME message, full width, both tasks fresh (internal
+  interruption → re-dispatch, never serialize):
+  - gap analysis (task 106495d8-bff3-499f-8fe2-a19745ad595a)
+    -> docs/superpowers/specs/2026-09-09-data-core-gap-analysis.md
+  - OO design (task 2ae68fe2-117a-41d2-ba25-bdc9c10cdd7a)
+    -> docs/superpowers/plans/2026-09-09-data-core-metamodel-design.md
+  Both must PROVE the file on disk (ls -la + byte size) before COMPLETE — a "completed"
+  marker without the file is the exact optimistic-failure the crash exposed.
+- Next: fan-in CR-1 → honor the verbatim's own "ask me after" gate after the gap
+  writeup lands (brief report: gaps + your-move choices, WAIT for the user).
+
+## 2026-09-24 CR-1 FAN-IN — both deliverables on disk, verified by orchestrator
+
+- Gap analysis (task 106495d8, child 378): COMPLETE —
+  docs/superpowers/specs/2026-09-09-data-core-gap-analysis.md, 19,575 bytes,
+  7 sections, 9 gaps (G1-G9), 10 open questions for user, first slice =
+  4th emitter pass (ValidatorEmitter) on SchemaRegenerator.php:95-97
+  consuming the 799 RPC method shapes → StageFormRequest::rulesFor()/
+  StageValidator. Skeptical verification: agents rejected the prompt's
+  inventory and re-read the pipeline (manifest counts, 24 ship migrations,
+  218 mirror models, orphaned MigrationGenerator, sibling semantic-gate
+  project mirrored vocabulary). ls output quoted by agent AND re-checked by
+  orchestrator: -rw-r--r-- 19575 bytes, present.
+- OO design (task 2ae68fe2, child 381): COMPLETE —
+  docs/superpowers/plans/2026-09-09-data-core-metamodel-design.md, 24,908
+  bytes, 8 sections, DataCore metamodel in MeRezaRezaei\Teleframe\DataCore\
+  (src/Teleframe/DataCore/): Declaration layer (DataDeclaration/Field/
+  Constraint + concrete Required|Integer|Enum|StringValue|DefaultValue|
+  Range|Indexed|Relation), Obligation layer (Obligation abstract +
+  Validation|Persistence|Event|Request obligations + pure
+  ObligationFactory), Indication layer (Validator|Request|Event indications
+  + IndicationFactory), DeclarationRegistry runtime map; regenerator 3→N
+  passes (append Validator|Request|EventGenerator → Generated/Validators|
+  Requests|Events, manifest counts grow, golden pin re-committed per wave);
+  worked example = UpdateRoutingRule (tg_update_routing, act_on|store_only,
+  unique triple) deriving all four obligations + generated Validator/Request
+  (StageFormRequest one-rules web+stage)/RoutingRuleChanged event
+  (UpdateStored-shaped DTO); first slice = metamodel + 3 emitters +
+  RoutingRuleDeclaration + TlMirrorDeclarationFactory + tests, gates
+  regen run1==run2 + diff -r + composer verify + smoke. Orchestrator
+  re-checked: -rw-r--r-- 24908 bytes, present; git status shows exactly
+  these 2 new files in docs/ (no other writes).
+- COLLISION/cleanliness: agents read shared refs only; zero src writes;
+  zero git operations; no regen/test runs (analysis+design only). The two
+  parallel writers never wrote the same file.
+- RULING (sequencing of Cycle 9): the entry's OBJECTIVE text + the verbatim
+  plain reading ("figure out the gaps and later on write them somewehre and
+  ask me after") establish the interaction gate AFTER the gap writeup and
+  BEFORE deep implementation; the mission-plan step order (implement-then-
+  ask) was agent-interpretation drift. Criterion (3) (first slice in code)
+  is sequenced AFTER the user answers the ask gate. The ask gate fires NOW.
+- STOP CONDITION: still NOT met (streak 0/3 on the full set). Next: brief
+  management report (gaps + your-move) → WAIT for user decision.
+
+## 2026-09-24 CYCLE 9 STEP 3 — USER ANSWERED THE ASK GATE: "GO WIDER"
+
+- User decision (decision card): Cycle 9 → "Go wider" (Validators + generated
+  *Request FormRequests + Obligation skeleton in one wave, per the design plan's
+  §5 first-slice scope = metamodel + 3 emitters + routing-rule proof); Cycle
+  8/8a browser E2E → "for now its not important" (PARKED, still open in index).
+- Implementation wave (6 parallel agents, ONE message, disjoint ownership,
+  collision map pre-built from plan §1-§5 file layout):
+  - 675658ab A1 Declaration layer + Declarations (Field, DataDeclaration,
+    Constraint×8 + Unique, DeclarationRegistry, RoutingRuleDeclaration,
+    TlMirrorDeclarationFactory) — src/Teleframe/DataCore/Declaration|Declarations/
+  - 51e2cd23 A2 Obligation layer (Obligation×4 + ObligationFactory) —
+    src/Teleframe/DataCore/Obligation/
+  - 02d139d6 A3 Indication layer (Indication×3 + IndicationFactory) —
+    src/Teleframe/DataCore/Indication/
+  - cd0edceb A4 emitters ×3 (Validator|Request|EventGenerator) —
+    src/Schema/Generator/{3 new files}
+  - 1df5e959 A5 regenerator cluster (SchemaRegenerator pass-list rewrite,
+    Manifest counts, golden test bands, new DataCoreReGenerationTest; pin
+    re-pin DEFERRED to gate wave — value unknown until regen runs)
+  - f8bd95f8 A6 DataCore tests (Constraint|DeclarationRegistry|
+    ObligationFactoryTest) — tests/DataCore/
+- Boundary decisions (collision + cleanliness): config/teleframe.php is DIRTY
+  (relay work) → emission dial HARDCODED this slice (business declarations
+  always + curated-methods surface), config key deferred; all agents write to
+  the plan-pinned API, not the sibling files; per-leaf verification = php -l
+  own files only; no regen/phpunit/phpstan until fan-in (Wave B gate).
+- Next: fan-in Wave B → gate-runner agent runs plan §5 acceptance (php -l,
+  bin/regenerate run1==run2 + diff -r, phpunit tests/Schema tests/DataCore,
+  composer verify, standalone-smoke) + golden manifest re-pin → commit slice.
+
+## 2026-09-24 USER DIRECTIVE — LONG GATES GO TO GITHUB CI VIA gh (verbatim-recorded)
+
+- User: "you mmust put these long tests and such like these things into github
+  ci using gh command add this fact into verbatims to let you act correct
+  insted of long waits" → appended to docs/verbatim.md as a dated directive.
+- CI action taken: .github/workflows/run-tests.yml gained `workflow_dispatch`
+  + a `regen-idempotence` job (two temp regen runs byte-identical + committed
+  Generated/ no-drift check + focused tests/Schema tests/DataCore phpunit).
+  composer verify + smoke already run by the existing matrix on main/PR.
+- Loop behavior change: long gates now = git commit slice on a feature branch
+  → push → `gh workflow run` → async polling; orchestrator never blocks in
+  long synchronous waits for gates.
+- Wave-interruption event: 4 of 6 Cycle-9 agents were canceled mid-run by a
+  parent cancellation (session interruption); A2+A3 had already landed in
+  full; A1/A4/A5/A6 resumed via resume_delegation (same task ids, prior
+  context intact). Disk survey at interruption: A1 partial (4/10 constraints),
+  A4/A5/A6 empty; post-resume survey: emitters + tests/DataCore landed and
+  php -l green, A1 + A5 still writing.

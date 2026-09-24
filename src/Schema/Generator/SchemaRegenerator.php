@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Schema\Generator;
 
 use FilesystemIterator;
+use MeRezaRezaei\Teleframe\DataCore\Declaration\DataDeclaration;
+use MeRezaRezaei\Teleframe\DataCore\Declaration\DeclarationRegistry;
+use MeRezaRezaei\Teleframe\DataCore\Declarations\TlMirrorDeclarationFactory;
 use MeRezaRezaei\Teleframe\Schema\Generator\Model\TlScheme;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
@@ -12,8 +15,9 @@ use RecursiveIteratorIterator;
 /**
  * Regeneration engine (spec §7): loads the metamodel from teleframe's
  * committed schema sources (Task 2 input seam), merges them into one
- * combined scheme (later files win ctor-name collisions), runs all four
- * generators, and writes the deterministic manifest gate.
+ * combined scheme (later files win ctor-name collisions), runs the N-pass
+ * generator pipeline (Models/Data/Factories + declaration-driven
+ * Validators/Requests/Events), and writes the deterministic manifest gate.
  */
 final class SchemaRegenerator
 {
@@ -64,7 +68,7 @@ final class SchemaRegenerator
     }
 
     /**
-     * @return array{counts: array{types:int,constructors:int,methods:int,files:int,tables:int,fks:int}, manifest: array, ship?: array{namespaces:list<string>,count:int,dir:string,left:list<string>}}
+     * @return array{counts: array{types:int,constructors:int,methods:int,files:int,tables:int,fks:int,validators:int,requests:int,events:int}, manifest: array, ship?: array{namespaces:list<string>,count:int,dir:string,left:list<string>}}
      */
     public function regenerate(string $schemasDir, string $outputDir): array
     {
@@ -89,20 +93,44 @@ final class SchemaRegenerator
         $combined = $this->parseAll($files);
         $counts = $combined->counts();
         $counts['files'] = count($files);
+        $schemeFiles = $files; // line 141 writes sources; keep the scheme list out of the bucket-loop scope
 
         $this->gate($combined, $outputDir);
 
-        $modelFiles = (new ModelGenerator)->generate($combined);
-        $dtoFiles = (new DtoGenerator)->generate($combined);
-        $factoryFiles = (new FactoryGenerator)->generate($combined);
+        // N-pass pipeline (data-core plan §3): the extension hook is exactly
+        // this list — pass class => target dir under src/Schema/Generated/.
+        // The declaration-driven emitters (Validator|Request|EventGenerator)
+        // receive the merged DeclarationRegistry in their constructor and dial
+        // their own emission surface; the legacy generators take no args and
+        // keep their existing generate(TlScheme) contract.
+        $registry = $this->declarations($combined);
+
+        /** @var list<array{0:class-string,1:string,2?:DeclarationRegistry}> $passes */
+        $passes = [
+            [ModelGenerator::class, 'Models'],
+            [DtoGenerator::class, 'Data'],
+            [FactoryGenerator::class, 'Factories'],
+            [ValidatorGenerator::class, 'Validators', $registry],
+            [RequestGenerator::class, 'Requests', $registry],
+            [EventGenerator::class, 'Events', $registry],
+        ];
+        $buckets = [];
+        foreach ($passes as $pass) {
+            $class = $pass[0];
+            $generator = isset($pass[2]) ? new $class($pass[2]) : new $class;
+            $buckets[$pass[1]] = $generator->generate($combined);
+        }
 
         $this->wipe($outputDir);
-        $this->writeAll($outputDir.'/src/Schema/Generated/Models', $modelFiles);
-        $this->writeAll($outputDir.'/src/Schema/Generated/Data', $dtoFiles);
-        $this->writeAll($outputDir.'/src/Schema/Generated/Factories', $factoryFiles);
+        foreach ($buckets as $dir => $files) {
+            $this->writeAll($outputDir.'/src/Schema/Generated/'.$dir, $files);
+        }
 
         $counts['tables'] = 0;
         $counts['fks'] = 0;
+        $counts['validators'] = count($buckets['Validators']);
+        $counts['requests'] = count($buckets['Requests']);
+        $counts['events'] = count($buckets['Events']);
 
         $manifest = Manifest::build(
             $combined->layer,
@@ -111,7 +139,7 @@ final class SchemaRegenerator
             0,
             $combined->crcMismatches,
         );
-        $manifest['sources'] = array_map('basename', $files);
+        $manifest['sources'] = array_map('basename', $schemeFiles);
         $manifest['hash'] = Manifest::hash($manifest);
         file_put_contents($outputDir.'/src/Schema/Generated/schema-manifest.json',
             json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)."\n");
@@ -264,6 +292,81 @@ final class SchemaRegenerator
         return $combined;
     }
 
+    /**
+     * Data-core plan §3 bridge: ONE merged DeclarationRegistry per regen
+     * run — the tl-mirror declarations (one DataDeclaration per shipped TL
+     * type via TlMirrorDeclarationFactory::fromScheme) merged with the
+     * auto-discovered business declarations
+     * (src/Teleframe/DataCore/Declarations/*Declaration.php). Business wins
+     * on a name collision (the operator edits the knowledge graph); the
+     * merged name map is ksort'ed so discovery/merge order can never leak
+     * into the registry.
+     */
+    private function declarations(TlScheme $scheme): DeclarationRegistry
+    {
+        $mirror = TlMirrorDeclarationFactory::fromScheme($scheme);
+        $fromMirror = $mirror instanceof DeclarationRegistry ? $mirror->all() : $mirror;
+        if (! is_array($fromMirror)) {
+            throw new TlRegenerateException('TlMirrorDeclarationFactory::fromScheme() must return a DeclarationRegistry or a declaration map');
+        }
+
+        $declarations = [];
+        foreach ($fromMirror as $entry) {
+            if ($entry instanceof DataDeclaration) {
+                $declarations[$entry->name] = $entry;
+            }
+        }
+        foreach (self::businessDeclarations() as $name => $declaration) {
+            $declarations[$name] = $declaration;
+        }
+        ksort($declarations);
+
+        return DeclarationRegistry::fromDeclarations(array_values($declarations));
+    }
+
+    /**
+     * Auto-discovered business declarations: every *Declaration.php under
+     * src/Teleframe/DataCore/Declarations/ exposing public static
+     * define(): DataDeclaration. Files are sorted before discovery and the
+     * result map is ksort'ed — deterministic regardless of filesystem
+     * read order. The dir does not exist pre-wave: empty map, no error.
+     *
+     * @return array<string, DataDeclaration>
+     */
+    private static function businessDeclarations(): array
+    {
+        $dir = dirname(__DIR__, 3).'/src/Teleframe/DataCore/Declarations';
+        if (! is_dir($dir)) {
+            return [];
+        }
+        $files = glob($dir.'/*Declaration.php');
+        if ($files === false) {
+            return [];
+        }
+        sort($files);
+
+        $out = [];
+        foreach ($files as $file) {
+            $class = 'MeRezaRezaei\Teleframe\DataCore\Declarations\\'.substr(basename($file), 0, -4);
+            if (! class_exists($class) || ! is_callable([$class, 'define'])) {
+                continue;
+            }
+            $declaration = $class::define();
+            if (! $declaration instanceof DataDeclaration) {
+                throw new TlRegenerateException(sprintf(
+                    'business declaration %s::define() must return %s, got %s',
+                    $class,
+                    DataDeclaration::class,
+                    get_debug_type($declaration),
+                ));
+            }
+            $out[$declaration->name] = $declaration;
+        }
+        ksort($out);
+
+        return $out;
+    }
+
     private function gate(TlScheme $combined, string $outputDir): void
     {
         $manifestPath = $outputDir.'/src/Schema/Generated/schema-manifest.json';
@@ -288,7 +391,7 @@ final class SchemaRegenerator
 
     private function wipe(string $outputDir): void
     {
-        foreach (['migrations', 'Models', 'Data', 'Factories'] as $dir) {
+        foreach (['migrations', 'Models', 'Data', 'Factories', 'Validators', 'Requests', 'Events'] as $dir) {
             self::removeTree($outputDir.'/src/Schema/Generated/'.$dir);
         }
         $manifest = $outputDir.'/src/Schema/Generated/schema-manifest.json';
