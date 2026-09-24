@@ -12,13 +12,18 @@ namespace MeRezaRezaei\Teleframe\Store\Backup;
  * wiring agree on the exact keys without string literals scattered
  * through the tree.
  *
- * The five seams:
+ * The seven seams (five wave-1 + two wave-2-D):
  *   SERVICE_KEY   → DatabaseBackupService (the orchestrator)
  *   DUMPER_KEY    → DatabaseDumper (MysqlDumper|PostgresDumper; the
  *                   unconfigured driver '' binds a loud-throwing stub)
  *   INDEX_KEY     → BackupRunIndexContract (Eloquent | Memory ledger)
  *   WATCHDOG_KEY  → ?NoShowWatchdog (null-safe heartbeat seam)
  *   SCHEDULES_KEY → SchedulePublisher (NullSchedulePublisher default)
+ *   TARGETS_KEY   → ?PeerTargetRegistry (wave-2-D: config target rows;
+ *                   null until the wave-2-A sibling class ships)
+ *   SCHEDULER_KEY → TemporalBackupScheduler (thin adapter over the
+ *                   SchedulePublisher seam; the host's Temporal install
+ *                   face for {backup-dump, backup-watchdog-check})
  *
  * Pure data — one constant per key, zero behaviour. Plain-PHP
  * constructible by definition (no ctor).
@@ -43,4 +48,10 @@ final class BackupSupport
 
     /** The SchedulePublisher seam (NullSchedulePublisher default; Temporal wave 2). */
     public const SCHEDULES_KEY = 'teleclient.store.backup.schedules';
+
+    /** The ?PeerTargetRegistry seam (wave-2-D: built from teleframe.store.backup.targets; null until the sibling class ships). */
+    public const TARGETS_KEY = 'teleclient.store.backup.targets';
+
+    /** The TemporalBackupScheduler seam (wave-2-D: thin adapter over the SchedulePublisher seam). */
+    public const SCHEDULER_KEY = 'teleclient.store.backup.scheduler';
 }

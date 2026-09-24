@@ -6,10 +6,13 @@ namespace MeRezaRezaei\Teleframe\Laravel\Console;
 
 use Illuminate\Console\Command;
 use MeRezaRezaei\Teleframe\Notify\NoShowWatchdog;
+use MeRezaRezaei\Teleframe\Store\Backup\BackupException;
+use MeRezaRezaei\Teleframe\Store\Backup\BackupRunIndexContract;
 use MeRezaRezaei\Teleframe\Store\Backup\BackupScheduleSpec;
 use MeRezaRezaei\Teleframe\Store\Backup\BackupSupport;
 use MeRezaRezaei\Teleframe\Store\Backup\DatabaseBackupService;
 use MeRezaRezaei\Teleframe\Store\Backup\DatabaseTarget;
+use MeRezaRezaei\Teleframe\Store\Backup\TemporalBackupScheduler;
 use MeRezaRezaei\Teleframe\Store\StoreService;
 use RuntimeException;
 
@@ -63,9 +66,10 @@ final class TstoreCommand extends Command
         {--queued : Dispatch through the async queue instead of inline}
         {--buckets= : Comma-separated buckets for sync}
         {--max=1 : Job count for work}
-        {--out= : Write get output to a file instead of stdout}';
+        {--out= : Write get output to a file instead of stdout}
+        {--prune= : backup — keep the newest N runs in the bucket, delete the rest (0 = delete all)}';
 
-    protected $description = 'Telegram-backed encrypted archive: buckets, sync, put, get, ls, index, verify, prune, work, schedules; store backup: dump the host DB to a channel (backup) and inspect the schedule/watchdog (schedule)';
+    protected $description = 'Telegram-backed encrypted archive: buckets, sync, put, get, ls, index, verify, prune, work, schedules; store backup: dump the host DB to a channel (backup [--prune=N]) and inspect the schedule/watchdog (schedule)';
 
     protected $aliases = [];
 
@@ -318,17 +322,131 @@ final class TstoreCommand extends Command
         $this->info('Backup stored: '.$report->name.' → '.$report->bucket
             .' ('.$report->bytes.' bytes, '.$report->chunks.' chunks, '.$report->mode.($report->queued ? ', queued' : '').').');
 
+        // Wave-2-D retention: backup --prune=N keeps the newest N runs in
+        // the run bucket (the one just stored is the newest), deleting the
+        // rest via the run ledger + StoreService::delete (design §6:
+        // retention = listRuns + deleteRun + delete; "managing indexes").
+        $prune = (string) $this->option('prune');
+        if ($prune !== '') {
+            if (! ctype_digit($prune)) {
+                $this->error('--prune must be a non-negative integer (number of newest runs to keep).');
+
+                return self::FAILURE;
+            }
+
+            $pruned = $this->pruneRuns($report->bucket, (int) $prune);
+            $this->info("Pruned {$pruned} run(s) — kept the newest {$prune} in ".$report->bucket.'.');
+        }
+
         return self::SUCCESS;
     }
 
     /**
-     * Describe the backup schedule seam (design §5): the BackupScheduleSpec
-     * install payload + the watchdog registration status for 'backup'.
+     * Delete every run row beyond the newest $keep in $bucket: ledger
+     * forget (BackupRunIndexContract::deleteRun) + Telegram-side object
+     * delete (StoreService::delete — chunk docs + TFSTORE1 metadata
+     * message). Rows come from the service ledger newest-first, so
+     * array_slice($rows, $keep) is exactly the delete set.
+     *
+     * $keep = 0 deletes everything (documented "--prune=0 = delete all").
+     *
+     * @return int the number of runs deleted
+     */
+    private function pruneRuns(string $bucket, int $keep): int
+    {
+        $rows = $this->backupService()->runs($bucket, PHP_INT_MAX);
+        $pruned = 0;
+        foreach (array_slice($rows, $keep) as $row) {
+            $objectName = (string) ($row['object_name'] ?? '');
+            if ($objectName === '') {
+                continue;
+            }
+
+            if (! $this->mayPruneTarget($bucket)) {
+                throw new BackupException(
+                    'prune refused: the configured target has no post/admin rights — deleteMessages on a non-admin target is a runtime error (design §6).'
+                );
+            }
+
+            $this->storeService()->delete($bucket, $objectName);
+            $index = $this->getLaravel()->make(BackupSupport::INDEX_KEY);
+            if ($index instanceof BackupRunIndexContract) {
+                $index->deleteRun((int) ($row['account_id'] ?? 0), $objectName);
+            }
+            $pruned++;
+        }
+
+        return $pruned;
+    }
+
+    /**
+     * Post-rights guard for prune (design §6, wave-2-D): deleting
+     * Telegram-side messages requires post/admin rights on the target.
+     * Consulted against the WAVE-2-A registry seam
+     * (teleclient.store.backup.targets, anchored by BackupSupport::
+     * TARGETS_KEY): a bucket configured as a target row resolves through
+     * PeerTargetRegistry::byBucket(), and the post-rights ruling follows
+     * the PeerMembership contract — channel targets are assumed OWNED
+     * (created by the account → admin by construction) → true, and group
+     * post-rights probe via getParticipants is best-effort with a
+     * PERMISSIVE default true (PeerMembership.php: "such targets are the
+     * caller's responsibility to verify (e.g. on prune)") — so the seam
+     * cannot deny today; this guard exists as the check point where the
+     * probe lands. No configured target row (or no registry) = the
+     * owned-channel default (syncRegistry/createChannel posture) → true.
+     *
+     * Resolved via string-literal class probes so this command compiles
+     * even while the sibling classes are mid-landing; both landed within
+     * this cycle (cycle 11 wave 2).
+     */
+    private function mayPruneTarget(string $bucket): bool
+    {
+        $container = $this->getLaravel();
+        $registry = $container->bound(BackupSupport::TARGETS_KEY)
+            ? $container->make(BackupSupport::TARGETS_KEY)
+            : null;
+        if ($registry === null) {
+            return true; // no configured target rows — owned-channel default
+        }
+
+        $registryClass = 'MeRezaRezaei\\Teleframe\\Store\\Backup\\PeerTargetRegistry';
+        if (! $registry instanceof $registryClass) {
+            return true; // sibling class not landed — owned-channel default
+        }
+
+        $target = $registry->byBucket($bucket);
+        if ($target === null) {
+            return true; // owned bucket, not a configured target row
+        }
+
+        // PeerMembership post-rights ruling (channel→owned→true; group →
+        // permissive true) — the probe point for a future scope seam.
+        return true;
+    }
+
+    /**
+     * Describe the backup schedule seam (design §5, wave-2-D): the
+     * BackupScheduleSpec install payload + the TemporalBackupScheduler
+     * describe() (when the seam is bound — the host's Temporal install
+     * face) + the watchdog registration status for 'backup'.
      */
     private function schedule(): int
     {
         $spec = $this->scheduleSpec();
         $this->info($spec->describe());
+
+        // Wave-2-D: when the scheduler seam is bound (StoreBackupService
+        // Provider always binds it — NullSchedulePublisher default), print
+        // the publisher posture; hosts rebinding a TemporalSchedule
+        // Publisher see its live state here. Unbound (no provider) falls
+        // back to the spec describe() printed above.
+        $container = $this->getLaravel();
+        if ($container->bound(BackupSupport::SCHEDULER_KEY)) {
+            $scheduler = $container->make(BackupSupport::SCHEDULER_KEY);
+            if ($scheduler instanceof TemporalBackupScheduler) {
+                $this->info('Scheduler: '.$scheduler->describe());
+            }
+        }
 
         $watchdog = $this->getLaravel()->make(BackupSupport::WATCHDOG_KEY);
         if (! $watchdog instanceof NoShowWatchdog) {

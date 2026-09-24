@@ -74,6 +74,7 @@ use MeRezaRezaei\Teleframe\Store\Backup\EloquentBackupRunIndex;
 use MeRezaRezaei\Teleframe\Store\Backup\MemoryBackupRunIndex;
 use MeRezaRezaei\Teleframe\Store\Backup\MysqlDumper;
 use MeRezaRezaei\Teleframe\Store\Backup\PostgresDumper;
+use MeRezaRezaei\Teleframe\Store\Backup\TemporalBackupScheduler;
 use MeRezaRezaei\Teleframe\Store\Cache\MemoryHotCache;
 use MeRezaRezaei\Teleframe\Store\Index\MemoryStoreIndex;
 use MeRezaRezaei\Teleframe\Store\ObjectManifest;
@@ -406,7 +407,10 @@ $checks = [
             && BackupSupport::DUMPER_KEY === 'teleclient.store.backup.dumper'
             && BackupSupport::INDEX_KEY === 'teleclient.store.backup.index'
             && BackupSupport::WATCHDOG_KEY === 'teleclient.store.backup.watchdog'
-            && BackupSupport::SCHEDULES_KEY === 'teleclient.store.backup.schedules';
+            && BackupSupport::SCHEDULES_KEY === 'teleclient.store.backup.schedules'
+            // wave-2-D additive consts (safe: no existing key changed)
+            && BackupSupport::TARGETS_KEY === 'teleclient.store.backup.targets'
+            && BackupSupport::SCHEDULER_KEY === 'teleclient.store.backup.scheduler';
     },
     'Store\Backup\MysqlDumper constructs (injectable proc runner)' => static fn (): bool => new MysqlDumper instanceof MysqlDumper,
     'Store\Backup\PostgresDumper constructs (injectable proc runner)' => static fn (): bool => new PostgresDumper instanceof PostgresDumper,
@@ -439,6 +443,18 @@ $checks = [
         );
 
         return $service instanceof DatabaseBackupService;
+    },
+    'Store\Backup\TemporalBackupScheduler adapts the schedule spec through the NullSchedulePublisher seam' => static function (): bool {
+        $scheduler = new TemporalBackupScheduler(
+            new NullSchedulePublisher,
+            new BackupScheduleSpec(86400),
+        );
+        $status = $scheduler->install();
+
+        return $scheduler instanceof TemporalBackupScheduler
+            && $status['backup-dump'] === 'skipped (null schedule driver)'
+            && $status['backup-watchdog-check'] === 'skipped (null schedule driver)'
+            && str_contains($scheduler->describe(), 'Schedule driver: null');
     },
 
     // Schema

@@ -63,6 +63,39 @@ return [
         'members' => [],
     ],
 
+    /* Wave 2-D multi-target rows (design §6 channel/group targets). Each
+       row is ONE backup destination beyond the singular 'default' target
+       above — bucket (registry title suffix, ChannelRegistry::PREFIX_BACKUP
+       . $bucket), peer_id + access_hash (the dialed inputPeerChannel),
+       peer_type channel|group, mode, the seal passphrase, and members.
+
+       peer_type: 'channel' (owned broadcast channel OR a channel the
+       account was added to) | 'group' (supergroup the account joined or
+       was invited into) — both dial as inputPeerChannel, so the existing
+       send path works unchanged; what differs is membership semantics.
+
+       members: int[]|string[] user ids/usernames to invite via
+       PeerMembership::ensureMember (channels.inviteToChannel) — NEVER
+       session strings.
+
+       Non-owned peers REQUIRE mode=sealed ("put pass on whatever you send
+       there") — a row IS a decision; config-merge refuses raw for them.
+       The singular 'target' block stays the back-compat default: when
+       'targets' is empty the provider builds the registry from the
+       singular block (i.e. the default row), so existing installs are
+       untouched. */
+    'targets' => [
+        // [
+        //     'bucket' => 'nightly',
+        //     'peer_id' => 0,
+        //     'access_hash' => 0,
+        //     'peer_type' => 'channel',   // channel|group
+        //     'mode' => 'sealed',
+        //     'passphrase' => env('TELEFRAME_STORE_BACKUP_TARGET_NIGHTLY_PASSPHRASE', ''),
+        //     'members' => [],            // int[]|string[] user ids/usernames to invite
+        // ],
+    ],
+
     'database' => [
         /* '' = unconfigured (read the host DB config at run time). The
            provider binds a dumper that still lets the service construct

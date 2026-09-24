@@ -13,6 +13,7 @@ use MeRezaRezaei\Teleframe\Notify\NoShowWatchdog;
 use MeRezaRezaei\Teleframe\Notify\WatchState;
 use MeRezaRezaei\Teleframe\Store\Backup\BackupException;
 use MeRezaRezaei\Teleframe\Store\Backup\BackupRunIndexContract;
+use MeRezaRezaei\Teleframe\Store\Backup\BackupScheduleSpec;
 use MeRezaRezaei\Teleframe\Store\Backup\BackupSupport;
 use MeRezaRezaei\Teleframe\Store\Backup\DatabaseBackupService;
 use MeRezaRezaei\Teleframe\Store\Backup\DatabaseDumper;
@@ -23,6 +24,7 @@ use MeRezaRezaei\Teleframe\Store\Backup\EloquentBackupRunIndex;
 use MeRezaRezaei\Teleframe\Store\Backup\MemoryBackupRunIndex;
 use MeRezaRezaei\Teleframe\Store\Backup\MysqlDumper;
 use MeRezaRezaei\Teleframe\Store\Backup\PostgresDumper;
+use MeRezaRezaei\Teleframe\Store\Backup\TemporalBackupScheduler;
 use MeRezaRezaei\Teleframe\Store\ChannelRegistry;
 use MeRezaRezaei\Teleframe\Store\Schedules\NullSchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\Schedules\SchedulePublisher;
@@ -34,18 +36,41 @@ use Throwable;
 /**
  * StoreBackupServiceProvider — self-contained wiring for the store backup
  * core (design §2/§5/§7): config merge (teleframe.store.backup.*, its own
- * config file), the five fixed `teleclient.store.backup.*` seams, the
- * boot-time backup-heartbeat watchdog registration, and the `backup` /
- * `schedule` actions on teleframe:tstore. Registered via composer.json
+ * config file), the seven fixed `teleclient.store.backup.*` seams (five
+ * wave-1 + TARGETS_KEY/SCHEDULER_KEY wave-2-D), the boot-time
+ * backup-heartbeat watchdog registration, and the `backup` / `schedule`
+ * actions on teleframe:tstore. Registered via composer.json
  * extra.laravel.providers — deliberately NOT hooked into
  * TeleframeServiceProvider (parallel-session ownership, never-commit).
+ *
+ * Wave-2-D decision (recorded): peer_type surfacing needs NO
+ * StoreService/ChannelRegistry edits here — buckets()/run rows already
+ * carry peer_type (the column shipped with
+ * migration 2026_09_24_000100; EloquentBackupRunIndex reads it) and the
+ * run ledger stores what the orchestrator hands in. The design de-scoped
+ * the TFREGISTRY1 registry-payload peer_type gain; this provider does not
+ * re-open it.
+ *
+ * Wave-2-D decision (recorded): PeerMembership is deliberately NOT a
+ * container seam — the design §7 bind-key block lists no member key, and
+ * a UserAccountScope is a LIVE per-account object (a session-backed MTProto
+ * client); resolving one at provider boot would materialize credentials,
+ * which the package never does at wiring time. Callers compose
+ * PeerMembership at the call site with the scope they already hold (the
+ * RelayTerminal bound-client idiom); the class's ctor accepts a NULL scope
+ * and throws BackupException at FIRST USE, never at construction, so a
+ * future null-safe binding remains possible without ever fataling bind
+ * time (PeerMembership.php RULING).
  *
  * The service is constructible even unconfigured: the dumper seam binds a
  * dumper that THROWS loud at dump() time when no database driver is
  * configured (no silent no-op), the run ledger falls back to memory, the
  * watchdog stays null-safe, schedules default to null — so `schedule`
  * scaffolding and `backup() -> BackupException` work before any real
- * credentials exist (TStore posture).
+ * credentials exist (TStore posture). TARGETS_KEY binds null until the
+ * wave-2-A sibling (PeerTargetRegistry) lands — the key is fixed so the
+ * registry lights up the moment the class ships (the binding closure runs
+ * a class_exists probe, never fatals on the absent class).
  */
 final class StoreBackupServiceProvider extends ServiceProvider
 {
@@ -60,6 +85,8 @@ final class StoreBackupServiceProvider extends ServiceProvider
         $this->registerRunIndex();
         $this->registerWatchdog();
         $this->registerSchedules();
+        $this->registerTargets($config);
+        $this->registerScheduler($config);
         $this->registerService($config);
     }
 
@@ -165,6 +192,97 @@ final class StoreBackupServiceProvider extends ServiceProvider
     private function registerSchedules(): void
     {
         $this->app->singleton(BackupSupport::SCHEDULES_KEY, static fn (): SchedulePublisher => new NullSchedulePublisher);
+    }
+
+    /**
+     * teleclient.store.backup.targets — ?PeerTargetRegistry built from
+     * teleframe.store.backup.targets (wave-2-D config rows; design §6),
+     * falling back to the singular teleframe.store.backup.target block
+     * when the list is empty (back-compat: the 'default' row). Deferred
+     * class_exists probe: the wave-2-A sibling (PeerTargetRegistry) is not
+     * guaranteed to be on disk yet, so until it lands the seam binds null
+     * and the key stays FIXED — the registry lights up the moment the
+     * class ships.
+     *
+     * ADAPTED TO THE REAL CTOR (peer-id gate): the wave-2-A
+     * PeerTargetRegistry throws BackupException on ANY row without a peer
+     * id (its documented config-error ruling, PeerTargetRegistry.php:
+     * "a row without a bucket or a peer id ... is a CONFIG ERROR").
+     * The owned-channel default — the singular 'default' row WITHOUT
+     * peer_id, the channel acquired via createChannel — is representable
+     * by DatabaseBackupService (bucket + passphrase), NOT by a registry
+     * row, so the fallback only engages when the singular block carries a
+     * peer identity; otherwise the registry binds empty (no configured
+     * target rows, owned-channel posture governs). targetRows() therefore
+     * returns exactly the rows the registry can map.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private static function targetRows(Repository $config): array
+    {
+        $rows = $config->get('teleframe.store.backup.targets');
+        if (is_array($rows) && $rows !== []) {
+            return array_values($rows);
+        }
+
+        // Fall back to the singular target block (the wave-1 'default'
+        // row: bucket/peer_type/passphrase/mode/members) — only when it
+        // carries a peer identity, so the mapped row is valid by the
+        // wave-2-A contract (see docblock).
+        $singular = $config->get('teleframe.store.backup.target');
+        if (! is_array($singular) || $singular === []) {
+            return [];
+        }
+
+        $peerId = $singular['peer_id'] ?? $singular['peerId'] ?? null;
+        if ($peerId === null) {
+            return [];
+        }
+
+        return [$singular];
+    }
+
+    private function registerTargets(Repository $config): void
+    {
+        $this->app->singleton(BackupSupport::TARGETS_KEY, static function () use ($config): mixed {
+            $rows = self::targetRows($config);
+            if ($rows === []) {
+                return null;
+            }
+
+            // String literal on purpose: the class may not be loadable
+            // yet (wave-2-A sibling) — class_exists probes, never fatals.
+            // ctor shape: PeerTargetRegistry(array $rows, ?callable
+            // $classify) — matches the real class exactly.
+            $registryClass = 'MeRezaRezaei\\Teleframe\\Store\\Backup\\PeerTargetRegistry';
+            if (! class_exists($registryClass)) {
+                return null;
+            }
+
+            return new $registryClass($rows);
+        });
+    }
+
+    /**
+     * teleclient.store.backup.scheduler — the TemporalBackupScheduler thin
+     * adapter (wave-2-D), composed over the EXISTING SchedulePublisher
+     * seam + the config-built BackupScheduleSpec: install() hands the
+     * spec's {backup-dump, backup-watchdog-check} payload straight through
+     * the publisher (null default → 'skipped (null schedule driver)'), so
+     * a host enables Temporal simply by rebinding
+     * teleclient.store.backup.schedules to its TemporalSchedulePublisher.
+     */
+    private function registerScheduler(Repository $config): void
+    {
+        $this->app->singleton(BackupSupport::SCHEDULER_KEY, static function ($app) use ($config): TemporalBackupScheduler {
+            $interval = (int) ($config->get('teleframe.store.backup.schedule.interval_seconds') ?? 86400);
+            $dsn = (string) ($config->get('teleframe.store.backup.schedule.dsn') ?? '');
+
+            return new TemporalBackupScheduler(
+                $app->make(BackupSupport::SCHEDULES_KEY),
+                new BackupScheduleSpec($interval, $dsn),
+            );
+        });
     }
 
     /**

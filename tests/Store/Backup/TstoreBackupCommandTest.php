@@ -11,6 +11,7 @@ use MeRezaRezaei\Teleframe\Laravel\Console\TstoreCommand;
 use MeRezaRezaei\Teleframe\Notify\NoShowWatchdog;
 use MeRezaRezaei\Teleframe\Notify\WatchState;
 use MeRezaRezaei\Teleframe\Store\Backup\BackupException;
+use MeRezaRezaei\Teleframe\Store\Backup\BackupScheduleSpec;
 use MeRezaRezaei\Teleframe\Store\Backup\BackupSupport;
 use MeRezaRezaei\Teleframe\Store\Backup\DatabaseBackupService;
 use MeRezaRezaei\Teleframe\Store\Backup\DatabaseDumper;
@@ -18,6 +19,7 @@ use MeRezaRezaei\Teleframe\Store\Backup\DatabaseTarget;
 use MeRezaRezaei\Teleframe\Store\Backup\DumpResult;
 use MeRezaRezaei\Teleframe\Store\Backup\DumpWorkspace;
 use MeRezaRezaei\Teleframe\Store\Backup\MemoryBackupRunIndex;
+use MeRezaRezaei\Teleframe\Store\Backup\TemporalBackupScheduler;
 use MeRezaRezaei\Teleframe\Store\Cache\MemoryHotCache;
 use MeRezaRezaei\Teleframe\Store\Index\MemoryStoreIndex;
 use MeRezaRezaei\Teleframe\Store\Queue\SyncUploadQueue;
@@ -142,6 +144,72 @@ final class TstoreBackupCommandTest extends TestCase
         self::assertStringContainsString('never (grace period)', $output);
     }
 
+    public function test_backup_prune_keeps_the_newest_runs(): void
+    {
+        // Wave-2-D retention (design §6): --prune=N keeps the newest N runs
+        // in the run bucket. Seed two distinct runs (sequenced dumper →
+        // unique startedAt per dump → unique object names), then a third
+        // backup with --prune=1 must delete the two OLDEST ledger rows AND
+        // their Telegram objects, keeping only the newest run.
+        $this->app->instance(BackupSupport::SERVICE_KEY, $this->backupService($this->sequencedDumper()));
+
+        // pruneRuns() resolves the run-ledger seam itself: unbound, the
+        // container would throw (BindingResolutionException → FAILURE).
+        $this->app->instance(BackupSupport::INDEX_KEY, $this->runs);
+
+        self::assertSame(TstoreCommand::SUCCESS, Artisan::call('teleframe:tstore', ['action' => 'backup']));
+        self::assertSame(TstoreCommand::SUCCESS, Artisan::call('teleframe:tstore', ['action' => 'backup']));
+
+        $exit = Artisan::call('teleframe:tstore', ['action' => 'backup', '--prune' => '1']);
+        $output = Artisan::output();
+
+        self::assertSame(TstoreCommand::SUCCESS, $exit);
+        self::assertStringContainsString('Pruned 2 run(s) — kept the newest 1 in teleframe-backup:default.', $output);
+
+        // The ledger keeps exactly the newest run (the third backup) …
+        $rows = $this->runs->listRuns(self::ACCOUNT_ID, null, 10);
+        self::assertCount(1, $rows);
+        self::assertSame(3, (int) $rows[0]['id']);
+        self::assertSame('ok', $rows[0]['status']);
+
+        // … and the store keeps exactly that run's object (the two oldest
+        // objects were deleteMessages'd off the wire + dropped from the index).
+        $objects = $this->index->listObjects(self::ACCOUNT_ID, self::BUCKET);
+        self::assertCount(1, $objects);
+        self::assertSame($rows[0]['object_name'], $objects[0]['name']);
+    }
+
+    public function test_backup_prune_rejects_non_numeric_keep(): void
+    {
+        // ctype_digit guard: --prune=abc must fail loud with the exact
+        // message (the dump itself already ran — command-level validation
+        // happens after the backup step).
+        $exit = Artisan::call('teleframe:tstore', ['action' => 'backup', '--prune' => 'abc']);
+        $output = Artisan::output();
+
+        self::assertSame(TstoreCommand::FAILURE, $exit);
+        self::assertStringContainsString('--prune must be a non-negative integer', $output);
+    }
+
+    public function test_schedule_prints_the_bound_scheduler_publisher_posture(): void
+    {
+        // Wave-2-D: when the TemporalBackupScheduler seam is bound, the
+        // schedule action prints 'Scheduler: ' + the publisher describe()
+        // (thin adapter → NullSchedulePublisher posture here) AFTER the
+        // plain BackupScheduleSpec describe().
+        $this->app->instance(BackupSupport::SCHEDULER_KEY, new TemporalBackupScheduler(
+            new NullSchedulePublisher,
+            new BackupScheduleSpec(86400),
+        ));
+
+        $exit = Artisan::call('teleframe:tstore', ['action' => 'schedule']);
+        $output = Artisan::output();
+
+        self::assertSame(TstoreCommand::SUCCESS, $exit);
+        self::assertStringContainsString('Scheduler: Schedule driver: null. tstore maintenance schedules are off.', $output);
+        self::assertStringContainsString('Schedule driver: null. Store backup schedules are off.', $output);
+    }
+
     private function store(): StoreService
     {
         return new StoreService(
@@ -179,6 +247,39 @@ final class TstoreBackupCommandTest extends TestCase
                 fwrite($handle, $bytes);
                 fclose($handle);
                 $startedAt = 1700000000;
+
+                return new DumpResult(
+                    path: $path,
+                    bytes: strlen($bytes),
+                    driver: $target->driver,
+                    database: $target->database,
+                    startedAt: $startedAt,
+                    finishedAt: $startedAt + 1,
+                    exitCode: 0,
+                    stderrTail: '',
+                );
+            }
+        };
+    }
+
+    /**
+     * Like succeedingDumper(), but startedAt advances per dump() call so
+     * each run gets a UNIQUE object name ({database}-{Y-m-d-His}.sql) —
+     * the prune tests need multiple distinct runs in the ledger.
+     */
+    private function sequencedDumper(): DatabaseDumper
+    {
+        return new class implements DatabaseDumper
+        {
+            private int $startedAt = 1700000000;
+
+            public function dump(DatabaseTarget $target, DumpWorkspace $workspace): DumpResult
+            {
+                ['path' => $path, 'handle' => $handle] = $workspace->spool();
+                $bytes = "CREATE TABLE app (id int);\n";
+                fwrite($handle, $bytes);
+                fclose($handle);
+                $startedAt = $this->startedAt++;
 
                 return new DumpResult(
                     path: $path,
