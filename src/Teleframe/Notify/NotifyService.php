@@ -1,0 +1,323 @@
+<?php
+
+declare(strict_types=1);
+
+namespace MeRezaRezaei\Teleframe\Notify;
+
+use Psr\Log\LoggerInterface;
+use Throwable;
+
+/**
+ * NotifyService (design §2/G9) — the notification-core orchestrator: the
+ * one facade surface over topic=level routing → capability check →
+ * queue → ONE shared send process (NotifySender). Plain-PHP constructible
+ * with injected seams; the Laravel facade is sugar over the container
+ * binding under FacadeSupport::SERVICE_KEY.
+ *
+ * Entry points (the done-triple):
+ *   log(Level, string, array, ?topic)  — topic = level's default topic
+ *   to(topic, brief, context)          — fluent PendingNotify builder
+ *   report(title, sections, context)   — browser-renderable HTML attachment
+ * plus the queue consumer `handle(NotificationJob)` shared by the sync
+ * driver (inline) and the wave-2 async worker.
+ *
+ * Pipeline per job: resolve the topic row from the Topic registry (loud
+ * on unknown — NotifyException), capability-check the text (premium
+ * honored; truncate/refuse, never silently drop), split brief+metadata
+ * inline vs long body → HTML file, build the NotificationJob (design §5
+ * wire shape), enqueue (the sync driver runs the send inline through
+ * handle(), correct ordering). Sends go through NotifySender ONLY —
+ * bot-service and notifier are byte-identical past this class (design
+ * §0/§7), and the sender's failure posture is log-at-error + ALWAYS
+ * rethrow (the queue's retry/dead-letter owns recovery).
+ *
+ * Runtime cost zero when unconfigured: constructible and callable
+ * pre-credentials — sends throw NotifyException on first use when the
+ * topic row carries no target chat (TStore posture), never silent-drop.
+ */
+final class NotifyService
+{
+    /** Bot API media caption length (data row `caption` in CapabilityTable — §6). */
+    public const CAPTION_BUDGET = 1024;
+
+    /**
+     * @param  Topic  $registry  topic = predefined log level + placement rows (Topic::defaults() + host define())
+     * @param  CapabilityCheck  $checker  data-driven send-capability gate (premium honored by the table rows)
+     * @param  MessageSegmenter  $segmenter  inline brief+metadata vs long-body-to-file split
+     * @param  NotificationQueueContract  $queue  queue seam (SyncNotificationQueue inline default — design §5)
+     * @param  NotificationSender  $sender  THE one shared send process (plan → ResilientCall → BotClient)
+     * @param  HtmlAttachment|null  $renderer  HTML attachment renderer; defaults to a fresh HtmlAttachment
+     * @param  int|null  $inlineBudget  teleframe.notify.inline_budget (default 800)
+     * @param  string|null  $attachmentDir  temp dir seam for rendered attachments (default system temp)
+     * @param  bool|null  $premium  default premium flag (config teleframe.notify.premium)
+     * @param  \Closure(): int|null  $now  unix clock (default time)
+     * @param  LoggerInterface|null  $logger  failures logged at error — ALWAYS rethrown, never swallowed
+     */
+    public function __construct(
+        private readonly Topic $registry,
+        private readonly CapabilityCheck $checker,
+        private readonly MessageSegmenter $segmenter,
+        private readonly NotificationQueueContract $queue,
+        private readonly NotificationSender $sender,
+        private readonly ?HtmlAttachment $renderer = null,
+        private readonly ?int $inlineBudget = null,
+        private readonly ?string $attachmentDir = null,
+        private readonly ?bool $premium = null,
+        private readonly ?\Closure $now = null,
+        private readonly ?LoggerInterface $logger = null,
+    ) {}
+
+    /**
+     * Log a notification: topic defaults to the level's predefined topic
+     * (§4 — Level::defaultTopic(), 'app.'.$level). Capability-checked
+     * (premium honored), split through the segmenter, enqueued. Returns
+     * the queue job id (the sync driver has already sent by the time it
+     * returns).
+     */
+    public function log(Level $level, string $brief, array $context = [], ?string $topic = null): string
+    {
+        $topic ??= $level->defaultTopic();
+        $premium = $this->premium ?? false;
+        $status = PremiumStatus::fromBool($premium);
+
+        $verdict = $this->checker->checkText($brief, $status);
+        $body = null;
+        if ($verdict->truncated()) {
+            // Design §6: the message carries the head (≤ text cap), the
+            // FULL brief survives in the file attachment — never lost.
+            $body = $brief;
+            $brief = $this->truncateTo($brief, $verdict->effective());
+        } elseif (! $verdict->allowed()) {
+            throw new NotifyException('notify send refused: '.($verdict->reason() ?? 'text exceeds capability'));
+        }
+
+        $segment = $this->segmenter->split($level, $brief, $context, $body, $this->inlineBudget());
+        $attachment = null;
+        if (isset($segment['attachment'])) {
+            $attachment = AttachmentFile::fromArray($segment['attachment']);
+        }
+
+        return $this->enqueue($topic, $level, $brief, $context, $attachment, $premium);
+    }
+
+    /**
+     * Build an immutable fluent PendingNotify (design §3): caller sets
+     * level/attach/chat/premium and calls send() or queue(). The builder
+     * carries THIS service's queue seam, so send() reaches the same
+     * pipeline as log()/report().
+     */
+    public function to(string $topic, string $brief, array $context = []): PendingNotify
+    {
+        return new PendingNotify(
+            topic: $topic,
+            brief: $brief,
+            context: new NotifyContext(context: $context),
+            queue: $this->queue,
+            premium: $this->premium ?? false,
+        );
+    }
+
+    /**
+     * Report: lands on the 'report' topic (§4) with a browser-renderable
+     * HTML attachment of the sections, caption = title (≤ the text cap).
+     * Returns the job id.
+     *
+     * @param  array<string|int, mixed>  $sections
+     */
+    public function report(string $title, array $sections, array $context = []): string
+    {
+        $premium = $this->premium ?? false;
+        $status = PremiumStatus::fromBool($premium);
+
+        $file = AttachmentFile::fromArray(
+            $this->renderer()->render($title, $context, $this->renderSections($sections), $this->attachmentDir()),
+        );
+
+        // §7: file upload caps (bot 50 MiB) + the message text cap.
+        $fileVerdict = $this->checker->checkFile($file->bytes(), $status, 'bot');
+        if (! $fileVerdict->allowed()) {
+            throw new NotifyException('notify report refused: '.($fileVerdict->reason() ?? 'attachment exceeds capability'));
+        }
+
+        $captionVerdict = $this->checker->checkText($title, $status);
+        $caption = $captionVerdict->allowed() ? $title : $this->truncateTo($title, $captionVerdict->effective());
+
+        return $this->enqueue('report', Level::Notice, $caption, $context, $file, $premium);
+    }
+
+    /**
+     * Queue consumer — the shared job→send path. The sync driver runs it
+     * inline at enqueue time; a wave-2 async worker drains via
+     * consume(fn (NotificationJob $job) => $service->handle($job)).
+     * Unknown topics and capability refusals throw NotifyException here —
+     * the loud send-time gate (design §4). Failures bubble (logged at
+     * error, ALWAYS rethrown): the queue's retry/DL owns recovery, never
+     * silent drops (AGENTS.md logger seam, design §5).
+     */
+    public function handle(NotificationJob $job): void
+    {
+        $topic = $job->topic;
+        $level = Level::fromPsr3($job->level);
+
+        $rows = $this->registry->topics();
+        if (! isset($rows[$topic])) {
+            throw new NotifyException('unknown topic "'.$topic.'"');
+        }
+        $def = $rows[$topic];
+
+        $chat = $def->chat();
+        if ($chat === null || $chat === '') {
+            throw new NotifyException('unknown topic "'.$topic.'" — no target chat on the topic row or the send');
+        }
+
+        $status = PremiumStatus::fromBool($job->premium);
+
+        [$metadataBlock] = $this->segmenter->metadataBlock($job->context, $this->inlineBudget());
+        $text = $this->composeMessage($level, $topic, $job->brief, $metadataBlock);
+
+        $attachment = $job->attachment;
+        if ($attachment !== null) {
+            $fileVerdict = $this->checker->checkFile((int) ($attachment['bytes'] ?? 0), $status, 'bot');
+            if (! $fileVerdict->allowed()) {
+                throw new NotifyException('notify send refused: '.($fileVerdict->reason() ?? 'attachment exceeds capability'));
+            }
+            // §7: sendDocument carries the message as the caption — the
+            // 1024-char caption cap applies (data row `caption`).
+            $text = $this->truncateTo($text, self::CAPTION_BUDGET);
+        }
+
+        try {
+            $this->sender->send($text, [
+                'chat' => $chat,
+                'thread_id' => $def->threadId(),
+            ], $attachment);
+        } catch (Throwable $e) {
+            $this->logger?->error('notify send failed', [
+                'topic' => $topic,
+                'error' => $e->getMessage(),
+                'exception' => $e,
+            ]);
+            throw $e;
+        }
+
+        // Sent: drop the temp attachment the worker owns (retry/DL keep it
+        // on failure — the file must survive for redelivery).
+        if ($attachment !== null) {
+            $path = (string) ($attachment['path'] ?? '');
+            if ($path !== '' && is_file($path)) {
+                unlink($path);
+            }
+        }
+    }
+
+    /** The registry behind the facade — topics() powers `teleframe:notify topics`. */
+    public function registry(): Topic
+    {
+        return $this->registry;
+    }
+
+    /**
+     * Compile the job (design §5 wire shape) and hand it to the queue.
+     * Unknown topic → NotifyException here, before anything is queued.
+     *
+     * @return string the queue job id
+     */
+    private function enqueue(string $topic, Level $level, string $brief, array $context, ?AttachmentFile $attachment, bool $premium): string
+    {
+        $rows = $this->registry->topics();
+        if (! isset($rows[$topic])) {
+            throw new NotifyException('unknown topic "'.$topic.'"');
+        }
+        $def = $rows[$topic];
+
+        $job = new NotificationJob(
+            jobId: 'tf-'.bin2hex(random_bytes(8)),
+            topic: $topic,
+            level: $level->value, // wire shape carries the PSR-3 word, not the enum (§5)
+            brief: $brief,
+            context: $context,
+            attachment: $attachment?->toArray(),
+            target: [
+                'chat' => $def->chatOr(''),
+                'thread_id' => $def->threadId(),
+            ],
+            premium: $premium,
+            attempts: 0,
+        );
+
+        return $this->queue->enqueue($job);
+    }
+
+    /** §7 message text: `[{LEVEL}] {topic} · {ISO-8601}` + brief + metadata block. */
+    private function composeMessage(Level $level, string $topic, string $brief, string $metadataBlock): string
+    {
+        $now = ($this->now ?? static fn (): int => time())();
+        $text = '['.strtoupper($level->value).'] '.$topic.' · '.date('c', $now)."\n\n".$brief;
+        if ($metadataBlock !== '') {
+            $text .= "\n\n".$metadataBlock;
+        }
+
+        return $text;
+    }
+
+    /** @return string  trimmed to the budget, trailed by the truncation marker */
+    private function truncateTo(string $value, int $budget): string
+    {
+        if ($budget <= 0 || strlen($value) <= $budget) {
+            return $value;
+        }
+
+        $marker = '… [truncated]';
+        $room = $budget - strlen($marker);
+        if ($room <= 0) {
+            return mb_substr($value, 0, $budget);
+        }
+
+        return mb_substr($value, 0, $room).$marker;
+    }
+
+    private function renderer(): HtmlAttachment
+    {
+        return $this->renderer ?? new HtmlAttachment;
+    }
+
+    private function inlineBudget(): int
+    {
+        return $this->inlineBudget ?? 800;
+    }
+
+    private function attachmentDir(): string
+    {
+        return $this->attachmentDir ?? sys_get_temp_dir();
+    }
+
+    /**
+     * First-slice section body (report multi-section polish is wave 3):
+     * heading + stringified content blocks, escaped by the renderer.
+     *
+     * @param  array<string|int, mixed>  $sections
+     */
+    private function renderSections(array $sections): string
+    {
+        $chunks = [];
+        foreach ($sections as $heading => $content) {
+            if (! is_int($heading) && (string) $heading !== '') {
+                $chunks[] = (string) $heading;
+            }
+            $chunks[] = $this->stringify($content);
+        }
+
+        return implode("\n\n", $chunks);
+    }
+
+    private function stringify(mixed $value): string
+    {
+        if (is_scalar($value) || $value === null) {
+            return (string) $value;
+        }
+
+        $json = json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+
+        return $json === false ? (string) json_last_error_msg() : $json;
+    }
+}

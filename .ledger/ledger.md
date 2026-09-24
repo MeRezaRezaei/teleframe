@@ -260,3 +260,42 @@ re-dispatching all 7.
   plan+spec deliverables, ledger. Pushed to origin/cycle-9-data-core.
 - CI: gh workflow run run-tests.yml --ref cycle-9-data-core → run
   36012440489 (workflow_dispatch) — verdict pending (async watch).
+
+## 2026-09-24 RELEASE-SCOPE VERBATIM ARRIVAL — archive + reindex (user handoff)
+
+- User handed the 2026-09-24 release-scope verbatim (5 deliverable areas:
+  notification/logger core, telegram-as-backup-store, any MTProto activity
+  user+bot, telegram passport login, bot/user app framework with facade).
+  Stored WHOLE (spelling-only) per verbatim-goal-anchoring skill: appended
+  block to docs/verbatim.md + dated snapshot
+  docs/verbatim/2026-09-24-notification-logger-backup-and-bot-framework.md.
+- Reindex: completed the 09-24 rows in the verbatim index table — also
+  snapshot the two earlier 09-24 directives that lacked dated files
+  (2026-09-24-follow-all-verbatims.md, 2026-09-24-ci-gates-via-gh.md);
+  coverage ledger §6 (N1-N3, total 287 entries / 18 message-days).
+- Extraction deferred to the next boundary (Cycle-9 completion): the new
+  bot/app framework builds ON the data-core foundation; full-set read of ALL
+  verbatims (incl. N3) at that boundary, then the extraction subagent.
+- Goal plugin: static infinite goal present (startup gate ✓), resumed.
+- CI state (cycle-9-data-core): phpstan fix 49f940e6 dispatched → run
+  36014865828 (Backup RestorerTest flake re-check) still watched async;
+  regen-idempotence + PG + phpunit already green, only the 1 flaky Backup
+  test differs between legs (pre-existing, mainline file, passed minutes
+  earlier on the same leg).
+- **CI GREEN 2026-09-24: run 36014865828 (head 49f940e6) = success on ALL
+  jobs** — the RestorerTest flake did NOT reproduce → confirmed one-off
+  runner flake, not code. Cycle-9 acceptance gate CLOSED; check mark +
+  CR-2 COMPLETE evidence written to docs/verbatim-goals.md Cycle 9 entry
+  (all 4 criteria satisfied; ASK-gate satisfied by the user's continued
+  steering, not by a no-op wait).
+- **Watch-pattern correction (user directive 2026-09-24, "the ci must not
+  stop you"):** the gh-run-watch PTY blocked the loop — KILLED. CI is
+  fire-and-forget from now on: record run id → continue → one-shot
+  `gh run view --json status,conclusion` at the next natural boundary.
+  No more PTY/tmux watchers for anything (in-harness continuous-watching
+  rule).
+- Next-goal extraction subagent dispatched (codeg task bc03a5e6-e3bc-4560-9f24-4f06d26af899):
+  full raw archive read (docs/verbatim.md + all 20 dated files) + goals
+  index (Cycles 1-9 + index-coverage notes) + reality facts (Cycle-9 done,
+  N3 release-scope verbatim present, TStore covers backup-store area 2)
+  → expected next mission: notification/logger core (N3 area 1).

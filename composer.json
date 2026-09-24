@@ -95,12 +95,14 @@
         "laravel": {
             "dont-discover": [],
             "providers": [
-                "MeRezaRezaei\\Teleframe\\Laravel\\Providers\\TeleframeServiceProvider"
+                "MeRezaRezaei\\Teleframe\\Laravel\\Providers\\TeleframeServiceProvider",
+                "MeRezaRezaei\\Teleframe\\Laravel\\NotifyServiceProvider"
             ],
             "aliases": {
                 "TF": "MeRezaRezaei\\Teleframe\\Laravel\\Facades\\TF",
                 "Teleframe": "MeRezaRezaei\\Teleframe\\Laravel\\Facades\\Teleframe",
-                "TStore": "MeRezaRezaei\\Teleframe\\Laravel\\Facades\\TStore"
+                "TStore": "MeRezaRezaei\\Teleframe\\Laravel\\Facades\\TStore",
+                "Notify": "MeRezaRezaei\\Teleframe\\Laravel\\Facades\\Notify"
             }
         }
     },
