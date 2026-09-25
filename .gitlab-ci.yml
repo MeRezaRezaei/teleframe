@@ -27,6 +27,12 @@ workflow:
   before_script:
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends git curl unzip libgmp-dev libzip-dev libpq-dev >/dev/null
     - docker-php-ext-install bcmath gmp zip pdo_pgsql sockets >/dev/null
+    # The official php:*-cli images ship memory_limit=128M. The full suite
+    # peaks around 235M (it fatals in guzzlehttp/psr7 Stream inside
+    # AwsSdkS3GatewayTest at 128M), so raise it before anything runs rather
+    # than letting a container default decide whether the gate passes.
+    - printf 'memory_limit=1G\n' > /usr/local/etc/php/conf.d/ci-memory.ini
+    - php -r 'printf("memory_limit=%s\n", ini_get("memory_limit"));'
     - curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer --quiet
     - composer --version
 
