@@ -125,7 +125,7 @@ final class NotifyServiceProvider extends ServiceProvider
     {
         if ($this->app->runningInConsole()) {
             $this->publishes([
-                __DIR__.'/config/notify.php' => config_path('teleframe-notify.php'),
+                __DIR__.'/config/notify.php' => config_path('teleframe/notify.php'),
             ], 'teleframe-notify-config');
 
             $this->commands([

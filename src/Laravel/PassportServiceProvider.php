@@ -83,7 +83,7 @@ final class PassportServiceProvider extends ServiceProvider
         }
 
         $this->publishes([
-            __DIR__.'/config/passport.php' => config_path('teleframe-passport.php'),
+            __DIR__.'/config/passport.php' => config_path('teleframe/passport.php'),
         ], 'teleframe-passport-config');
 
         $this->commands([

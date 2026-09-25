@@ -185,14 +185,15 @@ the separate webhook request that consumes it.
   the `src/` package, not the repo working copy.
 - **The wire speaks Layer 227; the method catalogue is Layer 229.** That
   gap is intentional. Do not "fix" it.
-- **Published config for four of the five modules lands under the wrong
-  config key.** `teleframe-notify.php`, `teleframe-app.php`,
-  `teleframe-store-backup.php` and `teleframe-passport.php` are published
-  to those filenames, but each provider merges its package defaults under
-  `teleframe.notify` / `teleframe.app` / `teleframe.store.backup` /
-  `teleframe.passport`. Laravel keys a config file by its basename, so
-  editing the published file has no effect. Put those keys inside your
-  `config/teleframe.php` instead. Worked through in
+- **Published config for four of the five modules now lands under the right
+  config key.** `config/teleframe/notify.php`, `config/teleframe/app.php`,
+  `config/teleframe/store/backup.php` and `config/teleframe/passport.php`
+  mirror the `teleframe.notify` / `teleframe.app` /
+  `teleframe.store.backup` / `teleframe.passport` keys their providers
+  merge under, so editing a published file takes effect. Earlier revisions
+  published flat `teleframe-notify.php`-style names, which Laravel loaded
+  under the wrong key and which were therefore inert — if you published
+  under those names, move your edits across. Worked through in
   [docs/usage/integration.md §2](docs/usage/integration.md).
 - **Rate-limit enforcement for Notify is a later wave.** The capability
   table and its premium multipliers exist, but the `send_rate` /

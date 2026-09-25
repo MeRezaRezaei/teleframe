@@ -77,7 +77,7 @@ final class AppServiceProvider extends ServiceProvider
         }
 
         $this->publishes([
-            __DIR__.'/config/app.php' => config_path('teleframe-app.php'),
+            __DIR__.'/config/app.php' => config_path('teleframe/app.php'),
         ], 'teleframe-app-config');
 
         $this->commands([

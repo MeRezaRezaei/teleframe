@@ -97,7 +97,7 @@ final class StoreBackupServiceProvider extends ServiceProvider
         }
 
         $this->publishes([
-            __DIR__.'/config/store-backup.php' => config_path('teleframe-store-backup.php'),
+            __DIR__.'/config/store-backup.php' => config_path('teleframe/store/backup.php'),
         ], 'teleframe-store-backup-config');
 
         $this->commands([

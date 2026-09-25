@@ -141,38 +141,38 @@ php artisan vendor:publish --tag=teleframe-config
 ```
 
 There are **five** publishable config files, across four separate tags.
-Note the publish target filename vs. the config key each provider merges
-under — they are **not** the same string, and that trips integrators up
-(see the warning after the table).
+Each publishes to a path whose filename chain matches the config key its
+provider merges under, so editing a published file takes effect.
 
 | Tag | Publishes to | Merged under key | Registered by |
 | --- | --- | --- | --- |
 | `teleframe-config` | `config/teleframe.php` | `teleframe` | `TeleframeServiceProvider` |
-| `teleframe-notify-config` | `config/teleframe-notify.php` | `teleframe.notify` | `NotifyServiceProvider` |
-| `teleframe-store-backup-config` | `config/teleframe-store-backup.php` | `teleframe.store.backup` | `StoreBackupServiceProvider` |
-| `teleframe-app-config` | `config/teleframe-app.php` | `teleframe.app` | `AppServiceProvider` |
-| `teleframe-passport-config` | `config/teleframe-passport.php` | `teleframe.passport` | `PassportServiceProvider` |
+| `teleframe-notify-config` | `config/teleframe/notify.php` | `teleframe.notify` | `NotifyServiceProvider` |
+| `teleframe-store-backup-config` | `config/teleframe/store/backup.php` | `teleframe.store.backup` | `StoreBackupServiceProvider` |
+| `teleframe-app-config` | `config/teleframe/app.php` | `teleframe.app` | `AppServiceProvider` |
+| `teleframe-passport-config` | `config/teleframe/passport.php` | `teleframe.passport` | `PassportServiceProvider` |
 
-> ### ⚠️ The published filename is not the config key
+> ### Migrating from the old flat publish targets
 >
-> Each provider calls
-> `mergeConfigFrom(__DIR__.'/config/<x>.php', 'teleframe.<x>')`. Laravel's
-> `mergeConfigFrom()` reads `$config->get('teleframe.<x>', [])` and merges
-> the package file *under* whatever the host has there. But a published
-> file named `config/teleframe-notify.php` is loaded by Laravel's config
-> loader under the key **`teleframe-notify`** (basename minus extension) —
-> never `teleframe.notify`.
+> Earlier revisions published the four secondary configs to flat filenames
+> (`config/teleframe-notify.php`, `config/teleframe-app.php`,
+> `config/teleframe-store-backup.php`, `config/teleframe-passport.php`).
+> Laravel's config loader keys a file by its path, so those files loaded
+> under `teleframe-notify` / `teleframe-app` / … and **editing them had no
+> effect** — the package defaults kept winning under the real keys.
 >
-> **Consequence:** publishing `teleframe-notify.php`, `teleframe-app.php`,
-> `teleframe-store-backup.php` or `teleframe-passport.php` and then editing
-> them has **no effect**; the package defaults keep winning under the
-> real key.
+> If you published under the old names, **move your edits** into the new
+> files and delete the old ones:
 >
-> **What to do instead:** put those keys inside your
-> `config/teleframe.php` — nested under `notify`, `app`, `store.backup`
-> and `passport` respectively. That is the only arrangement Laravel will
-> read. This is a defect in the publish targets, documented here rather
-> than silently worked around.
+> ```bash
+> php artisan vendor:publish --tag=teleframe-notify-config --force
+> # then fold any local edits from config/teleframe-notify.php into
+> # config/teleframe/notify.php, and rm config/teleframe-notify.php
+> ```
+>
+> The same applies to the `app`, `passport` and `store-backup` tags. A
+> leftover flat file is inert but misleading — it will keep reading back
+> your edits under a key nothing looks at.
 
 ### 2.1 `teleframe.*` — `src/Laravel/config/teleframe.php`
 
@@ -401,6 +401,13 @@ prompts for them if both are absent.
 php artisan teleframe:doctor
 php artisan teleframe:doctor --dc=2 --bot
 ```
+
+`teleframe:doctor` needs `TELEFRAME_API_ID` and `TELEFRAME_API_HASH` (it
+handshakes with Telegram's DC, so it is not a no-credential check). In an
+interactive terminal it **prompts** for either one that is missing. Under
+`-n` / `--no-interaction` (CI, Docker, cron) it does not prompt: it prints
+a one-line "not set" diagnostic naming both env vars and exits `1`, so a
+non-interactive run fails legibly instead of aborting mid-prompt.
 
 `teleframe:doctor` verifies live MTProto connectivity and needs **no
 account** — it is the cheapest way to prove your network, your `api_id` /

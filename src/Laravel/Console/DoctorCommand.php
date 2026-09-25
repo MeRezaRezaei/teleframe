@@ -24,9 +24,24 @@ class DoctorCommand extends Command
 
     public function handle(): int
     {
-        $dcId = (int)$this->option('dc');
-        $apiId = (int)(config('teleframe.api_id') ?: $this->ask('Telegram API id'));
-        $apiHash = (string)(config('teleframe.api_hash') ?: $this->ask('Telegram API hash'));
+        $dcId = (int) $this->option('dc');
+        $apiId = (int) (config('teleframe.api_id') ?: 0);
+        $apiHash = (string) (config('teleframe.api_hash') ?: '');
+
+        if ($apiId === 0 || $apiHash === '') {
+            if (! $this->input->isInteractive()) {
+                $this->components->error(
+                    'teleframe:doctor needs TELEFRAME_API_ID and TELEFRAME_API_HASH '
+                    .'(see config/teleframe.php, or publish it with '
+                    .'`php artisan vendor:publish --tag=teleframe-config`). Not set.'
+                );
+
+                return self::FAILURE;
+            }
+
+            $apiId = $apiId ?: (int) $this->ask('Telegram API id');
+            $apiHash = $apiHash !== '' ? $apiHash : (string) $this->ask('Telegram API hash');
+        }
 
         $session = new SessionData(dcId: $dcId, authKey: '');
         $client = (new Client(apiId: $apiId, apiHash: $apiHash, session: $session))->live();
@@ -34,7 +49,17 @@ class DoctorCommand extends Command
         $exit = $this->probeConnectivity($client, Client::DC_IPS[$dcId] ?? Client::DC_IPS[2], Client::DEFAULT_PORT);
 
         if ($exit === 0 && $this->option('bot')) {
-            $token = (string)(config('teleframe.bot_token') ?: $this->ask('Bot token'));
+            $token = (string) (config('teleframe.bot_token') ?: '');
+            if ($token === '') {
+                if (! $this->input->isInteractive()) {
+                    $this->components->error('teleframe:doctor --bot needs TELEFRAME_BOT_TOKEN. Not set.');
+
+                    return self::FAILURE;
+                }
+
+                $token = (string) $this->ask('Bot token');
+            }
+
             $exit = $this->probeBotAuth($apiId, $apiHash, $token, $dcId);
         }
 
@@ -50,14 +75,16 @@ class DoctorCommand extends Command
         $t0 = microtime(true);
         try {
             $result = $client->callToHost($host, $port);
-            $ms = (int)((microtime(true) - $t0) * 1000);
+            $ms = (int) ((microtime(true) - $t0) * 1000);
             $this->line("<info>OK handshake+getNearestDc {$host}:{$port} in {$ms}ms</info>");
             if (isset($result['this_dc'], $result['nearest_dc'])) {
                 $this->line("<info>This DC {$result['this_dc']}, nearest DC {$result['nearest_dc']}</info>");
             }
+
             return 0;
         } catch (Throwable $e) {
-            $this->line("<error>FAIL {$host}:{$port} — " . $e->getMessage() . '</error>');
+            $this->line("<error>FAIL {$host}:{$port} — ".$e->getMessage().'</error>');
+
             return 1;
         }
     }
@@ -68,9 +95,11 @@ class DoctorCommand extends Command
             $auth = app(TeleframeAuthService::class);
             $auth->loginBot($token, $apiId, $apiHash, $dcId);
             $this->components->info('OK bot MTProto authorization (session generated)');
+
             return 0;
         } catch (Throwable $e) {
-            $this->components->error('Bot MTProto login failed — ' . $e->getMessage());
+            $this->components->error('Bot MTProto login failed — '.$e->getMessage());
+
             return 1;
         }
     }
