@@ -20,6 +20,27 @@ use RuntimeException;
  */
 final class AmqpUploadQueueTest extends TestCase
 {
+    /**
+     * ext-amqp is an OPTIONAL extension: the amqp driver is one queue option
+     * among several (sync is the shipped default) and the package does not
+     * require it. These tests used to assume it was always present, so the
+     * GitLab pipeline failed with "tstore.queue.driver=amqp selected but
+     * ext-amqp is not loaded" raised from AmqpUploadQueue's own constructor.
+     *
+     * Skipping is the honest outcome, not a workaround: an absent optional
+     * extension is an ordinary configuration, and a test for it cannot assert
+     * anything in that environment. The rest of the suite still covers the
+     * default sync queue.
+     */
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        if (! extension_loaded('amqp')) {
+            self::markTestSkipped('ext-amqp is not loaded; the amqp queue driver is optional.');
+        }
+    }
+
     private function queue(): AmqpUploadQueue
     {
         return new AmqpUploadQueue([
