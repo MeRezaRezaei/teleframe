@@ -17,6 +17,7 @@ use MeRezaRezaei\Teleframe\Laravel\Console\AppCommand;
 use MeRezaRezaei\Teleframe\Laravel\Services\TeleframeClient;
 use MeRezaRezaei\Teleframe\Store\Schedules\NullSchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\Schedules\SchedulePublisher;
+use MeRezaRezaei\Teleframe\Store\Schedules\TemporalSchedulePublisher;
 use RuntimeException;
 
 /**
@@ -140,8 +141,8 @@ final class AppServiceProvider extends ServiceProvider
     /**
      * teleclient.app.schedules — the SchedulePublisher seam (design §5/§7):
      * 'null' (the shipped default, probe-only — install() reports
-     * 'skipped (null schedule driver)') or 'temporal' (wave 2 — not yet
-     * shipped, refused loud like the notify amqp driver posture).
+     * 'skipped (null schedule driver)') or 'temporal' (TemporalSchedulePublisher
+     * over the tstore schedules DSN, client injected lazily).
      */
     private function registerSchedules(Repository $config): void
     {
@@ -153,7 +154,10 @@ final class AppServiceProvider extends ServiceProvider
             }
 
             if ($driver === 'temporal') {
-                throw new RuntimeException('teleframe.app.schedules=temporal needs the wave-2 TemporalAppScheduler (the TemporalBackupScheduler pattern over the same SchedulePublisher seam) — null (probe-only) is the shipped default.');
+                return new TemporalSchedulePublisher(
+                    dsn: (string) ($config->get('teleframe.tstore.schedules_dsn') ?? '127.0.0.1:7233'),
+                    taskQueue: (string) ($config->get('teleframe.tstore.schedules_task_queue') ?? 'default'),
+                );
             }
 
             throw new RuntimeException("unknown app schedule driver \"{$driver}\" — expected null|temporal.");
