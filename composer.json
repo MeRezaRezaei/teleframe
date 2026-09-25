@@ -77,9 +77,6 @@
             "MeRezaRezaei\\Teleframe\\Schema\\Tests\\": "tests/Schema/"
         }
     },
-    "bin": [
-        "bin/teleframe"
-    ],
     "scripts": {
         "test": "phpunit",
         "stan": "phpstan.phar analyse -c phpstan.neon.dist",
@@ -90,6 +87,29 @@
             "@test",
             "@stan",
             "@smoke"
+        ]
+    },
+    "archive": {
+        "exclude": [
+            "/.brain",
+            "/.ledger",
+            "/.github",
+            "/.gitlab-ci.yml",
+            "/.gitattributes",
+            "/docs",
+            "/tests",
+            "/inspection-snapshot",
+            "/bin",
+            "/storage",
+            "/bootstrap",
+            "/examples",
+            "/phpstan.neon.dist",
+            "/phpunit.xml.dist",
+            "/composer.lock",
+            "/AGENTS.md",
+            "/CONTRIBUTING.md",
+            "/HANDOFF.md",
+            "/llms.txt"
         ]
     },
     "extra": {
