@@ -1,0 +1,123 @@
+index 5a7efcb..3a41886 100644
+--- a/src/api/gramjs/worker/types.ts
++++ b/src/api/gramjs/worker/types.ts
+@@ -51,11 +51,16 @@ export type WorkerMessageEvent = {
+   data: WorkerMessageData;
+ };
+ 
++export type RelayConfig = {
++  webLiveEndpoint?: string;
++  serverKey?: string;
++};
++
+ export type OriginPayload =
+   {
+     type: 'initApi';
+     messageId?: string;
+-    args: [ApiInitialArgs, LocalDb];
++    args: [ApiInitialArgs, LocalDb, RelayConfig?];
+   }
+   |
+   {
+index 8c56862..fff6350 100644
+--- a/src/api/gramjs/worker/connector.ts
++++ b/src/api/gramjs/worker/connector.ts
+@@ -3,7 +3,7 @@ import type { TypedBroadcastChannel } from '../../../util/browser/multitab';
+ import type { ApiError, ApiInitialArgs, ApiOnProgress, OnApiUpdate } from '../../types';
+ import type { LocalDb } from '../localDb';
+ import type { MethodArgs, MethodResponse, Methods } from '../methods/types';
+-import type { OriginPayload, ThenArg, WorkerMessageEvent } from './types';
++import type { OriginPayload, RelayConfig, ThenArg, WorkerMessageEvent } from './types';
+ 
+ import { DEBUG, IGNORE_UNHANDLED_ERRORS } from '../../../config';
+ import { IS_TAURI } from '../../../util/browser/globalEnvironment';
+@@ -73,6 +73,19 @@ export function initApiOnMasterTab(initialArgs: ApiInitialArgs) {
+   });
+ }
+ 
++/**
++ * Relay config handed to the GramJS worker when it initializes. Read on the
++ * main thread, where window globals and build-time env values are available;
++ * the worker scope cannot see either, so the worker entry applies these to
++ * its own `globalThis` before any connection is made.
++ */
++function collectRelayConfig(): RelayConfig | undefined {
++  const webLiveEndpoint = (globalThis as { TELEGRAM_WEB_LIVE_ENDPOINT?: string }).TELEGRAM_WEB_LIVE_ENDPOINT
++    || import.meta.env.VITE_TELEGRAM_WEB_LIVE_ENDPOINT || undefined;
++  const serverKey = (globalThis as { TELEGRAM_WEB_RELAY_SERVER_KEY?: string }).TELEGRAM_WEB_RELAY_SERVER_KEY;
++  return webLiveEndpoint || serverKey ? { webLiveEndpoint, serverKey } : undefined;
++}
++
+ let updateCallback: OnApiUpdate;
+ 
+ let localApiRequestsQueue: { fnName: any; args: any; deferred: Deferred<any> }[] = [];
+@@ -111,7 +124,7 @@ export function initApi(onUpdate: OnApiUpdate, initialArgs: ApiInitialArgs) {
+ 
+   return makeRequest({
+     type: 'initApi',
+-    args: [initialArgs, savedLocalDb],
++    args: [initialArgs, savedLocalDb, collectRelayConfig()],
+   }).then(() => {
+     isInited = true;
+ 
+index 2a8291c..c31b0db 100644
+--- a/src/api/gramjs/worker/worker.ts
++++ b/src/api/gramjs/worker/worker.ts
+@@ -54,6 +54,17 @@ onmessage = ({ data }: OriginMessageEvent) => {
+     switch (payload.type) {
+       case 'initApi': {
+         const { messageId, args } = payload;
++        const relay = args[2];
++        if (relay) {
++          const relayGlobals: Record<string, unknown> = {};
++          if (relay.webLiveEndpoint) {
++            relayGlobals.TELEGRAM_WEB_LIVE_ENDPOINT = relay.webLiveEndpoint;
++          }
++          if (relay.serverKey) {
++            relayGlobals.TELEGRAM_WEB_RELAY_SERVER_KEY = relay.serverKey;
++          }
++          Object.assign(globalThis, relayGlobals);
++        }
+         initApi(onUpdate, args[0], args[1]).then(() => {
+           if (messageId) {
+             sendToOrigin({
+index 520fc11..1e40caa 100644
+--- a/src/lib/gramjs/crypto/RSA.ts
++++ b/src/lib/gramjs/crypto/RSA.ts
+@@ -38,15 +38,17 @@ function getRelayServerKey() {
+   return BAKED_RELAY_SERVER_KEY;
+ }
+ 
+-function addRelayServerKey(keys: Map<bigint, { n: bigint; e: number }>) {
+-  const relayKey = getRelayServerKey();
+-  if (relayKey) {
+-    keys.set(relayKey.fingerprint, { n: relayKey.n, e: relayKey.e });
++class RelayAwareServerKeys extends Map<bigint, { n: bigint; e: number }> {
++  override get(fingerprint: bigint) {
++    const relayKey = getRelayServerKey();
++    if (relayKey) {
++      this.set(relayKey.fingerprint, { n: relayKey.n, e: relayKey.e });
++    }
++    return super.get(fingerprint);
+   }
+-  return keys;
+ }
+ 
+-export const SERVER_KEYS = addRelayServerKey([
++export const SERVER_KEYS = new RelayAwareServerKeys([
+   {
+     fingerprint: BigInt('-3414540481677951611'),
+     n: BigInt(
+@@ -71,10 +73,7 @@ export const SERVER_KEYS = addRelayServerKey([
+     ),
+     e: 65537,
+   },
+-].reduce((acc, { fingerprint, ...keyInfo }) => {
+-  acc.set(fingerprint, keyInfo);
+-  return acc;
+-}, new Map<bigint, { n: bigint; e: number }>()));
++].map(({ fingerprint, ...keyInfo }) => [fingerprint, keyInfo] as const));
+ 
+ /**
+  * Encrypts the given data known the fingerprint to be used
+

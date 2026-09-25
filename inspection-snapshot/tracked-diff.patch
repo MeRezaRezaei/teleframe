@@ -1,0 +1,2368 @@
+diff --git a/bin/build-tgweb.sh b/bin/build-tgweb.sh
+index 9ba503c4..301574b2 100755
+--- a/bin/build-tgweb.sh
++++ b/bin/build-tgweb.sh
+@@ -17,9 +17,11 @@
+ # Optional:
+ #   TGWEB_REPO   upstream clone URL            (default: https://github.com/Ajaxy/telegram-tt)
+ #   TGWEB_BRANCH branch/tag to build           (default: master)
+-#   TELEGRAM_WEB_LIVE_ENDPOINT  relay endpoint baked into the bundle so the
+-#                               client connects through the package's relay
+-#                               (e.g. wss://relay.example.com/apiws).
++#   TELEGRAM_WEB_LIVE_ENDPOINT  relay endpoint baked into dist/relay-bootstrap.js
++#                               (same-origin file, referenced by <script src>
++#                               before the module script — CSP 'self'-safe)
++#                               so the client connects through the package's
++#                               relay (e.g. wss://relay.example.com/apiws).
+ #   TG_DC_HOST                  bare-host alias for TELEGRAM_WEB_LIVE_ENDPOINT
+ #                               (e.g. relay.example.com → wss://relay:443/apiws).
+ #   TELEGRAM_WEB_ENABLED=1  export into the environment after building so the
+@@ -67,6 +69,24 @@ TELEGRAM_WEB_RELAY_SERVER_KEY_N="${TELEGRAM_WEB_RELAY_SERVER_KEY_N:-}" \
+ TELEGRAM_WEB_RELAY_SERVER_KEY_E="${TELEGRAM_WEB_RELAY_SERVER_KEY_E:-}" \
+ npm run build:production
+ 
++echo ">> baking runtime relay globals into dist/relay-bootstrap.js"
++# The stock CSP meta (script-src 'self' 'wasm-unsafe-eval' …) blocks inline
++# scripts, so the relay globals live in a same-origin file referenced via
++# <script src> instead of an inline <script>. Idempotent on re-run.
++RELAY_BOOTSTRAP=''
++if [ -n "${TELEGRAM_WEB_LIVE_ENDPOINT:-}" ]; then
++  RELAY_BOOTSTRAP="${RELAY_BOOTSTRAP} globalThis.TELEGRAM_WEB_LIVE_ENDPOINT='${TELEGRAM_WEB_LIVE_ENDPOINT}';\n"
++fi
++if [ -n "${TELEGRAM_WEB_RELAY_SERVER_KEY_FP:-}" ] && [ -n "${TELEGRAM_WEB_RELAY_SERVER_KEY_N:-}" ]; then
++  RELAY_BOOTSTRAP="${RELAY_BOOTSTRAP} globalThis.TELEGRAM_WEB_RELAY_SERVER_KEY='${TELEGRAM_WEB_RELAY_SERVER_KEY_FP}:${TELEGRAM_WEB_RELAY_SERVER_KEY_N}:${TELEGRAM_WEB_RELAY_SERVER_KEY_E:-65537}';\n"
++fi
++if [ -n "$RELAY_BOOTSTRAP" ]; then
++  if ! grep -q 'relay-bootstrap.js' dist/index.html; then
++    printf '%b' "$RELAY_BOOTSTRAP" > dist/relay-bootstrap.js
++    sed -i "s|<script type=\"module\" crossorigin|<script src=\"./relay-bootstrap.js\"></script><script type=\"module\" crossorigin|" dist/index.html
++  fi
++fi
++
+ echo
+ echo ">> built: $(pwd)/dist"
+ echo "   serve it under Laravel with:"
+diff --git a/bin/standalone-smoke.php b/bin/standalone-smoke.php
+index b28b37fc..078af044 100644
+--- a/bin/standalone-smoke.php
++++ b/bin/standalone-smoke.php
+@@ -380,6 +380,14 @@ $checks = [
+         return Update::fromBus(['_' => 'x'], 1) instanceof Update
+             && $dispatcher instanceof UpdateDispatcher;
+     },
++    'Handler registry singleton shares ONE table per process' => static function (): bool {
++        HandlerRegistry::reset();
++        $a = HandlerRegistry::instance();
++        $b = HandlerRegistry::instance();
++        $a->onMessage('App\\HotHandler');
++
++        return $a === $b && $b->count() === 1;
++    },
+     'FakeRunningMode drives the REAL pipeline plain-PHP' => static function (): bool {
+         $registry = new HandlerRegistry;
+         $fired = 0;
+diff --git a/docs/handlers.md b/docs/handlers.md
+index a77b5e73..a48b626a 100644
+--- a/docs/handlers.md
++++ b/docs/handlers.md
+@@ -156,7 +156,7 @@ Plain-PHP hosts can run the same pipeline with `FakeDispatcher`:
+ use MeRezaRezaei\Teleframe\Handler\{\HandlerRegistry, Pipeline, InMemoryCache};
+ use MeRezaRezaei\Teleframe\Testing\FakeDispatcher;
+ 
+-$registry = new HandlerRegistry();
++$registry = HandlerRegistry::instance();   // one shared table per process
+ $registry->onMessage(static function (Update $u): void { /* ... */ });
+ 
+ $fake = new FakeDispatcher(
+@@ -176,4 +176,169 @@ eliminator); only transport is faked.
+ `ingest()`, `ingestResponse()`, `onMessage()`, `on()`, `run()`, `user()`,
+ `chat()`, `channel()`, `route()`, `backup()`, `schemaLayer()`, `send()`.
+ Anything not surfaced forwards one hop to the owning module (`__call`).
+-Everything delegates to the package's real singletons via PSR-11.
+\ No newline at end of file
++Everything delegates to the package's real singletons via PSR-11.
++
++## 6. Observing & reacting programmatically
++
++A first-class observe/react surface for company apps: subscribe to an
++**account-scoped** stream, and toggle *listen / ignore* per peer in real time
++— all through the facade, all through the same handler pipeline.
++
++```php
++use MeRezaRezaei\Teleframe\Teleframe;
++use MeRezaRezaei\Teleframe\Handler\Update;
++
++$teleframe = app(Teleframe::class);
++
++// react only to updates that land under account 7 (company account)
++$teleframe->observe(7, function (Update $u) {
++    // $u->accountId === 7 here; frames from other accounts never reach you
++});
++
++// '*' = every account
++$teleframe->observe('*', function (Update $u) {
++    // every stored update, any tenant
++});
++
++// real-time listen/ignore toggle for one (account, peer) pair
++$teleframe->ignore(7, peerType: 2, peerId: 445003); // channel 445003 → store_only
++```
++
++### Account scoping
++
++`observe($accountId, $handler, $priority)` registers an
++`onMessage`-style `*` handler (same priority ordering, echo elimination,
++replay dedup, first-match-wins) whose wrapped dispatch first checks
++`Update->accountId` against the scope and skips on mismatch. Scope `'*'`
++matches every account. Handler forms match the rest of the substrate: a
++closure `function (Update $update): void`, a container-addressable invokable
++class name, or a `[Class::class, 'method']` pair. The observed handler flows
++the REAL pipeline; the DI-shaped parameter receiving is the dispatcher's.
++
++If you register several overlapping observers, remember the substrate's
++first-match-wins contract — only the highest-priority registration sees a
++given update, so register one observer per scope (or tune `$priority`).
++
++### Listen/ignore in real time
++
++`ignore($accountId, $peerType, $peerId)` writes a `tg_update_routing` row in
++mode `store_only` (default peer `0` = the whole account): the ingest event
++path stops emitting app events for that peer while the final truth is still
++stored — the notify/log-channel case. It is best-effort: it acts only when
++the host exposes the DB + event-dispatcher seam (a full Laravel app), and is
++a documented no-op on a plain-PHP container. The `RoutingSettingsObserver`
++picks the write up and fans `RoutingSettingsChanged`, so a running daemon
++re-reads the decision without restart.
++
++### The company-account use-case
++
++One account, per-peer control:
++
++```php
++$teleframe->observe(7, OrderHandler::class);   // react to store messages
++$teleframe->ignore(7, 3, 445003);              // but never to the notify channel
++// flip it later — live, no restart
++$teleframe->ignore(7, 1, 501558149);           // mute a user too
++```
++
++## 7. Hot-reload live-account orchestration
++
++The company-account live driver: `tf_accounts` is the DB registry of what the
++daemon drives, `tg:bus:reload` is the bell, and the lifecycle events + the
++per-peer routing rows turn an operator edit into live behavior with **zero
++restart**.
++
++### Lifecycle events: `AccountAdded` / `AccountRemoved` / `BotAdded`
++
++A `TfAccount` row (table `tf_accounts`) is the live "which account/bot is
++managed" answer. The model wires `AccountLifecycleObserver` through its own
++`booted()` hook — no provider registration, a host that never loads the model
++pays nothing. After every create/update/delete the observer (1) publishes a
++best-effort reload signal on `StreamSchema::RELOAD_CHANNEL`
++(`tg:bus:reload`) and (2) dispatches a lifecycle event through the app's
++event dispatcher:
++
++```php
++// the reload payload a listening daemon reads (kind 'accounts'):
++['kind' => 'accounts', 'account_id' => 501558149, 'change' => 'added']
++// change: 'added' (created) | 'changed' (updated, re-announced) | 'removed'
++
++// the dispatched events — kind rides ON the payload, no type-switching:
++//   kind 'account' → AccountAdded($accountId, 'account', $label, $change)
++//   kind 'bot'     → BotAdded($accountId, $label, $change)   // instanceof AccountAdded
++//   removal        → AccountRemoved($accountId, $kind, $label, 'removed')
++```
++
++All three are plain DTOs (public readonly fields, plain-PHP constructible,
++dispatchable through any `Illuminate\Contracts\Events\Dispatcher`). Subscribe
++with a plain listener:
++
++```php
++Event::listen(AccountAdded::class, function (AccountAdded $event) {
++    if ($event->isBot()) { /* a BotAdded also lands here */ }
++    // $event->accountId(), $event->kind(), $event->label, $event->change
++});
++Event::listen(AccountRemoved::class, function (AccountRemoved $event) {
++    // a managed account/bot just left the set
++});
++```
++
++Best-effort by contract (mirrors `RoutingSettingsObserver`): a host with no
++working bus redis still gets every event — only the publish is skipped, and a
++`RuntimeException` mid-publish is swallowed so an account write is never a
++hard failure. Seam-proven by `tests/Control/AccountLifecycleObserverTest.php`
++and `tests/Laravel/Models/TfAccountTest.php`.
++
++### Registry vs bootstrap seed
++
++`tf_accounts` (migration
++`2026_09_22_000100_create_tf_accounts_table.php`) carries one row per
++Telegram account_id: `id` (the Telegram account_id, NOT auto-increment),
++`label`, `dc_id`, `port`, `kind` (`'account'` | `'bot'`), `enabled`, and
++`session_ref` — deliberately OPAQUE (a reference into the vault/host session
++resolver, NEVER a session string; no code path reads or resolves it).
++
++`config('teleframe.daemon.accounts')` remains the **bootstrap seed**. When
++`tf_accounts` has enabled rows, `DaemonCommand::resolveAccounts` makes the
++registry the LIVE set: the seed only supplies dialable credentials
++(`session_string`, `api_id`, `api_hash`) for the ids the registry lists. A
++registry row with no matching seed entry is warned and skipped until a
++`session_ref → SessionData` resolver exists (a documented `@todo` in
++`DaemonCommand`). An empty or unmigrated table falls back to the seed
++governing as-is — no behavior change on legacy hosts.
++
++### The end-to-end hot toggle (observe/ignore + per-peer routing)
++
++The listen/ignore decision is a `tg_update_routing` row; the ingest seam
++re-reads it live. `Teleframe::observe()` / `ignore()` (§6) are the
++programmatic faces; an operator editing the DB flows the same wire:
++
++1. **The operator flips a rule row** in `tg_update_routing` (or calls
++   `$teleframe->ignore($accountId, $peerType, $peerId)`, which writes
++   `store_only`). `RoutingSettingsObserver` picks the write up, refreshes the
++   Redis-2 cache `tg:routing:rules:{account}` from the DB, dispatches
++   `RoutingSettingsChanged`, and publishes kind `'routing'` on
++   `tg:bus:reload`.
++2. **The running daemon's ingest seam answers from the cache.** The
++   `MirrorIngesterFactory` seam builds an `UpdateRouter` over the cache —
++   cache-first, DB source-of-truth fallback — so the next update for that
++   (account, peer) is classified `act_on` (store + emit) or `store_only`
++   (store silently) with zero restart.
++3. **The event stream switches.** `RoutingEventGateway` emits `UpdateStored`
++   only for `act_on` peers, so your `observe()`'d handlers are the ones that
++   react; an unmarked peer stays `store_only` by default.
++
++Wiring pinned by `tests/Ingest/MirrorIngesterFactoryRoutingCacheTest.php`
++(cache wins over a flipped DB underneath the already-built seam; `refresh()`
++reaches the seam live; the null-cache path still routes from the DB) and
++`tests/Handler/ObserveApiTest.php`.
++
++> **Account list branch IS live (Cycle 5, item 1):** a `tg:bus:reload`
++> kind `'accounts'` payload IS consumed — `DaemonCommand` arms a reload watch
++> (`armReloadWatch`/`noteReloadPayload`) and `reseatAccounts()` diffs each
++> rotation via the pure `planReseat`, seating/stopping workers without a
++> restart (`src/Teleframe/Daemon/Daemon.php` holds a mutable seat set;
++> `src/Laravel/Console/DaemonCommand.php`; proof
++> `tests/Control/DaemonLiveReseatTest.php`). Remaining `@todo`: a
++> `session_ref → SessionData` resolver (never a session string) — registry
++> rows lacking seed credentials are warned + skipped until it lands.
+\ No newline at end of file
+diff --git a/docs/verbatim-coverage.md b/docs/verbatim-coverage.md
+index 6fe09859..a81b0580 100644
+--- a/docs/verbatim-coverage.md
++++ b/docs/verbatim-coverage.md
+@@ -6,7 +6,7 @@ Maintained per the verbatim-goal-anchoring skill. Sources searched 2026-09-20 du
+ 
+ | Source | Location | Status | Notes |
+ |---|---|---|---|
+-| opencode main sessions (canonical) | `~/.local/share/opencode/opencode.db` | done | 66 core teleframe/tgweb sessions in the teleframe dirs (55 in `projects/teleframe`, 1 `teleframe-psr3`, 1 `teleframe-automation-6-run-47`, 9 `teleframe-automation-7-run-48`; 6762 msgs / 29223 parts), PLUS 5 teleframe-origin main-agent sessions: `ses_f9ab17d2d` (`/home/me`, 2026-09-03), `ses_f948ee367` (`projects/tele`, 09-04→09-09), `ses_f7a16fc6` (`projects/tele`, 09-09), `ses_f79ac6da8` (fork of f7a16fc6, 09-09), `ses_f41d0a883` (`projects/teleframe`, 09-20). 282 verbatim entries 2026-09-03 → 2026-09-20 (16 days). |
++| opencode main sessions (canonical) | `~/.local/share/opencode/opencode.db` | done | 66 core teleframe/tgweb sessions in the teleframe dirs (55 in `projects/teleframe`, 1 `teleframe-psr3`, 1 `teleframe-automation-6-run-47`, 9 `teleframe-automation-7-run-48`; 6762 msgs / 29223 parts), PLUS 5 teleframe-origin main-agent sessions: `ses_f9ab17d2d` (`/home/me`, 2026-09-03), `ses_f948ee367` (`projects/tele`, 09-04→09-09), `ses_f7a16fc6` (`projects/tele`, 09-09), `ses_f79ac6da8` (fork of f7a16fc6, 09-09), `ses_f41d0a883` (`projects/teleframe`, 09-20). 282 verbatim entries 2026-09-03 → 2026-09-20 (16 days); 284 with the 2026-09-22 live session (17 days). |
+ | opencode subagent sessions | same db | excluded | agent `general`/`explore`/`goal-verify` dispatch prompts + reports are agent-authored, not user verbatim (ruling §5). |
+ | repo-side vision verbatim | `docs/verbatims/teleframe-vision.md` | done | raw framework-vision text, committed `6be43eb5` (2026-09-13); referenced, not duplicated. |
+ | codeg classic | `~/.local/share/codeg/codeg.db` | mirror | mirror-only db (no message table). 11 conversations bound to teleframe folders (8 `teleframe` + 1 `psr3` + 1 `automation-6` + 1 `automation-7`; the 2 largest ids 247/248 hold 164/220 msgs); their `external_ids` point at opencode.db sessions — duplicates of the canonical source, ZERO unique verbatim. |
+@@ -36,6 +36,7 @@ Maintained per the verbatim-goal-anchoring skill. Sources searched 2026-09-20 du
+ | 2026-09-18 | 1 | 2 | done (4 pty_exited blocks removed) |
+ | 2026-09-19 | 1 | 1 | done |
+ | 2026-09-20 | 3 | 36 | done — appends while the day is ongoing |
++| 2026-09-22 | 1 | 2 | done (live main-agent session; 2 entries: singleton-handler constraint; Redis-two recon + company-account vision — Cycle 4, §2d) |
+ 
+ ## 2c. 2026-09-20/21 control-layer chain ("sit in the middle") — relay seam
+ 
+@@ -75,9 +76,25 @@ The new verbatim (docs/verbatim.md tail) decomposes into these chunks:
+ | S9 | Upload queue or no-queue; RabbitMQ queue (baremetal) | done ✓W5 (SyncUploadQueue + AmqpUploadQueue, tstore.upload) |
+ | S10 | Temporal schedules (baremetal) | done ✓W8 (SchedulePublisher seam + NullSchedulePublisher bound; TemporalSchedulePublisher in agent D wave) |
+ | S11 | Update-handler substrate + single-shot Telegram usable for all of it | done ✓W6/W7/W9 (StoreService handler helper, CLI one-shot, `UpdateStoredTstoreListener`; single-shot semantics proven by test) |
+- |
++|
+ 
+-Total: **282 entries, 16 message-days** (2026-09-03 → 2026-09-20), all byte-verified against the DB (zero diffs after the F fix pass).
++## 2d. 2026-09-22 company-account directive (live main-agent session, ~23:xx UTC) — NEW chain
++
++The 2026-09-22 verbatim (docs/verbatim.md tail, 2 entries: the singleton
++constraint; the Redis-two recon + "handle a telegram account for the rest of a
++compnay" vision) decomposes into these chunks:
++
++| # | Chunk | Status |
++|---|---|---|
++| H1 | HandlerRegistry singleton — one table per process (`HandlerRegistry::instance()`), Laravel binding delegates, late `on()`/`onMessage()` registrations hot (dispatch reads the table live) | done ✓ Cycle 4 (composer verify 1367, smoke exit 0) |
++| H2 | Redis-two recon — the 2026-09-14 routing layer IS the real-time listen/ignore control (`tg:bus:reload`, `tg:routing:rules:{account}` hash, `UpdateRouter` cache-first / DB fallback, `RoutingEventGateway`, `RoutingSettingsObserver` → `RoutingSettingsChanged`) | done ✓ Cycle 4 |
++| H3 | Redis-two seam proof — `tests/Ingest/MirrorIngesterFactoryRoutingCacheTest.php`: cache reaches the daemon ingest seam (fresh mode after refresh, no DB hit — spy), null-cache BC path routes from DB truth | done ✓ Cycle 4 (phpunit 1376 OK) |
++| H4 | Company-account observe/react surface — `Teleframe::observe()`/`ignore()`, `docs/handlers.md` §6, `tests/Handler/ObserveApiTest.php` | done ✓ Cycle 4 |
++| H5 | Account/bot lifecycle hot events — `tf_accounts` registry + `TfAccount` + migration, `AccountLifecycleObserver` (`AccountAdded`/`AccountRemoved`/`BotAdded` + best-effort `tg:bus:reload` kind 'accounts' publish), `tests/Control/AccountLifecycleObserverTest.php` + `tests/Laravel/Models/TfAccountTest.php` | done ✓ Cycle 4/5 |
++| H6 | Live daemon re-seat on `tg:bus:reload` 'accounts' — mutable worker set, zero restart | done ✓ Cycle 5 (item 1) — `src/Teleframe/Daemon/Daemon.php` mutable seat set (`seat`/`unseat`/`seatedIds`), `DaemonCommand::reseatAccounts()` per-rotation diff (`planReseat`), `tests/Control/DaemonLiveReseatTest.php` 6 tests; `session_ref → SessionData` resolver `@todo` remains |
++| H7 | Redis-two LIVE hot-reload proof against a running daemon | done ✓ Cycle 5 (item 3) — `tests/Ingest/HotReloadLiveTest.php` (live-gated `TF_REDIS_TWO_LIVE=1`) + `bin/live-hot-reload-proof.php` PASS 15 assertions against real Redis; evidence `docs/evidence/2026-09-22-redis-two-live-proof.md` |
++
++Total: **284 entries, 17 message-days** (2026-09-03 → 2026-09-22), all byte-verified against the DB (zero diffs after the F fix pass).
+ 
+ ## 3. Fork / duplicate sessions
+ 
+diff --git a/docs/verbatim-goals.md b/docs/verbatim-goals.md
+index 82064d52..39284c52 100644
+--- a/docs/verbatim-goals.md
++++ b/docs/verbatim-goals.md
+@@ -127,4 +127,133 @@ files). Coverage ledger: `docs/verbatim-coverage.md`.
+         computed (FP `8997228313209792419`, E `65537`) from
+         `/tmp/orch-waveC/vault-relay-key.pem`; harness `teleframe-app`
+         guard-free (2026-09-21 directive) with real managed vault session —
+-        E2E is actionable.
+\ No newline at end of file
++        E2E is actionable.
++      - Relay-bake thread (2026-09-22, in progress): patches 0001..0003
++        (getDC host override, relay server key, relay-config init channel)
++        replay clean HEAD→tree (TREES_IDENTICAL); rebuild produced
++        `dist/index.html` with `globalThis.TELEGRAM_WEB_LIVE_ENDPOINT` +
++        `TELEGRAM_WEB_RELAY_SERVER_KEY` bootstrap and worker
++        `worker-DkRy9E7g.js` carrying the runtime key gate — `/tg` now dials
++        `ws://127.0.0.1:8767/apiws` with the vault RSA on first connect
++        (browser E2E remains).
++
++## Cycle 4 — Company-wide account: hot reload + programmatic listen/react
++
++- [ ] **2026-09-22 directive: singleton handler + Redis-two recon + company-
++      account programmability.** Verbatim slice (2026-09-22, full): *"the
++      handler is a singale ton … it must be unelsss things will not work
++      properly and also the handler should hot load acocunts and bots and
++      anything codes work with"* **and** *"search for the redis hot reload two
++      connection i told my agent to make it before … the fact is it is going to
++      handle a telegram account for the rest of a compnay and for this for its
++      package we need a lot of hot relaod things that lets the app to program
++      for listening for event s of telegram and react or observe for update
++      etc"*.
++      - Objective: make the package the live driver of ONE company telegram
++        account with a program/(watch/observe/ignore) surface on top of the
++        hot-reload substrate — no restarts, real-time listen/ignore and react.
++      - Sub-items:
++        - [x] **HandlerRegistry singleton** — `instance()` one table per
++              process; Laravel binding delegates; late `on()`/`onMessage()`
++              registrations are hot (dispatch reads the table live). Gates:
++              composer verify 1367 OK, smoke exit 0 (2026-09-22).
++        - [x] **Redis-two hot-reload recon** — `tg:bus:reload` +
++              `tg:routing:rules:{account}` cache, `UpdateRouter` (cache-first /
++              DB fallback), `RoutingEventGateway`, `RoutingSettingsObserver`,
++              `RoutingSettingsChanged` — the real-time listen/ignore layer IS
++              shipped (from the 2026-09-14 verbatim).
++        - [x] **Redis-two hot-reload proof** — seam-level regression landed:
++              `tests/Ingest/MirrorIngesterFactoryRoutingCacheTest.php`
++              (2 tests / 11 assertions): cache wiring reaches the daemon
++              ingest seam (fresh mode after refresh, no DB hit — spy) + the
++              null-cache BC path routes from DB truth. `Teleframe::ignore()`
++              now writes `store_only` (observe API). phpunit 1376 OK.
++        - [ ] **Account/bot lifecycle hot events** (`AccountAdded`/`Removed`)
++              on daemon/account discovery + reload publish → daemon
++              auto-registration of routes for new accounts/bots.
++        - [x] **Programmatic observe()/react surface** — `Teleframe::observe(
++              accountId|'*', handler)` (account-scoped onMessage) +
++              `Teleframe::ignore(account, peerType, peerId)` (best-effort
++              `store_only` row); docs `docs/handlers.md` §6; 7 tests in
++              `tests/Handler/ObserveApiTest.php`; suite 1376 OK, smoke 0.
++      - Success criteria: an operator toggles one peer to `act_on`/`store_only`
++        in the DB and a running daemon re-reads via `tg:bus:reload` with zero
++        restart (live proof, not just unit tests); adding an account triggers
++        auto-registered routes; company-app code reacts to `UpdateStored`
++        events programmatically through the documented surface.
++
++## Cycle 5 — numbered execution list (2026-09-22, user directive: "add a 1 to a 5 to verbatim and start doing them")
++
++- [x] **1 — Daemon live re-seat on reload.** DONE — `src/Teleframe/Daemon/Daemon.php`
++      mutable seat set (`seat`/`unseat`/`seatedIds`, no-op re-seat = no
++      reconnect; 26-line rule kept), `DaemonCommand` `buildDaemon` +
++      `armReloadWatch`/`noteReloadPayload` (kind 'accounts',
++      JSON_THROW_ON_ERROR) + per-rotation `reseatAccounts` via pure
++      `planReseat`; `WORKER_FACTORY_KEY` seam fixed. Proof:
++      `tests/Control/DaemonLiveReseatTest.php` 6 tests. `composer verify`
++      1400 OK, phpstan 0, pint 536, smoke exit 0. `@todo` remaining:
++      `session_ref → SessionData` resolver (never a session string).
++- [x] **2 — Bots + "anything codes work with" hot-load.** DONE —
++      `Teleframe::observe(..., int $kind)` with `KIND_ANY/KIND_ACCOUNT/KIND_BOT`
++      (DB-less → accept-all, no crash); `HandlerRegistry::on()`/`onMessage()`
++      optional `?string $tag` (additive, default behavior unchanged) + `Handler`
++      carries it; `tests/Handler/ObserveBotKindTest.php` 5 tests.
++      `tests/Handler/` 141 OK.
++- [x] **3 — Redis-two live hot-reload proof.** DONE — live-gated
++      `tests/Ingest/HotReloadLiveTest.php` (`TF_REDIS_TWO_LIVE=1`) +
++      plain-PHP `bin/live-hot-reload-proof.php`; PASS 15 assertions against
++      real Redis (seed act_on → observer refresh → flip store_only → SAME
++      router answers store_only, stream switched, dedicated hash cleaned;
++      evidence `docs/evidence/2026-09-22-redis-two-live-proof.md`).
++- [x] **4 — Cycle-3 browser-render E2E (server side).** PROVEN — stack live
++      (web 8765 | vault relay 8767), `/tg` 200, bridge seated, dist bootstrap
++      globals present, `ws-vault-probe.php` exit 0 with vault RSA FP
++      `7cdc937b43f4e7a3`; browser-VISIBLE render + switch UX remain
++      human-in-browser steps (evidence `docs/evidence/2026-09-22-cycle3-e2e.md`).
++- [x] **5 — Docs/ledger/report ship.** DONE — `docs/handlers.md` §7
++      hot-reload live-account orchestration (+ corrected "gap" → live daemon
++      re-seat), coverage ledger H1-H7 done, `docs/verbatim-report.md` Cycles 3-5
++      status (daemon re-seat truth corrected post-fan-in).
++
++## Cycle 6 — Laravel-session scoped read-only client (2026-09-22, user directive)
++
++- [ ] **The embedded tgweb client keeps its default standalone behaviour; the
++       Laravel host scopes it per Laravel user session, and every Laravel-user
++       access to the managed telegram/bot accounts is READ-ONLY.**
++      Verbatim slice: *"this clint of telegram is a seprate thing and this
++      means it has defult behaviour but we should manage to let it work with
++      laravel user sesssion since after all we are going to use it in laravel
++      and limit it using this like later on i am telling you this user of
++      laravel should only have read only acces to this telgram account or that
++      bot account so what you should do is exactly make the system to let it
++      work with this logic"*.
++      - Objective: the client is a separate default-behaviour thing; do NOT
++        mutate its internals to carry auth — instead bind it to the Laravel
++        user session at the host boundary (route/authz + relay seam), and
++        enforce read-only (view/observe only) for Laravel users against the
++        company telegram/bot accounts.
++      - Success criteria: authenticated Laravel user opens `/tg` over the vault
++        terminal, sees the account read-only (no send / no destructive RPCs
++        possible through any client path); relay seam refuses write/state-
++        changing traffic under a Laravel-user scope; still functional as a
++        standalone client outside Laravel; gates green.
++      - Reality it faces: `/tg` still fails to RENDER E2E in the browser —
++        PC-1 page-load 404s + CSP fatal were fixed (trailing-slash 301 +
++        external `relay-bootstrap.js`); NEW browser console showed the app
++        boots but the WS relay dial fails: `PromisedWebSockets` Socket
++        127.0.0.1 closed 1006 → GramJS falls back to HTTP MTProto
++        `https://127.0.0.1/apiw1` (no port) → Not connected.
++        **ROOT CAUSE FOUND + FIXED (2026-09-22):** the relay never threaded
++        the account `dc_id` as `defaultDcId` into `WebSocketRelayServer`
++        (`RelayCommand.php:70` built it with `null`). The vendored GramJS
++        writes a RANDOM 16-bit dc-id in its obfuscated2 header (bytes 60-62,
++        only ~150/65536 land in 1..150), so `resolveDcId()` aborted serveOnce
++        with no close frame → browser 1006 → HTTP fallback to a portless
++        `https://127.0.0.1/apiw1` (stock GramJS drops the patched port, and
++        the relay exposes no HTTP leg — downstream noise). Fix: thread
++        `$dcId` into `WebSocketRelayServer($defaultDcId)`; transport already
++        had the fallback. Gates: composer verify 1407 OK, phpstan 0, smoke 0.
++        Live: vault probe vs restarted 8767 PASS (resPQ + FP
++        `7cdc937b43f4e7a3`), `RelayActiveAccount::switchTo(ana#1)` seeded
++        (gen 1). Remaining: browser SW cleanse + hard reload, then the
++        Cycle-6 Laravel-session read-only scoping.
+\ No newline at end of file
+diff --git a/docs/verbatim-report.md b/docs/verbatim-report.md
+index 2a0bec86..b2fa1353 100644
+--- a/docs/verbatim-report.md
++++ b/docs/verbatim-report.md
+@@ -182,4 +182,77 @@ somewhere that i can retrive it later … made in the telegram app …".
+ - `php bin/standalone-smoke.php` exit 0, **45 checks** incl.
+   `RelayFactory::bridgeFor builds a lazy frame-dial bridge without resolving
+   the vault` and `RelayFrameDialBridge constructs + seats a pump without
+-  dialing`.
+\ No newline at end of file
++  dialing`.
++
++## Cycles 3-5 status (2026-09-22)
++
++The company-account lane (Cycle 4) and its numbered execution list (Cycle 5)
++were audited as of 2026-09-22. Shipped: the singleton-handler constraint, the
++programmatic observe/ignore surface, the account/bot lifecycle hot events +
++`tf_accounts` registry, and the Redis-two reload seam (unit-proven). The
++Cycle-3 browser-render E2E is **server-proven** but the human-in-the-browser
++render/switch check remains open; two Cycle-4/5 gaps are honest and
++deliberately un-blocked: the daemon live re-seat (a documented `@todo`) and a
++LIVE (not unit) Redis-two reload proof. `docs/verbatim.md`'s 2026-09-22 index
++row (1 session · 2 entries) is consistent and was left untouched — Cycles 3-5
++added no new verbatim entries.
++
++- **Browser-render E2E (Cycle 3): server-proven; browser render still open.**
++  `docs/evidence/2026-09-22-cycle3-e2e.md` (operator-restarted stack):
++  `/tg` → 200 on 8765 with the vault RSA + `ws://127.0.0.1:8767/apiws` baked
++  into the served body (dist worker `worker-DkRy9E7g.js`); bridge API →
++  `{"ok":true,"account_id":1,"dc_id":1,"bridge":"seated","dialed":false}`;
++  8767 vault-terminal answered a genuine engine-built obfuscated2 client with
++  `resPQ 0x05162463` carrying fingerprint `7cdc937b43f4e7a3` (exit 0).
++  Remaining (only provable in a browser, not via curl): `/tg` renders a real
++  vault account's chats with NO stock QR/phone login, and
++  `POST accounts/{id}/switch` re-seats the terminal (generation bump) with the
++  switch menu following. Optional live-gated `VaultTerminalLiveTest` (skips by
++  default) exists.
++- **Singleton + observe/ignore + account lifecycle: shipped.** The
++  singleton-handler constraint is met — `HandlerRegistry::instance()` is the
++  one table per process, the Laravel binding delegates, and late
++  `on()`/`onMessage()` registrations are hot (dispatch reads the table live).
++  `Teleframe::observe()` / `ignore()` (§6) + `tests/Handler/ObserveApiTest.php`
++  (7 tests). Account lifecycle shipped: `tf_accounts` registry + `TfAccount`
++  model (+ migration `2026_09_22_000100_create_tf_accounts_table.php`,
++  `session_ref` opaque — never a session string) + `AccountLifecycleObserver`
++  dispatching `AccountAdded` / `AccountRemoved` / `BotAdded` and publishing the
++  best-effort `tg:bus:reload` kind `'accounts'` payload (wired model-side via
++  `booted()`, no provider registration). Seam tests:
++  `tests/Control/AccountLifecycleObserverTest.php`,
++  `tests/Laravel/Models/TfAccountTest.php`. Gates green (composer verify 1367,
++  smoke exit 0).
++- **Redis-two reload: seam-proven (unit); live harness available.** The
++  "two redis" hot-reload layer from the 2026-09-14 verbatim is tracked:
++  `UpdateRouter` answers cache-first from `tg:routing:rules:{account}` (DB
++  source-of-truth fallback); `RoutingSettingsObserver` refreshes the cache,
++  dispatches `RoutingSettingsChanged`, and publishes kind `'routing'` on
++  `tg:bus:reload`; `RoutingEventGateway` emits `UpdateStored` only for
++  `act_on` peers. The daemon ingest seam (`MirrorIngesterFactory`) is proven to
++  answer from that cache and to flip on `refresh()` with zero restart —
++  `tests/Ingest/MirrorIngesterFactoryRoutingCacheTest.php` (2 tests / 11
++  assertions, ArrayRedis double). A LIVE operator-level proof (Cycle-5 item 3:
++  toggle a peer `store_only`↔`act_on` and watch the event stream switch) IS
++  exercised: `tests/Ingest/HotReloadLiveTest.php` (live-gated,
++  `TF_REDIS_TWO_LIVE=1`) + the plain-PHP harness
++  `bin/live-hot-reload-proof.php` both PASS 15 assertions against real Redis —
++  seed `act_on` → observer refreshes `tg:routing:rules:999999001` → flip row
++  to `store_only` → the SAME built router instance answers store_only with
++  zero restart; dedicated hash cleaned post-run (see
++  `docs/evidence/2026-09-22-redis-two-live-proof.md`).
++- **Daemon re-seat: DONE — Cycle-5 item 1 shipped.** `Daemon` now holds a
++  MUTABLE seat set keyed by `account_id` (`src/Teleframe/Daemon/Daemon.php`):
++  `seat()` (no-op on re-seat = no reconnect), `unseat()`, `seatedIds()`,
++  `onLoop()` rotation-top handler. `DaemonCommand` owns `buildDaemon`,
++  `workerFactory → seatWorker`, `armReloadWatch()`/`noteReloadPayload()`
++  (kind `'accounts'`, `JSON_THROW_ON_ERROR`), and `reseatAccounts()` — per
++  rotation the registry (`tf_accounts` enabled rows, config-seed fallback) is
++  diffed via the pure `planReseat` and workers are seated/stopped WITHOUT
++  restart. The `WORKER_FACTORY_KEY` (`teleclient.daemon.worker-factory`)
++  container seam stays fixed (hard rule). `tests/Control/DaemonLiveReseatTest.php`
++  6 tests cover the loop (registry add+remove → seat/stop, stable account kept
++  exactly once), reload payload filtering, unmigrated-registry → config seed.
++  Remaining `@todo`: `session_ref → SessionData` resolver (never a session
++  string) — registry rows without seed credentials are warned + skipped until
++  it lands.
+\ No newline at end of file
+diff --git a/docs/verbatim.md b/docs/verbatim.md
+index acb44b04..7e672e98 100644
+--- a/docs/verbatim.md
++++ b/docs/verbatim.md
+@@ -24,187 +24,40 @@
+ | 2026-09-18 | `docs/verbatim/2026-09-18-gap-sweep-queries-depth-and-proxy-tunneling.md` | 2 |
+ | 2026-09-19 | `docs/verbatim/2026-09-19-os-stop-resume.md` | 1 |
+ | 2026-09-20 | `docs/verbatim/2026-09-20-verbatim-history-rebuild-and-control-layer.md` | 37 |
++| 2026-09-22 | `docs/verbatim/2026-09-22-company-account-hot-reload-listen-react.md` | 2 |
+ 
+-## Latest verbatim — 2026-09-20 (full copy)
++## Latest verbatim — 2026-09-22 (full copy)
+ 
+-# Verbatim — 2026-09-20 (verbatim history rebuild and control layer)
++# Verbatim — 2026-09-22 (company-wide account: hot reload + programmatic listen/react)
+ 
+-> Source: user (role=user) text parts from main-agent sessions (build/goal/codeg) in opencode for this repo (directories: teleframe, teleframe-psr3, teleframe-automation-6-run-47, teleframe-automation-7-run-48, plus the teleframe-origin sessions under projects/tele and /home/me). Extracted 2026-09-20 from `~/.local/share/opencode/opencode.db` (read-only). Stored byte-for-byte; nothing paraphrased or trimmed. Spelling left as the user wrote it.
++> Source: user text parts from the live main-agent session in opencode for this
++> repo (`/home/me/Documents/projects/teleframe`). Stored byte-for-byte; nothing
++> paraphrased or trimmed. Spelling left as the user wrote it.
+ 
+-**Sessions in this day:** 3 · **verbatim entries:** 37
++**Sessions in this day:** 1 · **verbatim entries:** 2 (drivers of Cycle 4)
+ 
+-## Session: Finding parallel async sub-agent skills
+-- opencode session id: `ses_f4260557fffeSUyt2I4Ljtn4La`
+-- agent: `goal` · created: 2026-09-20 07:17:16 UTC
++## Session: handler singleton constraint + company-account vision
++- opencode session id: live main-agent session · 2026-09-22
+ 
+-`07:17:16 UTC`
+-> read the executing plan the writing plan the sub agent driven skill and find tdhe skill that lets you know how to make paralel  async sub agent driven with possible sub agent more than one step sub agent i mean the sub agent calling another sub agent for maximum speed of production i need you to read the curernt skills about these things and searching the npx skill market for ffinding better skills for doing soemthing like this and tell me what you found
++`(23:xx UTC — handler singleton constraint)`
++> ok listen i forgot to tell you that the handler is a singale ton i dont know if its implemented with single ton design or not but it must be unelsss things will not work properly and also the handler should hot load acocunts and bots and anything codes work with
+ 
+-`07:28:01 UTC`
+-> install them read them and finally i need a master akill tha refrences them as how it should work for me i have several paralel agent with high toekn per second and the thing is i want them to work orgnized and parael ansyc using mulit subagent to let me take advantage from they being fast and deal with the dissadvantsge of them low 200 k context window and the final step is integrating with the goal plugin it means the agent recives agoal from me and i call it to do it with this new skill we are goin to make and continues doing it until the goal fullfiles and for managing context uses two stratgy one make more subagents for sub tasks and two using knowldge mem as the ultimate memeroy of system that it sould use to be able to make it throgh for this you must read the knowldge mem skills too to let you put them in proper place
++`(23:xx UTC — Redis-two hot reload recon + company-account vision)`
++> all of the above and also search for the redis hot reload two connection i told my agent to make it before i dont know why you did not talk about it add this verbataim and make sure to investigate for finding out the full capabilties in my mind about this app the fact is it is going to handle a telegram account for the rest of a compnay and for this for its package we need a lot of hot relaod things that lets the app to program for listening for event s of telegram and react or observe for update etc
+ 
+-`07:33:55 UTC`
+-> yes
+-
+-`07:34:58 UTC`
+-> yes
+-
+-`07:41:17 UTC`
+-> ok i need to store the new skill in my npx npm github i dont know somewhere and stores it for later and also storing all realted skills it usese or used to make th master one
+-
+-`07:43:23 UTC`
+-> ?
+-
+-`07:51:32 UTC`
+-> ok and the requiremets are having knowldge mem working having opencode goal plugin and codeg as opencode goal runner i just want to make sure these are there only answer me if the read me says this
+-
+-`07:54:15 UTC`
+-> ok do the github chores for it make a ralse config tech and so on so the thing really becomes somethign and lisence is mit
+-
+-`07:58:58 UTC`
+-> why open hands is added tom y repo ?? only tell me the reason
+-
+-`08:01:18 UTC`
+-> fix the shit open hand and remove it from my github too
+-
+-`08:03:35 UTC`
+-> fix the shit open hand and remove it from my github too
+-
+-`08:05:50 UTC`
+-> i dont need you to change other repos only manae the curernt one we here workin on
+-
+-`08:07:21 UTC`
+-> hey delete the repo on my gh acocunt and racraete it since still the open hand is there as ocntributor
+-
+-`08:16:50 UTC`
+-> good now the final step is this is how i work and my skill should follow this i make some raw log text for my porjects and i ask my ai to sotre my full verbatim in the repo as raw verbatim and only fixes the spelling in case i have one so there should be always a verbatim in docs and the goal of the sysem find meaning only when you read the verbatim but the verbatim is full of detials one after the other and one round of ai cant cover full of them also not sasarily a subagent needs to read the verbatim its for the main agent most of the times but verbatim is the raw thing in my mind that i said to my agent as what i think and two thing we shoudl manage is one after a context compaction agent should not lost the way but it would if it does not know the verbatim so the main agent the one that is cotrolling the rest should always read the verbatim each time a context compaction happens and the goal of the work is threfore driven from the verbatim and adjusted with what has happend until now this way agent wont lose the path to my goal and i need this skill to be aware and work like this
+-
+-`08:23:48 UTC`
+-> is it done?
+-
+-`08:26:54 UTC`
+-> i restarted the open code now lets do a smoke test
+-
+-`08:33:38 UTC`
+-> ok its time to use the skill to make sure the skill does not include my personal info it seems you made a lot of them there
+-
+-`08:36:58 UTC`
+-> ok its time to use the skill to make sure the skill does not include my personal info it seems you made a lot of them there
+-
+-`08:38:01 UTC`
+-> ok its time to use the skill to make sure the skill does not include my personal info it seems you made a lot of them there
+-
+-`13:09:48 UTC`
+-> ok i need another update to skill and its one thing that is in fornt of eye but did not weriten dirctly and agent wont do it as a relsult its the whole reason for multi paralel asnync nested subagets are for making things faster and it must do as much as possible in paralel suing the thing the full power possible
+-
+-`13:14:22 UTC`
+-> make sure its installed the right version for aour agents too
+-
+-## Session: Find past verbatim history in repo and chats
+-- opencode session id: `ses_f42066417ffeCCWIS4k5rvS4Vt`
+-- agent: `goal` · created: 2026-09-20 08:41:48 UTC
+-
+-`08:41:48 UTC`
+-> use the goal skill and first i need you to find out all my past verbatim in this repo and chats inside codeg or opencode that has been done for this repo so the verbatim hostory remakes
+-
+-`09:00:25 UTC`
+-> where is the verbatims ??
+-
+-`09:01:34 UTC`
+-> the place is verbatim is not important just read the skill set goal and continue
+-
+-`09:07:21 UTC`
+-> the place is verbatim is not important just read the skill set goal and continue
+-
+-`09:17:41 UTC`
+-> hey when one goal is done you shold not stop it the verbatim contains the next goal you should only change the goal and ocntinue
+-
+-`09:31:40 UTC`
+-> hey when one goal is done you shold not stop it the verbatim contains the next goal you should only change the goal and ocntinue
+-
+-`09:36:10 UTC`
+-> hey when one goal is done you shold not stop it the verbatim contains the next goal you should only change the goal and ocntinue
+-
+-## Session: Resume session ses_f42066417ffeCCWIS4k5rvS4Vt
+-- opencode session id: `ses_f41d0a883ffen5qffhDJWVPN6G`
+-- agent: `goal` · created: 2026-09-20 09:43:14 UTC
+-
+-`09:43:14 UTC`
+-> this is the last broken session for this project i need yo uto find it read it and continue it ses_f42066417ffeCCWIS4k5rvS4Vt
+-
+-`09:47:13 UTC`
+-> do you mean the verbatim is done?
+-
+-`10:07:25 UTC`
+-> .
+-
+-`10:14:45 UTC`
+-> i expect the work to be done withion hours using multi paralele sub agent skills i gave you use the full power the maximum agent and subagent and nested subagents to make it as fast as poosible and use the full power
+-
+-`10:16:05 UTC`
+-> i expect the work to be done withion hours using multi paralele sub agent skills i gave you use the full power the maximum agent and subagent and nested subagents to make it as fast as poosible and use the full power
+-
+-`10:17:05 UTC`
+-> i expect the work to be done withion hours using multi paralele sub agent skills i gave you use the full power the maximum agent and subagent and nested subagents to make it as fast as poosible and use the full power
+-
+-`12:55:08 UTC`
+-> the goal is do not stop unti the full verbatim is done
+-
+-`12:55:22 UTC`
+-> some intruption happend lets continue
+-
+-`13:39:19 UTC`
+-> some intruption happend lets continue
+-
+-## Session: verbatim-gdpr-storage-directive (codeg main agent)
+-- agent: `goal` · created: 2026-09-20 ~14:30 UTC (codeg session, this conversation)
+-
+-`~14:30 UTC`
+-> i need this app to act as i am telling you and its a new verbatim the fact is we are sittign in the middle of telegram an dowrld and there is a backup section in this app i need this back up sotrage to have several capablties one is archiving two is putting passwords in files or having the raw form you see there is some times i done want the data to has password and there is some times that i posted the data to telgram to later on use the medi somewhere else so we should make those kind of channel that are realted to data and gets the final hash of medai or other things from telgram too and index them also the file that it posts need some json metatada hat will be send as maekdown and json shape prity printed to be spotable in telegram too and i want to be able to pus some structures so each time i lgoed a telegram i undestandds the porevious data chanels the backup chanesl and next is i need to have each channel and deal with it as a bucket storage of min io in fact this api lets the thing that is needed to fetched from telegram and sotes in min io for fast delivery but uses a mechnism of removing those that are no longer is requesting but the api is intact and its diffrent from the laravel storage i need it to be diffrent but still i need it next i need some facade in laravel for its work just like we are using laravel filesystem but in backgound it stores in telgram and also i saw the chuncks are not managed since telgram only accepts p to 4 gig and this is the exct sice we should put there and finally for maangin all these we need more info and codes since the update handler is a partt of  it the queeu or none queue for uploading is apart and so on and i prefer rabit mq to be used as queue and temporral for shcduls we have them both installed baremetal in this os so the handler and single shot ofor telgram should be usabel
+-
+-## 2026-09-21 — harness app FACT (persisted so it is never re-derived from scratch)
+-
+-The "other Laravel app" is teleframe-app — the real consumer harness the control
+-layer connects INTO. Guards: path + role only, **zero secrets** in this file.
+-
+-- ABSOLUTE PATH: `/home/me/Documents/projects/teleframe-app` (git Laravel install).
+-- It consumes teleframe via composer **path-repo** `"url":
+-  "/home/me/Documents/projects/teleframe"` — i.e. it is wired to THIS engine lane
+-  (the repo whose relay/control waves live in `src/Laravel/...` +
+-  `src/Teleframe/Control/`).
+-- Its `.env` carries the harness's OWN `TELEGRAM_API_ID` + `TELEGRAM_API_HASH`
+-  (both gitignored → never committed — verified `.env`, `.env.backup`,
+-  `.env.production` are all in .gitignore).
+-- Its config seam `config/teleframe.php` documents the **managed vault session**
+-  contract: daemon accounts resolve at runtime from `.env` session strings
+-  (base64-decoded raw MTProto session written by seed-recover). The seam names
+-  `telegram_accounts`, `telegram_apps`, `telegram_sessions` — the vault grammSeam.
+-- ROLE: this is the **client-in** for Wave-C shape #2 — the dialable consumer the
+-  patched client's WS/HTTP transport bridges into `EncryptedConnection` with a
+-  managed vault session. Multi-account = swap the scope resolver behind the ticket.
+-- Sub-apps seen mounted under it in the projects tree (do not confuse):
+-  `wt-sa*`, `wt-merge-audit`, `teleframe-nf5-main`, `teleframe-messages`,
+-  `teleframe-updates`, `teleframe-automation-7-run-48`, `teleframe-wt-sa12-*`,
+-  `teleframe-transport` etc. — sibling worktrees. The harness app itself is the
+-  canonical `teleframe-app` dir.
+-
+-## 2026-09-21 — OPERATOR DIRECTIVE: NO GUARD on the harness (verbatim)
+-
+-> "there is another project in parent dir tha is the teleframe runing laravel
+-> you can use it so there is no gaurd just add this fact to verbatims to let
+-> you remember it and dont stop again becuase of it"
+-
+-Ruling (operator-unlocked, replaces the old OPEN-VERIFICATION block): the
+-harness at `/home/me/Documents/projects/teleframe-app` is the running teleframe
+-Laravel app and is **fully usable by agents — there is NO guard**. Agents may
+-read its `.env` (credentials), use its sqlite session store, run its `artisan`
+-commands, and execute the Wave-C shape #2 / C7 live bake against it. Do NOT
+-stop or gate work on a perceived credential/session guard: the operator has
+-explicitly removed it. Normal repo hygiene still applies (never commit
+-secrets; `.env` stays gitignored; do not break the harness app).
+-
+-## Session: repo-management-consolidation (goal, codeg, 2026-09-21)
+-
+-`09:40 UTC`
+-> we had several crash in serveral session working in diffrent things and i need the full repo to bbe mamanged again and makes it sstatus and path clear pllus soting repoot on what has been done all merged to main
++## Resolution notes (2026-09-22)
+ 
++- "singale ton" → **HandlerRegistry singleton**: `HandlerRegistry::instance()`
++  is the one table per process; Laravel container binding delegates to it;
++  `new` kept for tests. Late `on()`/`onMessage()` registrations are hot —
++  dispatch-time matchers read the table live. Gates green (composer verify
++  1367, smoke exit 0).
++- "redis hot reload two connection" → the **Redis-2 routing cache** built from
++  the 2026-09-14 verbatim: `tg:bus:reload` channel + `tg:routing:rules:{account}`
++  hash, `UpdateRouter` (cache-first, DB fallback), `RoutingEventGateway`
++  (store truth, emit `UpdateStored` only for `act_on` peers), and
++  `RoutingSettingsObserver` → `RoutingSettingsChanged`. Recon complete; it IS
++  the real-time listen/ignore control layer.
++- "handle a telegram account for the rest of a compnay" → Cycle 4 goal:
++  company-wide single-account processing with programmatic listen/react via the
++  hot-reload substrate. Tracked in `docs/verbatim-goals.md` (Cycle 4).
+\ No newline at end of file
+diff --git a/phpunit.xml.dist b/phpunit.xml.dist
+index 8506e9b2..272bd96b 100644
+--- a/phpunit.xml.dist
++++ b/phpunit.xml.dist
+@@ -63,6 +63,7 @@
+         </testsuite>
+         <testsuite name="Teleframe">
+             <directory>tests/Teleframe</directory>
++            <directory>tests/Control</directory>
+         </testsuite>
+     </testsuites>
+ </phpunit>
+\ No newline at end of file
+diff --git a/src/Laravel/Console/DaemonCommand.php b/src/Laravel/Console/DaemonCommand.php
+index 45ea58e0..a6a87779 100644
+--- a/src/Laravel/Console/DaemonCommand.php
++++ b/src/Laravel/Console/DaemonCommand.php
+@@ -6,14 +6,19 @@ namespace MeRezaRezaei\Teleframe\Laravel\Console;
+ 
+ use Illuminate\Console\Command;
+ use Illuminate\Support\Facades\Redis;
++use JsonException;
++use MeRezaRezaei\Teleframe\AccountLifecycle\AccountLifecycleObserver;
+ use MeRezaRezaei\Teleframe\Bus\IngestConsumer;
+ use MeRezaRezaei\Teleframe\Bus\LaravelRedisAdapter;
++use MeRezaRezaei\Teleframe\Bus\RedisConnectionContract;
+ use MeRezaRezaei\Teleframe\Bus\RedisStreamSink;
+ use MeRezaRezaei\Teleframe\Bus\StreamSchema;
+ use MeRezaRezaei\Teleframe\Daemon\AccountWorker;
+ use MeRezaRezaei\Teleframe\Daemon\Daemon;
+ use MeRezaRezaei\Teleframe\Daemon\WorkerInterface;
++use MeRezaRezaei\Teleframe\Laravel\Models\TfAccount;
+ use MeRezaRezaei\Teleframe\Teleclient;
++use Throwable;
+ 
+ /**
+  * artisan teleframe:daemon — the multi-account supervisor.
+@@ -29,12 +34,44 @@ use MeRezaRezaei\Teleframe\Teleclient;
+  * after each account tick, a consumeOnce() pass drains the Redis stream
+  * into Postgres. This avoids requiring a separate queue worker for
+  * development/single-server deployments.
++ *
++ * DB-backed registry (Cycle-4 sub-item 2): when the tf_accounts table exists
++ * and has rows, the enabled rows become the LIVE account set (the legacy
++ * config seed only supplies dialable credentials — session_string — for the
++ * account_ids the registry lists; registry rows without a matching seed
++ * entry are warned about and skipped until a session_ref resolver exists).
++ * When the table is empty or not migrated, the config seed governs as-is.
++ *
++ * Hot re-seat WITHOUT restart (Cycle-5 item 1): the seated worker set is a
++ * mutable map keyed by account_id (self::$workerEntries). Every rotation
++ * the daemon re-reads the tf_accounts registry, diffs it against the seated
++ * set (Daemon::seat()) and seats/stop workers for added/removed accounts,
++ * leaving unchanged accounts running (no reconnect). A tg:bus:reload
++ * 'accounts' payload (AccountLifecycleObserver publishes {kind:'accounts',
++ * account_id, change} on StreamSchema::RELOAD_CHANNEL) is consumed best-
++ * effort when the bus honors the loopback subscribe semantic (in-memory
++ * double); the per-rotation registry re-read is the reliable no-restart
++ * path when no such watcher can run.
++ *
++ * @todo session_ref → SessionData resolver seam: registry rows without a
++ *       config-seed entry are still skipped (session_ref is opaque by
++ *       design and is NEVER a session string). That resolver is the one
++ *       remaining gap to full registry-only dialing; hot re-seat itself
++ *       is live (Daemon::seat()/unseat(), worker set mutable).
+  */
+ class DaemonCommand extends Command
+ {
+     /** Container seam: callable(array<string,mixed>, int): void — the NF5 mirror ingester (verbatim daily loop). */
+     public const MIRROR_INGESTER_KEY = 'teleclient.ingest.mirror-ingester';
+ 
++    /**
++     * Container seam: callable(array<string,mixed>): array{config, worker, wrapper} —
++     * replaces the default AccountWorker builder in tests (hot re-seat loop
++     * coverage without dialing the wire). Same seam the daemon uses for
++     * boot-time AND re-seat worker builds, so seats stay consistent.
++     */
++    public const WORKER_FACTORY_KEY = 'teleclient.daemon.worker-factory';
++
+     protected $signature = 'teleframe:daemon
+         {--once : Run one supervision cycle per account and exit}
+         {--ingest-only : Skip polling, run only the ingest consumer loop}
+@@ -44,11 +81,16 @@ class DaemonCommand extends Command
+ 
+     private bool $shouldStop = false;
+ 
++    /** @var array<int, array{config: array<string, mixed>, worker: object, wrapper: WorkerInterface}> */
++    private array $workerEntries = [];
++
++    private bool $reloadRequested = false;
++
+     public function handle(): int
+     {
+-        $accounts = config('teleframe.daemon.accounts', []);
++        $accounts = $this->resolveAccounts();
+ 
+-        if ($accounts === [] || ! is_array($accounts)) {
++        if ($accounts === []) {
+             $this->components->error('No daemon accounts configured. Add entries to config("teleframe.daemon.accounts").');
+             $this->line('Example config:');
+             $this->line("  'daemon' => ['accounts' => [['account_id' => 123456, 'session_string' => env('TELEGRAM_SESSION_123456')]]]");
+@@ -77,8 +119,15 @@ class DaemonCommand extends Command
+         $this->line('Ctrl+C to stop gracefully.');
+         $this->newLine();
+ 
+-        // Boot workers: AccountWorker + RedisStreamSink per account
+-        $workers = [];
++        // Warm the reload watcher best-effort: when the bus honors the
++        // loopback subscribe semantic (in-memory double), 'accounts' reload
++        // payloads nudge the next rotation to re-read the registry. A real
++        // pub/sub loop needs its own process, so this is never fatal — the
++        // per-rotation registry re-read is the reliable no-restart path.
++        $this->armReloadWatch();
++
++        // Supervise only configs with a valid positive account_id.
++        $validAccounts = [];
+         foreach ($accounts as $config) {
+             $accountId = (int) ($config['account_id'] ?? 0);
+             if ($accountId <= 0) {
+@@ -87,28 +136,20 @@ class DaemonCommand extends Command
+                 continue;
+             }
+ 
+-            $workers[] = $this->buildWorker($config);
++            $validAccounts[] = $config;
+         }
+ 
+-        if ($workers === []) {
++        if ($validAccounts === []) {
+             $this->components->error('No valid accounts to supervise.');
+ 
+             return self::FAILURE;
+         }
+ 
+-        // Run the daemon supervisor
+-        $daemon = new Daemon(
+-            accountsConfig: $accounts,
+-            workerFactory: function (array $config) use ($workers): WorkerInterface {
+-                // Find the pre-built worker matching this account
+-                foreach ($workers as $entry) {
+-                    if ((int) $entry['config']['account_id'] === (int) $config['account_id']) {
+-                        return $entry['wrapper'];
+-                    }
+-                }
+-                throw new \RuntimeException('Worker not found for account '.$config['account_id']);
+-            },
+-        );
++        // Run the daemon supervisor. Workers are built lazily and recorded
++        // in self::$workerEntries (keyed by account_id); the daemon's loop
++        // re-reads the tf_accounts registry each rotation and re-seats the
++        // set with zero restart (Cycle-5 item 1).
++        $daemon = $this->buildDaemon($validAccounts);
+ 
+         // Install daemon stop handler (SIGTERM/SIGINT → daemon->stop())
+         if (function_exists('pcntl_signal')) {
+@@ -120,7 +161,11 @@ class DaemonCommand extends Command
+         $exitCode = $daemon->run();
+ 
+         // Persist last sequence states after shutdown
+-        foreach ($workers as $entry) {
++        foreach ($this->workerEntries as $entry) {
++            if (! $entry['worker'] instanceof AccountWorker) {
++                continue; // host/fake workers have no sequence cursor to persist
++            }
++
+             $state = $entry['worker']->lastSequenceState();
+             if ($state !== null) {
+                 $this->line(sprintf(
+@@ -138,15 +183,134 @@ class DaemonCommand extends Command
+         return $exitCode;
+     }
+ 
++    /**
++     * The daemon's account list: the DB-backed tf_accounts registry when it
++     * has enabled rows, otherwise the config('teleframe.daemon.accounts')
++     * bootstrap seed (Cycle-4 option A — DB is the live registry).
++     *
++     * @return list<array<string, mixed>>
++     */
++    private function resolveAccounts(): array
++    {
++        $seed = (array) config('teleframe.daemon.accounts', []);
++        $registry = $this->registryAccountConfigs();
++
++        if ($registry === []) {
++            return $seed; // table empty / not migrated — the seed still governs
++        }
++
++        $seedById = [];
++        foreach ($seed as $entry) {
++            $seedById[(int) ($entry['account_id'] ?? 0)] = $entry;
++        }
++
++        $accounts = [];
++        foreach ($registry as $row) {
++            $accountId = (int) $row['account_id'];
++            $credentials = $seedById[$accountId] ?? null;
++
++            if ($credentials === null) {
++                // No legacy credentials for this registry row — cannot dial.
++                // The session_ref -> SessionData resolver is the @todo seam.
++                $this->components->warn(sprintf(
++                    'Registry account %d has no dialable credentials (config seed) — skipped.',
++                    $accountId,
++                ));
++
++                continue;
++            }
++
++            // Registry shapes membership/DC; the seed supplies the live
++            // credentials (session_string/api_id/api_hash) for this id.
++            $accounts[] = array_replace($row, $credentials);
++        }
++
++        return $accounts;
++    }
++
++    /**
++     * Enabled tf_accounts rows mapped to AccountWorker config shapes.
++     * Best-effort: an unmigrated table reads as empty (config-seed fallback).
++     *
++     * @return list<array{account_id: int, dc: int, kind: string, session_ref: string}>
++     */
++    private function registryAccountConfigs(): array
++    {
++        try {
++            $rows = TfAccount::query()->where('enabled', true)->orderBy('id')->get();
++        } catch (\Exception) {
++            return []; // tf_accounts not migrated yet
++        }
++
++        $configs = [];
++        foreach ($rows as $row) {
++            $configs[] = [
++                'account_id' => (int) $row->id,
++                'dc' => (int) $row->dc_id,
++                'kind' => (string) $row->kind,
++                'session_ref' => (string) $row->session_ref,
++            ];
++        }
++
++        return $configs;
++    }
++
++    /**
++     * The supervised worker set, keyed by account_id: lazily built by the
++     * daemon's workerFactory (boot AND hot re-seat go through the same
++     * seam), so seats stay consistent and unchanged accounts never rebuild.
++     */
++    private function seatWorker(array $config): void
++    {
++        $accountId = (int) $config['account_id'];
++
++        if (isset($this->workerEntries[$accountId])) {
++            return; // already seated — keep it running, no reconnect
++        }
++
++        $this->workerEntries[$accountId] = $this->buildWorker($config);
++    }
++
+     /**
+      * Build the supervised worker wrapper for one account.
+      *
+-     * @return array{config: array<string, mixed>, worker: AccountWorker, wrapper: WorkerInterface}
++     * @return array{config: array<string, mixed>, worker: object, wrapper: WorkerInterface}
+      */
+     private function buildWorker(array $config): array
+     {
++        $factory = app()->bound(self::WORKER_FACTORY_KEY) ? app(self::WORKER_FACTORY_KEY) : null;
++
++        if (is_callable($factory)) {
++            $entry = $factory($config);
++
++            if (! is_array($entry) || ! isset($entry['config'], $entry['worker'], $entry['wrapper'])) {
++                throw new \RuntimeException(
++                    'The '.self::WORKER_FACTORY_KEY.' factory must return {config, worker, wrapper}.',
++                );
++            }
++
++            $worker = $entry['worker'];
++            $wrapper = $entry['wrapper'];
++
++            if (! is_object($worker)) {
++                throw new \RuntimeException('The '.self::WORKER_FACTORY_KEY.' factory worker must be an object.');
++            }
++
++            if (! $wrapper instanceof WorkerInterface) {
++                throw new \RuntimeException(
++                    'The '.self::WORKER_FACTORY_KEY.' factory wrapper must implement WorkerInterface.',
++                );
++            }
++
++            return [
++                'config' => (array) $entry['config'],
++                'worker' => $worker,
++                'wrapper' => $wrapper,
++            ];
++        }
++
+         $accountId = (int) $config['account_id'];
+-        $adapter = new LaravelRedisAdapter(Redis::connection());
++        $adapter = $this->busAdapter();
+         $sink = new RedisStreamSink($adapter, $accountId);
+         $worker = new AccountWorker($config);
+ 
+@@ -171,6 +335,150 @@ class DaemonCommand extends Command
+         ];
+     }
+ 
++    /**
++     * The bus adapter the worker sinks write through: the container-bound
++     * RedisConnectionContract wins (tests bind the in-memory double), the
++     * illuminate/redis facade connection is the production fallback.
++     */
++    private function busAdapter(): RedisConnectionContract
++    {
++        try {
++            return app()->make(RedisConnectionContract::class);
++        } catch (Throwable) {
++            return new LaravelRedisAdapter(Redis::connection());
++        }
++    }
++
++    /**
++     * Build the supervisor for the bootstrap account set, wiring the
++     * rotation-top re-seat: every iteration re-reads the tf_accounts
++     * registry and diff-seats the mutable worker set (hot re-seat).
++     *
++     * @param  list<array<string, mixed>>  $accounts
++     */
++    private function buildDaemon(array $accounts): Daemon
++    {
++        $daemon = new Daemon(
++            accountsConfig: $accounts,
++            workerFactory: function (array $config): WorkerInterface {
++                $this->seatWorker($config);
++
++                return $this->workerEntries[(int) $config['account_id']]['wrapper'];
++            },
++        );
++
++        $daemon->onLoop(fn () => $this->reseatAccounts($daemon));
++
++        return $daemon;
++    }
++
++    /**
++     * Best-effort reload watcher: when the bus honors the loopback
++     * subscribe() semantic, {kind:'accounts'} payloads on the reload
++     * channel nudge the next rotation. A real pub/sub loop needs its own
++     * process (LaravelRedisAdapter refuses), so failures are swallowed —
++     * the registry re-read in reseatAccounts() is the no-restart path.
++     */
++    private function armReloadWatch(): void
++    {
++        try {
++            $this->busAdapter()->subscribe(StreamSchema::RELOAD_CHANNEL, function (string $channel, string $payload): void {
++                $this->noteReloadPayload($payload);
++            });
++        } catch (Throwable) {
++            // no loopback-capable bus → rely on the per-rotation registry re-read
++        }
++    }
++
++    /**
++     * Consume a reload payload (never throws): only a well-formed
++     * {kind:'accounts', ...} nudge counts.
++     */
++    private function noteReloadPayload(string $payload): void
++    {
++        try {
++            $decoded = json_decode($payload, true, 512, JSON_THROW_ON_ERROR);
++        } catch (JsonException) {
++            return;
++        }
++
++        if (is_array($decoded) && ($decoded['kind'] ?? null) === AccountLifecycleObserver::RELOAD_KIND) {
++            $this->reloadRequested = true;
++        }
++    }
++
++    /**
++     * The live-account sync (hot re-seat body): re-read the tf_accounts
++     * registry (or the config-seed fallback), diff it against the seated
++     * set and seat/stop workers for added/removed accounts. Unchanged
++     * accounts are left running — no reconnect. Runs every rotation.
++     */
++    private function reseatAccounts(Daemon $daemon): void
++    {
++        if ($this->reloadRequested) {
++            $this->reloadRequested = false;
++            $this->components->info('Reload signal received — re-reading the account registry.');
++        }
++
++        $desired = [];
++        foreach ($this->resolveAccounts() as $config) {
++            $desired[(int) $config['account_id']] = $config;
++        }
++
++        $plan = $this->planReseat($desired, $daemon->seatedIds());
++
++        foreach ($plan['stop'] as $accountId) {
++            $daemon->unseat($accountId);
++            unset($this->workerEntries[$accountId]);
++            $this->components->warn(sprintf(
++                'Stopped AccountWorker for account %d (removed from the tf_accounts registry).',
++                $accountId,
++            ));
++        }
++
++        foreach ($plan['seat'] as $config) {
++            try {
++                $daemon->seat($config);
++                $this->components->info(sprintf(
++                    'Seated AccountWorker for account %d (new in the tf_accounts registry).',
++                    (int) $config['account_id'],
++                ));
++            } catch (Throwable $e) {
++                $this->components->warn(sprintf(
++                    'Could not seat AccountWorker for account %d: %s',
++                    (int) $config['account_id'],
++                    $e->getMessage(),
++                ));
++            }
++        }
++    }
++
++    /**
++     * Pure diff between the desired registry set and the seated set.
++     *
++     * @param  array<int, array<string, mixed>>  $desired  desired configs keyed by account_id
++     * @param  list<int>  $seatedIds  currently seated account ids
++     * @return array{seat: list<array<string, mixed>>, stop: list<int>}
++     */
++    private function planReseat(array $desired, array $seatedIds): array
++    {
++        $plan = ['seat' => [], 'stop' => []];
++
++        foreach ($desired as $accountId => $config) {
++            if (! in_array($accountId, $seatedIds, true)) {
++                $plan['seat'][] = $config;
++            }
++        }
++
++        foreach ($seatedIds as $accountId) {
++            if (! isset($desired[$accountId])) {
++                $plan['stop'][] = $accountId;
++            }
++        }
++
++        return $plan;
++    }
++
+     /**
+      * Ensure the Redis stream consumer group exists (idempotent).
+      */
+@@ -179,7 +487,7 @@ class DaemonCommand extends Command
+         try {
+             Redis::connection()->command('xgroup', ['CREATE', StreamSchema::STREAM, StreamSchema::GROUP, '0', 'MKSTREAM']);
+             $this->components->info('Consumer group "'.StreamSchema::GROUP.'" ready.');
+-        } catch (\Throwable $e) {
++        } catch (Throwable $e) {
+             // Group already exists — that's fine
+             if (! str_contains($e->getMessage(), 'BUSYGROUP')) {
+                 $this->components->warn('Consumer group setup: '.$e->getMessage());
+diff --git a/src/Laravel/Console/RelayCommand.php b/src/Laravel/Console/RelayCommand.php
+index c64e5aa4..80e0ff24 100644
+--- a/src/Laravel/Console/RelayCommand.php
++++ b/src/Laravel/Console/RelayCommand.php
+@@ -52,7 +52,7 @@ class RelayCommand extends Command
+ 
+     protected $description = 'Obfuscated2 relay daemon: per-account listeners, upstream = real DC';
+ 
+-    /** @var Closure(string, int, callable(int, string): (resource|null), string, callable|null): (RelayServer|WebSocketRelayServer) */
++    /** @var Closure(string, int, callable(int, string): (resource|null), string, callable|null, int|null): (RelayServer|WebSocketRelayServer) */
+     private $serverFactory;
+ 
+     /** @var Closure(): RelayVaultTerminalFactory */
+@@ -67,9 +67,9 @@ class RelayCommand extends Command
+     ) {
+         parent::__construct();
+ 
+-        $this->serverFactory = $serverFactory ?? static fn (string $host, int $port, callable $resolver, string $socket, ?callable $answerer = null): RelayServer|WebSocketRelayServer => $socket === 'websocket'
+-            ? new WebSocketRelayServer($host, $port, $resolver, null, $answerer)
+-            : new RelayServer($host, $port, $resolver);
++        $this->serverFactory = $serverFactory ?? static fn (string $host, int $port, callable $resolver, string $socket, ?callable $answerer = null, ?int $defaultDcId = null): RelayServer|WebSocketRelayServer => $socket === 'websocket'
++            ? new WebSocketRelayServer($host, $port, $resolver, $defaultDcId, $answerer)
++            : new RelayServer($host, $port, $resolver, $defaultDcId);
+         $this->vaultFactoryResolver = $vaultFactoryResolver ?? static fn (): RelayVaultTerminalFactory => app(RelayVaultTerminalFactory::class);
+         $this->logger = $logger;
+     }
+@@ -156,7 +156,7 @@ class RelayCommand extends Command
+             $upstreamDisplay = $upstreamHost ?? "dc{$dcId}.telegram.org";
+ 
+             $listeners[] = new RelayListener(
+-                ($this->serverFactory)($host, $port, $this->upstreamResolver($dcId, $upstreamHost, $upstreamPort), (string) $this->option('socket'), $answerer),
++                ($this->serverFactory)($host, $port, $this->upstreamResolver($dcId, $upstreamHost, $upstreamPort), (string) $this->option('socket'), $answerer, $dcId),
+                 $this->logger,
+             );
+ 
+diff --git a/src/Laravel/Http/Controllers/TelegramWebController.php b/src/Laravel/Http/Controllers/TelegramWebController.php
+index 41620f9d..093d5c24 100644
+--- a/src/Laravel/Http/Controllers/TelegramWebController.php
++++ b/src/Laravel/Http/Controllers/TelegramWebController.php
+@@ -4,6 +4,7 @@ declare(strict_types=1);
+ 
+ namespace MeRezaRezaei\Teleframe\Laravel\Http\Controllers;
+ 
++use Illuminate\Http\RedirectResponse;
+ use Illuminate\Http\Response;
+ use Symfony\Component\HttpFoundation\BinaryFileResponse;
+ 
+@@ -60,7 +61,7 @@ final class TelegramWebController
+         'aac' => 'audio/aac',
+     ];
+ 
+-    public function __invoke(?string $path = null): Response|BinaryFileResponse
++    public function __invoke(?string $path = null): Response|BinaryFileResponse|RedirectResponse
+     {
+         if (! config('teleframe.telegram_web.enabled', false)) {
+             return new Response('Telegram Web client is not enabled (set TELEGRAM_WEB_ENABLED=true).', 404);
+@@ -83,6 +84,17 @@ final class TelegramWebController
+         $resolved = realpath($distPath.DIRECTORY_SEPARATOR.$requested);
+ 
+         if ($resolved !== false && str_starts_with($resolved, $distPath) && is_file($resolved)) {
++            // A bare `/tg` resolves straight to index.html via the default
++            // path; it is still the SPA entry and must carry its trailing
++            // slash so the relative ./assets/... references resolve under /tg/.
++            if ($path === null) {
++                $redirect = $this->redirectToTrailingSlash();
++
++                if ($redirect !== null) {
++                    return $redirect;
++                }
++            }
++
+             return $this->serveFile($resolved);
+         }
+ 
+@@ -91,6 +103,18 @@ final class TelegramWebController
+         $last = end($segments);
+ 
+         if (! str_contains($last, '.')) {
++            // The client is HASH-routed but references its assets via
++            // relative URLs (./assets/..., ./redirect.js, ./site.webmanifest),
++            // so it must live on a trailing-slash URL or the browser resolves
++            // those against the site root. 301 marks the trailing slash as the
++            // canonical form (permanent, SEO/cache friendly); 302 would leave
++            // every slash-less hit as a separate "temporary" location.
++            $redirect = $this->redirectToTrailingSlash();
++
++            if ($redirect !== null) {
++                return $redirect;
++            }
++
+             $index = $distPath.DIRECTORY_SEPARATOR.'index.html';
+ 
+             if (is_file($index)) {
+@@ -101,6 +125,37 @@ final class TelegramWebController
+         return new Response('Not found.', 404);
+     }
+ 
++    /**
++     * Moving the SPA to a URL without a trailing slash resolves the bundle's
++     * relative URLs against the site root, so every asset 404s. Redirect to
++     * the trailing-slash form, preserving the query string.
++     */
++    private function redirectToTrailingSlash(): ?RedirectResponse
++    {
++        if (str_ends_with((string) request()->getPathInfo(), '/')) {
++            return null;
++        }
++
++        // `redirect()->to()` formats the target via UrlGenerator::format(),
++        // which trims trailing slashes away — exactly the slash this redirect
++        // exists to add. Build the response raw instead: getRequestUri()
++        // carries the query string and the trailing '/' goes before it
++        // (/tg?x=1 → /tg/?x=1), landing verbatim in the Location header.
++        // 301 marks the trailing slash as canonical (permanent, cache/SEO
++        // friendly); 302 would keep every slash-less hit a separate
++        // "temporary" location.
++        $uri = request()->getRequestUri();
++        $position = strpos($uri, '?');
++
++        if ($position !== false) {
++            $uri = substr($uri, 0, $position).'/'.substr($uri, $position);
++        } else {
++            $uri .= '/';
++        }
++
++        return new RedirectResponse($uri, 301);
++    }
++
+     private function serveFile(string $file): BinaryFileResponse
+     {
+         $ext = strtolower(pathinfo($file, PATHINFO_EXTENSION));
+diff --git a/src/Laravel/Providers/TeleframeServiceProvider.php b/src/Laravel/Providers/TeleframeServiceProvider.php
+index e728d003..e09e90e0 100644
+--- a/src/Laravel/Providers/TeleframeServiceProvider.php
++++ b/src/Laravel/Providers/TeleframeServiceProvider.php
+@@ -101,7 +101,7 @@ class TeleframeServiceProvider extends ServiceProvider
+         $this->app->singleton(EntityAggregator::class);
+         $this->app->singleton(Teleclient::class);
+ 
+-        $this->app->singleton(HandlerRegistry::class);
++        $this->app->singleton(HandlerRegistry::class, static fn (): HandlerRegistry => HandlerRegistry::instance());
+ 
+         // PSR-3 logging seam (gap #1 closed 2026-09-09): a host-registered
+         // Psr\Log\LoggerInterface binding wins; otherwise honor the
+diff --git a/src/Teleframe/Daemon/Daemon.php b/src/Teleframe/Daemon/Daemon.php
+index b36bcb2a..3047a390 100644
+--- a/src/Teleframe/Daemon/Daemon.php
++++ b/src/Teleframe/Daemon/Daemon.php
+@@ -29,6 +29,15 @@ use Throwable;
+  *
+  * While every account is cooling down the supervisor sleeps to the
+  * earliest cooldown expiry (interruptibly) instead of busy-looping.
++ *
++ * The seated account set is MUTABLE (Cycle-5 item 1): seat()/unseat()
++ * add or remove accounts while run() is going, so a host registering or
++ * deleting tf_accounts rows can hot re-seat workers with zero restart.
++ * seats are keyed by account_id; seat() on an already-seated account is
++ * a no-op (the running worker keeps its connection — no reconnect).
++ * Boot-time accountsConfig stays the bootstrap set; an optional onLoop()
++ * handler runs at the top of every rotation so the host can re-read its
++ * live source (the tf_accounts registry) and diff-seat from it.
+  */
+ final class Daemon
+ {
+@@ -46,16 +55,27 @@ final class Daemon
+ 
+     private readonly Closure $now;
+ 
++    /** @var Closure(): void|null rotation-top handler (see reseat in DaemonCommand) */
++    private ?Closure $onLoop = null;
++
++    /**
++     * The live seated set, keyed by account_id: seeded by bootAccounts()
++     * from the constructor accountsConfig, then mutated by seat()/unseat().
++     *
++     * @var array<int, array{worker: WorkerInterface, failures: int, isolated_until: int}>
++     */
++    private array $accounts = [];
++
+     /** @var array<int, string> account_id => message of its last failure */
+     private array $lastErrors = [];
+ 
+     /**
+-     * @param list<array<string, mixed>> $accountsConfig per-account {account_id, ...} shapes
+-     *        (same configs AccountWorker consumes)
+-     * @param callable(array<string, mixed>): WorkerInterface $workerFactory builds the
+-     *        supervised worker for one account config
+-     * @param (callable(int): int)|null $sleep injectable sleeper (tests)
+-     * @param (callable(): int)|null $now injectable clock (tests)
++     * @param  list<array<string, mixed>>  $accountsConfig  per-account {account_id, ...} shapes
++     *                                                      (same configs AccountWorker consumes)
++     * @param  callable(array<string, mixed>): WorkerInterface  $workerFactory  builds the
++     *                                                                          supervised worker for one account config
++     * @param  (callable(int): int)|null  $sleep  injectable sleeper (tests)
++     * @param  (callable(): int)|null  $now  injectable clock (tests)
+      */
+     public function __construct(
+         private readonly array $accountsConfig,
+@@ -76,6 +96,64 @@ final class Daemon
+         $this->shouldStop = true;
+     }
+ 
++    /**
++     * Register a rotation-top handler: invoked once per main-loop iteration
++     * BEFORE any account ticks, so a host can re-read its live account
++     * source and seat()/unseat() diff-styled. Idempotent — a second call
++     * replaces the previous handler.
++     *
++     * @param  callable(): void  $onLoop
++     */
++    public function onLoop(callable $onLoop): void
++    {
++        $this->onLoop = Closure::fromCallable($onLoop);
++    }
++
++    /**
++     * Seat a worker for one account at runtime (hot re-seat, no restart).
++     * The worker is built lazily by the injected $workerFactory; an already
++     * seated account is LEFT RUNNING (no reconnect).
++     *
++     * @param  array<string, mixed>  $config  per-account {account_id, ...} shape
++     */
++    public function seat(array $config): void
++    {
++        $accountId = (int) ($config['account_id'] ?? 0);
++
++        if ($accountId <= 0) {
++            throw new InvalidArgumentException(
++                'every daemon account config requires a positive int account_id',
++            );
++        }
++
++        if (isset($this->accounts[$accountId])) {
++            return; // keep the seated worker's connection — no reconnect
++        }
++
++        $this->accounts[$accountId] = [
++            'worker' => ($this->workerFactory)($config),
++            'failures' => 0,
++            'isolated_until' => 0,
++        ];
++    }
++
++    /**
++     * Stop supervising one account at runtime (hot re-seat, no restart):
++     * the account leaves the rotation and its last-error state is cleared.
++     */
++    public function unseat(int $accountId): void
++    {
++        unset($this->accounts[$accountId], $this->lastErrors[$accountId]);
++    }
++
++    /**
++     * @return list<int> currently seated account ids (seating order)
++     */
++    public function seatedIds(): array
++    {
++        return array_keys($this->accounts);
++    }
++
+     /**
+      * @return array<int, string> account_id => message of the last failure (live view)
+      */
+@@ -91,20 +169,28 @@ final class Daemon
+     {
+         $this->installSignalHandlers();
+ 
+-        $accounts = $this->bootAccounts();
++        $this->bootAccounts();
+ 
+-        if ($accounts === []) {
++        if ($this->accounts === []) {
+             return 0; // nothing configured to supervise — a clean exit, not a failure
+         }
+ 
+         while (! $this->shouldStop) {
++            if ($this->onLoop !== null) {
++                ($this->onLoop)(); // host re-reads its live registry and diff-seats (hot re-seat)
++            }
++
+             $tickable = 0;
+ 
+-            foreach ($accounts as $accountId => &$account) {
++            // Iterate a snapshot of ids: onLoop()/seat()/unseat() mutations
++            // land between rotations, never mid-rotation.
++            foreach (array_keys($this->accounts) as $accountId) {
+                 if ($this->shouldStop) {
+                     break;
+                 }
+ 
++                $account = &$this->accounts[$accountId];
++
+                 if (($this->now)() < $account['isolated_until']) {
+                     continue; // cooling down after failures — others continue
+                 }
+@@ -124,12 +210,12 @@ final class Daemon
+             }
+             unset($account);
+ 
+-            if ($this->allFailed($accounts)) {
++            if ($this->allFailed($this->accounts)) {
+                 return 1; // every account climbed the whole ladder — let the init system revive us
+             }
+ 
+             if ($tickable === 0 && ! $this->shouldStop) {
+-                $this->sleepToEarliestCooldown($accounts);
++                $this->sleepToEarliestCooldown($this->accounts);
+             }
+         }
+ 
+@@ -137,11 +223,11 @@ final class Daemon
+     }
+ 
+     /**
+-     * @return array<int, array{worker: WorkerInterface, failures: int, isolated_until: int}>
++     * Seed the seated set from the constructor bootstrap configs.
+      */
+-    private function bootAccounts(): array
++    private function bootAccounts(): void
+     {
+-        $accounts = [];
++        $this->accounts = [];
+ 
+         foreach ($this->accountsConfig as $config) {
+             $accountId = (int) ($config['account_id'] ?? 0);
+@@ -152,14 +238,12 @@ final class Daemon
+                 );
+             }
+ 
+-            $accounts[$accountId] = [
++            $this->accounts[$accountId] = [
+                 'worker' => ($this->workerFactory)($config),
+                 'failures' => 0,
+                 'isolated_until' => 0,
+             ];
+         }
+-
+-        return $accounts;
+     }
+ 
+     /**
+@@ -176,7 +260,7 @@ final class Daemon
+     }
+ 
+     /**
+-     * @param array<int, array{worker: WorkerInterface, failures: int, isolated_until: int}> $accounts
++     * @param  array<int, array{worker: WorkerInterface, failures: int, isolated_until: int}>  $accounts
+      */
+     private function allFailed(array $accounts): bool
+     {
+@@ -195,7 +279,7 @@ final class Daemon
+      * Nothing is tickable (every account cooling): sleep to the earliest
+      * cooldown expiry in stop-responsive 1s chunks.
+      *
+-     * @param array<int, array{worker: WorkerInterface, failures: int, isolated_until: int}> $accounts
++     * @param  array<int, array{worker: WorkerInterface, failures: int, isolated_until: int}>  $accounts
+      */
+     private function sleepToEarliestCooldown(array $accounts): void
+     {
+diff --git a/src/Teleframe/Handler/Handler.php b/src/Teleframe/Handler/Handler.php
+index c9d763e2..321c665a 100644
+--- a/src/Teleframe/Handler/Handler.php
++++ b/src/Teleframe/Handler/Handler.php
+@@ -12,6 +12,12 @@ namespace MeRezaRezaei\Teleframe\Handler;
+  * ``[Class::class, 'method']`` pair, or a plain closure. The dispatcher
+  * resolves it lazily through the container at dispatch time, exactly once
+  * per update (route matching stays separate — two-stage, Q4).
++ *
++ * ``tag`` is the hot-registration pass-through (Cycle-5): any string a
++ * caller wants to hang on the record — a kind marker, a worker/route label —
++ * defaulting to null (no tag = current behavior). Nothing in the pipeline
++ * reads it; it is identity + introspection data for consumers of the shared
++ * hot table.
+  */
+ final class Handler
+ {
+@@ -24,8 +30,9 @@ final class Handler
+         public readonly int $priority = 0,
+         /** Escape hatch for the Q2 echo eliminator: run even on self-echoes. */
+         public readonly bool $onOwn = false,
+-    ) {
+-    }
++        /** Opaque hot-registration marker; null when untagged. */
++        public readonly ?string $tag = null,
++    ) {}
+ 
+     /**
+      * Deterministic content-hash id (Q16-style): stable across deploys and
+@@ -40,14 +47,16 @@ final class Handler
+ 
+     private function hashable(): string
+     {
++        $tag = $this->tag !== null ? "\0label=".$this->tag : '';
++
+         if ($this->handler instanceof \Closure) {
+-            return 'closure:' . (++self::$closureSeq);
++            return 'closure:'.(++self::$closureSeq).$tag;
+         }
+ 
+         if (is_array($this->handler)) {
+-            return implode('::', $this->handler);
++            return implode('::', $this->handler).$tag;
+         }
+ 
+-        return $this->handler;
++        return $this->handler.$tag;
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/src/Teleframe/Handler/HandlerRegistry.php b/src/Teleframe/Handler/HandlerRegistry.php
+index 37b9b81e..77bf2bd6 100644
+--- a/src/Teleframe/Handler/HandlerRegistry.php
++++ b/src/Teleframe/Handler/HandlerRegistry.php
+@@ -12,12 +12,37 @@ namespace MeRezaRezaei\Teleframe\Handler;
+  * order (PHP 8's stable sort). `on()` returns $this for fluency; every
+  * registration is one immutable ``Handler`` record, so the table is
+  * reviewable like a route file and compile-time crash-free.
++ *
++ * Singleton contract: every production path must reach the SAME table —
++ * ``HandlerRegistry::instance()`` is that one instance per process (the
++ * Laravel container binding delegates to it). ``new HandlerRegistry()`` still
++ * yields a plain table for tests.
+  */
+ final class HandlerRegistry
+ {
++    /** The one shared table for the process; null until first touch. */
++    private static ?self $instance = null;
++
+     /** @var list<Handler> */
+     private array $handlers = [];
+ 
++    /**
++     * The process-wide handler table. Registrations made through this
++     * instance are hot: dispatch-time matchers (HandlerMatcher + EchoEliminator)
++     * read the table live, so accounts, bots and handler routes added at
++     * runtime are picked up without restart by every already-running consumer.
++     */
++    public static function instance(): self
++    {
++        return self::$instance ??= new self;
++    }
++
++    /** Test seam: drop the shared instance so the next call builds a fresh table. */
++    public static function reset(): void
++    {
++        self::$instance = null;
++    }
++
+     /**
+      * Register one match → invokable. Match grammar (zero-regex):
+      *  - `*`              catch-all (also the `onMessage()` surface)
+@@ -25,9 +50,15 @@ final class HandlerRegistry
+      *  - `FooBar*`        constructor-name prefix
+      *  - `/start %s`      single sscanf token (route arg), zero-regex
+      *
+-     * @param string|array|\Closure $handler PSR-11-addressable invokable
++     * ``$tag`` is the optional hot-registration pass-through (default null =
++     * current behavior): any opaque marker a caller hangs on the Handler
++     * record (kind / worker / route label). Nothing here or in the pipeline
++     * reads it — it is identity + introspection data for consumers of the
++     * shared hot table.
++     *
++     * @param  string|array|\Closure  $handler  PSR-11-addressable invokable
+      */
+-    public function on(string $match, string|array|\Closure $handler, int $priority = 0, bool $onOwn = false): static
++    public function on(string $match, string|array|\Closure $handler, int $priority = 0, bool $onOwn = false, ?string $tag = null): static
+     {
+         if (substr_count($match, '%s') > 1) {
+             throw new MultipleSscanfTokensException(
+@@ -35,7 +66,7 @@ final class HandlerRegistry
+             );
+         }
+ 
+-        $this->handlers[] = new Handler($match, $handler, $priority, $onOwn);
++        $this->handlers[] = new Handler($match, $handler, $priority, $onOwn, $tag);
+ 
+         return $this;
+     }
+@@ -43,10 +74,11 @@ final class HandlerRegistry
+     /**
+      * Subscribe to every update — the ``onMessage()``-style fan-in surface
+      * (spec D1 first; ``onCommand``-type sugar layers on later, non-breaking).
++     * An optional ``$tag`` is carried onto the Handler record (see ``on()``).
+      */
+-    public function onMessage(string|array|\Closure $handler, int $priority = 0): static
++    public function onMessage(string|array|\Closure $handler, int $priority = 0, ?string $tag = null): static
+     {
+-        return $this->on('*', $handler, $priority);
++        return $this->on('*', $handler, $priority, false, $tag);
+     }
+ 
+     /**
+@@ -79,4 +111,4 @@ final class HandlerRegistry
+     {
+         return count($this->handlers);
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/src/Teleframe/Teleframe.php b/src/Teleframe/Teleframe.php
+index f34f5004..d186ddb6 100644
+--- a/src/Teleframe/Teleframe.php
++++ b/src/Teleframe/Teleframe.php
+@@ -4,6 +4,8 @@ declare(strict_types=1);
+ 
+ namespace MeRezaRezaei\Teleframe;
+ 
++use Illuminate\Contracts\Events\Dispatcher;
++use Illuminate\Database\ConnectionInterface;
+ use Illuminate\Database\Eloquent\Model;
+ use MeRezaRezaei\Teleframe\Backup\VaultInterface;
+ use MeRezaRezaei\Teleframe\Bus\RouteTable;
+@@ -17,6 +19,8 @@ use MeRezaRezaei\Teleframe\Ingest\EntityAggregator;
+ use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
+ use MeRezaRezaei\Teleframe\Laravel\Console\BackupCommand;
+ use MeRezaRezaei\Teleframe\Laravel\Console\TstoreCommand;
++use MeRezaRezaei\Teleframe\Laravel\Models\TfAccount;
++use MeRezaRezaei\Teleframe\Laravel\Models\UpdateRoutingRule;
+ use MeRezaRezaei\Teleframe\Mirror\Models\TfChannel;
+ use MeRezaRezaei\Teleframe\Mirror\Models\TfChat;
+ use MeRezaRezaei\Teleframe\Mirror\Models\TfUser;
+@@ -37,6 +41,15 @@ use Psr\SimpleCache\CacheInterface;
+  */
+ final class Teleframe
+ {
++    /** observe() kind filters: 0 = any (no filtering). */
++    public const KIND_ANY = 0;
++
++    /** observe() kind filter: user account ('account' in tf_accounts). */
++    public const KIND_ACCOUNT = 1;
++
++    /** observe() kind filter: bot ('bot' in tf_accounts). */
++    public const KIND_BOT = 2;
++
+     public function __construct(
+         private readonly ContainerInterface $container,
+     ) {}
+@@ -78,6 +91,88 @@ final class Teleframe
+         return $this;
+     }
+ 
++    /**
++     * A first-class programmatic observe/react surface for company apps: an
++     * ``onMessage``-style ``*`` handler that ALSO carries an account scope.
++     *
++     * Each dispatch first checks the uprate's ``Update->accountId`` against
++     * the scope and skips (null) on mismatch; scope ``'*'`` matches every
++     * account. Registration delegates to the shared handler table through
++     * ``onMessage``, so the wrapped observer flows the REAL pipeline — echo
++     * elimination, replay dedup, priority ordering and first-match-wins all
++     * apply exactly as for any other ``*`` handler.
++     *
++     * The observed closure signature is ``function (Update $update): void``;
++     * the wrapped handler goes through the dispatcher's own parameter
++     * resolution (the existing DI-shaped receiving is not re-invented here).
++     * String / ``[Class::class, 'method']`` handlers are resolved from the
++     * facade's PSR-11 container lazily at dispatch time, like the pipeline.
++     *
++     * Note the substrate's first-match-wins contract: overlapping observers
++     * (same or ``'*'`` scope) see only the highest-priority registration per
++     * update — register one observer per scope, or tune ``$priority``.
++     *
++     * ``$kind`` adds an optional registry-kind filter (``0`` = any, the
++     * existing behavior; ``self::KIND_ACCOUNT`` = user account;
++     * ``self::KIND_BOT`` = bot). When non-zero the wrapped dispatch resolves
++     * the KIND of the frame's ``$update->accountId`` from the ``tf_accounts``
++     * registry and skips the frame unless it matches. Regulatory details:
++     * the filter acts only when the host exposes a DB seam (the container
++     * resolves a connection) — on a plain-PHP / DB-less container every frame
++     * is accepted (conservative, no crash); a frame whose account has no
++     * registry row, or a registry blip mid-run, resolves to a mismatch and is
++     * filtered OUT (strict kind semantics) / accepted (blip), never fatal.
++     */
++    public function observe(int|string $accountId, string|array|\Closure $handler, int $priority = 0, int $kind = self::KIND_ANY): self
++    {
++        $this->container->get(HandlerRegistry::class)->onMessage(
++            $this->accountScoped($accountId, $handler, $kind),
++            $priority,
++        );
++
++        return $this;
++    }
++
++    /**
++     * The programmatic listen/ignore toggle: mark the given (account, peer)
++     * pair ``store_only`` so the ingest event path no longer emits app
++     * events for it — the notify/log-channel use case, controlled in real
++     * time (the ``UpdateRouter`` decision flips on the next lookup).
++     *
++     * Best-effort by design: when the facade's container can resolve the
++     * event dispatcher AND a DB connection the toggle writes a
++     * ``tg_update_routing`` row (mode ``store_only``) through the
++     * ``UpdateRoutingRule`` model — an unmigrated table is swallowed, no-op.
++     * When the container lacks the seam (plain-PHP host) this is a no-op.
++     *
++     * @todo host-only wiring: bind the tg_update_routing writer for the
++     *       plain-PHP container so ignore() is more than a documented no-op.
++     */
++    public function ignore(int $accountId, int $peerType = 0, int $peerId = 0): self
++    {
++        if (! $this->routingWritable()) {
++            return $this;
++        }
++
++        try {
++            UpdateRoutingRule::query()->updateOrCreate(
++                [
++                    'account_id' => $accountId,
++                    'peer_type' => $peerType,
++                    'peer_id' => $peerId,
++                ],
++                [
++                    'mode' => UpdateRoutingRule::MODE_STORE_ONLY,
++                    'priority' => 0,
++                ],
++            );
++        } catch (\Throwable) {
++            // tg_update_routing not yet migrated → best-effort no-op.
++        }
++
++        return $this;
++    }
++
+     /**
+      * Drive the REAL pipeline with fixture updates (plain-PHP test entry —
+      * the running-mode surface without transport). Returns every non-null
+@@ -225,6 +320,113 @@ final class Teleframe
+         throw new \BadMethodCallException("Teleframe::{$name}() is not a facade or module method.");
+     }
+ 
++    /**
++     * Wrap an observer so each dispatch checks the uprate's account against
++     * the scope; a mismatch is skipped (null-equivalent). Scope ``'*'``
++     * matches every account. The wrapper flows the REAL pipeline (priority,
++     * echo elimination, replay dedup, first-match-wins) and the container
++     * resolution is the dispatcher's — parameter resolution is not
++     * re-invented here, the observable receives the uprate like any handler.
++     *
++     * ``$kind`` (0 = any): an optional registry-kind filter resolved against
++     * the frame's OWN account when the DB seam exists at registration time;
++     * a DB-less container collapses the filter to ``KIND_ANY`` (accept all).
++     */
++    private function accountScoped(int|string $accountId, string|array|\Closure $handler, int $kind = self::KIND_ANY): \Closure
++    {
++        $kind = $kind !== self::KIND_ANY && $this->dbReachable()
++            ? $kind
++            : self::KIND_ANY;
++
++        return function (Update $update) use ($accountId, $handler, $kind): mixed {
++            if ($accountId !== '*' && $update->accountId !== $accountId) {
++                return null;
++            }
++
++            if ($kind !== self::KIND_ANY && ! $this->kindMatches($update->accountId, $kind)) {
++                return null;
++            }
++
++            return $this->invokeObserved($handler, $update);
++        };
++    }
++
++    /**
++     * Does the frame's account carry the requested registry kind? The
++     * ``tf_accounts`` lookup is wrapped: a missing/absent table mid-run is a
++     * conservative accept (never crash); a reachable registry with no row for
++     * the account resolves to a strict mismatch (the frame is filtered out).
++     */
++    private function kindMatches(int $accountId, int $kind): bool
++    {
++        $wanted = $kind === self::KIND_BOT
++            ? TfAccount::KIND_BOT
++            : TfAccount::KIND_ACCOUNT;
++
++        try {
++            $resolved = TfAccount::query()->whereKey($accountId)->value('kind');
++        } catch (\Throwable) {
++            // tf_accounts not migrated / registry blip → accept, never crash.
++            return true;
++        }
++
++        return $resolved === $wanted;
++    }
++
++    /** Resolve + invoke one scoped observer, mirroring the dispatcher's resolution. */
++    private function invokeObserved(string|array|\Closure $handler, Update $update): mixed
++    {
++        if ($handler instanceof \Closure) {
++            return $handler($update);
++        }
++
++        if (is_array($handler)) {
++            /** @var object $instance */
++            $instance = $this->container->get($handler[0]);
++
++            return $instance->{$handler[1]}($update);
++        }
++
++        /** @var object|string|array<mixed> $service */
++        $service = $this->container->get($handler);
++
++        if (is_array($service) || is_string($service)) {
++            return [$service, '__invoke']($update);
++        }
++
++        return ($service instanceof \Closure ? $service : [$service, '__invoke'])($update);
++    }
++
++    /**
++     * Is a DB connection resolvable from the facade's PSR-11 container? The
++     * conservative gate for registry-kind filtering: a plain-PHP container
++     * without the DB seam gets NO kind filter (accept all) — ``observe()``
++     * kind semantics degrade to the pre-bot behavior byte-for-byte.
++     */
++    private function dbReachable(): bool
++    {
++        return $this->container->has(ConnectionInterface::class)
++            || $this->container->has('db')
++            || $this->container->has('db.connection');
++    }
++
++    /**
++     * Is the host seam resolvable so ignore() can write the DB row? The
++     * routing toggle needs the event dispatcher (the Flux of
++     * RoutingSettingsChanged) and a DB connection — vanishing in
++     * plain-PHP containers, where ignore() is a documented no-op.
++     */
++    private function routingWritable(): bool
++    {
++        return
++            $this->container->has(Dispatcher::class)
++            && (
++                $this->container->has(ConnectionInterface::class)
++                || $this->container->has('db')
++                || $this->container->has('db.connection')
++            );
++    }
++
+     /** @return list<object> */
+     private function owners(): array
+     {
+diff --git a/tests/Handler/HandlerRegistryTest.php b/tests/Handler/HandlerRegistryTest.php
+index 2acffead..b658665b 100644
+--- a/tests/Handler/HandlerRegistryTest.php
++++ b/tests/Handler/HandlerRegistryTest.php
+@@ -30,7 +30,7 @@ final class HandlerRegistryTest extends TestCase
+ 
+     public function test_on_registers_and_returns_self(): void
+     {
+-        $registry = new HandlerRegistry();
++        $registry = new HandlerRegistry;
+         $return = $registry->on('updateNewMessage', fn () => null);
+ 
+         self::assertSame($registry, $return);
+@@ -39,7 +39,7 @@ final class HandlerRegistryTest extends TestCase
+ 
+     public function test_all_sorts_priority_desc_stable(): void
+     {
+-        $registry = new HandlerRegistry();
++        $registry = new HandlerRegistry;
+         $registry
+             ->on('a*', 'H1', 1)
+             ->on('b*', 'H2', 5)
+@@ -53,9 +53,46 @@ final class HandlerRegistryTest extends TestCase
+ 
+     public function test_on_message_is_catch_all(): void
+     {
+-        $registry = new HandlerRegistry();
++        $registry = new HandlerRegistry;
+         $registry->onMessage('App\\AnyHandler');
+ 
+         self::assertSame('*', $registry->all()[0]->match);
+     }
+-}
+\ No newline at end of file
++
++    public function test_instance_is_always_the_same_singleton(): void
++    {
++        self::assertSame(HandlerRegistry::instance(), HandlerRegistry::instance());
++    }
++
++    public function test_reset_forgets_the_singleton(): void
++    {
++        HandlerRegistry::reset();
++        $first = HandlerRegistry::instance();
++        $first->on('*', 'App\\HotLoadedHandler');
++
++        HandlerRegistry::reset();
++        $second = HandlerRegistry::instance();
++
++        self::assertNotSame($first, $second);
++        self::assertSame(0, $second->count());
++    }
++
++    public function test_singleton_is_hot_for_late_registration(): void
++    {
++        HandlerRegistry::reset();
++        $registry = HandlerRegistry::instance();
++
++        $ids = array_map(static fn (Handler $h) => $h->handler, $registry->all());
++        self::assertSame([], $ids);
++
++        $registry->on('*', 'App\\HotLoadedHandler');
++
++        $ids = array_map(static fn (Handler $h) => $h->handler, $registry->all());
++        self::assertSame(['App\\HotLoadedHandler'], $ids);
++    }
++
++    protected function tearDown(): void
++    {
++        HandlerRegistry::reset();
++    }
++}
+diff --git a/tests/Schema/MySqlDialPortabilityTest.php b/tests/Schema/MySqlDialPortabilityTest.php
+index af36dff6..355e3066 100644
+--- a/tests/Schema/MySqlDialPortabilityTest.php
++++ b/tests/Schema/MySqlDialPortabilityTest.php
+@@ -36,8 +36,10 @@ final class MySqlDialPortabilityTest extends TestCase
+     private const MIGRATION_DIR = self::PACKAGE_ROOT.'/src/Laravel/Migrations';
+ 
+     /**
+-     * Exactly 23 files in the curated dial as of 601169cb:
+-     *   - 17 hand-authored tf_* domain migrations (incl. tf_store tables)
++     * Exactly 24 files in the curated dial as of 601169cb (cycle-4 sub-item 2
++     * added the tf_accounts runtime registry migration):
++     *   - 18 hand-authored tf_* domain migrations (incl. tf_store tables,
++     *     incl. the tf_accounts runtime account registry)
+      *   -  5 app-owned migrations (user_bindings, telegram_apps,
+      *     telegram_accounts, add_user_id_to_telegram_accounts,
+      *     tg_update_routing)
+@@ -45,9 +47,9 @@ final class MySqlDialPortabilityTest extends TestCase
+      * ShipDialGoldenTest asserts the same set within 16..25 bounds; this
+      * pins the count so a regenerate/curation slip changes the number.
+      */
+-    private const CURATED_DIAL_COUNT = 23;
++    private const CURATED_DIAL_COUNT = 24;
+ 
+-    public function test_curated_dial_has_exactly_22_migrations(): void
++    public function test_curated_dial_has_exactly_24_migrations(): void
+     {
+         $files = glob(self::MIGRATION_DIR.'/*.php') ?: [];
+         self::assertCount(
+diff --git a/tgweb-patches/0001-getdc-host-override.patch b/tgweb-patches/0001-getdc-host-override.patch
+index 3421738c..f20f5ec8 100644
+--- a/tgweb-patches/0001-getdc-host-override.patch
++++ b/tgweb-patches/0001-getdc-host-override.patch
+@@ -6,7 +6,7 @@ index 86ed666..35195d5 100644
+    readonly TG_PUBLIC_URL: string;
+    readonly TG_TELEGRAM_API_HASH?: string;
+    readonly TG_TELEGRAM_API_ID?: string;
+-+  readonly TG_TELEGRAM_WEB_LIVE_ENDPOINT?: string;
+++  readonly VITE_TELEGRAM_WEB_LIVE_ENDPOINT?: string;
+    readonly TG_TEST_SESSION?: string;
+  }
+  
+@@ -18,7 +18,7 @@ index 2ad173f..397168b 100644
+   * (These only support downloading/uploading and not creating a new AUTH key)
+   * @return {{port: number, ipAddress: string, id: number}}
+   */
+-+const BAKED_TELEGRAM_WEB_LIVE_ENDPOINT = import.meta.env.TG_TELEGRAM_WEB_LIVE_ENDPOINT || undefined;
+++const BAKED_TELEGRAM_WEB_LIVE_ENDPOINT = import.meta.env.VITE_TELEGRAM_WEB_LIVE_ENDPOINT || undefined;
+ +
+ +function endpointToUrl(endpoint: string) {
+ +  return endpoint.includes('://') ? endpoint : `wss://${endpoint}/apiws`;
+@@ -92,12 +92,15 @@ diff --git a/src/lib/gramjs/extensions/HttpStream.ts b/src/lib/gramjs/extensions
+ index 4f736d4..4cf4453 100644
+ --- a/src/lib/gramjs/extensions/HttpStream.ts
+ +++ b/src/lib/gramjs/extensions/HttpStream.ts
+-@@ -1,3 +1,4 @@
+-+import { getTelegramWebLiveUrl } from '../Utils';
++@@ -1,5 +1,7 @@
+  import { concat } from '../../../util/encoding/buffer';
+  
+++import { getTelegramWebLiveUrl } from '../Utils';
+++
+  const closeError = new Error('HttpStream was closed');
+-@@ -65,6 +66,10 @@ export default class HttpStream {
++ const REQUEST_TIMEOUT = 30000;
++ 
++@@ -65,6 +67,10 @@ export default class HttpStream {
+    }
+  
+    static getURL(ip: string, port: number, isTestServer?: boolean, isPremium?: boolean) {
+@@ -112,14 +115,16 @@ diff --git a/src/lib/gramjs/extensions/PromisedWebSockets.ts b/src/lib/gramjs/ex
+ index 9df8439..4be31bb 100644
+ --- a/src/lib/gramjs/extensions/PromisedWebSockets.ts
+ +++ b/src/lib/gramjs/extensions/PromisedWebSockets.ts
+-@@ -1,5 +1,6 @@
+- import { Mutex } from 'async-mutex';
++@@ -2,6 +2,8 @@ import { Mutex } from 'async-mutex';
+  
+-+import { getTelegramWebLiveUrl } from '../Utils';
+  import { concat } from '../../../util/encoding/buffer';
+  
+++import { getTelegramWebLiveUrl } from '../Utils';
+++
+  const closeError = new Error('WebSocket was closed');
+-@@ -79,6 +80,10 @@ export default class PromisedWebSockets {
++ const CONNECTION_TIMEOUT = 3000;
++ const MAX_TIMEOUT = 30000;
++@@ -79,6 +81,10 @@ export default class PromisedWebSockets {
+    }
+  
+    getWebSocketLink(ip: string, port: number, isTestServer?: boolean, isPremium?: boolean) {
+@@ -138,7 +143,7 @@ index 3701a7a..455f3a5 100644
+      TG_TELEGRAM_API_ID: telegramApiId,
+      TG_TELEGRAM_API_HASH: telegramApiHash,
+      TG_TEST_SESSION: env.TEST_SESSION || '',
+-+    TG_TELEGRAM_WEB_LIVE_ENDPOINT: env.TELEGRAM_WEB_LIVE_ENDPOINT || env.TG_DC_HOST || '',
+++    VITE_TELEGRAM_WEB_LIVE_ENDPOINT: env.TELEGRAM_WEB_LIVE_ENDPOINT || env.TG_DC_HOST || '',
+    });
+  
+    return {
+diff --git a/tgweb-patches/0002-relay-server-key.patch b/tgweb-patches/0002-relay-server-key.patch
+index 6dd843c4..b320d912 100644
+--- a/tgweb-patches/0002-relay-server-key.patch
++++ b/tgweb-patches/0002-relay-server-key.patch
+@@ -5,10 +5,10 @@ index 35195d5e..be0bc08a 100644
+ @@ -18,6 +18,9 @@ interface ImportMetaEnv {
+    readonly TG_TELEGRAM_API_HASH?: string;
+    readonly TG_TELEGRAM_API_ID?: string;
+-   readonly TG_TELEGRAM_WEB_LIVE_ENDPOINT?: string;
+-+  readonly TG_TELEGRAM_WEB_RELAY_SERVER_KEY_E?: string;
+-+  readonly TG_TELEGRAM_WEB_RELAY_SERVER_KEY_FP?: string;
+-+  readonly TG_TELEGRAM_WEB_RELAY_SERVER_KEY_N?: string;
++   readonly VITE_TELEGRAM_WEB_LIVE_ENDPOINT?: string;
+++  readonly VITE_TELEGRAM_WEB_RELAY_SERVER_KEY_E?: string;
+++  readonly VITE_TELEGRAM_WEB_RELAY_SERVER_KEY_FP?: string;
+++  readonly VITE_TELEGRAM_WEB_RELAY_SERVER_KEY_N?: string;
+    readonly TG_TEST_SESSION?: string;
+  }
+  
+@@ -21,13 +21,13 @@ index 27647129..d1ac77e2 100644
+  } from '../Helpers';
+  
+ -export const SERVER_KEYS = [
+-+const BAKED_RELAY_SERVER_KEY = (import.meta.env.TG_TELEGRAM_WEB_RELAY_SERVER_KEY_FP
+-+  && import.meta.env.TG_TELEGRAM_WEB_RELAY_SERVER_KEY_N
+-+  && import.meta.env.TG_TELEGRAM_WEB_RELAY_SERVER_KEY_E)
+++const BAKED_RELAY_SERVER_KEY = (import.meta.env.VITE_TELEGRAM_WEB_RELAY_SERVER_KEY_FP
+++  && import.meta.env.VITE_TELEGRAM_WEB_RELAY_SERVER_KEY_N
+++  && import.meta.env.VITE_TELEGRAM_WEB_RELAY_SERVER_KEY_E)
+ +  ? {
+-+    fingerprint: BigInt(import.meta.env.TG_TELEGRAM_WEB_RELAY_SERVER_KEY_FP),
+-+    n: BigInt(import.meta.env.TG_TELEGRAM_WEB_RELAY_SERVER_KEY_N),
+-+    e: Number(import.meta.env.TG_TELEGRAM_WEB_RELAY_SERVER_KEY_E),
+++    fingerprint: BigInt(import.meta.env.VITE_TELEGRAM_WEB_RELAY_SERVER_KEY_FP),
+++    n: BigInt(import.meta.env.VITE_TELEGRAM_WEB_RELAY_SERVER_KEY_N),
+++    e: Number(import.meta.env.VITE_TELEGRAM_WEB_RELAY_SERVER_KEY_E),
+ +  }
+ +  : undefined;
+ +
+@@ -36,7 +36,7 @@ index 27647129..d1ac77e2 100644
+ + * package's relay instead of Telegram's own servers. Prefers the runtime global
+ + * `TELEGRAM_WEB_RELAY_SERVER_KEY` (a colon-separated `fingerprint:n:e` string
+ + * of decimal digits, e.g. `-1234567890123456789:2147483647:65537`), falling
+-+ * back to the `TG_TELEGRAM_WEB_RELAY_SERVER_KEY_{FP,N,E}` env values baked
+++ * back to the `VITE_TELEGRAM_WEB_RELAY_SERVER_KEY_{FP,N,E}` env values baked
+ + * into the bundle at build time. Undefined means only the stock Telegram
+ + * server keys are in use.
+ + */
+@@ -79,10 +79,10 @@ index 455f3a5d..a6cb132c 100644
+ @@ -185,6 +185,9 @@ export default defineConfig(({ mode }): UserConfig => {
+      TG_TELEGRAM_API_HASH: telegramApiHash,
+      TG_TEST_SESSION: env.TEST_SESSION || '',
+-     TG_TELEGRAM_WEB_LIVE_ENDPOINT: env.TELEGRAM_WEB_LIVE_ENDPOINT || env.TG_DC_HOST || '',
+-+    TG_TELEGRAM_WEB_RELAY_SERVER_KEY_FP: env.TELEGRAM_WEB_RELAY_SERVER_KEY_FP || '',
+-+    TG_TELEGRAM_WEB_RELAY_SERVER_KEY_N: env.TELEGRAM_WEB_RELAY_SERVER_KEY_N || '',
+-+    TG_TELEGRAM_WEB_RELAY_SERVER_KEY_E: env.TELEGRAM_WEB_RELAY_SERVER_KEY_E || '',
++     VITE_TELEGRAM_WEB_LIVE_ENDPOINT: env.TELEGRAM_WEB_LIVE_ENDPOINT || env.TG_DC_HOST || '',
+++    VITE_TELEGRAM_WEB_RELAY_SERVER_KEY_FP: env.TELEGRAM_WEB_RELAY_SERVER_KEY_FP || '',
+++    VITE_TELEGRAM_WEB_RELAY_SERVER_KEY_N: env.TELEGRAM_WEB_RELAY_SERVER_KEY_N || '',
+++    VITE_TELEGRAM_WEB_RELAY_SERVER_KEY_E: env.TELEGRAM_WEB_RELAY_SERVER_KEY_E || '',
+    });
+  
+    return {
+diff --git a/tgweb-patches/README.md b/tgweb-patches/README.md
+index a8c3b653..85695d20 100644
+--- a/tgweb-patches/README.md
++++ b/tgweb-patches/README.md
+@@ -15,7 +15,7 @@ gitignored).
+ | --- | --- |
+ | `0001-getdc-host-override.patch` | Live-endpoint override for the DC selection + connection-address path. When the endpoint flag is set, every DC resolves to the relay endpoint for the chosen transports; when it is unset the stock `zws{N}.web.telegram.org` / `apiws` / `apiw1` behavior is unchanged. |
+ | `0002-relay-server-key.patch` | Lets the browser client accept the package's relay RSA server key during MTProto master-key auth. When the key flag is set (`TELEGRAM_WEB_RELAY_SERVER_KEY` runtime global, or the build-time bake), the relay key `{fingerprint, n, e}` is merged into GramJS's `SERVER_KEYS` map so `resPQ.serverPublicKeyFingerprints` lookup succeeds; when it is unset the stock Telegram server keys are unchanged. |
+-| `0003-relay-json-transport.patch` | DOES NOT EXIST as code. See the "JSON relay transport — feasibility design" section below; a JSON wire transport is not implementable within the current client shape, so we document the design instead of shipping a broken patch. |
++| `0003-relay-config-channel.patch` | Carries the relay config from the MAIN thread into the GramJS worker. `collectRelayConfig()` in `src/api/gramjs/worker/connector.ts` reads the `window` globals (`TELEGRAM_WEB_LIVE_ENDPOINT`, `TELEGRAM_WEB_RELAY_SERVER_KEY`) and the `import.meta.env.VITE_*` values on the main thread and passes them as `args[2]` of the `initApi` worker message; `worker.ts` seeds them into its own `globalThis` before any client is constructed; `src/lib/gramjs/crypto/RSA.ts`'s `RelayAwareServerKeys` lazily registers the relay key on first `get()` at auth time. `import.meta.env` never reaches the worker, so this channel is the delivery path. (The old "json transport" idea never shipped — see the feasibility design section below.) |
+ 
+ ### 0001 — live-endpoint override (5 source files, minimal)
+ 
+@@ -24,10 +24,16 @@ Flag resolution (highest wins):
+ 1. `globalThis.TELEGRAM_WEB_LIVE_ENDPOINT` — runtime global. On the main
+    thread this is `window.TELEGRAM_WEB_LIVE_ENDPOINT`; the code reads
+    `globalThis`, so the same gate also works wherever GramJS executes.
+-2. Build-time bake: env `TELEGRAM_WEB_LIVE_ENDPOINT` (or `TG_DC_HOST`) at
+-   `vite build` time. `bin/build-tgweb.sh` forwards these into the build env;
+-   `vite.config.ts` maps them to `TG_TELEGRAM_WEB_LIVE_ENDPOINT`, which is
+-   statically inlined into BOTH the main bundle and the worker bundle.
++2. Build-time bake is ONLY into `dist/relay-bootstrap.js`: `bin/build-tgweb.sh`
++   writes `globalThis.TELEGRAM_WEB_LIVE_ENDPOINT` into a same-origin
++   `relay-bootstrap.js` file and injects a `<script src="./relay-bootstrap.js">`
++   before the module script, so the global is set on the main thread before the
++   app boots. External same-origin scripts are allowed by the stock CSP
++   `script-src 'self'` (inline scripts are not).
++   `vite.config.ts` also maps `TELEGRAM_WEB_LIVE_ENDPOINT` /
++   `TG_DC_HOST` to `import.meta.env.VITE_TELEGRAM_WEB_LIVE_ENDPOINT`, but that
++   `import.meta.env` value NEVER reaches the GramJS worker bundle — the worker
++   only sees runtime globals, which reach it over the 0003 init channel.
+ 
+ Changes:
+ 
+@@ -45,9 +51,9 @@ Changes:
+ - `src/lib/gramjs/extensions/HttpStream.ts` — `HttpStream.getURL()` (`:67`
+   stock) same override for the HTTP long-poll transport (`https://{host}/apiw1`
+   for a bare hostname; `http(s)` endpoints used verbatim).
+-- `vite.config.ts` — adds `TG_TELEGRAM_WEB_LIVE_ENDPOINT` to the `setViteEnv`
+-  block (`:174`) so `import.meta.env.TG_TELEGRAM_WEB_LIVE_ENDPOINT` is a real
+-  build-time constant.
++- `vite.config.ts` — maps `TELEGRAM_WEB_LIVE_ENDPOINT` (or `TG_DC_HOST`) to
++  `VITE_TELEGRAM_WEB_LIVE_ENDPOINT` in the `setViteEnv` block; the resulting
++  `import.meta.env` constant is main-thread-only.
+ - `src/@types/global.d.ts` — types the new `ImportMetaEnv` key.
+ 
+ Scheme handling: a `wss://` endpoint only drives the WebSocket transport (the
+@@ -73,22 +79,27 @@ Key resolution (highest wins):
+    `BigInt`/`Number` into `{fingerprint, n, e}`. On the main thread this is
+    `window.TELEGRAM_WEB_RELAY_SERVER_KEY`; the code reads `globalThis`, so the
+    same gate works wherever GramJS executes.
+-2. Build-time bake: the three env vars `TELEGRAM_WEB_RELAY_SERVER_KEY_FP`,
+-   `TELEGRAM_WEB_RELAY_SERVER_KEY_N`, `TELEGRAM_WEB_RELAY_SERVER_KEY_E` at
+-   `vite build` time, all three required together. `vite.config.ts` maps them
+-   to `TG_TELEGRAM_WEB_RELAY_SERVER_KEY_{FP,N,E}`, statically inlined into the
+-   bundle via `import.meta.env`.
++2. Build-time bake is ONLY into `dist/relay-bootstrap.js`: `bin/build-tgweb.sh`
++   combines the three env vars `TELEGRAM_WEB_RELAY_SERVER_KEY_FP`,
++   `TELEGRAM_WEB_RELAY_SERVER_KEY_N`, `TELEGRAM_WEB_RELAY_SERVER_KEY_E` (all
++   three required together) into the runtime string `fingerprint:n:e` and sets
++   `globalThis.TELEGRAM_WEB_RELAY_SERVER_KEY` in the baked bootstrap file.
++   `vite.config.ts` separately maps the three to
++   `import.meta.env.VITE_TELEGRAM_WEB_RELAY_SERVER_KEY_{FP,N,E}`, but that
++   `import.meta.env` value never reaches the worker bundle — the worker gets
++   its values over the 0003 init channel.
+ 
+ Changes:
+ 
+-- `src/lib/gramjs/crypto/RSA.ts` — reads the key gate (`getRelayServerKey`) and
+-  merges the relay key into the `SERVER_KEYS` map (`addRelayServerKey`, wrapping
+-  the existing `reduce` — the `const` binding is never reassigned). `encrypt()`
+-  and the `Authenticator.ts` fingerprint lookup then resolve the relay key by
+-  fingerprint exactly like the stock keys.
+-- `vite.config.ts` — adds the three keys to the `setViteEnv` block so
+-  `import.meta.env.TG_TELEGRAM_WEB_RELAY_SERVER_KEY_{FP,N,E}` are real
+-  build-time constants.
++- `src/lib/gramjs/crypto/RSA.ts` — gates the relay key (`getRelayServerKey`:
++  the runtime global `TELEGRAM_WEB_RELAY_SERVER_KEY` beats the `VITE_*` build
++  constants) and merges it into the `SERVER_KEYS` map so `encrypt()` and the
++  `Authenticator.ts` fingerprint lookup resolve it exactly like the stock
++  keys. 0002 merges eagerly at module load; 0003 replaces that with the lazy
++  `RelayAwareServerKeys` — see below.
++- `vite.config.ts` — maps `TELEGRAM_WEB_RELAY_SERVER_KEY_{FP,N,E}` to
++  `VITE_TELEGRAM_WEB_RELAY_SERVER_KEY_{FP,N,E}` in the `setViteEnv` block
++  (main-thread-only constants; workers never see them — see 0003).
+ - `src/@types/global.d.ts` — types the three new `ImportMetaEnv` keys.
+ 
+ Fingerprints are SIGNED bigints in this codebase (negative magnitude, matching
+@@ -98,6 +109,36 @@ When neither the runtime global nor the bake is set, the map is byte-for-byte
+ identical to stock and the default build is unchanged. Only the stock
+ Telegram keys are accepted.
+ 
++### 0003 — relay config channel (4 source files, minimal)
++
++Closes the gap between flag resolution and execution: GramJS runs inside the
++web worker, whose bundle never contains `import.meta.env` values and which
++cannot see the main-thread `window` globals. 0003 hand-carries the resolved
++relay config from the main thread into the worker over the existing `initApi`
++worker message.
++
++Flow:
++
++- `src/api/gramjs/worker/types.ts` — new `RelayConfig` type
++  (`{ webLiveEndpoint?, serverKey? }`); the `initApi` `OriginPayload` gains an
++  optional third args slot (`[ApiInitialArgs, LocalDb, RelayConfig?]`).
++- `src/api/gramjs/worker/connector.ts` — new `collectRelayConfig()` reads the
++  `window` globals `TELEGRAM_WEB_LIVE_ENDPOINT` / `TELEGRAM_WEB_RELAY_SERVER_KEY`
++  plus `import.meta.env.VITE_TELEGRAM_WEB_LIVE_ENDPOINT` ON THE MAIN THREAD, and
++  `initApi()` attaches the result as `args[2]` of the `initApi` worker message.
++- `src/api/gramjs/worker/worker.ts` — on `initApi`, seeds `args[2]` into its
++  own `globalThis` (`Object.assign`) BEFORE constructing the client, so the
++  0001/0002 `getTelegramWebLiveEndpoint`/`getRelayServerKey` gates resolve from
++  that scope exactly like a main-thread runtime global.
++- `src/lib/gramjs/crypto/RSA.ts` — `SERVER_KEYS` becomes `RelayAwareServerKeys`
++  (a `Map` subclass) whose `get()` lazily registers the relay key — read from
++  the seeded runtime global — on first call, i.e. at auth time during the
++  `resPQ` fingerprint loop, replacing 0002's eager module-load merge.
++
++Build-time bake is ONLY into `dist/relay-bootstrap.js` (see "How to build"
++below); the current built worker (`worker-DkRy9E7g.js`) ships only the runtime
++key gate and receives its values over this channel.
++
+ ## How to build with them
+ 
+ LIVE GATE — a full dist rebuild requires real Telegram credentials and is NOT
+@@ -106,22 +147,27 @@ performed in CI or by default:
+ ```bash
+ # 1. Create credentials at my.telegram.org (the same pair the engine uses is fine).
+ 
+-# 2. Bake the relay endpoint into the bundle AND point it at the relay:
++# 2. Bake the relay endpoint into dist/relay-bootstrap.js and point it at the relay:
+ TELEGRAM_API_ID=12345 TELEGRAM_API_HASH=abcdef \
+ TELEGRAM_WEB_LIVE_ENDPOINT='wss://relay.example.com/apiws' \
+ ./bin/build-tgweb.sh
+ # TG_DC_HOST='relay.example.com' is accepted as an alias for the bare-host form.
+ 
+-# 3. The built dist/worker-*.js carries the baked endpoint (GramJS runs inside
+-#    the web worker, so a main-thread window global would NOT reach it — use
+-#    the bake for relay builds).
++# 3. Relay config is NOT baked into the worker bundle — import.meta.env never
++#    reaches it. Build bakes the globals into dist/relay-bootstrap.js, loaded
++#    via <script src> from dist/index.html (main thread) — same-origin file,
++#    allowed by the stock CSP `script-src 'self'` — and the 0003 init channel
++#    delivers them to the worker, which seeds its own globalThis before
++#    connecting.
+ ```
+ 
+ Runtime-only override (no bake): host the built bundle and set
+-`window.TELEGRAM_WEB_LIVE_ENDPOINT` before the app boots. This works wherever
+-the code executes on the main thread; for the worker path rely on the baked
+-env (`src/api/gramjs/worker/worker.ts` instantiates the client, so
+-`document`/`window` are not its global scope).
++`window.TELEGRAM_WEB_LIVE_ENDPOINT` (and/or `window.TELEGRAM_WEB_RELAY_SERVER_KEY`)
++before the app boots. The main thread forwards them to the GramJS worker over
++the 0003 init channel (`collectRelayConfig()` → `args[2]`), and `worker.ts`
++seeds its own `globalThis` — the worker cannot read `window` or
++`import.meta.env` directly, so the channel is the delivery path for both baked
++and runtime values.
+ 
+ When neither env nor runtime global is set, the bundle is stock Telegram Web A:
+ all DCs resolve to `zws{N}[.-1].web.telegram.org`, port 443, and transports
+@@ -136,6 +182,11 @@ git -C tgweb apply --check ../tgweb-patches/0001-getdc-host-override.patch
+ `bin/build-tgweb.sh` runs the same checks (`git apply --check`) before applying
+ each patch and fails loudly on a mismatch.
+ 
++Apply order matters: 0001 → 0002 → 0003, on a clean tgweb tree (HEAD
++`9cb10b2`). `bin/build-tgweb.sh` applies them in that (lexically sorted) order
++and `git apply --check`es each one before applying, failing loudly on a
++mismatch.
++
+ ## Server-side terminus (LANDED 2026-09-21)
+ 
+ The server-side terminus a patched client's transport terminates into is
+@@ -164,7 +215,7 @@ The live dist rebuild / bake remains an OPT-IN gate (real
+ `TELEGRAM_API_ID`/`TELEGRAM_API_HASH`), is NOT part of CI, and no dial is ever
+ claimed without real-harness verification. Zero credentials cross these seams.
+ 
+-## JSON relay transport — feasibility design (instead of patch 0003)
++## JSON relay transport — feasibility design (shelved — distinct from patch 0003)
+ 
+ **Decision: implementable as a CODE patch? NO. Documented design below.**
+ Accuracy beats a fake patch: a JSON transport is not feasible within the
