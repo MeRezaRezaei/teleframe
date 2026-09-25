@@ -6,6 +6,7 @@ namespace MeRezaRezaei\Teleframe\Laravel;
 
 use Illuminate\Contracts\Config\Repository;
 use Illuminate\Support\ServiceProvider;
+use MeRezaRezaei\Teleframe\Bot\Services\BotClient;
 use MeRezaRezaei\Teleframe\Laravel\Notify\ExceptionReporter;
 use MeRezaRezaei\Teleframe\Notify\CapabilityCheck;
 use MeRezaRezaei\Teleframe\Notify\CapabilityTable;
@@ -58,6 +59,18 @@ final class NotifyServiceProvider extends ServiceProvider
         // Schedule seam: null by default — probe-only until a host rebinds
         // a real SchedulePublisher (Temporal adapter is wave 2).
         $this->app->singleton(NotifyCommand::SCHEDULES_KEY, static fn (): SchedulePublisher => new NullSchedulePublisher);
+
+        // BotClient is NOT autowirable: its ctor takes a required `string
+        // $botToken`, so without this binding `$app->make(NotificationSender
+        // ::class)` below throws BindingResolutionException on EVERY
+        // install — the Notify facade could not even be resolved, token
+        // configured or not. Binding it here keeps the facade callable and
+        // inert: an empty token builds a BotClient that only fails when a
+        // send actually reaches the transport, matching the package rule
+        // "resolves and is callable, sends throw on first transport use".
+        $this->app->bind(BotClient::class, static fn ($app): BotClient => new BotClient(
+            (string) ($app->make('config')->get('teleframe.bot_token') ?? ''),
+        ));
 
         $this->app->singleton(NotifyCommand::SERVICE_KEY, static function ($app) use ($config): NotifyService {
             $defaultChat = (string) ($config->get('teleframe.notify.default_chat') ?? '');
