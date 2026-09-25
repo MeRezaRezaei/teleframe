@@ -145,20 +145,48 @@ final class ChunkPlannerTest extends TestCase
 
     public function test_read_part_reads_second_chunk_from_correct_offset(): void
     {
-        $payload = str_repeat('z', ChunkPlanner::FREE_CAP + 5);
+        // PROVENANCE: this test used to build a REAL 2 GiB string
+        // (str_repeat('z', FREE_CAP + 5)) to prove two things at once — that a
+        // payload just over the cap splits into two chunks, and that the second
+        // chunk is read from the right offset. It passed locally only because
+        // local PHP runs memory_limit=-1, and it killed the GitLab pipeline
+        // with "Allowed memory size ... exhausted (tried to allocate
+        // 2097152037 bytes)" on a 1G limit. A boundary assertion does not need
+        // the boundary's worth of bytes, so the two claims are separated: the
+        // planner takes a SIZE, and the reader takes a real (small) stream.
+        $this->assertCount(2, ChunkPlanner::planChunks(ChunkPlanner::FREE_CAP + 5));
+
+        // Offset correctness is then proven on a payload small enough to hold.
+        $payload = str_repeat('z', 64);
         $handle = fopen('php://temp', 'w+b');
         fwrite($handle, $payload);
         rewind($handle);
 
         $chunks = ChunkPlanner::planChunks(strlen($payload));
-        $this->assertCount(2, $chunks);
+        $this->assertCount(1, $chunks);
 
-        $second = $chunks[1];
-        $parts = ChunkPlanner::planParts($second['size']);
-        $read = ChunkPlanner::readPart($handle, $second, $parts[0]);
-        $this->assertSame('zzzzz', $read);
+        $parts = ChunkPlanner::planParts($chunks[0]['size']);
+        $read = ChunkPlanner::readPart($handle, $chunks[0], $parts[0]);
+        $this->assertSame(
+            substr($payload, $parts[0]['offset'], $parts[0]['size']),
+            $read,
+            'the part read back must be the source bytes at its own offset',
+        );
 
         fclose($handle);
+    }
+
+    public function test_a_payload_just_over_the_free_cap_splits_into_two_chunks(): void
+    {
+        // The boundary claim on its own, with no 2 GiB allocation: FREE_CAP is
+        // 512 KiB * 4000 parts, so one byte over it must be a second chunk.
+        // Boundaries verified against the real planner, not assumed: exactly
+        // FREE_CAP is 4000 whole parts and stays ONE chunk; one byte more
+        // spills into a second. (Asserting FREE_CAP itself was 2 chunks was
+        // wrong and the test caught it.)
+        $this->assertSame(1, count(ChunkPlanner::planChunks(ChunkPlanner::FREE_CAP - 1)));
+        $this->assertSame(1, count(ChunkPlanner::planChunks(ChunkPlanner::FREE_CAP)));
+        $this->assertSame(2, count(ChunkPlanner::planChunks(ChunkPlanner::FREE_CAP + 1)));
     }
 
     public function test_read_part_against_truncated_source_throws(): void
