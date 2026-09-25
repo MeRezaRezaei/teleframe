@@ -9,12 +9,12 @@ declare(strict_types=1);
 //
 // Usage: php bin/generate-userscope-schema.php
 
-$sourcesDir = dirname(__DIR__) . '/src/Schema/schema/sources';
+$sourcesDir = dirname(__DIR__).'/src/Schema/schema/sources';
 $tlFiles = [
-    $sourcesDir . '/api_full.tl',
-    $sourcesDir . '/mtproto_full.tl',
+    $sourcesDir.'/api_full.tl',
+    $sourcesDir.'/mtproto_full.tl',
 ];
-if (!file_exists($tlFiles[0])) {
+if (! file_exists($tlFiles[0])) {
     $tlFiles = [
         '/home/me/Documents/projects/MadelineProto/src/TL_telegram_v227.tl',
         '/home/me/Documents/projects/MadelineProto/src/TL_mtproto_v1.tl',
@@ -39,6 +39,17 @@ $seedRequests = [
     'auth.sendCode', 'auth.signIn', 'auth.checkPassword', 'auth.exportLoginToken',
     'auth.importLoginToken', 'auth.importBotAuthorization', 'auth.resendCode', 'auth.cancelCode',
     'account.getPassword',
+    // Passport family (G6 correction 2026-09-25): these ARE in the layer-227
+    // TL file (TL_telegram_v227.tl:2242-2243, :2298-2299, :2719) with their
+    // official #ids — the original "not wire-callable" ruling was wrong; the
+    // family was only missing from THIS hand-curated seed list, so the wire
+    // login path (auth.exportAuthorization / auth.importAuthorization /
+    // help.getPassportConfig / account.getAuthorizationForm /
+    // account.acceptAuthorization) never entered the documented scope. Official
+    // ids verbatim, zero crc guesswork — not a 227-vs-229 catalog reconciliation.
+    'auth.exportAuthorization', 'auth.importAuthorization',
+    'help.getPassportConfig',
+    'account.getAuthorizationForm', 'account.acceptAuthorization',
 ];
 
 // Types whose constructor sets balloon without being needed on our paths.
@@ -61,7 +72,7 @@ $lines = [];
 $requests = [];
 foreach ($tlFiles as $f) {
     $raw = @file($f, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-    if (!$raw) {
+    if (! $raw) {
         fwrite(STDERR, "cannot read $f\n");
         exit(1);
     }
@@ -69,6 +80,7 @@ foreach ($tlFiles as $f) {
     foreach ($raw as $line) {
         if (str_starts_with($line, '---functions---')) {
             $inFunctions = true;
+
             continue;
         }
         $line = trim($line, " \t;");
@@ -114,23 +126,24 @@ foreach ($requests as $name => $line) {
 // Field types referenced by a constructor line.
 $fieldTypesOf = static function (string $line): array {
     $body = preg_replace('/^[A-Za-z0-9_.]+(#[0-9a-fA-F]+)?\s*/', '', $line);
-    $body = trim(explode('=', (string)$body)[0]);
+    $body = trim(explode('=', (string) $body)[0]);
     $types = [];
     if ($body === '') {
         return $types;
     }
     foreach (explode(' ', $body) as $token) {
-        if (!str_contains($token, ':')) {
+        if (! str_contains($token, ':')) {
             continue;
         }
         [, $t] = explode(':', $token, 2);
         $t = preg_replace('/^[a-zA-Z0-9_]+\.\d+\?/', '', $t); // strip flags.N?
         $t = preg_replace('/^#/', 'int', $t);
-        $t = preg_replace('/^Vector[<(]\s*([A-Za-z0-9_.]+)\s*[>)]$/', '$1', (string)$t);
-        if (preg_match('/^[A-Z][A-Za-z0-9_.]*$/', (string)$t)) {
-            $types[] = (string)$t;
+        $t = preg_replace('/^Vector[<(]\s*([A-Za-z0-9_.]+)\s*[>)]$/', '$1', (string) $t);
+        if (preg_match('/^[A-Z][A-Za-z0-9_.]*$/', (string) $t)) {
+            $types[] = (string) $t;
         }
     }
+
     return array_unique($types);
 };
 
@@ -150,7 +163,7 @@ foreach ($seedRequests as $r) {
 }
 
 // Message entities (EntityParser output shapes)
-foreach (['messageEntityBold','messageEntityItalic','messageEntityCode','messageEntityPre','messageEntityTextUrl','messageEntityUrl','messageEntityMention','messageEntityHashtag','messageEntityCashtag','messageEntityBotCommand','messageEntityEmail','messageEntityPhone','messageEntityUnderline','messageEntityStrike','messageEntitySpoiler','messageEntityCustomEmoji','messageEntityMentionName','messageEntityBlockquote','messageEntityExpandableBlockquote'] as $e) {
+foreach (['messageEntityBold', 'messageEntityItalic', 'messageEntityCode', 'messageEntityPre', 'messageEntityTextUrl', 'messageEntityUrl', 'messageEntityMention', 'messageEntityHashtag', 'messageEntityCashtag', 'messageEntityBotCommand', 'messageEntityEmail', 'messageEntityPhone', 'messageEntityUnderline', 'messageEntityStrike', 'messageEntitySpoiler', 'messageEntityCustomEmoji', 'messageEntityMentionName', 'messageEntityBlockquote', 'messageEntityExpandableBlockquote'] as $e) {
     if (isset($lines[$e])) {
         $include[$e] = true;
         $queue = array_merge($queue, $fieldTypesOf($lines[$e]));
@@ -159,7 +172,7 @@ foreach (['messageEntityBold','messageEntityItalic','messageEntityCode','message
 
 // Update constructors carried by method responses (see $typeBlocklist note)
 foreach ($forceInclude as $name) {
-    if (isset($lines[$name]) && !isset($include[$name])) {
+    if (isset($lines[$name]) && ! isset($include[$name])) {
         $include[$name] = true;
         $queue = array_merge($queue, $fieldTypesOf($lines[$name]));
     }
@@ -177,7 +190,7 @@ while ($queue) {
         }
         $include[$ctor] = true;
         foreach ($fieldTypesOf($lines[$ctor]) as $ft) {
-            if (!isset($seenTypes[$ft])) {
+            if (! isset($seenTypes[$ft])) {
                 $queue[] = $ft;
             }
         }
@@ -194,12 +207,12 @@ foreach (array_keys($include) as $name) {
         continue;
     }
     $line = str_replace(['\\', "'"], ['\\\\', "\\'"], $src);
-    $out .= "        '" . $line . "',\n";
+    $out .= "        '".$line."',\n";
 }
 $out .= "    ];\n}\n";
 
 $checkOnly = in_array('--check', $argv, true);
-$targetFile = dirname(__DIR__) . '/src/Core/MTProto/TL/Schema/UserScopeSchema.php';
+$targetFile = dirname(__DIR__).'/src/Core/MTProto/TL/Schema/UserScopeSchema.php';
 
 if ($checkOnly) {
     $committed = @file_get_contents($targetFile);

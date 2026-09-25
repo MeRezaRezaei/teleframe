@@ -17,8 +17,15 @@ use Throwable;
  * Constructor order is message → previous → code (the repo's domain-base
  * pattern: AppException / BackupException); the standard RuntimeException
  * argument order sits behind it.
+ *
+ * NOT final since 2026-09-25 (Cycle 18): the module's ONE base for the host to
+ * catch. The wire path's two typed refusals — `PasswordRequiredException`
+ * (Telegram's PASSWORD_REQUIRED, routed to the 2FA confirmer) and
+ * `PassportFieldErrorsException` (per-field secureValueError) — extend it, so
+ * `catch (PassportLoginException)` still catches every passport refusal while
+ * a caller who cares can narrow on the type.
  */
-final class PassportLoginException extends RuntimeException
+class PassportLoginException extends RuntimeException
 {
     public function __construct(string $message, ?Throwable $previous = null, int $code = 0)
     {

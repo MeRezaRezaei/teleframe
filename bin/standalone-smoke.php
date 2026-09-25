@@ -70,13 +70,30 @@ use MeRezaRezaei\Teleframe\Laravel\Services\ReadOnlyScope;
 use MeRezaRezaei\Teleframe\Laravel\Services\ReadOnlyVaultDispatch;
 use MeRezaRezaei\Teleframe\Laravel\Services\RelayFactory;
 use MeRezaRezaei\Teleframe\Laravel\Services\RelaySessionResolver;
+use MeRezaRezaei\Teleframe\Passport\AuthorizationExporter;
+use MeRezaRezaei\Teleframe\Passport\AuthorizationFormService;
+use MeRezaRezaei\Teleframe\Passport\AuthorizationImporter;
+use MeRezaRezaei\Teleframe\Passport\ImportedAuthorization;
 use MeRezaRezaei\Teleframe\Passport\LoginResult;
+use MeRezaRezaei\Teleframe\Passport\MemoryPassportWire;
 use MeRezaRezaei\Teleframe\Passport\MemoryBindingWriter;
 use MeRezaRezaei\Teleframe\Passport\MemoryNonceRegistry;
 use MeRezaRezaei\Teleframe\Passport\PassportConfig;
 use MeRezaRezaei\Teleframe\Passport\PassportKeyLoader;
 use MeRezaRezaei\Teleframe\Passport\PassportLoginException;
+use MeRezaRezaei\Teleframe\Passport\PassportAuthorizationForm;
+use MeRezaRezaei\Teleframe\Passport\PassportFieldError;
+use MeRezaRezaei\Teleframe\Passport\PassportFieldErrorsException;
 use MeRezaRezaei\Teleframe\Passport\PassportLoginService;
+use MeRezaRezaei\Teleframe\Passport\PassportProfile;
+use MeRezaRezaei\Teleframe\Passport\PassportProfileFetcher;
+use MeRezaRezaei\Teleframe\Passport\PassportRefusal;
+use MeRezaRezaei\Teleframe\Passport\PassportWireContract;
+use MeRezaRezaei\Teleframe\Passport\PassportWireLogin;
+use MeRezaRezaei\Teleframe\Passport\PasswordConfirmer;
+use MeRezaRezaei\Teleframe\Passport\PasswordConfirmerContract;
+use MeRezaRezaei\Teleframe\Passport\PasswordRequiredException;
+use MeRezaRezaei\Teleframe\Passport\UserScopePassportWire;
 use MeRezaRezaei\Teleframe\Passport\PassportSupport;
 use MeRezaRezaei\Teleframe\Passport\SessionIdentityResolver;
 use MeRezaRezaei\Teleframe\Realtime\CentrifugoBridge;
@@ -674,7 +691,7 @@ $checks = [
 
     // Passport (2026-09-24 design wave 1): every class plain-PHP
     // constructible — no container, no facade anywhere.
-    'Passport\PassportSupport carries the six fixed seams' => static function (): bool {
+    'Passport\PassportSupport carries the fixed seams' => static function (): bool {
         return PassportSupport::SERVICE_KEY === 'teleclient.passport.service'
             && PassportSupport::KEY_LOADER_KEY === 'teleclient.passport.keys'
             && PassportSupport::NONCES_KEY === 'teleclient.passport.nonces'
@@ -722,6 +739,138 @@ $checks = [
         return $service->service() === $service
             && $silent === null
             && strlen($nonce) === 32;
+    },
+
+    // Passport WIRE family (Cycle 18, 2026-09-25): the constructors the 2026-09-24
+    // audit wrongly called "not wire-callable" — plain-PHP constructible, and the
+    // OFFICIAL layer-227 ids carried as data (gap analysis §3.1).
+    'Passport\PassportSupport carries the wire seams' => static function (): bool {
+        return PassportSupport::SCOPE_KEY === 'teleclient.passport.scope'
+            && PassportSupport::WIRE_KEY === 'teleclient.passport.wire'
+            && PassportSupport::IMPORTER_KEY === 'teleclient.passport.importer'
+            && PassportSupport::EXPORTER_KEY === 'teleclient.passport.exporter'
+            && PassportSupport::PROFILE_KEY === 'teleclient.passport.profile'
+            && PassportSupport::FORM_KEY === 'teleclient.passport.form'
+            && PassportSupport::WIRE_LOGIN_KEY === 'teleclient.passport.wire-login'
+            && in_array(PassportSupport::WIRE_LOGIN_KEY, PassportSupport::seams(), true)
+            && count(PassportSupport::seams()) === 12;
+    },
+    'Passport\PassportWireContract carries the official layer-227 ids' => static function (): bool {
+        return PassportWireContract::OFFICIAL_IDS === [
+            'auth.exportAuthorization' => 'e5bfffcd',
+            'auth.importAuthorization' => 'a57a7dad',
+            'help.getPassportConfig' => 'c661ad08',
+            'account.getAuthorizationForm' => 'a929597a',
+            'account.acceptAuthorization' => 'f3ed4c73',
+        ];
+    },
+    'Passport\MemoryPassportWire records a dispatch and refuses an unscripted one' => static function (): bool {
+        $wire = new MemoryPassportWire([
+            PassportWireContract::METHOD_IMPORT_AUTHORIZATION => [
+                ['_' => 'auth.authorization', 'user' => ['id' => 42]],
+            ],
+        ]);
+        $imported = (new AuthorizationImporter($wire))->import(7, 'bytes');
+
+        $refused = false;
+        try {
+            $wire->call('auth.exportAuthorization', ['dc_id' => 0]);
+        } catch (PassportLoginException) {
+            $refused = true;
+        }
+
+        return $imported->userId === 42
+            // The refused call IS recorded: it left the seam, so the log must show it.
+            && $wire->firstDispatchOf('auth.importAuthorization') !== null
+            && $wire->firstDispatchOf('auth.importAuthorization')['params'] === ['id' => 7, 'bytes' => 'bytes']
+            && $wire->dispatchCount() === 2
+            && $refused;
+    },
+    'Passport\UserScopePassportWire with no scope refuses loud (no dispatch)' => static function (): bool {
+        try {
+            (new UserScopePassportWire)->call(PassportWireContract::METHOD_IMPORT_AUTHORIZATION, ['id' => 1, 'bytes' => 'b']);
+        } catch (PassportLoginException $e) {
+            return str_contains($e->getMessage(), 'no scope, no dispatch');
+        }
+
+        return false;
+    },
+    'Passport\AuthorizationExporter + PassportProfileFetcher construct and parse' => static function (): bool {
+        $exportWire = new MemoryPassportWire([
+            PassportWireContract::METHOD_EXPORT_AUTHORIZATION => [
+                ['_' => 'auth.exportedAuthorization', 'id' => 3, 'bytes' => 'opaque'],
+            ],
+            PassportWireContract::METHOD_PASSPORT_CONFIG => [
+                ['_' => 'help.passportConfig', 'hash' => 5, 'countries_langs' => '[["US","en"]]'],
+            ],
+        ]);
+
+        $exported = (new AuthorizationExporter($exportWire))->export();
+        $profile = (new PassportProfileFetcher($exportWire))->fetch();
+
+        return $exported->id === 3
+            && $exported->toArray() === ['id' => 3, 'bytes_length' => 6]
+            && $profile->servesCountry('US')
+            && $exportWire->dispatchCount() === 2;
+    },
+    'Passport\AuthorizationFormService surfaces every per-field secureValueError' => static function (): bool {
+        $wire = new MemoryPassportWire([
+            PassportWireContract::METHOD_AUTHORIZATION_FORM => [
+                [
+                    '_' => 'account.authorizationForm',
+                    'users' => [['id' => 9]],
+                    'errors' => [
+                        ['_' => 'secureValueErrorData', 'type' => 'phone', 'field' => 'phone_number', 'text' => 'bad'],
+                        ['_' => 'secureValueErrorFile', 'type' => 'passport', 'text' => 'unreadable'],
+                    ],
+                ],
+            ],
+        ]);
+
+        $form = (new AuthorizationFormService($wire))->request(1, 'passport', 'PEM');
+
+        try {
+            $form->assertNoFieldErrors('account.getAuthorizationForm');
+            $raised = null;
+        } catch (PassportFieldErrorsException $e) {
+            $raised = $e;
+        }
+
+        return $form instanceof PassportAuthorizationForm
+            && $form->userId() === 9
+            && $raised instanceof PassportFieldErrorsException
+            && $raised->count() === 2
+            && $raised->errors()[1] instanceof PassportFieldError;
+    },
+    'Passport\PassportProfile + ImportedAuthorization are credential-free' => static function (): bool {
+        $imported = new ImportedAuthorization(42, ['id' => 42, 'first_name' => 'Ada']);
+
+        return (new PassportProfile(1))->toArray()['hash'] === 1
+            && $imported->toArray()['user_id_string'] === '42'
+            && PassportRefusal::PASSWORD_REQUIRED === 'PASSWORD_REQUIRED';
+    },
+    'Passport\PasswordConfirmer is the 2FA contract; PasswordRequiredException is a PassportLoginException' => static function (): bool {
+        $confirmer = new PasswordConfirmer;
+
+        return $confirmer instanceof PasswordConfirmerContract
+            && (new PasswordRequiredException) instanceof PassportLoginException
+            && (new PasswordRequiredException)->getCode() === 400;
+    },
+    'Passport\PassportWireLogin is inert when unconfigured (no dispatch)' => static function (): bool {
+        $wire = new MemoryPassportWire;
+        $login = new PassportWireLogin(
+            config: new PassportConfig([]),
+            importer: new AuthorizationImporter($wire),
+            writer: new MemoryBindingWriter,
+        );
+
+        try {
+            $login->login(1, 'b', new class extends Model {});
+        } catch (PassportLoginException $e) {
+            return $wire->dispatchCount() === 0 && str_contains($e->getMessage(), 'not enabled');
+        }
+
+        return false;
     },
 
     // Schema

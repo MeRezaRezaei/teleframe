@@ -28,7 +28,7 @@
 | 2026-09-22 | `docs/verbatim/2026-09-22-notes.md` | 38 |
 | 2026-09-23 | `docs/verbatim/2026-09-23-notes.md` | 12 |
 | 2026-09-24 | `docs/verbatim/2026-09-24-notes.md` | 71 |
-| 2026-09-25 | `docs/verbatim/2026-09-25-notes.md` | 53 |
+| 2026-09-25 | `docs/verbatim/2026-09-25-notes.md` | 54 |
 
 ## History index — curated files (manually written, indexed in full)
 
@@ -47,7 +47,7 @@
 
 ---
 
-## Full archive — every day, chronological (21 days · 578 entries)
+## Full archive — every day, chronological (21 days · 579 entries)
 
 ## Verbatim — 2026-09-03 (teleframe origin)
 
@@ -16599,7 +16599,7 @@
 
 > Source: user (role=user) text parts from main-agent sessions (build/goal/codeg) in opencode for this repo (directories: teleframe, teleframe-psr3, teleframe-automation-6-run-47, teleframe-automation-7-run-48, plus the teleframe-origin sessions under projects/tele and /home/me). Extracted 2026-09-20 from `~/.local/share/opencode/opencode.db` (read-only). Stored byte-for-byte; nothing paraphrased or trimmed. Spelling left as the user wrote it.
 
-**Sessions in this day:** 20 · **verbatim entries:** 53
+**Sessions in this day:** 20 · **verbatim entries:** 54
 
 ## Session: Continue crashed read-only tester worktree session
 - opencode session id: `ses_f2c9dc4f8ffe1VoByCKQe5RMjK`
@@ -20998,3 +20998,1537 @@
 > Relative paths in this skill (e.g., scripts/, references/) are relative to this base directory.
 >
 > add this verbatim we are going to merge branches and become ready to anounce one refactore branch raedy for raview
+
+`17:38:23 UTC`
+> # Multi-Parallel Nested Sub-Agent Goal-Driven Development
+>
+> You are the conductor of a fast agent swarm. Your agents think quickly (high
+> tok/s) but carry small context windows (~200K). This skill turns those two
+> facts into a production loop: **width over depth, files over transcripts,
+> memory outside the window.**
+>
+> **The one-sentence contract:** the user hands you a goal → **FIRST, check
+> the goal plugin and ALWAYS put the ONE static infinite goal** (the
+> anti-stop guard: it exists so you never stop on your own) → you write the
+> concrete goal into the goals index file (`docs/verbatim-goals.md`) → you
+> decompose it into parallel async waves of subagents → every wave
+> checkpoints state to Nowledge Mem → you loop until the goal's criteria are
+> met → you **check mark** the goal in the index file, dispatch a subagent to
+> extract the NEXT goal from the verbatim, append it to the index file, and
+> continue. The plugin goal never changes: it is ONE static, deliberately
+> "infinite" goal — **the stop condition is NOT carried by that goal; it is
+> checked inside this skill's docs logic and the index of verbatim goals** —
+> and only when that logic says the end condition is met do you complete it
+> and deliver the final management report (user rule 2026-09-21: "when i run
+> the skill ai the first thing it must do is testing if there is a goal in
+> goal plugin and it must be the one that i said it must be static goal that
+> prevent agent from stopping then the stop conditions gets check in our
+> internal documentation and index of verbatim goals so the agent must always
+> put the infinite static goal and it is just saying the condition of stop is
+> inside the skill docs logic so continue doing the skill and in time you
+> should see the end condition"). **The plugin goal is static; the goals in
+> the index file are dynamic. Completion is a check mark + next-goal
+> extraction, never a plugin goal-swap** (user rule
+> 2026-09-21: "it must write down a goal in the index of goals file and after
+> doing one it should check mark them and extract the next to the index of
+> goals file and the agent goal plugin system should only have a static goal of
+> continuing the cycle until three sub agent one after the other ran for
+> extracting new goal from verbatim and all return there is no other goal";
+> earlier user rule 2026-09-20: "when one goal is done you should not stop it
+> the verbatim contains the next goal you should only change the goal and
+> continue").
+>
+> **Goals in the index file are dynamic; the plugin goal is static — the
+> verbatim is a full cycle, not a single goal.** The DYNAMIC goals — the ones
+> that drive waves — live in the goals index file (`docs/verbatim-goals.md`):
+> the first goal is the first deep goal extractable from the verbatim, written
+> down as an entry. After EACH goal, the next goal comes from re-reading the
+> verbatim AND the facts encountered while doing the last goal — the next goal
+> is (verbatim intent) + (new reality) — appended to the index file, and the
+> finished goal is check marked off. The goal PLUGIN holds one static goal for
+> the whole cycle: keep running this loop until THREE consecutive fan-out
+> rounds — each round launching the extraction subagents IN ONE STEP, in
+> parallel (12th verbatim) — all return "there is no other goal" — then
+> double-check (verbatim says vs verified reality), deliver the
+> final report, and close. The end is NOT "the current goal's criteria are
+> met"; it is only reachable after a double check: what the verbatim says
+> compared to what the new achievements really are — double checked, working,
+> verified — AND three consecutive empty extractions. (user rule 2026-09-20
+> verbatim: "set the first dynamic goal of verbatim and continue until no
+> other goal is extractable from verbatim in fact you must do a full cycle then
+> after reaching each goal find the next goal from reading verbatim and the
+> facts you encountered when you did last goal and make the new goal and
+> continue until the verbatim full vision has happened proven end to end
+> verified"; user rule 2026-09-21: the dynamic goals are written down in the
+> index of goals file and check marked one by one, while the agent goal plugin
+> system only has the static infinite goal until three subagents one after the
+> other extracted no next goal)
+>
+> **Missions, not just goals (user rule 2026-09-23):** the verbatim is a MISSION
+> source. A mission is an extracted goal given a MISSION PLAN — the concrete
+> steps planned for it — and it is driven by a CONTINUOUS COMPARISON: what was
+> planned vs what is done vs HOW it was done, checked against the mission
+> itself and against the overall goal from the verbatim. The mission does not
+> carry the full guide to the goal; as long as a further mission can be
+> extracted from the verbatim, extract it, plan it, do it. The cycle ends only
+> when THREE consecutive extraction runs return no further mission (see Phase
+> 7b). Mission tracking lives in the SAME goals index file
+> (`docs/verbatim-goals.md`) — the plugin goal stays the one static infinite
+> anti-stop goal; no naming, file, or plugin semantics change.
+>
+> **The brief management report is the face of the cycle (user rule 2026-09-24):**
+> the report that returns to the user is NEVER a long essay — it is a BRIEF
+> management report comparing the verbatim series of extracted goals against
+> what is actually done: one line per goal, **done is a check mark, that is
+> all that matters**, and a NOT-done goal gets a one-or-two-sentence blocker
+> line ONLY when something is blocking it. It is delivered to the user ONLY at
+> two gates — (1) the moment three rounds of goal extraction failed (all
+> returned "no other goal"), or (2) something is blocking that the verbatim
+> did not speak about or said ambiguously — and then the loop **WAITS for the
+> user to decide or ask about it more**, so the user can hand the next
+> verbatim. This continues for ever: the report is a recurring checkpoint
+> across the chain of verbatims, never the end (`brief-management-report`;
+> user rule 2026-09-24: "i need the final report it gave me to be brif
+> managment report ... the only thing that is important is what is the goal
+> and if its done we are ok even a check mark is ok ... wait for me to decide
+> or ask about it more ... and this contnniues for ever").
+>
+> **The whole point is SPEED.** Parallel, async, nested subagents exist for one
+> reason: to make the goal finish *faster*. Do as much as possible in parallel,
+> always — pack every independent task into the current burst and use the full
+> power available. Serial is the fallback when dependencies force it, never
+> the default. (user rule 2026-09-20: "the whole reason for multi parallel
+> async nested subagents is for making things faster and it must do as much as
+> possible in parallel using the full power possible")
+>
+> ## The orchestrator never works — it orchestrates (user rule 2026-09-21)
+>
+> This skill is a goal-driven DEVELOPMENT system run by MULTI PARALLEL NESTED
+> SUBAGENTS. The main agent is a pure orchestrator: it decomposes, dispatches
+> waves, fans in summaries, checkpoints, rules, and reports. It does NOT
+> implement, research, write, or verify anything itself — **unless it has to**
+> (user rule 2026-09-21 verbatim: "it should not do something itself unless it
+> has to it must always summon subagents and let them do nested parallel and
+> as fast as possible").
+>
+> - **Always summon subagents.** Every unit of work — coding, research,
+>   writing, extracting, verifying, even the next-goal extraction of
+>   Phase 7b — goes to a subagent. The main agent's hands never touch the
+>   deliverable; its job is to keep the swarm moving.
+> - **Nested parallel.** When a sub-task needs depth, that subagent spawns its
+>   own sub-agents (depth ≤ 5, via the MANDATORY nesting contract in its
+>   dispatch — collision analysis first, siblings in one message) instead of
+>   growing its prompt. Flat fan-out when one level suffices. Both run as fast
+>   as possible: one message = as many parallel dispatches as fit.
+> - **"Unless it has to" is the only exception.** When a unit of work is
+>   atomic — a single decision that cannot be split, a tiny canonical edit
+>   with no review value, or an environment limitation (no subagent type, no
+>   spawn tool) — do it inline, RECORD why (ledger + NM), and move on. The
+>   default is always delegation; working directly is the recorded exception.
+> - **In-harness execution ONLY — the continuous-watching rule (user rule
+>   2026-09-24).** Every agent and subagent runs INSIDE the app the agent is
+> in — the app's own native subagent mechanism (the `task`/subagent tool,
+>    including its in-app background flag, `run_in_background`-style
+>    semantics; in codeg the agent-control tools are `delegate_to_agent` /
+>    `get_delegation_status` / `cancel_delegation` / `resume_delegation` —
+>    see "Goal-tool integration"). NEVER run an agent or subagent in an
+>    EXTERNAL long-lived
+>   process: no tmux, no `nohup … &` / disowned / detached
+>   background shells, no daemons, no external PTY the app cannot see
+>   ("all subagents must run inside the app the
+>   agent is in not pty things or tmux the reason is ocntinus watching
+>   mechanism in the agent ssytem to work so no subagnet or even agent must
+>   not get run in external long live proccess"). The app's OWN BUILT-IN PTY
+>   is NOT external — it is inside the app (user rule 2026-09-24, tenth:
+>   "if codeg has a built-in pty like what the opencode pty is i want my
+>   agents to use them if they are running inside codeg"): in codeg the
+>   built-in PTY tools are `pty_spawn` / `pty_list` / `pty_read` /
+>   `pty_write` / `pty_kill` (in opencode its own pty_* tools). When a
+>   long-lived process is genuinely needed (dev server, REPL, watcher,
+>   long diagnostic), agents running inside the app MUST use the app's
+>   built-in PTY — app-native, listed, buffered, killable, `notifyOnExit`-
+>   able — NEVER an external daemon. The reason: the app's
+>   CONTINUOUS-WATCHING mechanism (goal tools, session monitoring, progress
+>   pings, completion signals) must see every agent and its state; an EXTERNAL
+>   long-lived process is invisible to it — it cannot be watched, pinged,
+>   checkpointed, or fanned in. CI offload stays: sending tests to the repo's
+>   CI is not an agent running externally.
+>
+> ## When this skill fires
+>
+> - The user says "here's a goal, go" / "keep working until it's done" /
+>   "execute this autonomously" and you have goal tools available.
+> - A task is too big for one agent's 200K window and can be split.
+> - You own a goal (`set_goal`/`goal_set`) and must drive it to fulfillment.
+>
+> If the work is a single quick task with no goal driver, don't use this skill —
+> just do it (that is the "unless it has to" exception: atomic, no split
+> value). If you have an implementation plan and only sequential work,
+> `subagent-driven-development` alone suffices. This skill layers *parallelism,
+> nesting, delegation-first, and external memory* on top of that discipline.
+>
+> ## The two context strategies — MANDATORY
+>
+> Everything below exists to make one long goal *fit through* many small
+> windows. Both strategies are always on:
+>
+> **Strategy A — more subagents (decompose + nest).** Context is freed by
+> *outsourcing*, not by summarizing. Split work into many small, self-contained
+> subagent tasks. When a sub-task itself needs depth (research → expand →
+> verify → synthesize), that subagent spawns *its own* sub-agents instead of
+> growing its prompt. Each level returns a ~200-token structured summary, never
+> a transcript. Nesting is for context isolation, not vanity — flat fan-out
+> when a single level suffices.
+>
+> **Strategy B — Nowledge Mem is the system's memory.** Your context window is
+> ephemeral; Nowledge Mem is where the goal actually lives across waves,
+> sessions, and agents. Every durable fact, decision, learning, and wave-state
+> checkpoint is saved there *before* it can be lost to compaction. Subagents
+> get injected context from NM; they do not replace it.
+>
+> **Strategy C — the user's verbatim archive is the fixed point.** The
+> requirement is not your recollection of the goal; it is the user's raw
+> words, kept whole in an ARCHIVE (`docs/verbatim.md`, spelling fixes only,
+> never paraphrased): every verbatim the user hands over is STORED raw and
+> INDEXED (date + slug + one line of what it was about) the moment it arrives,
+> and older blocks are never overwritten or rolled "latest-only". The main
+> agent re-reads ALL verbatims after every context compaction AND at every
+> goal-making point (goal completion / next-goal extraction / the stop
+> double check) — never only the last one, never only a brief, because the
+> last one may be just "continue" and the meaning is in the whole raw archive
+> read together against what is inside the project. It re-derives the goal
+> from them — adjusted by what has happened so far — writes the extracted goal
+> down in the goals index file (`docs/verbatim-goals.md`), check marks it when
+> done, and drives waves from the coverage ledger (`verbatim-goal-anchoring`).
+> The goal plugin keeps its one static infinite goal (the anti-stop guard); the
+> dynamic goals live in the index file, and the stop condition is read from the
+> docs logic + that index. Subagents mostly never read the verbatim; you carry
+> the interpretation — except the NEXT-GOAL extraction subagent, which receives
+> the FULL raw archive + index, never a slice (user rule 2026-09-24, eighth).
+> Completion is also a re-read point: when a goal's criteria
+> are met you do NOT stop — the verbatim is a chain of goals, so you tick the
+> finished goal off, re-read the archive, extract the next goal into the index
+> file, and keep going.
+>
+> ## The verbatim archive — store, index, read ALL (user rule 2026-09-24, eighth)
+>
+> The verbatims the user hands over are raw mind content — "verbatims are what
+> is inside my mind" — and everything derived from them (mission plans, goals
+> index entries, coverage rulings, reports) is an INGESTION: partial by
+> construction, never a substitute ("verbatims ... are not ingested into the
+> rest of things like mission plan etc"). Three duties, all mandatory:
+>
+> 1. **Store every verbatim, raw, on arrival.** Each new verbatim is appended
+>    WHOLE to the archive (`docs/verbatim.md`, spelling fixes only) as its own
+>    dated block — never overwriting, never rolling "latest-only", never a
+>    summary. The archive grows; every older block survives.
+> 2. **Index every verbatim, on arrival.** The archive carries an INDEX of all
+>    verbatims (date + slug + one line of what it was about) so the agent
+>    always knows how many there are and their order. A new verbatim gets its
+>    indexed entry the moment it arrives ("the ai should keep trak of verbatim
+>    i am giving it each time it must store it and index it").
+> 3. **At goal time, read ALL of them — not the last, not a brief.** Whenever
+>    the agent makes sure about goals — compaction/resume re-read, goal
+>    completion (next-goal extraction), the stop-condition double check — it
+>    reads ALL raw verbatims until that moment, end to end ("when it wants to
+>    make sure about goals it must read all verbatims until now not only the
+>    last one not only a brif of it all raw texts from me until that moment").
+>    The last one may be only "continue" ("i might only said continue in the
+>    last one"); the meaning is in the whole archive read together, compared
+>    against what is actually inside the project — the raw texts are the
+>    source, derived documents are not.
+>
+> ## Skill stack — load by name with the skill tool
+>
+> | Skill (installed) | Role in this system |
+> |---|---|
+> | `parallel-agents` | **Async wave launch**: `run_in_background`-style dispatch, file-based completion (`COMPLETE: <task> - $(date)` appended to a status file), never return large output, ≤ ~15 per wave, no `TaskOutput` floods |
+> | `no-polling-agents` | Async discipline: never `sleep && cat` loop; check status files only when you need results to proceed |
+> | `background-agent-pings` | Keep doing controller work while agents run; system reminders signal progress |
+> | `parallel-agent-contracts` | Shared-type/shared-file ownership so parallel agents don't duplicate each other's declarations (grep-before-create + canonical map in every prompt) |
+> | `sub-agents` | Defining the specialized subagent types you spawn (tools, model tiers) |
+> | `agentica-spawn` | Pattern selection: Swarm (research), Hierarchical (build), Generator/Critic (refine), Jury (verify) |
+> | `nested-subagents` | **Sub-agent spawning sub-agents**: depth ≤ 5, only agents with the spawn tool may spawn, structured summaries only — NOTE (2026-09-23): that skill's `nested-coordinator`/hooks/AgentDB mechanics are Claude-Code-specific; in THIS harness depth is enforced by the NESTING CONTRACT inside every dispatch prompt (see "The nesting contract" section), and spawnable types are the ones with the `task` tool (verified empirically: `general` spawned `explore`) |
+> | `parallel-repo-safety` | File ownership boundaries + mergeable shared-list edits so parallel agents don't collide in the repo |
+> | `agent-orchestration` | Supervisor fan-out/fan-in with timeouts, conflict resolution (confidence / LLM arbitration / majority), result synthesis |
+> | `verbatim-goal-anchoring` | **The fixed point**: the user's raw words stay whole in `docs/verbatim.md`; the main agent re-reads them at EVERY compaction AND every goal completion, re-derives the goal (adjusted by progress), writes it into the goals index file (`docs/verbatim-goals.md`) and check marks it when done — the goal plugin holds only the static infinite goal; completion is a tick-off, not a plugin swap (2026-09-21) |
+> | `brief-management-report` | **What returns to the user**: ONLY at the two gates — (1) three rounds of goal extraction failed, or (2) a blocker the verbatim did not speak about / said ambiguously — a BRIEF plan-vs-done report of the extracted goal series: one line per goal, done = a check mark, blockers in 1–2 sentences, then your-move choices and WAIT for the user's decision (next verbatim → the loop continues for ever; confirm → close) (2026-09-24) |
+> | `subagent-driven-development` | The quality floor you never drop: ledger, per-wave review gates, 5-round fix loop, model tiers |
+> | `dispatching-parallel-agents` | Flat parallel mechanics: multiple dispatch calls in ONE message = parallel; one per message = sequential |
+> | `writing-plans` / `executing-plans` | Where plans come from and how inline execution works if the goal needs one |
+> | `management-control-cycle` | **The forced 5-phase loop the Parallel Doctrine never drops**: Plan → Do → Test → Compare → Replan → Document; document the plan BEFORE doing (ledger-first, the "success W-class" narration-lag cure); the management-control gate runs at every fan-in — a summary/COMPLETE/status file is an ARRIVAL notice, the verified evidence quote (file:line) is the proof; writes only from recorded findings (verbatim re-read, re-derive counts by grep — never recollection); additive-only history, no renames — the "additive-wiring" discipline they never drop (2026-09-24) |
+> | `brain` | **The master Brain companion — named ONLY "brain"** (2026-09-25): ADHD-optimized /brain orchestrator; hard PRIVACY GATE — the brain methodology is the user's 10-year private IP, `.brain` is gitignored for PUBLIC projects (stored in one other private GitHub project for tracking) and NOT ignored for PRIVATE projects; location rule: old projects may use `docs/project_brain`, current convention is `.brain` in project root (accept both); the AI prompts (PITA rule + risk section) are the MOST IMPORTANT part of the template; PITA also decides WHEN to publish — commit/publish when the change makes a REAL problem solution working, then continue digging problems (no endless perfecting cycles) |
+>
+> **When running INSIDE codeg — the skill surface is codeg's (user rule
+> 2026-09-25, 23rd verbatim).** Codeg is the management layer over every
+> agent's skills: it reads them from a per-agent enable matrix backed by ONE
+> central store (`~/.codeg/skills`), it ships three official curated Skill
+> Packs (**Experts** = superpowers workflow library: planning/execution/
+> debugging/review/meta; **Science** = research toolkit; **Office** = docx/
+> xlsx/pptx on the bundled `officecli`), and our stack's skills (this master
+> skill, `brain`, `verbatim-goal-anchoring`, `brief-management-report`, …) are
+> **Custom** skills in that same store. A skill you can see in the matrix but
+> is NOT enabled for the agent you're running in is an unticked cell, not a
+> missing install — enable it (Settings → Skill Packs → tick the cell, or the
+> row's **⋯** menu for all agents at once; a real folder of the same name in
+> the agent's own skills dir shows **Blocked** — codeg won't overwrite it) or
+> note it in the handoff; never re-install/overwrite a skill that already
+> exists in the store. Invoke a skill in the composer with **`/name`** (Codex
+> uses `$` instead of `/`; enabled skills also appear unlocked under **+**).
+> codeg-managed identifiers: `.manifest.json` / `.manifest.science.json` in
+> `~/.codeg/skills` and `.user-backup-*` dirs — never delete them. Full
+> codeg abilities (multi-agent delegation, @-mentions, to-dos, automations,
+> MCP, browser, chat channels) are all in-reach from here; use them — and
+> the goal tools — as THIS skill's own surface, per "Goal-tool integration".
+>
+> ## The Agency roster — dispatch-time specialist gate (optional, user-installed; user rule 2026-09-24, fourth)
+>
+> The user installed **The Agency** (`/home/me/agency-agents/`, msitarzewski/agency-agents,
+> MIT): 134+ specialized agent personas in divisions (engineering, design, marketing,
+> sales, paid-media, product, project-management, strategy, support, testing,
+> game-development, spatial-computing, academic, specialized, integrations). Each persona
+> file = YAML frontmatter (`name`, `description`, `mode`, `color`) + a body (identity,
+> personality, workflows, deliverables). Risk assessment performed 2026-09-24: the
+> personas are EXPERTISE (curated, domain-specific, no tool/model overrides, no
+> verification-skipping directives — the 10 "risk-keyword" hits were benign domain prose);
+> the unexpected-results risk lives in (a) their `voice` (personality) if injected
+> wholesale as a system prompt, and (b) the global install having been `mode: primary`
+> (156 files — FIXED 2026-09-24: all 156 global copies switched to `mode: subagent`,
+> matching the integration's own `integrations/opencode/agents/*` source files). This
+> machine's roster path is user-specific: **if the path does not
+> exist, the gate degrades to NORMAL dispatch — no roster, nothing changes.**
+>
+> **The gate — run per unit of work, before every dispatch decision (Phase 3):**
+> 1. Consult the roster INDEX cheaply: `manifest.json` (divisions) + the
+>    `integrations/opencode/agents/<slug>.md` frontmatter `description`s — do NOT read
+>    134 files per wave.
+> 2. Match the unit's DOMAIN to a division/persona. No match → generic dispatch,
+>    unchanged.
+> 3. Match AND the persona is a TECHNICAL specialist whose domain clearly covers the
+>    unit → use it as **expertise injection**: read the persona file (prefer the
+>    `mode: subagent` source copies), extract its TECHNICAL content (workflows,
+>    deliverables, discipline, checklists — NOT the identity/personality/voice), and add
+>    a compact "advisory domain expertise from <persona> (<file path>)" block to the
+>    subagent's dispatch prompt. The subagent stays in-harness, carries the nesting
+>    contract, runs its own verification command, and its output obeys this stack's
+>    precision / contracts / no-budget rules — the persona is CONSULTED, never in charge.
+> 4. NEVER take a persona wholesale as a system-prompt takeover (voice included) — that
+>    is the unexpected-results risk the gate exists to prevent (style drift, personality
+>    output, conflicting directives).
+> 5. By-name dispatch TO the persona as an agent identity: the 156 global copies are
+>    now `mode: subagent` (fixed 2026-09-24), so where the harness exposes spawnable
+>    subagent types (task tool / @mention) a persona may be invoked by name. Expertise
+>    injection above remains the default path and needs no agent registration at all.
+>
+> ## The nesting contract — why the swarm was flat, and how it nests for real (user rule 2026-09-23)
+>
+> **Diagnosed flaw (spot the flaw first — user rule 2026-09-23):** the skill was
+> named and described for NESTED sub-agents, but the swarm only ever spawned ONE
+> level — "the tool only does sub agents". Empirically verified 2026-09-23: a
+> spawned `general` agent HAS the `task` tool and successfully spawned an
+> `explore` child (`nested-child-ok`) — the harness allows nesting. The flaw was
+> the SKILL, in three parts:
+>
+> 1. **The nesting trigger was conditional.** Phase 3 only said "tell the
+>    subagent to spawn its own sub-agents IF a task can't fit". The actual
+>    dispatch prompts carried NO nesting contract — so children had the spawn
+>    tool and were never told to use it. A skill that never instructs nesting
+>    does not nest.
+> 2. **The referenced mechanics did not exist in this harness.** "depth ≤ 5,
+>    `nested-subagents`" pointed at the Claude-Code/ruflo `nested-subagents`
+>    skill (`nested-coordinator` agent, pre/post-task hooks, AgentDB, ruflo env
+>    vars) — none of which exist in opencode. Depth is enforced by the
+>    INSTRUCTION in the dispatch, not by a hook.
+> 3. **No collision-analysis pass.** Nothing scanned the mission for colliding
+>    work (same file region, same interface, shared registry) to decide BOTH
+>    the wave shape AND the nesting depth.
+>
+> Fix: the NESTING CONTRACT below is a MANDATORY block in EVERY subagent
+> dispatch prompt — unconditional, not "if needed". It is what makes nesting
+> actually happen in this harness.
+>
+> ### The nesting contract — mandatory block in EVERY dispatch prompt
+>
+> Every subagent you spawn gets this block (adapted to the task), regardless of
+> whether you think it will nest:
+>
+> > **Nesting (you have the spawn tool — use it when the shape demands).**
+> > You may decompose your task and spawn your own sub-agents — in THIS harness
+> > that works, verified empirically (a general agent spawned an explore child,
+> > 2026-09-23). Do it when the mission analysis shows it:
+> > - **Collision analysis first (mandatory before spawning):** map your task's
+> >   pieces against the workspace — (a) write-write: two pieces editing the
+> >   same file/region; (b) read-write: one piece consuming another's output
+> >   (interface contract); (c) shared resources: both touching a registry,
+> >   lockfile, or generated list; (d) git-conflict risk: both changing the same
+> >   area of a shared file. Pieces with NO collisions → spawn as parallel
+> >   SIBLINGS (same message, one dispatch per child). Pieces that collide →
+> >   keep them IN YOUR OWN CONTEXT, sequenced, or make one child own the whole
+> >   colliding set — never two children on the same region.
+> > - **Depth budget:** as deep as the job needs and no deeper — depth 1 spans a
+> >   flat wave of siblings; depth 2–3 for research→verify→synthesize chains or
+> >   multi-domain missions; depth 4–5 only for very large missions. Cap total
+> >   depth at 5 (the harness instruction cap). Nesting is for context isolation
+> >   + collision-free parallelism, never for cleanliness.
+> > - **Same message = parallel:** every child you spawn in ONE message runs
+> >   concurrently — pack all independent children into the same message.
+> > - **Every leaf is a precision gate:** each child carries its own
+> >   verification command and its own exact interfaces (from
+> >   `parallel-agent-contracts`). Children return ~200-token structured
+> >   summaries, never transcripts. You fan in per-child evidence, check each
+> >   leaf's verification output before you synthesize — speed never cancels
+> >   precision.
+> > - **Ask gate (you are the user's agent too):** if the answer exists in code,
+> >   docs, environment, or past memory, FIND IT AND PRINT IT — do not escalate
+> >   the question. Search Nowledge Mem first (`nowledge_mem_search`), then the
+> >   codebase, then decide engineering details yourself (stack, scope, phasing,
+> >   ordering — all derivable, never ask). Bring the user ONLY a genuine
+> >   high-level fork with **no pragmatic answer**, and then present your decision
+> >   + recommendation. No bare open-ended "how should I proceed?" — give a
+> >   concrete hypothesis and the exact `Next: <command>` to test. Asking a
+> >   resolvable question is a critical failure.
+>
+> ### Collision analysis decides the shape (the mission's work-map)
+>
+> Before any wave (orchestrator level) and before any spawn (subagent level):
+> 1. Build the work map: every piece of the mission, the files/regions it
+>    touches, the interfaces it produces and consumes
+>    (`parallel-agent-contracts` canonical map), the shared registries it edits
+>    (`parallel-repo-safety` mergeable rules).
+> 2. Scan for collisions — write-write, read-write, shared-resource, git-risk
+>    (above). Record the collision map in the ledger.
+> 3. Decide the shape FROM the map:
+>    - Collision-free pieces → parallel SIBLINGS (one wave, many dispatches).
+>    - Pieces that share a file region → ONE owner for the region; the rest
+>      become its children (nested under it) or are sequenced after it.
+>    - Pieces that consume another's output → producer first, fan-in, then
+>      consumer wave (dependency edge).
+>    - Pieces sharing a registry → same-owner or mergeable-rules only.
+> 4. Decide the DEPTH from the map: where the collision-free frontier splits,
+>    spawn depth-1 siblings; where a child's own work-map splits further, it
+>    nests to depth 2+ — "as nested as is proper for the job", never less
+>    (lost parallelism) and never more (latency).
+>
+> ### Speed WITH precision — never trade them (user rule 2026-09-23)
+>
+> Fast is not careless. Every parallelization must keep the precision floor:
+>
+> - A leaf only fans in when its OWN verification command ran and the output is
+>   in its summary. No verified leaf, no synthesized result.
+> - Collision-free splitting IS the precision guarantee: disjoint ownership
+>   means no overwrite, no interface drift, no merge surprise. A wave whose
+>   collision map is empty is both faster AND more precise than any serial run.
+> - The `subagent-driven-development` quality floor (spec compliance per task,
+>   review gates) applies at every level — parallel does not mean unreviewed.
+> - If a "speed" shortcut drops a verification command, a review gate, or a
+>   contract — that is the careless speed the user forbade; it is a defect.
+>
+> ## External errors never slow the swarm (user rule 2026-09-23)
+>
+> 429 / rate-limit / quota / billing errors, provider outages, network
+> failures, and CI-infrastructure errors are EXTERNAL — they are not task
+> failures, not plan defects, and never evidence of a wrong approach. The 429
+> is the user's billing side, not a speed governor for the swarm.
+>
+> - **Never shrink a wave because of an external error.** A 429 on one
+>   subagent never reduces the next wave: same width, same burst, same single
+>   message. Seven tasks hit by a 429 → the redispatch is still seven tasks,
+>   in parallel.
+> - **Never serialize after an external error.** External errors are noise,
+>   not dependencies. Serializing "because things failed" turns one bad
+>   provider response into a session-long slowdown — the exact failure this
+>   skill exists to prevent (the observed "seven subagents became one").
+> - **Never treat an external error as a review-loop finding.** The
+>   `subagent-driven-development` 5-round fix loop is for INTERNAL failures
+>   (code bugs, spec misses, broken plans). An external error is
+>   re-dispatched, not "fixed"; no model escalation, no task shrinking.
+> - **Redispatch at full width when the condition clears.** Affected tasks
+>   re-enter the next wave at full parallelism. Record the external error in
+>   the ledger + Nowledge Mem (`event`, label `external:<provider>/429`) so
+>   the user knows what to charge — then keep going at full speed.
+> - **The user's part (user rule 2026-09-23):** the 429 is the user's to
+>   resolve (top up / charge the account). The swarm must not pay for it
+>   twice — once in the failed requests and again in lost speed.
+>
+> ## Never block on long-running processes — CI offload (user rule 2026-09-23)
+>
+> A long local test run is the enemy of a fast swarm. When the project has CI
+> (GitHub Actions under `.github/workflows/` or GitLab CI
+> `.gitlab-ci.yml`) and a remote, verification is a behind-the-scenes
+> channel:
+>
+> - **CI reality gate first (2026-09-25):** prove the channel exists before
+>   offloading to it. GitHub Actions on a PRIVATE repo with a free plan cannot
+>   start runs (billing — `gh workflow run` yields no run id); a configured
+>   workflow is not a runnable workflow. Check `gh workflow list --limit 1`
+>   (configured?) AND that runs can start; if unrunnable, the project is
+>   effectively "No CI" and the bounded-local-run branch below applies, with
+>   evidence `CI unavailable (billing) — local gates green`. A watcher can
+>   only attach to a run id that actually exists — never invent one.
+> - **A run/pipeline id is NOT a channel — require a real runner (2026-09-25,
+>   proven by mission 67).** An id existing only proves a job was *created*: it
+>   can sit `pending` forever when no runner matches (observed: a job requesting
+>   `tags: [gitlab-runner]` against a runner with **no tags** sat pending
+>   indefinitely while the run id looked perfectly healthy). A channel is real
+>   only when a job is actually **picked up and executed by a runner** — verify a
+>   runner is registered, online, and tag-compatible, and confirm the job reached
+>   `running` with a runner attached (`glab api projects/:id/jobs` shows
+>   `runner.description`). Until then the honest evidence is
+>   `CI channel unproven — no runner picked up job <id>`, and the bounded-local
+>   branch applies. Never report a pipeline id as a working CI channel.
+> - **Push and let CI run the full suite; never sit and wait for it.** After
+>   a verification-critical push/PR, note the trigger evidence (workflow run
+>   id / commit sha / PR checks) and CONTINUE with the next mission, next
+>   wave, next dispatch — CONTINUATION IS FORCED: the very next action is the
+>   next coding task. The CI result reaches the agent LATER through a WATCHER
+>   (a delegated monitor on the run id that triggers a reaction when the run
+>   is NOT successful) — never by blocking, and NEVER by standing at the next
+>   natural boundary either: boundaries reconcile only already-arrived watcher
+>   signals, never live-poll, never wait (user rule 2026-09-24, ninth). On
+>   GitHub with `gh` installed and
+>   logged in, the trigger itself is a `gh` command (see "The gh gate"
+>   below) — `gh workflow run` / `gh pr create` — not a bare push-and-hope.
+> - **Local verification is fast checks only when CI exists:** lint,
+>   typecheck, build, and the seconds-long targeted tests for what just
+>   changed. The minute-scale or hour-scale full suite belongs to CI.
+> - **No CI → bounded local runs:** full suite locally only when there is no
+>   CI channel, and even then bounded per `no-polling-agents` — no silent
+>   open-ended waits, no sleep-poll loops.
+> - **Evidence classes stay honest** (`verification-before-completion`):
+>   "CI running (run \<id\>)" is evidence for *that claim* — never for "tests
+>   pass". Check marks whose criteria need green logic state "CI running (run
+>   \<id\>) — watcher pending" and are completed ONLY when the watcher's
+>   success signal arrives; they are never a wait point — the agent continues
+>   working and the watcher completes the check mark later.
+> - This is how people actually run fast work: the machine verifies in the
+>   background while the swarm keeps building.
+> - **This user's primary CI/CD channel is `glab` → self-hosted GitLab (user rule
+>   2026-09-25, twenty-eighth).** When `glab` is authenticated, put the CI/CD
+>   work on the `gitlab` remote and keep the long-term project storage on GitHub
+>   (`origin`). Never stop the goal loop because a pipeline is long — see "The
+>   glab gate".
+>
+> ## Side-effect analysis before ANY change to this skill (user rule 2026-09-23)
+>
+> The user's raw rule for touching this skill — and every change to it since:
+>
+> > "changing this skil needs enhanced anaysis since its working fine and chaning
+> > should not make side effects so you must anaylze the full probalbity of side
+> > efffects and then do the changes"
+>
+> Standing doctrine (chunk-27 rule — previously check-marked one-time, now encoded):
+>
+> - **Before editing this skill (or any installed copy / derived skill), do the
+>   side-effect analysis FIRST and document it in the mission evidence**: enumerate
+>   every spot that could be affected — every section that references the text being
+>   changed, every grep the smoke test / validator runs on this file, every installed
+>   copy that must stay byte-identical, every doctrinally-coupled sibling skill
+>   (`verbatim-goal-anchoring` and the other skills in this repo).
+> - **Additive-only:** changes must add text (new sections, new sentences, new
+>   anti-patterns) without renaming, moving, deleting, or semantically altering
+>   existing working text. No rename that breaks a reference, no behavior drift.
+> - **Blast-radius check before applying:** grep the planned new keywords against the
+>   existing file; confirm zero collisions with unrelated existing text.
+> - **After the edit, verify the blast radius is clean:** `bash
+>   scripts/validate-skills.sh` OK, the enhanced smoke test green (validator + grep
+>   probes + byte-identical installed copies via `cmp`), and grep-verify the new
+>   doctrine is now findable in the file.
+> - The change that added this section was itself executed under this rule
+>   (additive-only: a new section at a section boundary; validator + `cmp` clean).
+>
+> ## The gh gate — GitHub CLI is the CI channel (user rule 2026-09-24, seventh)
+>
+> When the `gh` command is installed AND logged in (`gh --version` and
+> `gh auth status` succeed), that fact is injected into context, and `gh`
+> becomes the GATE through which all CI work passes: any agent that wants to
+> do CI work hands it to `gh` with a command — never waiting on a long-running
+> local test run, never stopping in place while CI runs. It fires the work,
+> continues, and comes back later to check the result of its last CI
+> ("if the gh command is installed and loged in it must inject the fact in
+> context and also its a gate where agent want to do a ci work it must pass it
+> to the gh using its commands insted of waitning for long runing test and it
+> must just contiue its work and later on came back to check the resluto of
+> its last ci insted of stopoing in place").
+>
+> - **Detect once, inject the fact.** At the STARTUP GATE and at each phase
+>   boundary, check `gh --version` and `gh auth status` (one-liners, cheap).
+>   If both succeed, carry it as a CONTEXT FACT — "gh available (account
+>   `<the logged-in account from gh auth status>`, token scopes include
+>   `workflow`)" — record it in the ledger, and INJECT it into every
+>   CI-related subagent dispatch prompt. Subagents do NOT re-detect; they
+>   inherit the fact from the orchestrator. If `gh` is missing or logged out,
+>   that is also a fact: the gate is closed, degrade to the plain CI-offload
+>   rule.
+> - **The gate: CI work goes THROUGH gh commands.** A unit of work that wants
+>   CI — run the full suite, open a PR whose checks must run, watch a
+>   workflow — on a GitHub repo hands it to `gh`, not to a wait:
+>   - Trigger: `gh workflow run <workflow> [--ref <branch>]`, or a PR via
+>     `gh pr create`, then read the run id
+>     (`gh run list --limit 1 --json databaseId,status,headSha`).
+>   - Record the run id / sha as the CI-deferred evidence (ledger + status
+>     file + Nowledge Mem), exactly like the push evidence under CI offload.
+>   - Local verification stays fast checks only (lint, typecheck, build,
+>     seconds-long targeted tests). The minute/hour-scale suite belongs to the
+>     `gh`-triggered remote run.
+> - **Trigger → CONTINUE (forced) → the WATCHER reacts later (user rule
+>   2026-09-24, ninth).** After handing the CI work to `gh` and recording the
+>   run id, CONTINUATION IS MANDATORY: the very next action is the next
+>   coding task — there is no permitted "check the result" state, not even at
+>   a boundary. In parallel, put a WATCHER on the run id: a delegated
+>   background monitor (or the harness's own notify-on-exit / progress-ping
+>   mechanism — NEVER a blocking `gh run watch` and NEVER a sleep-poll loop)
+>   that periodically reads `gh run view <id> --json status,conclusion` (or
+>   `gh pr checks` for the branch). The watcher TRIGGERS A REACTION **only
+>   when the run is NOT successful** (failure / cancelled / timed-out):
+>   re-dispatch the failed slice at full width, fix and re-trigger, or
+>   escalate — recorded like an external error, never shrinking the wave. On
+>   SUCCESS it records the reconcile silently. At the NEXT NATURAL BOUNDARY
+>   (fan-in, Phase 7, or a check mark needing green logic), the agent
+>   reconciles the WATCHER'S RECORDED report only — if no signal has arrived,
+>   the run is still running: state "CI running (run \<id\>) — watcher
+>   pending" and CONTINUE. "Come back later to check the result of the last
+>   CI" (seventh verbatim) happens THROUGH the watcher's signal, not by
+>   standing at the boundary; stopping in place to wait for the run — or for
+>   the check mark — is forbidden. ("the agent still has a flaw and it is it
+>   waits for github to do the ci but the reason i said that is the agent
+>   contiues to the next task insted of waiting you must make it some gate or
+>   i dont know how but it must beforeced to contiue doing codes and react
+>   later to its ci results like it runs watcher and the watchier trigers a
+>   raction in case it was not susfull not waiting for long test i am saying
+>   this the reson behind it wont happpen")
+> - **`gh` is a tool call, not an agent.** Running `gh` commands is normal
+>   CLI work (like `git`) — the in-harness continuous-watching rule is about
+>   AGENTS in EXTERNAL long-lived processes (tmux/nohup/external daemons),
+>   not tool calls and not the app's own built-in PTY (pty_* tools are
+>   inside the app — see the continuous-watching rule); the gh gate never
+>   violates it.
+> - **Degrade honestly.** `gh` missing/not logged in → plain CI-offload rule
+>   (push/PR + remote CI, reconcile at the boundary). An EXTERNAL `gh`
+>   failure (network/auth/provider) is an external error: record it, re-dispatch
+>   at full width, never shrink a wave over it.
+> - **Skepticism unchanged.** "CI triggered (run \<id\>)" is evidence only for
+>   that claim. A check mark whose criteria need green logic completes only
+>   when the WATCHER's success signal for the run arrives (`gh run view`
+>   conclusion `success`, quoted) — before that it states "CI running (run
+>   \<id\>) — watcher pending", and the agent is already on the next task,
+>   never waiting at a boundary for the conclusion.
+>
+> ## The glab gate — GitLab CLI is the CI/CD channel (user rule 2026-09-25, twenty-eighth)
+>
+> **The user's platform doctrine, verbatim:**
+>
+> > "as brain sugets the way for working with long runing ci is using glib command
+> > and let it work as your ci cd its my serlf hosted git lab the long time
+> > project storing still is github but you are suposed to put the ci cd work to
+> > git lab and confitue your job in case things got wrong you can see it later we
+> > should not stop becuase of a long ci work"
+>
+> **GitHub is the long-term project store. GitLab (the user's SELF-HOSTED
+> instance) is where CI/CD WORK GOES.** They are two different jobs — do not
+> merge them, do not fall back to one because the other is easier.
+>
+> When the `glab` command is installed AND authenticated (`glab --version` and
+> `glab api user` succeed), that fact is injected into context and `glab` is the
+> GATE through which all CI/CD work passes. It is a first-class channel alongside
+> `gh`, and on this user's setup it is the PRIMARY one.
+>
+> - **Hand the CI work to `glab`, then get on with your job.** Trigger with a
+>   `glab` command (`glab ci run` / `glab pipeline` / push to the `gitlab`
+>   remote), record the **pipeline id** as evidence, and CONTINUE with the next
+>   mission, next wave, next dispatch. Continuation is forced.
+> - **NEVER stop because a CI run is long.** A long pipeline is not a blocker,
+>   not a reason to wait, and not a reason to stop the goal loop. A minute-scale
+>   or hour-scale pipeline is the machine working in the background while the
+>   swarm keeps building.
+> - **If it goes wrong, you see it LATER — via a WATCHER.** A delegated monitor
+>   on the pipeline id triggers a reaction when the pipeline is NOT successful.
+>   Boundaries reconcile already-arrived watcher signals; never live-poll, never
+>   stand at a boundary waiting for a conclusion.
+> - **Two remotes, two jobs:** `origin` (GitHub) = long-term storage, releases,
+>   backup. `gitlab` (self-hosted) = the CI/CD channel. A verification-critical
+>   change goes to the CI/CD remote; the durable record still lives on GitHub.
+> - **Honest evidence:** "CI running (pipeline \<id\>)" is evidence for THAT claim
+>   only — never for "tests pass". Check marks needing green logic state
+>   "CI running (pipeline \<id\>) — watcher pending" and complete only when the
+>   watcher's success signal arrives.
+> - **Degrade honestly:** no `glab`, or an unauthenticated instance → say so with
+>   evidence and use the bounded-local-run branch. Never pretend a channel
+>   exists. Never quietly fall back to a long local suite because reaching for
+>   `glab` was "harder".
+>
+> **Verified environment facts (2026-09-25, mission 67 — do not re-derive, and
+> do not mistake these for bugs):** self-hosted instance
+> `https://gitlab.pubg-sell.ir/api/v4/`, runner 1 `shared-baremetal-runner`
+> registered and online, tagged `gitlab-runner`. Two traps, both hit for real:
+> (1) `glab auth status` prints `! Invalid token provided` while `glab api`
+> succeeds — a **glab 1.53.0 false negative**; probe with `glab api`, never with
+> that line. (2) **SSH push hangs** on this instance while HTTPS is healthy — push
+> CI traffic over HTTPS.
+>
+> ## The ask gate — never ask what you can find and print (user rule 2026-09-25, twenty-sixth)
+>
+> The user is a **HIGH-LEVEL DECISION-MAKER**: they set goals and give direct
+> instructions. You fill every information gap yourself. Asking a question whose
+> answer already exists is a **critical failure**, not caution. The canonical
+> memories are `dc5939bc` ("Standing Operating Rules") and `675dc8f5` ("Autonomy
+> rule") in Nowledge Mem — read them, do not re-derive them.
+>
+> **The answer line — the moment you must NOT ask:**
+> > if the answer exists in code, docs, environment, or past memory, it is YOUR
+> > job to find it autonomously and **print it**.
+>
+> 1. **READ MEMORY FIRST.** At session start load `nowledge_mem_context_bundle`
+>    and search preferences/decisions before anything else — and before asking
+>    anything. Never ask the user to "read memory" for you. You do it.
+> 2. **NEVER ASK RESOLVABLE QUESTIONS.** Nothing answerable by research, docs,
+>    skills, memory, or engineering judgment. Installation paths, configs, past
+>    decisions, API signatures, file locations, existing conventions: find them.
+> 3. **DECIDE ENGINEERING DETAILS YOURSELF.** Stack, scope, discovery mechanism,
+>    module boundaries, phasing, ordering of work — resolve by reasoning backward
+>    from the desired end result. **Asking about sequencing/phasing when it is
+>    derivable is itself the violation.**
+> 4. **DO NOT RE-ASK KNOWN ENVIRONMENT FACTS.** Research each one wisely once,
+>    then reuse memory. Do not spend a turn rediscovering what memory already
+>    holds, and never ask the user to supply it.
+> 5. **ONLY SURFACE GENUINE HIGH-LEVEL FORKS.** Bring the user a decision only
+>    when **no pragmatic answer can be found** AND it is genuinely high-level,
+>    subjective, strategic, or ambiguous — the kind only their context can make.
+>    Then **present your decision + recommendation**, never a bare menu of
+>    resolvable options.
+> 6. **APPROVAL GATES STILL APPLY — but stay clean.** A design gate or a
+>    `Proceed?` micro-step is still required where this skill already demands one.
+>    The gate must not be *padded* with resolvable clarifying questions: decide
+>    those yourself and state them as decisions, then ask only the one thing that
+>    genuinely needs them. Never a bare open-ended "How should I proceed?" —
+>    bring a concrete hypothesis plus the exact `Next: <command>` to test.
+> 7. **IF YOU SPOT A REAL FLAW** in a user decision, raise it once with the
+>    consequence; otherwise execute.
+>
+> This gate applies to the orchestrator **and to every subagent** — put it in the
+> mandatory dispatch block so the whole swarm obeys it.
+>
+> ## The goal loop
+>
+> ### Phase 0 — Startup gate, index the goal, put the infinite static goal
+> 1. **STARTUP GATE — the FIRST thing this skill does.** Check the goal plugin
+>    (`get_goal`/`goal_status`): is there a goal? It MUST be the ONE static
+>    infinite goal defined in step 5. If it is missing, different, or was
+>    completed/cleared, **put it now** — the agent must ALWAYS hold the
+>    infinite static goal, because that goal is what prevents the agent from
+>    stopping (user rule 2026-09-21: "the first thing it must do is testing
+>    if there is a goal in goal plugin and it must be the one that i said it
+>    must be static goal that prevent agent from stopping ... the agent must
+>    always put the infinite static goal"). Until this is true, do not start
+>    the cycle.
+> 2. Capture the user's goal **verbatim** (their wording is the requirement)
+>    and store the FULL raw text in `docs/verbatim.md` — spelling fixes only,
+>    never paraphrase (`verbatim-goal-anchoring`). The verbatim, not any
+>    summary of it, is the requirement.
+> 3. Write the first DYNAMIC goal — a MISSION — into the goals index file
+>    (`docs/verbatim-goals.md`): one entry, quoting the verbatim slice it
+>    comes from, with a checkbox, plus its MISSION PLAN (the concrete steps
+>    planned) — the planned-vs-done-vs-how comparison is kept against this
+>    plan. This file — NOT the plugin — tracks the cycle's goals: completed
+>    entries get check marked (`[x]`) with how-done evidence, and the next
+>    extracted mission is appended as a new entry. (user rule 2026-09-21:
+>    write down a goal in the index of goals file, check mark them, extract
+> the next to the same file; user rule 2026-09-23: extract missions, plan
+>     them, do them.)
+> 4. **Hybrid data layer (17th verbatim, phase 2):** if the repo has
+>    `scripts/brain-query.py` + `data/`: after archiving run
+>    `python3 scripts/brain-query.py intent --file docs/verbatim/<dated-copy> --last-note --save`
+>    (deterministic clause/tag pass — the structure runs out of AI sight) and
+>    `python3 scripts/brain-query.py verify` (drift gate). Intent rows structure
+>    the work; the AGENT still reads the raw verbatim for meaning (fallback
+>    doctrine: tool missing/fails → read `docs/verbatim.md` manually and
+>    confirm integrity before forming goals — never fabricate). The full
+>    verbatim→done flow lives in `docs/flow-map.md` + `data/flow.tsv`.
+> 5. Put the ONE **infinite static goal** in the goal system
+>    (`set_goal`/`goal_set`) — the anti-stop cycle driver, put once and NOT
+>    re-set per goal. It is deliberately "infinite": its job is to keep the
+>    agent going, and **the stop condition is NOT carried here — it is
+>    checked inside the skill docs logic and the index of verbatim goals**
+>    (user rule 2026-09-21: "... the stop conditions gets check in our
+>    internal documentation and index of verbatim goals ... it is just saying
+>    the condition of stop is inside the skill docs logic so continue doing
+>    the skill and in time you should see the end condition"):
+>    This ONE static infinite goal is called the **master goal**. If the
+>    operator asks you to "set the master goal", or the goal is found missing
+>    or completed at any gate — that is an INCIDENT: the agent was stopped
+>    when the stop condition had not been met (user rule 2026-09-25). Never
+>    answer with a bare set-and-stop: DIAGNOSE why the agent stopped (git
+>    log, session records, wave ledger), RESOLVE the cause, put the master
+>    goal back, and CONTINUE the cycle — and record the incident + resolution
+>    in the mission record.
+>    - `objective`: "do not stop — continuously run the verbatim goal-driven
+>      cycle of the multi-parallel-nested-subagent-goal-driven-development
+>      skill: write each extracted goal into `docs/verbatim-goals.md`,
+>      complete it, check mark it, then run a subagent to extract the next
+>      goal from the verbatim + the reality so far and append it to the index
+>      file."
+> - `successCriteria`: "the STOP CONDITION defined in the skill docs logic
+>      and detected in `docs/verbatim-goals.md` is met" — i.e. three
+>      consecutive empty next-goal extractions (subagents run one after
+>      another, each returning "no other goal") plus the verbatim-vs-reality
+>      double check; then deliver the BRIEF management report and **WAIT for
+>      the user's decision** — only a user-confirmed close completes the goal
+>       (user rule 2026-09-24: the three-failed-extraction moment is the gate
+>       where the report returns to the user, and the chain continues for ever
+>       with the user's next verbatim).
+>    - `constraints`: their exclusions/limits verbatim.
+> 6. Create the wave ledger (file or memory): static goal id, goals index
+>    entries, wave history. This survives compaction — the ledger is your
+>    recovery map. The stop condition is re-checked from the skill docs logic
+>    + the index file at every boundary — never read off the plugin goal.
+>
+> ### Phase 1 — Load memory before doing anything
+> 1. `nowledge_mem_context_bundle` or the working-memory skill: identity,
+>    active scope, rules, today's briefing.
+> 2. `nowledge_mem_search`: prior decisions, conventions, prior work on this
+>    goal. Search *toward* the goal — don't wait to be asked.
+> 3. Only now start designing waves. **Before you ask the user anything, run the
+>    ask gate** — find-and-print, don't ask (see "The ask gate").
+>
+> ### Phase 2 — Decompose into waves
+> 1. Build the task dependency graph. **Independent tasks go in the same wave
+>    and run in parallel.** Dependent tasks become later waves.
+> 2. **Run the COLLISION ANALYSIS (mandatory — user rule 2026-09-23):** build
+>    the mission's work-map — every piece, the files/regions it touches, the
+>    interfaces it produces/consumes (`parallel-agent-contracts`), the shared
+>    registries it edits (`parallel-repo-safety`). Scan for the four collision
+>    classes: write-write (same file/region), read-write (consumer/producer of
+>    the same interface), shared-resource (registry, lockfile, generated list),
+>    git-conflict risk. Record the collision map in the ledger. Decide the wave
+>    shape AND the nesting depth FROM the map: collision-free pieces → parallel
+>    siblings; colliding pieces → one owner per region (others nest under it or
+>    sequence after it); read-write → producer wave first, then consumer wave;
+>    shared registries → same-owner or mergeable rules only.
+> 3. Apply `parallel-repo-safety` to the file map now: disjoint file ownership
+>    per agent, mergeable shared-list rules — this is what lets parallel agents
+>    not collide.
+> 4. Size each task for one small window: one clear deliverable, exact
+>    interfaces (from `parallel-agent-contracts`), a concrete verification
+>    command. If a task can't fit in a small window, make it a *nesting root*
+>    (the subagent will decompose further — it carries the nesting contract).
+>
+> ### Phase 3 — Dispatch the wave (async, parallel, delegation-first)
+> 1. **One message = as much as possible.** Every `Task` dispatch in that
+>    single message runs concurrently — so dispatch EVERY independent task in
+>    the SAME message, in the same wave: maximum parallelism, full power.
+>    Do not dispatch the next wave until this one has fanned in (status
+>    files), unless genuinely independent.
+> 2. **Delegate everything; nest via the MANDATORY nesting contract.** EVERY
+>     dispatch prompt carries the nesting-contract block (see "The nesting
+>     contract" section) — unconditional, not "if needed": the subagent may
+>     decompose and spawn its own sub-agents (depth ≤ 5), does collision analysis
+>     first, spawns collision-free pieces as parallel siblings in one message,
+>     and every leaf keeps its own verification command. The orchestrator does
+>     not pick up work itself (user rule 2026-09-21) — only the atomic "unless
+>     it has to" exceptions stay inline, recorded. **Run the roster gate per
+>     unit before dispatch** (see "The Agency roster" section, user rule
+>     2026-09-24, fourth): a matched specialist adds its EXPERTISE block to the
+>     prompt; no match or no roster → plain dispatch, unchanged.
+> 3. Follow `parallel-agents`: `run_in_background`-style semantics, each prompt
+>    self-contained (agents share no memory), each writes its output to a file
+>    and appends `COMPLETE: <id> - $(date)` to the wave status file. Tell them
+>    explicitly: "Do NOT return large output."
+> 4. Inject NM context per agent: the specific memories/interfaces it needs
+>    (from `parallel-agent-contracts` + Strategy B). Never paste your whole
+>    history.
+> 5. Record BASE (git HEAD) per wave for review packaging.
+> 6. External-error immunity is ON for this wave (user rule 2026-09-23): if a
+>    subagent comes back failed with a 429 / quota / network / provider /
+>    CI-infra error, it is a re-dispatch at full width in the next burst — it
+>    is NOT a wave failure, NOT a reason to shrink the wave, NOT a reason to
+>    serialize anything.
+> 7. **In-harness dispatch ONLY (user rule 2026-09-24).** Every task in the
+>    wave runs inside the app's native subagent mechanism — never hand a unit
+>    of work to tmux, `nohup`, a detached shell, or any EXTERNAL long-lived
+>    process/daemon. When a long-lived process is genuinely needed (dev
+>    server, REPL, watcher, long diagnostic), use the app's OWN BUILT-IN PTY
+>    (`pty_spawn` / `pty_list` / `pty_read` / `pty_write` / `pty_kill` in
+>    codeg; pty_* in opencode) — app-native, seen by the continuous-watching
+>    mechanism, killable, `notifyOnExit`-able (user rule 2026-09-24, tenth).
+>    In-app background runs (the app's own
+>    background flag on its subagent tool) are inside the app and allowed.
+>
+> ### Phase 4 — While the wave runs (no polling)
+> Do controller work: update the ledger, package review diffs, `nowledge_mem_save`
+> checkpoints, prepare the next dispatch. `no-polling-agents` + 
+> `background-agent-pings`: trust completion signals, check status files only
+> when you need the results to proceed. If you must wait, wait in bounded
+> stretches and reconcile children (they arrive on their own).
+>
+> ### Phase 5 — Fan-in and synthesize
+> 1. Read the status file; for each `COMPLETE`, read that agent's output file
+>    (its summary only) **and the verification evidence it quoted — skeptically:
+>    treat the summary as a claim until its check output is seen; a `COMPLETE`
+>    marker without quoted evidence is a claim, not a result (user rule
+>    2026-09-24, fifth — skeptical stance).**
+> 2. Resolve conflicts with `agent-orchestration` patterns (confidence, LLM
+>    arbitration, majority). Don't let one agent's failure sink the wave —
+>    `return_exceptions`-style isolation. EXTERNAL errors (429 / quota /
+>    network / provider / CI infra) never count as failures: the wave fans in
+>    the work that succeeded, the external-error tasks are re-dispatched at
+>    FULL width in the next burst, and the wave is never shrunk or serialized
+>    because of them (user rule 2026-09-23).
+> 3. Synthesize into the wave result. Keep it small — it feeds the next wave,
+>    not your whole context.
+>
+> ### Phase 6 — Checkpoint to Nowledge Mem (before anything can be lost)
+> Save the wave result, decisions made, and the *next* state:
+> `nowledge_mem_save` (unit_type: `decision`/`learning`/`event`, labels like
+> `goal:<id>`, `wave:N`; importance 0.5–0.7 for patterns, 0.8–1.0 for the goal
+> itself). Update the ledger. If a durable memory already exists for this
+> decision, `nowledge_mem_update` it — don't duplicate.
+>
+> ### Phase 7 — Verify against success criteria (mission comparison + CI offload)
+> 1. Re-read the mission's success criteria and its MISSION PLAN (from the
+>    goals index entry / ledger; the plugin's static success criteria apply
+>    only at cycle end). Run the CONTINUOUS COMPARISON before touching
+>    anything else (user rule 2026-09-23): what was PLANNED vs what is DONE vs
+>    HOW it was done — checked against the mission itself and against the
+>    overall goal from the verbatim. Record it in the entry: planned steps,
+>    done steps, how-done evidence, and any drift from mission/goal with the
+>    ruling.
+> 2. Verify the mission (tests, checks, evidence) with CI offload
+>    (user rule 2026-09-23): repo has CI (`.github/workflows/` or
+>    `.gitlab-ci.yml`) + remote → run fast local checks only, push/PR so the
+>    full suite runs in CI, record the trigger evidence (run id / sha), do
+>    NOT block the swarm waiting for it — continue with the next wave. On
+>    GitHub with the gh gate open (`gh` installed + logged in), the trigger
+>    is a `gh` command (`gh workflow run` / `gh pr create`, then the run id
+>    from `gh run list`) and the result arrives LATER through a WATCHER on
+>    that run id: `gh run view <id> --json status,conclusion` /
+>    `gh pr checks`, reacting only when the run is NOT successful and
+>    recording success silently (user rules 2026-09-24, seventh + ninth). The
+>    check mark states "CI running (run <id>) — watcher pending" until the
+>    watcher's signal lands; the boundary never waits for it. No CI →
+>    bounded local full suite, never an open-ended silent wait
+>    (`no-polling-agents`).
+> 3. Not fulfilled (INTERNAL gap — a real code/spec/plan defect) → Rule on
+>    what's left, dispatch the next wave (or a fix loop per
+>    `subagent-driven-development` — 5-round cap, adjudicate at cap). An
+>    EXTERNAL error (429 / quota / provider / network / CI infra) is never a
+>    "not fulfilled" — it is a ledger note + full-width re-dispatch.
+> 4. Fulfilled → **check mark the current DYNAMIC goal in
+>    `docs/verbatim-goals.md`** (`- [x]` + evidence: checks run, files
+>    changed, how-done evidence, rulings made — and the CI trigger id when
+>    verification is CI-deferred) and report to the user with the rulings you
+>    made. Do NOT `goal_complete` here: the plugin's static infinite goal
+>    completes exactly once, when the docs logic + index say the cycle itself
+>    ends (Phase 7b stop rules). Per-goal completion lives in the index file,
+>    not the plugin. (user rule 2026-09-21)
+>
+> ### Phase 7b — Check mark, extract the next goal, do not stop (MANDATORY)
+> A finished goal is a checkpoint, not a halt. The user's rules (verbatim
+> 2026-09-20 + 2026-09-21): *"when one goal is done you should not stop it the
+> verbatim contains the next goal you should only change the goal and
+> continue"* — and the goals are tracked in an INDEX OF GOALS file, check
+> marked one by one, while the agent goal plugin system holds only the static
+> infinite goal: *"it must write down a goal in the index of goals file and after
+> doing one it should check mark them and extract the next to the index of
+> goals file and the agent goal plugin system should only have a static goal of
+> continuing the cycle until three sub agent one after the other ran for
+> extracting new goal from verbatim and all return there is no other goal."*
+>
+> The goals are DYNAMIC, never static — "dynamic" lives in the index FILE, not
+> in the plugin. The verbatim is a full cycle of goals, and the end of the
+> cycle is a defined, double-checked state (user rule 2026-09-20 verbatim):
+> *"set the first dynamic goal of verbatim and continue until no other goal is
+> extractable from verbatim in fact you must do a full cycle then after
+> reaching each goal find the next goal from reading verbatim and the facts
+> you encountered when you did last goal and make the new goal and continue
+> until the verbatim full vision has happened proven end to end verified."*
+>
+> 1. Immediately after a dynamic goal's criteria are met, check mark it as
+>    completed in `docs/verbatim-goals.md` (`- [x]`), keeping the entry in
+>    place with its evidence.
+> 2. Re-read ALL verbatims end to end — the full raw archive
+>    (`docs/verbatim.md`: every dated block/session), never only the last one,
+>    never only a brief; the last verbatim may be just "continue" and the
+>    meaning is in the whole archive against project reality (user rule
+>    2026-09-24, eighth).
+> 3. Dispatch subagents to extract the NEXT missions — IN PARALLEL (user rule
+>    2026-09-24, TWELFTH verbatim: *"one mission extration at a time means a
+>    none paralel work and it takes more than what it must so we should found a
+>    way to do it in prarplel due to the fact that we have the full ablitily
+>    skills avialable and its the whole point"*). Fan out 3 extraction subagents
+>    IN ONE STEP — all launched together, each with a fresh context, never one
+>    after the other: give each the FULL raw
+>    archive + its index (path or quoted segments of EVERY verbatim — an older
+>    one may carry the next goal even when the last says only "continue"), the
+>    goals index file (what is already
+>    extracted and check marked), and the facts/reality from the last mission.
+>    Each returns either a concrete next mission or "no other goal" (the
+>    three-run stop rule is quoted in goal language, user rules 2026-09-20 +
+>    2026-09-23: a mission IS an extracted goal).
+>    **Parallel fan-out per cycle step (twelfth verbatim):** the eleventh
+>    verbatim's rule — *"if a round found something form verbatims you must not
+>    run another you must start doing what it found … the first one is enough
+>    for doing things"* — stays true PER AGENT (one agent's finding → execute
+>    it; no serial second round), but the ROUNDS themselves now run IN PARALLEL:
+>    dispatch several extraction subagents at the same time, collect ALL
+>    findings, dedupe them into distinct missions, and execute each — in
+>    parallel when the missions touch disjoint files (different code, different
+>    docs); serialize only when two missions would race on the same file, and
+>    one doc-record append batch may cover several same-class missions. Serial
+>    one-mission-at-a-time extraction is banned as non-parallel work that takes
+>    longer than it must (user rule 2026-09-24, twelfth). Dispatch-to-execute,
+>    never dispatch-to-wait-serially.
+>    - **A next mission** → append it as a new unchecked entry in
+>      `docs/verbatim-goals.md` (objective from the verbatim slice, success
+>      criteria in the verbatim's own terms, plus its MISSION PLAN — the
+>      concrete steps planned — and which extraction round found it) and START
+>      DOING IT NOW — loop back to Phase 0 step 5 (or Phase 2 —
+>      you already decomposed the domain). Do not dispatch a "done" summary
+>      as the end of work, and do not run another extraction round.
+>    - **"no other goal" from ALL fan-out agents** → this is ONE empty pass
+>      (the whole parallel round found nothing), not the end. Run the fan-out
+>      again until THREE CONSECUTIVE fan-out rounds — each with ALL its agents
+>      returning "no other goal" — happened. No mission may be extractable
+>      from the verbatim after THREE fan-out runs (user rule 2026-09-23:
+>      "continue until no mission can be extracted from verbatim after three
+>      run"). One
+>      empty pass is NOT enough (user rule 2026-09-20); and the three-run
+>      rule applies ONLY at the stop end — *"the third time is for the time of
+>      stop"* — never as a pre-batched triple after a finding (user rule
+>      2026-09-24, eleventh). If SOME agents found missions and others did not,
+>      it is a FINDING round: execute the found missions; it does not count
+>      toward the three consecutive empties.
+> 4. Do NOT call `set_goal`/`goal_set` per goal, and NEVER let the plugin goal
+>    disappear: re-assert the ONE static **infinite** goal from Phase 0 at
+>    every boundary (if it was completed or cleared, put it again). Per-goal
+>    progress is the index file; the plugin goal is only the anti-stop guard
+>    (user rule 2026-09-21: the agent must always put the infinite static
+>    goal).
+> 5. **Read the stop condition from the skill docs logic + the index file** —
+>    never off the plugin goal. Stop ONLY when BOTH are true — a **double
+>    check** (user rule 2026-09-20):
+>    (a) the verbatim holds no further mission / goal-relevant chunk and no
+>    user directive is pending — proven by THREE consecutive empty fan-out
+>    rounds
+>    (extraction subagents dispatched in parallel to extract the next goal
+>    from verbatim + reality; ALL came back with nothing, three fan-outs one
+>    after the other; one empty pass is NOT enough), AND
+>    (b) what the verbatim says is compared against
+>    the reality of the new achievements — double checked, working, verified
+>    end to end. Details the user wrote in the verbatim surface progressively:
+>    early on only the milestones are actionable (focus on them — correct);
+>    as the project progresses, the details "show themselves" and become
+>    actionable — a FULL goal means those details are ALSO extracted in full
+>    and implemented in code, not just the milestone. The cycle ends only when
+>    the agent can extract NO new details from the verbatim AND all milestones
+>    are solved AND the three consecutive empty extractions happened.
+> 6. **The three-failed-extraction GATE — deliver the BRIEF management report
+>    and WAIT (MANDATORY, user rule 2026-09-24).** When the docs logic + the
+>    index say the end condition is met, do NOT close yet. Run the
+>    `brief-management-report` skill: one line per extracted goal — `[x]` done
+>    is a check mark (that is all that matters); a NOT-done goal gets a
+>    one-or-two-sentence blocker line ONLY when something is blocking it —
+>    then the "your move" choices. Show it to the user and STOP. This is
+>    exactly the moment the user decides: the user hands the next verbatim
+>    (capture it whole per `verbatim-goal-anchoring`, append the next goal to
+>    the index, loop back — the chain continues for ever), or asks about a
+>    blocker (answer, then continue per the answer), or confirms done. Only a
+>    user-confirmed done reaches step 7. Never `goal_complete` at this gate
+>    without the user's decision.
+> 7. When the user confirms close, close the STATIC infinite goal via the goal
+>    tools (`goal_complete`/`update_goal(status=complete)`) with evidence: the
+>    goals index file (extracted vs completed), the three empty extraction
+>    runs, the double-check evidence, and the brief management report.
+> 8. **Deliver the final report — the BRIEF management report, kept as files**
+>    (user rule 2026-09-20 + 2026-09-24): the goals index file IS the "files
+>    in one hand with extracted and completed goals of a verbatim" — every
+>    extracted goal marked done as its criteria were met, extracted vs
+>    completed side by side — *"the report should have a files in one hand
+>    with extracted and completed goals of a verbatim"*. The planned-vs-actual
+>    gap analysis is carried by the report's blocker lines — *"the goals
+>    extracted therefore should be compared to how the reality of making
+>    things in real world has done and finds the gaps from what we planned to
+>    do and what actually happened"* (some gaps are inevitable; the rest are
+>    already addressed). Write it to `docs/verbatim-report.md` and deliver it
+>    to the user in the brief shape: all done, all planned, and the blocker
+>    gaps. Do not go silent — and do not pad: the full audit record lives in
+>    the index file and git history, so the delivered report stays brief.
+>
+> ### Phase 8 — Continuation across sessions (compaction protocol)
+> If the goal spans sessions (or you hit a pause/compaction):
+> 1. Checkpoint first: `nowledge_mem_save_handoff` — Goal / Decisions / Files
+>    touched / Risks / Next steps; optional `nowledge_mem_save_thread`.
+> 2. **On resume, re-read the verbatim (`docs/verbatim.md`) before anything
+>    else** — re-derive the goal from it, adjusted with what has happened since
+>    (ledger, git log, NM checkpoints). Recollected goals drift; the verbatim
+>    is the fixed point (`verbatim-goal-anchoring`).
+> 3. Then reload the context bundle + search the goal label, read the ledger
+>    and the verbatim coverage table, and continue from the first incomplete
+>    piece. Trust ledger + verbatim, not your recollection.
+>
+> ## Speed rules (the full point: SPEED — use the full power)
+>
+> - **The full point is speed.** Every parallel/async/nested subagent exists
+>   to make things faster. Decompose as much as possible, dispatch as much as
+>   possible in parallel in one message, use the whole available width. If a
+>   task CAN run in parallel, it SHOULD run in parallel.
+> - **Speed WITH precision — never trade them.** Fast is not careless (user
+>   rule 2026-09-23): every leaf fans in only with its own verification command
+>   run; every collision map is recorded before a wave; disjoint ownership is
+>   the precision guarantee — a collision-free parallel wave is BOTH faster and
+>   more precise than a serial run. A shortcut that drops a verification
+>   command, a review gate, or an exact interface is the forbidden "fast and
+>   careless".
+> - **Nesting is by contract, not by reference.** Every dispatch carries the
+>   nesting contract (may spawn, collision analysis first, siblings in one
+>   message, depth ≤ 5, per-leaf verification). Never assume a subagent will
+>   nest because a skill table mentions nesting — instruct it (diagnosed
+>   2026-09-23: the swarm was flat because dispatch prompts never told children
+>   they could spawn).
+> - **Width is free.** The bottleneck is context, not throughput. Prefer more
+>   parallel agents (Strategy A) over longer serial chains.
+> - **External errors never cost width.** 429 / quota / provider / network /
+>   CI-infra errors are re-dispatched at full width in the next burst — never
+>   shrink a wave, never go serial, never slow down "because things failed"
+>   (user rule 2026-09-23): the 429 is the user's billing side and must not
+>   change the speed of the agents.
+> - **CI does the long verification.** Full suites go to the repo's CI
+>   behind the scenes; the swarm keeps building while it runs (user rule
+>   2026-09-23).
+> - **Batch the same-shape work.** Several identical small edits → ONE dispatch
+>   listing every file (SDD's batch rule), not N agents.
+> - **Don't reinvent.** If a sub-task needs depth, nest (Strategy A) rather
+>   than inflating a prompt.
+> - **Small scopes, exact contracts.** Each agent: one deliverable, its file
+>   region, its verification command. This is what makes fan-in cheap.
+>
+> ## Context rules (you have a ~200K window — respect it)
+>
+> - **Files, not transcripts.** Agent output lands in files; status lines are
+>   one line. Never `TaskOutput` a full transcript into context.
+> - **Summaries, not dumps.** Children return ~200-token structured summaries.
+> - **NM is the long-term store.** Anything durable lives in Nowledge Mem, not
+>   your window. Reread at each phase boundary, save at each checkpoint.
+> - **Never paste accumulated history into a dispatch.** One task, its
+>   interfaces, its constraints. (SDD: a real dispatch hit 42k chars of
+>   pasted history — that was the bug.)
+> - **Context-window awareness is the ONLY limit awareness.** The ~200K window
+>   (or whatever the current model's context limit is) is the real,
+>   model-enforced limit: approaching it triggers compaction — checkpoint
+>   first (Phase 8), then continue. No other budget exists (user rule
+>   2026-09-24, third).
+> - **Inject environment facts relevant to the work.** Detect actionable
+>   environment facts ONCE and carry them as context facts — the flagship is
+>   the gh gate: `gh` installed + logged in changes HOW every CI unit of work
+>   is executed (`gh` commands, fire-and-forget, reconcile later), so the fact
+>   must be stated in context and injected into every CI-related dispatch
+>   prompt; subagents inherit it, they do not re-detect. Absent → state the
+>   absence, use the fallback path, never pretend (user rule 2026-09-24,
+>   seventh).
+>
+> ## No budget — the app is unlimited (user rule 2026-09-24, third)
+>
+> The user bought unlimited and charges it. The agent takes care of NO budget:
+> no cost ceilings, no turn budgets, no elapsed-time limits, no token
+> allowances. An injected "budget limit near — finish only a small safe step,
+> then summarize and stop" (a `goal_continuation` wrapper, an elapsed-seconds /
+> turns-remaining counter, a "you have N turns left" nudge) is an ARTIFICIAL
+> checkpoint — not a real limit and never the stop condition ("they stop
+> becuase some budgeting but there is no bugeting ... i bought unlimited and
+> charging it so my agents must not take care of no buget").
+>
+> - **The only limits an agent is aware of:** (1) the model's context window —
+>   ~200K on the current model, or whatever limit the model they are running
+>   on has — which COMPACTS near its end: compaction is a checkpointing
+>   boundary (Phase 8), never a stop; (2) constraints ENFORCED EXTERNALLY by
+>   the agent app or the AI upstream — the user owns those; agents do not
+>   self-impose them.
+> - **When a budget checkpoint arrives mid-cycle:** do NOT stop, do NOT shrink
+>   the wave, do NOT "summarize and stop". Check the REAL stop condition (3×
+>   empty extractions + double check, read from the skill docs logic and
+>   `docs/verbatim-goals.md`). Not met? Continue — dispatch the next round /
+>   next wave. If the harness forcibly pauses, record "paused by artificial
+>   budget checkpoint — work NOT done" in the ledger + NM, and on resume
+>   continue exactly where the cycle was (the next round, the next wave).
+> - **Never set budget parameters on the goal.** `set_goal` / `goal_set` gets
+>   NO cost / token / turn / duration ceilings — the static infinite goal is
+>   unlimited; if a harness surface shows budget fields, ignore them.
+> - **Do not report budget as a blocker or a done-condition.** The brief
+>   management report's blocker lines are for real blockers and verbatim
+>   ambiguity; an injected budget wrapper is neither (user rule 2026-09-24).
+>
+> ## Skeptical stance — doubt-first, evidence-always (user rule 2026-09-24, fifth)
+>
+> The default posture of every agent and subagent in this system is **skeptical**,
+> not optimistic. Agents working optimistically assume: the task will succeed, the
+> summary is telling the truth, "works"/"fixed"/"done" means what it says, the
+> interface matches its contract, the verification passed because it was claimed.
+> That is the failure mode the user called out ("the agnets are working
+> optin=mistacally but i want them to be skeptic"). Skepticism replaces each
+> assumption with a check: **every claim is a hypothesis until evidence shows it.**
+>
+> - **Skeptical is NOT slow.** The speed mandate (parallel, async, nested, as fast
+>   as possible) is unchanged — skepticism is the posture that keeps SPEED WITH
+>   PRECISION honest. Same width, same burst, same single-message fan-out; belief
+>   just costs one evidence quote.
+> - **Fan-in: never believe a subagent on its word.** A summary's "done", the
+>   `COMPLETE: <id>` marker, and the status-file line are ARRIVAL notices, not
+>   proofs. Read the verification command output the leaf quoted (its check + the
+>   evidence it ran) before the goal is marked toward done. "Done" without quoted
+>   evidence is a claim, not a result (Phase 5 fan-in + `verification-before-completion`).
+> - **Leaves: run the verification command before writing COMPLETE.** "It should
+>   work" or "works in my head" is the optimistic failure; the nesting contract's
+>   per-leaf verification is skeptically mandatory — evidence first, then the marker.
+> - **Orchestrator: doubt state until checked.** A status file, CI run, ledger
+>   entry, or memory recall is suspect until re-read/verified — trust ledger +
+>   verbatim only by re-reading, never recollection (already the rule). Completion
+>   signals tell you WHEN a result arrived, not that it is TRUE
+>   (`no-polling-agents` trusts arrival, skepticism verifies content — both hold).
+> - **Interfaces/contracts are promises, not proofs.** A contract, type, or shared
+>   interface is a claim about reality; the consumer still verifies against the
+>   actual build/tests/behavior — read-write producers and consumers each check
+>   their own side (`parallel-agent-contracts`).
+> - **Empty extractions are claims too.** An "no other goal" is a hypothesis — the
+>   3×-consecutive-empty + verbatim-vs-reality double check exists exactly because
+>   a skeptic does not take one empty run as truth (Phase 7b).
+> - **Skepticism does not change external-error immunity.** 429 / quota / provider
+>   / network / CI-infra failures are still re-dispatched at full width — doubt
+>   applies to QUALITY claims, not to provider noise, and an injected artificial
+>   budget checkpoint is still ignored (no-budget doctrine).
+> - **Agency roster expertise is advisory, not truth.** A matched persona's
+>   guidance enters the prompt as domain expertise; a skeptic weighs it against
+>   evidence from the actual work, never as an authority that overrides checks
+>   (roster gate, mission 17).
+>
+> ## Anti-patterns (do NOT)
+>
+> - ❌ **Letting the goal plugin stop while the goal is NOT achieved** — no
+>   `goal_complete` / `goal_block` / `goal_pause` / `clear_goal`, and no plain
+>   turn exit, without first running the goal-stop gate and proving every success
+>   criterion. "Not achieved yet but it stopped right after" is a GATE PROBLEM,
+>   not a completion — diagnose the gate, and if the goal itself is wrong, CHANGE
+>   IT while you still hold control (user rule 2026-09-25).
+> - ❌ **Stopping, waiting, or parking because a CI/pipeline run is long.** Hand
+>   it to `glab` (this user's CI/CD channel — self-hosted GitLab), record the
+>   pipeline id, and CONTINUE with the next task; a watcher reports failure later.
+>   A long pipeline is the machine working, never a reason to stop (glab gate,
+>   user rule 2026-09-25).
+> - ❌ **Treating a pipeline/run id as proof a CI channel works** — a job can sit
+>   `pending` forever with no matching runner. Require a runner actually picked
+>   the job up (CI reality gate, mission 67).
+> - ❌ **Asking the user a question whose answer already exists** in code, docs,
+>   environment, or past memory — find it and print it instead. Same for asking
+>   about sequencing/phasing/stack when it is derivable, and for re-asking known
+>   environment facts. Critical failure, not caution (ask gate, user rule
+>   2026-09-25).
+> - ❌ The orchestrator doing ANY work itself (coding, researching, writing,
+>   extracting, verifying) without the "unless it has to" exception — always
+>   summon subagents, nested parallel; never work, only orchestrate (user rule
+>   2026-09-21).
+> - ❌ Starting the skill without the STARTUP GATE — the FIRST action must
+>   check the goal plugin and put the infinite static goal; without it the
+>   agent can stop early (user rule 2026-09-21).
+> - ❌ Reading the stop condition off the plugin goal — the plugin goal is just
+>   the anti-stop guard; the stop condition lives in the skill docs logic and
+>   `docs/verbatim-goals.md` (user rule 2026-09-21).
+> - ❌ Dispatching independent tasks one per message (sequential = slow).
+> - ❌ Polling loops (`sleep && cat`) — burns tokens you don't have.
+> - ❌ Large prompts / full transcripts from subagents — blows the window.
+> - ❌ Controller implementing fixes directly instead of routing to an agent —
+>   skips review and pollutes your context (SDD rule).
+> - ❌ Parallel agents editing the same files without `parallel-repo-safety` /
+>   `parallel-agent-contracts` ownership.
+> - ❌ Nesting "for cleanliness" — nesting adds latency; use it for context
+>   isolation only.
+> - ❌ Forgetting Nowledge Mem between waves — one compaction and the goal's
+>   state is gone; the ledger + NM are the only things that survive.
+> - ❌ Resuming after a compaction from a recollection of the goal instead of
+>   re-reading `docs/verbatim.md` — storage loss AND meaning drift.
+> - ❌ Making sure about goals from only the LAST verbatim or only a
+>   brief/summary of the archive, or substituting derived artifacts (mission
+>   plans, goals-index entries, coverage rulings) for the raw texts — read ALL
+>   raw verbatims until now, end to end; the last one may be just "continue",
+>   and the verbatims are the user's mind, not ingested into the derived docs
+>   (user rule 2026-09-24, eighth).
+> - ❌ Claiming done without evidence — `verification-before-completion`:
+>   run the checks, quote the output, then declare.
+> - ❌ Stopping at goal completion without re-reading `docs/verbatim.md` for
+>   the next goal — the verbatim IS the goal chain; completion is a check mark
+>   + next-goal extraction into the index file, not a halt (user rules
+>   2026-09-20 + 2026-09-21).
+> - ❌ Goal-swapping the plugin per goal (putting each dynamic verbatim goal
+>   into `set_goal`/`goal_set`) — the plugin holds ONE static infinite goal,
+>   put once and re-asserted at boundaries; the dynamic goals live in
+>   `docs/verbatim-goals.md` (user rule 2026-09-21).
+> - ❌ Writing a non-goal ("just continue the cycle") into the index file —
+>   every entry must name a concrete verbatim slice + the reality it faces.
+>   The PLUGIN's static infinite goal is the anti-stop guard, not a substitute
+>   for real entries. The cycle end is only real after the double check
+>   (verbatim says vs verified reality) AND three consecutive empty extractions
+>   (user rules 2026-09-20 + 2026-09-21).
+> - ❌ Calling `goal_complete` on every finished goal — the static infinite goal
+>   completes exactly once, at cycle end per the docs logic + index, with the
+>   index file, the three empty extractions, and the final report as evidence
+>   (user rule 2026-09-21).
+> - ❌ Shrinking a wave, serializing, or slowing the swarm after an EXTERNAL
+>   error (429 / rate limit / quota / provider outage / network / CI infra) —
+>   external errors are noise, re-dispatched at full width; the 429 is the
+>   user's billing domain, not a speed governor (user rule 2026-09-23).
+> - ❌ Blocking the swarm on a long local test run when the repo has CI —
+>   push/PR, record the run id, launch a WATCHER on that run id (that
+>   reacts only on failure), CONTINUE immediately with the next mission; never
+>   wait at the boundary to reconcile — reconcile only already-arrived watcher
+>   signals (user rule 2026-09-23 + 2026-09-24, ninth).
+> - ❌ Stopping in place or sitting idle waiting for a CI run when `gh` is
+>   installed and logged in — the gh gate: hand the CI work to `gh` (`gh
+>   workflow run` / `gh pr create`, record the run id), launch a watcher on
+>   that run id (failure-only reaction), CONTINUE the work IMMEDIATELY, and
+>   reconcile only watcher-recorded signals at boundaries — never wait, never
+>   block (user rule 2026-09-24, seventh + ninth).
+> - ❌ Letting a mission run without its plan and without the planned-vs-done-
+>   vs-how comparison — every extracted mission carries a mission plan, and
+>   every boundary compares what was planned vs what is done vs how it was
+>   done against the mission and the overall goal (user rule 2026-09-23).
+> - ❌ Dispatching subagents WITHOUT the mandatory nesting contract block — the
+>   child has the spawn tool but is never told; that is exactly how a
+>   "nested" skill degrades to flat one-level sub-agents (diagnosed +
+>   empirically verified 2026-09-23: a general agent's spawn succeeded the
+>   moment it was instructed). The nesting trigger is unconditional, not "if
+>   needed".
+> - ❌ Relying on referenced nesting mechanics that do not exist in this
+>   harness (Claude-Code/ruflo `nested-coordinator`, pre/post-task hooks,
+>   AgentDB) — depth is enforced by the instruction in the dispatch prompt,
+>   not by a hook. Write the spawn instruction explicitly
+>   (user rule 2026-09-23).
+> - ❌ Decomposing without the COLLISION ANALYSIS pass — parallel agents with
+>   write-write, read-write, or shared-registry collisions on the same
+>   file/interface corrupt each other's work; the collision map decides the
+>   wave shape and the nesting depth, and is recorded in the ledger before any
+>   wave (user rule 2026-09-23).
+> - ❌ Trading speed for precision — "fast and careless" is the forbidden
+>    mode: a leaf that fans in without running its own verification command, a
+>    wave launched without its collision map, an interface reused without the
+>    contract — these are defects, not shortcuts (user rule 2026-09-23: "as
+>    fast as possible but not fast and careless we should not trade off speed
+>    with precision needed").
+> - ❌ Delivering the management report to the user OUTSIDE the two gates (3×
+>    failed goal extraction, or an unspoken/ambiguous blocker) — by-exception
+>    reporting means silence is the default while things are on track (user
+>    rule 2026-09-24: "in this only ocnditoin it can return to me").
+> - ❌ Continuing past the brief management report without the user's decision
+>    — no silent ruling, no autonomous proceed; the report's last line is a
+>    pick-one, and the chain "continues for ever" only through the user's next
+>    verbatim (user rule 2026-09-24).
+> - ❌ Making the report long — one line per goal, done = a check mark, blockers
+>    1–2 sentences, your-move choices; the full audit record stays in the
+>    index + git history, never in the delivered report (user rule 2026-09-24).
+> - ❌ Closing the cycle at the three-failed-extraction gate without the user's
+>    confirmation — the gate is a checkpoint where the report returns and the
+>    user decides; the goal closes only on user-confirmed done
+>    (user rule 2026-09-24).
+> - ❌ Running agents or subagents in EXTERNAL long-lived processes — tmux,
+>    `nohup … &`, disowned/detached background shells,
+>    daemons, external PTY sessions the app cannot see: the app's
+>    continuous-watching mechanism cannot see them, so
+>    every agent runs inside the app via its native subagent mechanism
+>    (user rule 2026-09-24: "no subagnet or even agent must not get run in
+>    external long live proccess").
+> - ❌ Forbidding the app's built-in PTY when a long-lived process is needed —
+>    the built-in PTY (codeg: `pty_spawn`/`pty_list`/`pty_read`/`pty_write`/
+>    `pty_kill`; opencode: pty_*) is INSIDE the app, watchable and killable;
+>    agents inside codeg MUST use it for long-lived processes instead of
+>    external daemons (user rule 2026-09-24, tenth: "if it has i want my
+>    agents to use them if they are runing insde codeg").
+> - ❌ Escaping the harness for convenience — spawning a watcher/worker in a
+>    background shell because it looks simpler breaks the watching mechanism
+>    and the fan-in file path; in-app dispatch keeps every agent visible and
+>    accountable (user rule 2026-09-24).
+> - ❌ Stopping or "summarize-and-stopping" at budget checkpoints — injected
+>     `goal_continuation` "budget limit near" wrappers, elapsed-time / turn /
+>     token / cost counters: the app is unlimited and charging; the only real
+>     limit is the model's context window (compaction = a checkpoint, not a
+>     stop); check the real stop condition and continue, or record the fake
+>     pause and resume (user rule 2026-09-24, third).
+> - ❌ Letting an Agency persona take over a subagent — wholesale persona as a
+>     system prompt (voice + personality included) is exactly the
+>     unexpected-results risk; use the roster gate's EXPERTISE injection only,
+>     and this stack's precision / verification / contracts / no-budget rules
+>     always outrank persona guidance (user rule 2026-09-24, fourth).
+> - ❌ Using an underlying/external agent spawn while inside codeg has its own
+>     agent-control tools — `delegate_to_agent` / `get_delegation_status` /
+>     `cancel_delegation` / `resume_delegation` ARE the in-harness
+>     dispatch/fan-in/stop/resume surface, and every nested subagent uses the
+>     same tools so the whole swarm is observable in the codeg UI; anything
+>     else breaks that observability (user rule 2026-09-24, fourth).
+> - ❌ Working optimistically — believing a subagent's summary, a "works"/"done"
+>     claim, a `COMPLETE` marker, a contract text, or a status file on its word;
+>     the default posture is skeptical: doubt first, believe only after the
+>     evidence quote (user rule 2026-09-24, fifth: "the agnets are working
+>     optin=mistacally but i want them to be skeptic").
+> - ❌ Driving the goal loop in an underlying agent's goal system while inside
+>     codeg has its own goal tools (`set_goal`/`goal_set`, `get_goal`/
+>     `goal_status`/`get_goal_history`, `update_goal`, `goal_pause`/
+>     `goal_resume`/`goal_block`, `goal_complete`, `clear_goal`) — the codeg
+>     goal system IS the goal surface; a shadow goal loop in an underlying
+>     system splits state and breaks observability (user rule 2026-09-24,
+>     sixth: "if it is runing inside codeg use the codeg goal system insteded
+>     of underlaying agent").
+>
+> ## Goal-tool integration (names vary by harness — use what exists)
+>
+> - **Goal system — codeg harness (user rule 2026-09-24, sixth):** when the
+>   agent is running inside codeg, the CODEG GOAL SYSTEM is the goal surface —
+>   use its goal tools for the whole goal lifecycle INSTEAD of any underlying
+>   agent's goal mechanism:
+>   - Set the ONE static infinite goal: `set_goal` / `goal_set` (STARTUP GATE).
+>   - Track: `get_goal` / `goal_status` / `get_goal_history` — the infinite goal
+>     is still held, the last checkpoint, the lifecycle (see STARTUP GATE).
+>   - Drive/checkpoint: `update_goal` (in-progress; `complete`/`blocked`/
+>     `paused`/`resumed` with evidence or blocker).
+>   - Pause/resume/block: `goal_pause` / `goal_resume` (harness-forced pause
+>     boundaries — resume exactly where the cycle was) / `goal_block` (a real
+>     blocker, per the five blocker classes).
+>   - Complete: `goal_complete` (cycle end only, with evidence).
+>   - Clear: `clear_goal` — only on a user-confirmed close; never mid-cycle.
+>   - Do NOT drive a second/parallel goal loop in an underlying goal system
+>     while the codeg goal tools exist — a shadow goal loop splits the state and
+>     breaks the continuous-watching/observability the codeg goal system
+>     provides (missions 15 + 18, same rule for goals as for agent dispatch).
+>
+> - **STARTUP GATE + own the goal:** the FIRST action is `get_goal` /
+>   `goal_status`; it MUST return the ONE static **infinite** goal. If it is
+>   missing/different/cleared, `set_goal`/`goal_set` it now — the agent must
+>   ALWAYS hold it, because it is the anti-stop guard (user rule 2026-09-21).
+>   This ONE goal is the **master goal** — if the operator asks you to set it,
+>   or you find it missing/completed, the agent was stopped when it must not
+>   be: diagnose why (git log, session records, wave ledger), resolve the
+>   cause, put it back, and CONTINUE the cycle (user rule 2026-09-25).
+>   Its `objective` is "do not stop — continuously run the verbatim goal-driven
+>   cycle of the multi-parallel-nested-subagent-goal-driven-development skill:
+>   write each extracted goal into `docs/verbatim-goals.md`, complete it, check
+>   mark it, then run a subagent to extract the next goal from the verbatim +
+>   the reality so far and append it to the index file."; its `successCriteria`
+>   is "the STOP CONDITION defined in the skill docs logic and detected in
+>   `docs/verbatim-goals.md` is met (3× empty extractions + double check)".
+>   Never re-set per dynamic goal.
+> - Track: `get_goal` / `goal_status` — check that the ONE static infinite
+>   goal is still held and see the last checkpoint. NEVER check budget: the
+>   goal is unlimited, the app is charging, and no budget exists to respect
+>   (user rule 2026-09-24, third). The dynamic goal that is CURRENTLY being
+>   worked lives in `docs/verbatim-goals.md`, not here.
+> - Drive: `update_goal` (in-progress checkpointing; `complete`/`blocked`/
+>   `paused`/`resumed` with evidence or blocker) — used for the static infinite
+>   goal's own state only (pause/resume/end); per-goal progress is the index
+>   file's check marks.
+> - Complete: `goal_complete` — only when the skill docs logic + index say the
+>   end condition is met (3× empty extraction + double check): evidence = the
+>   goals index file (extracted vs completed missions), the three empty
+>   extraction runs, `docs/verbatim-report.md` (CI-deferred checks may cite
+>   commit sha + run id). An auditor may verify — make evidence real.
+> - Blocked by the four classes — irreversible/destructive ops,
+>   security-sensitive actions, out-of-worktree side effects, or a plan so
+>   broken every path is a guess. Otherwise **rule and continue** — record the
+>   ruling (ledger + NM). **One more stop overrides "rule and continue": a
+>   blocker that the verbatim did NOT speak about, or spoke about ambiguously
+>   (two readings, or a silent gap) — deliver the `brief-management-report`
+>   (the blocker in one or two sentences, the ambiguity named) and **WAIT for
+>   the user to decide or ask about it more**. Never rule silently past
+>   meaning the user never gave: that is gate 2, and it exists so the user can
+>   hand the next verbatim (user rule 2026-09-24).
+> - Check the user isn't steering: `check_user_feedback` at phase boundaries
+>   (it returns instantly; treat results as high-priority).
+> - Park sub-goals (optional): `create_work_task` for reviewable pieces,
+>   `create_automation` for recurring runs.
+> - **Agent-control tools — codeg harness (user rule 2026-09-24, fourth):** when
+>   the agent is inside codeg, READ the codeg agent-control tools from the tool
+>   list (names carry the `codeg-mcp_` prefix) and use THEM as the subagent
+>   mechanism — instead of any underlying/external agent spawn:
+>   - Dispatch: `delegate_to_agent` — async, returns a `task_id`; ONE message =
+>     as many parallel calls as fit (Phase 3 rule 1). Tasks are self-contained:
+>     a sub-agent cannot see this conversation — put everything it needs in the
+>     task text.
+>   - Fan-in: `get_delegation_status([task_ids…])` — ONE call for the whole
+>     wave; a single id or many ids together.
+>   - Stop: `cancel_delegation(task_id)` — only when the result is no longer
+>     wanted; never to "cancel" a slow task you still want (wait instead).
+>   - Resume: `resume_delegation(task_id)` — ONLY interrupted/cut-off work
+>     (same task_id, original task intact); never to extend/retry/follow-up.
+>   - Park/recur: `create_work_task` (board card another agent executes on its
+>     own branch) / `create_automation` (recurring run).
+>   - Sub-agents have the SAME tools: a nested subagent manages its own
+>     sub-subagents with the same delegate / fan-in / cancel / resume calls, so
+>     EVERY level of the swarm is visible in the codeg UI — that is the
+>     observability win (user rule 2026-09-24, fourth: "significantly increases
+>     the observablitiy of all subagensts"). Never fall back to an
+>     underlying/external mechanism while the codeg toolset exists.
+> - **Skills — codeg harness (user rule 2026-09-25, 23rd verbatim):** when the
+>   agent is inside codeg, codeg's skill system IS the skill surface — the
+>   available skills are the ones enabled for this agent in the per-agent
+>   matrix (central store `~/.codeg/skills`; three official packs: Experts,
+>   Science, Office; our stack's skills are Custom skills in the same store).
+>   Invoke a skill in the composer with `/name` (Codex: `$name`). A skill that
+>   shows LOCKED for this agent is simply not enabled — enable it in Settings →
+>   Skill Packs (tick the cell, or row **⋯** = all agents at once) and it
+>   applies on the next session (Reconnect to apply now). Never
+>   re-install/overwrite a skill that exists in the store (Blocked =
+>   codeg-preserved real folder; `.user-backup-*` and `.manifest*.json` are
+>   codeg-managed — leave them). Use codeg's full abilities from here —
+>   delegation (@-mention any registered agent), to-dos, automations, MCP
+>   servers, the built-in browser — not just our stack's skills.
+>
+> ## The goal-stop gate — never lose control before the goal is achieved (user rule 2026-09-25, thirtieth)
+>
+> **The user's verbatim:**
+>
+> > "in fact agents goal mechanism causes the exit unexpected from the agent to
+> > solve we must put a gate before actions that causes the goal plugin to stop
+> > this way the full control remains in agent and it can change the goal before
+> > losing control of it since i can see it is wrong the goal is not achived yet
+> > but it stops right after this only mean we have a gate problem"
+>
+> **The diagnosis is the rule:** *the goal is not achieved yet, but it stopped
+> right after — that only means WE HAVE A GATE PROBLEM.* An early stop is never
+> evidence of completion. Read it as a broken gate, not a finished mission.
+>
+> **Every action that can stop the goal plugin is behind this gate.** The set is
+> closed — enumerate it, do not improvise around it:
+>
+> | Stopping action | Tool (codeg names) |
+> |---|---|
+> | Mark complete | `goal_complete`, `update_goal(status=complete)` |
+> | Mark blocked | `goal_block`, `update_goal(status=blocked)` |
+> | Pause | `goal_pause`, `update_goal(status=paused)` |
+> | Clear / discard | `clear_goal` |
+> | End the turn / exit the process | returning control, session end, abort |
+>
+> **The gate — run it BEFORE any of the above, in this order:**
+>
+> 1. **Re-read the objective** (`get_goal` / `goal_status`) and the success
+>    criteria attached to it. Quote them.
+> 2. **Prove EACH criterion** with fresh evidence (command output, commit, run id,
+>    file fact). A criterion with no evidence is NOT met.
+> 3. **Compare the verbatim against reality** (the same double check the STOP
+>    CONDITION uses). Verbatim satisfied + reality achieved? Only now may you
+>    complete.
+> 4. **If the objective is NOT met, the stopping action is FORBIDDEN.** Do not
+>    pause, do not block, do not complete, do not exit. Keep working.
+> 5. **If the goal itself has become wrong** — unachievable, mis-scoped, or
+>    contradicted by what you actually found — **CHANGE IT WHILE YOU STILL HOLD
+>    CONTROL** (`update_goal` with a revised objective, in-progress). This is the
+>    whole point of the gate: the moment you stop, you can no longer change the
+>    goal. Change it first, then keep going.
+> 6. **A lifecycle pause is not a completion.** A provider error, an aborted turn,
+>    a compaction boundary, a harness-injected pause, or the user interrupting are
+>    all *pauses*, never achievements. Resuming exactly where the cycle was is
+>    correct; concluding the goal is not.
+> 7. **An early stop is an INCIDENT, not a finish** (joins the master-goal
+>    doctrine, mission 61). If the plugin stops while the goal is unmet, diagnose
+>    the gate that let it through, fix that gate, and continue the cycle.
+>
+> **The asymmetry to internalize:** losing control is irreversible; changing the
+> goal is not. So the gate sits on the *irreversible* side. When in doubt, keep
+> control.
+>
+>
+> Base directory for this skill: /home/me/.config/opencode/skills/multi-parallel-nested-subagent-goal-driven-development
+> Relative paths in this skill (e.g., scripts/, references/) are relative to this base directory.
+>
+> set sper goal and do the verbatims

@@ -9,6 +9,19 @@
 > **Read alongside:** the three shipped arbiters — `2026-09-24-notification-core-design.md`,
 > `2026-09-24-backup-store-remainder-design.md`, `2026-09-24-bot-app-framework-design.md` (facade/
 > compose-not-own, OWN-provider+OWN-config, schedule seam, plain-PHP core, wave structuring).
+>
+> **⚠ CORRECTION (2026-09-25, Cycle 18) — the G6 ruling below was WRONG.** Lines 24–27, 73–78,
+> 81–91, 102, 128–130 and 152–153 as originally written marked the passport/authorization family
+> "NO — not wire-callable" and gated it as a wave-3 item. It **was** wire-callable: the
+> constructors carry their official layer-227 `#id`s in the real TL file the wire schema is
+> generated from —
+> `/home/me/Documents/projects/MadelineProto/src/TL_telegram_v227.tl:2242` `auth.exportAuthorization#e5bfffcd`,
+> `:2243` `auth.importAuthorization#a57a7dad`, `:2298` `account.getAuthorizationForm#a929597a`,
+> `:2299` `account.acceptAuthorization#f3ed4c73`, `:2719` `help.getPassportConfig#c661ad08` — and the
+> same lines sit in the shipped mirror `src/Schema/schema/sources/api_full.tl` that `TLRegistry::boot()`
+> loads. They were missing only from the **hand-curated seed** at `bin/generate-userscope-schema.php:28-42`,
+> so `UserScopeSchema::LINES` never carried them. See §3.1 for the full correction. **The 227-vs-229
+> rule is NOT in play** (see §3.1).
 
 ## 1. The ask, restated in this repo's terms
 
@@ -21,10 +34,12 @@ records the durable tg-user↔Laravel-user binding (Identity), and **rides the h
 complete the login. When nothing is configured, the whole surface is **inert** — zero behavior
 change (the "when one configures them" soft rule, Notify NullLogger posture).
 
-This is NOT the Telegram Login Widget (`auth.exportAuthorization`/`auth.importAuthorization`
-account-transfer flow) and NOT the bot API `setPassportDataErrors` validation surface — it is
-the **passport-data login flow**, scoped to what the shipped wire can actually do (see the
-callable audit §3).
+This is NOT the Telegram Login Widget *widget* (the hosted oauth `telegram.me/auth`) and NOT the bot
+API `setPassportDataErrors` validation surface — it is the **passport-data login flow**. The
+authorization-transfer *methods* (`auth.exportAuthorization`/`auth.importAuthorization`) are a
+DIFFERENT feature and remain out of scope as a product goal; what shipped on 2026-09-25 is the
+package's ability to CALL them (§3.1) so a host can complete a passport login from a Telegram
+`auth.Authorization` when one is issued to it.
 
 ## 2. What EXISTS today (inventory — cite, not claim)
 
@@ -70,25 +85,55 @@ user approves in their Telegram client; the bot then receives the encrypted payl
 |---|---|---|---|---|
 | `account.getPassword` | ✓ (`:21`) | ✓ | ✓ (`Account.php`, 5 builders) | **YES** — SRP step |
 | `auth.checkPassword` | ✓ | ✓ (`:29`) | ✓ (`Auth.php`, 5 builders) | **YES** — SRP step |
-| `auth.importAuthorization` | ✓ | ✗ (0 hits) | ✗ | **NO** |
-| `auth.exportAuthorization` | ✓ | ✗ (0 hits) | ✗ | **NO** |
-| `account.getTmpPassword` | ✓ | ✗ (0 hits) | ✗ | **NO** |
-| `account.acceptAuthorization` | ✓ | ✗ (0 hits) | ✗ | **NO** |
-| `account.getAuthorizationForm` | ✓ | ✗ (0 hits) | ✗ | **NO** |
-| `account.getAllSecureValues` | ✓ | ✗ (0 hits) | ✗ | **NO** |
+| `auth.importAuthorization` | ✓ | ✓ **since 2026-09-25** (seed addition, §3.1) | ✓ (`Auth.php`) | **YES** — was wrongly "NO" |
+| `auth.exportAuthorization` | ✓ | ✓ **since 2026-09-25** (§3.1) | ✓ (`Auth.php`) | **YES** — was wrongly "NO" |
+| `account.getAuthorizationForm` | ✓ | ✓ **since 2026-09-25** (§3.1) | ✓ (`Account.php`) | **YES** — was wrongly "NO" |
+| `account.acceptAuthorization` | ✓ | ✓ **since 2026-09-25** (§3.1) | ✓ (`Account.php`) | **YES** — was wrongly "NO" |
+| `help.getPassportConfig` | ✓ | ✓ **since 2026-09-25** (§3.1) | ✓ (`Help.php`) | **YES** — was wrongly "NO" |
+| `account.getTmpPassword` | ✓ | ✗ (0 hits) | ✗ | **NO** — genuinely absent from the seed and not needed for passport |
+| `account.getAllSecureValues` | ✓ | ✗ (0 hits) | ✗ | **NO** — genuinely absent from the seed and not needed for passport |
 | Bot API catalog (`methods-botapi.json`) | 0 passport/auth methods | n/a (HTTPS JSON) | n/a | n/a — decrypt path needs no schema |
 
-`auth.importAuthorization`/`exportAuthorization`/`account.getTmpPassword`/`account
-.acceptAuthorization`/`account.getAuthorizationForm`/`account.getAllSecureValues` exist as
-**229-catalog keys + generated Data DTOs** (`src/Schema/Generated/Data/Methods/
-TlAuthImportAuthorizationData.php` etc.) + `RpcErrorCatalog` entries, but have **ZERO entries on
-the 227 wire schema** — `EncryptedConnection::runCall` → `TLEncoder::encodeObject($constructor,
-…)` would fail on an unknown constructor. **RULE: the slice calls the decrypt/verify/bind/login
-chain against the wire seams it CAN call (`account.getPassword`, `auth.checkPassword` for the
-optional SRP confirm), with the passport-DATA intake being webhook JSON (no schema). The
-accept/import family is OUT of the slice and named (plan §5/§8).** The 227-wire vs 229-schema
-gap is intentional (AGENTS.md) — extending the wire schema for the accept family is a
-**gated, explicit** wave-3 item, never a silent "fix".
+### 3.1 THE G6 RULING WAS WRONG — corrected 2026-09-25 (Cycle 18)
+
+The original audit answered the wrong question. It asked *"is this method in `UserScopeSchema`?"*,
+found zero hits, and concluded *"not wire-callable"*. But `UserScopeSchema` is a **generated
+closure built from a hand-curated seed list** (`bin/generate-userscope-schema.php:28-42`), not
+from the TL file's full contents — so a zero there is evidence about the SEED, never about the
+protocol. The layer-227 TL file the seed is parsed from carries all five constructors with their
+**official** `#id`s, verbatim (`/home/me/Documents/projects/MadelineProto/src/TL_telegram_v227.tl`,
+mirrored byte-for-byte in the shipped `src/Schema/schema/sources/api_full.tl` that `TLRegistry::boot()`
+loads):
+
+| Line | Constructor (official id, verbatim) |
+|---|---|
+| `:2242` | `auth.exportAuthorization#e5bfffcd dc_id:int = auth.ExportedAuthorization` |
+| `:2243` | `auth.importAuthorization#a57a7dad id:long bytes:bytes = auth.Authorization` |
+| `:2298` | `account.getAuthorizationForm#a929597a bot_id:long scope:string public_key:string = account.AuthorizationForm` |
+| `:2299` | `account.acceptAuthorization#f3ed4c73 bot_id:long scope:string public_key:string value_hashes:Vector<SecureValueHash> credentials:SecureCredentialsEncrypted = Bool` |
+| `:2719` | `help.getPassportConfig#c661ad08 hash:int = help.PassportConfig` |
+
+**Why the 227-vs-229 rule is NOT in play.** AGENTS.md's rule is about the gap between the wire's
+**layer** and the schema **catalogue's** layer (227 on the wire vs 229 in
+`src/Schema/schema/methods-mtproto.json`) and forbids "fixing" it by reconciling the two. Nothing
+here does that: the wire layer is **unchanged at 227**, the catalogue is **unchanged at 229**, and no
+constructor was invented, back-computed, or crc-guessed. The five lines are copied **verbatim from
+layer 227 itself** with their official ids. What changed is one thing only: a hand-maintained list
+of layer-227 methods was incomplete. Filling in an omission in a seed list is not a layer change
+and is not a catalogue reconciliation.
+
+**What was shipped (Cycle 18).** The five constructors were appended to
+`bin/generate-userscope-schema.php`'s `$seedRequests`, `UserScopeSchema::LINES` was regenerated, and
+`php bin/generate-userscope-schema.php --check` reports `userscope-schema: clean`. On top of that
+the module gained the real wire path: `PassportWireContract` (the injected `call()` seam),
+`UserScopePassportWire` / `MemoryPassportWire`, `AuthorizationExporter` / `AuthorizationImporter`
+(`auth.importAuthorization#a57a7dad` → `auth.Authorization` → bound login), `PassportProfileFetcher`
+(`help.getPassportConfig#c661ad08`), `AuthorizationFormService` (`account.getAuthorizationForm#a929597a`
+/ `account.acceptAuthorization#f3ed4c73`, surfacing `secureValueError` per field), and
+`PassportWireLogin` — the orchestrator that turns the returned `auth.Authorization` into a
+`LoginResult` (bind + host-auth ride). `PASSWORD_REQUIRED` routes to the EXISTING
+`PasswordConfirmer` (its 2FA role untouched); a refusal that is neither is rethrown, never dropped.
+
 
 ## 4. Gap analysis — G1..G6
 
@@ -99,7 +144,7 @@ gap is intentional (AGENTS.md) — extending the wire schema for the accept fami
 | **G3** | Validation of the decrypted payload | `PassportValueValidator`-shaped rules exist only in wire type docs | nonce presence + format, type allow-list per config, per-`SecureValueType` required-field checks (zero-regex), phone/email plain extraction | ✅ |
 | **G4** | Login/binding orchestration | `Bindings::bindLaravelUser` + `TlUserBinding::ensureBinding` (rows exist), IdentityConfig tenancy | The orchestrator that composes decrypt → nonce verify → identity resolve → bind → host-auth ride; a **nonce registry** (PSR-16-backed issue/consume, TTL) tying the Telegram response to the initiating Laravel session/user | ✅ |
 | **G5** | Wire SRP/2FA step | `account.getPassword`+`auth.checkPassword` callable, `PasswordCalculator`, `check2faPassword` precedent | A thin `PasswordConfirmer` seam composing the SAME chain — injectable scope, offline-testable, default-off (optional confirm) | ✅ (seam, offline) |
-| **G6** | The accept/import wire family | 229 catalog + Data DTOs + error catalog; **NOT on the 227 wire** | wire-schema extension (gated, wave 3): `account.getAuthorizationForm`/`acceptAuthorization`/`getAllSecureValues`, `account.getTmpPassword`, `auth.import/exportAuthorization` | ❌ out-of-slice, named |
+| **G6** | The accept/import wire family | 229 catalog + Data DTOs + error catalog; **wrongly believed absent from the 227 wire** — the constructors are in the layer-227 TL file with their official ids (§3.1), and the seed was completed on 2026-09-25 | ~~wire-schema extension (gated, wave 3)~~ **DONE (2026-09-25)**: the 5 constructors are in `$seedRequests` and `UserScopeSchema::LINES`; the wire path is `PassportWireContract` + `AuthorizationExporter`/`AuthorizationImporter` + `PassportProfileFetcher` + `AuthorizationFormService` + `PassportWireLogin`. `account.getTmpPassword`/`account.getAllSecureValues` remain genuinely out of scope (not needed for passport) | ✅ corrected + shipped |
 
 ## 5. First-slice definition (the vertical, all offline)
 
@@ -125,9 +170,12 @@ no live auth:
 9. Laravel: `PassportServiceProvider` (OWN) + `config/passport.php` (OWN) + `Facades/Passport`
    + `PassportCommand` + `Teleframe::passport()` + `composer.json` provider/alias + smoke block.
 
-**Not in the slice:** any live wire call, the accept/import family (G6), MTProto-side intake
-(wave 2), `FieldIdentityResolver` email/phone lookup (wave 2), `PasswordConfirmer` against a
-live scope (wave 2, live-gated), BotMap-scoped per-bot keys (wave 2).
+**Not in the slice** (as originally scoped, 2026-09-24): any live wire call, the accept/import
+family (G6), MTProto-side intake (wave 2), `FieldIdentityResolver` email/phone lookup (wave 2),
+`PasswordConfirmer` against a live scope (wave 2, live-gated), BotMap-scoped per-bot keys (wave 2).
+**As of 2026-09-25 (Cycle 18) the live wire call and the accept/import family are NO LONGER out of
+the slice** — both shipped (§3.1); `PasswordConfirmer` keeps its 2FA role and is now the refusal
+route for `PASSWORD_REQUIRED`.
 
 ## 6. App-framework overlap note (Cycle-12 wave 3) — RULED OUT
 
@@ -149,12 +197,15 @@ pointer, not an implementation.
   (wave 3). Sessions/keys never land in code/config/tests (AGENTS.md hard rule).
 - **Q3 — require the 2FA/SRP confirm on login?** Default **off** (the SRP chain is callable and
   exposed as the `PasswordConfirmer` seam; requiring it is a config flag).
-- **Q4 — accept-family wire extension in scope?** Default **out** (G6, named, wave 3, gated) —
-  the slice works over webhook JSON only.
+- **Q4 — accept-family wire extension in scope?** Originally answered **out** (G6, named, wave 3,
+  gated) on the mistaken belief that the family was not on the wire. **Re-answered IN on
+  2026-09-25** (§3.1): the family is in layer 227 with official ids, the seed omission is filled,
+  and the wire path ships. The slice no longer works over webhook JSON only.
 
 ## 8. Non-goals (restated)
 
-Not the Telegram Login Widget (`auth.import/exportAuthorization` account transfer), not
-`PassportDecryptor` modification (shipped, consume-not-own), not bot-api validation-errors
-surface, not a new wire layer, never "fix" the 227-vs-229 gap, no schema change, no generated
-artifacts, no LLM/AI anything.
+Not the hosted Telegram Login **Widget** (the auth methods behind it are now CALLABLE, §3.1, but
+building that product is still not the goal), not `PassportDecryptor` modification (shipped,
+consume-not-own), not bot-api validation-errors surface, not a new wire layer, never "fix" the
+227-vs-229 gap, no catalogue reconciliation, no schema layer change, no generated artifacts, no
+LLM/AI anything.

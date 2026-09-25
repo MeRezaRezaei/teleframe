@@ -11,7 +11,11 @@ use Illuminate\Contracts\Config\Repository;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\ServiceProvider;
+use MeRezaRezaei\Teleframe\Core\Services\UserAccountScope;
 use MeRezaRezaei\Teleframe\Laravel\Console\PassportCommand;
+use MeRezaRezaei\Teleframe\Passport\AuthorizationExporter;
+use MeRezaRezaei\Teleframe\Passport\AuthorizationFormService;
+use MeRezaRezaei\Teleframe\Passport\AuthorizationImporter;
 use MeRezaRezaei\Teleframe\Passport\BindingWriter;
 use MeRezaRezaei\Teleframe\Passport\CacheNonceRegistry;
 use MeRezaRezaei\Teleframe\Passport\EloquentBindingWriter;
@@ -21,9 +25,13 @@ use MeRezaRezaei\Teleframe\Passport\NonceRegistry;
 use MeRezaRezaei\Teleframe\Passport\PassportConfig;
 use MeRezaRezaei\Teleframe\Passport\PassportKeyLoader;
 use MeRezaRezaei\Teleframe\Passport\PassportLoginService;
+use MeRezaRezaei\Teleframe\Passport\PassportProfileFetcher;
 use MeRezaRezaei\Teleframe\Passport\PassportSupport;
+use MeRezaRezaei\Teleframe\Passport\PassportWireContract;
+use MeRezaRezaei\Teleframe\Passport\PassportWireLogin;
 use MeRezaRezaei\Teleframe\Passport\PasswordConfirmer;
 use MeRezaRezaei\Teleframe\Passport\SessionIdentityResolver;
+use MeRezaRezaei\Teleframe\Passport\UserScopePassportWire;
 use Psr\Log\LoggerInterface;
 use Psr\SimpleCache\CacheInterface;
 use RuntimeException;
@@ -64,6 +72,7 @@ final class PassportServiceProvider extends ServiceProvider
         $this->registerIdentity($config);
         $this->app->singleton(PassportSupport::WRITER_KEY, static fn (): BindingWriter => new EloquentBindingWriter);
         $this->app->singleton(PassportSupport::CONFIRMER_KEY, static fn (): PasswordConfirmer => new PasswordConfirmer);
+        $this->registerWire();
         $this->registerService($config);
     }
 
@@ -150,6 +159,80 @@ final class PassportServiceProvider extends ServiceProvider
 
             throw new RuntimeException(
                 "unknown teleframe.passport.user_lookup \"{$lookup}\" — expected session|field."
+            );
+        });
+    }
+
+    /**
+     * The WIRE seams (Cycle 18, 2026-09-25) — the passport calls that make a
+     * login a real Telegram login instead of a decrypted blob: one injected
+     * `call()` seam over the host's live `UserAccountScope`, the four
+     * documented family services built on it, and the wire-login orchestrator.
+     *
+     * INERT BY DEFAULT, twice over: the module is off unless
+     * teleframe.passport.enabled, and even enabled, no scope is resolved unless
+     * the host binds `teleclient.passport.scope`. Nothing here dials at
+     * register/boot; an unbound scope makes the wire seam throw loud on its
+     * first call, never a silent no-op.
+     */
+    private function registerWire(): void
+    {
+        $this->app->singleton(PassportSupport::WIRE_KEY, function ($app): PassportWireContract {
+            $scope = $app->bound(PassportSupport::SCOPE_KEY)
+                ? $app->make(PassportSupport::SCOPE_KEY)
+                : null;
+
+            if ($scope !== null && ! $scope instanceof UserAccountScope && $scope instanceof \Closure) {
+                // A host may bind a resolver closure instead of a live scope
+                // (dialing at resolve time is the host's decision, never ours).
+                $resolved = $scope();
+                $scope = is_object($resolved) ? $resolved : null;
+            }
+
+            if ($scope !== null && ! $scope instanceof UserAccountScope) {
+                throw new RuntimeException(
+                    PassportSupport::SCOPE_KEY.' must bind a '
+                    .UserAccountScope::class.' (or a closure returning one).'
+                );
+            }
+
+            return new UserScopePassportWire(
+                $scope,
+                $app->bound(LoggerInterface::class) ? $app->make(LoggerInterface::class) : null,
+            );
+        });
+
+        $this->app->singleton(PassportSupport::IMPORTER_KEY, static fn ($app): AuthorizationImporter => new AuthorizationImporter(
+            $app->make(PassportSupport::WIRE_KEY),
+            $app->bound(LoggerInterface::class) ? $app->make(LoggerInterface::class) : null,
+        ));
+
+        $this->app->singleton(PassportSupport::EXPORTER_KEY, static fn ($app): AuthorizationExporter => new AuthorizationExporter(
+            $app->make(PassportSupport::WIRE_KEY),
+            $app->bound(LoggerInterface::class) ? $app->make(LoggerInterface::class) : null,
+        ));
+
+        $this->app->singleton(PassportSupport::PROFILE_KEY, static fn ($app): PassportProfileFetcher => new PassportProfileFetcher(
+            $app->make(PassportSupport::WIRE_KEY),
+            $app->bound(LoggerInterface::class) ? $app->make(LoggerInterface::class) : null,
+        ));
+
+        $this->app->singleton(PassportSupport::FORM_KEY, static fn ($app): AuthorizationFormService => new AuthorizationFormService(
+            $app->make(PassportSupport::WIRE_KEY),
+            $app->bound(LoggerInterface::class) ? $app->make(LoggerInterface::class) : null,
+        ));
+
+        $this->app->singleton(PassportSupport::WIRE_LOGIN_KEY, function ($app): PassportWireLogin {
+            /** @var Repository $config */
+            $config = $app->make('config');
+
+            return new PassportWireLogin(
+                config: new PassportConfig((array) ($config->get('teleframe.passport') ?? [])),
+                importer: $app->make(PassportSupport::IMPORTER_KEY),
+                writer: $app->make(PassportSupport::WRITER_KEY),
+                confirmer: $app->make(PassportSupport::CONFIRMER_KEY),
+                logger: $app->bound(LoggerInterface::class) ? $app->make(LoggerInterface::class) : null,
+                onLogin: self::hostLoginRide($app),
             );
         });
     }

@@ -30,8 +30,13 @@ use Psr\Log\LoggerInterface;
  *
  * The scope's own methods mirror TeleframeAuthService exactly, including
  * the session userId assignment on success. Zero facades, zero regex.
+ *
+ * Implements PasswordConfirmerContract (added 2026-09-25, Cycle 18) so the
+ * wire login can ROUTE a `PASSWORD_REQUIRED` refusal to this exact chain
+ * while remaining testable offline. The role is unchanged: this class is the
+ * SRP 2FA confirm and nothing else.
  */
-final class PasswordConfirmer
+final class PasswordConfirmer implements PasswordConfirmerContract
 {
     /**
      * @param  UserAccountScope|null  $scope  the live user scope (null until wave 2)
