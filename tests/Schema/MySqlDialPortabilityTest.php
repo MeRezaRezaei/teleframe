@@ -46,10 +46,16 @@ final class MySqlDialPortabilityTest extends TestCase
      *     telegram_accounts, add_user_id_to_telegram_accounts,
      *     tg_update_routing)
      *   -  1 cross-domain FK wiring (2026_09_14_299999_create_tf_foreign_keys)
-     * ShipDialGoldenTest asserts the same set within 16..26 bounds; this
+     * ShipDialGoldenTest asserts the same set within 16..27 bounds; this
      * pins the count so a regenerate/curation slip changes the number.
+     *
+     * Raised 26 -> 27 by Cycle 17 (2026-09-25): the durable backfill cursor
+     * ledger, tf_backfill_cursors (2026_09_25_000300), is what lets the "full
+     * account history" crawl reach message id 1 across restarts. This pin
+     * exists to make a count change LOUD, so a new curated migration must
+     * move it deliberately — never be dropped to keep the number still.
      */
-    private const CURATED_DIAL_COUNT = 26;
+    private const CURATED_DIAL_COUNT = 27;
 
     public function test_curated_dial_count_is_pinned(): void
     {
