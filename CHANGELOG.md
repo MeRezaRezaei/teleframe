@@ -7,6 +7,296 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.0] - 2026-09-25
+
+First release assembled to answer one question honestly: **what does version one
+actually contain?** Every verdict below is checked against code in this
+repository (file:line), not against the goals ledger — the ledger has been wrong
+before. Where a capability is partial, the exact boundary is stated so an
+integrator never has to discover a limit by reading source.
+
+The five capabilities are the ones declared verbatim in
+`docs/verbatim/2026-09-24-notification-logger-backup-and-bot-framework.md:6-77`.
+
+### Release scope at a glance
+
+| # | Capability | Verdict |
+|---|---|---|
+| 1 | Notification/logger system → Telegram | **SHIPPED** |
+| 2 | Telegram as permanent backup storage ("the s3 is good") | **PARTIAL** |
+| 3 | Laravel DB auto-dump + hash-reference backup kind | **PARTIAL** |
+| 4 | "whatever telegram activity needed using mtproto call both for user and bot" | **PARTIAL** |
+| 5 | Telegram Passport login for Laravel users | **PARTIAL** |
+
+### 1. Notification / logger system → Telegram — SHIPPED
+
+Log levels are Telegram forum topics. The 8 PSR-3 levels are the enum
+(`src/Teleframe/Notify/Level.php:18-25`) and each level routes to a topic named
+`app.{level}` (`src/Teleframe/Notify/Level.php:52`). Topics are a registry, not a
+hardcoded table: `Topic::defaults()` (`src/Teleframe/Notify/Topic.php:58`) seeds
+the predefined rows and `Topic::define()` (`src/Teleframe/Notify/Topic.php:69`)
+adds/overrides any row with `name/level/description/chat/thread_id/throttle_per_hour`.
+Host rows come from `teleframe.notify.topics` and are applied at resolve time
+(`src/Laravel/NotifyServiceProvider.php:72-84`).
+
+Long content is split into an inline section and files, exactly as declared.
+`MessageSegmenter::split()` (`src/Teleframe/Notify/MessageSegmenter.php:56`)
+keeps a brief + scalar metadata block within an inline budget (default 800
+bytes, `src/Laravel/NotifyServiceProvider.php:104`) and pushes everything over
+budget into an attachment; the full brief moves to the file and the inline copy
+is trimmed with a truncation marker (`src/Teleframe/Notify/MessageSegmenter.php:99-109`).
+`exception`/`trace` context keys are always diverted to the file, never inlined
+(`src/Teleframe/Notify/MessageSegmenter.php:124`).
+
+The files are browser-renderable HTML. `HtmlAttachment::render()`
+(`src/Teleframe/Notify/HtmlAttachment.php:45`) emits a standalone
+`<html lang="en">` document (`src/Teleframe/Notify/HtmlAttachment.php:108`) with
+trace frames rendered as their own sections
+(`src/Teleframe/Notify/HtmlAttachment.php:31`); it embeds no external
+references, so the file renders identically straight off disk.
+
+"Enhanced check on what one can send", including premium, is implemented:
+`CapabilityCheck` + `CapabilityTable` are merged from
+`teleframe.notify.capabilities` and shipped to the service
+(`src/Laravel/NotifyServiceProvider.php:87`, `src/Laravel/NotifyServiceProvider.php:99`).
+
+Sending is queued through a seam. The shipped default is in-process
+`SyncNotificationQueue` (`src/Laravel/NotifyServiceProvider.php:135`); hosts
+rebind `teleclient.notify.queue`. The AMQP driver is **not** shipped — selecting
+it throws loudly (`src/Laravel/NotifyServiceProvider.php:142-144`).
+
+The logger surface, reporting and the backup-gap alert all exist:
+`Psr3NotifyBridge` (PSR-3 → topics), `ExceptionReporter` for Laravel exceptions
+— **inert by default**, `teleframe.notify.exceptions.enabled` defaults to `false`
+(`src/Laravel/NotifyServiceProvider.php:54-56`) because auto-sending every
+exception to a chat is an operator decision — and `NoShowWatchdog`, which raises
+`backup.missing` when a scheduled dump does not arrive
+(`src/Laravel/StoreBackupServiceProvider.php:174-184`).
+
+**Boundary:** AMQP queue driver not shipped (throws loud). Exception auto-report
+is off unless explicitly enabled.
+
+### 2. Telegram as permanent backup storage — PARTIAL
+
+The storage engine is real: `StoreService` exposes `put/get/exists/buckets/objects/
+size/delete` (`src/Teleframe/Store/StoreService.php:95-265`), a data-channel
+index (`src/Teleframe/Store/StoreService.php:310`), integrity verification
+(`src/Teleframe/Store/StoreService.php:571`) and pruning
+(`src/Teleframe/Store/StoreService.php:589`). Content is sealed with a
+passphrase before it leaves (`src/Teleframe/Store/StoreService.php:190`,
+`src/Teleframe/Store/Queue/UploadJob.php`), and chunking is planned against
+TDLib's real limits: 512 KiB parts, a **2 GiB cap on free accounts and a 4 GiB cap
+on premium accounts** (`src/Teleframe/Store/ChunkPlanner.php:29-37`).
+
+**The boundary:** the verbatim asked for "ftp or rsync or s3 api" and settled on
+"the s3 is good" as the *external* large-object tier. That external tier is
+**PARTIAL, not shipped end-to-end**. What exists is the S3/MinIO *hot cache*
+seam — `S3GatewayContract` with a MinIO hot-cache driver
+(`src/Laravel/Providers/TeleframeServiceProvider.php:474-502`) — which is a cache
+in front of Telegram, **not** a durable offsite replica. Its default gateway
+points at a local MinIO with default credentials
+(`src/Laravel/Providers/TeleframeServiceProvider.php:493-502`), and it is a
+cache: it is dropped under memory pressure, so it is not a backup tier. If you
+need a true second copy off the Telegram DC, you bring your own S3 and drive the
+store seams yourself. Channels/groups as backup peers are PARTIAL too:
+`PeerMembership` exists and is composed at the call site by design, not as a
+container seam (`src/Laravel/StoreBackupServiceProvider.php:54-63`).
+
+### 3. Laravel DB auto-dump + hash-reference backup kind — PARTIAL
+
+The hash-reference kind — the one the verbatim called "very important" for
+keeping local storage free — **is shipped**. `publishByReference()` re-posts an
+already-stored file to another peer by its Telegram hash with no download, no
+upload and no temp file (`src/Teleframe/Store/StoreService.php:358`); a missing
+index row throws loudly rather than silently re-uploading
+(`src/Teleframe/Store/StoreService.php:368-372`). `reclaimLocal()` frees the
+local file only *after* the hash row is proven durable, and returns `refused`
+rather than claiming the disk was freed when it is not
+(`src/Teleframe/Store/StoreService.php:413`, `src/Teleframe/Store/StoreService.php:452-467`).
+The indexing side is `indexDataChannel()` and `archiveMessageMedia()`
+(`src/Teleframe/Store/StoreService.php:310`,
+`src/Teleframe/Store/StoreService.php:510`).
+
+The DB dump is shipped: `MysqlDumper` / `PostgresDumper` behind a driver seam
+(`src/Laravel/StoreBackupServiceProvider.php:117-141`), orchestrated by
+`DatabaseBackupService` with a run ledger, a restore path
+(`src/Teleframe/Store/Backup/DatabaseRestorer.php`), a gap watchdog, and a
+Temporal schedule adapter (`src/Teleframe/StoreBackupServiceProvider.php:275-286`).
+
+**The boundary:** the dump is **driver-gated and schedule-gated**. With no
+driver configured the bound dumper throws `BackupException` at `dump()` time
+rather than silently no-opping (`src/Laravel/StoreBackupServiceProvider.php:130-139`).
+The *scheduling* is the partial part: the shipped `SchedulePublisher` default is
+`NullSchedulePublisher` (`src/Laravel/StoreBackupServiceProvider.php:194`), so
+`install()` reports "skipped (null schedule driver)" until a host rebinds a real
+publisher (Temporal). So out of the box you get the dump engine, the ledger, the
+restore and the missed-dump alert — but **the recurring schedule does not run
+itself**; wire a scheduler or rebind the seam. There is also no multi-peer
+target registry by default: `teleclient.store.backup.targets` binds `null`
+unless `PeerTargetRegistry` and configured rows are present
+(`src/Laravel/StoreBackupServiceProvider.php:247-263`), so the default posture is
+a single owned channel.
+
+### 4. "whatever telegram activity needed using mtproto call both for user and bot" — PARTIAL
+
+This is the capability with the largest gap between the aspiration and what can
+be called, so the boundary is stated precisely.
+
+Both account kinds are wired. User MTProto is `UserAccountScope` and bot MTProto
+is `auth.importBotAuthorization` (`CHANGELOG.md` v1.0.0, "Bot MTProto Scope");
+`TeleframeClient` exposes `user` / `fromSession` / `bot` / `botMtproto`. The wire
+speaks **Layer 227** (`src/Core/MTProto/Connection/EncryptedConnection.php`).
+
+The real ceiling — there are **two** different numbers here and conflating them
+is the trap:
+
+- **All 1,113 method signatures in the registry are callable by string** through
+  `call($method, $params)`, which validates against the registry
+  (`src/Core/MTProto/Client.php:187`) before touching the wire. The registry
+  holds 2,452 signatures in total — 1,113 methods plus 1,339 type constructors.
+  Verified live: `messages.sendMessage`, `messages.getHistory`,
+  `channels.getChannels`, `contacts.resolveUsername`, `upload.saveFilePart` and
+  others all resolve ids from outside the curated set.
+- **Only 20 curated MTProto method groups and 10 curated bot-HTTP groups have
+  fluent typed builders** (`src/Schema/config/curated-methods.json`). Asking
+  `Methods::whatever()` for an uncurated group throws with instructions to
+  curate it (`src/Core/Methods/Methods.php:68-70`).
+
+So: broad wire reach is real, ergonomic typed coverage is deliberately narrow.
+Note also that the schema catalogue is **Layer 229** while the wire speaks
+**227** (`extra.telegram-layer` in `composer.json`); that gap is intentional and
+must not be "fixed".
+
+**The boundary:** there is no "whatever you want" convenience layer. Expect to
+call uncurated methods as string + array, and add to
+`src/Schema/config/curated-methods.json` when you want a typed builder. Bot HTTP
+API and user MTProto are both available, but they are separate transports and
+methods valid on one are not valid on the other.
+
+### 5. Telegram Passport login for Laravel users — PARTIAL
+
+The module is substantially built: `PassportLoginService::login()`
+(`src/Teleframe/Passport/PassportLoginService.php:68`) runs the validate →
+decrypt → import → bind → confirm chain; nonce registry, key loader, identity
+resolver, binding writer and password confirmer are all bound as fixed
+`teleclient.passport.*` seams (`src/Laravel/PassportServiceProvider.php:63-77`).
+The wire seams are real and inert by default — with no bound scope the wire
+refuses loudly instead of dispatching
+(`src/Teleframe/Passport/UserScopePassportWire.php`). The package never calls
+`Auth::login()` itself; the host-auth ride is the boundary and is installed only
+when a Laravel auth factory is actually bound
+(`src/Laravel/PassportServiceProvider.php:269-278`).
+
+**The boundaries, all three real:**
+1. **Off by default.** `teleframe.passport.enabled` defaults to `false`
+   (`src/Laravel/config/passport.php:27`).
+2. **Session lookup only.** `teleframe.passport.user_lookup=field` (email/phone
+   lookup) throws — it needs `FieldIdentityResolver`, which is **not in the
+   release** (`src/Laravel/PassportServiceProvider.php:154-158`;
+   `src/Teleframe/Passport/` contains no such class). `session` is the shipped
+   default (`src/Laravel/PassportServiceProvider.php:148`).
+3. **No HTTP route ships.** The package registers no Passport controller or
+   route — the ingest webhook carries the update, but the host must wire the
+   login entry point itself. There is no `passport` dashboard controller under
+   `src/Laravel/Http/Controllers/Dashboard/`.
+
+### Known non-goals and limits for this release
+
+- **Browser E2E cannot be validated without the maintainer.** The interactive
+  surfaces (Mini App init-data, the `tg/` embedded web client, the dashboard)
+  need a real browser and a real user session. Per the maintainer: "you cant
+  validate it without me it needs interaction". Those paths are covered only by
+  unit/integration tests and the plain-PHP smoke gate, never by an automated
+  browser run. `bin/test-e2e.php` is a manual, credential-gated script.
+- **GitLab CI cannot run yet — no credits.** `.gitlab-ci.yml` exists and
+  mirrors the former GitHub Actions pipeline (guard / verify / regen / pg), but
+  the pipeline has never executed because the GitLab account has no runner
+  minutes. The gates below were run locally instead. Do not read a green
+  `.gitlab-ci.yml` as a green CI.
+- **The curated-method ceiling** is described in full under capability 4 above:
+  1,113 method signatures callable by string (out of 2,452 total signatures),
+  20 + 10 curated fluent builder groups. The 823-method figure quoted in the
+  older changelog entry counted parsed signatures from one schema file; the
+  registry now resolves 1,113 methods.
+- **Live gates are opt-in and never CI.** `composer verify` runs offline only.
+  Postgres truth-track tests need `TELEFRAME_PG=1`.
+
+### Fixed
+
+- **Mirror schema artifacts now resolve from the package, not the host app.**
+  `MirrorIngesterFactory` and `IngestGateCommand` both located their TL scheme
+  and mirror catalogue with `base_path('schema/sources/...')` and
+  `base_path('docs/superpowers/specs/...')`, which only resolves when the package
+  *is* the application root. On a stock install
+  (`vendor/merezarezaei/teleframe`) the mirror-ingester seam fataled with
+  `scheme file not found`. Both now resolve through the new
+  `SchemaArtifacts` locator, which reads from the package directory and keeps a
+  `base_path()` fallback only for running the package as the app root
+  (`src/Laravel/SchemaArtifacts.php`, used at
+  `src/Laravel/MirrorIngesterFactory.php:48` and
+  `src/Laravel/Console/IngestGateCommand.php:68`).
+
+### Added
+
+- **`version` is now declared in `composer.json` (`1.3.0`).** Without it, a
+  path/VCS install of the package resolved to `dev-<branch>` and could not be
+  installed at all under a normal stability constraint. Rationale: the last git
+  tag is `v1.2.1` (2026-08-29) and this release is 310 commits ahead of it,
+  carrying five new capability modules that no changelog entry ever described;
+  a minor bump is the honest next number in the 1.x line. It is not a
+  marketing "2.0" and not a re-used `1.0.0` — that tag already exists.
+- **Zero-config boot proof** as a permanent gate:
+  `tests/Laravel/Support/ZeroConfigBootTest.php` mounts all five auto-discovered
+  providers together and asserts that every `teleclient.*` seam resolves with an
+  empty config, that no teleframe singleton is eagerly resolved at boot, and
+  that the mirror schema artifacts resolve inside the package.
+
+### Zero-config boot — what a fresh install actually does
+
+Proven against a real host Laravel 13 app that installed the package from a path
+repository (so the providers came from `vendor/composer/installed.json` via
+`Illuminate\Foundation\PackageManifest`, with no manual registration anywhere):
+
+- **All 5 providers auto-discover** and all 5 register + boot with an empty
+  config, along with the 7 facades (`TF`, `Teleframe`, `TStore`, `Notify`,
+  `StoreBackup`, `TelegramApp`, `Passport`).
+- **56 of 58 resolved container bindings build with nothing configured.** The
+  two that do not are documented host contracts, and both fail **loudly**:
+  - `teleclient.notify.service` needs the host's bot transport and template
+    compiler. `NotifyServiceProvider` resolves `NotificationSender` from the
+    container (`src/Laravel/NotifyServiceProvider.php:102`), and
+    `NotificationSender` requires a `BotClient`, whose constructor takes a
+    `string $botToken` that the container cannot autowire
+    (`src/Bot/Services/BotClient.php:26-27`). This is a documented host
+    binding, not a bug — but note the consequence: **with a literally empty
+    app, the `Notify` facade throws a `BindingResolutionException` on first
+    use** rather than resolving to an inert service. It never silently drops.
+  - `teleclient.bus.redis` (`RedisConnectionContract`) dials the host's Redis
+    connection when resolved. This is by design for a bus seam and it throws
+    loudly on a misconfigured Redis; it is **not** a boot-time effect.
+- **Nothing dials Telegram, connects to Redis, or writes to the filesystem at
+  boot.** Zero network dials and zero files written were measured across
+  `register()` + `boot()` for all five providers.
+
+**One honest exception — a single eager resolve at boot.**
+`teleclient.store.backup.watchdog` is resolved during `boot()`, not lazily, via
+`StoreBackupServiceProvider::boot()` → `registerBackupWatchdog()`
+(`src/Laravel/StoreBackupServiceProvider.php:107`,
+`src/Laravel/StoreBackupServiceProvider.php:349-358`). It is reachable by
+default because the shipped config turns the schedule on
+(`teleframe.store.backup.schedule.enabled` defaults to `true`,
+`src/Laravel/config/store-backup.php:35`), and that is deliberate — the
+verbatim asked for a missed-dump alert without requiring Temporal. The resolve
+itself performs **no** Telegram dial, no Redis call and no file write (measured:
+0 network dials), and it is null-safe — a null watchdog simply skips
+(`src/Laravel/StoreBackupServiceProvider.php:358-361`). The one caveat worth
+knowing: the watchdog is built over the host's PSR-16 cache
+(`src/Laravel/StoreBackupServiceProvider.php:174-180`), so a host whose *cache
+driver* is Redis will reach Redis while booting Artisan. Set
+`TELEFRAME_STORE_BACKUP_SCHEDULE_ENABLED=false` to make the boot fully lazy.
+
+---
+
 ## [Unreleased]
 
 ### Added

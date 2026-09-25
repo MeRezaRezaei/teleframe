@@ -2,6 +2,7 @@
     "name": "merezarezaei/teleframe",
     "description": "Unified Telegram engine and framework: MTProto 2.0 (user + bot), Bot HTTP API, Mini App auth, Passport KYC, consumer layer (ingest, bus, daemon, backfill, backup) and a one-class handler facade (Teleframe)",
     "type": "library",
+    "version": "1.3.0",
     "license": "MIT",
     "keywords": [
         "telegram",
