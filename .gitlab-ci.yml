@@ -72,7 +72,10 @@ regen-idempotence:
     - diff -r /tmp/regen-a/src/Schema/Generated /tmp/regen-b/src/Schema/Generated
     - php bin/regenerate
     - git status --porcelain -- src/Schema/Generated
-    - test -z "$(git status --porcelain -- src/Schema/Generated)" || { echo "ERROR: src/Schema/Generated drift — run php bin/regenerate and commit the result"; exit 1; }
+    # Quoted: an unquoted `{ ...; }` is parsed by GitLab as a YAML flow
+    # MAPPING, not a shell string, and the whole pipeline fails to lint with
+    # "script config should be a string or a nested array of strings".
+    - 'test -z "$(git status --porcelain -- src/Schema/Generated)" || { echo "ERROR: src/Schema/Generated drift — run php bin/regenerate and commit the result"; exit 1; }'
     - vendor/bin/phpunit tests/Schema tests/DataCore
 
 pg-tests:
