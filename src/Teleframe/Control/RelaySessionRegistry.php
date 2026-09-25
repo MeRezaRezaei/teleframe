@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Control;
 
+use Illuminate\Contracts\Cache\Repository;
 use Psr\SimpleCache\CacheInterface;
 
 /**
@@ -16,15 +17,30 @@ use Psr\SimpleCache\CacheInterface;
  * store cannot enumerate, letting `active()` report every live session
  * without scanning the whole cache.
  *
+ * Index updates (start/write add to it, stop removes from it) are ATOMIC:
+ * the read-modify-write runs inside a short cache lock when the store is a
+ * Laravel Repository (add() is a single SET NX EX on Redis-backed stores),
+ * so concurrent start()/stop() calls serialize and no index entry is lost.
+ * On a plain PSR-16 cache — process-scoped stores with no inter-process
+ * concurrency — the RMW runs directly and the docblock above holds
+ * (best-effort, like CacheNonceRegistry's residual window).
+ *
  * Plain PHP, no facades: the cache is injected, so the same registry works
  * over Laravel's array store, Redis, or any PSR-16 implementation. A
  * malformed cache payload is treated as an absent session (never thrown).
+ * Zero regex — keys are string concatenation only.
  */
 final class RelaySessionRegistry
 {
     private const KEY_PREFIX = 'relay:session:';
 
     private const INDEX_KEY = 'relay:session:index';
+
+    /** Cache lock serializing index read-modify-write on Laravel stores. */
+    private const INDEX_LOCK_KEY = 'relay:session:index:lock';
+
+    /** The lock auto-expires after this many seconds even if a holder dies mid-write. */
+    private const INDEX_LOCK_TTL_SECONDS = 10;
 
     private readonly CacheInterface $cache;
 
@@ -159,19 +175,55 @@ final class RelaySessionRegistry
 
     private function addIndexEntry(int $accountId): void
     {
-        $ids = $this->index();
-        if (! in_array($accountId, $ids, true)) {
-            $ids[] = $accountId;
-        }
-        $this->putIndex($ids);
+        $this->updateIndex(function (array &$ids) use ($accountId): void {
+            if (! in_array($accountId, $ids, true)) {
+                $ids[] = $accountId;
+            }
+        });
     }
 
     private function dropIndexEntry(int $accountId): void
     {
-        $ids = array_values(array_filter(
-            $this->index(),
-            static fn (int $id): bool => $id !== $accountId,
-        ));
+        $this->updateIndex(function (array &$ids) use ($accountId): void {
+            $ids = array_values(array_filter(
+                $ids,
+                static fn (int $id): bool => $id !== $accountId,
+            ));
+        });
+    }
+
+    /**
+     * Apply a mutation to the index atomically: the read-modify-write runs
+     * inside a short cache lock when the store is a Laravel Repository
+     * (add() is a single SET NX EX on Redis-backed stores), so concurrent
+     * start()/write()/stop() calls serialize and no index entry is lost.
+     * The lock is released only by its holder (token check) and expires on
+     * its own if a holder dies mid-write. On a plain PSR-16 cache — no
+     * inter-process concurrency — the RMW runs directly; if the lock is
+     * momentarily held elsewhere, best-effort direct update (the residual
+     * window CacheNonceRegistry accepts).
+     */
+    private function updateIndex(callable $mutate): void
+    {
+        if ($this->cache instanceof Repository) {
+            $token = bin2hex(random_bytes(16));
+            if ($this->cache->add(self::INDEX_LOCK_KEY, $token, self::INDEX_LOCK_TTL_SECONDS)) {
+                try {
+                    $ids = $this->index();
+                    $mutate($ids);
+                    $this->putIndex($ids);
+                } finally {
+                    if ($this->cache->get(self::INDEX_LOCK_KEY) === $token) {
+                        $this->cache->delete(self::INDEX_LOCK_KEY);
+                    }
+                }
+
+                return;
+            }
+        }
+
+        $ids = $this->index();
+        $mutate($ids);
         $this->putIndex($ids);
     }
 

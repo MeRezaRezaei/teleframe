@@ -11,6 +11,7 @@ use MeRezaRezaei\Teleframe\Store\ChannelRegistry;
 use MeRezaRezaei\Teleframe\Store\Index\MemoryStoreIndex;
 use MeRezaRezaei\Teleframe\Store\ObjectManifest;
 use MeRezaRezaei\Teleframe\Store\Queue\SyncUploadQueue;
+use MeRezaRezaei\Teleframe\Store\Queue\UploadQueueContract;
 use MeRezaRezaei\Teleframe\Store\StoreService;
 use MeRezaRezaei\Teleframe\Store\TelegramStoreChannel;
 use MeRezaRezaei\Teleframe\Tests\Support\FakeStoreApi;
@@ -355,6 +356,121 @@ final class StoreServiceTest extends TestCase
         $this->assertSame([], $this->index->listMedia(7, 'data:photos'));
     }
 
+    // ── queued put (async driver): temp-file ownership discipline ──────
+
+    public function test_queued_put_hands_a_worker_owned_temp_file_to_the_async_queue(): void
+    {
+        $queue = new RecordingAsyncQueue;
+        $service = new StoreService(
+            accountId: 7,
+            channelFactory: fn (string $bucket): TelegramStoreChannel => $this->channelFor($bucket),
+            index: $this->index,
+            cache: $this->cache,
+            queue: $queue,
+        );
+
+        $bytes = str_repeat('q', 1024);
+        $result = $service->put(self::BUCKET, 'q.bin', $bytes, ObjectManifest::MODE_RAW, queued: true);
+
+        $this->assertTrue($result['queued']);
+        $this->assertSame('job-1', $result['job']);
+        $this->assertCount(1, $queue->enqueued);
+        $path = $queue->enqueued[0]['source_path'];
+        $this->assertIsString($path);
+        $this->assertStringStartsWith(sys_get_temp_dir(), $path);
+        $this->assertFileExists($path, 'the worker owns the materialized temp file until it uploads');
+        $this->assertSame($bytes, file_get_contents($path));
+    }
+
+    public function test_queued_put_with_caller_path_keeps_the_file_untouched(): void
+    {
+        $path = tempnam(sys_get_temp_dir(), 'tfstore-test-');
+        file_put_contents($path, 'caller file');
+        $queue = new RecordingAsyncQueue;
+        $service = new StoreService(
+            accountId: 7,
+            channelFactory: fn (string $bucket): TelegramStoreChannel => $this->channelFor($bucket),
+            index: $this->index,
+            cache: $this->cache,
+            queue: $queue,
+        );
+
+        try {
+            $result = $service->put(self::BUCKET, 'p.bin', $path, ObjectManifest::MODE_RAW, queued: true);
+
+            $this->assertTrue($result['queued']);
+            $this->assertSame($path, $queue->enqueued[0]['source_path'], 'caller paths pass through, never copied');
+            $this->assertFileExists($path);
+        } finally {
+            @unlink($path);
+        }
+    }
+
+    public function test_queued_put_enqueue_failure_unlinks_the_materialized_temp_file(): void
+    {
+        $queue = new RecordingAsyncQueue;
+        $queue->fail = true;
+        $service = new StoreService(
+            accountId: 7,
+            channelFactory: fn (string $bucket): TelegramStoreChannel => $this->channelFor($bucket),
+            index: $this->index,
+            cache: $this->cache,
+            queue: $queue,
+        );
+
+        try {
+            $service->put(self::BUCKET, 'q.bin', 'bytes payload', ObjectManifest::MODE_RAW, queued: true);
+            $this->fail('expected the enqueue failure to propagate');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('broker unreachable', $e->getMessage());
+        }
+
+        $this->assertCount(1, $queue->enqueued);
+        $path = $queue->enqueued[0]['source_path'];
+        $this->assertIsString($path);
+        $this->assertFileDoesNotExist($path, 'a job the worker never receives must not leak its temp file');
+    }
+
+    public function test_queued_put_enqueue_failure_never_unlinks_a_caller_path(): void
+    {
+        $path = tempnam(sys_get_temp_dir(), 'tfstore-test-');
+        file_put_contents($path, 'caller file');
+        $queue = new RecordingAsyncQueue;
+        $queue->fail = true;
+        $service = new StoreService(
+            accountId: 7,
+            channelFactory: fn (string $bucket): TelegramStoreChannel => $this->channelFor($bucket),
+            index: $this->index,
+            cache: $this->cache,
+            queue: $queue,
+        );
+
+        try {
+            $service->put(self::BUCKET, 'p.bin', $path, ObjectManifest::MODE_RAW, queued: true);
+            $this->fail('expected the enqueue failure to propagate');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('broker unreachable', $e->getMessage());
+            $this->assertFileExists($path, 'a caller-supplied path is never unlinked');
+        } finally {
+            @unlink($path);
+        }
+    }
+
+    public function test_inline_put_never_closes_caller_owned_stream(): void
+    {
+        $handle = fopen('php://temp', 'w+b');
+        fwrite($handle, 'stream me');
+        rewind($handle);
+
+        $this->service->put(self::BUCKET, 'stream.bin', $handle, ObjectManifest::MODE_RAW);
+
+        $this->assertTrue(is_resource($handle), 'caller-owned stream must stay open after put');
+        fwrite($handle, ' still open');
+        rewind($handle);
+        $this->assertSame('stream me still open', stream_get_contents($handle));
+        fclose($handle);
+    }
+
     // ── helpers (test-side port peeking) ──────────────────────────────
 
     /** Full wire bytes of the first chunk, read from the fake document store. */
@@ -367,5 +483,37 @@ final class StoreServiceTest extends TestCase
         }
 
         return '';
+    }
+}
+
+/**
+ * Record every enqueued payload (so tests can assert on the temp-file path),
+ * optionally failing enqueue after recording — the "broker is down" case.
+ */
+final class RecordingAsyncQueue implements UploadQueueContract
+{
+    /** @var list<array<string, mixed>> */
+    public array $enqueued = [];
+
+    public bool $fail = false;
+
+    public function enqueue(array $payload): string
+    {
+        $this->enqueued[] = $payload;
+        if ($this->fail) {
+            throw new \RuntimeException('broker unreachable');
+        }
+
+        return 'job-1';
+    }
+
+    public function consume(callable $handler, int $max = 1): int
+    {
+        return 0;
+    }
+
+    public function isAsync(): bool
+    {
+        return true;
     }
 }

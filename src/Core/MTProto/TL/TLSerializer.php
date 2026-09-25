@@ -16,6 +16,13 @@ class TLSerializer
     public const VECTOR_CONSTRUCTOR_ID = 0x1cb5c415; // Vector<T> CRC32
 
     /**
+     * Hard cap on items per decoded vector. MTProto messages are size-bounded
+     * (~10k items max in practice); an uncapped count lets a hostile 4-byte
+     * int declare billions of items and drive a CPU DoS via the decode loop.
+     */
+    public const MAX_VECTOR_ITEMS = 10000;
+
+    /**
      * Packs a string or byte sequence into Telegram TL length-prefixed format with 4-byte padding.
      */
     public static function packString(string $s): string
@@ -40,7 +47,7 @@ class TLSerializer
      */
     public static function unpackString(string $data, int &$offset = 0): string
     {
-        if ($offset >= strlen($data)) {
+        if ($offset < 0 || $offset >= strlen($data)) {
             throw new InvalidArgumentException("Buffer underflow reading TL string at offset {$offset}");
         }
 
@@ -48,6 +55,9 @@ class TLSerializer
 
         if ($first <= 253) {
             $len = $first;
+            if ($offset + $len > strlen($data)) {
+                throw new InvalidArgumentException("Buffer underflow reading TL string of length {$len} at offset {$offset}");
+            }
             $str = substr($data, $offset, $len);
             $offset += $len;
             $padding = (4 - (($len + 1) % 4)) % 4;
@@ -56,9 +66,15 @@ class TLSerializer
         }
 
         // Read 3-byte 24-bit little-endian length
+        if ($offset + 3 > strlen($data)) {
+            throw new InvalidArgumentException("Buffer underflow reading TL string length header at offset {$offset}");
+        }
         $len = ord($data[$offset]) | (ord($data[$offset + 1]) << 8) | (ord($data[$offset + 2]) << 16);
         $offset += 3;
 
+        if ($offset + $len > strlen($data)) {
+            throw new InvalidArgumentException("Buffer underflow reading TL string of length {$len} at offset {$offset}");
+        }
         $str = substr($data, $offset, $len);
         $offset += $len;
         $padding = (4 - (($len + 4) % 4)) % 4;
@@ -184,6 +200,13 @@ class TLSerializer
         }
 
         $count = self::unpackInt($data, $offset);
+        if ($count > self::MAX_VECTOR_ITEMS) {
+            throw new RuntimeException(sprintf('Vector item count %d exceeds cap %d', $count, self::MAX_VECTOR_ITEMS));
+        }
+        $remaining = strlen($data) - $offset;
+        if ($remaining < $count) {
+            throw new RuntimeException(sprintf('Vector item count %d exceeds remaining buffer of %d bytes', $count, $remaining));
+        }
         $items = [];
         for ($i = 0; $i < $count; $i++) {
             $items[] = $itemDeserializer($data, $offset);

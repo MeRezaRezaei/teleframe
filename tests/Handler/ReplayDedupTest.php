@@ -11,8 +11,8 @@ use MeRezaRezaei\Teleframe\Handler\Update;
 use MeRezaRezaei\Teleframe\Handler\UpdateDispatcher;
 use MeRezaRezaei\Teleframe\Testing\FakeDispatcher;
 use MeRezaRezaei\Teleframe\Tests\Support\ArrayContainer;
-use Psr\SimpleCache\CacheInterface;
 use PHPUnit\Framework\TestCase;
+use Psr\SimpleCache\CacheInterface;
 
 /**
  * Spec 5a §3: replay dedup. A re-ingested payload with the same updateId
@@ -25,9 +25,9 @@ final class ReplayDedupTest extends TestCase
     public function test_same_payload_dispatched_twice_only_runs_once(): void
     {
         $ran = 0;
-        $registry = new HandlerRegistry();
+        $registry = new HandlerRegistry;
         $registry->onMessage(function (Update $u) use (&$ran): void {
-            ++$ran;
+            $ran++;
         });
 
         $fake = new FakeDispatcher(
@@ -36,8 +36,8 @@ final class ReplayDedupTest extends TestCase
                 ['update' => ['_' => 'updateNewMessage', 'message' => 'same'], 'account_id' => 7, 'ts' => 1000],
             ],
             $registry,
-            new ArrayContainer(),
-            new TtlArrayCache(),
+            new ArrayContainer,
+            new TtlArrayCache,
         );
 
         $fake->run();
@@ -50,7 +50,7 @@ final class ReplayDedupTest extends TestCase
     public function test_distinct_payloads_never_collide(): void
     {
         $ran = [];
-        $registry = new HandlerRegistry();
+        $registry = new HandlerRegistry;
         $registry->onMessage(function (Update $u) use (&$ran): void {
             $ran[] = $u->array['message'] ?? '';
         });
@@ -61,8 +61,8 @@ final class ReplayDedupTest extends TestCase
                 ['update' => ['_' => 'updateNewMessage', 'message' => 'two'], 'account_id' => 7, 'ts' => 1000],
             ],
             $registry,
-            new ArrayContainer(),
-            new TtlArrayCache(),
+            new ArrayContainer,
+            new TtlArrayCache,
         );
 
         $fake->run();
@@ -74,7 +74,7 @@ final class ReplayDedupTest extends TestCase
 
     public function test_same_payload_on_different_accounts_never_collides(): void
     {
-        $registry = new HandlerRegistry();
+        $registry = new HandlerRegistry;
         $registry->onMessage(fn () => null);
         $fake = new FakeDispatcher(
             [
@@ -82,8 +82,8 @@ final class ReplayDedupTest extends TestCase
                 ['update' => ['_' => 'updateNewMessage', 'message' => 'same'], 'account_id' => 8, 'ts' => 1000],
             ],
             $registry,
-            new ArrayContainer(),
-            new TtlArrayCache(),
+            new ArrayContainer,
+            new TtlArrayCache,
         );
 
         $fake->run();
@@ -92,24 +92,52 @@ final class ReplayDedupTest extends TestCase
         self::assertSame(0, $fake->seenReplays);
     }
 
-    public function test_ttl_expiry_reaccepts_the_same_payload(): void
+    public function test_same_payload_cannot_run_twice_within_one_dispatcher_run(): void
     {
-        $cache = new TtlArrayCache();
-        $registry = new HandlerRegistry();
+        $cache = new TtlArrayCache;
+        $registry = new HandlerRegistry;
         $ran = 0;
         $registry->onMessage(function (Update $u) use (&$ran): void {
-            ++$ran;
+            $ran++;
         });
 
-        $dispatcher = new UpdateDispatcher($registry, new Pipeline(), new ArrayContainer(), $cache, dedupTtl: 5);
+        $dispatcher = new UpdateDispatcher($registry, new Pipeline, new ArrayContainer, $cache, dedupTtl: 5);
         $update = Update::fromBus(['_' => 'updateNewMessage', 'message' => 'same'], 7, 1000);
 
         $dispatcher->dispatch($update);
+        // The replay-dedup TTL window expires, but the within-run forward
+        // guard still holds: this dispatcher instance already forwarded the
+        // logical update once, so the re-delivered entry is not run again.
         $cache->tick(10);
         $dispatcher->dispatch($update);
 
+        self::assertSame(1, $ran);
+        self::assertSame(0, $dispatcher->seenReplays(), 'expired TTL is not a replay drop — the within-run guard skipped it');
+    }
+
+    public function test_fresh_dispatcher_reaccepts_the_same_payload(): void
+    {
+        $registry = new HandlerRegistry;
+        $ran = 0;
+        $registry->onMessage(function (Update $u) use (&$ran): void {
+            $ran++;
+        });
+
+        $update = Update::fromBus(['_' => 'updateNewMessage', 'message' => 'same'], 7, 1000);
+
+        // First processing run: a fresh dispatcher instance forwards once.
+        $first = new UpdateDispatcher($registry, new Pipeline, new ArrayContainer, new TtlArrayCache, dedupTtl: 5);
+        $first->dispatch($update);
+
+        // Second processing run (new instance, e.g. a restarted daemon or
+        // a re-queued intake row): the same payload is accepted again — the
+        // within-run guard is per-run, never a global dedup.
+        $second = new UpdateDispatcher($registry, new Pipeline, new ArrayContainer, new TtlArrayCache, dedupTtl: 5);
+        $second->dispatch($update);
+
         self::assertSame(2, $ran);
-        self::assertSame(0, $dispatcher->seenReplays());
+        self::assertSame(0, $first->seenReplays());
+        self::assertSame(0, $second->seenReplays());
     }
 }
 

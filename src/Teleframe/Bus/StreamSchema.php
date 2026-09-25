@@ -29,6 +29,9 @@ final class StreamSchema
 
     public const ROUTES_KEY = 'tg:bus:routes';
 
+    /** Hash of per-entry ingest-failure strike counts (field = stream entry id, whole-key TTL managed by the consumer). */
+    public const STRIKES_KEY = 'tg:bus:strikes';
+
     /**
      * Serialize an entry to its canonical JSON form.
      *

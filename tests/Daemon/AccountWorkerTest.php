@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Tests\Daemon;
 
+use Illuminate\Support\Facades\Facade;
 use MeRezaRezaei\Teleframe\Core\Contracts\UpdateSinkInterface;
 use MeRezaRezaei\Teleframe\Daemon\AccountWorker;
 use MeRezaRezaei\Teleframe\Tests\Support\FakeUserScope;
@@ -26,7 +27,7 @@ final class AccountWorkerTest extends TestCase
         // that ran earlier in this process can leave a torn-down Laravel
         // app on the Event facade — teleframe's gap/resync dispatch would
         // then throw BindingResolutionException mid-poll. Pin "no app".
-        \Illuminate\Support\Facades\Facade::setFacadeApplication(null);
+        Facade::setFacadeApplication(null);
     }
 
     public function test_config_requires_a_positive_account_id(): void
@@ -49,7 +50,7 @@ final class AccountWorkerTest extends TestCase
      */
     public function test_polls_until_should_stop_then_reports_the_cursor(): void
     {
-        $sink = new RecordingSink();
+        $sink = new RecordingSink;
         $factory = self::factory([
             FakeUserScope::emptyDifference(101, 1_700_000_100),
             FakeUserScope::emptyDifference(102, 1_700_000_101), // never fetched: pre-flight stops first
@@ -76,7 +77,7 @@ final class AccountWorkerTest extends TestCase
 
     public function test_slices_stream_to_the_sink_until_should_stop(): void
     {
-        $sink = new RecordingSink();
+        $sink = new RecordingSink;
         $factory = self::factory([
             FakeUserScope::sliceWithUpdate(101),
             FakeUserScope::sliceWithUpdate(102),
@@ -112,12 +113,12 @@ final class AccountWorkerTest extends TestCase
             },
         );
 
-        $sink = new RecordingSink();
+        $sink = new RecordingSink;
         $worker->run($sink, static fn (): bool => $sink->count >= 2);
 
         self::assertSame([1, 1, 1], $sleeps, 'FloodWait 3s backs off in three stop-responsive chunks');
         self::assertSame(2, $sink->count, 'polling resumed after the flood window');
-        self::assertSame(2, $factory->calls, 'the scope was rebuilt once for the retry attempt');
+        self::assertSame(1, $factory->calls, 'the scope is reused across the flood retry (the socket fd is not re-acquired)');
         self::assertSame(106, $worker->lastSequenceState()['pts']);
     }
 
@@ -144,7 +145,7 @@ final class AccountWorkerTest extends TestCase
             },
         );
 
-        $worker->run(new RecordingSink(), $shouldStop);
+        $worker->run(new RecordingSink, $shouldStop);
 
         self::assertCount(1, $sleeps, 'a 300s flood backs off in chunks until the stop lands');
     }
@@ -157,7 +158,7 @@ final class AccountWorkerTest extends TestCase
         ]);
 
         $worker = new AccountWorker(['account_id' => 42, 'dc' => 2], $factory->factory);
-        $sink = new RecordingSink();
+        $sink = new RecordingSink;
         $worker->run($sink, static fn (): bool => $sink->count >= 1);
 
         self::assertSame([['account_id' => 42, 'dc' => 2], ['account_id' => 42, 'dc' => 4]], $factory->args);
@@ -176,13 +177,13 @@ final class AccountWorkerTest extends TestCase
         $worker = new AccountWorker(['account_id' => 42], $factory->factory);
 
         try {
-            $worker->run(new RecordingSink());
+            $worker->run(new RecordingSink);
             self::fail('expected the 3rd consecutive unexpected failure to escape');
         } catch (RuntimeException $e) {
             self::assertSame('kaboom 3', $e->getMessage());
         }
 
-        self::assertSame(3, $factory->calls);
+        self::assertSame(1, $factory->calls, 'scope built ONCE: all 3 failed attempts reuse the same scope/fd');
     }
 
     public function test_progress_between_failures_resets_the_streak(): void
@@ -196,7 +197,7 @@ final class AccountWorkerTest extends TestCase
         ]);
 
         $worker = new AccountWorker(['account_id' => 42], $factory->factory);
-        $sink = new RecordingSink();
+        $sink = new RecordingSink;
 
         try {
             $worker->run($sink);
@@ -206,7 +207,7 @@ final class AccountWorkerTest extends TestCase
         }
 
         self::assertSame(1, $sink->count);
-        self::assertSame(4, $factory->calls, '4 scope builds: fail, progress, fail, fail');
+        self::assertSame(1, $factory->calls, 'one reused scope: fail, progress, fail, fail all on the same fd');
     }
 
     /**
@@ -214,12 +215,12 @@ final class AccountWorkerTest extends TestCase
      * the shared step list where the previous scope stopped (one
      * getDifference per step), so supervision rebuilds replay nothing.
      *
-     * @param list<array<string, mixed>|\Throwable> $steps
+     * @param  list<array<string, mixed>|\Throwable>  $steps
      * @return object{factory: \Closure, scopes: list<FakeUserScope>, calls: int, args: list<array<string, mixed>>}
      */
     private static function factory(array $steps): object
     {
-        $state = new \stdClass();
+        $state = new \stdClass;
         $state->scopes = [];
         $state->calls = 0;
         $state->args = [];

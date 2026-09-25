@@ -52,6 +52,34 @@ final class UpdateIngestor
     /** Update container ctors whose `updates` list carries the real updates. */
     private const UPDATE_CONTAINERS = ['updates', 'updatesCombined', 'updatesTooLong'];
 
+    /**
+     * Every hand-authored tf_updates_* child table — the full set migrated by
+     * 2026_09_14_200030_create_tf_updates_tables.php. Children are 1:1 / 1:N
+     * presence facts keyed by the parent's (account_id, seq, position); the
+     * ingestor purges them per key so a new ctor never inherits stale facts.
+     *
+     * @var list<string>
+     */
+    private const UPDATE_CHILD_TABLES = [
+        'tf_updates_pts',
+        'tf_updates_pts_count',
+        'tf_updates_qts',
+        'tf_updates_date',
+        'tf_updates_message',
+        'tf_updates_messages',
+        'tf_updates_channel',
+        'tf_updates_chat',
+        'tf_updates_user',
+        'tf_updates_peer',
+        'tf_updates_from',
+        'tf_updates_max_id',
+        'tf_updates_still_unread_count',
+        'tf_updates_top_msg_id',
+        'tf_updates_folder_id',
+        'tf_updates_status',
+        'tf_updates_action',
+    ];
+
     /** tf_messages bits that don't make the wire as explicit booleans. */
     private const TF_MESSAGES_SERVICE = 'tf_messages_service';
 
@@ -288,16 +316,28 @@ final class UpdateIngestor
 
     /**
      * Decompose a single update ctor into tf_updates (keyed (account_id,
-     * seq, position) — 0 / 0 for a lone update) plus its hand-authored
-     * children, and route a nested message object to the messages mirror.
+     * seq, position)) plus its hand-authored children, and route a nested
+     * message object to the messages mirror.
+     *
+     * seq / position default to 0 / 0 for a lone update (the seq-less short
+     * dials and any direct update* ingest); a container caller threads the
+     * container's delivering seq and the member's slot position so every
+     * member of a multi-update container lands on a distinct key. The child
+     * set written for a key is a full snapshot of THIS ctor: rows a prior
+     * occupant of the key left behind are purged first (row existence = fact
+     * existence — a stale child must never survive into a different ctor).
      *
      * @param  array<string, mixed>  $payload
      */
-    private function writeUpdate(array $payload, int $accountId, string $ctor): Model
+    private function writeUpdate(array $payload, int $accountId, string $ctor, int $seq = 0, int $position = 0): Model
     {
-        $key = ['account_id' => $accountId, 'seq' => 0, 'position' => 0];
+        $key = ['account_id' => $accountId, 'seq' => $seq, 'position' => $position];
 
         DB::table('tf_updates')->updateOrInsert($key, [...$key, 'constructor' => $ctor]);
+
+        // The FK parent now exists for the key, so the purge is safe: drop
+        // the prior update's children, then write this ctor's facts fresh.
+        $this->deleteUpdateChildren($key);
         $this->writeUpdateChildren($payload, $key);
 
         $nested = $payload['message'] ?? null;
@@ -305,9 +345,9 @@ final class UpdateIngestor
             $this->writeMessage($nested, $accountId, (string) $nested['_']);
         }
 
-        $stored = TfUpdate::forAccount($accountId)->where('seq', 0)->where('position', 0)->first();
+        $stored = TfUpdate::forAccount($accountId)->where('seq', $seq)->where('position', $position)->first();
         if ($stored === null) {
-            throw new RuntimeException("UpdateIngestor: failed to re-read 'tf_updates' row ({$accountId}, 0, 0) after write");
+            throw new RuntimeException("UpdateIngestor: failed to re-read 'tf_updates' row ({$accountId}, {$seq}, {$position}) after write");
         }
 
         return $stored;
@@ -316,21 +356,29 @@ final class UpdateIngestor
     /**
      * Decompose an updates container envelope into each nested single update.
      *
+     * The container's delivering seq (payload.seq — `updates` /
+     * `updatesCombined`; updatesTooLong carries none → 0) becomes the seq of
+     * every member row, and each member's slot index in the `updates` vector
+     * becomes its position — a multi-update container can no longer collapse
+     * every member onto (0, 0).
+     *
      * @param  array<string, mixed>  $payload
      */
     private function writeUpdateContainer(array $payload, int $accountId): ?Model
     {
         $items = $payload['updates'] ?? null;
         $first = null;
+        $seq = (int) ($payload['seq'] ?? 0);
         if (is_array($items) && array_is_list($items)) {
+            $position = 0;
             foreach ($items as $item) {
-                if (! is_array($item)) {
-                    continue;
+                if (is_array($item)) {
+                    $ctor = (string) ($item['_'] ?? '');
+                    if (str_starts_with($ctor, 'update') && ! in_array($ctor, self::UPDATE_CONTAINERS, true)) {
+                        $first ??= $this->writeUpdate($item, $accountId, $ctor, $seq, $position);
+                    }
                 }
-                $ctor = (string) ($item['_'] ?? '');
-                if (str_starts_with($ctor, 'update') && ! in_array($ctor, self::UPDATE_CONTAINERS, true)) {
-                    $first ??= $this->writeUpdate($item, $accountId, $ctor);
-                }
+                $position++;
             }
         }
 
@@ -372,6 +420,25 @@ final class UpdateIngestor
         }
 
         return $first;
+    }
+
+    /**
+     * Purge every child row a PRIOR update left at this fact key. Children
+     * are 1:1 / 1:N presence facts keyed (account_id, seq, position) — row
+     * existence is fact existence, so a different ctor landing on the same
+     * key must not inherit the previous ctor's children (fact contamination).
+     *
+     * @param  array{account_id: int, seq: int, position: int}  $key
+     */
+    private function deleteUpdateChildren(array $key): void
+    {
+        foreach (self::UPDATE_CHILD_TABLES as $table) {
+            DB::table($table)
+                ->where('account_id', $key['account_id'])
+                ->where('seq', $key['seq'])
+                ->where('position', $key['position'])
+                ->delete();
+        }
     }
 
     /**

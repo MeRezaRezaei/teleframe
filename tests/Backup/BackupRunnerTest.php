@@ -7,6 +7,7 @@ namespace MeRezaRezaei\Teleframe\Tests\Backup;
 use MeRezaRezaei\Teleframe\Backup\BackupRunner;
 use MeRezaRezaei\Teleframe\Backup\InMemoryVault;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
 use RuntimeException;
 
 final class BackupRunnerTest extends TestCase
@@ -15,10 +16,19 @@ final class BackupRunnerTest extends TestCase
 
     private const C_CONTENT = 'totally different payload';
 
+    protected function tearDown(): void
+    {
+        // Unpin the static lock seams so no lock state leaks across tests.
+        BackupRunner::setLockConnection(null);
+        BackupRunner::setLockLogger(null);
+
+        parent::tearDown();
+    }
+
     public function test_run_uploads_unique_chunks_and_posts_manifest_last(): void
     {
         $root = self::makeSet();
-        $vault = new InMemoryVault();
+        $vault = new InMemoryVault;
 
         $stats = BackupRunner::run(['paths' => [$root], 'set' => 'docs'], $vault, 'correct horse');
 
@@ -68,7 +78,7 @@ final class BackupRunnerTest extends TestCase
     public function test_second_unchanged_run_uploads_nothing_and_reuses_salt(): void
     {
         $root = self::makeSet();
-        $vault = new InMemoryVault();
+        $vault = new InMemoryVault;
 
         BackupRunner::run(['paths' => [$root], 'set' => 'docs'], $vault, 'correct horse');
         $first = $vault->getLatestManifest();
@@ -94,10 +104,10 @@ final class BackupRunnerTest extends TestCase
     public function test_excludes_substring_match_is_honored(): void
     {
         $root = self::makeSet();
-        file_put_contents($root . '/skipme.log', 'log line');
-        file_put_contents($root . '/sub/nested.log', 'nested log');
+        file_put_contents($root.'/skipme.log', 'log line');
+        file_put_contents($root.'/sub/nested.log', 'nested log');
 
-        $vault = new InMemoryVault();
+        $vault = new InMemoryVault;
         $stats = BackupRunner::run(
             ['paths' => [$root], 'set' => 'docs', 'excludes' => ['.log']],
             $vault,
@@ -117,9 +127,9 @@ final class BackupRunnerTest extends TestCase
     public function test_explicit_file_path_entry_uses_basename_as_relative_path(): void
     {
         $root = self::makeSet();
-        $vault = new InMemoryVault();
+        $vault = new InMemoryVault;
 
-        $stats = BackupRunner::run(['paths' => [$root . '/a.txt'], 'set' => 'docs'], $vault, 'pw');
+        $stats = BackupRunner::run(['paths' => [$root.'/a.txt'], 'set' => 'docs'], $vault, 'pw');
 
         self::assertSame(['uploaded' => 1, 'skipped' => 0, 'files' => 1, 'bytes' => strlen(self::A_CONTENT)], $stats);
         $manifest = $vault->getLatestManifest();
@@ -130,9 +140,9 @@ final class BackupRunnerTest extends TestCase
     public function test_chunk_size_from_set_config_splits_files(): void
     {
         $root = self::makeSet();
-        $vault = new InMemoryVault();
+        $vault = new InMemoryVault;
 
-        $stats = BackupRunner::run(['paths' => [$root . '/c.txt'], 'set' => 'docs', 'chunk_size' => 10], $vault, 'pw');
+        $stats = BackupRunner::run(['paths' => [$root.'/c.txt'], 'set' => 'docs', 'chunk_size' => 10], $vault, 'pw');
 
         $manifest = $vault->getLatestManifest();
         self::assertNotNull($manifest);
@@ -144,8 +154,8 @@ final class BackupRunnerTest extends TestCase
     public function test_empty_file_produces_no_chunks_and_roundtrips_through_manifest(): void
     {
         $root = self::makeSet();
-        file_put_contents($root . '/empty.txt', '');
-        $vault = new InMemoryVault();
+        file_put_contents($root.'/empty.txt', '');
+        $vault = new InMemoryVault;
 
         $stats = BackupRunner::run(['paths' => [$root], 'set' => 'docs'], $vault, 'pw');
 
@@ -162,28 +172,86 @@ final class BackupRunnerTest extends TestCase
 
     public function test_missing_path_fails_loud(): void
     {
-        $vault = new InMemoryVault();
+        $vault = new InMemoryVault;
 
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('not found');
 
-        BackupRunner::run(['paths' => ['/nonexistent-p4-runner-' . uniqid()], 'set' => 'docs'], $vault, 'pw');
+        BackupRunner::run(['paths' => ['/nonexistent-p4-runner-'.uniqid()], 'set' => 'docs'], $vault, 'pw');
     }
 
     public function test_empty_paths_list_is_rejected(): void
     {
         $this->expectException(\InvalidArgumentException::class);
 
-        BackupRunner::run(['paths' => []], new InMemoryVault(), 'pw');
+        BackupRunner::run(['paths' => []], new InMemoryVault, 'pw');
+    }
+
+    public function test_run_acquires_and_releases_the_per_set_lock(): void
+    {
+        $root = self::makeSet();
+        $vault = new InMemoryVault;
+        $redis = new LockRedisConnection;
+        BackupRunner::setLockConnection($redis);
+
+        $stats = BackupRunner::run(['paths' => [$root], 'set' => 'docs'], $vault, 'correct horse');
+
+        self::assertSame(2, $stats['uploaded']);
+        self::assertNull($redis->lockValue('tg:backup:lock:docs'), 'lock must be released after a successful run');
+
+        $setCalls = array_values(array_filter(
+            $redis->calls(),
+            static fn (array $call): bool => $call[0] === 'set',
+        ));
+        self::assertCount(1, $setCalls, 'exactly one SET on the lock key');
+        self::assertSame('tg:backup:lock:docs', $setCalls[0][1][0]);
+        self::assertSame(64, strlen((string) $setCalls[0][1][1]), 'token is 256-bit hex');
+        self::assertSame(['NX', 'EX' => 14400], $setCalls[0][1][2], 'SET ... NX EX 14400');
+    }
+
+    public function test_run_fails_loud_when_the_set_lock_is_held(): void
+    {
+        $redis = new LockRedisConnection;
+        $redis->primeLock('tg:backup:lock:docs', 'foreign-token');
+        BackupRunner::setLockConnection($redis);
+
+        try {
+            BackupRunner::run(['paths' => [sys_get_temp_dir()], 'set' => 'docs'], new InMemoryVault, 'pw');
+            self::fail('expected RuntimeException for a held set lock');
+        } catch (RuntimeException $e) {
+            self::assertStringContainsString('already locked', $e->getMessage());
+        }
+
+        self::assertSame(
+            'foreign-token',
+            $redis->lockValue('tg:backup:lock:docs'),
+            'the foreign holder\'s lock must survive the failed run',
+        );
+    }
+
+    public function test_run_degrades_without_lock_when_redis_is_unavailable_and_logs_a_warning(): void
+    {
+        $root = self::makeSet();
+        $vault = new InMemoryVault;
+
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects(self::once())->method('warning')->with(self::stringContains('unavailable'));
+        BackupRunner::setLockLogger($logger);
+        BackupRunner::setLockConnection(null); // no Redis client — Cache::store() throws in plain PHPUnit
+
+        $stats = BackupRunner::run(['paths' => [$root], 'set' => 'docs'], $vault, 'pw');
+
+        self::assertSame(3, $stats['files']);
+        self::assertNotNull($vault->getLatestManifest());
     }
 
     private static function makeSet(): string
     {
-        $root = sys_get_temp_dir() . '/p4-runner-' . uniqid();
-        mkdir($root . '/sub', 0777, true);
-        file_put_contents($root . '/a.txt', self::A_CONTENT);
-        file_put_contents($root . '/b.txt', self::A_CONTENT);
-        file_put_contents($root . '/c.txt', self::C_CONTENT);
+        $root = sys_get_temp_dir().'/p4-runner-'.uniqid();
+        mkdir($root.'/sub', 0777, true);
+        file_put_contents($root.'/a.txt', self::A_CONTENT);
+        file_put_contents($root.'/b.txt', self::A_CONTENT);
+        file_put_contents($root.'/c.txt', self::C_CONTENT);
 
         return $root;
     }

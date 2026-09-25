@@ -31,6 +31,13 @@ use Throwable;
  *                 attempts without observable progress, then rethrow so
  *                 the supervisor (Daemon) can isolate the account.
  *
+ * The scope (MTProto client + its cached encrypted connection, i.e. the
+ * socket fd) is built ONCE and reused across FloodWait and unexpected-error
+ * retries — the connection is only rebuilt when the DC changes. The client
+ * already evicts a dead connection internally on transport failure, so the
+ * retry re-dials only when the socket actually died; steady-state retries
+ * keep the same fd instead of churning one per loop iteration.
+ *
  * pollUser() returning normally always means "stop() won" — a clean
  * shutdown, never an error. The sequence cursor survives every restart
  * (resume ctor arg in, lastSequenceState() out) so the host app can
@@ -103,6 +110,7 @@ final class AccountWorker
         $state = $this->resumeState;
         $dc = isset($this->accountConfig['dc']) ? (int) $this->accountConfig['dc'] : null;
         $unexpected = 0;
+        $scope = null;
 
         while (! $shouldStop()) {
             $poller = new AccountPoller($sink);
@@ -112,7 +120,12 @@ final class AccountWorker
             }
 
             try {
-                $poller->pollUser($this->stopAware($this->buildScope($dc), $poller, $shouldStop));
+                // The scope is built once and reused across retries so the
+                // socket fd survives FloodWait / unexpected-error backoffs;
+                // only a DC migration drops it (the connection is DC-bound).
+                $scope ??= $this->buildScope($dc);
+
+                $poller->pollUser($this->stopAware($scope, $poller, $shouldStop));
 
                 // pollUser() only returns when stop() won: clean shutdown.
                 $this->lastState = $poller->getSequenceState();
@@ -128,12 +141,15 @@ final class AccountWorker
                 $this->lastState = $state;
 
                 if ($e instanceof DcMigrationException) {
-                    $dc = $e->getDcId(); // rebuild the scope at the new DC, resume the window
+                    $dc = $e->getDcId(); // connection is DC-bound: drop the cached scope so the next iteration dials at the new DC
+                    $scope = null;
 
                     continue;
                 }
 
                 if ($e instanceof FloodWaitException) {
+                    // Same scope reused: RPC-level backoff keeps the connection
+                    // valid, so the fd is not re-acquired on resume.
                     $this->interruptibleSleep(UpdatePollerService::secondsToWait($e), $shouldStop);
 
                     continue;
@@ -142,6 +158,10 @@ final class AccountWorker
                 if (++$unexpected >= self::MAX_UNEXPECTED_FAILURES) {
                     throw $e;
                 }
+                // Unexpected failure: reuse the scope for the next attempt —
+                // a transport-level failure already evicted the dead
+                // connection inside Client::call(), so the retry re-dials
+                // only if the socket actually died.
             }
         }
     }

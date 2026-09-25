@@ -6,7 +6,9 @@ namespace MeRezaRezaei\Teleframe\Tests\Bus;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
+use LogicException;
 use MeRezaRezaei\Teleframe\Bus\IngestConsumer;
+use MeRezaRezaei\Teleframe\Bus\RedisConnectionContract;
 use MeRezaRezaei\Teleframe\Bus\RedisStreamSink;
 use MeRezaRezaei\Teleframe\Bus\RouteTable;
 use MeRezaRezaei\Teleframe\Bus\StreamSchema;
@@ -266,6 +268,217 @@ final class IngestConsumerTest extends IngestTestCase
         // defers entirely to the ingester (mirror pipeline), so no P2 row.
         $client = $this->app->make(Teleclient::class);
         self::assertNull($client->user(self::ACCOUNT, self::USER_ID));
+    }
+
+    public function test_reclaim_stale_pending_from_a_crashed_consumer(): void
+    {
+        $table = new RouteTable($this->redis);
+        $table->set('updateNewMessage*', 'tg:target:messages');
+
+        $sink = new RedisStreamSink($this->redis, self::ACCOUNT);
+        $sink->handle(['_' => 'updateNewMessage', 'message' => ['_' => 'message', 'id' => 7]], (string) self::ACCOUNT);
+
+        // A different consumer name delivers the entry — and "dies" before
+        // acking — exactly like a crashed process leaving a crash orphan.
+        $entryId = array_key_first($this->redis->xreadgroup(
+            StreamSchema::GROUP,
+            'crashed-1',
+            [StreamSchema::STREAM => 10],
+            '>',
+        )[StreamSchema::STREAM]);
+        self::assertIsString($entryId);
+
+        // Too fresh: the orphan is not reclaimed yet, and the ingest-1
+        // consumer cannot see 'crashed-1's pending entry on either read.
+        self::assertSame(['processed' => 0, 'forwarded' => 0], $this->consumer->consumeOnce());
+
+        // The orphan ages past the reclaim idle threshold (60s).
+        $this->redis->warpTime(61_000);
+
+        // XPENDING + XAUTOCLAIM: the stale entry is claimed onto ingest-1,
+        // routed by the live route table, acked exactly once.
+        $stats = $this->consumer->consumeOnce();
+        self::assertSame(['processed' => 1, 'forwarded' => 1], $stats, 'stale orphan reclaimed, routed and acked');
+        self::assertCount(1, $this->redis->streamEntries('tg:target:messages'), 'claimed entry forwarded exactly once');
+
+        // No pending remains for anyone in the group.
+        self::assertSame([], $this->redis->xreadgroup(StreamSchema::GROUP, StreamSchema::CONSUMER, [StreamSchema::STREAM => 10], '0'));
+        self::assertSame([], $this->redis->xreadgroup(StreamSchema::GROUP, 'crashed-1', [StreamSchema::STREAM => 10], '0'));
+    }
+
+    public function test_reclaim_does_not_double_handle_own_pending_entries(): void
+    {
+        $sink = new RedisStreamSink($this->redis, self::ACCOUNT);
+        $sink->handle($this->messageUpdate(), (string) self::ACCOUNT);
+
+        // Deliver onto the group, then age the pending entry past the
+        // reclaim threshold WITHOUT acking — a crash mid-batch.
+        $this->redis->xreadgroup(StreamSchema::GROUP, StreamSchema::CONSUMER, [StreamSchema::STREAM => 10], '>');
+        $this->redis->warpTime(61_000);
+
+        $stats = $this->consumer->consumeOnce();
+
+        // The own-pending batch and the claimed batch agree on the same id
+        // — the claim dedupe must not process the entry twice.
+        self::assertSame(['processed' => 1, 'forwarded' => 0], $stats);
+        self::assertSame(
+            1,
+            DB::table('tf_messages')->where('account_id', self::ACCOUNT)->where('id', 30)->count(),
+            'reclaimed pending entry stored exactly once',
+        );
+    }
+
+    public function test_replay_dead_letter_republishes_retryable_entries_onto_the_main_stream(): void
+    {
+        $table = new RouteTable($this->redis);
+        $table->set('updateNewMessage*', 'tg:target:messages');
+
+        // Retryable entry (failed ingest, reason tagged) — must come back.
+        $routed = ['_' => 'updateNewMessage', 'message' => ['_' => 'message', 'id' => 55]];
+        $this->redis->xadd(StreamSchema::DL, '*', [
+            'account_id' => (string) self::ACCOUNT,
+            'update' => StreamSchema::encode([
+                'account_id' => self::ACCOUNT,
+                'update' => $routed,
+                'ts' => time(),
+            ]),
+            'ts' => (string) time(),
+            'reason' => 'ingest-failed',
+            'error' => 'transient hiccup',
+        ]);
+
+        // True poison — replay must leave it on the DL for forensics.
+        $this->redis->xadd(StreamSchema::DL, '*', [
+            'account_id' => (string) self::ACCOUNT,
+            'update' => 'this is not json',
+            'ts' => (string) time(),
+        ]);
+
+        self::assertSame(1, $this->consumer->replayDeadLetter(), 'only the retryable entry is re-published');
+
+        // Back on the main stream, same payload, meta tags stripped.
+        $main = $this->redis->streamEntries(StreamSchema::STREAM);
+        self::assertCount(1, $main);
+        self::assertSame((string) self::ACCOUNT, $main[0][1]['account_id']);
+        self::assertArrayNotHasKey('reason', $main[0][1]);
+        self::assertArrayNotHasKey('error', $main[0][1]);
+        self::assertSame($routed, StreamSchema::decode($main[0][1]['update'])['update']);
+
+        // The consumer group re-routes the replayed entry through the live
+        // route table — the same route, the same handler.
+        self::assertSame(['processed' => 1, 'forwarded' => 1], $this->consumer->consumeOnce());
+        self::assertCount(1, $this->redis->streamEntries('tg:target:messages'));
+
+        // Poison stays on the DL; a second replay has nothing to move.
+        $dead = $this->redis->streamEntries(StreamSchema::DL);
+        self::assertCount(1, $dead);
+        self::assertSame('this is not json', $dead[0][1]['update']);
+        self::assertSame(0, $this->consumer->replayDeadLetter());
+    }
+
+    public function test_replay_dead_letter_fails_loudly_without_the_stream_primitives(): void
+    {
+        // A connection without xrange()/xdel() — LaravelRedisAdapter today.
+        $bare = new class($this->redis) implements RedisConnectionContract
+        {
+            public function __construct(private readonly RedisConnectionContract $inner) {}
+
+            public function xadd(string $stream, string $id, array $fields): string
+            {
+                return $this->inner->xadd($stream, $id, $fields);
+            }
+
+            public function xreadgroup(string $group, string $consumer, array $streams, string $minId = '>'): array
+            {
+                return $this->inner->xreadgroup($group, $consumer, $streams, $minId);
+            }
+
+            public function xack(string $stream, string $group, array $ids): int
+            {
+                return $this->inner->xack($stream, $group, $ids);
+            }
+
+            public function hgetall(string $key): array
+            {
+                return $this->inner->hgetall($key);
+            }
+
+            public function hset(string $key, string $field, string $value): int
+            {
+                return $this->inner->hset($key, $field, $value);
+            }
+
+            public function publish(string $channel, string $payload): int
+            {
+                return $this->inner->publish($channel, $payload);
+            }
+
+            public function subscribe(string $channel, callable $handler): void
+            {
+                $this->inner->subscribe($channel, $handler);
+            }
+
+            public function del(string ...$keys): int
+            {
+                return $this->inner->del(...$keys);
+            }
+
+            public function llen(string $key): int
+            {
+                return $this->inner->llen($key);
+            }
+
+            public function hget(string $key, string $field): ?string
+            {
+                return $this->inner->hget($key, $field);
+            }
+
+            public function expire(string $key, int $seconds): bool
+            {
+                return $this->inner->expire($key, $seconds);
+            }
+        };
+
+        $consumer = new IngestConsumer($bare, $this->app->make(Teleclient::class));
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('xrange()/xdel()');
+
+        $consumer->replayDeadLetter();
+    }
+
+    public function test_persisted_strikes_survive_a_restart_and_dead_letter_over_the_cap_on_the_first_failure(): void
+    {
+        $sink = new RedisStreamSink($this->redis, self::ACCOUNT);
+
+        // Decodes fine, but carries no '_' constructor node — ingest()
+        // throws deterministically on every attempt.
+        $sink->handle(['message_id' => 404], (string) self::ACCOUNT);
+
+        // Two in-process failures: two strikes persisted for the entry id.
+        self::assertSame(['processed' => 0, 'forwarded' => 0], $this->consumer->consumeOnce());
+        self::assertSame(['processed' => 0, 'forwarded' => 0], $this->consumer->consumeOnce());
+        self::assertSame([], $this->redis->streamEntries(StreamSchema::DL));
+
+        $entryId = $this->redis->streamEntries(StreamSchema::STREAM)[0][0];
+        self::assertSame('2', $this->redis->hget(StreamSchema::STRIKES_KEY, $entryId), 'strike count lives in the Redis hash, not process memory');
+
+        // "Restart": a brand-new consumer against the same Redis.
+        $restarted = new IngestConsumer($this->redis, $this->app->make(Teleclient::class));
+
+        // One failure after the restart is enough: persisted 2 + 1 = 3 →
+        // the poison message goes straight to the dead-letter queue.
+        self::assertSame(['processed' => 1, 'forwarded' => 0], $restarted->consumeOnce());
+
+        $dead = $this->redis->streamEntries(StreamSchema::DL);
+        self::assertCount(1, $dead);
+        self::assertSame('ingest-failed', $dead[0][1]['reason']);
+
+        // The group is unwedged: nothing stays pending, and a healthy
+        // entry flows through.
+        self::assertSame([], $this->redis->xreadgroup(StreamSchema::GROUP, StreamSchema::CONSUMER, [StreamSchema::STREAM => 10], '0'));
+        $sink->handle($this->userUpdate(), (string) self::ACCOUNT);
+        self::assertSame(['processed' => 1, 'forwarded' => 0], $restarted->consumeOnce());
     }
 
     /**

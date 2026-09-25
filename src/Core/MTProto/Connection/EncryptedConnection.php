@@ -55,11 +55,12 @@ class EncryptedConnection
     private const MAX_OUT_OF_BAND_UPDATES = 10_000;
 
     /**
-     * Poison cap for stray rpc_results in call(): foreign results (req_msg_id
-     * not ours) are skipped — at most this many, then the stream is declared
-     * broken (poison-cap style, mirroring the batch frame cap). One in-flight
-     * request can legitimately be preceded only by leftovers of earlier
-     * batches/calls, which are few; 8 is far beyond any honest sibling count.
+     * Poison cap for stray rpc_results in call() and callBatch(): foreign
+     * results (req_msg_id not ours) are skipped — at most this many, then the
+     * stream is declared broken (poison-cap style, mirroring the batch frame
+     * cap). One in-flight request can legitimately be preceded only by
+     * leftovers of earlier batches/calls, which are few; 8 is far beyond any
+     * honest sibling count.
      */
     protected const MAX_STRAY_RESULTS = 8;
 
@@ -501,16 +502,25 @@ class EncryptedConnection
      * Batch receive loop: reads frames until every pending inner msg_id has
      * its rpc_result. Unrelated pushes (msgs_ack, pong, bare
      * new_session_created, not-ours rpc_results, updateShort*) are skipped;
-     * new_session_created refreshes the salt. Returns null to signal
-     * bad_server_salt (salt refreshed — caller resends). Poison protection:
-     * at most count(pending)*3 + 10 frames per attempt.
+     * new_session_created refreshes the salt. Unknown req_msg_ids tally
+     * against MAX_STRAY_RESULTS (call()-style skip-with-cap, never a
+     * mid-drain throw). rpc_errors are collected and — only once EVERY
+     * sibling has been drained — the first is rethrown as the batch outcome,
+     * so no stale frame is ever left behind for the next call()/callBatch().
+     * Returns null to signal bad_server_salt (salt refreshed — caller
+     * resends). Poison protection: at most count(pending)*3 + 10 frames per
+     * attempt.
      *
      * @param  array<int, string>  $pending  inner msg_id => key
      * @return array<string, array<string, mixed>>|null key => decoded result
+     *
+     * @throws TelegramException the first collected rpc_error, after the drain completes
      */
     protected function receiveBatchResults(array $pending): ?array
     {
         $results = [];
+        $errors = [];
+        $strays = 0;
         $frameCap = count($pending) * 3 + 10;
         for ($framesRead = 0; $pending !== []; $framesRead++) {
             if ($framesRead >= $frameCap) {
@@ -530,7 +540,7 @@ class EncryptedConnection
 
             if ($id === 0x73F1F8DC) {
                 foreach (self::parseBareContainerMessages($payload) as $body) {
-                    if ($this->absorbBatchBody($body, $pending, $results) === 'bad_server_salt') {
+                    if ($this->absorbBatchBody($body, $pending, $results, $errors, $strays) === 'bad_server_salt') {
                         return null;
                     }
                 }
@@ -541,9 +551,18 @@ class EncryptedConnection
             $offset = 0;
             $decoded = TLDecoder::decodeObject($payload, $offset);
             $decoded = self::unwrapResultIfGzipped($decoded);
-            if ($this->absorbBatchBody($decoded, $pending, $results) === 'bad_server_salt') {
+            if ($this->absorbBatchBody($decoded, $pending, $results, $errors, $strays) === 'bad_server_salt') {
                 return null;
             }
+        }
+
+        if ($errors !== []) {
+            // Every sibling's rpc_result is drained by now — surface the
+            // first rpc_error as the batch outcome, with the same typed
+            // TelegramException (FLOOD_WAIT / MIGRATE) and failing-key method
+            // context the pre-drain throw carried, minus the stranding of
+            // unread frames. Connection stays usable.
+            throw $errors[0];
         }
 
         return $results;
@@ -581,8 +600,10 @@ class EncryptedConnection
      * @param  array<string, mixed>  $body
      * @param  array<int, string>  $pending  msg_id => key (mutated)
      * @param  array<string, array<string, mixed>>  $results  key => decoded result (mutated)
+     * @param  array<int, TelegramException>  $errors  deferred rpc_errors (mutated; first one rethrown after the drain)
+     * @param  int  $strays  running stray rpc_result counter (mutated; skip-with-cap like call())
      */
-    protected function absorbBatchBody(array $body, array &$pending, array &$results): ?string
+    protected function absorbBatchBody(array $body, array &$pending, array &$results, array &$errors, int &$strays): ?string
     {
         $name = (string) ($body['_'] ?? '');
 
@@ -622,14 +643,26 @@ class EncryptedConnection
 
         $reqId = (int) $body['req_msg_id'];
         if (! isset($pending[$reqId])) {
-            // Strict demux: a result answering an id that is not one of this
-            // container's in-flight requests is a protocol violation — loud,
-            // never silently dropped (silent drops desynchronize callers).
-            throw new RuntimeException(sprintf(
-                'EncryptedConnection: rpc_result for unknown req_msg_id %d while awaiting {%s}',
-                $reqId,
-                implode(', ', array_keys($pending))
-            ));
+            // Mirror call()'s skip-with-cap stray handling (tallyStrayResult):
+            // a result answering an id that is not in-flight is skipped under
+            // MAX_STRAY_RESULTS — never a mid-drain throw, which would strand
+            // this batch's siblings and poison the next call()/callBatch().
+            $strays++;
+            $this->logger->debug('teleframe.mtproto.connection.stray', [
+                'kind' => 'rpc_result',
+                'req_msg_id' => $reqId,
+                'expected_msg_ids' => array_keys($pending),
+            ]);
+            if ($strays > self::MAX_STRAY_RESULTS) {
+                throw new RuntimeException(sprintf(
+                    'EncryptedConnection: more than %d stray rpc_result(s), last req_msg_id %d, while awaiting batch {%s}',
+                    self::MAX_STRAY_RESULTS,
+                    $reqId,
+                    implode(', ', array_keys($pending))
+                ));
+            }
+
+            return null;
         }
 
         $key = $pending[$reqId];
@@ -638,11 +671,20 @@ class EncryptedConnection
         $inner = self::unwrapResultIfGzipped((array) $body['result']);
         if (($inner['_'] ?? '') === 'rpc_error') {
             $method = TLRegistry::nameOf(unpack('V', substr((string) $this->batchRequestBodies[$key], 0, 4))[1] ?? 0);
-            throw RpcExceptionResolver::resolve(
+            // Defer the raise until every sibling's rpc_result has been
+            // drained: throwing here aborts the receive loop and strands the
+            // remaining frames, whose stale req_msg_ids churn the next
+            // call()/callBatch() (unknown-req_msg_id / stray poison cap).
+            // receiveBatchResults() rethrows the first collected error once
+            // $pending is empty — typed TelegramException, so FLOOD_WAIT /
+            // MIGRATE semantics survive — and the connection stays usable.
+            $errors[] = RpcExceptionResolver::resolve(
                 (string) ($inner['error_message'] ?? 'UNKNOWN'),
                 (int) ($inner['error_code'] ?? 0),
                 $method
             );
+
+            return null;
         }
         $results[$key] = $inner;
 

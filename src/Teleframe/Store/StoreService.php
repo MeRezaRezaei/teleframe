@@ -112,17 +112,33 @@ final class StoreService
         }
 
         [$handle, $size] = $this->resolveSource($source);
+        $closeHandle = ! is_resource($source); // caller-owned streams stay open
 
-        if ($queued && $this->queue->isAsync()) {
-            $job = $this->buildJob($bucket, $name, $mode, $passphrase, $source, $size);
-            $jobId = $this->queue->enqueue($job->toArray());
+        try {
+            if ($queued && $this->queue->isAsync()) {
+                $job = $this->buildJob($bucket, $name, $mode, $passphrase, $source, $size);
 
-            return ['queued' => true, 'job' => $jobId];
+                try {
+                    $jobId = $this->queue->enqueue($job->toArray());
+                } catch (\Throwable $e) {
+                    // The worker never receives this job: drop the temp file
+                    // the source was materialized into (never a caller-supplied
+                    // path), then rethrow — cleanup never swallows.
+                    $this->discardJobSource($job, $source);
+                    throw $e;
+                }
+
+                return ['queued' => true, 'job' => $jobId];
+            }
+
+            $result = $this->uploadInline($bucket, $name, $mode, $passphrase, $mime, $size, $handle);
+
+            return ['queued' => false, 'object' => $result['object'], 'manifest' => $result['manifest']];
+        } finally {
+            if ($closeHandle) {
+                fclose($handle);
+            }
         }
-
-        $result = $this->uploadInline($bucket, $name, $mode, $passphrase, $mime, $size, $handle);
-
-        return ['queued' => false, 'object' => $result['object'], 'manifest' => $result['manifest']];
     }
 
     /**
@@ -459,19 +475,68 @@ final class StoreService
         if (is_string($source) && is_file($source)) {
             return new UploadJob($this->accountId, $bucket, $name, $mode, $source, $size, passphrase: $passphrase);
         }
-        if (is_resource($source)) {
-            $path = tempnam(sys_get_temp_dir(), 'tfstore-');
-            $handle = fopen($path, 'w+b');
-            stream_copy_to_stream($source, $handle);
-            fclose($handle);
 
-            return new UploadJob($this->accountId, $bucket, $name, $mode, $path, $size, passphrase: $passphrase);
+        return new UploadJob($this->accountId, $bucket, $name, $mode, $this->materializeSource($source), $size, passphrase: $passphrase);
+    }
+
+    /**
+     * A job the worker will never run (enqueue failed) must not leak its
+     * temp file. Caller-supplied source paths pass through untouched — only
+     * the files this service materialized for bytes/stream sources are
+     * unlinked.
+     *
+     * @param  resource|string  $source
+     */
+    private function discardJobSource(UploadJob $job, $source): void
+    {
+        if (is_string($source) && is_file($source)) {
+            return;
         }
 
-        $path = tempnam(sys_get_temp_dir(), 'tfstore-');
-        file_put_contents($path, $source);
+        @unlink($job->sourcePath);
+    }
 
-        return new UploadJob($this->accountId, $bucket, $name, $mode, $path, $size, passphrase: $passphrase);
+    /**
+     * Materialize a bytes/stream source to a temp file the queue worker
+     * owns (unlinked after use). Never leaves a half-written file behind:
+     * any creation/copy/write failure cleans the temp file up and throws.
+     *
+     * @param  resource|string  $source
+     */
+    private function materializeSource($source): string
+    {
+        $path = tempnam(sys_get_temp_dir(), 'tfstore-');
+        if ($path === false) {
+            throw new RuntimeException('cannot create upload job temp file');
+        }
+
+        $handle = @fopen($path, 'w+b');
+        if ($handle === false) {
+            @unlink($path);
+            throw new RuntimeException('cannot open upload job temp file: '.$path);
+        }
+
+        try {
+            if (is_resource($source)) {
+                $copied = stream_copy_to_stream($source, $handle);
+                if ($copied === false) {
+                    throw new RuntimeException('cannot copy upload job source to temp file: '.$path);
+                }
+            } else {
+                $bytes = (string) $source;
+                if (fwrite($handle, $bytes) !== strlen($bytes)) {
+                    throw new RuntimeException('cannot write upload job temp file: '.$path);
+                }
+            }
+        } catch (\Throwable $e) {
+            fclose($handle);
+            @unlink($path);
+
+            throw $e;
+        }
+        fclose($handle);
+
+        return $path;
     }
 
     /**

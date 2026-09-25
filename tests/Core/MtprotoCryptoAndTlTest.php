@@ -4,14 +4,20 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Core\Tests;
 
-use PHPUnit\Framework\TestCase;
 use MeRezaRezaei\Teleframe\Core\MTProto\Crypto\AesIge;
+use MeRezaRezaei\Teleframe\Core\MTProto\Crypto\AuthKeyFactory;
+use MeRezaRezaei\Teleframe\Core\MTProto\Crypto\PacketCodec;
+use MeRezaRezaei\Teleframe\Core\MTProto\Crypto\PasswordCalculator;
 use MeRezaRezaei\Teleframe\Core\MTProto\TL\TLSerializer;
+use MeRezaRezaei\Teleframe\Core\Types\InputChannel;
+use MeRezaRezaei\Teleframe\Core\Types\InputFile;
+use MeRezaRezaei\Teleframe\Core\Types\InputUser;
 use phpseclib3\Math\BigInteger;
+use PHPUnit\Framework\TestCase;
 
 class MtprotoCryptoAndTlTest extends TestCase
 {
-    public function testAesIgeEncryptAndDecrypt(): void
+    public function test_aes_ige_encrypt_and_decrypt(): void
     {
         $key = random_bytes(32);
         $iv = random_bytes(32);
@@ -25,7 +31,7 @@ class MtprotoCryptoAndTlTest extends TestCase
         $this->assertSame($plaintext, $decrypted);
     }
 
-    public function testTLStringPackingAndUnpacking(): void
+    public function test_tl_string_packing_and_unpacking(): void
     {
         $testStrings = [
             'short',
@@ -43,13 +49,13 @@ class MtprotoCryptoAndTlTest extends TestCase
         }
     }
 
-    public function testPasswordCalculatorSrpProof(): void
+    public function test_password_calculator_srp_proof(): void
     {
         $accountPassword = [
             'has_password' => true,
             'current_algo' => [
                 'g' => 3,
-                'p' => str_repeat("\xFF", 255) . "\xED",
+                'p' => self::dhPrime(),
                 'salt1' => 'salt1_test_bytes',
                 'salt2' => 'salt2_test_bytes',
             ],
@@ -57,7 +63,7 @@ class MtprotoCryptoAndTlTest extends TestCase
             'srp_id' => 123456789,
         ];
 
-        $proof = \MeRezaRezaei\Teleframe\Core\MTProto\Crypto\PasswordCalculator::computeSrpProof(
+        $proof = PasswordCalculator::computeSrpProof(
             $accountPassword,
             'my_secure_cloud_password'
         );
@@ -67,13 +73,13 @@ class MtprotoCryptoAndTlTest extends TestCase
         $this->assertEquals(32, strlen($proof['M1']));
     }
 
-    public function testTLVectorAndPrimitives(): void
+    public function test_tl_vector_and_primitives(): void
     {
         $numbers = [10, 20, 30, 40, 50];
-        $packed = TLSerializer::packVector($numbers, fn($n) => TLSerializer::packInt($n));
+        $packed = TLSerializer::packVector($numbers, fn ($n) => TLSerializer::packInt($n));
 
         $offset = 0;
-        $unpacked = TLSerializer::unpackVector($packed, $offset, fn($buf, &$off) => TLSerializer::unpackInt($buf, $off));
+        $unpacked = TLSerializer::unpackVector($packed, $offset, fn ($buf, &$off) => TLSerializer::unpackInt($buf, $off));
 
         $this->assertEquals($numbers, $unpacked);
         $this->assertEquals(strlen($packed), $offset);
@@ -86,7 +92,7 @@ class MtprotoCryptoAndTlTest extends TestCase
         $this->assertEqualsWithDelta($d, $unpackedD, 0.00001);
     }
 
-    public function testMTProtoPacketCodecEncryptionAndDecryption(): void
+    public function test_mt_proto_packet_codec_encryption_and_decryption(): void
     {
         $authKey = random_bytes(256);
         $sessionId = 1234567890;
@@ -95,7 +101,7 @@ class MtprotoCryptoAndTlTest extends TestCase
         $payload = TLSerializer::packString('MTProto 2.0 Binary Wire Packet Payload');
 
         // Client -> Server packet
-        $packet = \MeRezaRezaei\Teleframe\Core\MTProto\Crypto\PacketCodec::encryptPacket(
+        $packet = PacketCodec::encryptPacket(
             payload: $payload,
             authKey: $authKey,
             sessionId: $sessionId,
@@ -106,7 +112,7 @@ class MtprotoCryptoAndTlTest extends TestCase
 
         $this->assertGreaterThan(40, strlen($packet));
 
-        $decrypted = \MeRezaRezaei\Teleframe\Core\MTProto\Crypto\PacketCodec::decryptPacket(
+        $decrypted = PacketCodec::decryptPacket(
             $packet,
             $authKey,
             fromServer: false
@@ -118,34 +124,34 @@ class MtprotoCryptoAndTlTest extends TestCase
         $this->assertEquals($payload, $decrypted['payload']);
     }
 
-    public function testMTProtoInputTypesBuilders(): void
+    public function test_mt_proto_input_types_builders(): void
     {
-        $userInput = \MeRezaRezaei\Teleframe\Core\Types\InputUser::user(12345, 123456789012345678);
+        $userInput = InputUser::user(12345, 123456789012345678);
         $this->assertEquals('inputUser', $userInput['_']);
         $this->assertEquals(12345, $userInput['user_id']);
         $this->assertSame(123456789012345678, $userInput['access_hash']);
 
-        $channelInput = \MeRezaRezaei\Teleframe\Core\Types\InputChannel::channel(67890, 876543210987654321);
+        $channelInput = InputChannel::channel(67890, 876543210987654321);
         $this->assertEquals('inputChannel', $channelInput['_']);
         $this->assertEquals(67890, $channelInput['channel_id']);
         $this->assertSame(876543210987654321, $channelInput['access_hash']);
 
-        $fileInput = \MeRezaRezaei\Teleframe\Core\Types\InputFile::file(111, 4, 'photo.jpg', 'md5_sum');
+        $fileInput = InputFile::file(111, 4, 'photo.jpg', 'md5_sum');
         $this->assertEquals('inputFile', $fileInput['_']);
         $this->assertEquals(4, $fileInput['parts']);
 
-        $bigFileInput = \MeRezaRezaei\Teleframe\Core\Types\InputFile::big(222, 100, 'video.mp4');
+        $bigFileInput = InputFile::big(222, 100, 'video.mp4');
         $this->assertEquals('inputFileBig', $bigFileInput['_']);
         $this->assertEquals(100, $bigFileInput['parts']);
     }
 
     // --- decryptPacket post-decrypt validation hardening (audit fix #3) ---
 
-    public function testDecryptPacketAcceptsExpectedSessionIdWhenMatching(): void
+    public function test_decrypt_packet_accepts_expected_session_id_when_matching(): void
     {
         [$packet, $authKey, $sessionId] = $this->craftValidPacket();
 
-        $decrypted = \MeRezaRezaei\Teleframe\Core\MTProto\Crypto\PacketCodec::decryptPacket(
+        $decrypted = PacketCodec::decryptPacket(
             $packet,
             $authKey,
             fromServer: false,
@@ -155,13 +161,13 @@ class MtprotoCryptoAndTlTest extends TestCase
         $this->assertEquals($sessionId, $decrypted['session_id']);
     }
 
-    public function testDecryptPacketRejectsSessionIdMismatch(): void
+    public function test_decrypt_packet_rejects_session_id_mismatch(): void
     {
         [$packet, $authKey] = $this->craftValidPacket();
 
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('session_id mismatch');
-        \MeRezaRezaei\Teleframe\Core\MTProto\Crypto\PacketCodec::decryptPacket(
+        PacketCodec::decryptPacket(
             $packet,
             $authKey,
             fromServer: false,
@@ -169,50 +175,50 @@ class MtprotoCryptoAndTlTest extends TestCase
         );
     }
 
-    public function testDecryptPacketRejectsZeroMessageId(): void
+    public function test_decrypt_packet_rejects_zero_message_id(): void
     {
         [$authKey, $packet] = $this->craftPacketWithHeaderOverrides(messageId: 0);
 
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('message_id');
-        \MeRezaRezaei\Teleframe\Core\MTProto\Crypto\PacketCodec::decryptPacket($packet, $authKey, fromServer: false);
+        PacketCodec::decryptPacket($packet, $authKey, fromServer: false);
     }
 
-    public function testDecryptPacketRejectsMessageIdTooFarInFuture(): void
+    public function test_decrypt_packet_rejects_message_id_too_far_in_future(): void
     {
         $futureId = ((time() + 301) << 32) | 4;
         [$authKey, $packet] = $this->craftPacketWithHeaderOverrides(messageId: $futureId);
 
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('future');
-        \MeRezaRezaei\Teleframe\Core\MTProto\Crypto\PacketCodec::decryptPacket($packet, $authKey, fromServer: false);
+        PacketCodec::decryptPacket($packet, $authKey, fromServer: false);
     }
 
-    public function testDecryptPacketAcceptsMessageIdWithinLeeway(): void
+    public function test_decrypt_packet_accepts_message_id_within_leeway(): void
     {
         $nearFutureId = ((time() + 100) << 32) | 4;
         [$authKey, $packet] = $this->craftPacketWithHeaderOverrides(messageId: $nearFutureId);
 
-        $decrypted = \MeRezaRezaei\Teleframe\Core\MTProto\Crypto\PacketCodec::decryptPacket($packet, $authKey, fromServer: false);
+        $decrypted = PacketCodec::decryptPacket($packet, $authKey, fromServer: false);
         $this->assertEquals($nearFutureId, $decrypted['message_id']);
     }
 
-    public function testDecryptPacketRejectsZeroPayloadLength(): void
+    public function test_decrypt_packet_rejects_zero_payload_length(): void
     {
         [$authKey, $packet] = $this->craftPacketWithHeaderOverrides(dataLen: 0);
 
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('payload length');
-        \MeRezaRezaei\Teleframe\Core\MTProto\Crypto\PacketCodec::decryptPacket($packet, $authKey, fromServer: false);
+        PacketCodec::decryptPacket($packet, $authKey, fromServer: false);
     }
 
-    public function testDecryptPacketRejectsTruncatingPayloadLength(): void
+    public function test_decrypt_packet_rejects_truncating_payload_length(): void
     {
         [$authKey, $packet] = $this->craftPacketWithHeaderOverrides(dataLen: 4096);
 
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('payload length');
-        \MeRezaRezaei\Teleframe\Core\MTProto\Crypto\PacketCodec::decryptPacket($packet, $authKey, fromServer: false);
+        PacketCodec::decryptPacket($packet, $authKey, fromServer: false);
     }
 
     /**
@@ -241,20 +247,22 @@ class MtprotoCryptoAndTlTest extends TestCase
         $msgData .= random_bytes($paddingLen);
 
         $x = 0; // client -> server
-        $msgKey = substr(hash('sha256', substr($authKey, 88 + $x, 32) . $msgData, true), 8, 16);
+        $msgKey = substr(hash('sha256', substr($authKey, 88 + $x, 32).$msgData, true), 8, 16);
         [$aesKey, $aesIv] = self::deriveKeysForTest($authKey, $msgKey, $x);
-        $packet = substr(hash('sha1', $authKey, true), 12, 8) . $msgKey . AesIge::encrypt($msgData, $aesKey, $aesIv);
+        $packet = substr(hash('sha1', $authKey, true), 12, 8).$msgKey.AesIge::encrypt($msgData, $aesKey, $aesIv);
+
         return [$authKey, $packet];
     }
 
     /** @return array{0: string, 1: string} [aesKey, aesIv] per MTProto 2.0 KDF */
     private static function deriveKeysForTest(string $authKey, string $msgKey, int $x): array
     {
-        $sha256a = hash('sha256', $msgKey . substr($authKey, $x, 36), true);
-        $sha256b = hash('sha256', substr($authKey, 40 + $x, 36) . $msgKey, true);
+        $sha256a = hash('sha256', $msgKey.substr($authKey, $x, 36), true);
+        $sha256b = hash('sha256', substr($authKey, 40 + $x, 36).$msgKey, true);
+
         return [
-            substr($sha256a, 0, 8) . substr($sha256b, 8, 16) . substr($sha256a, 24, 8),
-            substr($sha256b, 0, 8) . substr($sha256a, 8, 16) . substr($sha256b, 24, 8),
+            substr($sha256a, 0, 8).substr($sha256b, 8, 16).substr($sha256a, 24, 8),
+            substr($sha256b, 0, 8).substr($sha256a, 8, 16).substr($sha256b, 24, 8),
         ];
     }
 
@@ -264,7 +272,7 @@ class MtprotoCryptoAndTlTest extends TestCase
         $authKey = random_bytes(256);
         $sessionId = 555000111;
         $payload = TLSerializer::packString('session echo validation');
-        $packet = \MeRezaRezaei\Teleframe\Core\MTProto\Crypto\PacketCodec::encryptPacket(
+        $packet = PacketCodec::encryptPacket(
             payload: $payload,
             authKey: $authKey,
             sessionId: $sessionId,
@@ -272,52 +280,59 @@ class MtprotoCryptoAndTlTest extends TestCase
             seqNo: 1,
             toServer: true
         );
+
         return [$packet, $authKey, $sessionId];
     }
 
     // --- SRP input validation hardening (audit fix #3) ---
 
-    public function testPasswordCalculatorRejectsSrpBGreaterOrEqualToP(): void
+    public function test_password_calculator_rejects_srp_b_greater_or_equal_to_p(): void
     {
         $accountPassword = self::srpAccountPassword();
-        $accountPassword['srp_B'] = str_repeat("\xFF", 255) . "\xED"; // == p
+        $accountPassword['srp_B'] = self::dhPrime(); // == p
 
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('srp_B');
-        \MeRezaRezaei\Teleframe\Core\MTProto\Crypto\PasswordCalculator::computeSrpProof($accountPassword, 'pw');
+        PasswordCalculator::computeSrpProof($accountPassword, 'pw');
     }
 
-    public function testPasswordCalculatorRejectsZeroSrpB(): void
+    public function test_password_calculator_rejects_zero_srp_b(): void
     {
         $accountPassword = self::srpAccountPassword();
         $accountPassword['srp_B'] = str_repeat("\x00", 256); // B % p == 0
 
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('srp_B');
-        \MeRezaRezaei\Teleframe\Core\MTProto\Crypto\PasswordCalculator::computeSrpProof($accountPassword, 'pw');
+        PasswordCalculator::computeSrpProof($accountPassword, 'pw');
     }
 
-    public function testPasswordCalculatorRejectsZeroU(): void
+    public function test_password_calculator_rejects_zero_u(): void
     {
         // SHA256(A|B) == 0 is infeasible to hit through computeSrpProof(), so the
         // u == 0 guard is validated directly on the public checker.
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('u');
-        \MeRezaRezaei\Teleframe\Core\MTProto\Crypto\PasswordCalculator::assertSrpScalarsValid(
+        PasswordCalculator::assertSrpScalarsValid(
             new BigInteger(str_repeat("\xBB", 256), 256),
-            new BigInteger(str_repeat("\xFF", 255) . "\xED", 256),
+            new BigInteger(self::dhPrime(), 256),
             new BigInteger(0)
         );
     }
 
-    public function testPasswordCalculatorAcceptsValidSrpScalars(): void
+    public function test_password_calculator_accepts_valid_srp_scalars(): void
     {
-        \MeRezaRezaei\Teleframe\Core\MTProto\Crypto\PasswordCalculator::assertSrpScalarsValid(
+        PasswordCalculator::assertSrpScalarsValid(
             new BigInteger(str_repeat("\xBB", 256), 256), // 0 < B < p, B % p != 0
-            new BigInteger(str_repeat("\xFF", 255) . "\xED", 256),
+            new BigInteger(self::dhPrime(), 256),
             new BigInteger(1)
         );
         $this->assertTrue(true);
+    }
+
+    /** @return string The official 2048-bit MTProto SRP safe prime (raw bytes) */
+    private static function dhPrime(): string
+    {
+        return hex2bin(AuthKeyFactory::KNOWN_DH_PRIME_HEX);
     }
 
     /** @return array<string, mixed> */
@@ -327,7 +342,7 @@ class MtprotoCryptoAndTlTest extends TestCase
             'has_password' => true,
             'current_algo' => [
                 'g' => 3,
-                'p' => str_repeat("\xFF", 255) . "\xED",
+                'p' => self::dhPrime(),
                 'salt1' => 'salt1_test_bytes',
                 'salt2' => 'salt2_test_bytes',
             ],

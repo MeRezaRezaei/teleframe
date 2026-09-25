@@ -8,7 +8,10 @@ use Closure;
 use Illuminate\Database\Eloquent\Model;
 use InvalidArgumentException;
 use JsonException;
+use LogicException;
 use MeRezaRezaei\Teleframe\Teleclient;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 
 /**
  * The bus consumer (plan Task 2): reads one batch for the shared
@@ -34,10 +37,28 @@ use MeRezaRezaei\Teleframe\Teleclient;
  * consecutive throws it is dead-lettered with reason `ingest-failed`
  * and the error message, then acked — a persistently failing entry
  * can no longer wedge the group, while transient faults still get
- * their retries. The strike counter is per-instance (in-memory, see
- * self::ingestFailures): the long-lived loop/daemon reaches the cap
- * in-process; a fresh process starts the count over, which only
- * delays the dead-letter, never the group's progress.
+ * their retries. The strike counter persists in Redis instead of
+ * process memory: StreamSchema::STRIKES_KEY is a hash keyed by stream
+ * entry id with a whole-key TTL (self::STRIKE_TTL), so a restarted
+ * consumer keeps the tally and an entry that already crossed the cap
+ * goes straight to the dead-letter on its next failure — no infinite
+ * retry loop across restarts. The field is reset to "0" on the
+ * entry's first success.
+ *
+ * Resilience seams delivered on top (bus-consumer audit):
+ *
+ *  - reclaimStalePending(): XPENDING reports the group's pending
+ *    backlog, then XAUTOCLAIM (min-idle self::RECLAIM_IDLE_MS)
+ *    transfers the entries a died consumer left pending — crash
+ *    orphans — into this consumer with a valid claim, so they are
+ *    re-processed by the same handler instead of staying PENDING
+ *    forever. Where the Redis connection does not expose the claim
+ *    primitives (LaravelRedisAdapter today), the consumer-group's own
+ *    pending re-read (batch `0`) remains the fallback reclaim for
+ *    same-name orphans.
+ *  - replayDeadLetter(): operator-triggered, synchronous re-delivery
+ *    of dead-lettered entries back onto the main stream (same
+ *    payload, re-routed through the live route table at consume time).
  *
  * Every handled entry is acked before the batch ends, so a crash
  * mid-batch redelivers at most the un-acked tail.
@@ -49,8 +70,14 @@ final class IngestConsumer
     /** Consecutive ingest-path throws per entry before dead-lettering. */
     private const INGEST_ATTEMPTS = 3;
 
-    /** Hard ceiling on tracked strike counters (unbounded growth guard). */
-    private const FAILURE_CAP = 1024;
+    /** Idle time (ms) after which a pending entry counts as stale and is reclaimed. */
+    private const RECLAIM_IDLE_MS = 60_000;
+
+    /** TTL (s) on the whole strike-count hash — self-cleaning on inactivity. */
+    private const STRIKE_TTL = 3600;
+
+    /** Dead-letter replay window per xrange pass (entries deleted as replayed). */
+    private const DL_REPLAY_BATCH = 100;
 
     /** @var ?Closure(Model, int): void fired only for a stored root — same gate as UpdateStored. */
     private readonly ?Closure $onStored;
@@ -61,8 +88,7 @@ final class IngestConsumer
     /** @var ?Closure(array<string, mixed>, int): void */
     private readonly ?Closure $mirrorIngester;
 
-    /** @var array<string, int> stream entry id => consecutive ingest-path throws */
-    private array $ingestFailures = [];
+    private readonly LoggerInterface $logger;
 
     public function __construct(
         private readonly RedisConnectionContract $redis,
@@ -70,17 +96,20 @@ final class IngestConsumer
         ?callable $onStored = null,
         ?callable $onRouted = null,
         ?callable $mirrorIngester = null,
+        ?LoggerInterface $logger = null,
     ) {
         $this->onStored = $onStored === null ? null : $onStored(...);
         $this->onRouted = $onRouted === null ? null : $onRouted(...);
         $this->mirrorIngester = $mirrorIngester === null ? null : $mirrorIngester(...);
+        $this->logger = $logger ?? new NullLogger;
     }
 
     /**
      * Consume up to one batch of this consumer's own pending retries
-     * (oldest work first) plus one batch of never-delivered entries,
-     * and report counts. Entries whose ingest path threw stay pending
-     * for the next cycle unless they hit the retry cap.
+     * (oldest work first), one batch of stale pending entries reclaimed
+     * from any consumer of the group, plus one batch of never-delivered
+     * entries, and report counts. Entries whose ingest path threw stay
+     * pending for the next cycle unless they hit the retry cap.
      *
      * @return array{processed: int, forwarded: int} entries fully
      *                                               handled (ingested, forwarded or dead-lettered) and the
@@ -88,16 +117,27 @@ final class IngestConsumer
      */
     public function consumeOnce(): array
     {
+        $claimed = $this->reclaimStalePending();
+
         $batches = [
             // Own pending first: entries left un-acked by an earlier
             // cycle's ingest throw or a crash mid-batch must not be
-            // starved by fresh traffic.
-            $this->redis->xreadgroup(
-                StreamSchema::GROUP,
-                StreamSchema::CONSUMER,
-                [StreamSchema::STREAM => self::BATCH],
-                '0',
-            )[StreamSchema::STREAM] ?? [],
+            // starved by fresh traffic. Entries this cycle's reclaim
+            // already claimed (and processed below) are excluded so a
+            // crash orphan is handled exactly once per cycle.
+            array_diff_key(
+                $this->redis->xreadgroup(
+                    StreamSchema::GROUP,
+                    StreamSchema::CONSUMER,
+                    [StreamSchema::STREAM => self::BATCH],
+                    '0',
+                )[StreamSchema::STREAM] ?? [],
+                $claimed,
+            ),
+            // Stale entries reclaimed from ANY consumer of the group
+            // (XPENDING + XAUTOCLAIM, idle > RECLAIM_IDLE_MS) — the
+            // oldest, most starved work — processed before fresh traffic.
+            $claimed,
             $this->redis->xreadgroup(
                 StreamSchema::GROUP,
                 StreamSchema::CONSUMER,
@@ -120,6 +160,121 @@ final class IngestConsumer
     }
 
     /**
+     * Reclaim entries the group owns but nobody has finished: XPENDING
+     * reports the group's pending backlog, then XAUTOCLAIM transfers the
+     * entries idle for at least self::RECLAIM_IDLE_MS into this consumer
+     * (a valid claim — ownership moves, so the ordinary ack path clears
+     * them) and returns them for processing. Connections without the
+     * claim primitives (LaravelRedisAdapter today) skip the claim and
+     * return []: the own-pending batch (`0`) in consumeOnce() remains the
+     * fallback reclaim for same-name orphans.
+     *
+     * @return array<string, array<string, string>> claimed entry id => fields
+     */
+    public function reclaimStalePending(): array
+    {
+        if (! method_exists($this->redis, 'xpending') || ! method_exists($this->redis, 'xautoclaim')) {
+            return [];
+        }
+
+        /** @var array<mixed> $summary */
+        $summary = $this->redis->xpending(StreamSchema::STREAM, StreamSchema::GROUP);
+
+        $pending = $this->pendingTotal($summary);
+        if ($pending === 0) {
+            return [];
+        }
+
+        $this->logger->debug('bus group has pending entries', [
+            'group' => StreamSchema::GROUP,
+            'pending' => $pending,
+        ]);
+
+        /** @var array<mixed> $raw */
+        $raw = $this->redis->xautoclaim(
+            StreamSchema::STREAM,
+            StreamSchema::GROUP,
+            StreamSchema::CONSUMER,
+            self::RECLAIM_IDLE_MS,
+            '0-0',
+            self::BATCH,
+        );
+
+        $claimed = self::normalizeEntries($raw['entries'] ?? $raw[1] ?? []);
+
+        if ($claimed !== []) {
+            $this->logger->info('reclaimed stale pending bus entries', [
+                'count' => count($claimed),
+            ]);
+        }
+
+        return $claimed;
+    }
+
+    /**
+     * Re-deliver dead-lettered entries back onto the main stream
+     * (operator action, synchronous): each retryable DL entry's original
+     * fields (reason/error tags stripped) are re-published under the same
+     * account_id/update/ts, so the next consumeOnce() routes it through
+     * the live route table (StreamSchema::ROUTES_KEY) — the same route it
+     * would take today — or the default ingest path. True poison (payload
+     * still does not decode) is left on the DL for forensics: replaying
+     * it would only re-dead-letter. Replayed entries are removed from the
+     * DL stream (at-least-once: a crash between the xadd and the xdel may
+     * re-deliver an entry twice; ingestion is idempotent by message id).
+     *
+     * @throws LogicException when the Redis connection cannot read or
+     *                        delete the DL stream (needs xrange()/xdel();
+     *                        LaravelRedisAdapter passthrough pending) —
+     *                        fail loudly, never silently pretend.
+     */
+    public function replayDeadLetter(): int
+    {
+        if (! method_exists($this->redis, 'xrange') || ! method_exists($this->redis, 'xdel')) {
+            throw new LogicException(
+                'Dead-letter replay needs xrange()/xdel() on the Redis connection '
+                .'(the LaravelRedisAdapter does not expose them yet); nothing replayed.',
+            );
+        }
+
+        $replayed = 0;
+
+        do {
+            /** @var array<mixed> $raw */
+            $raw = $this->redis->xrange(StreamSchema::DL, '-', '+', self::DL_REPLAY_BATCH);
+
+            $entries = self::normalizeEntries($raw);
+            $removed = 0;
+
+            foreach ($entries as $dlId => $fields) {
+                if (! $this->retryable($fields)) {
+                    continue; // poison stays on the DL for forensics
+                }
+
+                $payload = $fields;
+                unset($payload['reason'], $payload['error']);
+
+                // Back onto the main stream: the consumer group re-routes
+                // the entry through the live route table (same route as the
+                // original failure, or the default ingest path).
+                $this->redis->xadd(StreamSchema::STREAM, '*', $payload);
+
+                $this->redis->xdel(StreamSchema::DL, [$dlId]);
+                $replayed++;
+                $removed++;
+            }
+
+            // A full window with nothing removed means the remaining head
+            // of the DL is non-retryable — nothing further can be replayed
+            // in this pass.
+        } while (count($entries) >= self::DL_REPLAY_BATCH && $removed > 0);
+
+        $this->logger->info('dead-letter replay finished', ['replayed' => $replayed]);
+
+        return $replayed;
+    }
+
+    /**
      * Run one entry to completion: true when it was fully handled and
      * acked (ingested, forwarded or dead-lettered); false when the
      * ingest path threw below the retry cap and the entry stays
@@ -134,6 +289,9 @@ final class IngestConsumer
         } catch (JsonException|InvalidArgumentException) {
             // Poison: preserve the payload verbatim for forensics,
             // then ack so the group keeps moving.
+            $this->logger->warning('bus entry does not decode; dead-lettered verbatim', [
+                'entry' => $entryId,
+            ]);
             $this->deadLetter($fields);
             $this->ack($entryId);
 
@@ -172,41 +330,76 @@ final class IngestConsumer
             }
         } catch (\Throwable $e) {
             if (! $this->strike($entryId)) {
-                return false; // retry on a later cycle; stays pending
+                // Retry on a later cycle; stays pending. Logged so a
+                // swallowed ingest error is never invisible.
+                $this->logger->warning('bus ingest failed; entry stays pending for retry', [
+                    'entry' => $entryId,
+                    'attempts' => (int) ($this->redis->hget(StreamSchema::STRIKES_KEY, $entryId) ?? '0'),
+                    'error' => $e->getMessage(),
+                ]);
+
+                return false;
             }
 
             // Cap reached: dead-letter with the error for forensics,
             // ack, keep the group moving.
+            $this->logger->error('bus ingest failed past the retry cap; dead-lettering', [
+                'entry' => $entryId,
+                'error' => $e->getMessage(),
+            ]);
             $this->deadLetter($fields, 'ingest-failed', $e->getMessage());
+            $this->clearStrike($entryId);
             $this->ack($entryId);
 
             return true;
         }
 
-        unset($this->ingestFailures[$entryId]);
+        $this->clearStrike($entryId);
         $this->ack($entryId);
 
         return true;
     }
 
     /**
-     * Count a consecutive ingest-path throw for the entry; true when
-     * the retry cap is reached. The counter map is bounded (oldest
-     * tracked entry evicted at FAILURE_CAP — it merely needs fresh
-     * strikes) and cleared on the entry's first success.
+     * Count a consecutive ingest-path throw for the entry; true when the
+     * retry cap is reached. Counts persist in Redis —
+     * StreamSchema::STRIKES_KEY, a hash keyed by stream entry id with a
+     * whole-key TTL (self::STRIKE_TTL) — so a restarted consumer keeps
+     * the tally and an entry that already crossed the cap goes straight
+     * to the dead-letter on its next failure.
      */
     private function strike(string $entryId): bool
     {
-        if (count($this->ingestFailures) >= self::FAILURE_CAP
-            && ! isset($this->ingestFailures[$entryId])
-        ) {
-            unset($this->ingestFailures[(string) array_key_first($this->ingestFailures)]);
-        }
+        $attempts = ((int) ($this->redis->hget(StreamSchema::STRIKES_KEY, $entryId) ?? '0')) + 1;
 
-        $attempts = ($this->ingestFailures[$entryId] ?? 0) + 1;
-        $this->ingestFailures[$entryId] = $attempts;
+        $this->redis->hset(StreamSchema::STRIKES_KEY, $entryId, (string) $attempts);
+        $this->redis->expire(StreamSchema::STRIKES_KEY, self::STRIKE_TTL);
 
         return $attempts >= self::INGEST_ATTEMPTS;
+    }
+
+    /** Forget a persisted strike tally — the entry was handled. */
+    private function clearStrike(string $entryId): void
+    {
+        $this->redis->hset(StreamSchema::STRIKES_KEY, $entryId, '0');
+    }
+
+    /**
+     * A DL entry is retryable when its payload decodes to a canonical bus
+     * entry. True poison (undecodable update) cannot ever be processed, so
+     * replay leaves it on the dead-letter stream for forensics.
+     *
+     * @param  array<string, string>  $fields
+     */
+    private function retryable(array $fields): bool
+    {
+        try {
+            StreamSchema::decode($fields['update'] ?? '');
+
+            return true;
+        } catch (JsonException|InvalidArgumentException) {
+            return false;
+        }
     }
 
     /**
@@ -228,5 +421,73 @@ final class IngestConsumer
     private function ack(string $entryId): void
     {
         $this->redis->xack(StreamSchema::STREAM, StreamSchema::GROUP, [$entryId]);
+    }
+
+    /**
+     * Total pending count from an XPENDING summary, tolerant of both
+     * driver shapes: phpredis rows are associative with a final
+     * ['name' => 'total', 'pending' => N]; predis (RESP2) ends with
+     * [null, N, ...].
+     *
+     * @param  array<mixed>  $summary
+     */
+    private function pendingTotal(array $summary): int
+    {
+        $row = $summary[array_key_last($summary)] ?? null;
+
+        if (! is_array($row)) {
+            return 0;
+        }
+
+        $count = $row['pending'] ?? $row[1] ?? 0;
+
+        return is_int($count) ? $count : (int) $count;
+    }
+
+    /**
+     * Normalize a stream-read reply (xautoclaim claims, xrange window) to
+     * [id => fields]. phpredis returns the associative [id => [field =>
+     * value]] form; predis (RESP2) returns [id, [f, v, ...]] pairs with
+     * flat field lists. Tolerant to both shapes.
+     *
+     * @return array<string, array<string, string>>
+     */
+    private static function normalizeEntries(mixed $entries): array
+    {
+        if (! is_array($entries)) {
+            return [];
+        }
+
+        $normalized = [];
+
+        foreach ($entries as $key => $value) {
+            if (is_string($key)) {
+                $normalized[$key] = self::asFieldMap($value);
+            } elseif (
+                is_array($value)
+                && isset($value[0], $value[1])
+                && is_array($value[1])
+            ) {
+                $normalized[(string) $value[0]] = self::asFieldMap($value[1]);
+            }
+        }
+
+        return $normalized;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private static function asFieldMap(mixed $fields): array
+    {
+        $map = [];
+
+        if (is_array($fields)) {
+            foreach ($fields as $key => $value) {
+                $map[(string) $key] = (string) $value;
+            }
+        }
+
+        return $map;
     }
 }

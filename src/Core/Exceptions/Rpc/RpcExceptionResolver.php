@@ -69,6 +69,15 @@ final class RpcExceptionResolver
     {
         $message = strtoupper(trim($errorMessage));
 
+        // Full official database first (all 780 documented errors, layer 227) —
+        // computed up-front so the flood/migrate/typed paths all receive the
+        // EFFECTIVE code (wire int32 when present, else the documented catalog
+        // code) instead of the raw transport code: the wire omits the code for
+        // flood waits and migration errors, so the raw value is 0 there.
+        $catalog = RpcErrorCatalog::lookup($message);
+        $docsCode = $catalog !== null ? (RpcErrorCatalog::codeOf($catalog[0]) ?? 0) : 0;
+        $effectiveCode = $errorCode !== 0 ? $errorCode : $docsCode;
+
         // FLOOD_WAIT_X / FLOOD_PREMIUM_WAIT_X — sscanf + digit-strict tail, no regex
         // (tailIsDigits rejects '-5'/' 5' sign/whitespace variants %d would admit;
         // trailing %c rejects any suffix; count 1 = exactly one int consumed)
@@ -76,8 +85,8 @@ final class RpcExceptionResolver
         $c = "\0";
         foreach (['FLOOD_WAIT_', 'FLOOD_PREMIUM_WAIT_'] as $pfx) {
             if (self::tailIsDigits($message, $pfx)
-                && sscanf($message, $pfx . '%d%c', $seconds, $c) === 1) {
-                return new FloodWaitException($seconds, $message, $errorCode);
+                && sscanf($message, $pfx.'%d%c', $seconds, $c) === 1) {
+                return new FloodWaitException($seconds, $message, $effectiveCode);
             }
         }
 
@@ -86,21 +95,16 @@ final class RpcExceptionResolver
         $c = "\0";
         foreach (['FILE_MIGRATE_', 'PHONE_MIGRATE_', 'NETWORK_MIGRATE_', 'USER_MIGRATE_'] as $pfx) {
             if (self::tailIsDigits($message, $pfx)
-                && sscanf($message, $pfx . '%d%c', $dc, $c) === 1
+                && sscanf($message, $pfx.'%d%c', $dc, $c) === 1
                 && $dc > 0 && $dc <= 5) {
                 return new DcMigrationException(
                     $dc,
                     "{$message} — repeat the request at DC {$dc} (per https://core.telegram.org/api/datacenter)",
-                    $errorCode,
+                    $effectiveCode,
                     null
                 );
             }
         }
-
-        // Full official database first (all 780 documented errors, layer 227)
-        $catalog = RpcErrorCatalog::lookup($message);
-        $docsCode = $catalog !== null ? (RpcErrorCatalog::codeOf($catalog[0]) ?? 0) : 0;
-        $effectiveCode = $errorCode !== 0 ? $errorCode : $docsCode;
 
         // Typed classes for errors callers branch on programmatically
         $typed = match (true) {
@@ -109,8 +113,7 @@ final class RpcExceptionResolver
             str_starts_with($message, 'PHONE_CODE_') => new PhoneCodeException($message, $effectiveCode, $method),
             str_starts_with($message, 'PHONE_NUMBER_') => new PhoneNumberException($message, $effectiveCode, $method),
             str_starts_with($message, 'API_ID_') => new ApiIdException($message, $effectiveCode, $method),
-            in_array($message, ['AUTH_KEY_UNREGISTERED', 'AUTH_KEY_INVALID', 'SESSION_REVOKED', 'SESSION_EXPIRED'], true)
-                => new AuthKeyException($message, $effectiveCode, $method),
+            in_array($message, ['AUTH_KEY_UNREGISTERED', 'AUTH_KEY_INVALID', 'SESSION_REVOKED', 'SESSION_EXPIRED'], true) => new AuthKeyException($message, $effectiveCode, $method),
             default => null,
         };
 
@@ -118,7 +121,7 @@ final class RpcExceptionResolver
         $hint = $catalog[1] ?? '';
         $remediation = self::remediations()[$message] ?? null;
         if ($remediation !== null) {
-            $hint = ($hint !== '' ? $hint . ' → ' : '') . $remediation;
+            $hint = ($hint !== '' ? $hint.' → ' : '').$remediation;
         }
 
         // 406 special display guidance — https://core.telegram.org/api/errors#406-not-acceptable
@@ -140,10 +143,11 @@ final class RpcExceptionResolver
      */
     private static function tailIsDigits(string $message, string $prefix): bool
     {
-        if (!str_starts_with($message, $prefix)) {
+        if (! str_starts_with($message, $prefix)) {
             return false;
         }
         $tail = substr($message, strlen($prefix));
+
         return $tail !== '' && strspn($tail, '0123456789') === strlen($tail);
     }
 
@@ -159,6 +163,7 @@ final class RpcExceptionResolver
         if ($hit === null) {
             return null;
         }
+
         return [RpcErrorCatalog::codeOf($hit[0]) ?? 0, $hit[1]];
     }
 
@@ -171,6 +176,7 @@ final class RpcExceptionResolver
         if ($code === self::TRANSPORT_AUTH_KEY_UNKNOWN) {
             return new AuthKeyException('AUTH_KEY_UNREGISTERED', 401);
         }
-        return new RpcErrorException('TRANSPORT_' . $code, $code, "Transport-level error code {$code} received from the DC.");
+
+        return new RpcErrorException('TRANSPORT_'.$code, $code, "Transport-level error code {$code} received from the DC.");
     }
 }

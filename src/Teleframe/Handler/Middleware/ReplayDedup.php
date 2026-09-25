@@ -28,15 +28,23 @@ final class ReplayDedup
         private readonly CacheInterface $seen,
         private readonly int $ttl = 60,
         private readonly ?\Closure $onDrop = null,
-    ) {
-    }
+    ) {}
 
     /**
-     * @param callable(Update): mixed $next
+     * @param  callable(Update): mixed  $next
      */
     public function __invoke(Update $update, callable $next): mixed
     {
-        $key = self::KEY . ':' . $update->accountId . ':' . $update->updateId();
+        // Event-path updates (fromMirror) carry no payload array: their
+        // updateId degrades to a per-account constant, so deduping them
+        // would mass-drop every event dispatch after the first inside the
+        // TTL window. That path rides stored-truth PK idempotency instead.
+        // Only dedupe updates that carry a payload (bus path).
+        if ($update->array === []) {
+            return $next($update);
+        }
+
+        $key = self::KEY.':'.$update->accountId.':'.$update->updateId();
 
         if ($this->seen->has($key)) {
             if ($this->onDrop !== null) {

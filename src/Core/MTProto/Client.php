@@ -288,7 +288,12 @@ class Client
 
             return $conn->callBatch($bodies);
         } catch (TelegramException $e) {
-            throw $e; // RPC-level error: the connection stays usable
+            // RPC-level error: a batch rpc_error is raised only AFTER every
+            // sibling rpc_result has been drained (EncryptedConnection
+            // defers it), so no stale frame is left on the stream — the
+            // connection stays usable, do not evict. Typed semantics
+            // (FLOOD_WAIT / MIGRATE) are preserved by the rethrow.
+            throw $e;
         } catch (RuntimeException $e) {
             // Transport/protocol failure: the cached connection is dead — evict, rethrow.
             $this->logger->error('teleframe.mtproto.rpc.failed', [

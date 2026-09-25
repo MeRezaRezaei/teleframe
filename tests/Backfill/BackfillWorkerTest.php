@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Tests\Backfill;
 
 use MeRezaRezaei\Teleframe\Backfill\BackfillWorker;
+use MeRezaRezaei\Teleframe\Core\Exceptions\Rpc\FloodWaitException;
 use MeRezaRezaei\Teleframe\Tests\Support\ScriptedFetch;
 use MeRezaRezaei\Teleframe\Tests\Support\SleepRecorder;
-use MeRezaRezaei\Teleframe\Core\Exceptions\Rpc\FloodWaitException;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
@@ -21,12 +21,12 @@ final class BackfillWorkerTest extends TestCase
 {
     private static function sleeper(): SleepRecorder
     {
-        return new SleepRecorder();
+        return new SleepRecorder;
     }
 
     private static function flood(int $seconds): FloodWaitException
     {
-        return new FloodWaitException($seconds, 'FLOOD_WAIT_' . $seconds, 4200);
+        return new FloodWaitException($seconds, 'FLOOD_WAIT_'.$seconds, 4200);
     }
 
     public function test_full_fill_three_pages_ends_done(): void
@@ -69,11 +69,12 @@ final class BackfillWorkerTest extends TestCase
             [],
         ]);
 
-        $result = $worker->process('@peer', $fetch, static function (): void {
-        });
+        $result = $worker->process('@peer', $fetch, static function (): void {});
 
         self::assertSame('done', $result['status']);
-        self::assertSame([3600, 30], $sleep->seconds, 'sleep is min(flood seconds, cap)');
+        self::assertCount(3630, $sleep->seconds, 'flood 7200 capped to 3600 → 3600 one-second chunks, then 30 chunks for the 30s flood');
+        self::assertSame(array_fill(0, 3600, 1), array_slice($sleep->seconds, 0, 3600), 'the capped flood sleeps entirely in 1s slices');
+        self::assertSame(array_fill(0, 30, 1), array_slice($sleep->seconds, 3600), 'the below-cap flood sleeps in 1s slices too');
         self::assertSame(5, $result['requests'], 'flooded attempts consume budget');
         self::assertSame(3, $result['messages']);
         // the flooded call retried the SAME offset (490), then the cursor advanced
@@ -114,8 +115,7 @@ final class BackfillWorkerTest extends TestCase
             [],
         ]);
 
-        $result = $worker->process('@peer', $fetch, static function (): void {
-        }, 900);
+        $result = $worker->process('@peer', $fetch, static function (): void {}, 900);
 
         self::assertSame('done', $result['status']);
         self::assertSame(860, $result['offset_id']);
@@ -137,8 +137,7 @@ final class BackfillWorkerTest extends TestCase
             ScriptedFetch::page(80), // must NEVER be reached
         ]);
 
-        $result = $worker->process('@peer', $fetch, static function (): void {
-        });
+        $result = $worker->process('@peer', $fetch, static function (): void {});
 
         self::assertSame('budget', $result['status']);
         self::assertSame('request_budget_exhausted', $result['reason']);
@@ -155,8 +154,7 @@ final class BackfillWorkerTest extends TestCase
 
         $fetch = new ScriptedFetch([]);
 
-        $result = $worker->process('@peer', $fetch, static function (): void {
-        });
+        $result = $worker->process('@peer', $fetch, static function (): void {});
 
         self::assertSame('budget', $result['status']);
         self::assertSame('request_budget_exhausted', $result['reason']);
@@ -177,13 +175,12 @@ final class BackfillWorkerTest extends TestCase
             self::flood(10),
         ]);
 
-        $result = $worker->process('@peer', $fetch, static function (): void {
-        });
+        $result = $worker->process('@peer', $fetch, static function (): void {});
 
         self::assertSame('dead', $result['status']);
         self::assertSame('flood_wait', $result['reason']);
         self::assertSame(5, $result['requests']);
-        self::assertCount(4, $sleep->seconds, 'no sleep on the attempt that trips the limit');
+        self::assertCount(40, $sleep->seconds, '4 floods × 10s, chunked into 1s slices — no sleep on the attempt that trips the limit');
     }
 
     public function test_flood_retries_exhaust_budget_without_overrun(): void
@@ -197,13 +194,12 @@ final class BackfillWorkerTest extends TestCase
             ScriptedFetch::page(1), // beyond budget — must not run
         ]);
 
-        $result = $worker->process('@peer', $fetch, static function (): void {
-        });
+        $result = $worker->process('@peer', $fetch, static function (): void {});
 
         self::assertSame('budget', $result['status']);
         self::assertSame(2, $result['requests']);
         self::assertCount(2, $fetch->calls);
-        self::assertSame([5, 5], $sleep->seconds);
+        self::assertSame(array_fill(0, 10, 1), $sleep->seconds, '2 × 5s floods, chunked into 1s slices');
     }
 
     private function createCallableMock(object $expectation): callable

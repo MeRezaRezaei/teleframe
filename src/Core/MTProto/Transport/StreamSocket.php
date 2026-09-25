@@ -15,6 +15,8 @@ use RuntimeException;
  * verify_peer_name, with an optional explicit CA bundle). The
  * TF_INSECURE_TLS=1 environment opt-out keeps proxy-tunneled development
  * working against self-signed endpoints; it is off unless explicitly set.
+ * An environment can forbid that opt-out entirely (or force it) by
+ * constructing a StreamSocket with a verifyPeer pin (see __construct).
  */
 class StreamSocket
 {
@@ -22,12 +24,37 @@ class StreamSocket
     private const INSECURE_TLS_TRUE = ['1', 'true', 'yes', 'on'];
 
     /**
+     * Process-wide TLS verification pin set by construction; null defers to
+     * the TF_INSECURE_TLS env default. Sticky: a later null construction
+     * does not undo a pin.
+     */
+    private static ?bool $defaultVerifyPeer = null;
+
+    /**
+     * @param  bool|null  $verifyPeer  Optional process-wide pin for tunneled
+     *                                 TLS peer verification: true forbids the
+     *                                 TF_INSECURE_TLS=1 env opt-out entirely,
+     *                                 false forces verification off. Null
+     *                                 (default) preserves the env-based
+     *                                 behavior for backward compatibility.
+     *                                 Existing static callers are unaffected
+     *                                 (all parameters optional).
+     */
+    public function __construct(?bool $verifyPeer = null)
+    {
+        if ($verifyPeer !== null) {
+            self::$defaultVerifyPeer = $verifyPeer;
+        }
+    }
+
+    /**
      * Builds the SSL context options for the tunneled target stream.
      *
      * Verified by default: verify_peer + verify_peer_name are on, and the
      * target's chain is checked against $cafile when given, else PHP's
      * default CA store. The TF_INSECURE_TLS=1 opt-out disables both (the
-     * proxy-tunneled development path against self-signed endpoints).
+     * proxy-tunneled development path against self-signed endpoints), unless
+     * a StreamSocket verifyPeer pin forbids or forces the opt-out.
      *
      * @param  string|null  $cafile  PEM bundle path for the tunneled target's
      *                               certificate chain; null uses PHP's default store
@@ -35,7 +62,7 @@ class StreamSocket
      */
     public static function tlsContextOptions(?string $cafile = null): array
     {
-        if (self::insecureTlsEnabled()) {
+        if (self::verificationDisabled()) {
             return ['verify_peer' => false, 'verify_peer_name' => false];
         }
 
@@ -45,6 +72,20 @@ class StreamSocket
         }
 
         return $options;
+    }
+
+    /**
+     * Whether TLS peer verification is disabled for the tunneled stream. A
+     * true constructor pin forbids the insecure opt-out, a false pin forces
+     * it, and no pin falls back to the TF_INSECURE_TLS env default.
+     */
+    private static function verificationDisabled(): bool
+    {
+        if (self::$defaultVerifyPeer !== null) {
+            return ! self::$defaultVerifyPeer;
+        }
+
+        return self::insecureTlsEnabled();
     }
 
     /**
@@ -79,8 +120,9 @@ class StreamSocket
      *                     wraps the tunneled target stream only — the connection to the
      *                     proxy itself always stays plain TCP. The target is VERIFIED
      *                     (verify_peer + verify_peer_name), against $cafile when given,
-     *                     unless TF_INSECURE_TLS is set. Ignored for direct (no-proxy)
-     *                     connections.
+     *                     unless TF_INSECURE_TLS is set (or the constructor
+     *                     verifyPeer pin forces/forbids it). Ignored for direct
+     *                     (no-proxy) connections.
      * @param  string|null  $cafile  Explicit PEM CA bundle for the tunneled target's
      *                               chain; null uses PHP's default CA store
      * @param  LoggerInterface|null  $logger  PSR-3 logger for socket.connect (optional, never stored as static state)

@@ -52,6 +52,23 @@ $teleframe->onMessage(function ($update) use ($teleframe) {
 Docs: [quickstart.md](docs/quickstart.md) · [index.md](docs/index.md) ·
 `php artisan teleframe:doctor`.
 
+## Documentation
+
+Usage guides — every class, facade and command verified against the shipped
+source:
+
+- [docs/usage/README.md](docs/usage/README.md) — index of the five release
+  areas (NOTIFY · STORE + BACKUP · RAW MTProto · APP FRAMEWORK · PASSPORT)
+- [docs/usage/notify.md](docs/usage/notify.md) — client acquisition
+  (`user`/`fromSession`/`bot`/`botMtproto`), sending, keyboards, notify core
+- [docs/usage/store-backup.md](docs/usage/store-backup.md) — TStore, backup
+  vault, credential vault, DB store-backup
+- [docs/usage/mtproto.md](docs/usage/mtproto.md) — the raw MTProto wire
+- [docs/usage/app-framework.md](docs/usage/app-framework.md) — handler
+  substrate + compose facade
+- [docs/usage/passport.md](docs/usage/passport.md) — Telegram Passport KYC
+  and login
+
 ## Influence & credit
 
 Teleframe draws heavily on the Nutgram-style handler ergonomics and follows the

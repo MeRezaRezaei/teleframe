@@ -28,6 +28,13 @@ class TLDecoder
         // Bare polymorphic Vector<T> (0x1cb5c415) at root level
         if ($id === TLRegistry::VECTOR) {
             $count = TLSerializer::unpackInt($data, $offset);
+            if ($count > TLSerializer::MAX_VECTOR_ITEMS) {
+                throw new RuntimeException(sprintf('TLDecoder: vector item count %d exceeds cap %d at offset %d', $count, TLSerializer::MAX_VECTOR_ITEMS, $offset));
+            }
+            $remaining = strlen($data) - $offset;
+            if ($remaining < $count) {
+                throw new RuntimeException(sprintf('TLDecoder: vector item count %d exceeds remaining buffer of %d bytes at offset %d', $count, $remaining, $offset));
+            }
             $items = [];
             for ($i = 0; $i < $count; $i++) {
                 $items[] = self::decodeObject($data, $offset);

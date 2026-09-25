@@ -25,6 +25,9 @@ final class BackfillWorker
 {
     private const PAGE_SIZE = 100;
 
+    /** Backoff slice: flood-wait sleep is chunked so a stop flag lands within ~1s. */
+    private const SLEEP_CHUNK_SECONDS = 1;
+
     /** Consecutive failed fetches (flood or generic) before a run goes dead (mirrors FetchQueue::MAX_ATTEMPTS). */
     public const MAX_ATTEMPTS = 5;
 
@@ -54,28 +57,43 @@ final class BackfillWorker
      *
      * FLOOD_WAIT from $fetch sleeps min(seconds, floodCapSeconds) through
      * the injected sleeper, then retries the SAME offset; any other
-     * Throwable retries immediately. Five CONSECUTIVE failed fetches end
-     * the run as 'dead' (no sleep on the killing attempt); one successful
-     * fetch resets the streak. An empty page ends the run as 'done'. Dead-
-     * letter persistence (attempt counting across runs) lives in
-     * FetchQueue::fail, driven by the command layer that owns the queue —
-     * this method stays pure and just reports why it stopped.
+     * Throwable retries immediately. The flood backoff is chunked into 1s
+     * slices, so a $shouldStop flag flipping mid-wait is honored within
+     * ~1s (the run returns with status 'budget' / reason 'stopped') while
+     * the total slept stays identical when no stop lands. Five CONSECUTIVE
+     * failed fetches end the run as 'dead' (no sleep on the killing
+     * attempt); one successful fetch resets the streak. An empty page ends
+     * the run as 'done'. Dead-letter persistence (attempt counting across
+     * runs) lives in FetchQueue::fail, driven by the command layer that owns
+     * the queue — this method stays pure and just reports why it stopped.
      *
-     * @param callable(int $offsetId, int $limit): list<array<string, mixed>> $fetch
-     *        one getHistory page (DESC); rows carry an int 'id'; empty page = history exhausted
-     * @param callable(list<array<string, mixed>> $messages): void $onBatch receives each non-empty page once, oldest-side cursor not yet advanced
-     *
+     * @param  callable(int $offsetId, int $limit): list<array<string, mixed>>  $fetch
+     *                                                                                  one getHistory page (DESC); rows carry an int 'id'; empty page = history exhausted
+     * @param  callable(list<array<string, mixed>> $messages): void  $onBatch  receives each non-empty page once, oldest-side cursor not yet advanced
+     * @param  (callable(): bool)|null  $shouldStop  optional stop flag checked at the loop
+     *                                               top and between flood-wait sleep slices; when it flips the run halts
+     *                                               with status 'budget' / reason 'stopped' and the peer stays resumable
      * @return array{messages: int, requests: int, offset_id: int, status: 'done'|'budget'|'dead', reason: string|null}
-     *         offset_id is the resume cursor (oldest id fetched, or the caller's start on no progress)
+     *                                                                                                                  offset_id is the resume cursor (oldest id fetched, or the caller's start on no progress)
      */
-    public function process(string $peer, callable $fetch, callable $onBatch, int $offsetId = 0): array
-    {
+    public function process(
+        string $peer,
+        callable $fetch,
+        callable $onBatch,
+        int $offsetId = 0,
+        ?callable $shouldStop = null,
+    ): array {
         $maxRequests = FetchQueue::quotaSlice($this->requestBudget, 1); // cost per fetch = 1 request
         $requests = 0;
         $messages = 0;
         $failStreak = 0;
+        $stop = $shouldStop !== null ? Closure::fromCallable($shouldStop) : static fn (): bool => false;
 
         while ($requests < $maxRequests) {
+            if ($stop()) {
+                return $this->result($messages, $requests, $offsetId, 'budget', 'stopped');
+            }
+
             $limit = min($maxRequests - $requests, self::PAGE_SIZE);
 
             try {
@@ -89,7 +107,11 @@ final class BackfillWorker
                     return $this->result($messages, $requests, $offsetId, 'dead', 'flood_wait');
                 }
 
-                ($this->sleep)(min($e->seconds, $this->floodCapSeconds));
+                $this->interruptibleSleep(min($e->seconds, $this->floodCapSeconds), $stop);
+
+                if ($stop()) {
+                    return $this->result($messages, $requests, $offsetId, 'budget', 'stopped');
+                }
 
                 continue; // retry the same offset after the wait
             } catch (Throwable) {
@@ -121,8 +143,21 @@ final class BackfillWorker
     }
 
     /**
-     * @param 'done'|'budget'|'dead' $status
+     * Sleep in stop-responsive 1s chunks so a stop flag is honored within
+     * ~1s; the production sleeper is real sleep(), tests inject a recorder.
+     * With no stop the slices sum to the exact original duration.
      *
+     * @param  Closure(): bool  $shouldStop
+     */
+    private function interruptibleSleep(int $seconds, Closure $shouldStop): void
+    {
+        for ($slept = 0; $slept < $seconds && ! $shouldStop(); $slept += self::SLEEP_CHUNK_SECONDS) {
+            ($this->sleep)(self::SLEEP_CHUNK_SECONDS);
+        }
+    }
+
+    /**
+     * @param  'done'|'budget'|'dead'  $status
      * @return array{messages: int, requests: int, offset_id: int, status: 'done'|'budget'|'dead', reason: string|null}
      */
     private function result(int $messages, int $requests, int $offsetId, string $status, ?string $reason): array

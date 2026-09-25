@@ -32,12 +32,18 @@ final class ArrayRedis implements RedisConnectionContract
     /** @var array<string, array<string, array<string, true>>> group => stream => ids ever delivered via `>`. Real XREADGROUP advances a group last-delivered-id independent of acks — acked entries must NOT reappear for `>`. */
     private array $delivered = [];
 
+    /** @var array<string, array<string, array<string, int>>> group => stream => (entry id => delivery ms) — the idle clock for xpending/xautoclaim. */
+    private array $deliveredAt = [];
+
     /** @var array<string, list<callable(string, string): void>> */
     private array $subscribers = [];
 
     private int $lastMs = 0;
 
     private int $seq = -1;
+
+    /** Test clock shift (ms) — warpTime() ages pending entries past the reclaim threshold. */
+    private int $clockOffsetMs = 0;
 
     public function xadd(string $stream, string $id, array $fields): string
     {
@@ -71,6 +77,7 @@ final class ArrayRedis implements RedisConnectionContract
                 foreach ($selected as $entryId => $_fields) {
                     $this->pending[$group][$stream][$entryId] = $consumer;
                     $this->delivered[$group][$stream][$entryId] = true;
+                    $this->deliveredAt[$group][$stream][$entryId] = $this->nowMs();
                 }
             } else {
                 $own = array_filter(
@@ -171,6 +178,173 @@ final class ArrayRedis implements RedisConnectionContract
     }
 
     /**
+     * XPENDING summary for a group, phpredis-shaped: one associative row
+     * per owning consumer plus a final ['name' => 'total', 'pending' => N]
+     * row. xpending is only ever consumed by IngestConsumer::pendingTotal(),
+     * which is deliberately tolerant of the predis [null, N, ...] shape too.
+     *
+     * @return list<array<string, string|int|null>>
+     */
+    public function xpending(string $stream, string $group): array
+    {
+        $byOwner = [];
+
+        foreach ($this->pending[$group][$stream] ?? [] as $entryId => $owner) {
+            $byOwner[$owner][$entryId] = $entryId;
+        }
+
+        $rows = [];
+        $total = 0;
+
+        foreach ($byOwner as $owner => $ids) {
+            $total += count($ids);
+            $rows[] = [
+                'name' => $owner,
+                'pending' => count($ids),
+                'min' => min($ids),
+                'max' => max($ids),
+            ];
+        }
+
+        $rows[] = ['name' => 'total', 'pending' => $total, 'min' => null, 'max' => null];
+
+        return $rows;
+    }
+
+    /**
+     * XAUTOCLAIM subset: claim the group's pending entries idle for at
+     * least $minIdleMs, scanning from $start (inclusive, "0-0" starts at
+     * the beginning) up to $count entries, transferring ownership to
+     * $consumer (the claim resets the entry's idle clock, like real
+     * Redis). Returns ['next' => cursor, 'entries' => [id => fields]] —
+     * the phpredis reply shape.
+     *
+     * @return array{next: string, entries: array<string, array<string, string>>}
+     */
+    public function xautoclaim(string $stream, string $group, string $consumer, int $minIdleMs, string $start, int $count): array
+    {
+        $candidates = [];
+
+        foreach ($this->pending[$group][$stream] ?? [] as $entryId => $owner) {
+            if ($this->compareIds($entryId, $start) < 0) {
+                continue;
+            }
+
+            $idle = $this->nowMs() - ($this->deliveredAt[$group][$stream][$entryId] ?? $this->nowMs());
+
+            if ($idle < $minIdleMs) {
+                continue;
+            }
+
+            $candidates[] = $entryId;
+        }
+
+        usort($candidates, fn (string $a, string $b): int => $this->compareIds($a, $b));
+        $candidates = array_slice($candidates, 0, $count);
+
+        $entries = [];
+        $next = '0-0';
+
+        foreach ($candidates as $entryId) {
+            $this->pending[$group][$stream][$entryId] = $consumer;
+            $this->deliveredAt[$group][$stream][$entryId] = $this->nowMs();
+            $entries[$entryId] = $this->streams[$stream][$entryId] ?? [];
+            $next = $entryId;
+        }
+
+        return ['next' => $next, 'entries' => $entries];
+    }
+
+    /**
+     * XRANGE subset: entry id => fields in stream order between $start and
+     * $end ('-' first, '+' last, optional '(' exclusive prefix on start),
+     * capped at $count. Used by the dead-letter replay.
+     *
+     * @return array<string, array<string, string>>
+     */
+    public function xrange(string $stream, string $start, string $end, int $count): array
+    {
+        $ids = array_keys($this->streams[$stream] ?? []);
+        usort($ids, fn (string $a, string $b): int => $this->compareIds($a, $b));
+
+        $selected = [];
+
+        foreach ($ids as $entryId) {
+            if (! $this->inRange($entryId, $start, $end)) {
+                continue;
+            }
+
+            $selected[$entryId] = $this->streams[$stream][$entryId];
+
+            if (count($selected) >= $count) {
+                break;
+            }
+        }
+
+        return $selected;
+    }
+
+    /**
+     * XDEL subset: remove entries from a stream (and any group's pending
+     * bookkeeping). Returns the number actually removed.
+     *
+     * @param  list<string>  $ids
+     */
+    public function xdel(string $stream, array $ids): int
+    {
+        $deleted = 0;
+
+        foreach ($ids as $entryId) {
+            if (isset($this->streams[$stream][$entryId])) {
+                unset($this->streams[$stream][$entryId]);
+                $deleted++;
+            }
+
+            foreach (array_keys($this->pending) as $group) {
+                unset($this->pending[$group][$stream][$entryId], $this->deliveredAt[$group][$stream][$entryId]);
+            }
+        }
+
+        return $deleted;
+    }
+
+    /**
+     * Shift the test clock forward — pending entries age, so their idle
+     * time crosses whatever reclaim threshold the test is exercising.
+     */
+    public function warpTime(int $milliseconds): void
+    {
+        $this->clockOffsetMs += $milliseconds;
+    }
+
+    private function nowMs(): int
+    {
+        return (int) (microtime(true) * 1000) + $this->clockOffsetMs;
+    }
+
+    /**
+     * Stream-id order is numeric (ms, seq), not lexical — "10-0" > "9-0".
+     */
+    private function compareIds(string $a, string $b): int
+    {
+        sscanf($a, '%d-%d', $aMs, $aSeq);
+        sscanf($b, '%d-%d', $bMs, $bSeq);
+
+        return [$aMs ?? 0, $aSeq ?? 0] <=> [$bMs ?? 0, $bSeq ?? 0];
+    }
+
+    private function inRange(string $entryId, string $start, string $end): bool
+    {
+        $startExclusive = str_starts_with($start, '(');
+        $start = $startExclusive ? substr($start, 1) : $start;
+
+        $afterStart = $start === '-' || $this->compareIds($entryId, $start) > ($startExclusive ? 0 : -1);
+        $beforeEnd = $end === '+' || $this->compareIds($entryId, $end) < 1;
+
+        return $afterStart && $beforeEnd;
+    }
+
+    /**
      * @return list<array{0: string, 1: array<string, string>}> Entry id => field pairs, in insertion order.
      */
     public function streamEntries(string $stream): array
@@ -197,6 +371,6 @@ final class ArrayRedis implements RedisConnectionContract
             $this->seq = 0;
         }
 
-        return $this->lastMs . '-' . $this->seq;
+        return $this->lastMs.'-'.$this->seq;
     }
 }

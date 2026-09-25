@@ -21,7 +21,7 @@ class ClientCallManyTest extends TestCase
      * Offline (stub) mode: per-key stub shape BC-consistent with call() —
      * ['_' => 'rpc_result', method, params, dc_id] — keys and order preserved.
      */
-    public function testOfflineStubShapePerKey(): void
+    public function test_offline_stub_shape_per_key(): void
     {
         $session = new SessionData(dcId: 4, authKey: random_bytes(256));
         $client = new Client(apiId: 1, apiHash: 'h', session: $session);
@@ -40,7 +40,7 @@ class ClientCallManyTest extends TestCase
         $this->assertSame(4, $got['status']['dc_id'], 'same dc_id the call() stub carries');
     }
 
-    public function testEmptyRequestsReturnEmptyArray(): void
+    public function test_empty_requests_return_empty_array(): void
     {
         $session = new SessionData(dcId: 2, authKey: random_bytes(256));
         $client = new Client(apiId: 1, apiHash: 'h', session: $session, live: true);
@@ -50,7 +50,7 @@ class ClientCallManyTest extends TestCase
         $this->assertSame([], $client->callMany([]));
     }
 
-    public function testOfflineStubRequiresAuthKeyLikeCall(): void
+    public function test_offline_stub_requires_auth_key_like_call(): void
     {
         $session = new SessionData(dcId: 2, authKey: ''); // empty key: same guard as call()
         $client = new Client(apiId: 1, apiHash: 'h', session: $session);
@@ -65,7 +65,7 @@ class ClientCallManyTest extends TestCase
      * unknown constructor throws InvalidArgumentException naming it, before
      * any bytes hit the wire (socket-less pinned connection proves no I/O).
      */
-    public function testUnknownMethodThrowsNamingIt(): void
+    public function test_unknown_method_throws_naming_it(): void
     {
         [$clientSock] = $this->socketPairHalf();
         $session = new SessionData(dcId: 2, authKey: random_bytes(256));
@@ -90,7 +90,7 @@ class ClientCallManyTest extends TestCase
      * invokeWithLayer/initConnection through the existing call() path — the
      * "first-call as today" lazy semantics — and the REST ride one container.
      */
-    public function testFirstCallManyOnInitiatesLayerThenBatchesTheRest(): void
+    public function test_first_call_many_on_initiates_layer_then_batches_the_rest(): void
     {
         [$clientSock, $serverSock] = $this->socketPair();
         $authKey = random_bytes(256);
@@ -129,7 +129,7 @@ class ClientCallManyTest extends TestCase
 
         // Sent frame 2: a naked msg_container holding only the remaining request
         $second = $this->decryptFakeServerRequest($serverSock, $authKey);
-        $this->assertSame(0x73f1f8dc, unpack('V', substr($second['payload'], 0, 4))[1]);
+        $this->assertSame(0x73F1F8DC, unpack('V', substr($second['payload'], 0, 4))[1]);
         $inner = self::parseClientNakedContainer($second['payload']);
         $this->assertCount(1, $inner);
         $this->assertSame('help.getConfig', $inner[0]['body']['_']);
@@ -142,7 +142,7 @@ class ClientCallManyTest extends TestCase
      * Steady state (connection already inited): every request goes through
      * ONE container round-trip, keys preserved, params encoded.
      */
-    public function testSteadyStateBatchRoutesAllThroughOneContainer(): void
+    public function test_steady_state_batch_routes_all_through_one_container(): void
     {
         [$clientSock, $serverSock] = $this->socketPair();
         $authKey = random_bytes(256);
@@ -173,7 +173,7 @@ class ClientCallManyTest extends TestCase
 
         // Exactly ONE frame was sent: a container with both bodies, in input order
         $sent = $this->decryptFakeServerRequest($serverSock, $authKey);
-        $this->assertSame(0x73f1f8dc, unpack('V', substr($sent['payload'], 0, 4))[1]);
+        $this->assertSame(0x73F1F8DC, unpack('V', substr($sent['payload'], 0, 4))[1]);
         $inner = self::parseClientNakedContainer($sent['payload']);
         $this->assertCount(2, $inner);
         $this->assertSame('help.getNearestDc', $inner[0]['body']['_']);
@@ -190,7 +190,7 @@ class ClientCallManyTest extends TestCase
      * connection must survive it and stay usable. The socket stays alive the
      * whole time — nothing was ever sent on it.
      */
-    public function testPreIoEncodeFailureKeepsCachedConnection(): void
+    public function test_pre_io_encode_failure_keeps_cached_connection(): void
     {
         [$clientSock, $serverSock] = $this->socketPair();
         $authKey = random_bytes(256);
@@ -230,7 +230,7 @@ class ClientCallManyTest extends TestCase
      * any I/O — the healthy cached connection stays (regression guard for
      * the pre-I/O-validation placement of the encode loop).
      */
-    public function testUnknownMethodKeepsCachedConnection(): void
+    public function test_unknown_method_keeps_cached_connection(): void
     {
         [$clientSock] = $this->socketPairHalf();
         $session = new SessionData(dcId: 2, authKey: random_bytes(256));
@@ -254,7 +254,7 @@ class ClientCallManyTest extends TestCase
      * A batch above the container message limit is a bounds violation — a
      * caller error thrown pre-I/O — and must not evict the cached connection.
      */
-    public function testOversizeBatchKeepsCachedConnection(): void
+    public function test_oversize_batch_keeps_cached_connection(): void
     {
         [$clientSock] = $this->socketPairHalf();
         $session = new SessionData(dcId: 2, authKey: random_bytes(256));
@@ -279,7 +279,7 @@ class ClientCallManyTest extends TestCase
         $client->close();
     }
 
-    public function testTransportFailureEvictsCachedConnection(): void
+    public function test_transport_failure_evicts_cached_connection(): void
     {
         [$clientSock, $serverSock] = $this->socketPair();
         $authKey = random_bytes(256);
@@ -313,7 +313,7 @@ class ClientCallManyTest extends TestCase
      * returned. Server order: error for B first, then A's result, then the
      * follow-up answer.
      */
-    public function testFollowUpCallAfterBatchErrorGetsOwnAnswerNotStraySibling(): void
+    public function test_follow_up_call_after_batch_error_gets_own_answer_not_stray_sibling(): void
     {
         [$clientSock, $serverSock] = $this->socketPair();
         $authKey = random_bytes(256);
@@ -369,7 +369,7 @@ class ClientCallManyTest extends TestCase
      * foreign rpc_results while hunting for its own; the next stray throws
      * instead of looping forever on a hostile/confused stream.
      */
-    public function testCallThrowsAfterTooManyStrayResults(): void
+    public function test_call_throws_after_too_many_stray_results(): void
     {
         [$clientSock, $serverSock] = $this->socketPair();
         $authKey = random_bytes(256);
@@ -397,11 +397,14 @@ class ClientCallManyTest extends TestCase
     }
 
     /**
-     * callBatch demux is STRICT: an rpc_result whose req_msg_id is not one
-     * of the in-flight container's inner ids is a protocol violation, not a
-     * silently droppable body — RuntimeException naming both ids.
+     * callBatch demux is SKIP-WITH-CAP: an rpc_result whose req_msg_id is not
+     * one of the in-flight container's inner ids is a foreign/stray body —
+     * tallied against MAX_STRAY_RESULTS, never a mid-drain throw — and the
+     * batch still returns its own answer when it arrives. (The pre-drain
+     * strict throw was removed so a stray sibling can never strand the
+     * remaining unread frames for the next call()/callBatch().)
      */
-    public function testBatchRejectsUnknownResultReqMsgId(): void
+    public function test_batch_skips_unknown_result_req_msg_id_before_own_answer(): void
     {
         [$clientSock, $serverSock] = $this->socketPair();
         $authKey = random_bytes(256);
@@ -409,22 +412,21 @@ class ClientCallManyTest extends TestCase
         $conn = $this->idPinnedConn($this->pinnedConn(new EncryptedConnection($session, $clientSock)));
         $pin = $this->pinnedMessageIdBase();
 
+        // 1) a foreign rpc_result (not the batch's inner id pin+4) FIRST
         $this->seedFakeServerResponse($serverSock, $authKey, TLEncoder::encodeObject('rpc_result', [
-            'req_msg_id' => $pin + 4000, // not the batch's inner id (pin+4)
+            'req_msg_id' => $pin + 4000,
             'result' => ['_' => 'boolTrue'],
         ]));
+        // 2) then the batch's own answer
+        $own = ['_' => 'nearestDc', 'country' => 'FR', 'this_dc' => 2, 'nearest_dc' => 2];
+        $this->seedFakeServerResponse($serverSock, $authKey, TLEncoder::encodeObject('rpc_result', [
+            'req_msg_id' => $pin + 4,
+            'result' => $own,
+        ]));
 
-        // not the expectException() style on purpose: two different message
-        // fragments must be asserted; neutral fail() text so an unthrown
-        // exception can never string-match its way to a false pass.
-        try {
-            $conn->callBatch(['only' => TLEncoder::encodeObject('help.getNearestDc', [])]);
-            $this->fail('expected exception was not thrown');
-        } catch (\RuntimeException $e) {
-            $this->assertStringContainsString('req_msg_id', $e->getMessage());
-            $this->assertStringContainsString((string) ($pin + 4000), $e->getMessage(), 'names the received id');
-            $this->assertStringContainsString((string) ($pin + 4), $e->getMessage(), 'names the awaited id');
-        }
+        $got = $conn->callBatch(['only' => TLEncoder::encodeObject('help.getNearestDc', [])]);
+
+        $this->assertSame($own, $got['only'], 'own answer served; stray skipped, not thrown');
 
         $conn->close();
         fclose($serverSock);
@@ -435,7 +437,7 @@ class ClientCallManyTest extends TestCase
      * the container holds [foreign sibling, our answer] — call() must return
      * OUR answer, not the first body it sees.
      */
-    public function testCallSkipsStraySiblingInsideResultContainer(): void
+    public function test_call_skips_stray_sibling_inside_result_container(): void
     {
         [$clientSock, $serverSock] = $this->socketPair();
         $authKey = random_bytes(256);
@@ -479,6 +481,7 @@ class ClientCallManyTest extends TestCase
     private function idPinnedConn(EncryptedConnection $conn): EncryptedConnection
     {
         (new \ReflectionProperty(EncryptedConnection::class, 'lastMessageId'))->setValue($conn, $this->pinnedMessageIdBase());
+
         return $conn;
     }
 
@@ -489,6 +492,7 @@ class ClientCallManyTest extends TestCase
     private function pinnedConn(EncryptedConnection $conn): EncryptedConnection
     {
         (new \ReflectionProperty(EncryptedConnection::class, 'sessionId'))->setValue($conn, 0x5E5510A1);
+
         return $conn;
     }
 
@@ -501,11 +505,13 @@ class ClientCallManyTest extends TestCase
         $this->assertNotFalse($pair);
         stream_set_timeout($pair[0], 5);
         stream_set_timeout($pair[1], 5);
+
         return $pair;
     }
 
     /**
      * Single-ended pair for tests that need a connection object but never talk.
+     *
      * @return array{0: resource}
      */
     private function socketPairHalf(): array
@@ -538,17 +544,18 @@ class ClientCallManyTest extends TestCase
     }
 
     /**
-     * @param list<array{0: int, 1: string}> $entries [msg_id, body] pairs
+     * @param  list<array{0: int, 1: string}>  $entries  [msg_id, body] pairs
      */
     private static function nakedResultContainer(array $entries): string
     {
-        $bin = pack('V', 0x73f1f8dc) . pack('V', count($entries));
+        $bin = pack('V', 0x73F1F8DC).pack('V', count($entries));
         foreach ($entries as $i => [$msgId, $body]) {
             $bin .= pack('P', $msgId)
-                . pack('V', ($i + 1) * 2 - 1)
-                . pack('V', strlen($body))
-                . $body;
+                .pack('V', ($i + 1) * 2 - 1)
+                .pack('V', strlen($body))
+                .$body;
         }
+
         return $bin;
     }
 
@@ -576,6 +583,7 @@ class ClientCallManyTest extends TestCase
             ];
             $offset += $bodyLen;
         }
+
         return $messages;
     }
 

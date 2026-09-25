@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Tests\Backup;
 
+use MeRezaRezaei\Teleframe\Backup\BackupRunner;
 use MeRezaRezaei\Teleframe\Backup\Pruner;
 use MeRezaRezaei\Teleframe\Backup\VaultInterface;
 use PHPUnit\Framework\TestCase;
@@ -24,13 +25,22 @@ final class PrunerTest extends TestCase
 
     private const ORPHAN = 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc';
 
+    protected function tearDown(): void
+    {
+        // Unpin the static lock seams so no lock state leaks across tests.
+        BackupRunner::setLockConnection(null);
+        BackupRunner::setLockLogger(null);
+
+        parent::tearDown();
+    }
+
     public function test_prunes_orphaned_chunks_but_never_keep_set_or_manifest(): void
     {
-        $vault = new SeedableVault();
+        $vault = new SeedableVault;
         $vault->putChunk(self::KEEP_A, 'a-bytes');
         $vault->putChunk(self::KEEP_B, 'b-bytes');
         $vault->putChunk(self::ORPHAN, 'orphan-bytes');
-        $vault->putManifest('{"version":1,"chunk_hashes":["' . self::KEEP_A . '","' . self::KEEP_B . '"]}');
+        $vault->putManifest('{"version":1,"chunk_hashes":["'.self::KEEP_A.'","'.self::KEEP_B.'"]}');
         $manifestBefore = $vault->getLatestManifest();
 
         $stats = Pruner::prune($vault, [self::KEEP_A, self::KEEP_B]);
@@ -46,7 +56,7 @@ final class PrunerTest extends TestCase
 
     public function test_second_prune_is_a_noop(): void
     {
-        $vault = new SeedableVault();
+        $vault = new SeedableVault;
         $vault->putChunk(self::KEEP_A, 'a-bytes');
         $vault->putChunk(self::ORPHAN, 'orphan-bytes');
 
@@ -59,7 +69,7 @@ final class PrunerTest extends TestCase
 
     public function test_non_chunk_shaped_names_are_never_touched(): void
     {
-        $vault = new SeedableVault();
+        $vault = new SeedableVault;
         $vault->putChunk(self::KEEP_A, 'a-bytes');
         $vault->putChunk('deadbeef', 'short-hex-name');        // hex but not 64
         $vault->putChunk('notes.txt', 'human file name');      // not hex at all
@@ -76,13 +86,88 @@ final class PrunerTest extends TestCase
 
     public function test_empty_keep_set_prunes_every_chunk(): void
     {
-        $vault = new SeedableVault();
+        $vault = new SeedableVault;
         $vault->putChunk(self::ORPHAN, 'orphan-bytes');
         $vault->putManifest('{"version":1}');
 
         $stats = Pruner::prune($vault, []);
 
         self::assertSame(['scanned' => 2, 'pruned' => 1], $stats);
+    }
+
+    public function test_prune_skips_entirely_when_a_backup_holds_the_set_lock(): void
+    {
+        $vault = new SeedableVault;
+        $vault->putChunk(self::KEEP_A, 'a-bytes');
+        $vault->putChunk(self::ORPHAN, 'orphan-bytes');
+        $vault->putManifest('{"version":1,"set":"docs","chunk_hashes":["'.self::KEEP_A.'"]}');
+
+        $redis = new LockRedisConnection;
+        BackupRunner::setLockConnection($redis);
+
+        // In-flight backup: the runner holds the per-set lock. The prune
+        // derives the same set id ("docs") from the latest manifest.
+        $lock = BackupRunner::acquireSetLock('docs');
+        self::assertTrue($lock['acquired']);
+
+        $stats = Pruner::prune($vault, [self::KEEP_A]);
+
+        self::assertSame(
+            ['scanned' => 0, 'pruned' => 0],
+            $stats,
+            'a prune must skip an in-flight backup\'s set entirely',
+        );
+        self::assertSame('a-bytes', $vault->getChunk(self::KEEP_A));
+        self::assertSame('orphan-bytes', $vault->getChunk(self::ORPHAN), 'nothing may be deleted while locked');
+
+        BackupRunner::releaseSetLock('docs', (string) $lock['token']);
+        self::assertNull($redis->lockValue('tg:backup:lock:docs'));
+    }
+
+    public function test_prune_acquires_and_releases_the_manifest_derived_set_lock(): void
+    {
+        $vault = new SeedableVault;
+        $vault->putChunk(self::KEEP_A, 'a-bytes');
+        $vault->putChunk(self::ORPHAN, 'orphan-bytes');
+        $vault->putManifest('{"version":1,"set":"docs","chunk_hashes":["'.self::KEEP_A.'"]}');
+
+        $redis = new LockRedisConnection;
+        BackupRunner::setLockConnection($redis);
+
+        $stats = Pruner::prune($vault, [self::KEEP_A]);
+
+        self::assertSame(['scanned' => 3, 'pruned' => 1], $stats);
+        self::assertNull($redis->lockValue('tg:backup:lock:docs'), 'lock must be released after the prune');
+
+        $setCalls = array_values(array_filter(
+            $redis->calls(),
+            static fn (array $call): bool => $call[0] === 'set',
+        ));
+        self::assertCount(1, $setCalls);
+        self::assertSame('tg:backup:lock:docs', $setCalls[0][1][0], 'set id comes from the latest manifest');
+
+        $evalCalls = array_values(array_filter(
+            $redis->calls(),
+            static fn (array $call): bool => $call[0] === 'eval',
+        ));
+        self::assertCount(1, $evalCalls);
+        self::assertSame('tg:backup:lock:docs', $evalCalls[0][1][1][0], 'release targets the same key');
+    }
+
+    public function test_explicit_set_id_controls_the_lock_key(): void
+    {
+        $vault = new SeedableVault;
+        $vault->putChunk(self::ORPHAN, 'orphan-bytes');
+        $vault->putManifest('{"version":1,"chunk_hashes":[]}'); // no "set" field
+
+        $redis = new LockRedisConnection;
+        BackupRunner::setLockConnection($redis);
+
+        $stats = Pruner::prune($vault, [], 'archive');
+
+        self::assertSame(['scanned' => 2, 'pruned' => 1], $stats);
+        self::assertNull($redis->lockValue('tg:backup:lock:archive'), 'explicit set id lock released');
+        self::assertNull($redis->lockValue('tg:backup:lock:'), 'fallback empty-set key must not be used');
     }
 }
 
@@ -112,7 +197,7 @@ final class SeedableVault implements VaultInterface
 
     public function getChunk(string $hash): string
     {
-        if (!array_key_exists($hash, $this->documents)) {
+        if (! array_key_exists($hash, $this->documents)) {
             throw new RuntimeException("chunk {$hash} not stored in this vault");
         }
 
@@ -121,7 +206,7 @@ final class SeedableVault implements VaultInterface
 
     public function putManifest(string $json): string
     {
-        $this->messages[] = ['id' => $this->nextMsgId, 'name' => 'TBMANIFEST1:' . $json, 'is_manifest' => true];
+        $this->messages[] = ['id' => $this->nextMsgId, 'name' => 'TBMANIFEST1:'.$json, 'is_manifest' => true];
 
         return (string) $this->nextMsgId++;
     }
@@ -139,7 +224,7 @@ final class SeedableVault implements VaultInterface
         }
 
         $decoded = json_decode(substr($latest['name'], strlen('TBMANIFEST1:')), true);
-        if (!is_array($decoded)) {
+        if (! is_array($decoded)) {
             throw new RuntimeException('latest manifest is not valid JSON');
         }
 

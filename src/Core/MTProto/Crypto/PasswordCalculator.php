@@ -10,6 +10,27 @@ use RuntimeException;
 class PasswordCalculator
 {
     /**
+     * Validates the server-supplied SRP group parameters against the official
+     * spec (core.telegram.org/api/srp): g must be 3 and p the known 2048-bit
+     * safe prime shared with the MTProto DH exchange (the same constant
+     * AuthKeyFactory::assertKnownDhParams pins for DH). A subverted
+     * account.getPassword with g=0/1 or a substituted prime would collapse
+     * A = g^a mod p into a constant, so the group is pinned before any
+     * exponentiation.
+     *
+     * @throws RuntimeException naming the offending parameter on violation
+     */
+    public static function assertKnownSrpParams(int $g, string $p): void
+    {
+        if ($g !== 3) {
+            throw new RuntimeException(sprintf('PasswordCalculator: g must be 3 per the SRP spec, got %d', $g));
+        }
+        if (! hash_equals(hex2bin(AuthKeyFactory::KNOWN_DH_PRIME_HEX), $p)) {
+            throw new RuntimeException('PasswordCalculator: p is not the official 2048-bit SRP safe prime');
+        }
+    }
+
+    /**
      * Validates the server-supplied SRP scalars per core.telegram.org/api/srp:
      * srp_B must satisfy 0 < B < p (rejecting B >= p and B mod p == 0), and
      * u = SHA256(A|B) must be nonzero (a zero u would collapse the S exponent;
@@ -34,8 +55,8 @@ class PasswordCalculator
     /**
      * Calculates Telegram SRP 2FA check password proof.
      *
-     * @param array<string, mixed> $accountPassword Object returned by account.getPassword
-     * @param string $password User's plain 2FA cloud password
+     * @param  array<string, mixed>  $accountPassword  Object returned by account.getPassword
+     * @param  string  $password  User's plain 2FA cloud password
      * @return array{srp_id: int, A: string, M1: string}
      */
     public static function computeSrpProof(array $accountPassword, string $password): array
@@ -45,24 +66,32 @@ class PasswordCalculator
         }
 
         $algo = $accountPassword['current_algo'];
-        $g = new BigInteger((string)$algo['g']);
-        $p = new BigInteger((string)$algo['p'], 256);
-        $salt1 = (string)$algo['salt1'];
-        $salt2 = (string)$algo['salt2'];
-        $srpB = new BigInteger((string)$accountPassword['srp_B'], 256);
-        $srpId = (int)$accountPassword['srp_id'];
+        self::assertKnownSrpParams((int) $algo['g'], (string) $algo['p']);
+        $g = new BigInteger((string) $algo['g']);
+        $p = new BigInteger((string) $algo['p'], 256);
+        $salt1 = (string) $algo['salt1'];
+        $salt2 = (string) $algo['salt2'];
+        $srpBRaw = (string) $accountPassword['srp_B'];
+        if (strlen($srpBRaw) !== 256) {
+            throw new RuntimeException(sprintf(
+                'PasswordCalculator: srp_B must be exactly 256 bytes per the SRP spec (got %d)',
+                strlen($srpBRaw)
+            ));
+        }
+        $srpB = new BigInteger($srpBRaw, 256);
+        $srpId = (int) $accountPassword['srp_id'];
 
         $gForHash = str_pad($g->toBytes(), 256, "\x00", STR_PAD_LEFT);
         $pForHash = str_pad($p->toBytes(), 256, "\x00", STR_PAD_LEFT);
 
         // KDF x computation
-        $buf1 = hash('sha256', $salt1 . $password . $salt1, true);
-        $buf2 = hash('sha256', $salt2 . $buf1 . $salt2, true);
+        $buf1 = hash('sha256', $salt1.$password.$salt1, true);
+        $buf2 = hash('sha256', $salt2.$buf1.$salt2, true);
         $pbkdf2 = hash_pbkdf2('sha512', $buf2, $salt1, 100000, 64, true);
-        $x = new BigInteger(hash('sha256', $salt2 . $pbkdf2 . $salt2, true), 256);
+        $x = new BigInteger(hash('sha256', $salt2.$pbkdf2.$salt2, true), 256);
 
         // k = SHA256(p | g)
-        $k = new BigInteger(hash('sha256', $pForHash . $gForHash, true), 256);
+        $k = new BigInteger(hash('sha256', $pForHash.$gForHash, true), 256);
 
         // Random 2048-bit secret exponent a
         $a = new BigInteger(random_bytes(256), 256);
@@ -73,7 +102,7 @@ class PasswordCalculator
         $BForHash = str_pad($srpB->toBytes(), 256, "\x00", STR_PAD_LEFT);
 
         // u = SHA256(A | B)
-        $u = new BigInteger(hash('sha256', $AForHash . $BForHash, true), 256);
+        $u = new BigInteger(hash('sha256', $AForHash.$BForHash, true), 256);
 
         self::assertSrpScalarsValid($srpB, $p, $u);
 
@@ -100,7 +129,7 @@ class PasswordCalculator
         $salt1Hash = hash('sha256', $salt1, true);
         $salt2Hash = hash('sha256', $salt2, true);
 
-        $M1 = hash('sha256', $pXorG . $salt1Hash . $salt2Hash . $AForHash . $BForHash . $K, true);
+        $M1 = hash('sha256', $pXorG.$salt1Hash.$salt2Hash.$AForHash.$BForHash.$K, true);
 
         return [
             'srp_id' => $srpId,

@@ -1,0 +1,173 @@
+# Usage — PASSPORT: end-to-end KYC and login
+
+> **Release area 5 of 5.** Telegram Passport is end-to-end encrypted: the user
+> submits identity documents to Telegram, your bot receives the encrypted
+> envelope, you decrypt with your RSA private key, validate, and (optionally)
+> drive a Laravel login. Crypto lives in `MeRezaRezaei\Teleframe\Core\Passport`
+> (pure PHP); the login orchestrator in `MeRezaRezaei\Teleframe\Passport`.
+
+---
+
+## 1. Setup (the part the docs can't do for you)
+
+1. Generate an RSA-2048 keypair:
+   ```bash
+   openssl genrsa -out storage/app/keys/passport_private.pem 2048
+   openssl rsa -in storage/app/keys/passport_private.pem -pubout -out storage/app/keys/passport_public.pem
+   ```
+2. Register `passport_public.pem` in **@BotFather** (`/mybots` → your bot →
+   Bot Settings → Telegram Passport).
+3. Point config at the private key with a **PATH, never the PEM text**:
+   ```env
+   TELEFRAME_PASSPORT_ENABLED=true
+   TELEFRAME_PASSPORT_PRIVATE_KEY=/abs/path/to/passport_private.pem
+   ```
+   The key file must be 0600 (`PassportKeyLoader` checks); the key is loaded
+   once and cached in memory.
+4. Configure the tenant + nonce + identity seams
+   (`TELEFRAME_PASSPORT_ACCOUNT_ID`, `TELEFRAME_PASSPORT_NONCE_TTL`,
+   `TELEFRAME_PASSPORT_NONCE_STORE`, `TELEFRAME_PASSPORT_USER_LOOKUP`) — see
+   §5.
+
+**Inert by default.** `teleframe.passport.enabled=false` means the module is
+fully constructible (all seams resolve to memory/fake defaults) but nothing
+runs: `login()` throws loud **only when called**, never silent-drop.
+
+## 2. Intake — `EncryptedCredentials`
+
+The credentials arrive as three base64 strings. One DTO shape feeds the whole
+pipeline (`data` + `hash` + `secret`, non-empty strings):
+
+```php
+use MeRezaRezaei\Teleframe\Passport\EncryptedCredentials;
+
+// Bot API update: message.passport_data.credentials {data, hash, secret}
+// MTProto update: SecureCredentialsEncrypted array {data, hash, secret}
+$creds = EncryptedCredentials::fromUpdate($update);   // ?self — null on non-passport updates
+
+// Loud path for already-extracted arrays:
+$creds = EncryptedCredentials::fromArray($credentials); // throws PassportLoginException
+
+$creds->data; $creds->hash; $creds->secret;              // readonly strings
+$back = $creds->toArray();                               // ['data'=>…, 'hash'=>…, 'secret'=>…]
+```
+
+Intake rules: `fromUpdate()` is **quiet** on malformed input (missing/empty
+field → null — the webhook must not throw on non-passport updates) but
+**loud** when well-formed fields exceed the per-field size caps (data 65536 /
+secret 8192 / hash 64 bytes) — unbounded attacker input is refused at intake,
+never buffered downstream. `fromArray()` is loud on both.
+
+## 3. Decrypt — `PassportDecryptor`
+
+```php
+use MeRezaRezaei\Teleframe\Core\Passport\PassportDecryptor;
+
+$decrypted = PassportDecryptor::decryptCredentials(
+    encryptedData:   $creds->data,     // base64
+    encryptedSecret: $creds->secret,   // base64 — sealed with your RSA public key
+    privateKeyPem:   $pem,             // your private key, PEM string
+    hash:            $creds->hash,     // base64 SHA-256 of the plaintext
+); // array<string, mixed> — the decrypted JSON (e.g. ['personal_details' => […]] )
+```
+
+The five steps, exactly as shipped:
+
+1. Base64-decode `data` + `secret` — a decode failure throws
+   `RuntimeException('Invalid base64 passport payload.')`.
+2. RSA-OAEP-decrypt the secret with the private key (**OAEP only** — the old
+   PKCS#1 v1.5 fallback is gone; it was a padding-mode oracle + downgrade).
+3. The hash must strict-decode to **exactly 32 raw bytes** (a SHA-256).
+4. Derive AES key/IV: `sha512(secret . rawHash)` → key `[0..32]`,
+   iv `[32..48]`; decrypt `aes-256-cbc`.
+5. Verify integrity **constant-time** (`hash_equals`): `sha256(plaintext)`
+   must equal the raw hash; then JSON-decode.
+
+One failure message for every failure path after step 1 —
+`PassportDecryptor::DECRYPT_ERROR = 'Failed to decrypt Passport credentials.'`.
+RSA-OAEP failure, AES-padding failure and hash mismatch are **indistinguishable
+on purpose** (padding-oracle hardening) — an attacker probing the endpoint
+never learns which step failed.
+
+## 4. Login orchestrator — `PassportLoginService`
+
+Facade `MeRezaRezaei\Teleframe\Laravel\Facades\Passport` (accessor
+`teleclient.passport.service`; compose facade `Teleframe::passport()` resolves
+the same instance):
+
+```php
+use MeRezaRezaei\Teleframe\Laravel\Facades\Passport;
+
+// In your passport webhook controller:
+$login = Passport::login($update, sessionUserId: null);   // LoginResult — throws on failure
+$login->tgUserId;         // int — the Telegram user who submitted
+$login->accountId;        // ?int — the tenant account
+$login->user;             // Model — the resolved Laravel user
+$login->binding;          // mixed — the identity binding row
+$login->fieldsVerified;   // array — which SecureValueTypes verified
+
+// Pipe-safe variant: null when the update carries no passport data
+$maybe = Passport::handleUpdate($update);   // ?LoginResult
+
+// Issue a one-time nonce for a web session (must be present in the update):
+$nonce = Passport::issueNonce($userId);     // string
+
+$service = Passport::service();             // PassportLoginService
+```
+
+**Flow** (orchestrator): `EncryptedCredentials::fromUpdate` → `PassportDecryptor`
+→ nonce verify (`PassportPayload::nonce()` must match an issued, un-consumed
+nonce) → identity resolution → binding write → `onLogin` host hook. Allowed
+field types are an allow-list (`PassportConfig::allowedTypes()`).
+
+`PassportPayload` (the decrypted envelope) — `nonce(): string`,
+`hasType(string): bool`, `plainValue(string): ?string` (e.g.
+`plainValue('email')`), `toArray(): array`.
+
+**Nonces** — `NonceRegistry` interface: `issue(int $userId): string`,
+`consume(string $nonce): ?int` (returns the user id, `null` on unknown/reused).
+Shipped implementations: `MemoryNonceRegistry` (in-process; what `''`
+`nonce_store` binds) and `CacheNonceRegistry` over the host's PSR-16 cache
+(durable — nonces survive between the issuing web session and the webhook;
+store keys are `$keyPrefix . $nonce`, consumed = get→delete→return, with the
+documented TOCTOU residual race on shared PSR-16 stores).
+
+### `teleframe:passport`
+
+```bash
+php artisan teleframe:passport status        # config + seams (all resolved?)
+php artisan teleframe:passport nonce --user=7 # issue a probe nonce (and consume it)
+php artisan teleframe:passport flush          # clear the nonce registry
+```
+
+## 5. Config (`teleframe.passport.*`, env `TELEFRAME_PASSPORT_*`)
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `false` | master switch; false = constructible, `login()` throws loud only when called |
+| `private_key_path` (env `TELEFRAME_PASSPORT_PRIVATE_KEY`) | `''` | **PATH to the PEM** (0600-checked, cached); never the PEM itself |
+| `account_id` (env `TELEFRAME_PASSPORT_ACCOUNT_ID`) | `0` | tenant; 0 falls back to the Identity primary-account rule (`primaryAccountId()` → null) |
+| `nonce_ttl` (env `TELEFRAME_PASSPORT_NONCE_TTL`) | `900` | seconds a nonce is valid |
+| `nonce_store` (env `TELEFRAME_PASSPORT_NONCE_STORE`) | `''` | `''` = MemoryNonceRegistry; a PSR-16 key = CacheNonceRegistry |
+| `allowed_types` | `['personal_details','email','phone']` | SecureValueTypes the host accepts (empty = refuse all, loud) |
+| `user_lookup` / `user_lookup_field` | `'session'` / `'email'` | `'session'` (nonce userId) \| `'field'` (wave 2: email/phone lookup) |
+| `require_password_confirmation` | `false` | optional SRP/2FA re-confirm via the callable chain (G5) |
+
+## 6. Security posture (shipped, do not weaken)
+
+- **One decrypt error message** → no padding oracle (§3).
+- **Size caps at intake** (§2) → no unbounded buffering.
+- **Key path, not key text**, in config; 0600 check; in-memory cache only.
+- **Nonce = one-time + TTL** → replay of a consumed webhook fails.
+- **Inert by default, loud on use** — an unconfigured host never silently
+  drops a passport webhook.
+- End-to-end test witness: `tests/Core/PassportDecryptorTest.php`
+  (RSA-2048 → OAEP secret → `sha512(secret . rawHash)` KDF → AES-256-CBC →
+  `decryptCredentials`) and `tests/Passport/PassportDecryptorE2eTest.php`.
+
+---
+
+Related: [notify.md](notify.md) (client acquisition feeding the webhook) ·
+[app-framework.md](app-framework.md) (the update pipeline where
+`handleUpdate` plugs in) · [telegram-passport.md](../telegram-passport.md)
+(the original decrypt-in-webhook guide).

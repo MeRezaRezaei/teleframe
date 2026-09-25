@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Backup;
 
+use Throwable;
+
 /**
  * Chunk garbage collection (night W1-3, P4-carried M): files deleted
  * between backup runs drop their chunks out of every manifest file
@@ -32,40 +34,88 @@ final class Pruner
     private const HEX_DIGITS = '0123456789abcdef';
 
     /**
-     * @param array<mixed> $keepHashes chunk_hashes of the latest manifest —
-     *                                 raw manifest data, so non-string
-     *                                 entries are ignored rather than trusted
-     *
+     * @param  array<mixed>  $keepHashes  chunk_hashes of the latest manifest —
+     *                                    raw manifest data, so non-string
+     *                                    entries are ignored rather than trusted
+     * @param  string|null  $setId  backup set id for the per-set lock key
+     *                              (BackupRunner::LOCK_KEY_PREFIX). null —
+     *                              the production caller passes none —
+     *                              derives it from the latest manifest's
+     *                              "set" field, which BackupRunner records.
      * @return array{scanned: int, pruned: int} scanned counts EVERY vault entry walked
      */
-    public static function prune(VaultInterface $vault, array $keepHashes): array
+    public static function prune(VaultInterface $vault, array $keepHashes, ?string $setId = null): array
     {
-        $keep = [];
-        foreach ($keepHashes as $hash) {
-            if (is_string($hash)) {
-                $keep[$hash] = true;
+        $setId = $setId ?? self::setIdOf($vault);
+
+        // Shared per-set lock (BackupRunner::acquireSetLock — the SAME key
+        // the runner holds for the whole backup): a held lock means an
+        // in-flight backup, so SKIP the prune entirely — never delete a
+        // chunk the running backup may still (or will) reference. Redis
+        // unavailable → documented degradation: warn and proceed WITHOUT
+        // the lock (see acquireSetLock()) — never crash the prune.
+        $lock = BackupRunner::acquireSetLock($setId);
+        if (! $lock['acquired']) {
+            if ($lock['unavailable']) {
+                // Redis unavailable: proceed without the lock.
+            } else {
+                return ['scanned' => 0, 'pruned' => 0];
             }
         }
 
-        $inventory = method_exists($vault, 'listAllEntries')
-            ? $vault->listAllEntries()
-            : $vault->findMessagesByName('');
-
-        $scanned = 0;
-        $pruned = 0;
-        foreach ($inventory as $entry) {
-            $scanned++;
-            $name = $entry['name'] ?? null;
-
-            if (!is_string($name) || !self::isChunkName($name) || isset($keep[$name])) {
-                continue;
+        try {
+            $keep = [];
+            foreach ($keepHashes as $hash) {
+                if (is_string($hash)) {
+                    $keep[$hash] = true;
+                }
             }
 
-            $vault->delete($name);
-            $pruned++;
-        }
+            $inventory = method_exists($vault, 'listAllEntries')
+                ? $vault->listAllEntries()
+                : $vault->findMessagesByName('');
 
-        return ['scanned' => $scanned, 'pruned' => $pruned];
+            $scanned = 0;
+            $pruned = 0;
+            foreach ($inventory as $entry) {
+                $scanned++;
+                $name = $entry['name'] ?? null;
+
+                if (! is_string($name) || ! self::isChunkName($name) || isset($keep[$name])) {
+                    continue;
+                }
+
+                $vault->delete($name);
+                $pruned++;
+            }
+
+            return ['scanned' => $scanned, 'pruned' => $pruned];
+        } finally {
+            if ($lock['acquired']) {
+                BackupRunner::releaseSetLock($setId, (string) $lock['token']);
+            }
+        }
+    }
+
+    /**
+     * Best-effort set id for the lock key when the caller omits it: the
+     * latest manifest always records the set id it was backed up under
+     * (BackupRunner writes manifest["set"]), so prune and run agree on the
+     * lock key even though BackupCommand passes no set id to prune. A
+     * manifest without a set field (or an unreadable one) falls back to
+     * '' — the same key BackupRunner uses for a set-less config — keeping
+     * the lock scoped to the whole vault rather than dropped entirely.
+     */
+    private static function setIdOf(VaultInterface $vault): string
+    {
+        try {
+            $manifest = $vault->getLatestManifest();
+            $setId = is_array($manifest) ? ($manifest['set'] ?? null) : null;
+
+            return is_string($setId) ? $setId : '';
+        } catch (Throwable) {
+            return '';
+        }
     }
 
     /** sha256 hex content address: exactly 64 lowercase hex chars (string functions only). */

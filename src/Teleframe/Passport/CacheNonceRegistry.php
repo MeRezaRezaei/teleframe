@@ -18,10 +18,19 @@ use Psr\SimpleCache\CacheInterface;
  * Keys are opaque wire names under the constructable prefix
  * (`$keyPrefix.$nonce`) — never renamed. issue() stores the userId with
  * a TTL entry (the store owns expiry, so an expired consume reads the
- * key as absent → null). consume() is atomic-ish: get, then delete, then
- * return the userId or null — the delete ALWAYS runs so a consumed (or
- * unknown) nonce can never be replayed (design §11: replayed webhook →
- * unknown nonce → orchestrator throws loud).
+ * key as absent → null).
+ *
+ * consume() ATOMICITY (W-11 pattern): the one-time guard is
+ * get → delete → return. The delete ALWAYS runs, so a consumed (or
+ * unknown) nonce can never be replayed — a replayed webhook hits unknown
+ * → null → the orchestrator throws loud (design §11). RESIDUAL RACE: PSR-16
+ * exposes no atomic get-and-delete primitive, so TWO CONCURRENT consumes of
+ * the same nonce can both observe the userId before either delete lands
+ * (queue redelivery double-login). PSR-16 alone cannot close that TOCTOU
+ * window — the atomic fix needs a Redis-backed store (single GETDEL / a Lua
+ * script, as RelayTicketBroker does for relay tickets); this registry only
+ * ever sees CacheInterface and stays plain-PHP constructible, so on PSR-16
+ * the window is documented, honest best-effort — never silent.
  *
  * Zero regex — keys are string concatenation only.
  */
@@ -49,8 +58,13 @@ final class CacheNonceRegistry implements NonceRegistry
     public function consume(string $nonce): ?int
     {
         $key = $this->key($nonce);
+        // One-time: read, then ALWAYS delete — a consumed OR unknown nonce
+        // must never be replayable. PSR-16 has no atomic get+delete, so two
+        // racing consumes can both observe this value (documented residual
+        // window in the class docblock); a Redis-backed store closes it with
+        // a single GETDEL / Lua script.
         $userId = $this->store->get($key);
-        $this->store->delete($key); // one-time: gone before any return
+        $this->store->delete($key); // gone before any return
 
         return is_int($userId) ? $userId : null;
     }

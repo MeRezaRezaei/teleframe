@@ -23,11 +23,35 @@ use Throwable;
  * frame; any other class parameter is resolved from the PSR-11 delegate
  * container (null when unbound); a builtin ``string $arg`` parameter receives
  * the extracted sscanf token; untyped parameters receive the Update (closure
- * convenience). v1 handlers return void (Q6); replies go through the facade,
- * not the return value.
+ * convenience). Native builtin parameters (``int``/``string``/``bool``/
+ * ``float``/``array``/``mixed``/``?T``) are resolved from the update context
+ * by name and coerced to the declared type; a value that cannot satisfy the
+ * type (missing field, incompatible shape) skips the parameter instead of
+ * fataling. v1 handlers return void (Q6); replies go through the facade, not
+ * the return value.
+ *
+ * Forward discipline: the terminal (handler invocation) is deduped per
+ * processing run — the same logical update (payload hash, or the mirrored
+ * root model) is forwarded at most once per dispatcher instance, so a retry
+ * or a re-delivered intake row can never run a handler twice. The ReplayDedup
+ * middleware still owns the time-bounded cross-run window; this guard is the
+ * within-run guarantee on top of it.
+ *
+ * A handler/middleware failure is logged at error level (NullLogger by
+ * default = silent) and ALWAYS rethrown; the optional ``$deadLetter`` seam
+ * tags the trampled entry for the ``tg:stream:dead-letter`` stream with the
+ * failure reason (same entry shape as IngestConsumer::deadLetter:
+ * canonical fields + ``reason``/``error`` tags) — logging and dead-lettering
+ * never swallow.
  */
 final class UpdateDispatcher
 {
+    /** Failure reason tagged on a dead-lettered entry. */
+    public const DEAD_LETTER_REASON = 'handler-failed';
+
+    /** Cap on the per-run forward registry (FIFO eviction, memory guard). */
+    private const FORWARD_CAP = 1024;
+
     /** Count of updates dropped by the replay dedup middleware (spec 5a §3). */
     private int $seenReplays = 0;
 
@@ -36,12 +60,23 @@ final class UpdateDispatcher
 
     private readonly LoggerInterface $logger;
 
+    /** @var null|(\Closure(Update, string, string): void) update, reason, error */
+    private readonly ?\Closure $deadLetter;
+
+    /** @var array<string, true> per-run forward registry: identity => forwarded */
+    private array $forwarded = [];
+
     /**
-     * @param list<callable> $middleware extra middleware layered AFTER the
-     *        echo eliminator and replay dedup (which stay first)
-     * @param LoggerInterface|null $logger PSR-3 log target; NullLogger by
-     *        default (silent). Handler/middleware failures are logged at
-     *        error level and ALWAYS rethrown — logging never swallows.
+     * @param  list<callable>  $middleware  extra middleware layered AFTER the
+     *                                      echo eliminator and replay dedup (which stay first)
+     * @param  LoggerInterface|null  $logger  PSR-3 log target; NullLogger by
+     *                                        default (silent). Handler/middleware failures are logged at
+     *                                        error level and ALWAYS rethrown — logging never swallows.
+     * @param  (callable(Update, string, string): void)|null  $deadLetter
+     *                                                                     optional seam that tags the update on ``tg:stream:dead-letter``
+     *                                                                     with the failure reason (wire the host's Redis sink; entry shape
+     *                                                                     = canonical ``{account_id, update, ts}`` fields + ``reason`` +
+     *                                                                     ``error`` tags, matching IngestConsumer::deadLetter).
      */
     public function __construct(
         private readonly HandlerRegistry $registry,
@@ -51,11 +86,13 @@ final class UpdateDispatcher
         array $middleware = [],
         int $dedupTtl = 60,
         ?LoggerInterface $logger = null,
+        ?callable $deadLetter = null,
     ) {
-        $this->logger = $logger ?? new NullLogger();
+        $this->logger = $logger ?? new NullLogger;
+        $this->deadLetter = $deadLetter === null ? null : $deadLetter(...);
         $eliminator = new EchoEliminator($sends, new HandlerMatcher($registry));
         $dedup = new ReplayDedup($sends, $dedupTtl, function (): void {
-            ++$this->seenReplays;
+            $this->seenReplays++;
         });
         $this->middleware = [$eliminator, $dedup, ...$middleware];
     }
@@ -67,9 +104,9 @@ final class UpdateDispatcher
 
     /**
      * Route and dispatch one update through the real pipeline. Returns the
-     * handler result (null when no handler matched, an echo was
-     * eliminated, or a replay was deduped) — absent a match, nothing is
-     * dispatched.
+     * handler result (null when no handler matched, an echo was eliminated,
+     * a replay was deduped, or the update was already forwarded this run) —
+     * absent a match, nothing is dispatched.
      */
     public function dispatch(Update $update): mixed
     {
@@ -82,6 +119,12 @@ final class UpdateDispatcher
         $arg = $match->arg();
 
         $terminal = function (Update $frame) use ($handler, $arg): mixed {
+            $key = $this->forwardKey($frame);
+            if (isset($this->forwarded[$key])) {
+                return null; // already forwarded once this processing run
+            }
+            $this->rememberForwarded($key);
+
             $context = new TelegramContext($frame);
             $delegate = $this->resolve($handler->handler);
 
@@ -104,6 +147,13 @@ final class UpdateDispatcher
                 'error' => $e->getMessage(),
                 'exception' => $e::class,
             ]);
+
+            // Optional dead-letter seam: tag the entry with the failure
+            // reason for the DL stream (same shape as IngestConsumer). Still
+            // rethrows — the seam is a tag, not a swallow.
+            if ($this->deadLetter !== null) {
+                ($this->deadLetter)($update, self::DEAD_LETTER_REASON, $e->getMessage());
+            }
 
             throw $e;
         }
@@ -146,26 +196,44 @@ final class UpdateDispatcher
 
             if ($name === Update::class) {
                 $args[] = $update;
+
                 continue;
             }
 
             if ($name === ValidatedUpdate::class) {
                 $args[] = new ValidatedUpdate($update);
+
                 continue;
             }
 
             if ($name === TelegramContext::class) {
                 $args[] = $context;
+
                 continue;
             }
 
             if ($name !== null && $this->container->has($name)) {
                 $args[] = $this->container->get($name);
+
+                continue;
+            }
+
+            // Native builtin parameter (int/string/bool/float/array/mixed/?T,
+            // incl. unions of builtins): resolve a matching update-context
+            // value with scalar coercion; skip (never fatal) when the value
+            // cannot satisfy the type.
+            if ($this->isBuiltinParameter($type)) {
+                $resolved = $this->builtinValue($parameter, $update, $arg);
+                if ($resolved['ok']) {
+                    $args[] = $resolved['value'];
+                }
+
                 continue;
             }
 
             if ($name === null && $parameter->getName() === 'arg' && $arg !== null) {
                 $args[] = $arg;
+
                 continue;
             }
 
@@ -173,6 +241,192 @@ final class UpdateDispatcher
         }
 
         return $handler(...$args);
+    }
+
+    /**
+     * True when the declared type is (or a union of) builtin scalar/array
+     * types — the parameters the dispatcher resolves from the update context
+     * with coercion. Untyped parameters and class types are not builtin.
+     */
+    private function isBuiltinParameter(?\ReflectionType $type): bool
+    {
+        return $this->builtinMembers($type) !== [];
+    }
+
+    /**
+     * The captured ``%s`` token, a matching raw update field, or the frame's
+     * account/ts facts — coerced to the declared builtin type. ``ok`` is
+     * false when no value can satisfy the type (the caller skips the
+     * parameter rather than fataling).
+     *
+     * @return array{ok: bool, value: mixed}
+     */
+    private function builtinValue(\ReflectionParameter $parameter, Update $update, ?string $arg): array
+    {
+        $type = $parameter->getType();
+        $coercions = [];
+        foreach ($this->builtinMembers($type) as $member) {
+            $coercions[] = $member;
+        }
+        if ($coercions === []) {
+            return ['ok' => false, 'value' => null];
+        }
+
+        $value = $parameter->getName() === 'arg' && $arg !== null
+            ? $arg
+            : $this->fieldValue($parameter->getName(), $update);
+
+        if ($value === null && $this->builtinsAllowsNull($type)) {
+            return ['ok' => true, 'value' => null];
+        }
+        if ($value === null) {
+            return ['ok' => false, 'value' => null];
+        }
+
+        foreach ($coercions as $member) {
+            $coerced = $this->coerceBuiltin($value, $member->getName());
+            if ($coerced['ok']) {
+                return $coerced;
+            }
+        }
+
+        return ['ok' => false, 'value' => null];
+    }
+
+    /**
+     * @return list<\ReflectionNamedType> the declared builtin members (a
+     *                                    named builtin type, or the builtin members of a union type)
+     */
+    private function builtinMembers(?\ReflectionType $type): array
+    {
+        if ($type instanceof \ReflectionNamedType) {
+            return $type->isBuiltin() ? [$type] : [];
+        }
+
+        if ($type instanceof \ReflectionUnionType) {
+            $members = [];
+            foreach ($type->getTypes() as $member) {
+                if ($member instanceof \ReflectionNamedType && $member->isBuiltin()) {
+                    $members[] = $member;
+                }
+            }
+
+            return $members;
+        }
+
+        return [];
+    }
+
+    private function builtinsAllowsNull(?\ReflectionType $type): bool
+    {
+        return $type !== null && $type->allowsNull();
+    }
+
+    /**
+     * Coerce one scalar/array value to a builtin type. ``ok`` is false when
+     * the value's shape cannot satisfy the type (an array/object/resource
+     * never coerces to a scalar; a non-array never coerces to ``array``).
+     *
+     * @return array{ok: bool, value: mixed}
+     */
+    private function coerceBuiltin(mixed $value, string $declared): array
+    {
+        if ($declared === 'mixed') {
+            return ['ok' => true, 'value' => $value];
+        }
+
+        if ($declared === 'array') {
+            return is_array($value)
+                ? ['ok' => true, 'value' => $value]
+                : ['ok' => false, 'value' => null];
+        }
+
+        if (is_array($value) || is_object($value) || is_resource($value)) {
+            return ['ok' => false, 'value' => null];
+        }
+
+        return match ($declared) {
+            'int' => ['ok' => true, 'value' => (int) $value],
+            'float' => ['ok' => true, 'value' => (float) $value],
+            'string' => ['ok' => true, 'value' => (string) $value],
+            'bool' => ['ok' => true, 'value' => (bool) $value],
+            default => ['ok' => false, 'value' => null],
+        };
+    }
+
+    /**
+     * The matching update-context value for one parameter name: the frame's
+     * account/ts facts, or a raw update field under the exact name, the
+     * snake_case form (``$userId`` → ``user_id``), or the lowercased form.
+     * Returns null when no field matches.
+     */
+    private function fieldValue(string $name, Update $update): mixed
+    {
+        if ($name === 'account_id' || $name === 'accountId') {
+            return $update->accountId;
+        }
+        if ($name === 'ts') {
+            return $update->ts;
+        }
+
+        foreach ([$name, self::snakeCase($name), strtolower($name)] as $key) {
+            if (array_key_exists($key, $update->array)) {
+                return $update->array[$key];
+            }
+        }
+
+        return null;
+    }
+
+    /** Zero-regex camelCase → snake_case (``userId`` → ``user_id``). */
+    private static function snakeCase(string $name): string
+    {
+        $out = '';
+        foreach (str_split($name) as $index => $char) {
+            $out .= ($index > 0 && ctype_upper($char))
+                ? '_'.strtolower($char)
+                : strtolower($char);
+        }
+
+        return $out;
+    }
+
+    /**
+     * Stable per-run identity of one update: the payload content hash for
+     * bus-path frames, the mirrored root model (class + primary key, or the
+     * attribute hash for unsaved models) for event-path frames, and a
+     * serialization fallback when the payload is not JSON-encodable.
+     */
+    private function forwardKey(Update $update): string
+    {
+        if ($update->array !== []) {
+            try {
+                return 'u:'.$update->updateId();
+            } catch (\JsonException) {
+                return 's:'.sha1($update->accountId."\0".($update->ts ?? '')."\0".serialize($update->array));
+            }
+        }
+
+        $model = $update->model;
+        if ($model !== null) {
+            $key = $model->getKey();
+            if ($key !== null) {
+                return 'm:'.$update->accountId.':'.$model::class.'#'.$key;
+            }
+
+            return 'm:'.$update->accountId.':'.$model::class.'#'.sha1(serialize($model->getAttributes()));
+        }
+
+        return 'e:'.$update->accountId.':'.$update->source.':'.($update->ts ?? '');
+    }
+
+    /** Record a forwarded identity, evicting the oldest entry past the cap. */
+    private function rememberForwarded(string $key): void
+    {
+        if (count($this->forwarded) >= self::FORWARD_CAP && ! isset($this->forwarded[$key])) {
+            unset($this->forwarded[(string) array_key_first($this->forwarded)]);
+        }
+        $this->forwarded[$key] = true;
     }
 
     private function reflect(callable $handler): \ReflectionFunctionAbstract

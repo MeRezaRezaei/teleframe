@@ -16,7 +16,9 @@ namespace MeRezaRezaei\Teleframe\Passport;
  *    (optionally under the '_' wire constructor name).
  *
  * `fromUpdate()` is quiet on malformed input (missing/empty required field
- * → null): the webhook intake must not throw on non-passport updates.
+ * → null): the webhook intake must not throw on non-passport updates, and
+ * an update whose well-formed fields EXCEED the per-field size caps is
+ * refused LOUD (unbounded attacker input is never buffered).
  * `fromArray()` is the loud round-trip side of `toArray()`.
  */
 final class EncryptedCredentials
@@ -29,6 +31,19 @@ final class EncryptedCredentials
 
     /** @var non-empty-string */
     public readonly string $secret;
+
+    /**
+     * Per-field intake size caps on the base64 string lengths. Telegram's
+     * real envelope is far smaller (data ~KB, RSA-2048 secret 344 chars,
+     * SHA-256 hash 44 chars), so these only ever trip on abusive input.
+     */
+    private const DATA_MAX_BYTES = 65536;
+
+    private const SECRET_MAX_BYTES = 8192;
+
+    private const HASH_MAX_BYTES = 64;
+
+    private const SIZE_LIMIT_ERROR = 'Passport credentials exceed the per-field size limits (data 65536 / secret 8192 / hash 64 bytes max).';
 
     /**
      * @param  non-empty-string  $data  base64-encrypted credentials payload
@@ -54,11 +69,11 @@ final class EncryptedCredentials
     {
         $credentials = $update['message']['passport_data']['credentials'] ?? null;
         if (is_array($credentials)) {
-            return self::fromArrayQuiet($credentials);
+            return self::fromIntake($credentials);
         }
 
         if (self::arrayHasCredentialsKeys($update)) {
-            return self::fromArrayQuiet($update);
+            return self::fromIntake($update);
         }
 
         return null;
@@ -82,6 +97,8 @@ final class EncryptedCredentials
                 'Malformed passport credentials: data/hash/secret must be non-empty strings.'
             );
         }
+
+        self::assertWithinSizeLimits($data, $hash, $secret);
 
         return new self($data, $hash, $secret);
     }
@@ -109,9 +126,15 @@ final class EncryptedCredentials
     }
 
     /**
+     * The shared intake used by `fromUpdate()`: quiet (null) on
+     * missing/empty/non-string fields — the G1 non-passport contract — and
+     * LOUD PassportLoginException when well-formed fields exceed the
+     * per-field size caps (oversized input is refused at intake, never
+     * buffered downstream).
+     *
      * @param  array<string, mixed>  $credentials
      */
-    private static function fromArrayQuiet(array $credentials): ?self
+    private static function fromIntake(array $credentials): ?self
     {
         $data = $credentials['data'] ?? null;
         $hash = $credentials['hash'] ?? null;
@@ -123,6 +146,22 @@ final class EncryptedCredentials
             return null;
         }
 
+        self::assertWithinSizeLimits($data, $hash, $secret);
+
         return new self($data, $hash, $secret);
+    }
+
+    /**
+     * @param  non-empty-string  $data
+     * @param  non-empty-string  $hash
+     * @param  non-empty-string  $secret
+     */
+    private static function assertWithinSizeLimits(string $data, string $hash, string $secret): void
+    {
+        if (strlen($data) > self::DATA_MAX_BYTES
+            || strlen($hash) > self::HASH_MAX_BYTES
+            || strlen($secret) > self::SECRET_MAX_BYTES) {
+            throw new PassportLoginException(self::SIZE_LIMIT_ERROR);
+        }
     }
 }
