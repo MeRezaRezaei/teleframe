@@ -6,6 +6,7 @@ namespace MeRezaRezaei\Teleframe\Laravel;
 
 use Illuminate\Contracts\Config\Repository;
 use Illuminate\Support\ServiceProvider;
+use MeRezaRezaei\Teleframe\Laravel\Notify\ExceptionReporter;
 use MeRezaRezaei\Teleframe\Notify\CapabilityCheck;
 use MeRezaRezaei\Teleframe\Notify\CapabilityTable;
 use MeRezaRezaei\Teleframe\Notify\FacadeSupport;
@@ -43,6 +44,16 @@ final class NotifyServiceProvider extends ServiceProvider
         $config = $this->app->make('config');
 
         $this->registerQueue($config);
+
+        // Exception reporting seam: the renderer (HtmlAttachment) shipped
+        // earlier but nothing fed it, so a Laravel exception only reached
+        // Telegram when the host called Notify::report() by hand. The reporter
+        // is bound here and reads teleframe.notify.exceptions — INERT BY
+        // DEFAULT, because auto-sending every exception to a chat is an
+        // operator decision, not a package default.
+        $this->app->singleton(ExceptionReporter::class, static fn (): ExceptionReporter => new ExceptionReporter(
+            enabled: (bool) ($config->get('teleframe.notify.exceptions.enabled') ?? false),
+        ));
 
         // Schedule seam: null by default — probe-only until a host rebinds
         // a real SchedulePublisher (Temporal adapter is wave 2).

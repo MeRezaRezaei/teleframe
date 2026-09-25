@@ -37,6 +37,18 @@ return [
     'premium' => (bool) env('TELEFRAME_NOTIFY_PREMIUM', false),
 
     /*
+    | Exception reporting. OFF by default: sending every Laravel exception to
+    | a chat is an operator decision. When enabled, the notification core is
+    | bound to the host's exception handler and renders the exception to
+    | self-contained, browser-openable HTML (HtmlAttachment).
+    */
+    'exceptions' => [
+        'enabled' => (bool) env('TELEFRAME_NOTIFY_EXCEPTIONS', false),
+        'level' => env('TELEFRAME_NOTIFY_EXCEPTIONS_LEVEL', 'error'),
+        'topic' => env('TELEFRAME_NOTIFY_EXCEPTIONS_TOPIC', ''),
+    ],
+
+    /*
     | Queue choice: 'sync' (inline — the shipped default, zero infra,
     | correct ordering) or 'amqp' (durable tframe.notify, wave 2 — loud
     | without ext-amqp). The sync driver runs the one shared send process
