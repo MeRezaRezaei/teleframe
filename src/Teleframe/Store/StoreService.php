@@ -339,6 +339,164 @@ final class StoreService
     }
 
     /**
+     * Re-publish an already-stored file to another peer by its Telegram
+     * hash (Cycle 14, verbatim 2026-09-24: "for posting them in our public
+     * channel we just pass the hash telegram gives"): resolve the
+     * tf_store_media row for ($bucket, $msgId) and hand the file_reference
+     * straight to the wire as inputMediaDocument. No download, no upload,
+     * no temp file — the hash row plus the Telegram copy are the reference,
+     * which is what makes local reclamation possible later.
+     *
+     * A row that is not indexed fails LOUDLY: silently re-uploading is
+     * exactly the cost this feature exists to remove, so it must never be
+     * an invisible fallback.
+     *
+     * @param  array<string, mixed>  $targetPeer  inputPeer of the target channel/group
+     *
+     * @throws RuntimeException when the message has no tf_store_media row for this account
+     */
+    public function publishByReference(string $bucket, int $msgId, array $targetPeer, string $caption = ''): int
+    {
+        if ($msgId <= 0) {
+            throw new InvalidArgumentException('msg id must be positive');
+        }
+
+        $row = $this->index->findMedia($this->accountId, $bucket, $msgId);
+        if ($row === null) {
+            throw new RuntimeException(
+                "tf_store_media has no reference for bucket {$bucket} message {$msgId} on account {$this->accountId}; index it first (indexDataChannel/archiveMessageMedia)",
+            );
+        }
+
+        return ($this->channelFactory)($bucket)->sendReference(
+            $targetPeer,
+            MediaReference::fromIndexRow($row),
+            $caption,
+        );
+    }
+
+    /**
+     * Free the LOCAL Laravel file once Telegram's hash row is durable
+     * (Cycle 16 W2, verbatim 2026-09-24: "this kind is very important it
+     * helps keeping storage of laravel free … since we delete something in
+     * main laravel storage but its hash in telegram is still in database
+     * and the file is in the channel we can store big data and keep our hot
+     * data and cold data intact").
+     *
+     * The ordering is the whole feature and is enforced here, not left to the
+     * caller: the tf_store_media row is resolved and validated FIRST, and the
+     * deleter is only invoked once that row is proven durable. Deleting first
+     * and indexing second would be silent data loss, and the local file is the
+     * only copy until the row exists.
+     *
+     * The deleter is INJECTED (`$unlink`) rather than reaching for Illuminate,
+     * because src/Teleframe/ must stay plain-PHP-constructible — that is what
+     * bin/standalone-smoke.php enforces — and because a policy that can reach a
+     * disk by itself is a policy nobody can dry-run. It returns bool: false
+     * means the bytes are still there, and this method then reports `refused`
+     * rather than claiming the disk was freed.
+     *
+     * @param  string  $disk  logical disk label carried through to the deleter (e.g. 'local')
+     * @param  string  $path  path of the local file to free
+     * @param  array<string, mixed>  $expect  the tf_store_media row for this file; the caller may pass it
+     *                                        when it already has the row, and it is re-fetched when omitted
+     * @param  ReferencePolicy|null  $policy  null = retain-local (default: never touches the filesystem)
+     * @param  callable(string, string): bool|null  $unlink  ($disk, $path) => freed?  REQUIRED under
+     *                                                       drop-local-after-index; returns false when the bytes are
+     *                                                       still present, which is reported as `refused`, never as freed
+     * @param  bool  $dryRun  decide and report WITHOUT deleting
+     *
+     * @throws InvalidArgumentException on an empty $path, or when $expect is empty and names no row
+     * @throws RuntimeException when the index row cannot be resolved
+     * @throws LogicException when reclaiming without an $unlink callable
+     */
+    public function reclaimLocal(
+        string $disk,
+        string $path,
+        array $expect = [],
+        ?ReferencePolicy $policy = null,
+        ?callable $unlink = null,
+        bool $dryRun = false,
+    ): ReclaimOutcome {
+        // Default is the safe policy: no operator configuration, no deletion.
+        $policy ??= ReferencePolicy::retainLocal();
+
+        if (trim($path) === '') {
+            throw new InvalidArgumentException('path must not be empty');
+        }
+
+        // The safe default must not even look at the row: adopting this method
+        // with no policy configured has to be a no-op, not a lookup.
+        if (! $policy->reclaims()) {
+            return new ReclaimOutcome(
+                ReclaimOutcome::RETAINED,
+                ReclaimOutcome::REASON_POLICY_RETAINS,
+            );
+        }
+
+        // $expect may be EITHER the row itself, or a pointer to it
+        // (bucket + msg_id) that we resolve through the index. The two are told
+        // apart by whether the row's own identity keys are present — treating a
+        // pointer as a row would "validate" an empty file_reference and refuse
+        // forever.
+        $row = $expect;
+        if (! array_key_exists('file_reference', $row) && ! array_key_exists('doc_id', $row)) {
+            $bucket = (string) ($expect['bucket'] ?? '');
+            $msgId = (int) ($expect['msg_id'] ?? 0);
+            if ($bucket === '' || $msgId <= 0) {
+                throw new InvalidArgumentException(
+                    'reclaimLocal needs either a $expect row (doc_id/file_reference), or $expect[bucket]/$expect[msg_id] to resolve one',
+                );
+            }
+            $fetched = $this->index->findMedia($this->accountId, $bucket, $msgId);
+            if ($fetched === null) {
+                throw new RuntimeException(
+                    "tf_store_media has no reference for bucket {$bucket} message {$msgId} on account {$this->accountId}; the local file is the only copy and must not be freed",
+                );
+            }
+            $row = $fetched;
+        }
+
+        // Loud refusals. A missing reference here means the local file is the
+        // ONLY copy, which is precisely when deleting would destroy data.
+        $fileReference = trim((string) ($row['file_reference'] ?? ''));
+        if ($fileReference === '') {
+            return new ReclaimOutcome(
+                ReclaimOutcome::REFUSED,
+                ReclaimOutcome::REASON_EMPTY_FILE_REFERENCE,
+            );
+        }
+
+        $docId = (int) ($row['doc_id'] ?? 0);
+        if ($docId <= 0) {
+            return new ReclaimOutcome(
+                ReclaimOutcome::REFUSED,
+                ReclaimOutcome::REASON_INVALID_DOC_ID,
+            );
+        }
+
+        // The index row is now proven durable: non-empty file_reference plus a
+        // positive doc_id is exactly what publishByReference() needs to
+        // re-publish the document with zero uploads.
+        if ($dryRun) {
+            return new ReclaimOutcome(ReclaimOutcome::REFUSED, ReclaimOutcome::REASON_DRY_RUN);
+        }
+
+        if ($unlink === null) {
+            throw new LogicException(
+                'reclaimLocal needs an $unlink callable in the drop-local-after-index policy; src/Teleframe/ never reaches a disk directly',
+            );
+        }
+
+        $deleted = (bool) $unlink($disk, $path);
+
+        return new ReclaimOutcome(
+            $deleted ? ReclaimOutcome::RECLAIMED : ReclaimOutcome::REFUSED,
+            $deleted ? ReclaimOutcome::REASON_DELETED : ReclaimOutcome::REASON_ALREADY_GONE,
+        );
+    }
+
+    /**
      * S11 handler helper: index ONE live update's media into tf_store_media
      * (the TFSTORE1/registry slices reuse this): when the update carries a
      * message with a document and the message's peer is one of this account's

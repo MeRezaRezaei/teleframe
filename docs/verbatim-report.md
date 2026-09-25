@@ -257,3 +257,134 @@ Evidence: `.ledger/final-gates.txt`, `.ledger/fix-{fa,fb,fc,fe,ff,fg}.md`,
 (line 333+). Main tree never written; vendor/ symlink intact; no commits made
 (worktree dirty by design — review + commit in main tree after the other
 agent's cycle lands).
+
+---
+
+# FINAL MANAGEMENT REPORT (2026-09-24) — STOP CONDITION MET
+
+Verbatim goal-driven cycle terminated per skill logic: **three consecutive
+next-goal extraction runs returned "no other goal"** (extractions #1/#2/#3,
+each independently re-verified against docs/verbatim.md + docs/verbatim-goals.md
++ tree reality), AND the verbatim-vs-reality double check passes (every
+verbatim milestone solved and verified end-to-end against reality, or
+explicitly user-owned / stop-condition-owned).
+
+## Goals index — extracted vs completed
+
+| Cycle | Goal | Status | Evidence |
+| --- | --- | --- | --- |
+| I | Full read-only senior inspection + report | ✓ | docs/test-reports/2026-09-22-senior-inspection.md (43 findings) |
+| 2 | Vault-scope /apiws session terminal | ✓ | VaultMtprotoAnswererTest loopback; live resPQ FP 7cdc937b43f4e7a3 2026-09-22 |
+| 3 | Browser-render E2E (server side) | ✓ (server-side) | relay fake-auth-shim evidence; wire probes PASS |
+| 4 | Hot reload + programmatic listen/react | ✓ | observe()/ignore() + HandlerRegistry singleton + Redis-two recon |
+| 5 | Numbered list 1-5 | ✓ | daemon re-seat, bots hot-load, redis-two live proof, cycle-3 server side, docs |
+| 6 | Read-only Laravel-user scoping + fix-all | ✓ | ReadOnlyVaultDispatch (10 tests) + W-01..W-43 fix wave |
+| 7 | Remaining fixes + merge + push + round-2 scan | ✓ | commits 5e7e447c..05e9f3a2 pushed; round-2 report 0 CRITICAL/3 HIGH all FIXED |
+| 8 | Browser-visible E2E render + switch | ◐ USER-OWNED | all server-side prerequisites shipped+proven; visible render + switch UX are the user's in-browser validation (verbatim #4: "you cant validate it without me it needs interaction") |
+| 8a | Endpoint-issued per-user sessions (security fix) | ✓ (server-side) | seed/peek/authKey emission removed (grep clean), 0005 patch deleted, mint rides session, ticket→user binding |
+| 8b | Separation of concerns: package vs Laravel app | ✓ | login page live-verified; teleframe.relay.dispatch-middleware + RelayDispatchContext; session-is-only-credential (mint 201 no-bearer / 401 no-session / dial 101); composer verify 0, smoke 0, harness 3/3 |
+
+## Planned-vs-actual gaps (management-by-exception)
+
+- **GAP-1 (user-owned, not blocking):** `/tg` browser-visible render + account
+  switch UX — the ONLY unchecked cycles (8/8a) reduce to this. Every wire/server
+  prerequisite is proven; the user must log in at http://127.0.0.1:8765/tg and
+  confirm chats load. Verbatim #4 explicitly reserves this interaction for the
+  human; headless probes never decide.
+- **GAP-2 (process):** none. No blocker spoken about or unspoken surfaced
+  during the final extraction runs; all gates exited 0 at the last verified
+  points (composer verify 1790 tests / 29641 assertions / phpstan L5 clean,
+  standalone-smoke exit 0, harness tests 3/3, session-only mint 201, dial 101).
+
+## Stop-condition proof
+
+- Extraction #1 (2026-09-24): NO-OTHER-GOAL — every milestone solved+verified
+  or user-owned/stop-condition-owned. Streak #1/3.
+- Extraction #2 (2026-09-24): NO-OTHER-GOAL — independently re-verified;
+  seed emission grep-clean, 0005 deleted, all 5 requests satisfied. Streak #2/3.
+- Extraction #3 (2026-09-24): NO-OTHER-GOAL — independently re-verified again;
+  policy seam at config:237 confirmed; no genuine NEW-GOAL candidate. Streak 3/3.
+- Double check: every verbatim promise (requests #1-#5) mapped to a
+  check-marked cycle or a user-owned/stop-owned category. PASS.
+
+The static infinite goal is therefore closed exactly once, with this report.
+
+---
+
+# Post-closure archive-completeness amendment (2026-09-25)
+
+Directive E — **"make sure the verbatims are done"** — was independently rechecked after the post-closure 2026-09-25 directives were added.
+
+- **Archive:** 25 dated files exist under `docs/verbatim/`; all 25 have concrete rows in the `docs/verbatim.md` index. The 2026-09-25 snapshot contains the complete eight-directive raw set; derived meaning is labeled separately.
+- **Coverage ledger:** corrected the stale 09-24 boundary counts and recorded 303 entries across 20 message-days through 2026-09-25.
+- **Goal index:** repaired the stale Cycle 13 checkbox; its Wave A–C, commit, and CI evidence already showed completion. Remaining unchecked entries are the explicitly user-owned browser-visible E2E work (Cycles 2/3/8/8a), not missing archive entries.
+- **Fresh local gates (2026-09-25):** `composer verify` — 1977 tests, 30616 assertions, 10 skipped, 0 failures; PHPStan level 5 — no errors; `php bin/standalone-smoke.php` — exit 0; `TELEFRAME_PG=1 vendor/bin/phpunit tests/Pg` — 11 tests, 144 assertions, 0 failures; changed PHP files — no syntax errors; `git diff --check` — clean. PostgreSQL emitted only the known database-collation-version warning.
+- **CI caveat:** GitHub Actions was blocked by billing and GitLab CI remains deferred because credits/server availability are unavailable; no CI run is claimed.
+
+**Directive E status: [x] COMPLETE.**
+
+---
+
+# Security remediation amendment (2026-09-25)
+
+An independent final-extraction agent overrode the "no other goal" verdict: the
+repo had committed a real Telegram session credential inside the verbatim
+archive itself, breaking the 2026-09-24 security directive and the AGENTS.md
+rule that session strings are credentials.
+
+- **Found:** `docs/verbatim/2026-09-14-nf5-schema-remediation-and-progress-rally.md:83,94` — the same 1080-char session value inside a pasted `INSERT` error (sha256 prefix `e11de7e8d857`). 23,350-object scan: only 2 blobs, both versions of that one file.
+- **[x] Redacted in place** with a hashed marker + file-header provenance note; byte delta proves nothing else changed. Working tree clean of the value.
+- **[x] Guard shipped:** `bin/scan-credentials.php` (no deps) fails on session-shaped base64 runs and committed `.env` files, never prints a matched value, runs first inside `composer verify` and as a new `credential-guard` GitLab job; 6 behaviours tested, repo scan clean.
+- **[ ] Open, user-gated:** revoke the session in Telegram (owner-only) and purge the 2 reachable blobs from pushed history (destructive, shared remote). Repo is private, so no public exposure.
+- **Cycle 14 media-hash publish (2026-09-25):** W1 complete. `MediaReference` turns an indexed `tf_store_media` row or wire document into Telegram's `inputDocumentFileLocation`; `TelegramStoreChannel::sendReference()` posts `inputMediaDocument` through the existing scope send seam; `StoreService::publishByReference()` resolves the account-scoped row and delegates with no download/upload/temp file. Missing rows and invalid identities fail loudly. The `TStore` facade method, standalone smoke check, and Plain PHP lockstep test are present. Verification: focused + standalone **38 tests / 107 assertions OK**; standalone smoke exit 0; `composer verify` **1994 tests / 30683 assertions / 10 skipped, PHPStan level 5 no errors, smoke exit 0**; PG **11 tests / 144 assertions OK**; changed PHP lint clean; credential guard clean over 4483 tracked files; `git diff --check` clean. Only the known PG collation-version warning appeared. Cycle 14 is now `[x]`; W2 local reclamation remains an explicit follow-up, not a claimed completion.
+
+**Security wave: [x] SEC-1 + SEC-2 · [ ] SEC-3 (blocked on the user).**
+
+# Cycle 15 amendment — archive repair + self-hosted CI seam (2026-09-25)
+
+**Verbatim slice this answers** (raw, from the archive):
+
+> "you seem to not extract index all verbtaims use the skill to let you know
+> what the fucke you suposed to do"
+
+> "i provided glab comamnd line and codeg mcp to my gitlab both the same place
+> for doing ci things its our self hosted way insted of github limitations"
+
+## Goals index — extracted vs completed
+
+| Goal (from the verbatim) | Status |
+|---|---|
+| Archive completeness + index every verbatim ("extract index all verbtaims") | ✅ check |
+| Generator must not re-commit the SEC-1 credential | ✅ check |
+| Archive must stay byte-for-byte (no whitespace "fixes") | ✅ check |
+| Dispatch prompts must not be archived as the user's words | ✅ check — 148 dropped, all listed for audit |
+| No information lost in the repair | ✅ check — relocated, not deleted |
+| CI is the self-hosted GitLab via `glab` + codeg MCP | ⏸ blocked on **authentication** (owner-actionable) |
+| A real pipeline run on the self-hosted runner | ⏸ blocked by the above |
+
+## Planned vs actual — the gaps
+
+- **Planned:** one extractor, one aggregate archive, one index.
+  **Actual:** the aggregate was rolling, the index skipped 10 curated files, and
+  the subagent filter was a name allow-list that the goal plugin defeats. Three
+  separate defects, not one.
+- **Planned:** a structural way to tell user text from agent text.
+  **Actual:** none exists — opencode records no authorship flag. The honest
+  answer is the two-layer filter plus the audit file, not a clean join.
+- **Planned:** GitLab CI reachable with the provided tooling.
+  **Actual:** the host is up and the config is sound, but `glab`'s token is
+  invalid and the codeg `gitlab` MCP is not connected, so the push and the first
+  pipeline cannot happen. The blocker moved from *billing* to *auth* — it is not
+  the blocker the ledger previously described.
+
+## Evidence
+
+- `php bin/scan-credentials.php` → clean, 4,483 git-tracked files, exit 0.
+- `git diff --check` → clean, exit 0 (with the archive marked `-whitespace`).
+- Regen idempotence: all 21 generated day files and `docs/verbatim.md` are
+  byte-identical when regenerated into a temp dir.
+- Totals: 548 canonical entries, 91 session groups, 21 message-days, 31 files,
+  31 index rows.
+- CI steps run locally as pre-flight: `composer validate --strict` exit 0;
+  credential guard clean; `bin/regenerate` idempotent (two runs, identical
+  trees); `composer verify` run locally.

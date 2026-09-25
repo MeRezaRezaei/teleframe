@@ -38,8 +38,11 @@ use Throwable;
  * (relay-local RSA key from vault_terminal.rsa_key, 2048 bits minimum —
  * W-08) and every RPC is dispatched against the ACTIVE vault account scope
  * (RelayVaultTerminalFactory::dispatch, RelayActiveAccount generation)
- * instead of byte-forwarding to Telegram. The raw-TCP leg always stays the
- * byte proxy; the vault terminal is a browser (/apiws) path.
+ * instead of byte-forwarding to Telegram. auth.exportLoginToken is
+ * AUTHORITATIVE (answers loginTokenSuccess immediately, so the browser's
+ * first auth poll skips the stock QR screen — the ticket already granted
+ * the account at the WS upgrade). The raw-TCP leg always stays the byte
+ * proxy; the vault terminal is a browser (/apiws) path.
  *
  * Auth: the RFC6455 upgrade authenticates nobody, so the vault terminal
  * REQUIRES a one-shot relay ticket (minted by POST accounts/{id}/ticket)
@@ -171,16 +174,23 @@ class RelayCommand extends Command
 
                     return self::FAILURE;
                 }
+                // The vault factory is the single owner of the ACTIVE-account
+                // + scope machine: dispatch() seats the vault terminal on the
+                // current scope.
+                $vaultFactory = ($this->vaultFactoryResolver)();
                 $answerer = new VaultMtprotoAnswerer(
-                    ($this->vaultFactoryResolver)()->dispatch(),
+                    $vaultFactory->dispatch(),
                     $rsaKeyValue,
                     $this->logger,
                 );
                 // W-02: the /apiws upgrade authenticates nobody, so the vault
                 // terminal demands a one-shot relay ticket at the socket —
                 // redeemed once, then the socket is bound to the granted
-                // account for its lifetime.
-                $ticketValidator = static fn (string $ticket): ?int => app(RelayTicketBroker::class)->redeem($ticket);
+                // account (and the minting Laravel user) for its lifetime.
+                // redeemIdentity returns the identity array {account_id,
+                // user_id}; the relay passes it through to the answerer,
+                // which hands it to the dispatch as the policy context.
+                $ticketValidator = static fn (string $ticket): ?array => app(RelayTicketBroker::class)->redeemIdentity($ticket);
             } catch (Throwable $e) {
                 $this->components->error("Vault terminal failed to start: {$e->getMessage()}");
 

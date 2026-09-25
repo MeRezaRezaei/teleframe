@@ -49,7 +49,13 @@ final class ShipDialGoldenTest extends TestCase
     {
         $files = self::migrationFiles(self::SHIP_DIR);
         self::assertGreaterThanOrEqual(16, $files, 'curated dial must have at least 16 migrations (16 curated + 5 app-owned)');
-        self::assertLessThanOrEqual(26, $files, 'curated dial must stay under 26 migrations total');
+        // Bound raised 26 -> 27 by Cycle 17 (2026-09-25): the durable backfill
+        // cursor ledger, tf_backfill_cursors (2026_09_25_000300), is what makes
+        // the "full account history" crawl reach message id 1 across restarts.
+        // The bound is a ratchet against unbounded migration growth, not a
+        // freeze — a new durable truth table legitimately moves it, and the
+        // value must be raised WITH the migration, never by dropping it.
+        self::assertLessThanOrEqual(27, $files, 'curated dial must stay under 27 migrations total');
     }
 
     public function test_shipped_subset_contains_curated_domains(): void

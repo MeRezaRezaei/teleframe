@@ -81,6 +81,7 @@
 ## Session: Quick check-in
 - opencode session id: `ses_f646331a3ffedbVdRWMNeB51YL`
 - agent: `build` · created: 2026-09-13 16:32:22 UTC
+- NOTE: 2 fork copy(ies) with identical content skipped — see coverage ledger (`ses_f3ca7e873ffetxXNgCtFlzOcvA`, `ses_f37140248ffePLQmKWcLjUHPO4`)
 
 `16:32:22 UTC`
 > ping

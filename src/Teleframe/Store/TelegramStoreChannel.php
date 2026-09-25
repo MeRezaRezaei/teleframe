@@ -42,6 +42,7 @@ final class TelegramStoreChannel
         'createChannel',
         'uploadPart',
         'sendDocument',
+        'sendReference',
         'sendMessage',
         'searchMessages',
         'historyPage',
@@ -125,6 +126,9 @@ final class TelegramStoreChannel
      * - createChannel(title, about): array{id, access_hash}
      * - uploadPart(file_id, file_part, total_parts, bytes): array  saveBigFilePart
      * - sendDocument(peer, inputFile, caption): int msg id
+     * - sendReference(peer, media, caption): int msg id  inputMediaDocument
+     *   (Cycle 14: the media array is already inputMediaDocument +
+     *   inputDocumentFileLocation — Telegram already holds the bytes)
      * - sendMessage(peer, text): int msg id
      * - searchMessages(peer, query, limit): list<array{id, name, fetch}>
      * - historyPage(peer, limit, offsetId): list<array{id, name, fetch}>
@@ -186,6 +190,9 @@ final class TelegramStoreChannel
                 ], $caption);
 
                 return self::sentMessageId($scope, $peer, $updates);
+            },
+            'sendReference' => function (array $peer, array $media, string $caption) use ($scope): int {
+                return self::sentMessageId($scope, $peer, $scope->sendMedia($peer, $media, $caption));
             },
             'sendMessage' => fn (array $peer, string $text): int => self::sentMessageId(
                 $scope,
@@ -266,6 +273,33 @@ final class TelegramStoreChannel
         } finally {
             fclose($handle);
         }
+    }
+
+    /**
+     * Post a file Telegram ALREADY holds to another peer by reference
+     * (Cycle 14, verbatim "for posting them in our public channel we just
+     * pass the hash telegram gives"): the message goes out as
+     * inputMediaDocument + inputDocumentFileLocation, so no part is ever
+     * uploaded and no local copy is needed. Returns the sent message id.
+     *
+     * $peer is an explicit inputPeer (the target channel/group — NOT this
+     * bucket's channel): a file_reference is only addressable from the
+     * account that indexed it, which is why publishing across accounts
+     * still goes through the normal re-upload path.
+     *
+     * @param  array<string, mixed>  $peer
+     */
+    public function sendReference(array $peer, MediaReference $reference, string $caption = ''): int
+    {
+        if ((int) ($peer['channel_id'] ?? 0) <= 0) {
+            throw new InvalidArgumentException('reference publish needs a target peer with a positive channel_id');
+        }
+
+        return ($this->api['sendReference'])($peer, [
+            '_' => 'inputMediaDocument',
+            'document' => $reference->toInputDocumentFileLocation(),
+            'force_file' => true,
+        ], $caption);
     }
 
     /**

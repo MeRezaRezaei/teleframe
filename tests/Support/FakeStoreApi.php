@@ -30,6 +30,15 @@ final class FakeStoreApi
 
     public int $uploadPartCalls = 0;
 
+    /**
+     * Every reference send (Cycle 14): {peer, media, caption}. A row here
+     * with uploadPartCalls still at 0 is the proof that publishing an
+     * already-stored file never touched the bytes.
+     *
+     * @var list<array{peer: array<string, mixed>, media: array<string, mixed>, caption: string}>
+     */
+    public array $referenceSends = [];
+
     public int $nextDocumentId = 5000;
 
     /** When true, historyPage keeps returning the same rows (cursor never advances). */
@@ -96,6 +105,23 @@ final class FakeStoreApi
             'sendMessage' => function (array $peer, string $text): int {
                 $id = $this->nextId++;
                 $this->messages[] = ['id' => $id, 'name' => self::firstLine($text), 'doc_id' => null, 'bytes' => null, 'text' => $text];
+
+                return $id;
+            },
+            // Cycle 14: inputMediaDocument + inputDocumentFileLocation — a
+            // NEW message pointing at an existing document, zero uploads.
+            'sendReference' => function (array $peer, array $media, string $caption): int {
+                $this->referenceSends[] = ['peer' => $peer, 'media' => $media, 'caption' => $caption];
+                $docId = (int) ($media['document']['id'] ?? 0);
+                $bytes = $this->documents[$docId] ?? null;
+                $id = $this->nextId++;
+                $this->messages[] = [
+                    'id' => $id,
+                    'name' => $caption !== '' ? self::firstLine($caption) : 'ref-'.$docId,
+                    'doc_id' => $docId,
+                    'bytes' => $bytes,
+                    'text' => null,
+                ];
 
                 return $id;
             },

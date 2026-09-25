@@ -233,6 +233,18 @@ return [
         'vault_terminal' => [
             'enabled' => (bool) env('TF_RELAY_VAULT_TERMINAL', false),
             'rsa_key' => env('TF_RELAY_RSA_KEY', ''),
+            // Host policy plane (container binding, not an env key): bind
+            // `teleframe.relay.dispatch-middleware` to a LIST of callables
+            // `(string $method, array $params, RelayDispatchContext $ctx,
+            // callable $next): array` and the terminal dispatch runs them as
+            // an onion around the vault terminal. $ctx carries the identity
+            // the WS ticket granted at the socket — the vault account_id plus
+            // the Laravel user id captured when the mint route ran
+            // (RelayTicketController binds Auth::id() into the ticket) —
+            // plus the shared ReadOnlyScope. Each middleware decides per RPC
+            // or delegates with $next($method, $params). Unbound (the
+            // default) keeps the historical ReadOnlyVaultDispatch terminal
+            // byte-for-byte.
         ],
     ],
 

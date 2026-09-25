@@ -37,32 +37,45 @@ use Throwable;
  *      server answers with new_session_created (adopting the browser's
  *      session_id and handing it the real salt), and every subsequent
  *      decoded request is dispatched against the VAULT scope via the
- *      injected dispatch callable `(string $method, array $params): array`;
- *      the result is re-encoded as an rpc_result to the browser. auth.*
+ *      injected dispatch callable
+ *      `(string $method, array $params, ?array $ticketGrant): array`; the
+ *      result is re-encoded as an rpc_result to the browser. auth.*
  *      methods are answered LOCALLY (never forwarded to the vault), so the
  *      stock QR/phone flow can never mint a token or SMS against the real
  *      account and the vault can never be logged out through the client.
  *      A per-method local-answer table manufactures the client-auth
- *      primitives (loginToken / loginTokenSuccess / auth.authorization /
- *      boolTrue / accountDaysTTL / Vector<User>) so the browser observes the
- *      vault identity as ALREADY AUTHORIZED — the fake self user is hand-
- *      packed with the browser's constructor id (user#b1b8cc83, the vendored
- *      gramjs layer) because the local registry carries user#31774388 (the
- *      layer-227 wire id the vault client needs).
+ *      primitives (loginTokenSuccess / auth.authorization / boolTrue /
+ *      accountDaysTTL / Vector<User>) so the browser observes the vault
+ *      identity as ALREADY AUTHORIZED — auth.exportLoginToken is
+ *      AUTHORITATIVE (it answers loginTokenSuccess immediately, so the
+ *      browser's very first auth poll skips the stock QR screen) and the
+ *      fake self user is hand-packed with the browser's constructor id
+ *      (user#b1b8cc83, the vendored gramjs layer) because the local registry
+ *      carries user#31774388 (the layer-227 wire id the vault client needs).
  *
  * The dispatch callable is exactly what RelayVaultTerminalFactory::dispatch()
  * builds for RelayCommand -- so the same WS session re-seats onto whichever
  * vault account is ACTIVE (RelayActiveAccount generation) on the next RPC.
+ *
+ * Endpoint-session model (verbatim request #4): EVERY dial runs the
+ * transparent DH below — the browser seats a fresh relay-local auth key per
+ * connection against OUR endpoint (the ticket already granted the vault
+ * account at the WS upgrade), so each Laravel user gets a SEPARATE NEW
+ * session and the real vault authKey never leaves the server. There is no
+ * seeded-dial path: a browser can present no vault auth_key_id because the
+ * vault authKey can never be seeded to the client in any payload.
  *
  * Silent by default (NullLogger), PSR-3 metadata only. Zero regex: string
  * functions / unpack only, per the src/Core discipline.
  *
  * Auth (W-02): the answerer only runs the vault session for sockets the
  * WebSocketRelayServer authenticated with a one-shot relay ticket — the 6th
- * invoke argument is the granted account id. `$ticketRequired` defaults to
- * true: an invoke with no granted id (no validator configured on the relay,
- * or a socket that slipped past the gate) is closed immediately as a
- * protocol error, before any DH step or non-auth RPC dispatch can run.
+ * invoke argument is the granted session (a bare account id, or an identity
+ * array {account_id, user_id} so the terminal's dispatch policy sees the
+ * Laravel user behind the ticket). `$ticketRequired` defaults to true: an
+ * invoke with no granted session (no validator configured on the relay, or
+ * a socket that slipped past the gate) is closed immediately as a protocol
+ * error, before any DH step or non-auth RPC dispatch can run.
  */
 final class VaultMtprotoAnswerer
 {
@@ -79,7 +92,7 @@ final class VaultMtprotoAnswerer
     /** accountDaysTTL handed to account.getAccountTtl. */
     private const ACCOUNT_TTL_DAYS = 365;
 
-    /** @var callable(string, array<string, mixed>): array<string, mixed> */
+    /** @var callable(string, array<string, mixed>, array{account_id: int, user_id: int|string|null}|null): array<string, mixed> */
     private $dispatch;
 
     private LoggerInterface $logger;
@@ -105,28 +118,44 @@ final class VaultMtprotoAnswerer
      * @param  resource  $client  the WebSocket client socket (post-handshake)
      * @param  string  $lead  decrypted-at-64 payload bytes that arrived with
      *                        the 64-byte header
-     * @param  int|null  $ticketAccountId  the account id granted by the one-shot
-     *                                     relay ticket the relay redeemed at the
-     *                                     WS upgrade (null = no validator was
-     *                                     configured). When $ticketRequired is
-     *                                     true, null closes the socket with a
-     *                                     protocol error before anything runs.
+     * @param  int|array{account_id: int, user_id: int|string|null}|null  $ticketGrant
+     *                                                                                  the granted session from the one-shot relay
+     *                                                                                  ticket the relay redeemed at the WS upgrade: a
+     *                                                                                  bare account id (legacy validators) or an
+     *                                                                                  identity array {account_id, user_id} (null = no
+     *                                                                                  validator was configured). When $ticketRequired
+     *                                                                                  is true, null closes the socket with a protocol
+     *                                                                                  error before anything runs.
      */
-    public function __invoke($client, Obfuscated2Cipher $cipher, string $lead, int $dcId, string $protocol, ?int $ticketAccountId = null): void
+    public function __invoke($client, Obfuscated2Cipher $cipher, string $lead, int $dcId, string $protocol, int|array|null $ticketGrant = null): void
     {
-        if ($this->ticketRequired && ($ticketAccountId === null || $ticketAccountId < 1)) {
+        $grant = self::normalizeTicketGrant($ticketGrant);
+        if ($this->ticketRequired && $grant === null) {
             $this->logger->warning('teleframe.mtproto.answerer.refused.unauthenticated');
 
             return;
         }
 
         $link = new WebSocketObfuscated2Link($client, $cipher, $lead, $this->logger);
+
         $buffer = '';
         $phase = 'handshake';
+        $authKey = null;
 
         try {
-            $handshake = new ServerDhHandshake($this->rsaPrivateKeyPem, $this->logger);
+            $frame = $this->nextFrame($link, $buffer);
+            if ($frame === null) {
+                return;
+            }
 
+            // Endpoint-session dial: the first envelope is a transparent DH
+            // message (auth_key_id zero). Seat a relay-local key through
+            // ServerDhHandshake — the browser's own fresh per-connection
+            // session, minted against OUR endpoint. The vault authKey never
+            // leaves the server, so there is no seeded (already-encrypted)
+            // dial path by construction.
+            $handshake = new ServerDhHandshake($this->rsaPrivateKeyPem, $this->logger);
+            $this->serveTransparent($link, $handshake, $frame);
             while ($handshake->state() !== 'seated') {
                 $frame = $this->nextFrame($link, $buffer);
                 if ($frame === null) {
@@ -136,6 +165,7 @@ final class VaultMtprotoAnswerer
             }
 
             $authKey = (string) $handshake->authKey();
+
             $session = null;
             $phase = 'session';
 
@@ -161,19 +191,22 @@ final class VaultMtprotoAnswerer
                     $link->writePlain(FrameCodec::wrapAbridgedPayload($session->serverSessionCreated()));
                 }
 
-                $this->serveEncrypted($link, $session, $frame);
+                $this->serveEncrypted($link, $session, $frame, $grant);
             }
         } catch (RuntimeException $e) {
             $this->logger->debug('teleframe.mtproto.answerer.closed', [
                 'phase' => $phase,
                 'exception' => $e::class,
+                'message' => $e->getMessage(),
             ]);
         } finally {
             $link->close();
         }
     }
 
-    /** One DH round-trip: plain envelope in, plain envelope out. */
+    /**
+     * One DH round-trip: plain envelope in, plain envelope out.
+     */
     private function serveTransparent(WebSocketObfuscated2Link $link, ServerDhHandshake $handshake, string $frame): void
     {
         $body = PlainConnection::parsePlainEnvelope($frame);
@@ -193,7 +226,7 @@ final class VaultMtprotoAnswerer
     }
 
     /** One encrypted envelope: decode, dispatch, answer; ack the batch. */
-    private function serveEncrypted(WebSocketObfuscated2Link $link, MtprotoServerSession $session, string $frame): void
+    private function serveEncrypted(WebSocketObfuscated2Link $link, MtprotoServerSession $session, string $frame, ?array $grant): void
     {
         $requests = $session->decodeRequest($frame);
         $acked = [];
@@ -209,8 +242,20 @@ final class VaultMtprotoAnswerer
                 continue;
             }
 
+            // Transport-level service traffic is local by construction:
+            // msgs_ack acknowledges THIS relay's own server-side message ids
+            // (new_session_created / rpc_result) — forwarding it upstream as
+            // an RPC would make it the first-call on a fresh upstream session
+            // and die with an upstream EOF. A client pong (reply to a relay
+            // ping) is symmetrical. Both are still counted in the batch ack.
+            if ($method === 'msgs_ack' || $method === 'pong') {
+                $this->logger->debug('teleframe.mtproto.answerer.service.local', ['method' => $method]);
+
+                continue;
+            }
+
             $link->writePlain(FrameCodec::wrapAbridgedPayload(
-                $session->encodeResponse($msgId, $method, $this->answerMethod($method, $request['params'])),
+                $session->encodeResponse($msgId, $method, $this->answerMethod($method, $request['params'], $grant)),
             ));
         }
 
@@ -223,25 +268,35 @@ final class VaultMtprotoAnswerer
      * Maps one decoded RPC to a decoded result array. A per-method local-
      * answer table (keyed by exact method string, never regex) manufactures
      * the client-auth primitives so the browser observes the vault identity
-     * as ALREADY AUTHORIZED: the QR handout (auth.loginToken), the already-
-     * authorized hook (auth.loginTokenSuccess / auth.authorization carrying
-     * the fake self user), the multi-DC handoff, the heartbeat Bool, and the
-     * self fetch (root Vector<User> of the fake self user). every OTHER
-     * auth.* keeps the historical Bool answer so the stock login flow can
-     * never mint a token or SMS against the real account and the vault can
-     * never be logged out. Everything else goes to the vault dispatch, which
-     * is what makes checkAuthorization (updates.getState / help.getConfig)
-     * observe the vault identity as already-authenticated. A failed vault
-     * dispatch is surfaced as an rpc_error so GramJS handles it instead of
-     * hanging.
+     * as ALREADY AUTHORIZED: auth.exportLoginToken is AUTHORITATIVE (the
+     * already-authorized loginTokenSuccess hook — see importLoginTokenAnswer
+     * — so the browser's very first auth poll transitions straight to
+     * authorized and never parks on the stock QR screen), auth.importLoginToken
+     * / auth.importAuthorization answer the already-authorized hook, the
+     * multi-DC handoff ships the exported fake identity, and the heartbeat
+     * Bool + self fetch (root Vector<User> of the fake self user) complete
+     * the table. Every OTHER auth.* keeps the historical Bool answer so the
+     * stock login flow can never mint a token or SMS against the real account
+     * and the vault can never be logged out. Everything else goes to the vault
+     * dispatch, which is what makes checkAuthorization (updates.getState /
+     * help.getConfig) observe the vault identity as already-authenticated. A
+     * failed vault dispatch is surfaced as an rpc_error so GramJS handles it
+     * instead of hanging.
      *
      * @param  array<string, mixed>  $params
+     * @param  array{account_id: int, user_id: int|string|null}|null  $grant
+     *                                                                        the normalized
+     *                                                                        ticket grant
+     *                                                                        (account + user)
+     *                                                                        handed through to
+     *                                                                        the dispatch for
+     *                                                                        the connection
      * @return array<string, mixed>
      */
-    private function answerMethod(string $method, array $params): array
+    private function answerMethod(string $method, array $params, ?array $grant): array
     {
         $local = match ($method) {
-            'auth.exportLoginToken' => $this->exportLoginTokenAnswer(),
+            'auth.exportLoginToken' => $this->importLoginTokenAnswer(),
             'auth.importLoginToken' => $this->importLoginTokenAnswer(),
             'auth.importAuthorization' => $this->importAuthorizationAnswer(),
             'auth.exportAuthorization' => $this->exportAuthorizationAnswer(),
@@ -267,7 +322,7 @@ final class VaultMtprotoAnswerer
         }
 
         try {
-            $result = ($this->dispatch)($method, $params);
+            $result = ($this->dispatch)($method, $params, $grant);
         } catch (Throwable $e) {
             $this->logger->error('teleframe.mtproto.answerer.dispatch.failed', [
                 'method' => $method,
@@ -292,26 +347,15 @@ final class VaultMtprotoAnswerer
     }
 
     /**
-     * QR handout: auth.loginToken {expires, token}. Fresh random token — the
-     * very next importLoginToken returns loginTokenSuccess, so whichever
-     * conveyor reaches the "already authorized" hook resolves to the vault
-     * identity without a real scan or SMS.
-     *
-     * @return array<string, mixed>
-     */
-    private function exportLoginTokenAnswer(): array
-    {
-        return [
-            '_' => 'auth.loginToken',
-            'expires' => time() + 60,
-            'token' => random_bytes(32),
-        ];
-    }
-
-    /**
      * The "already authorized" hook: auth.loginTokenSuccess carrying an
      * auth.authorization whose user is the fake vault self. Auth flows that
      * import a login token observe an authorized account immediately.
+     *
+     * Also the AUTHORITATIVE answer to auth.exportLoginToken (verbatim
+     * request #4): the browser's first auth poll skips the stock QR/phone
+     * screen entirely — the ticket already granted the account and this
+     * endpoint is authoritative, so authorization is conceded up front
+     * instead of handing out a login token.
      *
      * @return array<string, mixed>
      */
@@ -485,6 +529,44 @@ final class VaultMtprotoAnswerer
     private static function serverSalt(): int
     {
         return random_int(1, PHP_INT_MAX);
+    }
+
+    /**
+     * Normalize a raw ticket grant into a canonical identity array, or null
+     * when the grant cannot name an account. A bare int (the historical
+     * validator shape) binds no user; an identity array {account_id, user_id}
+     * carries the Laravel user captured at mint time. An int below 1, an
+     * array whose account_id is missing or below 1, or any other shape is
+     * refused.
+     *
+     * @return array{account_id: int, user_id: int|string|null}|null
+     */
+    public static function normalizeTicketGrant(int|array|null $grant): ?array
+    {
+        if (is_int($grant)) {
+            return $grant >= 1 ? ['account_id' => $grant, 'user_id' => null] : null;
+        }
+
+        if (! is_array($grant)) {
+            return null;
+        }
+
+        $accountId = isset($grant['account_id']) && is_int($grant['account_id'])
+            ? $grant['account_id']
+            : null;
+        if ($accountId === null || $accountId < 1) {
+            return null;
+        }
+
+        $userId = $grant['user_id'] ?? null;
+        if (! is_int($userId) && ! is_string($userId)) {
+            $userId = null;
+        }
+        if (is_string($userId) && $userId === '') {
+            $userId = null;
+        }
+
+        return ['account_id' => $accountId, 'user_id' => $userId];
     }
 
     /**

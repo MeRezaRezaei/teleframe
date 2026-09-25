@@ -201,10 +201,27 @@ Fetched pages are stored through the P2 ingest surface (`ingest`, not
 route-deduped — history pages are one-shot fetches).
 
 **v1 is report-only**: per-peer lines print `{messages, requests,
-offset_id, status}` and the summary totals them; the offset cursor and
-queue state are NOT persisted — re-run resumes manually from the
-reported `offset_id` (`--peer` cursors as CLI options land with the
-Phase 4 persistence story).
+offset_id, status}` and the summary totals them.
+
+**Durable cursors (Cycle 17)**: the offset cursor and queue state ARE
+persisted now. One `tf_backfill_cursors` row per `{account_id, peer_key}`
+records how far each dialog's history crawl has walked (`offset_id`),
+how many runs it has failed (`attempts`), and whether it finished
+(`status` active|complete|dead). Re-running `teleframe:backfill` RESUMES
+from the stored offset instead of re-crawling from the top, and a peer
+already `complete` or `dead` is not re-crawled. That is what lets a
+throttled walk (FLOOD_WAIT_27 mid-enumeration is routine) reach message
+id 1.
+
+- Telegram history walks **DESC**, so the resume cursor is the OLDEST
+  (smallest) id and it *decreases* as the crawl goes deeper; the store
+  keeps the minimum so a rewind can't restart the crawl.
+- The ledger is durable by default: the command requires the
+  `teleclient.backfill.cursor-store` binding and throws loudly if it is
+  absent, so "no ledger" is never silently mistaken for "a fresh crawl".
+  Pass `--no-persist` to keep cursors in memory only (explicit opt-out;
+  progress is lost on exit). `--restart` forgets every cursor for the
+  account to crawl from offset 0 again.
 
 ## Tenancy
 

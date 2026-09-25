@@ -36,11 +36,31 @@ use RuntimeException;
  * A's OWN generation changes — a switch in tenant B writes a different PSR-16
  * key and never pivots this terminal. With no scope (the provider's shared
  * singleton) the factory preserves the legacy global behavior exactly.
+ *
+ * Relay dispatch middlewares: a host may inject a list of policy middlewares
+ * via the constructor (the provider resolves the container binding
+ * `teleframe.relay.dispatch-middleware`, see the key constant). Each middleware
+ * is an onion layer around the terminal dispatch — it receives the method,
+ * params, a per-connection RelayDispatchContext (account + Laravel user
+ * granted by the WS ticket, plus the read-only scope) and the next callable.
+ * With NO middlewares the dispatch is byte-for-byte the historical
+ * ReadOnlyVaultDispatch/raw terminal; middlewares only come into play when a
+ * host binds them.
  */
 final class RelayVaultTerminalFactory
 {
+    /**
+     * Service-container key hosting the relay dispatch middlewares: a list of
+     * callables `(string $method, array $params, RelayDispatchContext $ctx, callable $next): array`.
+     * The provider binds it to an empty list by default — host override wins.
+     */
+    public const DISPATCH_MIDDLEWARE_KEY = 'teleframe.relay.dispatch-middleware';
+
     /** @var Closure(string, mixed): mixed */
     private readonly Closure $config;
+
+    /** @var list<callable(string, array<string, mixed>, RelayDispatchContext, callable): array<string, mixed>> */
+    private readonly array $dispatchMiddlewares;
 
     private ?AccountRelay $relay = null;
 
@@ -57,6 +77,11 @@ final class RelayVaultTerminalFactory
      * @param  string|null  $scope  optional tenant/peer scope narrowing the
      *                              ACTIVE-context reads (W-09); null keeps the
      *                              legacy global behavior
+     * @param  list<callable(string $method, array<string, mixed> $params, RelayDispatchContext $ctx, callable $next): array<string, mixed>>|null  $dispatchMiddlewares
+     *                                                                                                                                                                   optional policy onion around the terminal dispatch; each middleware
+     *                                                                                                                                                                   sees the per-connection RelayDispatchContext (ticket-granted account +
+     *                                                                                                                                                                   Laravel user + read-only scope) and delegates through $next. Empty
+     *                                                                                                                                                                   (default) keeps the historical dispatch byte-for-byte.
      */
     public function __construct(
         private readonly RelayFactory $factory,
@@ -65,8 +90,10 @@ final class RelayVaultTerminalFactory
         ?callable $config = null,
         private readonly ?ReadOnlyScope $readOnlyScope = null,
         private readonly ?string $scope = null,
+        ?array $dispatchMiddlewares = null,
     ) {
         $this->config = Closure::fromCallable($config ?? static fn (string $key, mixed $default = null): mixed => config($key, $default));
+        $this->dispatchMiddlewares = $dispatchMiddlewares ?? [];
     }
 
     /**
@@ -101,11 +128,20 @@ final class RelayVaultTerminalFactory
      * (Laravel-user session) is enforced against the READ-ONLY allow-list,
      * while an unmarked scope passes every RPC through unchanged.
      *
-     * @return callable(string $method, array<string, mixed> $params): array<string, mixed>
+     * With NO middlewares the returned callable IS the historical one: the
+     * raw closure (or its ReadOnlyVaultDispatch wrapper) — byte-for-byte
+     * backward compatible, receiving `(string $method, array $params)`.
+     * When middlewares are injected, the returned callable additionally
+     * accepts a third `$ticketGrant` argument (the normalized WS-ticket grant
+     * the answerer threaded into the dispatch) and runs every middleware in
+     * order as an onion around the terminal: each middleware decides or
+     * delegates with `$next($method, $params)`.
+     *
+     * @return callable(string $method, array<string, mixed> $params, (array{account_id: int, user_id: int|string|null}|null) $ticketGrant): array<string, mixed>
      */
     public function dispatch(): callable
     {
-        $inner = function (string $method, array $params): array {
+        $inner = function (string $method, array $params, ?array $ticketGrant = null): array {
             $ctx = $this->currentContext();
             $generation = $this->currentGenerationScoped();
 
@@ -145,11 +181,34 @@ final class RelayVaultTerminalFactory
             return $reply->params;
         };
 
-        if ($this->readOnlyScope === null) {
-            return $inner;
+        $terminal = $inner;
+        if ($this->readOnlyScope !== null) {
+            $terminal = new ReadOnlyVaultDispatch($inner, $this->readOnlyScope);
         }
 
-        return new ReadOnlyVaultDispatch($inner, $this->readOnlyScope);
+        if ($this->dispatchMiddlewares === []) {
+            return $terminal;
+        }
+
+        // Policy onion: each middleware gets the per-connection context
+        // (ticket-granted account + Laravel user + read-only scope) and a
+        // $next it may call to continue. The outermost callable is the one
+        // the answerer invokes — it still accepts the historical 2-arg form,
+        // and the optional 3rd grant is normalized into the context.
+        $middlewares = $this->dispatchMiddlewares;
+        $readOnlyScope = $this->readOnlyScope;
+
+        return static function (string $method, array $params, ?array $ticketGrant = null) use ($terminal, $middlewares, $readOnlyScope): array {
+            $context = RelayDispatchContext::fromTicketGrant($ticketGrant, $readOnlyScope);
+
+            $chain = $terminal;
+            foreach (array_reverse($middlewares) as $middleware) {
+                $next = $chain;
+                $chain = static fn (string $m, array $p): array => $middleware($m, $p, $context, $next);
+            }
+
+            return $chain($method, $params);
+        };
     }
 
     /**

@@ -58,6 +58,40 @@ final class FetchQueue
         $this->pending[] = $peer;
     }
 
+    /**
+     * Restore a peer's CROSS-RUN attempt count (Cycle 17, verbatim
+     * 2026-09-16: "i need the full acount hsitory in my database").
+     *
+     * Before this, a peer's attempts lived only in this object, so a new
+     * command invocation started every peer at 0 and docs/bus.md's "dead-letter
+     * after 5 attempts across runs" was not what the code did. A peer restored
+     * at or past MAX_ATTEMPTS is dead-lettered IMMEDIATELY rather than granted
+     * a fresh budget of lives — otherwise restoring the ledger would still lose
+     * the attempt history it exists to keep.
+     *
+     * Unknown peers are ignored, matching push(): seeding must never invent a
+     * job the caller did not ask for.
+     */
+    public function seed(string $peer, int $attempts, string $deadReason = ''): void
+    {
+        if (! isset($this->attempts[$peer]) || $attempts <= 0) {
+            return;
+        }
+
+        if ($attempts >= self::MAX_ATTEMPTS) {
+            $this->attempts[$peer] = $attempts;
+            $this->dead[$peer] = $deadReason !== '' ? $deadReason : 'restored-exhausted';
+            $this->pending = array_values(array_filter(
+                $this->pending,
+                static fn (string $queued): bool => $queued !== $peer,
+            ));
+
+            return;
+        }
+
+        $this->attempts[$peer] = $attempts;
+    }
+
     /** Claim the next pending peer (FIFO), or null when the queue is empty. */
     public function pop(): ?string
     {

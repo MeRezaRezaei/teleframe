@@ -1,8 +1,9 @@
 # GitLab CI mirror of the former GitHub Actions pipeline
 # (run-tests.yml was replaced 2026-09-25 after GitHub billing blocked runners).
 
-# Three stages, matching the old jobs:
-#   verify  -> composer validate + composer verify (phpunit + phpstan + smoke)
+# Four stages, matching the old jobs:
+#   guard   -> credential guard (no committed session strings / .env files)
+#   verify  -> composer validate + composer verify (guard + phpunit + phpstan + smoke)
 #              on the supported PHP matrix (P8.3 / P8.4)
 #   regen   -> regeneration idempotence (two temp runs, byte-identical) +
 #              committed-artifact drift check + Schema/DataCore suites
@@ -10,6 +11,7 @@
 #              generated set) against a postgres:17 service
 
 stages:
+  - guard
   - verify
   - regen
   - pg
@@ -32,6 +34,14 @@ cache:
   key: "$CI_COMMIT_REF_SLUG"
   paths:
     - ~/.composer/cache/
+
+credential-guard:
+  stage: guard
+  image: php:8.4-cli
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends git >/dev/null
+  script:
+    - php bin/scan-credentials.php
 
 verify:8.3:
   <<: *php-setup

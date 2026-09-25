@@ -6,8 +6,10 @@ namespace MeRezaRezaei\Teleframe\Laravel\Console;
 
 use Illuminate\Console\Command;
 use MeRezaRezaei\Teleframe\Backfill\BackfillWorker;
+use MeRezaRezaei\Teleframe\Backfill\CursorStoreContract;
 use MeRezaRezaei\Teleframe\Backfill\DialogDiscovery;
 use MeRezaRezaei\Teleframe\Backfill\FetchQueue;
+use MeRezaRezaei\Teleframe\Backfill\MemoryCursorStore;
 use MeRezaRezaei\Teleframe\Core\Exceptions\Rpc\FloodWaitException;
 use MeRezaRezaei\Teleframe\Core\Services\UserAccountScope;
 use RuntimeException;
@@ -49,13 +51,24 @@ final class BackfillCommand extends Command
     /** Container seam: callable(int $accountId): callable(list<array<string, mixed>>): array<string, mixed>. */
     public const INGESTER_KEY = 'teleclient.backfill.ingester';
 
+    /**
+     * Container seam: callable(int $accountId): CursorStoreContract (Cycle 17).
+     * The durable per-peer cursor + attempt ledger, so a throttled crawl
+     * RESUMES instead of restarting every peer at offset 0 and never reaching
+     * message id 1. Unbound is a LOUD failure, never a silent fallback to a
+     * fresh crawl: --no-persist is the explicit opt-out.
+     */
+    public const CURSOR_STORE_KEY = 'teleclient.backfill.cursor-store';
+
     protected $signature = 'teleframe:backfill
         {--account= : Telegram account id (tenant) the history lands under}
         {--peer=* : Peer to backfill (repeatable: "@username", numeric id, "-100...")}
         {--full : Discover EVERY dialog and backfill each down to message id 1}
         {--discover : Enumerate and print every dialog, then stop (no crawl, no writes)}
         {--state : Print the account update state (updates.getState) first}
-        {--budget=25 : Per-run request budget — the headroom rule halves it}';
+        {--budget=25 : Per-run request budget — the headroom rule halves it}
+        {--no-persist : Keep cursors in memory only (explicit opt-out: progress is LOST on exit)}
+        {--restart : Forget every durable cursor for this account and crawl from offset 0 again}';
 
     protected $description = 'Quota-aware history backfill into the P2 truth (fetch queue + offset cursor per peer)';
 
@@ -138,9 +151,59 @@ final class BackfillCommand extends Command
      */
     private function runQueue(int $accountId, array $keys, array $inputPeers, UserAccountScope $scope, bool $full): int
     {
+        // Cycle 17: resolve the durable ledger FIRST, and drop peers it already
+        // marks terminal BEFORE they reach the queue. Filtering after the queue
+        // is built would still crawl them (the queue would pop them), which is
+        // the bug the terminal filter must prevent.
+        $store = $this->resolveCursorStore($accountId);
+        $terminal = $store->terminalPeers($accountId);
+
+        if ($this->option('restart')) {
+            foreach (array_keys($terminal) as $peerKey) {
+                $store->forget($accountId, (string) $peerKey);
+            }
+            $terminal = [];
+        }
+
         $queue = new FetchQueue;
+        $queued = 0;
         foreach ($keys as $key) {
+            if (isset($terminal[$key])) {
+                continue; // complete or dead in the ledger: never re-crawled
+            }
             $queue->push($key);
+            $queued++;
+        }
+
+        if ($this->option('restart')) {
+            $this->info('--restart: durable cursors forgotten; every peer walks from offset 0.');
+        }
+
+        if ($queued === 0) {
+            $this->info(sprintf(
+                'backfill account=%d — all %d peer(s) already terminal in the cursor ledger (nothing to crawl)',
+                $accountId,
+                count($terminal),
+            ));
+
+            return 0;
+        }
+
+        // Restore cross-run cursors and attempt counts for the queued peers.
+        /** @var array<string, int> peer => resume offset_id */
+        $cursors = [];
+        foreach ($store->cursorsFor($accountId) as $peerKey => $row) {
+            $peerKey = (string) $peerKey;
+            if (isset($terminal[$peerKey])) {
+                continue; // finished or exhausted: never re-crawled silently
+            }
+
+            $cursors[$peerKey] = (int) ($row['offset_id'] ?? 0);
+            $queue->seed($peerKey, (int) ($row['attempts'] ?? 0), (string) ($row['reason'] ?? ''));
+        }
+
+        if ($this->option('restart')) {
+            $cursors = []; // rows were already forgotten above; crawl from 0
         }
 
         $worker = new BackfillWorker(
@@ -150,8 +213,6 @@ final class BackfillCommand extends Command
 
         $ingester = $this->resolveIngester()($accountId);
 
-        /** @var array<string, int> $cursors peer => resume offset_id */
-        $cursors = [];
         $messages = 0;
         $requests = 0;
         $done = 0;
@@ -201,6 +262,14 @@ final class BackfillCommand extends Command
 
             if ($result['status'] === 'done') {
                 $queue->complete($peer);
+                $store->upsertCursor($accountId, [
+                    'peer_key' => $peer,
+                    'offset_id' => $result['offset_id'],
+                    'attempts' => 0,
+                    'status' => CursorStoreContract::STATUS_COMPLETE,
+                    'reason' => '',
+                    'last_offset_at_unix' => time(),
+                ]);
                 $done++;
 
                 continue;
@@ -210,6 +279,17 @@ final class BackfillCommand extends Command
                 // attempts++ for the cross-run ledger — dead-lettered after
                 // 5 runs (FetchQueue::MAX_ATTEMPTS); this run moves on.
                 $queue->fail($peer, (string) $result['reason']);
+                $store->upsertCursor($accountId, [
+                    'peer_key' => $peer,
+                    'offset_id' => $result['offset_id'],
+                    // Read the queue's own count: the run may have been seeded
+                    // with prior attempts, so $attempts++ from the local var
+                    // would reset a peer at 1 every invocation.
+                    'attempts' => $queue->attemptsFor($peer),
+                    'status' => CursorStoreContract::STATUS_DEAD,
+                    'reason' => (string) $result['reason'],
+                    'last_offset_at_unix' => time(),
+                ]);
                 $deadPeers[$peer] = true;
                 $dead++;
 
@@ -219,8 +299,19 @@ final class BackfillCommand extends Command
             // status === 'budget'
             if (! $full) {
                 $queue->requeue($peer);
+                // Cycle 17: a budget stop is the NORMAL case, not an error —
+                // persist the cursor now so the NEXT invocation resumes here
+                // instead of re-fetching this whole page from offset 0.
+                $store->upsertCursor($accountId, [
+                    'peer_key' => $peer,
+                    'offset_id' => $result['offset_id'],
+                    'attempts' => $queue->attemptsFor($peer),
+                    'status' => CursorStoreContract::STATUS_ACTIVE,
+                    'reason' => '',
+                    'last_offset_at_unix' => time(),
+                ]);
 
-                break; // budget: the peer stays queued at the front; the next run resumes from the reported offset_id
+                break; // budget: the peer stays queued at the front; the next run resumes from the persisted offset_id
             }
 
             // Full mode: move to the back and keep going. A pass that fetched
@@ -231,6 +322,20 @@ final class BackfillCommand extends Command
             }
 
             $queue->requeueBack($peer);
+
+            // Write through on every requeue: --full is the mode that actually
+            // gets interrupted by FLOOD_WAIT_27 mid-enumeration, so this is the
+            // line that decides whether the crawl can ever reach id 1.
+            $store->upsertCursor($accountId, [
+                'peer_key' => $peer,
+                'offset_id' => $result['offset_id'],
+                'attempts' => $queue->attemptsFor($peer),
+                'status' => $deadPeers[$peer] ?? false
+                    ? CursorStoreContract::STATUS_DEAD
+                    : CursorStoreContract::STATUS_ACTIVE,
+                'reason' => $deadPeers[$peer] ?? false ? 'stalled-no-progress' : '',
+                'last_offset_at_unix' => time(),
+            ]);
 
             if (++$sweeps > 1_000_000) {
                 break; // absolute guard against a pathological cursor
@@ -337,6 +442,56 @@ final class BackfillCommand extends Command
         }
 
         return $factory(...);
+    }
+
+    /**
+     * Resolve the durable cursor ledger (Cycle 17).
+     *
+     * --no-persist is the ONLY way to get a non-durable store, and it says so
+     * out loud. An unbound seam throws rather than quietly handing back a
+     * MemoryCursorStore, because "no ledger" is indistinguishable from "a fresh
+     * crawl" in the output — which is precisely the silent data-loss shape that
+     * made the full history unreachable in the first place.
+     */
+    private function resolveCursorStore(int $accountId): CursorStoreContract
+    {
+        if ($this->option('no-persist')) {
+            $this->warn('--no-persist: cursors stay in memory, so this run\'s progress is LOST on exit.');
+
+            return new MemoryCursorStore;
+        }
+
+        if (! $this->getLaravel()->bound(self::CURSOR_STORE_KEY)) {
+            throw new RuntimeException(sprintf(
+                '%s is not bound. The backfill cursor ledger is what lets a throttled crawl RESUME '
+                .'and reach message id 1 (verbatim 2026-09-16: "i need the full acount hsitory in my '
+                .'database"). Bind it to a callable(int): %s, or pass --no-persist to opt out '
+                .'explicitly and accept that progress is lost on exit.',
+                self::CURSOR_STORE_KEY,
+                CursorStoreContract::class,
+            ));
+        }
+
+        $factory = $this->getLaravel()->make(self::CURSOR_STORE_KEY);
+
+        if (! is_callable($factory) || is_string($factory)) {
+            throw new RuntimeException(
+                self::CURSOR_STORE_KEY.' must bind a callable(int): '.CursorStoreContract::class,
+            );
+        }
+
+        $store = $factory($accountId);
+
+        if (! $store instanceof CursorStoreContract) {
+            throw new RuntimeException(sprintf(
+                '%s factory must return a %s, got %s',
+                self::CURSOR_STORE_KEY,
+                CursorStoreContract::class,
+                get_debug_type($store),
+            ));
+        }
+
+        return $store;
     }
 
     private function configInt(string $key, int $fallback): int

@@ -6,7 +6,9 @@ namespace MeRezaRezaei\Teleframe\Tests\Laravel\Services;
 
 use MeRezaRezaei\Teleframe\Control\RelayContext;
 use MeRezaRezaei\Teleframe\Handler\InMemoryCache;
+use MeRezaRezaei\Teleframe\Laravel\Services\ReadOnlyScope;
 use MeRezaRezaei\Teleframe\Laravel\Services\RelayActiveAccount;
+use MeRezaRezaei\Teleframe\Laravel\Services\RelayDispatchContext;
 use MeRezaRezaei\Teleframe\Laravel\Services\RelayFactory;
 use MeRezaRezaei\Teleframe\Laravel\Services\RelaySessionResolver;
 use MeRezaRezaei\Teleframe\Laravel\Services\RelayVaultTerminalFactory;
@@ -123,6 +125,66 @@ final class RelayVaultTerminalFactoryTest extends TestCase
         $this->expectExceptionMessage('teleframe.relay.vault_terminal.rsa_key is unset');
 
         $vaultTerminal->rsaPrivateKey();
+    }
+
+    public function test_dispatch_middleware_sees_the_ticket_context_and_can_abort_without_the_terminal(): void
+    {
+        $client = new VaultStubClient;
+        [$factory, $active] = $this->relayHarness($client, $client);
+        $active->switchTo(new RelayContext(accountId: 11, dcId: 2, label: 'eve'));
+
+        $seen = [];
+        $middleware = static function (string $method, array $params, RelayDispatchContext $ctx, callable $next) use (&$seen): array {
+            $seen[] = [$method, $ctx->accountId, $ctx->userId];
+
+            return ['_' => 'rpc_error', 'error_code' => 403, 'error_message' => 'ABORTED_BY_POLICY'];
+        };
+
+        $dispatch = (new RelayVaultTerminalFactory($factory, $active, null, null, null, null, [$middleware]))->dispatch();
+        $result = $dispatch('messages.sendMessage', ['peer_id' => 1], ['account_id' => 11, 'user_id' => 5]);
+
+        self::assertSame([['messages.sendMessage', 11, 5]], $seen, 'the middleware sees the ticket-granted account + user');
+        self::assertSame(['_' => 'rpc_error', 'error_code' => 403, 'error_message' => 'ABORTED_BY_POLICY'], $result);
+        self::assertSame([], $client->calls, 'an aborting middleware never reaches the terminal');
+    }
+
+    public function test_dispatch_middleware_delegation_reaches_the_terminal_and_read_only_default_survives(): void
+    {
+        $client = new VaultStubClient;
+        [$factory, $active] = $this->relayHarness($client, $client);
+        $active->switchTo(new RelayContext(accountId: 11, dcId: 2, label: 'eve'));
+
+        $ctxSeen = [];
+        $middleware = static function (string $method, array $params, RelayDispatchContext $ctx, callable $next) use (&$ctxSeen): array {
+            $ctxSeen[] = [$ctx->accountId, $ctx->userId];
+
+            return $next($method, $params);
+        };
+        $scope = new ReadOnlyScope;
+
+        $dispatch = (new RelayVaultTerminalFactory($factory, $active, null, null, $scope, null, [$middleware]))->dispatch();
+        $result = $dispatch('messages.getDialogs', ['limit' => 3], ['account_id' => 11, 'user_id' => 'a-1']);
+
+        self::assertSame([[11, 'a-1']], $ctxSeen, 'the middleware sees the identity BEFORE the terminal runs');
+        self::assertSame([['messages.getDialogs', ['limit' => 3]]], $client->calls, 'delegation reaches the terminal exactly once');
+        self::assertSame(['_' => 'messages.getDialogs', 'ok' => true], $result);
+
+        // A marked read-only scope still refuses writes THROUGH the onion —
+        // the ReadOnlyVaultDispatch default applies further in, exactly like
+        // the no-middleware path.
+        $scope->begin();
+        $refused = $dispatch('messages.sendMessage', ['peer_id' => 1], ['account_id' => 11, 'user_id' => 'a-1']);
+        self::assertSame(
+            ['_' => 'rpc_error', 'error_code' => 400, 'error_message' => 'READONLY_SCOPE_FORBIDDEN'],
+            $refused,
+        );
+        self::assertSame([['messages.getDialogs', ['limit' => 3]]], $client->calls, 'a refused write never reaches the terminal through the onion');
+        $scope->end();
+
+        // Unmarked again: reads pass through the onion to the terminal.
+        $passed = $dispatch('messages.getDialogs', ['limit' => 1]);
+        self::assertSame([['messages.getDialogs', ['limit' => 1]]], array_slice($client->calls, 1), 'an unmarked scope passes reads through the onion');
+        self::assertSame(['_' => 'messages.getDialogs', 'ok' => true], $passed);
     }
 
     /**

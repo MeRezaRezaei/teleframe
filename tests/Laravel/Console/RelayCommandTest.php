@@ -264,12 +264,14 @@ final class RelayCommandTest extends TestCase
     {
         $key = RSA::createKey(2048);
         $captured = null;
+        $capturedTicketValidator = null;
         $command = new RelayCommand(
-            static function (string $host, int $port, callable $resolver, string $socket, ?callable $answerer = null) use (&$captured) {
+            static function (string $host, int $port, callable $resolver, string $socket, ?callable $answerer = null, ?int $defaultDcId = null, ?callable $ticketValidator = null, ?string $tcpSecret = null) use (&$captured, &$capturedTicketValidator) {
                 $captured = $answerer;
+                $capturedTicketValidator = $ticketValidator;
 
                 return $socket === 'websocket'
-                    ? new WebSocketRelayServer($host, $port, $resolver, null, $answerer)
+                    ? new WebSocketRelayServer($host, $port, $resolver, null, $answerer, $ticketValidator)
                     : new RelayServer($host, $port, $resolver);
             },
         );
@@ -284,22 +286,24 @@ final class RelayCommandTest extends TestCase
 
         self::assertSame(RelayCommand::SUCCESS, Artisan::call('teleframe:relay', ['--once' => true, '--socket' => 'websocket']));
         self::assertInstanceOf(VaultMtprotoAnswerer::class, $captured, 'the websocket listener must carry the vault answerer');
+        self::assertIsCallable($capturedTicketValidator, 'the websocket listener must carry the W-02 one-shot ticket gate');
     }
 
     /**
      * The vault terminal is a browser (/apiws) path: on the raw-TCP leg the
-     * answerer stays unset and the listener keeps the byte-proxy server.
+     * answerer stays unset and the listener keeps the byte-proxy server — and
+     * so does the seed responder (peek is a websocket-only seam).
      */
     public function test_vault_terminal_does_not_wire_the_answerer_into_the_tcp_listener(): void
     {
         $key = RSA::createKey(2048);
         $captured = 'unset';
         $command = new RelayCommand(
-            static function (string $host, int $port, callable $resolver, string $socket, ?callable $answerer = null) use (&$captured) {
+            static function (string $host, int $port, callable $resolver, string $socket, ?callable $answerer = null, ?int $defaultDcId = null, ?callable $ticketValidator = null, ?string $tcpSecret = null) use (&$captured) {
                 $captured = $answerer;
 
                 return $socket === 'websocket'
-                    ? new WebSocketRelayServer($host, $port, $resolver, null, $answerer)
+                    ? new WebSocketRelayServer($host, $port, $resolver, null, $answerer, $ticketValidator)
                     : new RelayServer($host, $port, $resolver);
             },
         );

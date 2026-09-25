@@ -111,6 +111,42 @@ Relay log confirms real upstream dispatch on `help.getConfig`,
   restarted.
 - `/tmp/cycle8-*` probe + `/tmp/cycle8-browser-*.js` scripts left under `/tmp`.
 
+## Post-seq-fix screenshot forensics (2026-09-23, appended)
+
+`2026-09-23-cycle8-tg-after-seqfix.png` (17:55, 25,350 bytes) was saved after
+relay seq_no fix `9e239d4f` (`teleframe:regenerate` re-stamp; no new commit).
+File-tool forensics — no image viewing — classify it as **QR-STILL**, matching
+the two known QR screenshots. This supersedes nothing above: `grep after-seqfix
+docs/evidence/` has zero hits, so no prior md recorded this re-probe
+(re-probe dispatch 429'd per cycle notes; an unlogged run nonetheless saved
+this PNG).
+
+Decisive probes:
+
+- **Byte pair (all 1400x900 RGB; md5 all differ):** `cmp -l` render vs
+  after-seqfix = **24007** differing bytes of 25350 (EOF at 25350), switched
+  vs after-seqfix = **23551** (EOF). ~95% of bytes differ — but PNG
+  re-compression rewrites bytes for near-identical pixels, so this alone is
+  inconclusive and consistent with same-content regeneration.
+- **Downscaled 8-colour histogram (`convert -resize 200x129! -colors 8 …`):**
+  all three files are ~98% white —
+  `render` 25289 / `switched` 25312 / `after-seqfix` 25315 of 25800 px pure
+  white; the remaining ~500 px are the identical tiny populations `#A4A4A3`
+  (QR tile anti-aliasing, 175–177 px) and `#B1CAE2`/`#5F8EBC` (button/logo
+  blue, ~300 px). A chat list (text rows + avatars) would show thousands of
+  non-white pixels and row-level entropy; ~400 dark/blue pixels in one block
+  is a QR login frame, not a message list.
+- **OCR (`tesseract`, exit 0):** after-seqfix and render produce
+  **byte-identical text** — `Log in to Telegram by QR Code / Open Telegram on
+  your phone / Go to Settings > Devices / Add Device / Point your phone at
+  this screen to confirm login`. No usernames, message previews, or chat
+  strings. This is the stock QR gate verbatim.
+
+**Verdict: QR-STILL.** After the seq_no fix the browser still lands on the
+stock QR login screen (`HAS_LOGIN_SCREEN=true`); the vault account's chat list
+is NOT shown. The fix did not close the cycle-8 acceptance. Evidence file:
+`docs/evidence/2026-09-23-cycle8-tg-after-seqfix.png`.
+
 ## Evidence file + commit order
 
 Commit only this evidence file and the two screenshots under

@@ -11,6 +11,8 @@ use Illuminate\Redis\RedisManager;
 use Illuminate\Routing\Router;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\ServiceProvider;
+use MeRezaRezaei\Teleframe\Backfill\CursorStoreContract;
+use MeRezaRezaei\Teleframe\Backfill\EloquentCursorStore;
 use MeRezaRezaei\Teleframe\Backup\InMemoryVault;
 use MeRezaRezaei\Teleframe\Backup\TelegramVault;
 use MeRezaRezaei\Teleframe\Backup\VaultInterface;
@@ -245,6 +247,15 @@ class TeleframeServiceProvider extends ServiceProvider
             };
         });
 
+        // Cycle 17: the durable per-peer cursor + attempt ledger. This is what
+        // lets a throttled crawl RESUME and reach message id 1 (verbatim
+        // 2026-09-16) — without it the cursor is a local array of one
+        // invocation and every peer restarts at offset 0.
+        $this->app->bind(
+            BackfillCommand::CURSOR_STORE_KEY,
+            static fn (): callable => static fn (int $accountId): CursorStoreContract => new EloquentCursorStore,
+        );
+
         // Default batch writer: each fetched page lands as a plain
         // messages.messages ingest under the account's tenancy (route
         // dedup is deliberately NOT used — see BackfillCommand).
@@ -368,12 +379,29 @@ class TeleframeServiceProvider extends ServiceProvider
         // the read-only allow-list while a Laravel-user scope is active (Cycle
         // 6); the wrapper is a no-op when the scope is unmarked, so standalone
         // hosts keep byte-for-byte identical behaviour.
-        $this->app->singleton(RelayVaultTerminalFactory::class, static fn ($app): RelayVaultTerminalFactory => new RelayVaultTerminalFactory(
-            $app->make(RelayFactory::class),
-            $app->make(RelayActiveAccount::class),
-            $app->make(LoggerInterface::class),
-            readOnlyScope: $app->make(ReadOnlyScope::class),
-        ));
+        // Host policy plane: the DISPATCH_MIDDLEWARE_KEY binding defaults to
+        // an empty list — the returned dispatch stays the historical
+        // ReadOnlyVaultDispatch terminal — and a host overrides the binding
+        // with its own policy middlewares, which run around the terminal and
+        // see the per-connection ticket-granted identity (account + user).
+        $this->app->bind(
+            RelayVaultTerminalFactory::DISPATCH_MIDDLEWARE_KEY,
+            static fn (): array => [],
+        );
+        $this->app->singleton(RelayVaultTerminalFactory::class, static function ($app): RelayVaultTerminalFactory {
+            $middlewares = $app->make(RelayVaultTerminalFactory::DISPATCH_MIDDLEWARE_KEY);
+            if (! is_array($middlewares)) {
+                $middlewares = [];
+            }
+
+            return new RelayVaultTerminalFactory(
+                $app->make(RelayFactory::class),
+                $app->make(RelayActiveAccount::class),
+                $app->make(LoggerInterface::class),
+                readOnlyScope: $app->make(ReadOnlyScope::class),
+                dispatchMiddlewares: $middlewares,
+            );
+        });
 
         // Realtime projection (Phase 4): when teleframe.realtime.url is set,
         // every stored update fan-outs to the per-account Centrifugo

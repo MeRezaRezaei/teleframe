@@ -6,6 +6,8 @@ namespace MeRezaRezaei\Teleframe\Tests\Console;
 
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\DB;
+use MeRezaRezaei\Teleframe\Backfill\CursorStoreContract;
+use MeRezaRezaei\Teleframe\Backfill\EloquentCursorStore;
 use MeRezaRezaei\Teleframe\Core\Exceptions\Rpc\FloodWaitException;
 use MeRezaRezaei\Teleframe\Core\Services\UserAccountScope;
 use MeRezaRezaei\Teleframe\Laravel\Console\BackfillCommand;
@@ -194,9 +196,120 @@ final class BackfillCommandTest extends IngestTestCase
         self::assertSame(5, DB::table('tf_messages')->where('account_id', 7)->count());
     }
 
+    /**
+     * Cycle 17: a budget-stopped run must PERSIST its cursor, and the next
+     * invocation must resume from the stored offset — never re-fetch the first
+     * page. Before the cursor ledger, run 2 issued getHistory at offset 0 and
+     * re-crawled the whole history from the top, so the crawl could never
+     * reach message id 1 across a throttled sequence.
+     *
+     * Uses DEFAULT (non-full) mode, where a budget stop genuinely ends the
+     * run — which is the real-world case the ledger exists for, and the case
+     * docs/bus.md previously told operators to handle by hand.
+     */
+    public function test_second_invocation_resumes_from_the_persisted_offset(): void
+    {
+        $pages = [
+            [['id' => 100, '_' => 'message', 'message' => 'a', 'date' => 1_700_000_000, 'out' => false, 'peer_id' => ['_' => 'peerUser', 'user_id' => 7]]],
+            [['id' => 90, '_' => 'message', 'message' => 'b', 'date' => 1_700_000_001, 'out' => false, 'peer_id' => ['_' => 'peerUser', 'user_id' => 7]]],
+            [],
+        ];
+        $scope = new ScriptedHistoryScope(['chat' => $pages]);
+        $this->bindScope($scope);
+
+        // Run 1: budget 2 halves to a single fetch, then the run stops at budget.
+        $this->artisan('teleframe:backfill', ['--account' => 7, '--peer' => ['chat'], '--budget' => 2])
+            ->assertExitCode(0);
+
+        $persisted = (int) DB::table('tf_backfill_cursors')->where('account_id', 7)->value('offset_id');
+        self::assertSame(100, $persisted, 'run 1 must persist the oldest id it fetched');
+        self::assertSame(
+            'active',
+            (string) DB::table('tf_backfill_cursors')->where('account_id', 7)->value('status'),
+            'a budget stop leaves the peer active, not terminal',
+        );
+
+        // Run 2: a fresh scope and a fresh invocation over the same account.
+        $scope2 = new ScriptedHistoryScope(['chat' => $pages]);
+        $this->bindScope($scope2);
+        $this->artisan('teleframe:backfill', ['--account' => 7, '--peer' => ['chat'], '--budget' => 10])
+            ->assertExitCode(0);
+
+        self::assertNotEmpty($scope2->historyCalls, 'run 2 must have issued a getHistory call');
+        // THE PROOF: run 2's first request carried the stored cursor, not 0.
+        self::assertSame(100, $scope2->historyCalls[0][0], 'run 2 must resume at the persisted offset, never 0');
+    }
+
+    /**
+     * A peer whose ledger says COMPLETE is never silently re-crawled. This is
+     * the difference between a durable ledger and a fresh crawl every run.
+     */
+    public function test_a_completed_peer_is_not_recrawled_on_the_next_run(): void
+    {
+        $pages = [
+            [['id' => 100, '_' => 'message', 'message' => 'a', 'date' => 1_700_000_000, 'out' => false, 'peer_id' => ['_' => 'peerUser', 'user_id' => 7]]],
+            [],
+        ];
+        $scope = new ScriptedHistoryScope(['chat' => $pages]);
+        $this->bindScope($scope);
+        $this->artisan('teleframe:backfill', ['--account' => 7, '--peer' => ['chat'], '--full' => true, '--budget' => 10])
+            ->assertExitCode(0);
+
+        self::assertSame(1, DB::table('tf_backfill_cursors')->where('account_id', 7)->where('status', 'complete')->count());
+
+        // Second run: the scope records zero history calls because the peer is
+        // already terminal in the ledger.
+        $scope2 = new ScriptedHistoryScope(['chat' => $pages]);
+        $this->bindScope($scope2);
+        $this->artisan('teleframe:backfill', ['--account' => 7, '--peer' => ['chat'], '--full' => true, '--budget' => 10])
+            ->assertExitCode(0);
+
+        self::assertSame([], $scope2->historyCalls, 'a completed peer must not be re-crawled');
+    }
+
+    /**
+     * Cycle 17: the "5 attempts across runs" contract in docs/bus.md is now
+     * real. Before the ledger, each invocation started every peer at 0
+     * attempts, so a peer that failed once per run could NEVER reach the
+     * dead-letter threshold — it was reset before it could count.
+     */
+    public function test_attempts_accumulate_across_invocations_until_dead_lettered(): void
+    {
+        // A scope whose every getHistory throws: each run records one failure.
+        $failing = ['chat' => [new FloodWaitException(0, "FLOOD_WAIT_0", 420)]];
+        $scope = new ScriptedHistoryScope($failing);
+        $this->bindScope($scope);
+
+        // One failing run ⇒ attempts 1, still active.
+        $this->artisan('teleframe:backfill', ['--account' => 7, '--peer' => ['chat'], '--budget' => 50])
+            ->assertExitCode(0);
+        self::assertSame(1, (int) DB::table('tf_backfill_cursors')->where('account_id', 7)->value('attempts'));
+
+        // Feed the ledger four more failures across further runs; the fifth
+        // must dead-letter rather than resetting.
+        for ($run = 2; $run <= 5; $run++) {
+            $s = new ScriptedHistoryScope(['chat' => [new FloodWaitException(0, "FLOOD_WAIT_0", 420)]]);
+            $this->bindScope($s);
+            $this->artisan('teleframe:backfill', ['--account' => 7, '--peer' => ['chat'], '--budget' => 50])
+                ->assertExitCode(0);
+        }
+
+        self::assertSame(
+            'dead',
+            (string) DB::table('tf_backfill_cursors')->where('account_id', 7)->value('status'),
+            'a peer that failed across runs must eventually be dead-lettered',
+        );
+    }
+
     private function bindScope(UserAccountScope $scope): void
     {
         $this->app->instance(BackfillCommand::SCOPE_RESOLVER_KEY, static fn (): UserAccountScope => $scope);
+        // Cycle 17: the real Eloquent cursor ledger against the migrated
+        // sqlite, so resume is exercised through the actual store.
+        $this->app->bind(
+            BackfillCommand::CURSOR_STORE_KEY,
+            static fn (): callable => static fn (int $accountId): CursorStoreContract => new EloquentCursorStore,
+        );
     }
 }
 

@@ -84,7 +84,9 @@
         "test": "phpunit",
         "stan": "phpstan.phar analyse -c phpstan.neon.dist",
         "smoke": "php bin/standalone-smoke.php",
+        "guard": "@php bin/scan-credentials.php",
         "verify": [
+            "@guard",
             "@test",
             "@stan",
             "@smoke"

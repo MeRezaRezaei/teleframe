@@ -48,6 +48,14 @@ Carry `@generated` markers; overwritten by the schema pipeline:
   strictly zero-regex (`sscanf`, string funcs, TL tokenizer).
 - **Session strings are credentials**: `.env` (with session values) must never
   be committed; tests never require real credentials; live gates are opt-in.
+  Enforced by `php bin/scan-credentials.php` (first step of `composer verify`).
+- **The verbatim archive is byte-for-byte**: `docs/verbatim.md` +
+  `docs/verbatim/*.md` store the user's raw words unmodified, so
+  `.gitattributes` marks them `-whitespace` — never "fix" trailing spaces or
+  reflow them, and never paraphrase. Regenerate only with
+  `python3 bin/build-verbatim-teleframe.py` (idempotent; it redacts
+  credential-shaped runs on write). `.brain/` is the canonical skill-facing
+  surface (symlinks over the same `docs/` files) — see `.brain/ENTRYPOINT.md`.
 - **Redis wire keys are opaque state**: do not rename
   `tg:stream:updates` / group `teleclient` / `tg:bus:routes` / DL / reload
   channel (forward compat with the archived teleclient).
@@ -59,7 +67,8 @@ Carry `@generated` markers; overwritten by the schema pipeline:
 Run before declaring work done (from repo root):
 
 ```bash
-composer verify        # phpunit + phpstan (level 5, src only); regeneration idempotence is a separate regen gate
+composer verify        # credential guard + phpunit + phpstan (level 5, src only); regeneration idempotence is a separate regen gate
+php bin/scan-credentials.php   # exit 0 = no committed session strings / .env files (also the first step of composer verify)
 php bin/standalone-smoke.php   # exit 0 = every module plain-PHP-constructible
 TELEFRAME_PG=1 vendor/bin/phpunit tests/Pg   # Postgres truth track (unix-socket peer auth)
 ```

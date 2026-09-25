@@ -2,7 +2,7 @@
 
 > Source: user (role=user) text parts from main-agent sessions (build/goal/codeg) in opencode for this repo (directories: teleframe, teleframe-psr3, teleframe-automation-6-run-47, teleframe-automation-7-run-48, plus the teleframe-origin sessions under projects/tele and /home/me). Extracted 2026-09-20 from `~/.local/share/opencode/opencode.db` (read-only). Stored byte-for-byte; nothing paraphrased or trimmed. Spelling left as the user wrote it.
 
-**Sessions in this day:** 3 · **verbatim entries:** 37
+**Sessions in this day:** 5 · **verbatim entries:** 116
 
 ## Session: Finding parallel async sub-agent skills
 - opencode session id: `ses_f4260557fffeSUyt2I4Ljtn4La`
@@ -127,40 +127,251 @@
 `13:39:19 UTC`
 > some intruption happend lets continue
 
-## Session: verbatim-gdpr-storage-directive (codeg main agent)
-- agent: `goal` · created: 2026-09-20 ~14:30 UTC (codeg session, this conversation)
+`14:07:27 UTC`
+> .
 
-`~14:30 UTC`
-> i need this app to act as i am telling you and its a new verbatim the fact is we are sittign in the middle of telegram an dowrld and there is a backup section in this app i need this back up sotrage to have several capablties one is archiving two is putting passwords in files or having the raw form you see there is some times i done want the data to has password and there is some times that i posted the data to telgram to later on use the medi somewhere else so we should make those kind of channel that are realted to data and gets the final hash of medai or other things from telgram too and index them also the file that it posts need some json metatada hat will be send as maekdown and json shape prity printed to be spotable in telegram too and i want to be able to pus some structures so each time i lgoed a telegram i undestandds the porevious data chanels the backup chanesl and next is i need to have each channel and deal with it as a bucket storage of min io in fact this api lets the thing that is needed to fetched from telegram and sotes in min io for fast delivery but uses a mechnism of removing those that are no longer is requesting but the api is intact and its diffrent from the laravel storage i need it to be diffrent but still i need it next i need some facade in laravel for its work just like we are using laravel filesystem but in backgound it stores in telgram and also i saw the chuncks are not managed since telgram only accepts p to 4 gig and this is the exct sice we should put there and finally for maangin all these we need more info and codes since the update handler is a partt of  it the queeu or none queue for uploading is apart and so on and i prefer rabit mq to be used as queue and temporral for shcduls we have them both installed baremetal in this os so the handler and single shot ofor telgram should be usabel
+`15:02:55 UTC`
+> ok use skill and continue the  'goal-driven-parallel-agents' v 1.2.0 the full fates posible
 
-## 2026-09-21 — harness app FACT (persisted so it is never re-derived from scratch)
+`15:25:00 UTC`
+> ok use skill and continue the  'goal-driven-parallel-agents' v 1.2.0 the full fates posible
 
-The "other Laravel app" is teleframe-app — the real consumer harness the control
-layer connects INTO. Guards: path + role only, **zero secrets** in this file.
+`16:44:39 UTC`
+> this chat is broken because of crash i need yo uto make hand of in docs for it and store the star and do something the next agent know what it must do
 
-- ABSOLUTE PATH: `/home/me/Documents/projects/teleframe-app` (git Laravel install).
-- It consumes teleframe via composer **path-repo** `"url":
-  "/home/me/Documents/projects/teleframe"` — i.e. it is wired to THIS engine lane
-  (the repo whose relay/control waves live in `src/Laravel/...` +
-  `src/Teleframe/Control/`).
-- Its `.env` carries the harness's OWN `TELEGRAM_API_ID` + `TELEGRAM_API_HASH`
-  (both gitignored → never committed — verified `.env`, `.env.backup`,
-  `.env.production` are all in .gitignore).
-- Its config seam `config/teleframe.php` documents the **managed vault session**
-  contract: daemon accounts resolve at runtime from `.env` session strings
-  (base64-decoded raw MTProto session written by seed-recover). The seam names
-  `telegram_accounts`, `telegram_apps`, `telegram_sessions` — the vault grammSeam.
-- ROLE: this is the **client-in** for Wave-C shape #2 — the dialable consumer the
-  patched client's WS/HTTP transport bridges into `EncryptedConnection` with a
-  managed vault session. Multi-account = swap the scope resolver behind the ticket.
-- Sub-apps seen mounted under it in the projects tree (do not confuse):
-  `wt-sa*`, `wt-merge-audit`, `teleframe-nf5-main`, `teleframe-messages`,
-  `teleframe-updates`, `teleframe-automation-7-run-48`, `teleframe-wt-sa12-*`,
-  `teleframe-transport` etc. — sibling worktrees. The harness app itself is the
-  canonical `teleframe-app` dir.
+`16:55:17 UTC`
+> ok now jsut contiue the work
 
-OPEN VERIFICATION (honest, not assumed): `.env` has the real ID/HASH set, but the
-sqlite session store on the harness disk showed 0 session rows in the headings
-check; the user states a real session was provisioned. If Wave-C shape #2 needs to
-DIAL, TELEGRAM_API_ID/HASH must be present at build/run time — verify live before
-claiming a dial, never fake it.
+`17:44:59 UTC`
+> ok now jsut contiue the work
+
+`17:46:57 UTC`
+> ok now jsut contiue the work
+
+`18:15:37 UTC`
+> ok now jsut contiue the work
+
+`18:23:39 UTC`
+> ok now jsut contiue the work
+
+`18:34:04 UTC`
+> ok now jsut contiue the work
+
+`18:48:28 UTC`
+> ok now jsut contiue the work
+
+`19:00:50 UTC`
+> ok now jsut contiue the work
+
+`20:29:14 UTC`
+> ok now jsut contiue the work
+
+`21:35:13 UTC`
+> .
+
+`21:44:50 UTC`
+> .
+
+`21:49:42 UTC`
+> we made the other app laravel install for this dont you remember ? store the other laravel app that is getting used for testing this into verbatims so yo udont forget it and it has all things ready i already gave it a telegram sesion of my owne
+
+`21:53:05 UTC`
+> when something is next step it means do it can you unsersdant this shit or you want to continue anouying me with stoping the work???
+
+`21:58:47 UTC`
+> the goal is an infinite cylce of reading verbatim and doing the best next step you can do about it
+
+`22:28:29 UTC`
+> the goal is an infinite cylce of reading verbatim and doing the best next step you can do about it
+
+`22:29:43 UTC`
+> the goal is an infinite cylce of reading verbatim and doing the best next step you can do about it
+
+`22:34:54 UTC`
+> the goal is an infinite cylce of reading verbatim and doing the best next step you can do about it
+
+`22:59:33 UTC`
+> the goal is an infinite cylce of reading verbatim and doing the best next step you can do about it
+
+`23:04:33 UTC`
+> the goal is an infinite cylce of reading verbatim and doing the best next step you can do about it
+
+## Session: Git worktree setup and full project audit
+- opencode session id: `ses_f40d9eebfffe2iyDnPlBuBPo8b`
+- agent: `goal` · created: 2026-09-20 14:10:57 UTC
+
+`14:10:57 UTC`
+> i need this app to be ready sooner and there is another agent working here too first of all use the skill seconf make git work tree for your work to not to make thisg unpredictable for the other agent then i need you to evaluate the ful lproject and making sure what we have done until now is correct and i need you to make sure aobut the app
+
+`16:44:22 UTC`
+> this chat is broken because of crash i need yo uto make hand of in docs for it and store the star and do something the next agent know what it must do
+
+`16:47:24 UTC`
+> this chat is broken because of crash i need yo uto make hand of in docs for it and store the star and do something the next agent know what it must do
+
+`16:49:12 UTC`
+> this chat is broken because of crash i need yo uto make hand of in docs for it and store the star and do something the next agent know what it must do
+
+`16:51:21 UTC`
+> ok now jsut contiue the work
+
+`17:45:04 UTC`
+> ok now jsut contiue the work
+
+`18:15:42 UTC`
+> ok now jsut contiue the work
+
+`18:23:46 UTC`
+> ok now jsut contiue the work
+
+`18:34:09 UTC`
+> ok now jsut contiue the work
+
+`18:48:24 UTC`
+> ok now jsut contiue the work
+
+`18:55:00 UTC`
+> ok now jsut contiue the work
+
+`19:03:45 UTC`
+> ok now jsut contiue the work
+
+`20:29:41 UTC`
+> ok now jsut contiue the work
+
+`21:35:10 UTC`
+> .
+
+`21:45:47 UTC`
+> .
+
+`21:53:00 UTC`
+> .
+
+`22:02:19 UTC`
+> the goal is an infinite cylce of reading verbatim and doing the best next step you can do about it
+
+`22:04:09 UTC`
+> the goal is an infinite cylce of reading verbatim and doing the best next step you can do about it
+
+`22:06:27 UTC`
+> the goal is an infinite cylce of reading verbatim and doing the best next step you can do about it
+
+`22:20:53 UTC`
+> the goal is an infinite cylce of reading verbatim and doing the best next step you can do about it
+
+`22:27:13 UTC`
+> the goal is an infinite cylce of reading verbatim and doing the best next step you can do about it
+
+`22:31:19 UTC`
+> the goal is an infinite cylce of reading verbatim and doing the best next step you can do about it
+
+`22:35:45 UTC`
+> the goal is an infinite cylce of reading verbatim and doing the best next step you can do about it
+
+`22:38:08 UTC`
+> the goal is an infinite cylce of reading verbatim and doing the best next step you can do about it
+
+`22:39:07 UTC`
+> the goal is an infinite cylce of reading verbatim and doing the best next step you can do about it
+
+`22:43:07 UTC`
+> the goal is an infinite cylce of reading verbatim and doing the best next step you can do about it
+
+`22:43:45 UTC`
+> the goal is an infinite cylce of reading verbatim and doing the best next step you can do about it
+
+`22:55:10 UTC`
+> the goal is an infinite cylce of reading verbatim and doing the best next step you can do about it
+
+`22:55:27 UTC`
+> the goal is an infinite cylce of reading verbatim and doing the best next step you can do about it
+
+`23:04:14 UTC`
+> the goal is an infinite cylce of reading verbatim and doing the best next step you can do about it
+
+## Session: Telegram backup storage with MinIO and Laravel
+- opencode session id: `ses_f40ceb396ffe1QlBIzARhNIHVU`
+- agent: `goal` · created: 2026-09-20 14:29:36 UTC
+
+`14:29:36 UTC`
+> i need this app to act as i am telling you and its a new verbatim the fact is we are sittign in the middle of telegram an dowrld and there is a backup section in this app i need this back up sotrage to have several capablties one is archiving two is putting passwords in files or having the raw form you see there is some times i done want the data to has password and there is some times that i posted the data to telgram to later on use the medi somewhere else so we should make those kind of channel that are realted to data and gets the final hash of medai or other things from telgram too and index them also the file that it posts need some json metatada hat will be send as maekdown and json shape prity printed to be spotable in telegram too and i want to be able to pus some structures so each time i lgoed a telegram i undestandds the porevious data chanels the backup channesl and next is i need to have each channel and deal with it as a bucket storage of min io in fact this api lets the thing that is needed to fetched from telegram and sotes in min io for fast delivery but uses a mechnism of removing those that are no longer is requesting but the api is intact and its diffrent from the laravel storage i need it to be diffrent but still i need it next i need some facade in laravel for its work just like we are using laravel filesystem but in backgound it stores in telgram and also i saw the chuncks are not managed since telgram only accepts p to 4 gig and this is the exct sice we should put there and finally for maangin all these we need more info and codes since the update handler is a partt of  it the queeu or none queue for uploading is apart and so on and i prefer rabit mq to be used as queue and temporral for shcduls we have them both installed baremetal in this os so the handler and single shot ofor telgram should be usabel
+
+`16:44:07 UTC`
+> this chat is broken because of crash i need yo uto make hand of in docs for it and store the star and do something the next agent know what it must do
+
+`16:44:28 UTC`
+> this chat is broken because of crash i need yo uto make hand of in docs for it and store the star and do something the next agent know what it must do
+
+`16:47:28 UTC`
+> this chat is broken because of crash i need yo uto make hand of in docs for it and store the star and do something the next agent know what it must do
+
+`16:50:18 UTC`
+> ok now jsut contiue the work
+
+`16:52:42 UTC`
+> ok now jsut contiue the work
+
+`17:45:08 UTC`
+> ok now jsut contiue the work
+
+`18:23:50 UTC`
+> ok now jsut contiue the work
+
+`18:34:23 UTC`
+> ok now jsut contiue the work
+
+`18:47:43 UTC`
+> ok now jsut contiue the work
+
+`20:29:56 UTC`
+> ok now jsut contiue the work
+
+`20:31:05 UTC`
+> ok now jsut contiue the work
+
+`21:35:04 UTC`
+> .
+
+`21:45:43 UTC`
+> .
+
+`21:52:54 UTC`
+> when something is next step it means do it can you unsersdant this shit or you want to continue anouying me with stoping the work???
+
+`21:57:00 UTC`
+> when something is next step it means do it can you unsersdant this shit or you want to continue anouying me with stoping the work???
+
+`22:08:22 UTC`
+> when something is next step it means do it can you unsersdant this shit or you want to continue anouying me with stoping the work???
+
+`22:20:36 UTC`
+> when something is next step it means do it can you unsersdant this shit or you want to continue anouying me with stoping the work???
+
+`22:29:53 UTC`
+> the goal is an infinite cylce of reading verbatim and doing the best next step you can do about it
+
+`22:32:53 UTC`
+> the goal is an infinite cylce of reading verbatim and doing the best next step you can do about it
+
+`22:34:55 UTC`
+> the goal is an infinite cylce of reading verbatim and doing the best next step you can do about it
+
+`22:50:08 UTC`
+> the goal is an infinite cylce of reading verbatim and doing the best next step you can do about it
+
+`22:50:27 UTC`
+> the goal is an infinite cylce of reading verbatim and doing the best next step you can do about it
+>
+> the goal is an infinite cylce of reading verbatim and doing the best next step you can do about it
+
+`22:56:24 UTC`
+> the goal is an infinite cylce of reading verbatim and doing the best next step you can do about it
+>
+> the goal is an infinite cylce of reading verbatim and doing the best next step you can do about it
+
+`23:00:11 UTC`
+> the goal is an infinite cylce of reading verbatim and doing the best next step you can do about it
+
+`23:04:15 UTC`
+> the goal is an infinite cylce of reading verbatim and doing the best next step you can do about it

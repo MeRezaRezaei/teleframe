@@ -41,6 +41,53 @@ Sealed mode derives per-object keys from the passphrase — the same bytes in
 means the same bytes out. There is **no key recovery**: a lost passphrase is a
 lost object (see also the rotation trap in §2).
 
+### Re-publishing by hash, and freeing the local file
+
+Once a document is indexed, its Telegram `file_reference` **is** the reference.
+Re-publishing it to another channel needs no bytes at all:
+
+```php
+use MeRezaRezaei\Teleframe\Laravel\Facades\TStore;
+
+TStore::publishByReference('media', $msgId, $targetPeer, 'caption');
+// -> posts inputMediaDocument + inputDocumentFileLocation; uploads NOTHING
+```
+
+A message with no `tf_store_media` row throws a `RuntimeException` — it never
+silently re-uploads, because a quiet re-upload is exactly the cost this avoids.
+
+Because the hash row now stands in for the bytes, the **local** copy can be
+freed — the "keeping storage of laravel free" half:
+
+```php
+use MeRezaRezaei\Teleframe\Store\ReclaimOutcome;
+use MeRezaRezaei\Teleframe\Store\ReferencePolicy;
+
+$outcome = TStore::reclaimLocal(
+    'local',
+    '/storage/app/media/42.jpg',
+    ['bucket' => 'media', 'msg_id' => $msgId],
+    ReferencePolicy::dropLocalAfterIndex(),   // default is retain-local: inert
+    unlink: fn (string $disk, string $path): bool => Storage::disk($disk)->delete($path),
+    dryRun: true,                             // decide first, delete later
+);
+
+$outcome->state();      // 'retained' | 'reclaimed' | 'refused'
+$outcome->freedBytes(); // true ONLY when bytes were really deleted
+```
+
+Three things to know before turning this on:
+
+- **The default is inert.** With no policy passed, nothing is ever deleted, so
+  adding the call changes no behaviour until you opt in.
+- **The index row is checked first, and the check is the safety property.** A
+  missing row throws; a row with an empty `file_reference` or a non-positive
+  `doc_id` is `refused` and **nothing is touched**. Until that row is durable
+  the local file is the only copy of those bytes.
+- **A `refused` outcome means the file is still there.** `freedBytes()` is true
+  only for a real deletion — a dry run decides *without* deleting and will
+  never claim otherwise.
+
 ### `teleframe:tstore`
 
 ```bash

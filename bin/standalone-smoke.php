@@ -29,7 +29,9 @@ use MeRezaRezaei\Teleframe\App\AppSupport;
 use MeRezaRezaei\Teleframe\App\AppTransportResolver;
 use MeRezaRezaei\Teleframe\App\AppTrigger;
 use MeRezaRezaei\Teleframe\Backfill\BackfillWorker;
+use MeRezaRezaei\Teleframe\Backfill\CursorStoreContract;
 use MeRezaRezaei\Teleframe\Backfill\FetchQueue;
+use MeRezaRezaei\Teleframe\Backfill\MemoryCursorStore;
 use MeRezaRezaei\Teleframe\Backup\BackupRunner;
 use MeRezaRezaei\Teleframe\Backup\Chunker;
 use MeRezaRezaei\Teleframe\Backup\InMemoryVault;
@@ -98,6 +100,9 @@ use MeRezaRezaei\Teleframe\Store\Backup\PostgresDumper;
 use MeRezaRezaei\Teleframe\Store\Backup\TemporalBackupScheduler;
 use MeRezaRezaei\Teleframe\Store\Cache\MemoryHotCache;
 use MeRezaRezaei\Teleframe\Store\Index\MemoryStoreIndex;
+use MeRezaRezaei\Teleframe\Store\MediaReference;
+use MeRezaRezaei\Teleframe\Store\ReclaimOutcome;
+use MeRezaRezaei\Teleframe\Store\ReferencePolicy;
 use MeRezaRezaei\Teleframe\Store\ObjectManifest;
 use MeRezaRezaei\Teleframe\Store\Queue\SyncUploadQueue;
 use MeRezaRezaei\Teleframe\Store\Schedules\NullSchedulePublisher;
@@ -325,6 +330,31 @@ $checks = [
 
     // Backfill
     'Backfill\FetchQueue constructs' => static fn (): bool => new FetchQueue instanceof FetchQueue,
+    'Backfill\MemoryCursorStore is plain-PHP and never rewinds a DESC cursor' => static function (): bool {
+        $store = new MemoryCursorStore(now: static fn (): int => 1700000000);
+        $store->upsertCursor(7, ['peer_key' => 'chat', 'offset_id' => 100]);
+        // History walks DESC, so a deeper page is a SMALLER id and the cursor
+        // must move down — never back up to a re-crawl from the top.
+        $store->upsertCursor(7, ['peer_key' => 'chat', 'offset_id' => 90]);
+        $row = $store->findCursor(7, 'chat');
+        if ($row === null || $row['offset_id'] !== 90) {
+            return false;
+        }
+        $store->upsertCursor(7, ['peer_key' => 'chat', 'offset_id' => 0, 'status' => CursorStoreContract::STATUS_COMPLETE]);
+
+        return $store->terminalPeers(7) === ['chat' => CursorStoreContract::STATUS_COMPLETE];
+    },
+    'Backfill\FetchQueue::seed restores cross-run attempts and dead-letters the exhausted' => static function (): bool {
+        $queue = new FetchQueue;
+        $queue->push('chat');
+        $queue->seed('chat', 3);
+        if ($queue->attemptsFor('chat') !== 3) {
+            return false;
+        }
+        $queue->seed('chat', FetchQueue::MAX_ATTEMPTS, 'flood_wait');
+
+        return in_array('chat', $queue->deadLetters(), true) && $queue->pop() === null;
+    },
     'Backfill\BackfillWorker constructs (scripted sleep)' => static fn (): bool => new BackfillWorker(10, 3600, static fn (int $s): bool => true) instanceof BackfillWorker,
 
     // Backup
@@ -337,6 +367,48 @@ $checks = [
     'Backup\Verifier loads' => static fn (): bool => class_exists(Verifier::class),
 
     // TStore (W1-W9): every Store module plain-PHP constructible
+    'Store\MediaReference builds a Telegram document reference offline' => static function (): bool {
+        $reference = MediaReference::fromIndexRow([
+            'media_type' => 'document',
+            'doc_id' => 777,
+            'access_hash' => 123456789,
+            'file_reference' => 'AQAD-file-reference-bytes',
+            'size' => 4096,
+            'mime' => 'image/jpeg',
+        ]);
+
+        return $reference->toInputDocumentFileLocation() === [
+            '_' => 'inputDocumentFileLocation',
+            'id' => 777,
+            'access_hash' => 123456789,
+            'file_reference' => 'AQAD-file-reference-bytes',
+            'thumb_size' => '',
+        ];
+    },
+    'Store\ReferencePolicy defaults to never freeing a local file' => static function (): bool {
+        // The safe default must be a no-op, and an unknown mode must be loud
+        // rather than silently degrade to the safe one.
+        if (ReferencePolicy::retainLocal()->reclaims()) {
+            return false;
+        }
+        if (ReferencePolicy::dropLocalAfterIndex()->permitsReclaim(false)) {
+            return false;
+        }
+        if (! ReferencePolicy::dropLocalAfterIndex()->permitsReclaim(true)) {
+            return false;
+        }
+        if (ReferencePolicy::fromString(null)->mode() !== ReferencePolicy::RETAIN_LOCAL) {
+            return false;
+        }
+
+        try {
+            ReferencePolicy::of('delete-everything');
+        } catch (\InvalidArgumentException) {
+            return (new ReclaimOutcome(ReclaimOutcome::REFUSED, ReclaimOutcome::REASON_NO_INDEX_ROW))->isRefused();
+        }
+
+        return false;
+    },
     'Store\ObjectManifest builds+validates a v2 manifest offline' => static function (): bool {
         $manifest = ObjectManifest::new('smoke.bin', 3, str_repeat('a', 64), ObjectManifest::MODE_RAW, 'application/octet-stream', null, []);
         $reparsed = ObjectManifest::fromArray($manifest->toArray());

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Tests\Core\MTProto\Transport;
 
+use MeRezaRezaei\Teleframe\Core\MTProto\Transport\WebSocketFrameCodec;
 use MeRezaRezaei\Teleframe\Core\MTProto\Transport\WebSocketRelayServer;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
@@ -63,6 +64,77 @@ final class RelayAuthW02Test extends TestCase
             [],
             '?ticket= on the request line',
         );
+    }
+
+    public function test_handshake_with_an_identity_validator_passes_the_grant_array_through(): void
+    {
+        if (! function_exists('pcntl_fork')) {
+            self::markTestSkipped('pcntl_fork required for the forked relay child');
+        }
+
+        $grantLog = tempnam(sys_get_temp_dir(), 'relay-w02-');
+        if ($grantLog === false) {
+            self::markTestSkipped('could not create a grant log file');
+        }
+        @unlink($grantLog);
+
+        // Identity validator: redeems the ticket to an identity array
+        // {account_id, user_id} (the Laravel user capture). The relay's 401
+        // gate must accept it, and the SAME array — unchanged — must be what
+        // reaches the answerer as its 6th argument.
+        $relay = new WebSocketRelayServer(
+            '127.0.0.1',
+            0,
+            answerer: static function ($client, $cipher, $lead, int $dcId, string $protocol, $ticketGrant) use ($grantLog): void {
+                file_put_contents($grantLog, json_encode($ticketGrant));
+            },
+            ticketValidator: static fn (string $ticket): ?array => $ticket === 'id-ticket' ? ['account_id' => 7, 'user_id' => 5] : null,
+        );
+        $listen = $relay->listen();
+        $port = $this->listeningPort($listen);
+
+        $client = null;
+        $pid = pcntl_fork();
+        if ($pid === -1) {
+            self::markTestSkipped('pcntl_fork failed');
+        }
+
+        if ($pid === 0) {
+            $relay->serveOnce($listen);
+            self::childExit();
+        }
+
+        fclose($listen);
+        try {
+            $client = stream_socket_client("tcp://127.0.0.1:{$port}", $errno, $errstr, 2.0);
+            self::assertIsResource($client, "client connect failed: {$errstr} ({$errno})");
+
+            $this->writeAll($client, $this->handshakeRequest('GET /apiws HTTP/1.1', ['Authorization: Bearer id-ticket']));
+            $status = $this->readStatusLine($client);
+            self::assertStringStartsWith('HTTP/1.1 101', $status, 'an identity-bearing valid ticket must upgrade');
+
+            // Serve the 64-byte obfuscated2 header as its own masked binary
+            // message so the answerer (with the raw grant array) is reached.
+            $this->writeAll($client, WebSocketFrameCodec::frame(
+                WebSocketFrameCodec::OPCODE_BINARY,
+                Obfuscated2CodecTest::clientHeader(5, 'abridged'),
+                mask: true,
+            ));
+
+            $raw = $this->readValidatorLog($grantLog);
+            self::assertIsString($raw, 'the answerer must be reached and record the grant');
+            self::assertSame(
+                ['account_id' => 7, 'user_id' => 5],
+                json_decode($raw, true),
+                'the identity array rides through the relay UNCHANGED',
+            );
+        } finally {
+            if (is_resource($client)) {
+                fclose($client);
+            }
+            @unlink($grantLog);
+            $this->reapChild($pid);
+        }
     }
 
     // ---- cases -----------------------------------------------------------

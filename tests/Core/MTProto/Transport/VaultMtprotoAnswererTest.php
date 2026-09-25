@@ -51,8 +51,9 @@ use RuntimeException;
  * browser key and session stay unchanged.
  * Assertion D: the per-method local-answer table manufactures already-authorized
  * client-auth primitives — updates.getState stays dispatched (probe), while
- * users.getUsers (root Vector<User>), auth.exportLoginToken (loginToken),
- * auth.importLoginToken (loginTokenSuccess), auth.importAuthorization
+ * users.getUsers (root Vector<User>), auth.exportLoginToken (authoritative
+ * loginTokenSuccess), auth.importLoginToken (loginTokenSuccess),
+ * auth.importAuthorization
  * (auth.authorization), account.registerDevice (boolTrue) and
  * account.getAccountTtl (accountDaysTTL) never reach the vault. The fake self
  * user is hand-packed under the BROWSER's user#b1b8cc83 (the vendored gramjs
@@ -485,27 +486,39 @@ final class VaultMtprotoAnswererTest extends TestCase
             self::assertSame('updates.state', $state['_']);
             self::assertSame(777, $state['pts']);
 
-            // 3. auth.exportLoginToken -> auth.loginToken {expires, token} (QR handout).
+            // 3. auth.exportLoginToken is AUTHORITATIVE (verbatim request #4): the
+            // ticket already granted the account at the WS upgrade, so the
+            // browser's first auth poll is conceded up front — loginTokenSuccess
+            // + auth.authorization with the fake self user, NOT a QR loginToken
+            // handout.
             $m3 = $base + 8;
-            $rpc3 = $this->rpcRoundTrip($client, $clientCipher, $browserKey, $sessionId, $serverSalt, 5, $m3, [
+            $this->sendEncryptedEnvelope($client, $clientCipher, $this->firstQueryBody([
                 '_' => 'auth.exportLoginToken',
                 'api_id' => 1,
                 'api_hash' => '',
                 'except_ids' => [],
-            ]);
-            $loginToken = $rpc3['result'];
-            self::assertSame('auth.loginToken', $loginToken['_']);
-            self::assertIsInt($loginToken['expires']);
-            self::assertIsString($loginToken['token']);
-            self::assertNotSame('', $loginToken['token'], 'the QR token must be non-empty binary');
+            ]), $browserKey, $sessionId, $serverSalt, 5, $m3);
+            $rpc3 = $this->decodeRpcWithUserCtorOverlay($this->readRpcResult($client, $clientCipher, $browserKey, $sessionId, $m3), $m3);
+            $exported = $rpc3['result'];
+            self::assertSame('auth.loginTokenSuccess', $exported['_'], 'exportLoginToken must answer authoritative loginTokenSuccess, never a QR token');
+            $exportedAuthorization = $exported['authorization'];
+            self::assertIsArray($exportedAuthorization);
+            self::assertSame('auth.authorization', $exportedAuthorization['_']);
+            $exportedUser = $exportedAuthorization['user'];
+            self::assertIsArray($exportedUser);
+            self::assertSame('user', $exportedUser['_']);
+            self::assertSame(1724372757, $exportedUser['id']);
+            self::assertTrue($exportedUser['self']);
 
-            // 4. auth.importLoginToken(token) -> auth.loginTokenSuccess whose
-            // nested auth.authorization carries the fake self user (browser ctor,
-            // same raw-bytes + overlay proof as 1).
+            // 4. auth.importLoginToken(token) -> the same authoritative
+            // loginTokenSuccess whose nested auth.authorization carries the
+            // fake self user (browser ctor, same raw-bytes + overlay proof as
+            // 1). The token value itself is ignored — the hook is
+            // already-authorized either way.
             $m4 = $base + 12;
             $this->sendEncryptedEnvelope($client, $clientCipher, $this->firstQueryBody([
                 '_' => 'auth.importLoginToken',
-                'token' => (string) $loginToken['token'],
+                'token' => random_bytes(32),
             ]), $browserKey, $sessionId, $serverSalt, 7, $m4);
             $rpc4 = $this->decodeRpcWithUserCtorOverlay($this->readRpcResult($client, $clientCipher, $browserKey, $sessionId, $m4), $m4);
             $success = $rpc4['result'];

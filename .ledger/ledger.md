@@ -299,3 +299,65 @@ re-dispatching all 7.
   index (Cycles 1-9 + index-coverage notes) + reality facts (Cycle-9 done,
   N3 release-scope verbatim present, TStore covers backup-store area 2)
   → expected next mission: notification/logger core (N3 area 1).
+
+## 2026-09-25 DIRECTIVE E — archive completeness and failure repair
+
+- Independent audit (the two earlier audit task records were evicted/unknown):
+  25 dated files exist, all 25 have concrete index rows, and the newest file
+  contains the complete eight-directive raw set. The generic `docs/verbatim/*.md`
+  reference is documentation, not a file reference.
+- Concrete documentation failures found and repaired: stale Cycle 13 checkbox;
+  stale coverage counts ending at 2026-09-24; stale "17/18 dated files" wording;
+  Directive E still marked pending; final report missing the post-closure audit.
+- Remaining unchecked goals are browser-visible E2E entries explicitly classified
+  as user-owned in `docs/verbatim-report.md`; they were not silently marked done.
+- Fresh gates: `composer verify` 1977/30616, 0 failures, PHPStan clean; standalone
+  smoke exit 0; PostgreSQL 11/144; changed PHP lint clean; `git diff --check` clean.
+  The PG run emitted only the known database-collation-version warning.
+- No source or test repair was required: the current relay/vault WIP passed all
+  executed gates. No reset, stash, or unrelated-file overwrite was performed.
+
+## 2026-09-25 — Security remediation wave (SEC-1/2 landed, SEC-3 user-gated)
+
+- Independent final-extraction agent `ses_f2740b6` re-read the 2026-09-24 N4
+  security directive ("no real telegram session should not get into client")
+  and found the repo had broken its own rule: the user's pasted SQLSTATE error
+  in `docs/verbatim/2026-09-14-nf5-schema-remediation-and-progress-rally.md`
+  (lines 83 and 94) carried a real 1080-char session string twice, same value
+  (sha256 prefix e11de7e8d857). This is the one finding that outranks the
+  earlier "no other goal" verdict from agent `ses_f2740ac`.
+- SEC-1: both occurrences replaced with
+  `[REDACTED-TELEGRAM-SESSION-CREDENTIAL sha256:e11de7e8d857]`; byte delta
+  -2044 = exactly 2 x (1080 - 58), proving nothing else in the verbatim moved;
+  provenance note added to the file header. Working tree: 0 occurrences.
+- Blast radius: 23,350-object scan found the value in exactly 2 blobs (both
+  committed versions of that one file), reachable from main, origin/main,
+  origin/cycle-9-data-core, origin/cycle-10-notify,
+  origin/inspection/2026-09-22-senior-test and the two local
+  archive/2026-09-21/* refs (commits c5727f00, 1d9f33f2). Not redacted there:
+  history rewrite is destructive and the remote is shared.
+- SEC-2: new `bin/scan-credentials.php` (plain PHP, no deps) fails on base64
+  runs >= 200 chars and on committed .env files, reports only path/line/length/
+  sha256 prefix (never the value), and is wired as the first step of
+  `composer verify` plus a new `credential-guard` job in a new `guard` stage in
+  `.gitlab-ci.yml`; AGENTS.md Gates/hard rule updated. Six behaviours verified
+  on a throwaway repo; repo scan clean over 4483 tracked files.
+- SEC-3 left `[ ]` and marked BLOCKED: session revocation (owner-only) and
+  history purge (needs explicit approval for a shared remote). GitHub repo is
+  PRIVATE (isPrivate: true), so this is not a public leak.
+- Cycle 14 (media-hash reference publish) landed in W1: `MediaReference`,
+  `TelegramStoreChannel::sendReference`, and `StoreService::publishByReference`
+  now republish an indexed Telegram document by `file_reference` with zero
+  upload-part calls; the service fails loudly for an unindexed message and
+  never falls back to re-upload. Added three focused Store tests, a
+  `MediaReference` smoke check, and its `PlainPhpLoadTest` lockstep assertion.
+  Evidence: focused + standalone **38 tests / 107 assertions OK**; standalone
+  smoke exit 0; `composer verify` **1994 tests / 30683 assertions / 10 skipped,
+  PHPStan level 5 no errors, smoke exit 0**; PG **11 tests / 144 assertions OK**;
+  PHP lint clean; credential guard clean over 4483 tracked files; `git diff
+  --check` clean. The PG run emitted only the known collation-version warning.
+- Stale docs repaired in the same pass: coverage N3 "areas 2-5 remaining" ->
+  all five areas landed (with real commit citations, area 5 wave 2-3 recorded
+  as in-plan follow-ups and verified absent, not fabricated as delivered);
+  N2 GitHub-Actions row marked superseded by the GitLab switch; N4 row gained
+  the SEC-1/2/3 remediation record.

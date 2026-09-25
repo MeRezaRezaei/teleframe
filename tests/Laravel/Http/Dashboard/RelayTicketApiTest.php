@@ -82,6 +82,28 @@ final class RelayTicketApiTest extends TestCase
             ->assertStatus(422);
     }
 
+    public function test_mint_binds_the_acting_laravel_user_into_the_ticket(): void
+    {
+        DashboardRoutes::register();
+
+        $user = $this->makeUser('a@example.test');
+        $account = $this->makeAccount($user, 'mine', 'session-string-a');
+
+        $ticket = (string) $this->actingAs($user)
+            ->postJson("/teleframe/accounts/{$account->getKey()}/ticket")
+            ->assertCreated()
+            ->json('ticket');
+
+        $grant = app(RelayTicketBroker::class)->redeemIdentity($ticket);
+
+        self::assertSame(
+            (int) $user->getKey(),
+            $grant['user_id'] ?? null,
+            'the mint route binds the acting user identity into the ticket',
+        );
+        self::assertSame((int) $account->getKey(), $grant['account_id'] ?? null);
+    }
+
     public function test_redeem_returns_account_and_is_single_use(): void
     {
         DashboardRoutes::register();

@@ -29,6 +29,8 @@ use MeRezaRezaei\Teleframe\Store\StoreService;
  * @method static array objects(string $bucket)
  * @method static array syncRegistry(array $buckets)
  * @method static int indexDataChannel(string $bucket)
+ * @method static int publishByReference(string $bucket, int $msgId, array $targetPeer, string $caption = '')
+ * @method static \MeRezaRezaei\Teleframe\Store\ReclaimOutcome reclaimLocal(string $disk, string $path, array $expect = [], ?\MeRezaRezaei\Teleframe\Store\ReferencePolicy $policy = null, ?callable $unlink = null, bool $dryRun = false)
  * @method static array verify(string $bucket, string $name, ?string $passphrase = null)
  * @method static int prune()
  *

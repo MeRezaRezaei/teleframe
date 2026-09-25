@@ -7,6 +7,7 @@ namespace MeRezaRezaei\Teleframe\Laravel\Http\Controllers\Dashboard;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use Illuminate\Support\Facades\Auth;
 use MeRezaRezaei\Teleframe\Laravel\Http\Controllers\Dashboard\Concerns\ConcernsScopesVault;
 use MeRezaRezaei\Teleframe\Laravel\Services\RelayTicketBroker;
 use MeRezaRezaei\Teleframe\Vault\TelegramAccount;
@@ -24,6 +25,11 @@ use MeRezaRezaei\Teleframe\Vault\TelegramAccount;
  * endpoint is deliberately NOT tenant-scoped: the ticket itself is the
  * authorization (a redeemer only learns the account the ticket was minted
  * for), and the Wave-B relay consumes tickets server-side.
+ *
+ * The mint route is host-guarded; when the acting Laravel user is
+ * resolvable, the ticket binds their id (Auth::id()) into the payload so
+ * relay policy middlewares can key the per-connection dispatch on the real
+ * user. An unauthenticated mint still works and binds no user.
  */
 final class RelayTicketController extends Controller
 {
@@ -41,11 +47,12 @@ final class RelayTicketController extends Controller
             return response()->json(['message' => 'Account has no session to relay.'], 422);
         }
 
-        $ticket = $broker->mint((int) $account->getKey());
+        $ticket = $broker->mint((int) $account->getKey(), $this->mintingUser());
 
         return response()->json([
             'ticket' => $ticket['ticket'],
             'account_id' => $ticket['account_id'],
+            'user_id' => $ticket['user_id'],
             'expires_at' => $ticket['expires_at'],
             'live_endpoint' => $this->liveEndpoint(),
         ], 201);
@@ -77,5 +84,15 @@ final class RelayTicketController extends Controller
         $endpoint = config('teleframe.telegram_web.live_endpoint');
 
         return is_string($endpoint) && $endpoint !== '' ? $endpoint : null;
+    }
+
+    /**
+     * The Laravel user behind this host-guarded mint request, or null when
+     * no authenticated user is resolvable (console, tests without an acting
+     * user). Never throws — Auth::id() silently reports an unresolved guard.
+     */
+    private function mintingUser(): int|string|null
+    {
+        return Auth::id();
     }
 }

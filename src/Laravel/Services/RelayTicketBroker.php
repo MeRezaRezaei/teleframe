@@ -55,9 +55,15 @@ LUA;
     /**
      * Mint a short-lived single-use ticket for the given account.
      *
-     * @return array{ticket: string, account_id: int, expires_at: string}
+     * When a Laravel user id is supplied it is bound into the ticket payload
+     * so the redeemer learns it too — the host's relay policy middlewares
+     * key on the per-connection identity without ever seeing the session
+     * string. Legacy callers that only care about the account may omit the
+     * user id entirely; nothing about the ticket shape changes.
+     *
+     * @return array{ticket: string, account_id: int, user_id: int|string|null, expires_at: string}
      */
-    public function mint(int $accountId): array
+    public function mint(int $accountId, int|string|null $userId = null): array
     {
         $ticket = (string) Str::uuid().'.'.bin2hex(random_bytes(32));
         $ttlSeconds = max(60, (int) config('teleframe.telegram_web.ticket_ttl_minutes', 10) * 60);
@@ -65,13 +71,14 @@ LUA;
 
         $this->cache->put(
             self::CACHE_PREFIX.$ticket,
-            json_encode(['account_id' => $accountId, 'consumed' => false], JSON_THROW_ON_ERROR),
+            json_encode(['account_id' => $accountId, 'user_id' => $userId, 'consumed' => false], JSON_THROW_ON_ERROR),
             $expiresAt,
         );
 
         return [
             'ticket' => $ticket,
             'account_id' => $accountId,
+            'user_id' => $userId,
             'expires_at' => $expiresAt->toIso8601String(),
         ];
     }
@@ -79,6 +86,9 @@ LUA;
     /**
      * Redeem a ticket exactly once. Returns the bound account id, or null
      * when the ticket is unknown, expired, or already consumed.
+     *
+     * Kept as-is for backward compatibility; {@see self::redeemIdentity()}
+     * returns the account id together with the bound user id.
      *
      * On a Redis-backed cache the consume is a single atomic GET+DEL, so a
      * concurrent redeem of the same ticket necessarily loses the race and
@@ -88,6 +98,47 @@ LUA;
      * non-atomic store could both observe the payload.
      */
     public function redeem(string $ticket): ?int
+    {
+        $payload = $this->consumePayload($ticket);
+
+        return $payload['account_id'] ?? null;
+    }
+
+    /**
+     * Redeem a ticket exactly once and return the full bound identity — the
+     * account id plus the Laravel user id captured at mint time (null when
+     * the minting request had no authenticated user).
+     *
+     * @return array{account_id: int, user_id: int|string|null}|null null when
+     *                                                               the ticket is unknown, expired, or already consumed.
+     */
+    public function redeemIdentity(string $ticket): ?array
+    {
+        $payload = $this->consumePayload($ticket);
+        if ($payload === null) {
+            return null;
+        }
+
+        return [
+            'account_id' => $payload['account_id'],
+            'user_id' => $payload['user_id'] ?? null,
+        ];
+    }
+
+    /**
+     * Atomically read-and-destroy the ticket's stored JSON. Returns the
+     * normalized payload, or null when the ticket is vacant.
+     *
+     * On a Redis-backed cache the consume is a single atomic GET+DEL, so a
+     * concurrent redeem of the same ticket necessarily loses the race and
+     * observes null (W-11 — no TOCTOU window). On any other store the
+     * read-then-delete fallback is best-effort: it still guarantees the
+     * ticket die with its first consumption, but two racing redeemers on a
+     * non-atomic store could both observe the payload.
+     *
+     * @return array{account_id: int, user_id: int|string|null}|null
+     */
+    private function consumePayload(string $ticket): ?array
     {
         if ($ticket === '') {
             return null;
@@ -126,13 +177,23 @@ LUA;
         }
 
         $payload = json_decode($raw, true);
-        $accountId = is_array($payload) && isset($payload['account_id'])
-            ? (int) $payload['account_id']
-            : null;
+        if (! is_array($payload)) {
+            return null;
+        }
+
+        $accountId = isset($payload['account_id']) ? (int) $payload['account_id'] : null;
         if ($accountId === null || $accountId < 1) {
             return null;
         }
 
-        return $accountId;
+        $userId = $payload['user_id'] ?? null;
+        if (! is_int($userId) && ! is_string($userId)) {
+            $userId = null;
+        }
+        if (is_string($userId) && $userId === '') {
+            $userId = null;
+        }
+
+        return ['account_id' => $accountId, 'user_id' => $userId];
     }
 }

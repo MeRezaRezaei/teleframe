@@ -1,0 +1,7 @@
+# The verbatim archive stores user text byte-for-byte, including trailing spaces
+# and tabs the user actually typed. `git diff --check` must not "fix" them, or
+# the archive would stop being byte-for-byte — the one property it exists for.
+# `-whitespace` disables all whitespace rules for these paths; nothing else about
+# the files changes.
+docs/verbatim.md        -whitespace
+docs/verbatim/*.md      -whitespace

@@ -30,6 +30,9 @@ use MeRezaRezaei\Teleframe\Schema\Generator\SchemaRegenerator;
 use MeRezaRezaei\Teleframe\Schema\Generator\TeleframeSchemeLoader;
 use MeRezaRezaei\Teleframe\Store\Cache\MemoryHotCache;
 use MeRezaRezaei\Teleframe\Store\Index\MemoryStoreIndex;
+use MeRezaRezaei\Teleframe\Store\MediaReference;
+use MeRezaRezaei\Teleframe\Store\ReclaimOutcome;
+use MeRezaRezaei\Teleframe\Store\ReferencePolicy;
 use MeRezaRezaei\Teleframe\Store\ObjectManifest;
 use MeRezaRezaei\Teleframe\Store\Queue\SyncUploadQueue;
 use MeRezaRezaei\Teleframe\Store\Schedules\NullSchedulePublisher;
@@ -117,6 +120,29 @@ final class PlainPhpLoadTest extends TestCase
             null,
             [],
         );
+        $reference = MediaReference::fromIndexRow([
+            'doc_id' => 777,
+            'access_hash' => 123456789,
+            'file_reference' => 'AQAD-file-reference-bytes',
+            'size' => 4096,
+            'mime' => 'image/jpeg',
+        ]);
+        self::assertSame(777, $reference->toInputDocumentFileLocation()['id']);
+
+        // Cycle 16 W2: the reclamation policy is plain-PHP constructible and
+        // the safe default never frees anything, with no Illuminate in sight.
+        self::assertFalse(ReferencePolicy::retainLocal()->reclaims());
+        self::assertFalse(ReferencePolicy::retainLocal()->permitsReclaim(true));
+        self::assertTrue(ReferencePolicy::dropLocalAfterIndex()->permitsReclaim(true));
+        self::assertFalse(ReferencePolicy::dropLocalAfterIndex()->permitsReclaim(false));
+        self::assertSame(
+            ReclaimOutcome::RETAINED,
+            (new ReclaimOutcome(ReclaimOutcome::RETAINED, ReclaimOutcome::REASON_POLICY_RETAINS))->state(),
+        );
+        self::assertTrue(
+            (new ReclaimOutcome(ReclaimOutcome::RECLAIMED, ReclaimOutcome::REASON_DELETED))->freedBytes(),
+        );
+
         $reparsed = ObjectManifest::fromArray($manifest->toArray());
 
         self::assertSame('smoke.bin', $reparsed->name());
