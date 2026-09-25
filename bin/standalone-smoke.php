@@ -65,6 +65,7 @@ use MeRezaRezaei\Teleframe\Ingest\IdentityLock;
 use MeRezaRezaei\Teleframe\Ingest\PayloadWalker;
 use MeRezaRezaei\Teleframe\Ingest\RouteIdempotency;
 use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
+use MeRezaRezaei\Teleframe\Laravel\Http\Middleware\RequireTelegramUserSession;
 use MeRezaRezaei\Teleframe\Laravel\Http\Middleware\ScopeTelegramReadOnly;
 use MeRezaRezaei\Teleframe\Laravel\Services\ReadOnlyScope;
 use MeRezaRezaei\Teleframe\Laravel\Services\ReadOnlyVaultDispatch;
@@ -75,27 +76,27 @@ use MeRezaRezaei\Teleframe\Passport\AuthorizationFormService;
 use MeRezaRezaei\Teleframe\Passport\AuthorizationImporter;
 use MeRezaRezaei\Teleframe\Passport\ImportedAuthorization;
 use MeRezaRezaei\Teleframe\Passport\LoginResult;
-use MeRezaRezaei\Teleframe\Passport\MemoryPassportWire;
 use MeRezaRezaei\Teleframe\Passport\MemoryBindingWriter;
 use MeRezaRezaei\Teleframe\Passport\MemoryNonceRegistry;
-use MeRezaRezaei\Teleframe\Passport\PassportConfig;
-use MeRezaRezaei\Teleframe\Passport\PassportKeyLoader;
-use MeRezaRezaei\Teleframe\Passport\PassportLoginException;
+use MeRezaRezaei\Teleframe\Passport\MemoryPassportWire;
 use MeRezaRezaei\Teleframe\Passport\PassportAuthorizationForm;
+use MeRezaRezaei\Teleframe\Passport\PassportConfig;
 use MeRezaRezaei\Teleframe\Passport\PassportFieldError;
 use MeRezaRezaei\Teleframe\Passport\PassportFieldErrorsException;
+use MeRezaRezaei\Teleframe\Passport\PassportKeyLoader;
+use MeRezaRezaei\Teleframe\Passport\PassportLoginException;
 use MeRezaRezaei\Teleframe\Passport\PassportLoginService;
 use MeRezaRezaei\Teleframe\Passport\PassportProfile;
 use MeRezaRezaei\Teleframe\Passport\PassportProfileFetcher;
 use MeRezaRezaei\Teleframe\Passport\PassportRefusal;
+use MeRezaRezaei\Teleframe\Passport\PassportSupport;
 use MeRezaRezaei\Teleframe\Passport\PassportWireContract;
 use MeRezaRezaei\Teleframe\Passport\PassportWireLogin;
 use MeRezaRezaei\Teleframe\Passport\PasswordConfirmer;
 use MeRezaRezaei\Teleframe\Passport\PasswordConfirmerContract;
 use MeRezaRezaei\Teleframe\Passport\PasswordRequiredException;
-use MeRezaRezaei\Teleframe\Passport\UserScopePassportWire;
-use MeRezaRezaei\Teleframe\Passport\PassportSupport;
 use MeRezaRezaei\Teleframe\Passport\SessionIdentityResolver;
+use MeRezaRezaei\Teleframe\Passport\UserScopePassportWire;
 use MeRezaRezaei\Teleframe\Realtime\CentrifugoBridge;
 use MeRezaRezaei\Teleframe\Realtime\ChannelNames;
 use MeRezaRezaei\Teleframe\Realtime\HttpCentrifugoBridge;
@@ -118,10 +119,10 @@ use MeRezaRezaei\Teleframe\Store\Backup\TemporalBackupScheduler;
 use MeRezaRezaei\Teleframe\Store\Cache\MemoryHotCache;
 use MeRezaRezaei\Teleframe\Store\Index\MemoryStoreIndex;
 use MeRezaRezaei\Teleframe\Store\MediaReference;
-use MeRezaRezaei\Teleframe\Store\ReclaimOutcome;
-use MeRezaRezaei\Teleframe\Store\ReferencePolicy;
 use MeRezaRezaei\Teleframe\Store\ObjectManifest;
 use MeRezaRezaei\Teleframe\Store\Queue\SyncUploadQueue;
+use MeRezaRezaei\Teleframe\Store\ReclaimOutcome;
+use MeRezaRezaei\Teleframe\Store\ReferencePolicy;
 use MeRezaRezaei\Teleframe\Store\Schedules\NullSchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\StoreService;
 use MeRezaRezaei\Teleframe\Teleclient;
@@ -129,6 +130,7 @@ use MeRezaRezaei\Teleframe\Teleframe;
 use MeRezaRezaei\Teleframe\Testing\FakeDispatcher;
 use Psr\Container\ContainerInterface;
 use Psr\SimpleCache\CacheInterface;
+use Symfony\Component\HttpFoundation\Response;
 
 /** Minimal in-memory RedisConnectionContract double (no laravel redis). */
 final class SmokeRedis implements RedisConnectionContract
@@ -420,7 +422,7 @@ $checks = [
 
         try {
             ReferencePolicy::of('delete-everything');
-        } catch (\InvalidArgumentException) {
+        } catch (InvalidArgumentException) {
             return (new ReclaimOutcome(ReclaimOutcome::REFUSED, ReclaimOutcome::REASON_NO_INDEX_ROW))->isRefused();
         }
 
@@ -756,13 +758,13 @@ $checks = [
             && count(PassportSupport::seams()) === 12;
     },
     'Passport\PassportWireContract carries the official layer-227 ids' => static function (): bool {
-        return PassportWireContract::OFFICIAL_IDS === [
+        return [
             'auth.exportAuthorization' => 'e5bfffcd',
             'auth.importAuthorization' => 'a57a7dad',
             'help.getPassportConfig' => 'c661ad08',
             'account.getAuthorizationForm' => 'a929597a',
             'account.acceptAuthorization' => 'f3ed4c73',
-        ];
+        ] === PassportWireContract::OFFICIAL_IDS;
     },
     'Passport\MemoryPassportWire records a dispatch and refuses an unscripted one' => static function (): bool {
         $wire = new MemoryPassportWire([
@@ -1118,6 +1120,22 @@ $checks = [
         $middleware = new ScopeTelegramReadOnly(new ReadOnlyScope, static fn (): bool => true);
 
         return $middleware instanceof ScopeTelegramReadOnly;
+    },
+    'RequireTelegramUserSession constructs plain-PHP + refuses a session-less call' => static function (): bool {
+        $guard = new RequireTelegramUserSession(static fn (): bool => false);
+        $reached = false;
+        $refused = $guard->handle(
+            Illuminate\Http\Request::create('/tg/'),
+            static function () use (&$reached): Response {
+                $reached = true;
+
+                return new Response;
+            },
+        );
+
+        return $guard instanceof RequireTelegramUserSession
+            && $refused->getStatusCode() === 401
+            && $reached === false;
     },
 ];
 
