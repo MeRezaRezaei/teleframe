@@ -26,7 +26,7 @@ workflow:
 .php-setup: &php-setup
   before_script:
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends git curl unzip libgmp-dev libzip-dev libpq-dev >/dev/null
-    - docker-php-ext-install bcmath gmp zip pdo_pgsql >/dev/null
+    - docker-php-ext-install bcmath gmp zip pdo_pgsql sockets >/dev/null
     - curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer --quiet
     - composer --version
 
