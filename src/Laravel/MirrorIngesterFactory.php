@@ -45,8 +45,8 @@ final class MirrorIngesterFactory
         ?CacheInterface $sends = null,
         ?UpdateRoutingCache $routingCache = null,
     ): callable {
-        $tl = base_path('schema/sources/TL_telegram_v227.tl');
-        $catalogPath = base_path('docs/superpowers/specs/2026-09-11-telegram-mirror-catalog.json');
+        $tl = SchemaArtifacts::tl();
+        $catalogPath = SchemaArtifacts::catalog();
 
         $scheme = TlParser::parseFile($tl);
         $catalog = MirrorCatalog::load($catalogPath, $scheme);

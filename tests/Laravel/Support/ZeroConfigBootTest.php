@@ -1,0 +1,193 @@
+<?php
+
+declare(strict_types=1);
+
+namespace MeRezaRezaei\Teleframe\Laravel\Tests\Support;
+
+use Illuminate\Container\Container;
+use MeRezaRezaei\Teleframe\Bus\RedisConnectionContract;
+use MeRezaRezaei\Teleframe\Laravel\AppServiceProvider;
+use MeRezaRezaei\Teleframe\Laravel\NotifyServiceProvider;
+use MeRezaRezaei\Teleframe\Laravel\PassportServiceProvider;
+use MeRezaRezaei\Teleframe\Laravel\Providers\TeleframeServiceProvider;
+use MeRezaRezaei\Teleframe\Laravel\SchemaArtifacts;
+use MeRezaRezaei\Teleframe\Laravel\StoreBackupServiceProvider;
+use MeRezaRezaei\Teleframe\Notify\FacadeSupport;
+use MeRezaRezaei\Teleframe\Tests\Support\ArrayRedis;
+use Orchestra\Testbench\TestCase as TestbenchTestCase;
+use ReflectionProperty;
+use Throwable;
+
+/**
+ * B3 ZERO-CONFIG BOOT PROOF, as a permanent regression gate.
+ *
+ * The package's declared rule: unconfigured (nothing in config/teleframe*.php),
+ * every provider registers, every seam it binds resolves, and NOTHING dials
+ * Telegram, connects Redis, or writes to the filesystem at register/boot time.
+ * A seam that cannot be built without credentials must fail LOUD, never
+ * silently.
+ *
+ * This mounts all five auto-discovered providers together in one app and
+ * asserts the rule per provider. The companion live proof (a real host app
+ * installed from packagist metadata) is reported in the release notes.
+ */
+final class ZeroConfigBootTest extends TestbenchTestCase
+{
+    private string $tmp;
+
+    /** @return list<class-string> */
+    protected function getPackageProviders(mixed $app): array
+    {
+        return [
+            TeleframeServiceProvider::class,
+            NotifyServiceProvider::class,
+            StoreBackupServiceProvider::class,
+            AppServiceProvider::class,
+            PassportServiceProvider::class,
+        ];
+    }
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->tmp = sys_get_temp_dir().'/tframe-zero-config-'.bin2hex(random_bytes(4));
+        mkdir($this->tmp, 0777, true);
+    }
+
+    protected function tearDown(): void
+    {
+        $this->removeDir($this->tmp);
+
+        parent::tearDown();
+    }
+
+    /**
+     * (a) All five providers are the ones composer.json declares for
+     * auto-discovery, and all five register + boot with an empty config.
+     */
+    public function test_all_five_declared_providers_are_mounted_and_boot_unconfigured(): void
+    {
+        $declared = json_decode(
+            (string) file_get_contents(dirname(__DIR__, 3).'/composer.json'),
+            true
+        )['extra']['laravel']['providers'];
+
+        $mounted = array_keys($this->app->getLoadedProviders());
+
+        foreach ($declared as $provider) {
+            self::assertContains($provider, $mounted, $provider.' did not register.');
+        }
+
+        self::assertCount(5, $declared);
+    }
+
+    /**
+     * (b) Every binding each provider registered resolves with an empty
+     * config. The two documented exceptions are asserted LOUD, not silent.
+     */
+    public function test_every_teleclient_seam_resolves_when_unconfigured(): void
+    {
+        // The bus seam needs a live redis; bind the in-memory double so the
+        // assertion is about the PACKAGE's wiring, not about a redis server.
+        $this->app->bind(
+            RedisConnectionContract::class,
+            static fn (): RedisConnectionContract => new ArrayRedis
+        );
+
+        // teleclient.notify.service is the ONE documented exception: its
+        // NotificationSender needs the host's bot transport (BotClient) and
+        // template compiler (MessageCompiler) — a documented host contract
+        // (NotifyServiceProviderTest::setUp). It is asserted LOUD, never
+        // silently, in test_notify_seam_fails_loud_not_silent_when_bot_is_unbound.
+        $documentedHostContracts = [FacadeSupport::SERVICE_KEY];
+
+        $seams = array_values(array_filter(
+            array_keys($this->app->getBindings()),
+            static fn (string $k): bool => str_starts_with($k, 'teleclient.')
+                && ! in_array($k, $documentedHostContracts, true)
+        ));
+        sort($seams);
+
+        self::assertNotEmpty($seams, 'no teleclient.* seams were registered.');
+
+        $failures = [];
+        foreach ($seams as $seam) {
+            try {
+                $this->app->make($seam);
+            } catch (Throwable $e) {
+                $failures[] = $seam.' => '.$e::class.': '.$e->getMessage();
+            }
+        }
+
+        self::assertSame([], $failures, "seams failed to resolve unconfigured:\n".implode("\n", $failures));
+    }
+
+    /**
+     * (b') Without the host's bot binding, Notify fails LOUD — the
+     * "never silent-drop" half of the rule.
+     */
+    public function test_notify_seam_fails_loud_not_silent_when_bot_is_unbound(): void
+    {
+        $this->expectException(Throwable::class);
+
+        $this->app->make(FacadeSupport::SERVICE_KEY);
+    }
+
+    /**
+     * (c) Booting resolves exactly ONE teleframe seam eagerly — the store
+     * backup gap watchdog, on purpose (the verbatim wants a missed-dump alert
+     * without requiring Temporal). Anything else eagerly resolved at boot is a
+     * regression: a provider must not dial, connect or write during boot.
+     */
+    public function test_only_the_documented_seam_is_eagerly_resolved_at_boot(): void
+    {
+        $instances = new ReflectionProperty(
+            Container::class,
+            'instances'
+        );
+        $resolved = array_values(array_filter(
+            array_keys($instances->getValue($this->app)),
+            static fn (string $c): bool => str_starts_with($c, 'MeRezaRezaei\\Teleframe\\')
+                || str_starts_with($c, 'teleclient.')
+        ));
+        sort($resolved);
+
+        self::assertSame(
+            ['teleclient.store.backup.watchdog'],
+            $resolved,
+            'a teleframe seam was eagerly resolved at boot beyond the one documented exception.'
+        );
+    }
+
+    /**
+     * (c') The mirror pipeline's schema artifacts resolve from the PACKAGE
+     * directory, not the host's base_path() — a stock install has no
+     * schema/sources/ in the app root.
+     */
+    public function test_mirror_schema_artifacts_resolve_from_the_package_directory(): void
+    {
+        self::assertFileExists(SchemaArtifacts::tl());
+        self::assertFileExists(SchemaArtifacts::catalog());
+        self::assertStringStartsWith(
+            dirname(__DIR__, 3).DIRECTORY_SEPARATOR,
+            SchemaArtifacts::tl(),
+            'schema artifacts must resolve inside the package, never via base_path().'
+        );
+    }
+
+    private function removeDir(string $dir): void
+    {
+        if (! is_dir($dir)) {
+            return;
+        }
+        $it = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS),
+            \RecursiveIteratorIterator::CHILD_FIRST
+        );
+        foreach ($it as $f) {
+            $f->isDir() ? @rmdir($f->getPathname()) : @unlink($f->getPathname());
+        }
+        @rmdir($dir);
+    }
+}

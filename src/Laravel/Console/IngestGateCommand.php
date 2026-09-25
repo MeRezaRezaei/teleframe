@@ -10,6 +10,7 @@ use MeRezaRezaei\Teleframe\Ingest\ChunkFetcher;
 use MeRezaRezaei\Teleframe\Ingest\MirrorChunkSync;
 use MeRezaRezaei\Teleframe\Ingest\MtprotoChunkFetcher;
 use MeRezaRezaei\Teleframe\Ingest\PtsWatermark;
+use MeRezaRezaei\Teleframe\Laravel\SchemaArtifacts;
 use MeRezaRezaei\Teleframe\Laravel\Services\TeleframeClient;
 use MeRezaRezaei\Teleframe\Schema\Generator\TlParser;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorCatalog;
@@ -64,8 +65,8 @@ final class IngestGateCommand extends Command
 
         // Mirror pipeline is pure (no host wiring) — construct from the
         // committed schema artifacts, exactly like teleframe:mirror does.
-        $tl = base_path('schema/sources/TL_telegram_v227.tl');
-        $catalogPath = base_path('docs/superpowers/specs/2026-09-11-telegram-mirror-catalog.json');
+        $tl = SchemaArtifacts::tl();
+        $catalogPath = SchemaArtifacts::catalog();
         $scheme = TlParser::parseFile($tl);
         $catalog = MirrorCatalog::load($catalogPath, $scheme);
         $resolver = new MirrorTableResolver($catalog, $scheme);
