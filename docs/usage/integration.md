@@ -1,0 +1,912 @@
+# Integration guide — installing Teleframe into a consuming Laravel app
+
+> **Everything in this guide was read out of `src/` on the day it was
+> written.** Commands come from the `$signature` of each command class,
+> config keys from `src/Laravel/config/*.php`, methods from the class the
+> facade resolves. Where a code sample is marked **not verified**, it is
+> because it could not be confirmed against the shipped source — do not
+> trust it until you check it yourself.
+>
+> Feature-level documentation lives beside this file
+> ([notify.md](notify.md), [store-backup.md](store-backup.md),
+> [mtproto.md](mtproto.md), [app-framework.md](app-framework.md),
+> [passport.md](passport.md)). This file is about **installing the package
+> into a host application**, not about what each feature does.
+
+---
+
+## 1. Install
+
+```bash
+composer require merezarezaei/teleframe
+```
+
+### Platform floor
+
+Read from `composer.json` `require`:
+
+| Requirement | Constraint |
+| --- | --- |
+| `php` | **`^8.3`** |
+| `laravel/framework` | **`^13.0`** |
+
+There is no PHP 8.2 path. The badge in the top-level README is the one
+artifact in this package that lagged the manifest; `composer.json` is the
+authority and `composer` will refuse anything older.
+
+### Required PHP extensions
+
+All from `composer.json` `require` — these are hard requirements, not
+suggestions:
+
+`ext-bcmath`, `ext-dom`, `ext-fileinfo`, `ext-gmp`, `ext-hash`,
+`ext-json`, `ext-libxml`, `ext-mbstring`, `ext-openssl`, `ext-pdo`,
+`ext-sodium`, `ext-zlib`
+
+`ext-gmp` and `ext-bcmath` in particular are the crypto floor for the
+MTProto key handshake; a stock `php:8.3-cli` image does not ship either and
+`composer install` will fail without them.
+
+### Runtime dependencies
+
+From `composer.json` `require` (non-extension):
+
+`centrifugal/phpcent ^6.0`, `laravel/framework ^13.0`,
+`phpseclib/phpseclib ^3.0`, `predis/predis ^3.6`, `psr/log ^3.0`,
+`spatie/laravel-data ^4.0`, `vlucas/phpdotenv ^5.6`.
+
+### Service discovery
+
+The package declares five providers and seven aliases under
+`composer.json` → `extra.laravel.providers` / `extra.laravel.aliases`, so
+Laravel auto-registers them. **If your host disables package discovery**
+(`extra.laravel.dont-discover` in the *host's* `composer.json`), register
+them by hand in `bootstrap/providers.php`:
+
+```php
+MeRezaRezaei\Teleframe\Laravel\Providers\TeleframeServiceProvider::class,
+MeRezaRezaei\Teleframe\Laravel\NotifyServiceProvider::class,
+MeRezaRezaei\Teleframe\Laravel\StoreBackupServiceProvider::class,
+MeRezaRezaei\Teleframe\Laravel\AppServiceProvider::class,
+MeRezaRezaei\Teleframe\Laravel\PassportServiceProvider::class,
+```
+
+Aliases: `TF`, `Teleframe`, `TStore`, `Notify`, `StoreBackup`,
+`TelegramApp`, `Passport` → `MeRezaRezaei\Teleframe\Laravel\Facades\*`.
+The guide below always uses the fully-qualified facade class, so you never
+depend on an alias being registered.
+
+> **Namespace trap.** `MeRezaRezaei\Teleframe\Laravel\Providers\AppServiceProvider`
+> is the *package's* Telegram app-framework provider. It is not Laravel's
+> `Illuminate\Foundation\Support\Providers\AppServiceProvider`. If you add
+> the providers by hand, use the FQCN.
+
+### Migrations
+
+`TeleframeServiceProvider::boot()` calls
+`loadMigrationsFrom(dirname(__DIR__).'/Migrations')`, so the package's
+migrations run as part of your normal `php artisan migrate`. There is
+nothing to publish. `src/Laravel/Migrations/` currently holds **27**
+migrations; the vault tables you need for `teleframe:login` +
+`teleframe:vault-*` are `create_telegram_apps_table`,
+`create_telegram_accounts_table` and `add_user_id_to_telegram_accounts_table`.
+
+```bash
+php artisan migrate
+```
+
+### Optional route macros
+
+Registered by `TeleframeServiceProvider` when the app is not running in the
+console:
+
+- `Route::telegramWebhook(string $uri = 'telegram/webhook')` → POST to
+  `TelegramWebhookController`
+- `Route::telegramWeb(string $uri = 'tg')` → GET
+  `{uri}/{path?}` (SPA fallback) to `TelegramWebController`
+- middleware alias `tg.miniapp` → `VerifyMiniAppInitData`
+- middleware alias `tg.readonly` → `ScopeTelegramReadOnly`
+- middleware alias `tg.auth` → `RequireTelegramUserSession`
+
+> ### `Route::telegramWeb()` is deny-by-default
+>
+> The macro ships its own guard stack: `['tg.auth', 'tg.readonly']`, and
+> **the order is the posture**.
+>
+> `tg.auth` (`RequireTelegramUserSession`) returns **401** for an
+> unauthenticated request, and the controller never runs. It also fails
+> *closed*: if your auth resolver itself throws, you still get a 401 —
+> a broken guard backend must never degrade into an allow. The refusal body
+> is a fixed `{"message":"Unauthenticated."}` that names no account, no
+> session and no vault row.
+>
+> `tg.readonly` then opens the read-only scope frame — but note it is **not
+> itself a guard**: it only does anything for a request that already has a
+> Laravel user session, which is precisely why `tg.auth` exists ahead of it.
+>
+> If you need a genuinely standalone, session-less deployment, opt out
+> explicitly: `Route::telegramWeb()->withoutMiddleware('tg.auth')`. Do that
+> as a decision, not by accident.
+
+The embedded web client (`Route::telegramWeb()`) is also **off by default**
+and 404s until you set `TELEGRAM_WEB_ENABLED=true` *and* build the bundle —
+see the boundaries section of the root README.
+
+---
+
+## 2. Publish the config
+
+```bash
+php artisan vendor:publish --tag=teleframe-config
+```
+
+There are **five** publishable config files, across four separate tags.
+Note the publish target filename vs. the config key each provider merges
+under — they are **not** the same string, and that trips integrators up
+(see the warning after the table).
+
+| Tag | Publishes to | Merged under key | Registered by |
+| --- | --- | --- | --- |
+| `teleframe-config` | `config/teleframe.php` | `teleframe` | `TeleframeServiceProvider` |
+| `teleframe-notify-config` | `config/teleframe-notify.php` | `teleframe.notify` | `NotifyServiceProvider` |
+| `teleframe-store-backup-config` | `config/teleframe-store-backup.php` | `teleframe.store.backup` | `StoreBackupServiceProvider` |
+| `teleframe-app-config` | `config/teleframe-app.php` | `teleframe.app` | `AppServiceProvider` |
+| `teleframe-passport-config` | `config/teleframe-passport.php` | `teleframe.passport` | `PassportServiceProvider` |
+
+> ### ⚠️ The published filename is not the config key
+>
+> Each provider calls
+> `mergeConfigFrom(__DIR__.'/config/<x>.php', 'teleframe.<x>')`. Laravel's
+> `mergeConfigFrom()` reads `$config->get('teleframe.<x>', [])` and merges
+> the package file *under* whatever the host has there. But a published
+> file named `config/teleframe-notify.php` is loaded by Laravel's config
+> loader under the key **`teleframe-notify`** (basename minus extension) —
+> never `teleframe.notify`.
+>
+> **Consequence:** publishing `teleframe-notify.php`, `teleframe-app.php`,
+> `teleframe-store-backup.php` or `teleframe-passport.php` and then editing
+> them has **no effect**; the package defaults keep winning under the
+> real key.
+>
+> **What to do instead:** put those keys inside your
+> `config/teleframe.php` — nested under `notify`, `app`, `store.backup`
+> and `passport` respectively. That is the only arrangement Laravel will
+> read. This is a defect in the publish targets, documented here rather
+> than silently worked around.
+
+### 2.1 `teleframe.*` — `src/Laravel/config/teleframe.php`
+
+| Key | Default | What the default means |
+| --- | --- | --- |
+| `bot_token` | `env('TELEGRAM_BOT_TOKEN')` = `null` | Bot API token. `null` ⇒ every Bot-API call and the `tg.miniapp` HMAC check fails. |
+| `webhook_secret` | `env('TELEGRAM_WEBHOOK_SECRET')` = `null` | Shared secret on inbound webhook payloads. |
+| `api_id` | `env('TELEGRAM_API_ID')` = `null` | From <https://my.telegram.org>. Required by `Teleframe::user()` — it throws `RuntimeException` if empty. |
+| `api_hash` | `env('TELEGRAM_API_HASH')` = `null` | Same; required together with `api_id`. |
+| `dc_id` | `env('TELEGRAM_DC_ID', 2)` = `2` | Default Telegram Data Center for new sessions. |
+| `live_mode` | `env('TELEFRAME_LIVE', false)` | Opt-in for live gates that talk to real Telegram. |
+| `primary_account_id` | `env('TELEFRAME_PRIMARY_ACCOUNT_ID')` = `null` | The account used when none is named. `null` = "first account" fallback. |
+| `identity.default_sender` | `env('TELEFRAME_IDENTITY_DEFAULT_SENDER')` = `null` | Bot token used when a channel/notification names no sender. |
+| `identity.miniapp_auth_max_age` | `env('TELEFRAME_MINIAPP_AUTH_MAX_AGE', 1800)` | Mini App `initData` freshness window, seconds. Absent or older ⇒ the `tg.miniapp` guard rejects the replay. |
+| `botmap.secret` | `env('TELEFRAME_BOTMAP_SECRET')` = `null` | HMAC secret guarding the BotMap HTTP surface. |
+| `user_session` | `env('TELEGRAM_USER_SESSION')` = `null` | Exported session string. **A credential** — `.env` only. |
+| `bot_session` | `env('TELEGRAM_BOT_SESSION')` = `null` | Exported MTProto bot session. **A credential.** |
+| `vault.default_account` | `env('TELEFRAME_DEFAULT_ACCOUNT_ID')` = `null` | The *label* of the vault account to use when none is named. Every secret lives in the DB vault, not in env. |
+| `realtime.url` | `env('TELEFRAME_CENTRIFUGO_URL', '')` | Centrifugo HTTP API endpoint. `''` ⇒ the `UpdateStored` → Centrifugo listener is **not registered** and the projection is silent. |
+| `realtime.apikey` | `env('TELEFRAME_CENTRIFUGO_APIKEY', '')` | Publish API key. |
+| `realtime.secret` | `env('TELEFRAME_CENTRIFUGO_SECRET', '')` | Only needed if Centrifugo verifies JWT signatures on publish. |
+| `logging.logger` | `env('TELEFRAME_LOGGER', '')` | FQCN of a PSR-3 logger. `''` ⇒ `NullLogger` — **the engine is completely silent by default.** A `Psr\Log\LoggerInterface` binding in your own provider always wins over this. |
+| `dashboard.prefix` | `env('TELEFRAME_DASHBOARD_PREFIX', 'teleframe')` | Route prefix for `Teleframe::routes()`. |
+| `dashboard.middleware` | `['web', 'auth']` | Guard on the dashboard group — **your** login, like Laravel Horizon. Token hosts should pass `Teleframe::routes(prefix: 'api', middleware: ['auth:sanctum'])`. |
+| `telegram_web.enabled` | `env('TELEGRAM_WEB_ENABLED', false)` | Embedded web client. `false` ⇒ the route 404s even if registered. |
+| `telegram_web.dist_path` | `env('TELEGRAM_WEB_DIST')` = `null` | Override the package `tgweb/dist` location. |
+| `telegram_web.live_endpoint` | `env('TELEGRAM_WEB_LIVE_ENDPOINT')` = `null` | Where a patched web client connects to your relay. Empty ⇒ the accounts API omits `live_endpoint`. |
+| `telegram_web.ticket_ttl_minutes` | `env('TELEGRAM_RELAY_TICKET_TTL_MINUTES', 10)` | Lifetime of a minted single-use relay ticket. |
+| `relay.enabled` | `env('TELEGRAM_RELAY_ENABLED', false)` | Master switch for `teleframe:relay`. |
+| `relay.listen_host` | `env('TELEGRAM_RELAY_LISTEN_HOST', '127.0.0.1')` | Loopback default. Non-loopback binds are gated by `TF_RELAY_TCP_SECRET`. |
+| `relay.port_base` | `env('TELEGRAM_RELAY_PORT_BASE', 0)` | `0` = each listener binds a free ephemeral port. |
+| `relay.upstream_host` | `env('TELEGRAM_RELAY_UPSTREAM')` = `null` | Override the upstream real DC. Default: `dc{dc_id}.telegram.org:443`. |
+| `relay.upstream_port` | `env('TELEGRAM_RELAY_UPSTREAM_PORT', 443)` | Upstream port. |
+| `relay.accounts` | `[]` | Rows of `['account_id' => int, 'dc_id' => int, 'port' => int?, 'upstream_host' => string?, 'upstream_port' => int?]` — one listener per row. |
+| `relay.vault_terminal.enabled` | `env('TF_RELAY_VAULT_TERMINAL', false)` | Play the relay's own DH handshake and answer RPCs from the vault account instead of forwarding bytes to Telegram. |
+| `relay.vault_terminal.rsa_key` | `env('TF_RELAY_RSA_KEY', '')` | Path to the relay-local PEM private key registered as a trusted `SERVER_KEY` in a patched tgweb build. |
+| `schema_sources` | `env('TELEFRAME_SCHEMA_SOURCES')` = `null` | Directory of `.tl` sources to regenerate from. `null` = the package's committed mirror. |
+| `ship_namespaces` | `SchemaRegenerator::DEFAULT_SHIP_NAMESPACES`, overridable by comma-separated `TELEFRAME_SHIP_NAMESPACES` | TL namespaces whose migrations `teleframe:regenerate --ship` copies into `src/Laravel/Migrations/`. |
+| `bus.stream` | `StreamSchema::STREAM` | Redis stream name (wire-compatible constant; do not rename). |
+| `bus.group` | `StreamSchema::GROUP` | Consumer group name. |
+| `bus.reload_channel` | `StreamSchema::RELOAD_CHANNEL` | Hot-reload pub/sub channel. |
+| `bus.connection` | `'default'` | Which `illuminate/redis` connection the bus reads/writes through. |
+| `bus.redis_client` | `env('TELEFRAME_REDIS', 'predis')` | `predis` (pure PHP, ships as a dependency) or `phpredis` (extension). |
+| `daemon.accounts` | `[]` | The multi-account supervisor's dialable set. Each row needs `account_id` (positive int) and `session_string` (**credential**); `dc`, `api_id`, `api_hash` optional. |
+| `backfill.request_budget` | `env('TELEFRAME_BACKFILL_BUDGET', 25)` | Per-run request budget; the headroom rule halves it. |
+| `backfill.flood_cap_seconds` | `3600` | Flood-wait ceiling. |
+| `backup.driver` | `env('TELEFRAME_BACKUP_DRIVER', 'memory')` | `memory` (default, offline) or `telegram` (real private-channel vault). |
+| `backup.account` | `env('TELEFRAME_BACKUP_ACCOUNT')` = `null` | The `daemon.accounts` `account_id` the `telegram` driver resolves its session through. |
+| `backup.chunk_size` | `env('TELEFRAME_BACKUP_CHUNK_SIZE', 4194304)` | Content-addressed chunk split (4 MiB). |
+| `backup.sets` | one `default` set with `paths => []`, `excludes => []` | Each set lists `paths` (walked recursively) and substring `excludes`. **The runner refuses to upload with an empty `paths`.** |
+| `tstore.account_id` | `(int) env('TELEFRAME_TSTORE_ACCOUNT', 0)` | The MTProto account whose dialogs host the store buckets. `0` = unconfigured ⇒ `put`/`get` throw. |
+| `tstore.passphrase` | `env('TELEFRAME_TSTORE_PASSPHRASE', '')` | Default object passphrase. `''` = raw mode by default. |
+| `tstore.cache` | `env('TELEFRAME_TSTORE_CACHE', 'memory')` | `memory` (in-heap TTL+LRU) or `minio` (path-style `127.0.0.1:9010`; degrades gracefully when down). |
+| `tstore.cache_ttl_seconds` | `env('TELEFRAME_TSTORE_CACHE_TTL', 600)` | Hot-cache TTL. |
+| `tstore.cache_max_bytes` | `env('TELEFRAME_TSTORE_CACHE_MAX_BYTES', 67108864)` | Hot-cache byte ceiling (64 MiB). |
+| `tstore.bucket_prefix` | `env('TELEFRAME_TSTORE_BUCKET_PREFIX', 'teleframe-store:')` | Channel title prefix used for classification. |
+| `tstore.premium` | `env('TELEFRAME_TSTORE_PREMIUM', false)` | Raises the 4 GiB manager caps. |
+| `tstore.queue` | `env('TELEFRAME_TSTORE_QUEUE', 'sync')` | `sync` (inline) or `amqp` (`ext-amqp`, durable `tstore.upload`). `amqp` defers uploads to `teleframe:tstore work`. |
+| `tstore.amqp.*` | host `127.0.0.1`, port `5672`, vhost `/`, user `guest`, password `guest` | **Local-dev defaults only.** Non-dev hosts must set `TELEFRAME_TSTORE_AMQP_USER` / `..._PASSWORD` explicitly; `guest/guest` must never reach production. |
+| `tstore.schedules` | `env('TELEFRAME_TSTORE_SCHEDULES', 'null')` | `null` (off) or `temporal` (wave 2). |
+| `tstore.schedules_dsn` | `env('TELEFRAME_TSTORE_TEMPORAL_DSN', '127.0.0.1:7233')` | Temporal DSN. |
+| `tstore.schedules_namespace` | `env('TELEFRAME_TSTORE_TEMPORAL_NAMESPACE', 'default')` | Temporal namespace. |
+| `tstore.listen` | `env('TELEFRAME_TSTORE_LISTEN', false)` | Live media indexing from data-channel updates. Off by default; `teleframe:tstore index` is the exact reconciliation path. |
+
+### 2.2 `teleframe.notify.*` — `src/Laravel/config/notify.php`
+
+| Key | Default | What the default means |
+| --- | --- | --- |
+| `default_chat` | `env('TELEFRAME_NOTIFY_CHAT', '')` | `@channel`, chat id, or forum supergroup id. `''` = unconfigured: the facade still resolves and is callable, **but sends throw on first transport use** — never a silent drop. This is the single most common first-run failure. |
+| `inline_budget` | `env('TELEFRAME_NOTIFY_INLINE_BUDGET', 800)` | Chars of brief+metadata kept inline; the long body goes to an HTML attachment. |
+| `attachment_dir` | `env('TELEFRAME_NOTIFY_ATTACHMENT_DIR', '')` | Temp dir for rendered attachments. `''` = system temp. |
+| `premium` | `env('TELEFRAME_NOTIFY_PREMIUM', false)` | Raises capability limits. Per-send override: `PendingNotify::premium(bool)`. |
+| `exceptions.enabled` | `env('TELEFRAME_NOTIFY_EXCEPTIONS', false)` | Bind to the host exception handler. **Off by default** — mailing every exception to a chat is an operator decision. |
+| `exceptions.level` | `env('TELEFRAME_NOTIFY_EXCEPTIONS_LEVEL', 'error')` | PSR-3 level at which exceptions are reported. |
+| `exceptions.topic` | `env('TELEFRAME_NOTIFY_EXCEPTIONS_TOPIC', '')` | Topic override; `''` = the level's topic. |
+| `queue` | `env('TELEFRAME_NOTIFY_QUEUE', 'sync')` | `sync` (inline, the shipped default — zero infra, correct ordering) or `amqp` (durable `tframe.notify`). |
+| `amqp.*` | host `127.0.0.1`, port `5672`, vhost `/`, user `guest`, password `guest` | Same local-dev warning as `tstore.amqp.*`. |
+| `schedules` | `env('TELEFRAME_NOTIFY_SCHEDULES', 'null')` | `null` (probe only) or `temporal` (wave 2). The gap watchdog lands here. |
+| `schedules_dsn` | `env('TELEFRAME_NOTIFY_TEMPORAL_DSN', '127.0.0.1:7233')` | Temporal DSN. |
+| `topics` | 11 seed rows: `app.debug`…`app.emergency` (thread_id 1–8), `backup`, `backup.missing`, `report` | Merged **over** `TopicRegistry::defaults()`. A forum supergroup maps each PSR-3 level to its own `message_thread_id`. |
+| `capabilities` | `[]` | Merge overrides for the built-in `CapabilityTable` (text_message 4096, caption 1024, media_album 10, file_upload 50 MiB bot / 2 GiB mtproto, send_rate 30 msg/s, per_chat_rate 1 msg/s, topic_budget 60 msg/h — premium multipliers applied, rate-row **enforcement** is wave 3). |
+
+### 2.3 `teleframe.store.backup.*` — `src/Laravel/config/store-backup.php`
+
+| Key | Default | What the default means |
+| --- | --- | --- |
+| `enabled` | `env('TELEFRAME_STORE_BACKUP_ENABLED', true)` | Master switch. `false` = service still constructs, watchdog + schedule install skipped. |
+| `schedule.enabled` | `env('TELEFRAME_STORE_BACKUP_SCHEDULE_ENABLED', true)` | Gates the schedule + watchdog wiring. |
+| `schedule.interval_seconds` | `env('TELEFRAME_STORE_BACKUP_INTERVAL', 86400)` | Daily by default. |
+| `schedule.publisher` | `env('TELEFRAME_STORE_BACKUP_SCHEDULES', 'null')` | `null` (the one-line cron posture) or `temporal` (wave 2). |
+| `schedule.dsn` | `env('TELEFRAME_STORE_BACKUP_TEMPORAL_DSN', '127.0.0.1:7233')` | Temporal DSN. |
+| `schedule.watchdog_expect_multiplier` | `env('TELEFRAME_STORE_BACKUP_WATCHDOG_MULT', 2)` | Expect-every = interval × this. Floor of 3600 s enforced in the provider. |
+| `target.account_id` | `env('TELEFRAME_STORE_BACKUP_ACCOUNT', 0)` | `0` = reuse `teleframe.tstore.account_id`. |
+| `target.bucket` | `env('TELEFRAME_STORE_BACKUP_BUCKET', 'default')` | Registry title becomes `teleframe-backup:default`. |
+| `target.peer_type` | `env('TELEFRAME_STORE_BACKUP_PEER_TYPE', 'channel')` | `channel` or `group`. |
+| `target.passphrase` | `env('TELEFRAME_STORE_BACKUP_PASSPHRASE', '')` | Seal passphrase. `target.mode` defaults to `sealed` — the "put pass on whatever you send there" posture. |
+| `target.members` | `[]` | User ids/usernames to invite. **Never session strings.** |
+| `targets` | `[]` | Multi-target rows: `bucket`, `peer_id`, `access_hash`, `peer_type`, `mode`, `passphrase`, `members`. Non-owned peers **require** `mode=sealed`; config-merge refuses raw for them. When empty, the provider builds the registry from the singular `target` block. |
+| `database.driver` | `env('TELEFRAME_STORE_BACKUP_DB_DRIVER', '')` | `''` = unconfigured. The service still constructs; **throws loud on first `dump()`**. This is the second most common first-run failure. |
+| `database.host` / `.port` / `.database` / `.user` / `.socket` | `''` / `0` / `''` / `''` / `''` | `''` = read the host's DB config at run time. |
+| `database.tables` | `[]` | Optional whitelist. `[]` = whole database. |
+| — | *(no key)* | **There is deliberately no `TELEFRAME_STORE_BACKUP_PASSWORD` key.** DB passwords are env-at-run only (`MYSQL_PWD` / `PGPASSWORD` in the forked dump process env) — never argv, never config, never logs. |
+| `spool_dir` | `env('TELEFRAME_STORE_BACKUP_SPOOL_DIR', '')` | `''` = `storage/framework/teleframe-dumps`, created 0700. |
+| `queue` | `env('TELEFRAME_STORE_BACKUP_QUEUE', 'sync')` | `sync` or `amqp`, reusing the tstore upload seams. |
+
+### 2.4 `teleframe.passport.*` — `src/Laravel/config/passport.php`
+
+**Runtime posture: inert by default.** `enabled=false` means the module is
+fully constructible (every seam resolves to a memory/fake default) but
+nothing runs; `login()` throws only when actually called.
+
+| Key | Default | What the default means |
+| --- | --- | --- |
+| `enabled` | `env('TELEFRAME_PASSPORT_ENABLED', false)` | Master switch. `false` ⇒ `Passport::login()` throws `PassportLoginException('passport login not enabled (configure teleframe.passport)')`. |
+| `private_key_path` | `env('TELEFRAME_PASSPORT_PRIVATE_KEY', '')` | A **path** to the bot RSA private key PEM, `0600`-checked by `PassportKeyLoader`. Never the PEM itself. |
+| `account_id` | `env('TELEFRAME_PASSPORT_ACCOUNT_ID', 0)` | Explicit tenant. `0` falls back to the Identity primary-account rule. |
+| `nonce_ttl` | `env('TELEFRAME_PASSPORT_NONCE_TTL', 900)` | Issue/consume TTL, seconds. |
+| `nonce_store` | `env('TELEFRAME_PASSPORT_NONCE_STORE', '')` | `''` binds the in-process `MemoryNonceRegistry`. A PSR-16 cache key binds `CacheNonceRegistry` — **durable**, so nonces survive between the issuing web session and the webhook. Use this in production. |
+| `allowed_types` | `['personal_details', 'email', 'phone']` | Allow-list of accepted `SecureValue` types. |
+| `user_lookup` | `env('TELEFRAME_PASSPORT_USER_LOOKUP', 'session')` | `session` (the nonce-issued userId) or `field` (wave 2). |
+| `user_lookup_field` | `env('TELEFRAME_PASSPORT_USER_LOOKUP_FIELD', 'email')` | Only used when `user_lookup=field`. |
+| `require_password_confirmation` | `env('TELEFRAME_PASSPORT_REQUIRE_PASSWORD', false)` | Optional SRP/2FA re-confirm. `false` = skip. |
+
+### 2.5 `teleframe.app.*` — `src/Laravel/config/app.php`
+
+| Key | Default | What the default means |
+| --- | --- | --- |
+| `apps` | `[]` | `AppDefinition` seeds, registered at provider boot. Rows map 1:1 onto `AppDefinition::define()`: `name`, `mode` (`bot`\|`user`), `triggers`, `calls`. A trigger row is `{match, handler, priority?, on_own?}` — `match` uses the shipped matcher grammar (`*`, exact, `FooBar*`, `/start %s`), `handler` is a PSR-11 invokable string, `[Class::class, 'method']`, or a closure (config files are executed PHP, so closures are legal rows). A call row is `{name, interval_seconds, method, params?}`. **Invalid rows throw loud at resolve time.** |
+| `schedules` | `env('TELEFRAME_APP_SCHEDULES', 'null')` | `null` (probe only) or `temporal` (wave 2). |
+| `schedules_dsn` | `env('TELEFRAME_APP_TEMPORAL_DSN', '127.0.0.1:7233')` | Temporal DSN. |
+| `transport` | `null` | Optional `callable(AppMode): mixed` resolver override. Absent ⇒ the provider builds one from `TeleframeClient` (`bot` → `TeleframeClient::bot()`, `user` → `TeleframeClient::user()`), resolved at call time; unconfigured throws loud. |
+
+### 2.6 Other publishable assets
+
+| Tag | Publishes to |
+| --- | --- |
+| `teleframe-dashboard` | `resources/views/vendor/teleframe/dashboard.blade.php` |
+| `teleframe-miniapp` | `base_path()/miniapp` (a stub — the `Stubs/miniapp` directory) |
+
+Views are *also* loadable un-published under the `teleframe` view namespace
+(`loadViewsFrom`), so you only need `teleframe-dashboard` if you want to
+edit the Blade.
+
+---
+
+## 3. Connect a Telegram account
+
+> ### 🔴 This step creates credentials
+>
+> `teleframe:login` prints the **full exported session string** to your
+> terminal and offers to write it into `.env`. A session string is a
+> **bearer credential**: anyone holding it has your Telegram account.
+>
+> - Never commit `.env`. Never put a session string in a config file that
+>   is tracked, in a Blade view, in JavaScript, or in any client-side
+>   bundle.
+> - Prefer the **DB-encrypted vault** (`--account=LABEL`) over the `.env`
+>   flow. Secrets then live in the `telegram_apps` / `telegram_accounts`
+>   tables behind `encrypted` casts, and only the *label* is in env.
+> - `.env.example` gets a **key with an empty value**, never a value.
+> - This is enforced in the package by `php bin/scan-credentials.php` (the
+>   first step of `composer verify`), which fails the build if session
+>   strings or `.env` files are committed. See also the credential rules in
+>   `AGENTS.md` and `docs/usage/README.md`.
+
+### 3.1 Register the app (from my.telegram.org)
+
+```bash
+php artisan teleframe:vault-add-app myapp --api-id=API_ID --api-hash=API_HASH
+```
+
+Omit the flags and it prompts. `api_id`/`api_hash` are **application
+credentials** — treat them as secrets too.
+
+If you would rather not use the DB vault, put them straight in `.env` as
+`TELEGRAM_API_ID` / `TELEGRAM_API_HASH` and skip this step.
+
+### 3.2 Register the account
+
+```bash
+php artisan teleframe:vault-add-account main --app=myapp --type=user
+php artisan teleframe:vault-list          # labels only, no secrets
+```
+
+Options: `--telegram-id=` (numeric, can be set after login),
+`--bot-token=` (for `--type=bot`), `--dc=2`.
+
+### 3.3 Log in
+
+Phone flow — interactive; you will be asked for the code Telegram sends,
+and then the 2FA cloud password if the account has one. The number is
+**prompted for**, not passed on the command line, so it never lands in your
+shell history:
+
+```bash
+php artisan teleframe:login --app=myapp --account=main
+```
+
+If you must script it, `--phone=` takes an international number with
+country code — but understand that it is then visible in `ps` output and in
+your shell history for the life of the box, which is why the prompt is the
+default.
+
+QR flow — scan with an already-signed-in Telegram app. Nothing is typed on
+the keyboard, which makes it the safer default for a shared machine:
+
+```bash
+php artisan teleframe:login --qr --app=myapp --account=main
+```
+
+Bot flow over MTProto:
+
+```bash
+php artisan teleframe:login --bot --app=myapp --account=main
+```
+
+Other flags: `--dc=2` (Data Center 1–5).
+
+The command resolves `api_id`/`api_hash` from the vault app you name with
+`--app=`, falling back to `TELEGRAM_API_ID` / `TELEGRAM_API_HASH`, and
+prompts for them if both are absent.
+
+### 3.4 Confirm it works
+
+```bash
+php artisan teleframe:doctor
+php artisan teleframe:doctor --dc=2 --bot
+```
+
+`teleframe:doctor` verifies live MTProto connectivity and needs **no
+account** — it is the cheapest way to prove your network, your `api_id` /
+`api_hash` and your extensions are all right before you go hunting for a
+credential problem.
+
+### 3.5 Point the rest of the package at the account
+
+```bash
+php artisan teleframe:vault-use-default main
+```
+
+This rewrites `TELEFRAME_DEFAULT_ACCOUNT_ID` in `.env` to the numeric
+Telegram user id behind that label. It is the `teleframe.vault.default_account`
+value, and it is what `Teleframe::userFromVault()` with no argument
+resolves.
+
+---
+
+## 4. Facade quick start
+
+Every sample below was read off the class the facade actually resolves, not
+off a docblock. Where a facade's own `@method` annotation contradicts the
+resolved class, the resolved class wins and the difference is called out.
+
+### 4.1 `Teleframe` / `TF` — the client
+
+`MeRezaRezaei\Teleframe\Laravel\Facades\Teleframe` is the Laravel facade
+over `MeRezaRezaei\Teleframe\Laravel\Services\TeleframeClient`. `TF` is
+declared as `class TF extends Teleframe`, so every example below works
+identically through `TF`.
+
+```php
+use MeRezaRezaei\Teleframe\Laravel\Facades\Teleframe;
+
+// One real call: get the signed-in user's own profile.
+$me = Teleframe::user(accountId: ACCOUNT_ID, dcId: 2)->call('users.getUsers', [
+    'id' => [ACCOUNT_ID],
+]);
+```
+
+**With nothing configured:** `Teleframe::user()` throws
+`RuntimeException('Telegram API ID and API Hash are required...')` if
+`api_id`/`api_hash` are empty. `Teleframe::userFromVault()` with an empty
+vault delegates to the same `user()` and therefore throws the same way.
+Nothing dials until you make a call, so construction is always safe.
+
+Other verified entry points on the same facade:
+
+```php
+Teleframe::fromSession($sessionString, apiId: API_ID, apiHash: API_HASH);
+Teleframe::forAccount(accountId: ACCOUNT_ID, dcId: 2);   // alias of user()
+Teleframe::bot();                                         // Bot API over HTTP
+Teleframe::botMtproto();                                  // bot over MTProto
+Teleframe::userFromVault('main');
+Teleframe::botFromVault('mybot', transport: 'mtproto');
+Teleframe::schemaLayer();                                 // => int, the catalog layer
+Teleframe::routes();                                      // the dashboard group
+```
+
+`Teleframe::routes()` registers the Horizon-style dashboard (index + JSON
+API) under `teleframe.dashboard.prefix` with `teleframe.dashboard.middleware`.
+Call it once from your own provider's `boot()`.
+
+`TeleframeClient` also carries `dispatch(array $request): array` and
+`callMany(array $requests): array` for the raw wire.
+
+> **Do not confuse the two `Teleframe` classes.**
+> `MeRezaRezaei\Teleframe\Teleframe` (resolved with `app(Teleframe::class)`)
+> is the *compose-not-own* facade: `onMessage()`, `on()`, `observe()`,
+> `ingest()`, `ingestResponse()`, `run()`, `user()`, `chat()`, `channel()`,
+> `route()`, `send()`, `backup()`, `store()`, `storeBackup()`, `app()`,
+> `passport()`, `daemon()`, `schemaLayer()`. The one in
+> `Laravel\Facades\` is the client facade documented here. See
+> [app-framework.md](app-framework.md).
+
+### 4.2 `TStore` — the Telegram-backed object archive
+
+```php
+use MeRezaRezaei\Teleframe\Laravel\Facades\TStore;
+
+TStore::put(bucket: 'assets', name: 'invoice.pdf', source: '/path/to/invoice.pdf');
+```
+
+Verified methods on the resolved `StoreService`: `put()`, `get()`,
+`exists()`, `size()`, `delete()`, `buckets()`, `objects()`,
+`syncRegistry()`, `indexDataChannel()`, `publishByReference()`,
+`reclaimLocal()`, `verify()`, `prune()`, `service()`.
+
+**With nothing configured** (`teleframe.tstore.account_id` is `0`, the
+default): the service **still resolves** — memory index, sync queue, and a
+channel factory that throws on first bucket use. So
+`TStore::buckets()` and `php artisan teleframe:tstore buckets` work before
+any credential exists; `put()`/`get()` throw
+`RuntimeException('tstore channel factory needs teleframe.tstore.account_id
+(a daemon.accounts account_id) — configure it or bind … yourself.')`.
+
+### 4.3 `Notify` — the notification/logger core
+
+```php
+use MeRezaRezaei\Teleframe\Laravel\Facades\Notify;
+use MeRezaRezaei\Teleframe\Notify\Level;
+
+Notify::log(Level::Info, 'backup completed', ['bytes' => 48127]);
+```
+
+Verified methods: `log(Level $level, string $brief, array $context = [],
+?string $topic = null): string`, `to(string $topic, string $brief, array
+$context = []): PendingNotify`, `report(string $title, array $sections,
+array $context = []): string`, `service(): NotifyService`.
+
+For a long body with a file attachment, chain the real `PendingNotify` API:
+
+```php
+use MeRezaRezaei\Teleframe\Notify\AttachmentFile;
+
+Notify::to('app.warning', 'ingest stalled', ['account_id' => ACCOUNT_ID])
+    ->attach(new AttachmentFile(
+        name: 'stalled.html',
+        path: '/tmp/stalled.html',
+        mime: 'text/html',
+        bytes: filesize('/tmp/stalled.html'),
+    ))
+    ->chat('@ops-log', threadId: 12)
+    ->send();
+```
+
+`PendingNotify`'s verified surface: `topic()`, `level()`, `to()`, `chat()`,
+`with()`, `premium()`, `attach()`, `send()`, `queue()`, `toWireArray()`.
+
+> **Correction worth knowing:** the `Notify` facade's own docblock shows
+> `->attachFile('stalled.html', $html, 'text/html')` and
+> `->threadId(12)`. **Neither method exists.** The real methods are
+> `attach(AttachmentFile $file)` and
+> `chat(int|string $chat, ?int $threadId = null)`. The sample above is the
+> working form.
+
+**With nothing configured** (`teleframe.notify.default_chat` is `''`, the
+default): the facade resolves and is callable; **sends throw on first
+transport use**, never silent-drop. See Troubleshooting §7.
+
+### 4.4 `Passport` — Telegram Passport login
+
+```php
+use MeRezaRezaei\Teleframe\Laravel\Facades\Passport;
+
+// Issue the nonce you hand to the Telegram Web App button.
+$nonce = Passport::issueNonce(userId: ACCOUNT_ID);
+```
+
+Verified methods: `issueNonce(int $userId): string`,
+`login(array $update, ?int $sessionUserId = null): LoginResult`,
+`handleUpdate(array $update): ?LoginResult`, `service(): PassportLoginService`.
+
+**With nothing configured** (`enabled` is `false`, the default): the module
+is fully constructible — every seam resolves to a memory/fake default — but
+`login()` throws
+`PassportLoginException('passport login not enabled (configure
+teleframe.passport)')` on first call. Every refusal in the login chain
+throws `PassportLoginException`; logging never swallows.
+
+> ### The package ships no Passport HTTP routes
+>
+> There is **no** Passport controller and **no** Passport entry in
+> `DashboardRoutes::register()`. You get the service, the facade and
+> `php artisan teleframe:passport`. **You** write the endpoints that:
+> issue a nonce, accept the webhook `update` array and call
+> `Passport::login($update, $sessionUserId)`. See the boundaries section of
+> the root README.
+
+### 4.5 `TelegramApp` — the declarative app framework
+
+```php
+use MeRezaRezaei\Teleframe\App\AppDefinition;
+use MeRezaRezaei\Teleframe\App\AppMode;
+use MeRezaRezaei\Teleframe\Laravel\Facades\TelegramApp;
+
+TelegramApp::register(
+    AppDefinition::define('echo-bot', AppMode::Bot, triggers: [
+        ['match' => '/start', 'handler' => \App\Telegram\EchoHandler::class],
+    ])
+);
+```
+
+Verified methods on the resolved `AppRuntime`: `register(AppDefinition): string`,
+`runCall(string $app, string $call): mixed`, `apps(): array`,
+`installCalls(): array`, `registry(): AppRegistry`, `responder(): AppResponder`,
+`schedules(): SchedulePublisher`, `service(): AppRuntime`.
+`AppMode` is a backed enum with cases `Bot` and `User`.
+
+> **Correction worth knowing:** the `TelegramApp` facade's docblock lists
+> `define()`, `list()` and `calls()`. **None of the three exist on
+> `AppRuntime`** (there is no `__call` to forward them). The real API is
+> `AppDefinition::define()` as a static on the definition class,
+> `AppRuntime::apps()` (not `list()`) and `AppRuntime::installCalls()`
+> (not `calls()`). The sample above uses the working form.
+
+**With nothing configured** (`teleframe.app.apps` is `[]`, the default):
+the runtime resolves, `apps()` returns `[]`, and the provider's default
+`transport` resolver throws loud at call time because
+`TeleframeClient::bot()`/`user()` have nothing to dial — never a silent
+drop.
+
+### 4.6 `StoreBackup` — the DB-dump half of TStore
+
+```php
+use MeRezaRezaei\Teleframe\Laravel\Facades\StoreBackup;
+
+$report = StoreBackup::backup();                     // one run, default target
+$rows   = StoreBackup::runs('teleframe-backup:default');
+$spec   = StoreBackup::schedule();                   // install payload
+```
+
+`backup()` and `schedule()` are **real static methods on the facade**, not
+`__callStatic` forwards. `backup(?DatabaseTarget $target = null, bool
+$queued = false): BackupRunReport` resolves the config-built default
+`DatabaseTarget` when you pass nothing; `backup(null)` on the raw service
+throws, because the core never fabricates a config-free target.
+`schedule(): BackupScheduleSpec` is built from
+`teleframe.store.backup.schedule.interval_seconds`. `runs(string $bucket =
+'', int $limit = 10): array` and `service(): DatabaseBackupService` forward
+to the service root.
+
+**With nothing configured** (`teleframe.store.backup.database.driver` is
+`''`, the default): the service **still resolves**, but the first actual
+dump throws loud. There is no silent no-op. Also: this service registers a
+watchdog by default (`schedule.enabled` defaults to `true`), so a missed
+heartbeat will alert on the `backup.missing` topic — which, if
+`teleframe.notify.default_chat` is still unset, will make the failure
+louder, not quieter.
+
+---
+
+## 5. Artisan commands
+
+Verified against the `$signature` of every class in `src/Laravel/Console/`,
+plus `src/Teleframe/Notify/NotifyCommand.php` — **20 commands total**.
+
+| Command | What it does |
+| --- | --- |
+| `teleframe:login` | Interactive MTProto 2.0 login: user phone, QR code scan, or bot token. **Creates a credential** (see §3). |
+| `teleframe:doctor` | Verify live MTProto connectivity. Needs no account. `--bot`, `--dc=2`. |
+| `teleframe:poll` | Listen for Bot API updates over long-polling (local development). `--bot=`, `--timeout=30`, `--limit=100`. |
+| `teleframe:vault-add-app {label}` | Store a my.telegram.org app (`api_id`/`api_hash`) in the encrypted DB vault. Prompts if the flags are omitted. |
+| `teleframe:vault-add-account {label}` | Register a named user/bot account in the encrypted DB vault. `--app=`, `--type=user\|bot`, `--telegram-id=`, `--bot-token=`, `--dc=2`. |
+| `teleframe:vault-list` | List vault apps + accounts. Labels only, no secrets. |
+| `teleframe:vault-use-default {idOrLabel}` | Point `TELEFRAME_DEFAULT_ACCOUNT_ID` in `.env` at one vault account. |
+| `teleframe:ingest` | Consume the Redis bus stream into Postgres truth. `--once`, `--max=0`. |
+| `teleframe:ingest:gate {account}` | Session-register gate: ingest the big update chunk as a schema-correctness proof. `--only` verifies integrity without persisting the new watermark. |
+| `teleframe:backfill` | Quota-aware history backfill into the Postgres truth. `--account=`, `--peer=*`, `--full`, `--discover`, `--state`, `--budget=25`, `--no-persist`, `--restart`. |
+| `teleframe:daemon` | Multi-account supervisor: poll → Redis stream → Postgres ingest. `--once`, `--ingest-only`, `--poll-only`. |
+| `teleframe:relay` | Obfuscated2 relay daemon. `--once`, `--host=`, `--socket=tcp\|websocket`, `--account=`. Non-loopback TCP binds are gated by `TF_RELAY_TCP_SECRET`. |
+| `teleframe:backup {action}` | Encrypted Telegram-channel backup vault. `run\|restore\|verify\|status\|prune`. `--set=default`, `--passphrase=` (or `TELEFRAME_BACKUP_PASSPHRASE`, never logged), `--target=`, `--sample=5`. |
+| `teleframe:tstore {action}` | Telegram-backed encrypted archive **and** the DB-dump surface. Actions: `buckets\|sync\|put\|get\|ls\|index\|verify\|prune\|work\|schedules\|backup\|schedule`. |
+| `teleframe:notify {action}` | Notification/logger core. `send\|topics\|work\|watch\|schedules`. |
+| `teleframe:app {action}` | Bot/user app framework. `register\|list\|calls\|run`. `--install`, `--app=`, `--call=`. |
+| `teleframe:passport {action}` | Telegram Passport. `status\|nonce\|flush\|import`. `--user=`, `--file=`. |
+| `teleframe:schema-audit` | Diff committed method schemas against a fresh regeneration. `--write`. |
+| `teleframe:schema-update` | Fetch upstream schema sources, regenerate the artifact chain, stamp the layer manifest. `--no-fetch`, `--dry-run`. |
+| `teleframe:regenerate` | Regenerate migrations/models/DTOs/factories from tracked TL schemes. `--force`, `--schemas=`, `--out=`, `--ship`, `--prune`. |
+
+Notes:
+
+- `teleframe:schema-update` and `teleframe:regenerate` are **maintainer**
+  tools. They rewrite generated artifacts inside the package. A consuming
+  app that only calls Telegram does not need them.
+- `teleframe:app run` executes one scheduled call now;
+  `teleframe:app calls --install` probe-installs the app-call schedules
+  through the schedule seam.
+- `teleframe:tstore backup` dumps the host DB to a channel;
+  `teleframe:tstore backup --prune=N` keeps only the newest N runs.
+  `teleframe:tstore schedule` inspects the schedule/watchdog.
+- `teleframe:notify watch --register=TOPIC --every=N` registers a
+  heartbeat watchdog; `--check` runs the no-show check.
+
+---
+
+## 6. Scheduled and background work
+
+The package ships **long-running commands, not scheduled jobs.** It does
+not register anything in your `routes/console.php` or `Schedule` for you;
+you decide how each loop is supervised.
+
+### 6.1 The daemon — the normal production shape
+
+`php artisan teleframe:daemon` is the whole mirror pipeline in one
+process:
+
+```
+MTProto poll → Redis stream → Postgres ingest
+```
+
+It reads accounts from `config('teleframe.daemon.accounts')`, gives each
+one an `AccountWorker` (poll + `RedisStreamSink`), supervises them with a
+backoff ladder and time-slice rotation, and runs a single
+`IngestConsumer` **in the same process** — after each account tick it
+drains the Redis stream into Postgres. You do **not** need a separate queue
+worker for single-server deployments.
+
+Two behaviours worth knowing before you point a supervisor at it:
+
+- **The `tf_accounts` table wins when it has rows.** If the table exists,
+  is migrated and holds rows, the enabled rows become the live account
+  set; the `daemon.accounts` config seed only supplies the dialable
+  `session_string` for those `account_id`s. Registry rows with no matching
+  seed entry are dialed through the host's `session_ref` → `SessionData`
+  resolver seam **if one is bound**, and are warned-and-skipped otherwise.
+  When the table is empty or not migrated, the config seed governs as-is.
+- **It re-seats without a restart.** Every rotation the daemon re-reads the
+  `tf_accounts` registry, diffs it against the seated worker set, and seats
+  or stops workers for added/removed accounts, leaving unchanged accounts
+  running with no reconnect.
+
+Flags: `--once` (one supervision cycle per account, then exit),
+`--poll-only`, `--ingest-only`.
+
+Run it under a process supervisor (systemd, Supervisor, a container
+`restart: unless-stopped`). It is not a cron job.
+
+### 6.2 Ingest on its own
+
+```bash
+php artisan teleframe:ingest            # loop until SIGTERM/SIGINT
+php artisan teleframe:ingest --once     # one consumeOnce() batch, exit
+php artisan teleframe:ingest --max=100  # stop after 100 iterations
+```
+
+`--once` is the right shape for a cron entry or a one-shot drain. Without
+`pcntl` (Windows) there is no signal handling and `--max` is the only stop,
+so the command warns when the loop is unbounded. Prefer the daemon's
+built-in consumer unless you are deliberately splitting poll and ingest
+across two hosts — in which case run the poll side with
+`teleframe:daemon --poll-only`.
+
+### 6.3 Backfill
+
+Backfill is **not** a daemon. It is a bounded, resumable crawl you invoke
+on purpose.
+
+```bash
+# List every dialog, print it, write nothing.
+php artisan teleframe:backfill --account=ACCOUNT_ID --discover
+
+# Crawl one peer.
+php artisan teleframe:backfill --account=ACCOUNT_ID --peer=@your_channel
+
+# Crawl every dialog down to message id 1.
+php artisan teleframe:backfill --account=ACCOUNT_ID --full
+```
+
+Peers come from `--peer` (repeatable: `"@username"`, numeric id, `-100…`)
+or, with `--full`, from **every** dialog the account can see. Full history
+needs the dialogs path, not `getDifference`: Telegram bounds the update
+window, so an account's whole history can only be recovered by enumerating
+dialogs (`messages.getDialogs`) and crawling each peer down to message id 1.
+
+`--full` keeps working the queue until it drains (the per-pass budget still
+halves for live-traffic headroom). Durable per-peer cursors let a throttled
+crawl **resume** instead of restarting every peer at offset 0 and never
+reaching message id 1. `--no-persist` is the explicit opt-out and it loses
+progress on exit. `--restart` forgets every durable cursor for the account.
+
+Every fetched page is stored through the normal ingest surface as a
+`messages.messages` payload under the account's tenancy — deliberately not
+`ingestResponse`, because the route-dedup key would collapse distinct pages
+with identical shapes. The write path is keyed `(account_id, peer_type,
+peer_id, id)`, so same-id messages from different chats never overwrite
+each other.
+
+### 6.4 The relay
+
+`php artisan teleframe:relay` is a separate long-running process serving
+obfuscated2 clients, terminating them at the account's real Telegram DC.
+`--socket=websocket` runs the vault terminal instead (a `wss://…/apiws`
+browser leg that takes a relay ticket). Treat it like the daemon: a
+supervised process, not a cron entry.
+
+### 6.5 Cron-shaped things that really are cron-shaped
+
+- `teleframe:tstore backup` — the documented posture is literally
+  `0 0 * * * cd $APP && php artisan teleframe:tstore backup`.
+- `teleframe:backfill --full` — run it from cron/scheduler on your own
+  cadence, respecting `--budget`.
+
+---
+
+## 7. Troubleshooting the first run
+
+Every message below is quoted from the shipped source.
+
+### `Telegram API ID and API Hash are required...`
+
+`RuntimeException` from `TeleframeClient::user()`. Either
+`TELEGRAM_API_ID` / `TELEGRAM_API_HASH` are unset in `.env`, or you did not
+register a vault app and pass `--app=LABEL`. Register with
+`teleframe:vault-add-app`, or set the two env keys.
+
+### `tstore channel factory needs teleframe.tstore.account_id...`
+
+`RuntimeException` from the channel factory bound at
+`src/Laravel/Providers/TeleframeServiceProvider.php:449`. Set
+`teleframe.tstore.account_id` to a real `account_id` from
+`teleframe.daemon.accounts` (or point `TELEFRAME_TSTORE_ACCOUNT` at it), or
+bind `TstoreCommand::CHANNEL_FACTORY_KEY` yourself. Until then
+`TStore::buckets()` and `teleframe:tstore buckets` still work — only
+`put`/`get` need the account.
+
+### Notify silently doing nothing — or throwing on send
+
+`teleframe.notify.default_chat` defaults to `''`. The facade resolves and
+is callable, so nothing looks wrong until you send; the send then throws on
+first transport use. This is deliberate ("loud, never silent-drop"), but
+it looks like a hang if you don't know. Set `TELEFRAME_NOTIFY_CHAT` to a
+`@channel` you actually administer, or per-call with
+`PendingNotify::chat('@your_channel')`.
+
+### `passport login not enabled (configure teleframe.passport)`
+
+`PassportLoginException` from `PassportLoginService::login()`. Set
+`teleframe.passport.enabled = true`, `private_key_path` to a `0600` PEM,
+and — in production — `nonce_store` to a PSR-16 cache key so the nonce
+survives from the issuing web session to the webhook. With the default
+`nonce_store = ''` the registry is in-process, so a second PHP worker (or a
+queue) will not see the nonce.
+
+### No Redis / `teleframe:ingest` or `teleframe:daemon` cannot connect
+
+The bus reads and writes through the `illuminate/redis` connection named by
+`teleframe.bus.connection` (default `default`) using
+`teleframe.bus.redis_client` (default `predis`, which ships as a
+dependency). Configure the host's own Redis service — the package does not
+run one. If you use `phpredis` instead, install the extension **and** set
+`TELEFRAME_REDIS=phpredis`. The stream, group and reload-channel names come
+from `StreamSchema` and are deliberately **not** configurable strings: do
+not rename them, they are wire-compatible with the archived `teleclient`
+consumer.
+
+### "No session" — `Telegram API ID … required` or an empty `authKey`
+
+`Teleframe::user()` resolves its session from, in order: the `$session`
+argument, then `teleframe.user_session` (`TELEGRAM_USER_SESSION`). If you
+never ran `teleframe:login`, that is `null` and you are unauthenticated.
+Run `teleframe:login` (§3) and either answer the `.env` prompt or
+`--account=LABEL` to the vault.
+
+If you called `teleframe:login` in a different directory than your app, it
+wrote to *that* project's `.env`. `EnvFile::upsert(base_path('.env'), …)`
+is app-relative.
+
+### `teleframe:backup` uploads nothing
+
+`teleframe.backup.sets.*.paths` is empty by default and **the runner
+refuses to upload with no paths**. Add `base_path('…')` entries (the config
+comments suggest `env('TELEFRAME_BACKUP_PATHS')`). Also check
+`teleframe.backup.driver`: the default is `memory`, which is offline and
+proves nothing. Set it to `telegram` and point `teleframe.backup.account`
+at a `daemon.accounts` `account_id`.
+
+### `StoreBackup::backup()` throws on first use
+
+`teleframe.store.backup.database.driver` is `''` by default. The service
+constructs; the dumper throws loud on first use. Set the `database.*` keys
+(or leave them `''` to read the host's DB config at run time). Remember
+there is deliberately **no** password config key — the dump subprocess reads
+`MYSQL_PWD` / `PGPASSWORD` from its own environment.
+
+### The `tg.miniapp` guard rejects everything
+
+Two causes: `teleframe.bot_token` unset (it is the HMAC key), or
+`auth_date` older than `teleframe.identity.miniapp_auth_max_age` (default
+1800 s). A stale initData blob replayed from a test fixture is a replay, and
+is meant to be rejected.
+
+### The dashboard 403s
+
+`teleframe.dashboard.middleware` defaults to `['web', 'auth']` — the host's
+own login. A token-based host should pass its own guard:
+`Teleframe::routes(prefix: 'api', middleware: ['auth:sanctum'])`. Remember
+the group always also carries `tg.readonly`.
+
+### `Route::telegramWeb()` 404s, or 401s
+
+Two different failures, and the status code tells you which:
+
+- **404** — `teleframe.telegram_web.enabled` is `false` by default, and the
+  built static bundle under the package's `tgweb/dist` is **not shipped**
+  (see the boundaries section of the root README). Enable it and run
+  `bin/build-tgweb.sh`.
+- **401 `{"message":"Unauthenticated."}`** — the route is up, but
+  `tg.auth` refused the request because there is no authenticated Laravel
+  user behind it. This is the intended deny-by-default posture, not a bug.
+  A standalone session-less deployment must opt out explicitly with
+  `->withoutMiddleware('tg.auth')`.
+
+### The engine prints nothing, ever
+
+That is correct. `teleframe.logging.logger` defaults to `''` ⇒
+`NullLogger`. Bind `Psr\Log\LoggerInterface` in your own service provider
+(it always wins over the config value) or set `TELEFRAME_LOGGER` to a
+PSR-3 class FQCN.
+
+---
+
+## Where to go next
+
+- [usage/README.md](README.md) — index of the five feature areas
+- [quickstart.md](../quickstart.md) · [index.md](../index.md)
+- The root README's **What version one does not do yet** section — read it
+  before you plan around a feature

@@ -4,9 +4,9 @@
 
 **Telegram power with almost zero friction — for PHP & Laravel.**
 
-[![PHP Version](https://img.shields.io/badge/PHP-%3E%3D%208.2-8892BF.svg?style=flat-square)](https://php.net/)
+[![PHP Version](https://img.shields.io/badge/PHP-%3E%3D%208.3-8892BF.svg?style=flat-square)](https://php.net/)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square)](LICENSE)
-[![Laravel](https://img.shields.io/badge/Laravel-10%20%7C%2011%20%7C%2012-FF2D20.svg?style=flat-square)](https://laravel.com/)
+[![Laravel](https://img.shields.io/badge/Laravel-13-FF2D20.svg?style=flat-square)](https://laravel.com/)
 
 </div>
 
@@ -18,6 +18,17 @@ backfill, encrypted backup vault) plus a one-class handler facade.
 ```bash
 composer require merezarezaei/teleframe
 ```
+
+**Platform floor: PHP `^8.3` and Laravel `^13.0`** (from `composer.json` —
+that file is the authority, not this README). You also need the extensions
+`bcmath`, `dom`, `fileinfo`, `gmp`, `hash`, `json`, `libxml`, `mbstring`,
+`openssl`, `pdo`, `sodium`, `zlib`. Package discovery registers five
+providers and seven facades automatically.
+
+**Installing into a host app?** Read
+[docs/usage/integration.md](docs/usage/integration.md) first — it covers
+the publish tags, the `teleframe:*` command surface, a per-facade quick
+start, and the first-run failures.
 
 ## One class composes everything
 
@@ -68,6 +79,132 @@ source:
   substrate + compose facade
 - [docs/usage/passport.md](docs/usage/passport.md) — Telegram Passport KYC
   and login
+
+## What version one does not do yet
+
+Read this before you plan around a feature. Every claim below was checked
+against the shipped source; the evidence is named so you can re-check it.
+
+### 1. There is no browser end-to-end test, and one cannot be added without a human
+
+`tests/` contains no browser, Dusk, Playwright, Cypress or Selenium suite,
+and `composer.json` requires no such driver. `bin/test-e2e.php` — which
+`./bin/teleframe test-e2e` runs — is **not** a browser test: it is a live
+MTProto + Bot API verification script that needs real credentials in
+`TELEGRAM_USER_SESSION` / `TELEGRAM_API_ID` / `TELEGRAM_API_HASH` /
+`TELEGRAM_BOT_TOKEN` and a real Telegram account.
+
+The one surface that *would* need a browser is the embedded web client. It
+cannot be validated here: it is a third-party Telegram Web client that you
+must sign into interactively, and **you cannot validate it without me —
+it needs interaction.** No amount of headless automation substitutes for
+the human who is already signed in and watching the screen.
+
+Practically: `tgweb/` is **gitignored and not shipped** (`git ls-files
+tgweb` is empty). `Route::telegramWeb()` 404s until *you* run
+`bin/build-tgweb.sh` (which clones and builds the client, baking in your own
+`api_id`/`api_hash`) **and** set `teleframe.telegram_web.enabled` to
+`true`. Once it is up, the route is **deny-by-default**: it ships
+`['tg.auth', 'tg.readonly']`, and an unauthenticated request gets a **401**
+before the controller runs (failing *closed* if the auth resolver itself
+throws). Treat the embedded web client and the relay as *unvalidated*
+until you have driven them yourself.
+
+### 2. CI does not run; the full suite runs bounded-locally
+
+`.gitlab-ci.yml` **is committed and complete** — four stages (`guard`,
+`verify`, `regen`, `pg`), a PHP 8.3/8.4 matrix, and a `postgres:17`
+service. It is not missing or half-written.
+
+What is missing is a runner that can execute it, so the pipeline does not
+currently produce a green signal. The operating posture is the
+**bounded-local-run branch**: the gates are run on the machine, and CI
+evidence is only ever claimed for a specific pipeline that actually went
+green — never inferred from a local pass. Expect to run these yourself
+after `composer install`:
+
+```bash
+composer verify                              # credential guard + phpunit + phpstan + smoke
+php bin/regenerate && git status --porcelain # regeneration idempotence
+TELEFRAME_PG=1 vendor/bin/phpunit tests/Pg   # Postgres truth track
+```
+
+Treat "CI is green" as a claim you must be able to point at a pipeline for,
+not a default assumption.
+
+### 3. The curated MTProto method set is a ceiling — on the *builder* surface only
+
+Be precise about which surface is limited:
+
+- **Full catalogue available for lookup.** `MethodRegistry::has($name)` /
+  `get($name)` resolve against the packaged artifacts, which today list
+  **823 MTProto** and **185 Bot API** methods. Reachability is derivable
+  from the registry today.
+- **A dynamic call path IS shipped.** Both `UserAccountScope::call(string
+  $method, array $params = [])` and `BotClient::call(string $method, array
+  $params = [])` execute any method by name, today. You are not blocked at
+  20 methods.
+- **What is a ceiling is the typed fluent builder surface.**
+  `Methods::messages()->sendMessage()->…` only covers what is listed in
+  `src/Schema/config/curated-methods.json` — 20 MTProto names and 10
+  Bot API names. `Methods::__callStatic` forwards any group that already
+  has a generated class and otherwise throws `BadMethodCallException`
+  telling you to extend the curated list and re-run
+  `bin/generate-method-builders.php`. There is no shipped dynamic
+  *builder* generator that turns the other ~800 catalogue entries into
+  fluent chains on demand.
+
+So: raw calls are open, hand-written builder chains are not. Prefer
+`->call('namespace.method', $params)` for anything outside the curated set.
+
+### 4. Passport host routes are yours to write
+
+The package ships the Passport **service**, the `Passport` facade and
+`php artisan teleframe:passport` (`status`/`nonce`/`flush`/`import`).
+
+It ships **no Passport HTTP endpoints**. There is no Passport controller
+anywhere under `src/Laravel/Http/`, and `DashboardRoutes::register()` —
+the package's only route registrar — contains zero Passport entries. So
+**you must wire the host routes yourself**: an endpoint that issues a
+nonce (`Passport::issueNonce()`), and an endpoint that accepts the
+Telegram webhook `update` array and calls
+`Passport::login($update, $sessionUserId)`.
+
+Two configuration facts make or break this in production: the module is
+**inert by default** (`teleframe.passport.enabled` is `false`, and
+`login()` throws until you flip it), and `teleframe.passport.nonce_store`
+defaults to `''`, which binds an **in-process** nonce registry. Set it to a
+PSR-16 cache key so a nonce survives from the web request that issued it to
+the separate webhook request that consumes it.
+
+### 5. Other limits worth knowing before you start
+
+- **The embedded web client bundle is not in the package** (see §1), and
+  `composer.json`'s `archive.exclude` list drops `docs/`, `tests/`, `bin/`,
+  `examples/`, `schema/`, `bootstrap/` and `storage/` — a dist install gets
+  the `src/` package, not the repo working copy.
+- **The wire speaks Layer 227; the method catalogue is Layer 229.** That
+  gap is intentional. Do not "fix" it.
+- **Published config for four of the five modules lands under the wrong
+  config key.** `teleframe-notify.php`, `teleframe-app.php`,
+  `teleframe-store-backup.php` and `teleframe-passport.php` are published
+  to those filenames, but each provider merges its package defaults under
+  `teleframe.notify` / `teleframe.app` / `teleframe.store.backup` /
+  `teleframe.passport`. Laravel keys a config file by its basename, so
+  editing the published file has no effect. Put those keys inside your
+  `config/teleframe.php` instead. Worked through in
+  [docs/usage/integration.md §2](docs/usage/integration.md).
+- **Rate-limit enforcement for Notify is a later wave.** The capability
+  table and its premium multipliers exist, but the `send_rate` /
+  `per_chat_rate` / `topic_budget` rows are not enforced.
+- **Temporal schedule publishing is a later wave** on every module
+  (`notify`, `tstore`, `app`, `store.backup`): the publisher is `null` by
+  default and only `temporal` is named. Use cron.
+- **The engine is silent by default** (`teleframe.logging.logger` defaults
+  to `''` ⇒ `NullLogger`). If you want to see anything, bind a
+  `Psr\Log\LoggerInterface`.
+
+---
 
 ## Influence & credit
 
