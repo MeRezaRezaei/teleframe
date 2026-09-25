@@ -161,7 +161,15 @@ class TeleframeServiceProvider extends ServiceProvider
                     $app->make(RedisConnectionContract::class),
                     $app->make('db')->connection(),
                 );
-            } catch (RuntimeException) {
+            } catch (Throwable) {
+                // Throwable, NOT RuntimeException: a host with no ext-redis
+                // makes Laravel's PhpRedisConnector raise Error("Class Redis
+                // not found"), which is an Error and sailed straight through
+                // this guard. The degradation documented above - a host without
+                // a working bus redis still gets a DB-backed path - therefore
+                // never actually happened; it fatalled at resolve time instead.
+                // Redis is optional by design, so an absent driver is an
+                // ordinary configuration, not a fatal.
                 $cache = null;
             }
 
@@ -184,7 +192,15 @@ class TeleframeServiceProvider extends ServiceProvider
                     $app->make(RedisConnectionContract::class),
                     $app->make('db')->connection(),
                 );
-            } catch (RuntimeException) {
+            } catch (Throwable) {
+                // Throwable, NOT RuntimeException: a host with no ext-redis
+                // makes Laravel's PhpRedisConnector raise Error("Class Redis
+                // not found"), which is an Error and sailed straight through
+                // this guard. The degradation documented above - a host without
+                // a working bus redis still gets a DB-backed path - therefore
+                // never actually happened; it fatalled at resolve time instead.
+                // Redis is optional by design, so an absent driver is an
+                // ordinary configuration, not a fatal.
                 $cache = null;
             }
 
@@ -303,7 +319,15 @@ class TeleframeServiceProvider extends ServiceProvider
                     $app->make(RedisConnectionContract::class),
                     $app->make('db')->connection(),
                 );
-            } catch (RuntimeException) {
+            } catch (Throwable) {
+                // Throwable, NOT RuntimeException: a host with no ext-redis
+                // makes Laravel's PhpRedisConnector raise Error("Class Redis
+                // not found"), which is an Error and sailed straight through
+                // this guard. The degradation documented above - a host without
+                // a working bus redis still gets a DB-backed path - therefore
+                // never actually happened; it fatalled at resolve time instead.
+                // Redis is optional by design, so an absent driver is an
+                // ordinary configuration, not a fatal.
                 $routingCache = null;
             }
 
