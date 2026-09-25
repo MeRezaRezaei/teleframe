@@ -122,3 +122,28 @@ in the parent dir) that belongs in the archive and the setup guidance. It is now
 A7/A8 are the only destructive steps and are gated on both verification and the
 user's explicit OK. The dirty `inspection-snapshot/` must be **committed into the
 repo** before A7 — the /tmp copy is a safety net, not the destination.
+
+## Codeg board cards (created 2026-09-25)
+
+| # | Card | Wave | Owner |
+|---|---|---|---|
+| 20 | A1–A6 consolidation: fetch → prove contained → tag → ff-only merge → verify → push | 1 | git only |
+| 21 | B1 `archive.exclude` — stop shipping `.brain/` + `docs/verbatim/` | 1 | `composer.json` |
+| 22 | C1 Redis optional + prove no-redis boot | 1 | `composer.json` |
+| 23 | B2 install-and-run proof in a throwaway host app | 2 | outside the repo |
+| 24 | C2 per-user isolated read-only session + auth middleware | 3 | `Http/`, `Control/` |
+| 25 | B3+B4 zero-config boot proof + version one + honest CHANGELOG | 2 | providers, `CHANGELOG` |
+| 26 | B5+B6 integration guide + README boundaries | 3/4 | docs only |
+
+**A7–A9 (worktree + branch DELETION) is deliberately NOT created as an executable card.**
+It is destructive and is gated on THREE conditions, all of which must hold first:
+1. Card 20 completed AND its `composer verify` is green with a quoted exit code.
+2. The 33 untracked `inspection-snapshot/` files (copied to
+   `/tmp/codeg-acp/763891-1a47363f/opencode/inspection-snapshot-backup/`) are
+   **committed into the repo**. A /tmp copy is a safety net, not the destination.
+3. The user explicitly confirms — this is the one gate the agent cannot satisfy alone.
+
+When those hold, the sequence is exactly A7–A9 from Part A: `git worktree remove`
+(never `--force`), `git branch -d` (never `-D`), `git worktree prune`. The
+`backup/pre-consolidation-2026-09-25-*` tags from A3 make every tip recoverable, so
+even a mistaken delete is reversible.
