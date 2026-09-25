@@ -124,14 +124,34 @@ final class ZeroConfigBootTest extends TestbenchTestCase
     }
 
     /**
-     * (b') Without the host's bot binding, Notify fails LOUD — the
-     * "never silent-drop" half of the rule.
+     * (b') Notify is the ONE documented host contract, and "never silent-drop"
+     * means it fails at TRANSPORT time, not at RESOLVE time.
+     *
+     * CORRECTED 2026-09-25: this test previously asserted that make() THROWS
+     * when the host's bot binding is absent. That was the behaviour before
+     * commit afcedd64, and it contradicted the package's own documented rule
+     * (src/Laravel/Facades/Notify.php:29-30): "Unconfigured (no
+     * teleframe.notify.default_chat): resolves and is callable - sends throw on
+     * first transport use, never silent-drop."
+     *
+     * BotClient is not autowirable - its constructor takes a required string
+     * $botToken - so without an explicit binding the Notify facade could not be
+     * resolved AT ALL on any install, token configured or not. afcedd64 bound
+     * it so the facade stays callable and inert: an empty token builds a
+     * BotClient that only fails when a send actually reaches the transport.
+     * That is the documented contract, and this is the assertion that proves
+     * it, so the two halves are now consistent instead of contradicting.
      */
-    public function test_notify_seam_fails_loud_not_silent_when_bot_is_unbound(): void
+    public function test_notify_seam_resolves_and_only_fails_at_transport_time(): void
     {
-        $this->expectException(Throwable::class);
+        $service = $this->app->make(FacadeSupport::SERVICE_KEY);
 
-        $this->app->make(FacadeSupport::SERVICE_KEY);
+        self::assertNotNull($service, 'Notify must resolve unconfigured: the rule is "resolves and is callable"');
+
+        // The other half of the same rule: it must NOT be a silent no-op. With
+        // no bot token the send reaches the transport and fails LOUD there.
+        $this->expectException(Throwable::class);
+        $service->log(Level::Error, 'zero-config boot probe');
     }
 
     /**
