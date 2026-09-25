@@ -39,7 +39,6 @@
         "centrifugal/phpcent": "^6.0",
         "laravel/framework": "^13.0",
         "phpseclib/phpseclib": "^3.0",
-        "predis/predis": "^3.6",
         "psr/log": "^3.0",
         "spatie/laravel-data": "^4.0",
         "vlucas/phpdotenv": "^5.6"
@@ -57,6 +56,9 @@
         "spatie/laravel-ignition": "^2.4",
         "spaze/phpstan-disallowed-calls": "^4.14",
         "temporal/sdk": "^2.19"
+    },
+    "suggest": {
+        "predis/predis": "Optional: faster bus/queue throughput. The package runs fully without it via the memory implementations."
     },
     "autoload": {
         "psr-4": {
