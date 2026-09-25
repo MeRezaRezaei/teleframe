@@ -51,6 +51,7 @@ use MeRezaRezaei\Teleframe\Laravel\Console\VaultListCommand;
 use MeRezaRezaei\Teleframe\Laravel\Console\VaultUseDefaultCommand;
 use MeRezaRezaei\Teleframe\Laravel\Http\Controllers\TelegramWebController;
 use MeRezaRezaei\Teleframe\Laravel\Http\Controllers\TelegramWebhookController;
+use MeRezaRezaei\Teleframe\Laravel\Http\Middleware\RequireTelegramUserSession;
 use MeRezaRezaei\Teleframe\Laravel\Http\Middleware\ScopeTelegramReadOnly;
 use MeRezaRezaei\Teleframe\Laravel\Http\Middleware\VerifyMiniAppInitData;
 use MeRezaRezaei\Teleframe\Laravel\MirrorIngesterFactory;
@@ -600,6 +601,15 @@ class TeleframeServiceProvider extends ServiceProvider
             // host's session/auth middleware (it only reacts to Auth::check()).
             $router->aliasMiddleware('tg.readonly', ScopeTelegramReadOnly::class);
 
+            // Cycle-8a authorization floor: tg.readonly only OPENS the
+            // read-only frame when a session is already present, so it is not
+            // a guard — a session-less request used to be served the embedded
+            // client with the read-only frame CLOSED (a silent allow into full
+            // write access). tg.auth is the deny-by-default companion: no
+            // authenticated Laravel user → 401, the controller never runs.
+            // It fails CLOSED if the guard backend itself throws.
+            $router->aliasMiddleware('tg.auth', RequireTelegramUserSession::class);
+
             // Register Route Macro for simple Webhook endpoint declaration
             $router->macro('telegramWebhook', function (string $uri = 'telegram/webhook') use ($router) {
                 return $router->post($uri, TelegramWebhookController::class);
@@ -607,16 +617,21 @@ class TeleframeServiceProvider extends ServiceProvider
 
             // Register Route Macro for the embedded Telegram Web client
             // (telegram-tt / Web A bundle served from tgweb/dist).
-            // GET /tg/{path?} with SPA fallback, protected by the caller's
-            // own middleware (web / auth / tg.miniapp / ...). The tg.readonly
-            // middleware rides along: it opens a read-only scope frame only
-            // while a Laravel user session is present, leaving the standalone
-            // (session-less) client fully functional.
+            // GET /tg/{path?} with SPA fallback.
+            //
+            // Two teleframe-owned middlewares ride along, and the ORDER is the
+            // posture: tg.auth runs FIRST and refuses an unauthenticated
+            // request (401) before the controller is ever reached; tg.readonly
+            // then opens the read-only scope frame for the authenticated user
+            // this route is actually a read-only view of (verbatim :6803). The
+            // host's own stack (web / auth / tg.miniapp / ...) still layers on
+            // top; a standalone session-less deployment can explicitly opt out
+            // of tg.auth with ->withoutMiddleware('tg.auth').
             $router->macro('telegramWeb', function (string $uri = 'tg') use ($router) {
                 $uri = trim($uri, '/');
 
                 return $router->get($uri.'/{path?}', TelegramWebController::class)
-                    ->middleware('tg.readonly')
+                    ->middleware(['tg.auth', 'tg.readonly'])
                     ->where('path', '.*')
                     ->name('telegram.web');
             });

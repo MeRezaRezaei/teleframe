@@ -8,6 +8,7 @@ use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Testing\TestResponse;
+use MeRezaRezaei\Teleframe\Laravel\Http\Middleware\RequireTelegramUserSession;
 use MeRezaRezaei\Teleframe\Tests\Schema\TestCase as BaseTestCase;
 
 /**
@@ -42,6 +43,16 @@ final class TelegramWebControllerTest extends BaseTestCase
         }
 
         self::assertNotSame('', $this->distPath, 'tgweb/dist bundle must exist');
+
+        // /tg sits behind tg.auth (RequireTelegramUserSession) — the
+        // deny-by-default Laravel-session guard. This suite's subject is
+        // BUNDLE SERVING, not authorization, so bind the guard to an
+        // authenticated caller; the refusal path itself is covered by
+        // RequireTelegramUserSessionTest.
+        $this->app->bind(
+            RequireTelegramUserSession::class,
+            static fn (): RequireTelegramUserSession => new RequireTelegramUserSession(static fn (): bool => true),
+        );
 
         Route::telegramWeb('tg');
     }

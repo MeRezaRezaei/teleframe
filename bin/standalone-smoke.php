@@ -65,6 +65,7 @@ use MeRezaRezaei\Teleframe\Ingest\IdentityLock;
 use MeRezaRezaei\Teleframe\Ingest\PayloadWalker;
 use MeRezaRezaei\Teleframe\Ingest\RouteIdempotency;
 use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
+use MeRezaRezaei\Teleframe\Laravel\Http\Middleware\RequireTelegramUserSession;
 use MeRezaRezaei\Teleframe\Laravel\Http\Middleware\ScopeTelegramReadOnly;
 use MeRezaRezaei\Teleframe\Laravel\Services\ReadOnlyScope;
 use MeRezaRezaei\Teleframe\Laravel\Services\ReadOnlyVaultDispatch;
@@ -1118,6 +1119,22 @@ $checks = [
         $middleware = new ScopeTelegramReadOnly(new ReadOnlyScope, static fn (): bool => true);
 
         return $middleware instanceof ScopeTelegramReadOnly;
+    },
+    'RequireTelegramUserSession constructs plain-PHP + refuses a session-less call' => static function (): bool {
+        $guard = new RequireTelegramUserSession(static fn (): bool => false);
+        $reached = false;
+        $refused = $guard->handle(
+            \Illuminate\Http\Request::create('/tg/'),
+            static function () use (&$reached): \Symfony\Component\HttpFoundation\Response {
+                $reached = true;
+
+                return new \Symfony\Component\HttpFoundation\Response;
+            },
+        );
+
+        return $guard instanceof RequireTelegramUserSession
+            && $refused->getStatusCode() === 401
+            && $reached === false;
     },
 ];
 
