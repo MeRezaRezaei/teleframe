@@ -43,6 +43,28 @@ class TStore extends Facade
     }
 
     /**
+     * The underlying StoreService, for the calls the facade does not name.
+     *
+     * Advertised in the `@method` list and in an example, but never
+     * implemented — and a Laravel Facade is NOT Macroable, so `TStore::service()`
+     * raised `Error: Call to undefined method`. Real now, and it fails with a
+     * named reason rather than a fatal if the binding is something else.
+     */
+    public static function service(): StoreService
+    {
+        $resolved = static::getFacadeRoot();
+
+        if (! $resolved instanceof StoreService) {
+            throw new \LogicException(
+                'TStore facade is bound to '.(\is_object($resolved) ? $resolved::class : \gettype($resolved))
+                .', expected '.StoreService::class,
+            );
+        }
+
+        return $resolved;
+    }
+
+    /**
      * Repost an already-stored file to another peer by its Telegram hash.
      *
      * A REAL forwarding method, not an `@method` docblock. It used to be only

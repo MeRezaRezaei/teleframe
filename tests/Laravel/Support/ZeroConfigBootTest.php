@@ -16,6 +16,7 @@ use MeRezaRezaei\Teleframe\Laravel\SchemaArtifacts;
 use MeRezaRezaei\Teleframe\Laravel\StoreBackupServiceProvider;
 use MeRezaRezaei\Teleframe\Laravel\SupervisorServiceProvider;
 use MeRezaRezaei\Teleframe\Notify\FacadeSupport;
+use MeRezaRezaei\Teleframe\Notify\Level;
 use MeRezaRezaei\Teleframe\Tests\Support\ArrayRedis;
 use Orchestra\Testbench\TestCase as TestbenchTestCase;
 use ReflectionProperty;
@@ -156,15 +157,44 @@ final class ZeroConfigBootTest extends TestbenchTestCase
 
         // The other half of the same rule: it must NOT be a silent no-op. With
         // no bot token the send reaches the transport and fails LOUD there.
-        $this->expectException(Throwable::class);
-        $service->log(Level::Error, 'zero-config boot probe');
+        // The Level import is load-BEARING and was missing. Without it
+        // `Level::Error` raised `Error: Class not found`, which satisfies
+        // expectException(Throwable::class) WITHOUT EVER REACHING THE NOTIFY
+        // CORE — so this test passed for the wrong reason and hid a real
+        // silent-drop bug on the async queue driver. A test that cannot fail
+        // for its stated reason is worse than no test, because it is trusted.
+        // expectException(Throwable::class) ALONE IS NOT ENOUGH, and that was
+        // the real defect: a missing import made `Level::Error` raise
+        // `Error: Class not found`, which IS a Throwable, so the test went
+        // green WITHOUT EVER REACHING THE NOTIFY CORE. Prove the failure came
+        // from the transport and not from a name that failed to resolve.
+        try {
+            $service->log(Level::Error, 'zero-config boot probe');
+        } catch (Throwable $e) {
+            self::assertNotInstanceOf(\Error::class, $e, 'the call must fail IN the notify core, not on an unresolved class name');
+            // The refusal must come from the notify core and name WHY the send
+            // is undeliverable. On an unconfigured host the first real reason is
+            // the topic having no target chat — not the bot token, because the
+            // boundary now refuses an undeliverable job before the transport.
+            self::assertMatchesRegularExpression(
+                '/topic|target chat|bot token/i',
+                $e->getMessage(),
+                'the refusal must name an undeliverable reason, got: '.$e->getMessage(),
+            );
+
+            return;
+        }
+
+        self::fail('an unconfigured Notify send must fail LOUDLY at the transport, never silently no-op');
     }
 
     /**
-     * (c) Booting resolves exactly ONE teleframe seam eagerly — the store
-     * backup gap watchdog, on purpose (the verbatim wants a missed-dump alert
-     * without requiring Temporal). Anything else eagerly resolved at boot is a
-     * regression: a provider must not dial, connect or write during boot.
+     * (c) Booting resolves exactly ONE teleframe seam eagerly —
+     * ExceptionReporter, on purpose: the host's exception pipeline must be
+     * hooked at boot to report anything at all. The store backup gap watchdog
+     * used to be this entry and no longer is, because it no longer needs a
+     * console boot to be registered. Anything else eagerly resolved at boot is
+     * a regression: a provider must not dial, connect or write during boot.
      */
     public function test_only_the_documented_seam_is_eagerly_resolved_at_boot(): void
     {

@@ -42,4 +42,26 @@ class Notify extends Facade
     {
         return NotifyCommand::SERVICE_KEY;
     }
+
+    /**
+     * The underlying NotifyService, for the calls the facade does not name.
+     *
+     * This was advertised in the docblock and in an example but never
+     * implemented, and a Laravel Facade is NOT Macroable — so `Notify::service()`
+     * raised `Error: Call to undefined method`. A facade whose own example
+     * fatals is worse than no facade, because it is trusted. Real now.
+     */
+    public static function service(): NotifyService
+    {
+        $resolved = static::getFacadeRoot();
+
+        if (! $resolved instanceof NotifyService) {
+            throw new \LogicException(
+                'Notify facade is bound to '.(\is_object($resolved) ? $resolved::class : \gettype($resolved))
+                .', expected '.NotifyService::class,
+            );
+        }
+
+        return $resolved;
+    }
 }
