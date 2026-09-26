@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Laravel;
 
 use Illuminate\Contracts\Config\Repository;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Support\ServiceProvider;
 use MeRezaRezaei\Teleframe\Bot\Services\BotClient;
 use MeRezaRezaei\Teleframe\Laravel\Notify\ExceptionReporter;
@@ -28,6 +29,7 @@ use MeRezaRezaei\Teleframe\Store\Schedules\SchedulePublisher;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use RuntimeException;
+use Throwable;
 
 /**
  * NotifyServiceProvider — self-contained wiring for the notification core
@@ -74,14 +76,19 @@ final class NotifyServiceProvider extends ServiceProvider
 
         $this->registerQueue($config);
 
-        // Exception reporting seam: the renderer (HtmlAttachment) shipped
+        // Exception reporting seam. The renderer (HtmlAttachment) shipped
         // earlier but nothing fed it, so a Laravel exception only reached
-        // Telegram when the host called Notify::report() by hand. The reporter
-        // is bound here and reads teleframe.notify.exceptions — INERT BY
+        // Telegram when the host called Notify::report() by hand. The
+        // reporter carries the redacting send path (ExceptionReporter) and
+        // boot() wires it into the host's exception handler — INERT BY
         // DEFAULT, because auto-sending every exception to a chat is an
         // operator decision, not a package default.
-        $this->app->singleton(ExceptionReporter::class, static fn (): ExceptionReporter => new ExceptionReporter(
+        $this->app->singleton(ExceptionReporter::class, fn (): ExceptionReporter => new ExceptionReporter(
             enabled: (bool) ($config->get('teleframe.notify.exceptions.enabled') ?? false),
+            sink: $this->exceptionSink(),
+            logger: $this->app->bound(LoggerInterface::class)
+                ? $this->app->make(LoggerInterface::class)
+                : new NullLogger,
         ));
 
         // Schedule seam: null by default — probe-only until a host rebinds
@@ -129,10 +136,17 @@ final class NotifyServiceProvider extends ServiceProvider
 
             // MessageSegmenter is NOT autowirable (ctor: HtmlAttachment
             // renderer + string attachmentDir) — construct it explicitly
-            // with the config'd temp seam ('' falls back to system temp).
+            // with the config'd temp seam. The seam's '' default means
+            // "system temp", and it must arrive as NULL, not '': both
+            // consumers fall back with `?? sys_get_temp_dir()` and a '' would
+            // sail straight past the fallback into a renderer that cannot
+            // create its directory (report() and any long-body attachment
+            // then throw on first use).
+            $attachmentDir = trim((string) ($config->get('teleframe.notify.attachment_dir') ?? ''));
+
             $segmenter = new MessageSegmenter(
                 new HtmlAttachment,
-                (string) ($config->get('teleframe.notify.attachment_dir') ?? sys_get_temp_dir()),
+                $attachmentDir !== '' ? $attachmentDir : sys_get_temp_dir(),
             );
 
             return new NotifyService(
@@ -143,7 +157,7 @@ final class NotifyServiceProvider extends ServiceProvider
                 sender: $app->make(NotificationSender::class),
                 renderer: new HtmlAttachment,
                 inlineBudget: (int) ($config->get('teleframe.notify.inline_budget') ?? 800),
-                attachmentDir: (string) ($config->get('teleframe.notify.attachment_dir') ?? ''),
+                attachmentDir: $attachmentDir !== '' ? $attachmentDir : null,
                 premium: (bool) ($config->get('teleframe.notify.premium') ?? false),
             );
         });
@@ -151,6 +165,8 @@ final class NotifyServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        $this->reportHostExceptions();
+
         if ($this->app->runningInConsole()) {
             $this->publishes([
                 __DIR__.'/config/notify.php' => config_path('teleframe/notify.php'),
@@ -159,6 +175,112 @@ final class NotifyServiceProvider extends ServiceProvider
             $this->commands([
                 NotifyCommand::class,
             ]);
+        }
+    }
+
+    /**
+     * The send behind ExceptionReporter: the redacted payload → the
+     * notification core, through the SAME pipeline every other notification
+     * uses (capability check → segment → queue → NotifySender).
+     *
+     * Two shapes, both from the shipped config:
+     *   - teleframe.notify.exceptions.topic set → log() onto that topic at
+     *     teleframe.notify.exceptions.level (a PSR-3 topic row, the operator
+     *     chose where these land);
+     *   - unset (the default) → report(), the browser-renderable HTML
+     *     attachment the user asked for: "the final html gets there".
+     *
+     * The closure receives the redacted payload and nothing else — the raw
+     * Throwable never crosses this boundary, so no future edit of the
+     * renderer can start shipping a stack trace or a session string.
+     *
+     * @return \Closure(array{class: string, message: string, code: string|int, file: string, line: int}): void
+     */
+    private function exceptionSink(): \Closure
+    {
+        $app = $this->app;
+        $config = $app->make('config');
+
+        return static function (array $payload) use ($app, $config): void {
+            $title = 'Exception: '.$payload['class'];
+            $context = ['source' => 'teleframe/exception-reporter'];
+            $topic = trim((string) ($config->get('teleframe.notify.exceptions.topic') ?? ''));
+
+            if ($topic !== '') {
+                $app->make(NotifyCommand::SERVICE_KEY)->log(
+                    Level::fromPsr3((string) ($config->get('teleframe.notify.exceptions.level') ?? 'error')),
+                    $payload['message'],
+                    $context + [
+                        // 'exception_class', NOT 'exception': the segmenter
+                        // treats an `exception` context key as a trace-frame
+                        // section and always produces a file for it, which is
+                        // right for a real throwable and wrong for a summary.
+                        'exception_class' => $payload['class'],
+                        'code' => $payload['code'],
+                        'at' => $payload['file'].':'.$payload['line'],
+                    ],
+                    $topic,
+                );
+
+                return;
+            }
+
+            $app->make(NotifyCommand::SERVICE_KEY)->report($title, [
+                'Exception' => $payload['class'],
+                'Message' => $payload['message'],
+                'Code' => $payload['code'],
+                'Location' => $payload['file'].':'.$payload['line'],
+            ], $context);
+        };
+    }
+
+    /**
+     * THE SEAM: hand the host's own exception handler a reportable callback
+     * so an unhandled exception really does reach Telegram, with no host
+     * code and no `Notify::report()` by hand.
+     *
+     * `Illuminate\Contracts\Debug\ExceptionHandler::reportable()` is the
+     * framework's own extension point (the same one Sentry/Bugsnag use) and
+     * the right one here: it keeps the host's render path, its own log line
+     * and its `dontReport` list completely untouched, and this package never
+     * becomes the host's error pipeline — it is a guest on it.
+     *
+     * Two details that are load-bearing:
+     *   - the callback returns VOID. A reportable callback that returns
+     *     false tells Laravel the exception is handled and SKIPS the host's
+     *     own logging, so this package must never return false.
+     *   - registration is total: a bare install with no exception handler,
+     *     a host whose handler has no reportable(), or any failure here is
+     *     swallowed, because a package that breaks boot over an opt-in
+     *     notification feature is worse than one that does not report.
+     */
+    private function reportHostExceptions(): void
+    {
+        try {
+            if (! $this->app->bound(ExceptionHandler::class)) {
+                return;
+            }
+
+            $reporter = $this->app->make(ExceptionReporter::class);
+
+            if (! $reporter->enabled()) {
+                return;
+            }
+
+            $handler = $this->app->make(ExceptionHandler::class);
+
+            if (! method_exists($handler, 'reportable')) {
+                return;
+            }
+
+            $handler->reportable(static function (Throwable $e) use ($reporter): void {
+                $reporter->report($e);
+            });
+        } catch (Throwable) {
+            // An opt-in notification must never be the reason an app fails
+            // to boot. Silent by design: the feature is off by default, and
+            // a host that turns it on and cannot be wired finds out from
+            // the missing notifications, not from a fatal.
         }
     }
 

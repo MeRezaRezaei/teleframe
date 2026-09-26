@@ -25,6 +25,9 @@ final class FakeBotClient extends BotClient
     /** @var Throwable|null when set, call() throws this instead of recording */
     public ?Throwable $failure = null;
 
+    /** Every call() that reached the terminal, including one that failed. */
+    public int $attempts = 0;
+
     public function __construct()
     {
         parent::__construct('test-token', null, 1, 0);
@@ -36,6 +39,8 @@ final class FakeBotClient extends BotClient
      */
     public function call(string $method, array $params = []): array
     {
+        $this->attempts++;
+
         if ($this->failure !== null) {
             throw $this->failure;
         }

@@ -38,9 +38,29 @@ return [
 
     /*
     | Exception reporting. OFF by default: sending every Laravel exception to
-    | a chat is an operator decision. When enabled, the notification core is
-    | bound to the host's exception handler and renders the exception to
-    | self-contained, browser-openable HTML (HtmlAttachment).
+    | a chat is an operator decision, not a package default.
+    |
+    | When 'enabled' is true the package registers a reportable callback on
+    | the HOST's own exception handler
+    | (Illuminate\Contracts\Debug\ExceptionHandler::reportable — the seam
+    | Sentry/Bugsnag use), so an unhandled exception is rendered to a
+    | self-contained, browser-openable HTML file and delivered to the notify
+    | chat with no host code. The host's render path, its log line and its
+    | dontReport list are untouched: this is a guest on the host's pipeline,
+    | never its owner. A notification failure is logged and swallowed — an
+    | exception handler that itself throws would REPLACE the exception the
+    | host was reporting.
+    |
+    | What is actually sent is the exception CLASS, a short REDACTED summary,
+    | the code and file:line. Never a stack trace, and never an unredacted
+    | string — a session string, auth key or bot token quoted inside an
+    | exception message is replaced with [redacted] before it leaves the
+    | process (ExceptionRedactor).
+    |
+    | 'topic' empty (default) → the browser-renderable HTML report on the
+    | 'report' topic. 'topic' set → a PSR-3 line on that topic row at
+    | 'level' ('error' by default), for operators who want exceptions in the
+    | same stream as the rest of their log.
     */
     'exceptions' => [
         'enabled' => (bool) env('TELEFRAME_NOTIFY_EXCEPTIONS', false),
