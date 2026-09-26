@@ -127,12 +127,20 @@ Temporal schedule adapter (`src/Teleframe/StoreBackupServiceProvider.php:275-286
 **The boundary:** the dump is **driver-gated and schedule-gated**. With no
 driver configured the bound dumper throws `BackupException` at `dump()` time
 rather than silently no-opping (`src/Laravel/StoreBackupServiceProvider.php:130-139`).
-The *scheduling* is the partial part: the shipped `SchedulePublisher` default is
-`NullSchedulePublisher` (`src/Laravel/StoreBackupServiceProvider.php:194`), so
-`install()` reports "skipped (null schedule driver)" until a host rebinds a real
-publisher (Temporal). So out of the box you get the dump engine, the ledger, the
-restore and the missed-dump alert — but **the recurring schedule does not run
-itself**; wire a scheduler or rebind the seam. There is also no multi-peer
+The *scheduling* is the partial part, and it is now config-driven: the
+`SchedulePublisher` is resolved from
+`TELEFRAME_STORE_BACKUP_SCHEDULES` (`null` — the default, "off" — or `temporal`).
+**This was dead config until Cycle 19**: the key shipped with the module,
+documented as "'null' (off) or 'temporal'", and was read by nothing — the
+provider hardcoded `NullSchedulePublisher`, so `install()` could only ever
+report "skipped (null schedule driver)" and the recurring dump never fired
+itself no matter how it was configured. Out of the box you now get the dump
+engine, the ledger, the restore and the missed-dump alert; the schedule itself
+is still **off by default** (a package that silently starts dumping a
+production database on install would be a surprise), so arm it with
+`TELEFRAME_STORE_BACKUP_SCHEDULES=temporal`. An unknown driver value now fails
+loudly instead of degrading to `null` — for a backup, silently disabling the
+schedule while the host believes it is armed is the worst available failure. There is also no multi-peer
 target registry by default: `teleclient.store.backup.targets` binds `null`
 unless `PeerTargetRegistry` and configured rows are present
 (`src/Laravel/StoreBackupServiceProvider.php:247-263`), so the default posture is

@@ -40,6 +40,10 @@ return [
            `0 0 * * * cd $APP && php artisan teleframe:tstore backup`. */
         'publisher' => env('TELEFRAME_STORE_BACKUP_SCHEDULES', 'null'),
         'dsn' => env('TELEFRAME_STORE_BACKUP_TEMPORAL_DSN', '127.0.0.1:7233'),
+        /* Task queue the schedules land on. Read by the provider; it was
+           previously read from a key no config file defined, so it could only
+           ever have been the default. */
+        'task_queue' => env('TELEFRAME_STORE_BACKUP_TEMPORAL_TASK_QUEUE', 'default'),
         /* Watchdog grace: expect-every = interval × this (default one
            missed cycle + grace); floor 3600 s enforced in the provider. */
         'watchdog_expect_multiplier' => (int) env('TELEFRAME_STORE_BACKUP_WATCHDOG_MULT', 2),

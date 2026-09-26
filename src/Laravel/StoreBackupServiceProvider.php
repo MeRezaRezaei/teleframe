@@ -28,6 +28,7 @@ use MeRezaRezaei\Teleframe\Store\Backup\TemporalBackupScheduler;
 use MeRezaRezaei\Teleframe\Store\ChannelRegistry;
 use MeRezaRezaei\Teleframe\Store\Schedules\NullSchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\Schedules\SchedulePublisher;
+use MeRezaRezaei\Teleframe\Store\Schedules\TemporalSchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\StoreService;
 use Psr\SimpleCache\CacheInterface;
 use RuntimeException;
@@ -84,7 +85,7 @@ final class StoreBackupServiceProvider extends ServiceProvider
         $this->registerDumper($config);
         $this->registerRunIndex();
         $this->registerWatchdog();
-        $this->registerSchedules();
+        $this->registerSchedules($config);
         $this->registerTargets($config);
         $this->registerScheduler($config);
         $this->registerService($config);
@@ -189,9 +190,42 @@ final class StoreBackupServiceProvider extends ServiceProvider
      * default (design §5): the one-line cron posture. Hosts rebind a real
      * publisher (Temporal adapter is wave 2).
      */
-    private function registerSchedules(): void
+    private function registerSchedules(Repository $config): void
     {
-        $this->app->singleton(BackupSupport::SCHEDULES_KEY, static fn (): SchedulePublisher => new NullSchedulePublisher);
+        $this->app->singleton(BackupSupport::SCHEDULES_KEY, static function () use ($config): SchedulePublisher {
+            // Cycle 19: this key was declared in config since it shipped
+            // ('null' (off) or 'temporal') and read by NOTHING, while the
+            // binding hardcoded NullSchedulePublisher. So install() could only
+            // ever report 'skipped (null schedule driver)' and the recurring
+            // database dump never fired itself - the config promised a schedule
+            // the code could not produce. The App module received exactly this
+            // wiring first (AppServiceProvider reads teleframe.app.schedules),
+            // so the asymmetry was arbitrary rather than a design ruling.
+            $driver = (string) ($config->get('teleframe.store.backup.schedule.publisher') ?? 'null');
+
+            if ($driver === 'null') {
+                return new NullSchedulePublisher;
+            }
+
+            if ($driver === 'temporal') {
+                // The client is injected and built lazily by the publisher
+                // itself, so binding this must not dial Temporal: the
+                // standalone-smoke gate constructs every module with no
+                // container booted, and a boot-time dial would also mean the
+                // package connects to a queue during a Laravel boot.
+                return new TemporalSchedulePublisher(
+                    dsn: (string) ($config->get('teleframe.store.backup.schedule.dsn') ?? '127.0.0.1:7233'),
+                    taskQueue: (string) ($config->get('teleframe.store.backup.schedule.task_queue') ?? 'default'),
+                );
+            }
+
+            // Unknown driver: LOUD. Silently falling back to 'null' would
+            // disable the backup schedule while the host believes it is armed -
+            // the worst outcome for a backup, because nothing fails.
+            throw new RuntimeException(
+                "unknown teleframe.store.backup.schedule.publisher \"{$driver}\" - expected null|temporal."
+            );
+        });
     }
 
     /**
