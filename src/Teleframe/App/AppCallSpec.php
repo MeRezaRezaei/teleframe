@@ -20,6 +20,13 @@ namespace MeRezaRezaei\Teleframe\App;
  * installSpec() is safe to hand to it unconfigured. Config, not
  * construction, decides whether schedules run.
  *
+ * `interval_seconds` IS the cadence, and the recurring half of the schedule
+ * seam (Store\Schedules\RecurringScheduleClient) reads it: bind that and each
+ * call recurs on its own interval. Bind only the one-shot
+ * TemporalScheduleClient and the publisher says so in its status rather than
+ * implying a cadence it cannot honour. Under the 'null' default neither key is
+ * touched.
+ *
  * Pure data, no container, plain-PHP constructible (standalone-smoke).
  * Zero regex.
  */
