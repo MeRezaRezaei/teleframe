@@ -15,7 +15,7 @@ use Psr\Log\LoggerInterface;
  * already authenticated. This class is the one that creates a session out of
  * nothing but a verified Telegram field, which is the capability the owner
  * actually asked for ("let laravel users login using it when one configures
- * them") and the reason the shipped surface scored 70/100: three routes
+ * them"). That gap is what this class exists to close: the shipped routes were
  * behind the host's `auth` guard, a callback that refused 401 without a
  * session, and not one way for an anonymous visitor to become a user.
  *

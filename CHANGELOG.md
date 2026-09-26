@@ -279,8 +279,13 @@ report "skipped (null schedule driver)" and the recurring dump never fired
 itself no matter how it was configured. Out of the box you now get the dump
 engine, the ledger, the restore and the missed-dump alert; the schedule itself
 is still **off by default** (a package that silently starts dumping a
-production database on install would be a surprise), so arm it with
-`TELEFRAME_STORE_BACKUP_SCHEDULES=temporal`. An unknown driver value now fails
+production database on install would be a surprise). Setting
+`TELEFRAME_STORE_BACKUP_SCHEDULES=temporal` now **refuses at config time naming
+the client class to bind** — the package ships no client and takes no runtime
+temporal/sdk dependency, and a recurring schedule is armed only when a host binds
+the additive `RecurringScheduleClient`. With only the one-shot client it says so
+out loud rather than implying otherwise. On a stock install nothing is armed, and
+the driver reports that instead of throwing. An unknown driver value now fails
 loudly instead of degrading to `null` — for a backup, silently disabling the
 schedule while the host believes it is armed is the worst available failure. There is also no multi-peer
 target registry by default: `teleclient.store.backup.targets` binds `null`
