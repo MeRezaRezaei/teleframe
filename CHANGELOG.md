@@ -15,6 +15,75 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > including the supervisor — was invisible to anyone reading top-down.
 
 ### Added
+- **Telegram Passport can now LOG A USER IN, not just attach to one
+  (2026-09-26).** The owner's requirement — "it must be able to let laravel
+  users **login** using it when one configures them" — was not met by what
+  shipped: all three Passport routes sat inside the host's `auth` guard and
+  `PassportController::callback()` refused 401 without a session, so the flow
+  ATTACHED a verified Telegram identity to an already-authenticated user and
+  authenticated nobody. That was the one real blocker in Version One.
+  - **A second route pair, outside the `auth` group**:
+    `{prefix}/passport/login/start` and `{prefix}/passport/login/callback`,
+    registered in their own `web` + throttle group. The attach routes stay
+    behind `auth` exactly as they were.
+  - **A separate capability switch, OFF by default**:
+    `teleframe.passport.anonymous_login` (env `TELEFRAME_PASSPORT_ANONYMOUS_LOGIN`,
+    default `false`). Enabling Passport to attach identities to accounts a host
+    already manages does **not** thereby hand sessions to strangers. With the
+    switch off both routes exist and answer 403, so the refusal is a decision
+    you can see rather than a 404 you have to infer.
+  - **A binding that cannot be skipped.**
+    `PassportAnonymousLoginService::login()` takes a non-nullable
+    `string $sessionFingerprint` with no default, a blank fingerprint is
+    refused rather than digested into a constant, and both endpoints refuse 401
+    before minting or consuming anything. A pending marker
+    (`PendingLoginRegistry` — memory or PSR-16, atomically consumed when the
+    store allows it) binds the trip to a SHA-256 fingerprint of the session that
+    started it plus a digest of that trip's passport nonce, single-use and
+    expiring. The `flow` handle travels in a URL, so it lands in referrer logs;
+    this is why holding it, even with valid credentials, logs nobody in from
+    another browser. This is the class of bug that produced two account
+    takeovers in this module, so it is pinned at the signature as well as by
+    behaviour.
+  - **Identity comes from the Telegram-VERIFIED field, and only that.** Only
+    `secure_data` entries are read; a bare top-level email/phone scalar is a
+    claim Telegram never vouched for and is refused — unconditionally on this
+    path, since the field is the entire identity. Exactly one vetted field, one
+    equality, one host column (`email_column` / `phone_column`). A payload
+    naming two vetted fields, or whose vetted value contradicts its own plain
+    scalar, is refused rather than resolved. `require_verified` is still
+    honoured and makes the path stricter, never weaker. An already
+    authenticated browser is refused at both endpoints; the attach flow owns
+    that case.
+  - **`unknown_user`, defaulting to `refuse` and to the only shipped policy.**
+    A verified field matching no user is refused loudly and NO row is written:
+    whether any Telegram account holder may appear in the host's users table is
+    the host's product decision. Any other value of the key is refused *and
+    named back to you* rather than silently ignored.
+  - **Throttled from birth**: `teleframe.passport.login_rate_limit` (default
+    10/min per IP) on both anonymous routes, covering marker minting as well as
+    credential presentation. `0` removes the package ceiling; the host's global
+    limiter still applies.
+  - Nothing sensitive is written anywhere: no session id, flow token, nonce,
+    credential envelope or decrypted field value reaches a log line, a response,
+    a redirect or a URL, and the marker store holds two digests.
+  - **Tests**: `tests/Laravel/Http/Dashboard/PassportAnonymousLoginFlowTest.php`
+    drives the whole journey through the real routes with no session — plus the
+    cross-browser refusal, the replay, the expiry, the foreign-flow
+    credentials, the unvetted claim, the ambiguous and self-contradicting
+    payloads, the unmatched field, the leak scan, the throttle, and the
+    default-off case. `tests/Passport/PendingLoginRegistryTest.php`,
+    `SessionFingerprintTest.php` and `PassportAnonymousLoginServiceTest.php`
+    pin the store, the formula and the signature. The 270 pre-existing Passport
+    and dashboard tests are unchanged and green. New classes are registered in
+    `bin/standalone-smoke.php`.
+  - Two defects in the first draft of this feature were fatal and are fixed: a
+    missing `use` for the shipped `PassportDecryptor` (so the path would have
+    fataled on its first successful decrypt) and four missing `use` statements in
+    `PassportServiceProvider` (so every anonymous binding was registered under a
+    `Teleframe\Laravel\…` key nothing resolves, and both routes answered 500).
+    Both are exactly what shipping an untested authentication path looks like.
+
 - **Package-owned process supervision — `php artisan teleframe:supervise`
   (2026-09-26).** The host now writes nothing: no `config/horizon.php`, no
   polling job, no per-process unit file. One command supervises the shipped

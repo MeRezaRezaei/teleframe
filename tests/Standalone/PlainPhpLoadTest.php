@@ -25,6 +25,15 @@ use MeRezaRezaei\Teleframe\Laravel\Services\ReadOnlyScope;
 use MeRezaRezaei\Teleframe\Laravel\Services\ReadOnlyVaultDispatch;
 use MeRezaRezaei\Teleframe\Realtime\CentrifugoBridge;
 use MeRezaRezaei\Teleframe\Realtime\ChannelNames;
+use MeRezaRezaei\Teleframe\Passport\CachePendingLoginRegistry;
+use MeRezaRezaei\Teleframe\Passport\MemoryPendingLoginRegistry;
+use MeRezaRezaei\Teleframe\Passport\PassportAnonymousLoginService;
+use MeRezaRezaei\Teleframe\Passport\PassportConfig;
+use MeRezaRezaei\Teleframe\Passport\PassportKeyLoader;
+use MeRezaRezaei\Teleframe\Passport\MemoryBindingWriter;
+use MeRezaRezaei\Teleframe\Passport\PassportLoginException;
+use MeRezaRezaei\Teleframe\Passport\PendingLoginBinding;
+use MeRezaRezaei\Teleframe\Passport\SessionFingerprint;
 use MeRezaRezaei\Teleframe\Realtime\HttpCentrifugoBridge;
 use MeRezaRezaei\Teleframe\Schema\Generator\SchemaRegenerator;
 use MeRezaRezaei\Teleframe\Schema\Generator\TeleframeSchemeLoader;
@@ -383,5 +392,134 @@ final class PlainPhpLoadTest extends TestCase
 
         $middleware = new ScopeTelegramReadOnly($scope, static fn (): bool => true);
         self::assertInstanceOf(ScopeTelegramReadOnly::class, $middleware, 'the route middleware is plain-PHP constructible');
+    }
+
+    /**
+     * The ANONYMOUS passport LOGIN family, mirrored from
+     * bin/standalone-smoke.php: the one surface in this module that can turn a
+     * sessionless visitor into a logged-in user, and therefore the one whose
+     * classes must be constructible with NO container. Two of these are not
+     * just loadability checks — they are the security properties stated as
+     * facts: a fingerprint is a REQUIRED argument of the login, and a blank
+     * session id is refused rather than digested into a constant every
+     * sessionless caller would share.
+     */
+    public function test_session_fingerprint_refuses_a_blank_session_id(): void
+    {
+        $a = SessionFingerprint::of('session-a');
+
+        self::assertSame(hash('sha256', 'session-a'), $a);
+        self::assertNotSame($a, SessionFingerprint::of('session-b'));
+        self::assertTrue(SessionFingerprint::matches($a, $a));
+        self::assertFalse(SessionFingerprint::matches($a, SessionFingerprint::of('session-b')));
+
+        $refused = false;
+        try {
+            SessionFingerprint::of('');
+        } catch (PassportLoginException) {
+            $refused = true;
+        }
+        self::assertTrue($refused);
+    }
+
+    public function test_the_pending_login_registries_construct_and_bind_one_time(): void
+    {
+        $memory = new MemoryPendingLoginRegistry(60);
+        $ticket = $memory->issue('fingerprint-a');
+        $binding = $memory->consume($ticket->token());
+
+        self::assertInstanceOf(PendingLoginBinding::class, $binding);
+        self::assertSame('fingerprint-a', $binding->sessionFingerprint());
+        self::assertSame(hash('sha256', $ticket->nonce()), $binding->nonceDigest());
+        self::assertNull($memory->consume($ticket->token()), 'a marker is one-time');
+
+        $cache = new CachePendingLoginRegistry(new NoopCache, 60, 'teleframe.passport.pending.');
+        $cacheTicket = $cache->issue('fingerprint-a');
+        self::assertNotNull($cache->consume($cacheTicket->token()));
+        self::assertNull($cache->consume($cacheTicket->token()));
+        self::assertFalse($cache->isAtomic());
+    }
+
+    public function test_the_anonymous_login_service_constructs_inert_with_a_required_fingerprint(): void
+    {
+        $service = new PassportAnonymousLoginService(
+            config: new PassportConfig([]),
+            keys: new PassportKeyLoader('/nonexistent.pem'), // never read — construct only
+            pending: new MemoryPendingLoginRegistry(60),
+            writer: new MemoryBindingWriter,
+        );
+
+        self::assertSame($service, $service->service());
+
+        // Inert: a default config cannot mint anything.
+        try {
+            $service->start(SessionFingerprint::of('a-session'));
+            self::fail('a default config must refuse to start an anonymous login');
+        } catch (PassportLoginException) {
+            self::assertTrue(true);
+        }
+
+        // The binding is NOT optional, stated at the type level.
+        $fingerprint = (new \ReflectionMethod($service, 'login'))->getParameters()[2];
+        self::assertSame('sessionFingerprint', $fingerprint->getName());
+        self::assertFalse($fingerprint->allowsNull());
+        self::assertFalse($fingerprint->isOptional());
+        self::assertFalse($fingerprint->isDefaultValueAvailable());
+    }
+}
+
+/**
+ * A PSR-16 store in one array, so CachePendingLoginRegistry can be proved to
+ * construct AND round-trip a marker with no framework and no Redis present.
+ */
+final class NoopCache implements CacheInterface
+{
+    /** @var array<string, mixed> */
+    private array $entries = [];
+
+    public function get(string $key, mixed $default = null): mixed
+    {
+        return $this->entries[$key] ?? $default;
+    }
+
+    public function set(string $key, mixed $value, null|int|\DateInterval $ttl = null): bool
+    {
+        $this->entries[$key] = $value;
+
+        return true;
+    }
+
+    public function delete(string $key): bool
+    {
+        unset($this->entries[$key]);
+
+        return true;
+    }
+
+    public function clear(): bool
+    {
+        $this->entries = [];
+
+        return true;
+    }
+
+    public function getMultiple(iterable $keys, mixed $default = null): iterable
+    {
+        return [];
+    }
+
+    public function setMultiple(iterable $values, null|int|\DateInterval $ttl = null): bool
+    {
+        return true;
+    }
+
+    public function deleteMultiple(iterable $keys): bool
+    {
+        return true;
+    }
+
+    public function has(string $key): bool
+    {
+        return array_key_exists($key, $this->entries);
     }
 }

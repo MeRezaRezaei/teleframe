@@ -101,4 +101,77 @@ return [
     /* Where the callback sends the user after a successful login. '' = the
        callback answers JSON/HTML and the host decides. */
     'success_redirect' => (string) env('TELEFRAME_PASSPORT_SUCCESS_REDIRECT', ''),
+
+    /*
+    |--------------------------------------------------------------------------
+    | ANONYMOUS LOGIN — logging a visitor IN (a DIFFERENT capability)
+    |--------------------------------------------------------------------------
+    |
+    | READ THIS BEFORE SETTING IT. `enabled` above is the ATTACH flow: it takes
+    | a user who is ALREADY authenticated and writes their Telegram identity
+    | onto them. It never authenticates anyone — every route behind it sits
+    | inside the host's `auth` guard, and the callback refuses without a
+    | session. It answers "which of my users linked a Telegram account".
+    |
+    | `anonymous_login` is the other half, and the one that makes Passport a
+    | LOGIN system. It starts with no Laravel session and ends with one, so it
+    | can create the authenticated state `enabled` only ever consumes. Turning
+    | it on means, concretely:
+    |
+    |   A visitor who completes Telegram Passport with an email or phone that
+    |   TELEGRAM VERIFIED, and that value already matches a row in your users
+    |   table, obtains a Laravel session — no password, no invite, no admin.
+    |   That row's email column is now a passwordless login credential.
+    |
+    | What it will NOT do, by design:
+    |   * it never acts on a field Telegram did not list in its vetted
+    |     `secure_data` — an unverified claim is refused outright, and this is
+    |     unconditional here (not gated on `require_verified` below), because
+    |     the field is the ENTIRE identity on this path;
+    |   * it never creates an account — see `unknown_user` below;
+    |   * it never replaces a live session — a browser that is already
+    |     authenticated is refused and told to use the attach flow;
+    |   * it never writes a session id, a nonce, a flow token or a decrypted
+    |     field into a log, a response, a redirect or a URL.
+    |
+    | It IS bound to the browser that started the trip: a pending marker, minted
+    | server-side before any Telegram traffic, single-use and expiring, records
+    | a fingerprint of the starting session and a digest of that trip's nonce.
+    | The callback must present the marker from that same browser and with
+    | credentials minted for that same nonce. A leaked flow token therefore
+    | logs nobody in.
+    |
+    | DEFAULT false. A host that only wants Telegram identities attached to
+    | accounts it already manages never sets it, and nothing about the shipped
+    | attach flow changes. Turning it on is a security decision, so make it
+    | deliberately.
+    */
+    'anonymous_login' => (bool) env('TELEFRAME_PASSPORT_ANONYMOUS_LOGIN', false),
+
+    /*
+    | What an anonymous login does when the VERIFIED field matches no user.
+    |
+    | `refuse` is the only shipped value, and it is the safe one: the login is
+    | refused loudly and NO row is written. Auto-provisioning is a real product
+    | decision — it decides whether any Telegram account holder can appear in
+    | your users table, and what a Telegram-vetted-but-otherwise-unconfirmed
+    | address becomes as a login credential — so it is yours, not this
+    | package's. Provision the user yourself and let them log in again.
+    |
+    | Kept as a config key rather than a branch in the code so the decision is
+    | visible and reviewable instead of buried.
+    */
+    'unknown_user' => (string) env('TELEFRAME_PASSPORT_UNKNOWN_USER', 'refuse'),
+
+    /*
+    | Requests per minute on the ANONYMOUS login endpoints, keyed by client IP.
+    |
+    | An unauthenticated authentication endpoint is a credential-guessing
+    | surface, so it ships throttled rather than left to the host to remember.
+    | Both anonymous routes (start and callback) carry the same ceiling, which
+    | bounds marker minting as well as credential presentation. Your own global
+    | limiter still applies on top. 0 removes this ceiling without removing
+    | yours.
+    */
+    'login_rate_limit' => (int) env('TELEFRAME_PASSPORT_LOGIN_RATE_LIMIT', 10),
 ];

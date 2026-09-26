@@ -12,9 +12,11 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Cache;
 use MeRezaRezaei\Teleframe\Passport\LoginResult;
+use MeRezaRezaei\Teleframe\Passport\PassportAnonymousLoginService;
 use MeRezaRezaei\Teleframe\Passport\PassportConfig;
 use MeRezaRezaei\Teleframe\Passport\PassportLoginException;
 use MeRezaRezaei\Teleframe\Passport\PassportLoginService;
+use MeRezaRezaei\Teleframe\Passport\SessionFingerprint;
 
 /**
  * The Telegram Passport LOGIN surface — the HTTP half the engine never had.
@@ -60,6 +62,51 @@ use MeRezaRezaei\Teleframe\Passport\PassportLoginService;
  *
  * Plain-PHP constructible: no constructor arguments, no container calls in
  * the constructor (the standalone-smoke gate constructs it bare).
+ *
+ * ══ THE ANONYMOUS LOGIN HALF, AND WHY IT IS A SEPARATE PAIR OF ROUTES ═════
+ *
+ * Everything above is ATTACH: it names the user the session already holds and
+ * writes a Telegram identity onto them. It cannot authenticate anyone — every
+ * route above sits inside the host's `auth` guard, and `callback()` refuses
+ * 401 without a session. That is the right design for what it does, and it is
+ * defended; it is also not a login system, and "let laravel users login using
+ * it when one configures them" is a different feature.
+ *
+ * `loginStart()` / `loginCallback()` below are that feature, on routes
+ * registered OUTSIDE the `auth` group (only `web` + a throttle), behind
+ * `teleframe.passport.anonymous_login` which defaults to FALSE. The
+ * controller here is deliberately the SAME class rather than a new one, so
+ * there is one place where "what does this endpoint refuse, and with what
+ * status" is written down — but the code paths share nothing that matters:
+ * a different orchestrator, a different store, a different binding.
+ *
+ * THE BINDING IS NOT OPTIONAL, and the way that is enforced is the part worth
+ * reading. The authenticated path binds a login by comparing the session
+ * PRESENTING the callback with the userId its nonce was issued for — two
+ * integers meaning "a Laravel user". An anonymous visitor has none, which is
+ * exactly why a naive "anonymous mode" is a takeover: the comparison is
+ * missing by construction. So this path does not skip a check, it has a
+ * DIFFERENT one that cannot be skipped:
+ *
+ *   * `loginStart()` requires a real session (`hasSession()`) and refuses
+ *     401 without one, BEFORE minting anything;
+ *   * it records a SHA-256 FINGERPRINT of that session and a digest of the
+ *     trip's passport nonce into a single-use, expiring pending marker;
+ *   * `loginCallback()` recomputes the fingerprint from the session
+ *     presenting it and hands it to `PassportAnonymousLoginService::login()`
+ *     as a NON-NULLABLE string, which refuses a mismatch outright.
+ *
+ * There is no nullable parameter and no default, so no call site — including
+ * one written later by someone copying a docblock — can leave the comparison
+ * out. That is the specific shape of both takeovers this module has already
+ * survived, and the reason the check here is a type-level property rather than
+ * a branch.
+ *
+ * WHAT IS NEVER WRITTEN ANYWHERE: the session id, the flow token, the nonce,
+ * the credential envelope and every decrypted field. The flow token appears in
+ * the `start` RESPONSE (it has to — the browser carries it) and in the
+ * callback URL, which is precisely why the session binding is mandatory
+ * rather than a nicety.
  */
 final class PassportController extends Controller
 {
@@ -261,6 +308,194 @@ final class PassportController extends Controller
         ]);
     }
 
+    // ── the ANONYMOUS login half (outside the host's auth guard) ─────
+
+    /**
+     * Start an anonymous login: mint the pending marker + the one-time
+     * passport nonce bound to it, and hand back the Telegram-side handshake.
+     *
+     * REFUSES when the capability is off (403), so a host that has not
+     * deliberately turned it on can never mint a marker on this path. The
+     * capability is `teleframe.passport.anonymous_login` and it is a SEPARATE
+     * switch from `teleframe.passport.enabled`: enabling Passport to attach
+     * Telegram identities to accounts must not also hand sessions to
+     * strangers.
+     *
+     * The session is required, not optional. A guest arriving with no Laravel
+     * session has nothing to bind the marker to, and a marker issued to
+     * nothing is exactly the shape that turns a leaked flow token into a
+     * login — so this refuses 401 before issuing anything. The route carries
+     * `web`, which is what gives a guest a session to bind to; the check is
+     * here too, so a host that mounts these routes on its own group without
+     * `web` gets a refusal rather than an unbound flow.
+     *
+     * The `flow` token in the response is a handle the BROWSER carries and
+     * presents at the callback (as a `?flow=` query parameter on the callback
+     * URL, which is how the Telegram website widget's POST reaches us). It is
+     * not a credential: on its own it authenticates nobody.
+     */
+    public function loginStart(Request $request, PassportAnonymousLoginService $passport): JsonResponse
+    {
+        $config = $this->config();
+
+        if (! $config->enabled()) {
+            return $this->refused('Passport login is disabled (set teleframe.passport.enabled).', 403);
+        }
+
+        if (! $config->anonymousLoginEnabled()) {
+            return $this->refused(
+                'Anonymous passport login is disabled (set teleframe.passport.anonymous_login to turn it on).',
+                403,
+            );
+        }
+
+        $sessionFingerprint = $this->sessionFingerprint($request);
+        if ($sessionFingerprint === null) {
+            return $this->refused(
+                'Unauthenticated: an anonymous passport login must be started from a browser session to bind to.',
+                401,
+            );
+        }
+
+        // A browser that is ALREADY authenticated is refused here too, not
+        // only at the callback. Minting a marker it could never finish would
+        // be harmless in itself — the callback refuses the same browser — but
+        // a host that put this button on an authenticated page would be
+        // shipping a login form that can only ever fail, and "already
+        // authenticated" is the answer it needs. The attach flow owns that
+        // case, properly, behind the `auth` guard.
+        if (($this->sessionUserId($request) ?? 0) > 0) {
+            return $this->refused(
+                'This browser is already authenticated: use the authenticated passport flow to attach a Telegram identity.',
+                403,
+            );
+        }
+
+        $ticket = $passport->start($sessionFingerprint);
+
+        return response()->json([
+            'ok' => true,
+            // The handle the callback must present. Single-use, expiring, and
+            // worthless from any browser but the one that fetched it.
+            'flow' => $ticket->token(),
+            'nonce' => $ticket->nonce(),
+            'expires_in' => $config->nonceTtl(),
+            'bot_id' => $config->botId(),
+            'bot_username' => $config->botUsername(),
+            'scope' => $config->scope(),
+            'request' => [
+                'bot_id' => $config->botId(),
+                'scope' => $config->scope(),
+                'nonce' => $ticket->nonce(),
+                'public_key' => $config->publicKey(),
+            ],
+            'telegram_url' => $config->botUsername() === ''
+                ? null
+                : 'https://t.me/'.$config->botUsername().'?start='.$ticket->nonce(),
+            // The flow travels in the callback URL so a widget POST carries
+            // it. That is also why the session binding is mandatory: a URL is
+            // a place a token leaks.
+            'callback_url' => route('teleframe.passport.login.callback').'?flow='.$ticket->token(),
+        ]);
+    }
+
+    /**
+     * Finish an anonymous login: run the shipped anonymous chain and — the
+     * whole point of the path — establish a Laravel session for the resolved
+     * user.
+     *
+     * Every refusal is surfaced (401/403/422), never swallowed, and no
+     * response, redirect, log line or exception message carries a session id,
+     * a flow token, a nonce, a credential or a decrypted field value.
+     */
+    public function loginCallback(Request $request, PassportAnonymousLoginService $passport): JsonResponse|RedirectResponse
+    {
+        $config = $this->config();
+
+        if (! $config->enabled() || ! $config->anonymousLoginEnabled()) {
+            return $this->refused(
+                'Anonymous passport login is disabled (set teleframe.passport.anonymous_login).',
+                403,
+            );
+        }
+
+        // WHO IS PRESENTING — before anything else, and before the chain can
+        // touch the pending marker. Without a session there is no fingerprint
+        // to compare, so there is no binding, so there is no login: refuse
+        // rather than run a chain whose central check has nothing to check.
+        $sessionFingerprint = $this->sessionFingerprint($request);
+        if ($sessionFingerprint === null) {
+            return $this->refused(
+                'Unauthenticated: an anonymous passport login must be finished by the browser session that started it.',
+                401,
+            );
+        }
+
+        // An already-authenticated browser is refused here and pointed at the
+        // attach flow. Letting a claim REPLACE a live session is the shape of
+        // "log in as somebody else", and the authenticated route already owns
+        // that case properly.
+        $authenticatedUserId = $this->sessionUserId($request) ?? 0;
+        if ($authenticatedUserId > 0) {
+            return $this->refused(
+                'This browser is already authenticated: use the authenticated passport flow to attach a Telegram identity.',
+                403,
+            );
+        }
+
+        $flowToken = $request->input('flow');
+        if (! is_string($flowToken) || $flowToken === '') {
+            return $this->refused(
+                'The passport login flow token is required (start the login first).',
+                422,
+            );
+        }
+
+        $data = $this->credentials($request);
+        if ($data === null) {
+            return $this->refused(
+                'Malformed passport credentials: data/hash/secret must be non-empty strings.',
+                422,
+            );
+        }
+
+        $fromId = $this->senderTgId($request->input('from_id', $request->input('from', [])));
+        if ($fromId === null) {
+            return $this->refused(
+                'The sender telegram user id is required (passport is user-only; sender_chat is refused).',
+                422,
+            );
+        }
+
+        // The same minimal Bot API envelope the authenticated path builds.
+        // Nothing here is inspected, re-verified or trusted — the anonymous
+        // service owns every field decision, including which claim may act.
+        $update = [
+            'message' => [
+                'from' => ['id' => $fromId],
+                'passport_data' => ['credentials' => $data],
+            ],
+        ];
+
+        try {
+            $result = $passport->login($update, $flowToken, $sessionFingerprint, $authenticatedUserId);
+        } catch (PassportLoginException $refused) {
+            return $this->refused($refused->getMessage(), 422);
+        }
+
+        $redirect = $config->successRedirect();
+        if ($redirect !== '') {
+            return redirect()->to($redirect);
+        }
+
+        return response()->json([
+            'ok' => true,
+            'tg_user_id' => $result->tgUserId,
+            'account_id' => $result->accountId,
+            'fields_verified' => $result->fieldsVerified,
+        ]);
+    }
+
     /**
      * The no-lock fallback: run the chain and turn a refusal into a
      * returned exception instead of an exception escaping, so the caller
@@ -275,6 +510,43 @@ final class PassportController extends Controller
         } catch (PassportLoginException $e) {
             return $e;
         }
+    }
+
+    /**
+     * The fingerprint of the session PRESENTING this request, or null when
+     * there is no session to present.
+     *
+     * Null is a REFUSAL, not an unknown to be tolerated — and it is the same
+     * posture as the `?int $sessionUserId` that was removed from
+     * `PassportLoginService::login()`. Here it is what the anonymous endpoints
+     * refuse 401 on, and a null can never reach
+     * `PassportAnonymousLoginService::login()`, whose parameter is a
+     * non-nullable string: an unbound anonymous login is not expressible.
+     *
+     * Only the DIGEST leaves this method. The session id is a credential
+     * (AGENTS.md), so it is never returned, logged, or written anywhere but
+     * into the pending marker's own store, as a hash.
+     */
+    private function sessionFingerprint(Request $request): ?string
+    {
+        if (! $request->hasSession()) {
+            return null;
+        }
+
+        $session = $request->session();
+        if (! $session->isStarted()) {
+            // A guest arriving with no session has nothing to bind the marker
+            // to. `web` starts one; a host that mounted this route without it
+            // lands here and is refused instead of issuing an unbound flow.
+            return null;
+        }
+
+        $id = $session->getId();
+        if ($id === '') {
+            return null;
+        }
+
+        return SessionFingerprint::of($id);
     }
 
     /**

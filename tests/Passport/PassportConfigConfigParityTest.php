@@ -42,6 +42,13 @@ final class PassportConfigConfigParityTest extends TestCase
         'require_verified',
         'email_column',
         'phone_column',
+        // The ANONYMOUS LOGIN capability and the two decisions that belong to
+        // it. Published by the config file, read by the service and the routes,
+        // so they owe the plain-PHP reader an accessor exactly as the field
+        // mode keys above do.
+        'anonymous_login',
+        'unknown_user',
+        'login_rate_limit',
     ];
 
     public function test_plain_php_config_reads_require_verified(): void
@@ -115,6 +122,44 @@ final class PassportConfigConfigParityTest extends TestCase
      * The three keys this gap was about are readable, not merely present in
      * defaults: an accessor is what makes a key configurable in practice.
      */
+    /**
+     * The anonymous login's three keys, readable and DEFAULTING TO THE INERT /
+     * SAFE answer. The defaults are the point: a host that has never heard of
+     * `anonymous_login` must get a login that cannot log anyone in, and a host
+     * that has never heard of `unknown_user` must get the refusal.
+     */
+    public function test_the_anonymous_login_keys_are_reachable_and_default_to_the_safe_answer(): void
+    {
+        $defaults = new PassportConfig;
+
+        self::assertFalse($defaults->anonymousLoginEnabled(), 'the login capability is OFF unless a host opts in');
+        self::assertSame('refuse', $defaults->unknownUserPolicy(), 'an unmatched field refuses; it never provisions');
+        self::assertSame(10, $defaults->loginRateLimit());
+
+        $config = new PassportConfig([
+            'anonymous_login' => true,
+            'unknown_user' => 'refuse',
+            'login_rate_limit' => 3,
+        ]);
+
+        self::assertTrue($config->anonymousLoginEnabled());
+        self::assertSame('refuse', $config->unknownUserPolicy());
+        self::assertSame(3, $config->loginRateLimit());
+    }
+
+    /** A blank or nonsensical policy value falls back to the safe one. */
+    public function test_an_empty_unknown_user_policy_falls_back_to_refuse(): void
+    {
+        self::assertSame('refuse', (new PassportConfig(['unknown_user' => '']))->unknownUserPolicy());
+        self::assertSame('refuse', (new PassportConfig(['unknown_user' => null]))->unknownUserPolicy());
+    }
+
+    /** A negative rate limit means "no package ceiling", never a negative one. */
+    public function test_a_negative_rate_limit_is_folded_to_zero(): void
+    {
+        self::assertSame(0, (new PassportConfig(['login_rate_limit' => -5]))->loginRateLimit());
+    }
+
     public function test_the_three_previously_missing_keys_are_reachable_through_accessors(): void
     {
         $config = new PassportConfig([

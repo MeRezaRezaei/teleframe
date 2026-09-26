@@ -75,11 +75,14 @@ use MeRezaRezaei\Teleframe\Laravel\Services\RelaySessionResolver;
 use MeRezaRezaei\Teleframe\Passport\AuthorizationExporter;
 use MeRezaRezaei\Teleframe\Passport\AuthorizationFormService;
 use MeRezaRezaei\Teleframe\Passport\AuthorizationImporter;
+use MeRezaRezaei\Teleframe\Passport\CachePendingLoginRegistry;
 use MeRezaRezaei\Teleframe\Passport\ImportedAuthorization;
 use MeRezaRezaei\Teleframe\Passport\LoginResult;
 use MeRezaRezaei\Teleframe\Passport\MemoryBindingWriter;
 use MeRezaRezaei\Teleframe\Passport\MemoryNonceRegistry;
 use MeRezaRezaei\Teleframe\Passport\MemoryPassportWire;
+use MeRezaRezaei\Teleframe\Passport\MemoryPendingLoginRegistry;
+use MeRezaRezaei\Teleframe\Passport\PassportAnonymousLoginService;
 use MeRezaRezaei\Teleframe\Passport\PassportAuthorizationForm;
 use MeRezaRezaei\Teleframe\Passport\PassportConfig;
 use MeRezaRezaei\Teleframe\Passport\PassportFieldError;
@@ -96,7 +99,9 @@ use MeRezaRezaei\Teleframe\Passport\PassportWireLogin;
 use MeRezaRezaei\Teleframe\Passport\PasswordConfirmer;
 use MeRezaRezaei\Teleframe\Passport\PasswordConfirmerContract;
 use MeRezaRezaei\Teleframe\Passport\PasswordRequiredException;
+use MeRezaRezaei\Teleframe\Passport\PendingLoginBinding;
 use MeRezaRezaei\Teleframe\Passport\RedisAtomicCacheStore;
+use MeRezaRezaei\Teleframe\Passport\SessionFingerprint;
 use MeRezaRezaei\Teleframe\Passport\SessionIdentityResolver;
 use MeRezaRezaei\Teleframe\Passport\UserScopePassportWire;
 use MeRezaRezaei\Teleframe\Realtime\CentrifugoBridge;
@@ -901,6 +906,161 @@ $checks = [
         return $service->service() === $service
             && $silent === null
             && strlen($nonce) === 32;
+    },
+
+    // The ANONYMOUS passport LOGIN family (2026-09-26): the highest-risk surface
+    // in the module — it can turn a sessionless visitor into a logged-in user.
+    // Every one of its classes must be plain-PHP constructible, and the two
+    // things that make the binding non-optional must hold with NO container:
+    // a non-nullable fingerprint, and a fingerprint of nothing that is refused
+    // rather than digested into a constant.
+    'Passport\SessionFingerprint digests a session, refuses a blank one, and matches in constant time' => static function (): bool {
+        $a = SessionFingerprint::of('session-a');
+        $b = SessionFingerprint::of('session-b');
+
+        $blank = false;
+        try {
+            SessionFingerprint::of('');
+        } catch (PassportLoginException) {
+            $blank = true;
+        }
+
+        return $a === hash('sha256', 'session-a')
+            && $a !== $b
+            && SessionFingerprint::matches($a, $a)
+            && ! SessionFingerprint::matches($a, $b)
+            && $blank;
+    },
+    'Passport\MemoryPendingLoginRegistry issues, binds to a fingerprint, and refuses a replay + an expiry' => static function (): bool {
+        $clock = 1000;
+        $registry = new MemoryPendingLoginRegistry(60, static function () use (&$clock): int {
+            return $clock;
+        });
+
+        $ticket = $registry->issue('fingerprint-a');
+        $consumed = $registry->consume($ticket->token());
+
+        // Same token twice: the second consume finds nothing at all.
+        $replay = $registry->consume($ticket->token());
+
+        $expiring = $registry->issue('fingerprint-a');
+        $clock += 61;
+        $expired = $registry->consume($expiring->token());
+
+        return $consumed instanceof PendingLoginBinding
+            && $consumed->sessionFingerprint() === 'fingerprint-a'
+            && strlen($consumed->nonceDigest()) === 64
+            && $replay === null
+            && $expired === null
+            && strlen($ticket->token()) === 32
+            && strlen($ticket->nonce()) === 32
+            && $ticket->token() !== $ticket->nonce();
+    },
+    'Passport\CachePendingLoginRegistry binds digests, never the nonce, and consumes one-time' => static function (): bool {
+        // A recording PSR-16 double rather than illuminate/cache: the point is
+        // what the registry WRITES, and a framework store would prove nothing
+        // about that beyond that a cache works.
+        $store = new class implements CacheInterface
+        {
+            /** @var array<string, mixed> */
+            public array $entries = [];
+
+            public function get(string $key, mixed $default = null): mixed
+            {
+                return $this->entries[$key] ?? $default;
+            }
+
+            public function set(string $key, mixed $value, null|int|DateInterval $ttl = null): bool
+            {
+                $this->entries[$key] = $value;
+
+                return true;
+            }
+
+            public function delete(string $key): bool
+            {
+                unset($this->entries[$key]);
+
+                return true;
+            }
+
+            public function clear(): bool
+            {
+                $this->entries = [];
+
+                return true;
+            }
+
+            public function getMultiple(iterable $keys, mixed $default = null): iterable
+            {
+                return [];
+            }
+
+            public function setMultiple(iterable $values, null|int|DateInterval $ttl = null): bool
+            {
+                return true;
+            }
+
+            public function deleteMultiple(iterable $keys): bool
+            {
+                return true;
+            }
+
+            public function has(string $key): bool
+            {
+                return isset($this->entries[$key]);
+            }
+        };
+
+        $registry = new CachePendingLoginRegistry($store, 60, 'teleframe.passport.pending.');
+
+        $ticket = $registry->issue('fingerprint-a');
+
+        // What the store holds BEFORE the consume: the VALUE is two digests and
+        // nothing else — no plaintext nonce, no session id. (The token appears
+        // in its own KEY, which is inherent to a keyed store and is not the
+        // secret: the marker it addresses is spent by the time anyone can read
+        // a dump.)
+        $dumped = (string) json_encode($store->entries);
+        $stored = $store->entries['teleframe.passport.pending.'.$ticket->token()] ?? null;
+        $binding = $registry->consume($ticket->token());
+
+        return $binding instanceof PendingLoginBinding
+            && $binding->sessionFingerprint() === 'fingerprint-a'
+            && $binding->nonceDigest() === hash('sha256', $ticket->nonce())
+            && is_array($stored)
+            && array_keys($stored) === ['sf', 'nd']
+            && ! str_contains($dumped, $ticket->nonce())
+            && $registry->consume($ticket->token()) === null
+            && $registry->isAtomic() === false
+            && $registry->consume('') === null;
+    },
+    'Passport\PassportAnonymousLoginService constructs plain-PHP and is INERT by default' => static function (): bool {
+        $service = new PassportAnonymousLoginService(
+            config: new PassportConfig([]), // everything off
+            keys: new PassportKeyLoader('/nonexistent.pem'), // never read — construct only
+            pending: new MemoryPendingLoginRegistry(60),
+            writer: new MemoryBindingWriter,
+        );
+
+        $refused = false;
+        try {
+            $service->start(SessionFingerprint::of('a-session'));
+        } catch (PassportLoginException) {
+            $refused = true;
+        }
+
+        // The binding is NOT optional: the parameter is a non-nullable string
+        // with no default, so no call site can omit the comparison.
+        $param = new ReflectionMethod($service, 'login');
+        $fingerprint = $param->getParameters()[2];
+
+        return $refused
+            && $service->service() === $service
+            && $fingerprint->getName() === 'sessionFingerprint'
+            && ! $fingerprint->allowsNull()
+            && ! $fingerprint->isOptional()
+            && ! $fingerprint->isDefaultValueAvailable();
     },
 
     // Passport WIRE family (Cycle 18, 2026-09-25): the constructors the 2026-09-24

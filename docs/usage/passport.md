@@ -7,12 +7,19 @@
 > `MeRezaRezaei\Teleframe\Core\Passport` (pure PHP); the orchestrator in
 > `MeRezaRezaei\Teleframe\Passport`.
 >
-> **It does not log an anonymous visitor in.** `login()` takes a non-nullable
-> `sessionUserId` and the engine refuses unless the consumed nonce's user id
-> matches the presenting session, so the user is ALWAYS already authenticated
-> by your own guard. This is a property of the code. Building an
-> unauthenticated Telegram-login flow is a host-side decision — see
-> [telegram-passport.md §3.3](../telegram-passport.md).
+> **Two flows, one switch.** `PassportLoginService::login()` takes a
+> non-nullable `sessionUserId` and refuses unless the consumed nonce's user id
+> matches the presenting session, so on THAT path the user is ALWAYS already
+> authenticated by your own guard. That is what `teleframe.passport.enabled`
+> buys: a verified identity attached to an existing account.
+>
+> Logging an anonymous visitor IN is the other half, and it is a **separate
+> capability that is OFF by default**: `PassportAnonymousLoginService` plus the
+> `passport/login/{start,callback}` route pair, behind
+> `teleframe.passport.anonymous_login`. It requires a Telegram-**verified**
+> field, binds the trip to the browser session that started it, and refuses a
+> field matching no user (`unknown_user=refuse`; the package never provisions
+> an account). See [telegram-passport.md §3.3](../telegram-passport.md).
 
 ---
 
@@ -165,6 +172,9 @@ php artisan teleframe:passport flush          # clear the nonce registry
 | `allowed_types` | `['personal_details','email','phone']` | SecureValueTypes the host accepts (empty = refuse all, loud) |
 | `user_lookup` / `user_lookup_field` | `'session'` / `'email'` | `'session'` (nonce userId) \| `'field'` (wave 2: email/phone lookup) |
 | `require_password_confirmation` | `false` | optional SRP/2FA re-confirm via the callable chain (G5) |
+| `anonymous_login` (env `TELEFRAME_PASSPORT_ANONYMOUS_LOGIN`) | `false` | **THE LOGIN CAPABILITY**, a separate switch from `enabled`. True = the `passport/login/*` pair may turn a Telegram-verified field into a Laravel session. Off means those routes answer 403. |
+| `unknown_user` (env `TELEFRAME_PASSPORT_UNKNOWN_USER`) | `'refuse'` | What a verified field matching no user does. `refuse` is the ONLY shipped value. A verified field matching no user is refused loudly and the package **never creates a row** — no value of this key provisions. |
+| `login_rate_limit` (env `TELEFRAME_PASSPORT_LOGIN_RATE_LIMIT`) | `10` | Requests per minute per IP on BOTH anonymous routes (marker minting included). `0` removes the package's ceiling; your global limiter still applies. |
 
 ## 6. Security posture (shipped, do not weaken)
 

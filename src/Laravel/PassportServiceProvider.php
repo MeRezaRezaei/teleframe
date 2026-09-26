@@ -18,12 +18,15 @@ use MeRezaRezaei\Teleframe\Passport\AuthorizationFormService;
 use MeRezaRezaei\Teleframe\Passport\AuthorizationImporter;
 use MeRezaRezaei\Teleframe\Passport\BindingWriter;
 use MeRezaRezaei\Teleframe\Passport\CacheNonceRegistry;
+use MeRezaRezaei\Teleframe\Passport\CachePendingLoginRegistry;
 use MeRezaRezaei\Teleframe\Passport\EloquentBindingWriter;
 use MeRezaRezaei\Teleframe\Passport\FieldIdentityResolver;
 use MeRezaRezaei\Teleframe\Passport\IdentityResolver;
 use MeRezaRezaei\Teleframe\Passport\MemoryNonceRegistry;
+use MeRezaRezaei\Teleframe\Passport\MemoryPendingLoginRegistry;
 use MeRezaRezaei\Teleframe\Passport\NonAtomicNonceStoreException;
 use MeRezaRezaei\Teleframe\Passport\NonceRegistry;
+use MeRezaRezaei\Teleframe\Passport\PassportAnonymousLoginService;
 use MeRezaRezaei\Teleframe\Passport\PassportConfig;
 use MeRezaRezaei\Teleframe\Passport\PassportKeyLoader;
 use MeRezaRezaei\Teleframe\Passport\PassportLoginService;
@@ -32,6 +35,7 @@ use MeRezaRezaei\Teleframe\Passport\PassportSupport;
 use MeRezaRezaei\Teleframe\Passport\PassportWireContract;
 use MeRezaRezaei\Teleframe\Passport\PassportWireLogin;
 use MeRezaRezaei\Teleframe\Passport\PasswordConfirmer;
+use MeRezaRezaei\Teleframe\Passport\PendingLoginRegistry;
 use MeRezaRezaei\Teleframe\Passport\RedisAtomicCacheStore;
 use MeRezaRezaei\Teleframe\Passport\SessionIdentityResolver;
 use MeRezaRezaei\Teleframe\Passport\UserScopePassportWire;
@@ -77,6 +81,7 @@ final class PassportServiceProvider extends ServiceProvider
         $this->app->singleton(PassportSupport::CONFIRMER_KEY, static fn (): PasswordConfirmer => new PasswordConfirmer);
         $this->registerWire();
         $this->registerService($config);
+        $this->registerAnonymousLogin($config);
 
         // Method injection for the HTTP surface: PassportController asks the
         // container for PassportLoginService by class name, and the composed
@@ -287,6 +292,103 @@ final class PassportServiceProvider extends ServiceProvider
                 writer: $app->make(PassportSupport::WRITER_KEY),
                 confirmer: $app->make(PassportSupport::CONFIRMER_KEY),
                 logger: $app->bound(LoggerInterface::class) ? $app->make(LoggerInterface::class) : null,
+                onLogin: self::hostLoginRide($app),
+            );
+        });
+    }
+
+    /**
+     * The ANONYMOUS LOGIN capability — the only thing in this module that can
+     * create an authenticated session out of nothing but a verified Telegram
+     * field. Everything else here ATTACHES an identity to a user who is
+     * already authenticated, which is why the shipped routes all sat behind
+     * the host's `auth` guard and the callback refused 401 without a session.
+     *
+     * A DISTINCT CAPABILITY, OFF BY DEFAULT. `teleframe.passport.enabled`
+     * stays exactly what it was: a host that turns it on to link Telegram
+     * identities to accounts it already manages does NOT thereby let strangers
+     * in. `teleframe.passport.anonymous_login` is a separate switch, false by
+     * default, and both the service and the HTTP endpoints refuse before
+     * touching any state while it is false.
+     *
+     * Bound BY CLASS NAME, not as a `teleclient.passport.*` seam: those keys
+     * are the fixed operator-facing seam list (the CLI status table and the
+     * standalone-smoke pin walk it), and this capability is a Laravel-HTTP
+     * concern rather than a wire seam an operator is managing. Adding a key
+     * to that list is a wire-contract change, not a wiring change.
+     *
+     * NOTHING DIALS AT RESOLVE. The pending-login store is a PSR-16 cache
+     * like the nonce registry, and the key loader only materializes the PEM
+     * inside a call.
+     */
+    private function registerAnonymousLogin(Repository $config): void
+    {
+        // The pending-login marker store — the anonymous path's session
+        // binding. Same seam and same durability story as the nonce registry
+        // (teleframe.passport.nonce_store: '' = process-local memory, a store
+        // key = the host's PSR-16 cache, wrapped in RedisAtomicCacheStore when
+        // it is Redis so a marker's consume is one indivisible GET+DEL).
+        //
+        // A DIFFERENT KEY PREFIX from the nonce registry, deliberately: the
+        // two hold different state with different shapes, and a shared prefix
+        // would let a host's flush of "nonces" silently unbind live logins.
+        $this->app->singleton(PendingLoginRegistry::class, static function ($app) use ($config): PendingLoginRegistry {
+            $storeKey = (string) ($config->get('teleframe.passport.nonce_store') ?? '');
+            $ttl = (int) ($config->get('teleframe.passport.nonce_ttl') ?? 900);
+            $requireAtomic = (bool) ($config->get('teleframe.passport.require_atomic_nonce') ?? false);
+
+            if ($storeKey === '') {
+                return new MemoryPendingLoginRegistry($ttl);
+            }
+
+            $store = $app->make(CacheInterface::class);
+            if (! $store instanceof CacheInterface) {
+                throw new RuntimeException(
+                    'teleframe.passport.nonce_store is set but '.CacheInterface::class
+                    .' is not bound — bind a PSR-16 store (or clear nonce_store for the memory registry).'
+                );
+            }
+
+            // Probe the store CLASSES, never a connection.
+            $registry = new CachePendingLoginRegistry(
+                RedisAtomicCacheStore::supports($store) ? new RedisAtomicCacheStore($store) : $store,
+                $ttl,
+                'teleframe.passport.pending.',
+            );
+
+            if ($requireAtomic && ! $registry->isAtomic()) {
+                throw NonAtomicNonceStoreException::forStore($store::class);
+            }
+
+            return $registry;
+        });
+
+        $this->app->singleton(PassportAnonymousLoginService::class, static function ($app) use ($config): PassportAnonymousLoginService {
+            $pending = $app->make(PendingLoginRegistry::class);
+
+            return new PassportAnonymousLoginService(
+                config: new PassportConfig((array) ($config->get('teleframe.passport') ?? [])),
+                keys: $app->make(PassportSupport::KEY_LOADER_KEY),
+                pending: $pending,
+                // The SAME writer the authenticated chain uses: one Eloquent
+                // touchpoint in the module, so the tg identity lands in the
+                // same place whichever flow produced it.
+                writer: $app->make(PassportSupport::WRITER_KEY),
+                // The verified field selects the user here — the one place in
+                // this module where a claim may select rather than confirm.
+                // The "must be in Telegram's vetted secure_data" rule and the
+                // two compared columns live in the service and its
+                // PassportConfig (the single reader of email_column /
+                // phone_column); the host's own user class comes from
+                // auth.providers.users.model, exactly as the field-mode
+                // resolver reads it.
+                userClass: (string) ($config->get('auth.providers.users.model') ?? ''),
+                logger: $app->bound(LoggerInterface::class) ? $app->make(LoggerInterface::class) : null,
+                // The SAME host-auth ride the authenticated chain uses:
+                // Auth::guard()->login($user) + session regenerate, then the
+                // host's optional success hook. Reusing it is also the
+                // session-fixation defence — the id is rotated on the way in,
+                // after the fingerprint comparison has already happened.
                 onLogin: self::hostLoginRide($app),
             );
         });

@@ -136,6 +136,67 @@ final class PassportConfig
     }
 
     /**
+     * May an ANONYMOUS visitor become a logged-in Laravel user through
+     * Telegram Passport? (the shipped default is FALSE)
+     *
+     * This is a different capability from the module being `enabled`, and the
+     * two are deliberately not the same switch:
+     *
+     *  - `enabled` = the ATTACH flow. It takes a user who is ALREADY
+     *    authenticated and writes their Telegram identity onto them. Turning
+     *    it on lets an existing account gain a linked Telegram account; it
+     *    never authenticates anyone.
+     *  - `anonymous_login` = LOGGING IN. It starts with no Laravel session
+     *    and ends with one, so it can create the authenticated state that
+     *    `enabled` only ever consumes. Turning it on means: a visitor with a
+     *    Telegram-verified email or phone that already matches a row in your
+     *    users table can obtain a Laravel session, without a password.
+     *
+     * So a host that only wants Telegram identity attached to accounts it
+     * already manages leaves this false, and nothing about the existing flow
+     * changes. A host that reads this and wants the capability sets it
+     * deliberately — read `unknownUserPolicy()` in the same breath.
+     *
+     * @see PassportAnonymousLoginService for what the path actually enforces.
+     */
+    public function anonymousLoginEnabled(): bool
+    {
+        return (bool) ($this->config['anonymous_login'] ?? false);
+    }
+
+    /**
+     * What happens when a Telegram-VERIFIED email/phone matches no user on the
+     * anonymous login path. The only shipped value is `refuse`.
+     *
+     * Auto-provisioning is a real product decision and is NOT made here: it
+     * decides whether any Telegram account holder can appear in the users
+     * table, and what an unverified-looking-but-Telegram-vetted address
+     * becomes as a login. Refusing keeps that choice with the host, and
+     * keeping it as a CONFIG KEY rather than a branch in the code means the
+     * decision is visible and reviewable instead of buried.
+     */
+    public function unknownUserPolicy(): string
+    {
+        $policy = (string) ($this->config['unknown_user'] ?? 'refuse');
+
+        return $policy === '' ? 'refuse' : $policy;
+    }
+
+    /**
+     * Requests per minute allowed on the ANONYMOUS login endpoints, keyed by
+     * client IP. An unauthenticated authentication surface is a
+     * credential-guessing surface, so it ships throttled rather than left to
+     * the host to remember. 0 disables the package's own ceiling (the host's
+     * global limiter still applies).
+     */
+    public function loginRateLimit(): int
+    {
+        $limit = (int) ($this->config['login_rate_limit'] ?? 10);
+
+        return $limit < 0 ? 0 : $limit;
+    }
+
+    /**
      * Must the one-time nonce store be able to consume atomically?
      *
      * A plain PSR-16 store cannot: `get` then `delete` lets two overlapping
@@ -244,6 +305,15 @@ final class PassportConfig
             'require_atomic_nonce' => false,
             'email_column' => 'email',
             'phone_column' => 'phone',
+            // The ANONYMOUS login capability, a deliberately SEPARATE switch
+            // from `enabled`. Default FALSE: a host that configures Passport
+            // to attach Telegram identities to accounts it already manages
+            // must not thereby also hand sessions to visitors. See
+            // anonymousLoginEnabled() for what turning it on means, and
+            // unknownUserPolicy() for the decision it does NOT make.
+            'anonymous_login' => false,
+            'unknown_user' => 'refuse',
+            'login_rate_limit' => 10,
             // The Telegram-side handshake the HTTP login surface hands to
             // the host: which bot asks, for what, and where the user lands
             // afterwards. All public values (bot identity + a public key) —

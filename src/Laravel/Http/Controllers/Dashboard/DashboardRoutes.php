@@ -6,6 +6,7 @@ namespace MeRezaRezaei\Teleframe\Laravel\Http\Controllers\Dashboard;
 
 use Illuminate\Routing\Router;
 use Illuminate\Support\Arr;
+use MeRezaRezaei\Teleframe\Passport\PassportConfig;
 
 /**
  * Horizon-style dashboard route registration.
@@ -27,6 +28,13 @@ use Illuminate\Support\Arr;
  * The group serves both the server-rendered dashboard index and the JSON
  * API the page's fetch calls drive, so one registration covers a Blade
  * dashboard AND a headless SPA/API client.
+ *
+ * ONE EXCEPTION, IN ITS OWN GROUP: the anonymous passport LOGIN pair
+ * (`passport/login/start`, `passport/login/callback`) is registered with
+ * `web` + a throttle and WITHOUT the host's `auth` guard, because its entire
+ * purpose is to authenticate someone who has no session yet. It is a separate
+ * capability (`teleframe.passport.anonymous_login`, default false), not a
+ * relaxation of the group above — see registerAnonymousPassportRoutes().
  */
 final class DashboardRoutes
 {
@@ -105,12 +113,72 @@ final class DashboardRoutes
             $router->match(['get', 'post'], 'passport/callback', [PassportController::class, 'callback'])->name('teleframe.passport.callback');
         });
 
+        self::registerAnonymousPassportRoutes($router, $prefix, $cfg);
+
         // Fluent ->name() mutates the route AFTER it lands in the collection,
         // so the name lookup table is stale until a request compiles routes.
         // Refresh it now (the same pass toSymfonyRouteCollection() does at
         // request dispatch) so Route::has()/route() work immediately after
         // registration, e.g. in feature tests.
         $router->getRoutes()->refreshNameLookups();
+    }
+
+    /**
+     * The ANONYMOUS passport login pair — the routes that can turn a visitor
+     * with no Laravel session into a logged-in user, and therefore the only
+     * routes in this file that sit OUTSIDE the host's `auth` guard.
+     *
+     * Registered in their own group for exactly that reason, and not as an
+     * exception carved out of the group above: the authenticated passport
+     * routes stay behind `auth` where they belong, and this pair is a
+     * capability a host opts into (`teleframe.passport.anonymous_login`,
+     * default FALSE) rather than one it inherits from enabling Passport. The
+     * routes exist when the capability is off; the controller refuses 403
+     * before issuing or consuming anything, which is easier to test and
+     * harder to get wrong than conditional registration.
+     *
+     * MIDDLEWARE, and why each entry is here:
+     *   `web` — the session. Not optional decoration: the login is bound to a
+     *     fingerprint of the session that started it, so a request with no
+     *     session has no binding and the controller refuses 401. A host
+     *     mounting these on a group without `web` gets a refusal, not an
+     *     unbound flow.
+     *   `throttle:N,1` — an unauthenticated authentication endpoint is a
+     *     credential-guessing surface, so it ships throttled rather than
+     *     left to the host to remember. N is
+     *     `teleframe.passport.login_rate_limit` (default 10/min), keyed by
+     *     client IP, and it covers marker MINTING as well as credential
+     *     presentation. The host's own global limiter still applies on top.
+     *     The numeric form is used rather than a named limiter so a host that
+     *     registers DashboardRoutes without this package's provider still gets
+     *     a working throttle instead of an undefined-limiter 500.
+     *
+     * @param  array{prefix?: string, middleware?: list<string>}  $cfg
+     */
+    private static function registerAnonymousPassportRoutes(Router $router, ?string $prefix, array $cfg): void
+    {
+        // ONE formula for the ceiling, read through PassportConfig rather than
+        // re-derived here: a second `?? 10` in this file would be a second
+        // place for the default to drift, and the accessor is the same one a
+        // plain-PHP host reads. `loginRateLimit()` also folds a negative value
+        // to 0 (no package ceiling) and keeps 0 meaning the same thing.
+        $passportConfig = new PassportConfig((array) (config('teleframe.passport') ?? []));
+        $limit = $passportConfig->loginRateLimit();
+
+        $middleware = ['web'];
+        if ($limit > 0) {
+            $middleware[] = 'throttle:'.$limit.',1';
+        }
+
+        $router->group([
+            'prefix' => $prefix ?? (string) ($cfg['prefix'] ?? 'teleframe'),
+            'middleware' => $middleware,
+        ], static function (Router $router): void {
+            $router->match(['get', 'post'], 'passport/login/start', [PassportController::class, 'loginStart'])
+                ->name('teleframe.passport.login.start');
+            $router->match(['get', 'post'], 'passport/login/callback', [PassportController::class, 'loginCallback'])
+                ->name('teleframe.passport.login.callback');
+        });
     }
 
     /** Test/diagnostic seam: forget the double-registration guard. */

@@ -66,10 +66,14 @@ class TelegramWebhookController extends Controller
 The package registers a complete HTTP surface, so a host never hand-wires the
 nonce, the widget and the callback.
 
-> **Read §3.3 first if you came here to log users in.** This flow ATTACHES a
-> verified Telegram identity to a user your Laravel session has already
-> authenticated. It does not authenticate an anonymous visitor, and this is a
-> property of the code, not a configuration choice.
+> **Read §3.3 first if you came here to log users in.** There are TWO flows and
+> they are not the same thing. The three routes above ATTACH a verified Telegram
+> identity to a user your Laravel session has **already** authenticated — they
+> sit inside the host's `auth` guard and never authenticate anyone. The pair in
+> §3.3 is the one that can: it starts with no Laravel session and ends with
+> one. It is a **separate capability, off by default**
+> (`teleframe.passport.anonymous_login`), and turning it on is a security
+> decision you make deliberately.
 
 ### 3.1 Configure
 
@@ -135,49 +139,124 @@ three credential fields plus the sender's `message.from.id` to
 verifies the one-time nonce, resolves the identity and writes the binding for
 the user that session is already authenticated as.
 
-### 3.3 What this flow does — and does not — do
+### 3.3 The two flows, and the one that can log a visitor IN
 
-**It attaches a Telegram identity to a user who is already logged in. It never
-logs anyone in.**
+The three routes above are **ATTACH**. All of them live inside the dashboard
+group and therefore inside your own `auth` middleware, and
+`PassportController::callback()` refuses **401** when no authenticated session
+is presenting the credentials. The engine then refuses the login outright if
+the consumed nonce's user id is not the presenting session's user id. So by
+construction there is no anonymous visitor anywhere in *that* flow: the only
+user who can complete it is one your Laravel session authenticated first.
 
-This is the single most misread thing in the package, so it is worth being
-exact. All three routes live inside the dashboard group and therefore inside
-the host's own `auth` middleware, and `PassportController::callback()` refuses
-**401** when no authenticated session is presenting the credentials. The engine
-then refuses the login outright if the consumed nonce's user id is not the
-presenting session's user id. So by construction there is no anonymous visitor
-anywhere in this flow: the only user who can complete it is one your Laravel
-session authenticated first, by whatever means you already have.
+`TELEFRAME_PASSPORT_ENABLED=true` therefore gives you **verified Telegram
+identity + a binding row on your existing user**. It does not give you a way
+for an anonymous visitor to become a logged-in Laravel user, and no value of
+any other key turns it into one.
 
-Concretely, the engine gives you **verified Telegram identity + a binding row
-on your existing user**. It does not give you **a way for an anonymous visitor
-to become a logged-in Laravel user**.
+**The login flow is a second, separate pair of routes**, and it is off until
+you turn it on:
 
-If your product need is "let Laravel users log in using Telegram", this is not
-that feature, and no amount of configuration will turn it into one. To build
-it you need a flow of your own, and the pieces are already here:
+```dotenv
+TELEFRAME_PASSPORT_ENABLED=true            # the decrypt + attach machinery
+TELEFRAME_PASSPORT_ANONYMOUS_LOGIN=true    # ← THIS is the security decision
+TELEFRAME_PASSPORT_UNKNOWN_USER=refuse     # the only shipped policy
+TELEFRAME_PASSPORT_LOGIN_RATE_LIMIT=10     # per minute, per IP, both routes
+```
 
-- Re-register the two routes **outside** the `auth` group (the packaged
-  `passport/start` and `passport/callback` sit inside it deliberately — the
-  credentials are tied to the session that started the trip). Your replacement
-  issues its own nonce and owns its own session establishment.
-- Drive `Passport::login($update, $sessionUserId)` with a user id you have
-  resolved yourself (it is non-nullable by design: a non-null session id is
-  what makes the nonce comparison meaningful).
-- Call `Auth::guard()->login($user)` yourself in the host hook.
+| Route | Name | Method | What it does |
+| --- | --- | --- | --- |
+| `{prefix}/passport/login/start` | `teleframe.passport.login.start` | GET/POST | Mints the pending marker + the one-time passport nonce bound to it, and returns the same Telegram handshake shape as `passport/start`. |
+| `{prefix}/passport/login/callback` | `teleframe.passport.login.callback` | GET/POST | Takes `flow` + `data`/`hash`/`secret` + `from_id`, and — on success — leaves a **Laravel session for the resolved user**. |
 
-That is a deliberate product decision about the shape of an authentication
-feature, so it is not guessed at here. The package's job is to make the
-verified-identity half trustworthy; the unauthenticated-login half is yours.
+These two are registered in their OWN group: `web` + a throttle, and **without**
+your `auth` guard, because authenticating someone who has no session is the
+entire point. The attach routes stay behind `auth` where they belong. With
+`anonymous_login` false the routes still EXIST and both answer **403**, so the
+refusal is a decision you can see rather than a 404 you have to infer.
+
+#### The exact flow
+
+1. The browser GETs/POSTs `passport/login/start`. The server refuses **401** if
+   the request has no session at all, and **403** if the browser is already
+   authenticated. It then mints a **pending marker**: 128 bits of
+   `random_bytes`, recorded — in one write, with a TTL — as *a SHA-256
+   fingerprint of the session that just started the trip* plus *a digest of the
+   one-time passport nonce it is about to hand out*. The response carries that
+   nonce, the Telegram handshake, a `telegram_url` deep link carrying the
+   nonce, and a `callback_url` carrying `?flow=…`.
+2. The browser goes to Telegram with the nonce (inside `requestPassport`), and
+   Telegram answers with the encrypted envelope. Your bot's `/start` handler, or
+   the website widget, posts `data`/`hash`/`secret` + `from_id` + the `flow`
+   handle to `passport/login/callback`.
+3. The callback recomputes the fingerprint from the session **presenting it**,
+   consumes the marker **one-time**, and refuses unless the two fingerprints
+   match and the decrypted payload's nonce digests to the digest the marker
+   recorded.
+
+**Where identity comes from: the verified Telegram field, and nowhere else.**
+There is no session to read a user id out of, so the field has to be the
+identity — and it is bounded by four rules, all enforced in
+`PassportAnonymousLoginService`:
+
+1. **Only Telegram-vetted fields are read.** Only `secure_data` entries count.
+   An email present only as a top-level plain scalar is a bare claim Telegram
+   never vouched for, and it is refused. This is **unconditional** here, not
+   gated on `require_verified`: the field is the *entire* identity on this path,
+   so a vetted field is the price of admission rather than an opt-in. Setting
+   `require_verified` too is strictly safer, never weaker.
+2. **Exactly one field, compared for equality against exactly one host column.**
+   A vetted email OR a vetted phone. Both present is refused rather than
+   preferring one — a payload that disagrees with itself is evidence of a
+   problem, not of a user — and so is a vetted value that disagrees with the
+   payload's own plain scalar of the same type.
+3. **One equality, one row.** `email_column` / `phone_column` (default `email`
+   / `phone`) are the only columns consulted. There is no fallback and no scan.
+4. **No live session is ever replaced.** A browser that is already
+   authenticated is refused at both endpoints; the attach flow owns that case.
+
+**What it will not do, by design:**
+
+- **It never creates an account.** A verified field that matches no user is
+  refused loudly and no row is written. `unknown_user=refuse` is the only
+  shipped policy; any other value is refused *and named back to you* rather
+  than quietly ignored, because whether any Telegram account holder may appear
+  in your users table is your product decision, not this package's. Provision
+  the user yourself and let them log in again.
+- **It never acts on an unvetted claim**, as above.
+- **It never leaks a credential.** No session id, flow token, nonce, credential
+  envelope or decrypted field value reaches a log line, a response, a redirect
+  or a URL. The store holds two digests; the raw session id and the passport
+  nonce are never persisted anywhere.
+
+#### Why a leaked flow token logs nobody in
+
+The `flow` handle travels in a URL, so it lands in referrer logs, proxy logs
+and browser history. That is why the session binding is **mandatory** rather
+than a nicety: the marker is bound to a fingerprint of the browser that
+fetched it, so holding the token — even together with valid credentials —
+completes nothing from any other browser. The binding is not a branch a caller
+can skip: `login()` takes a **non-nullable** `string $sessionFingerprint` with
+no default, a blank one is refused rather than digested, and both endpoints
+refuse 401 before minting or consuming anything.
+
+Both flows are proved by tests that go through the real routes, not the service
+by name: `tests/Laravel/Http/Dashboard/PassportAnonymousLoginFlowTest.php`
+carries the whole journey plus the cross-browser refusal, the replay, the
+expiry, the unvetted claim, the unmatched field, the leak scan and the default-
+off case; `tests/Passport/PendingLoginRegistryTest.php` and
+`tests/Passport/SessionFingerprintTest.php` pin the store and the formula.
 
 ### 3.4 Reacting to a successful verification
 
-`Auth::login` is not the package's to call in the sense that matters: it never
-authenticates an *anonymous* visitor. When Laravel's `auth` factory is bound,
-the package's default ride does call `Auth::guard()->login($user)` and
-regenerates the session — but only ever on the user that session already holds,
-so it re-affirms an existing login rather than creating one. In a plain-PHP
-host with no `auth` bound, no ride is installed and `null` is passed instead.
+`Auth::login` is not the package's to call in the sense that matters: the
+package never calls Auth itself. When Laravel's `auth` factory is bound, the
+package's default ride does call `Auth::guard()->login($user)` and regenerates
+the session — and it is the **same ride** for both flows. On the attach path it
+re-affirms the login your guard already made; on the anonymous path (§3.3) it is
+what turns a resolved user into a session, and the regeneration is the
+session-fixation defence. In a plain-PHP host with no `auth` bound, no ride is
+installed and `null` is passed instead.
 
 To add your own behaviour, bind the optional success hook:
 
