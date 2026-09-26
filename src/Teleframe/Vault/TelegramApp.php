@@ -39,6 +39,19 @@ final class TelegramApp extends Model
         'api_hash',
     ];
 
+    /**
+     * `api_hash` is $hidden as well as `encrypted`: the cast DECRYPTS on
+     * attribute read, so the accidental serialization path (`json($app)`,
+     * `toArray()`, a debug bar) would otherwise hand out a live api_hash. The
+     * shipped reads go through getAttribute()/credentials(), which $hidden
+     * does not touch.
+     *
+     * @var list<string>
+     */
+    protected $hidden = [
+        'api_hash',
+    ];
+
     /** @var array<string, string> */
     protected $casts = [
         'api_id' => 'int',

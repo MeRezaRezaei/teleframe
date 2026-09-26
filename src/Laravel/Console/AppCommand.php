@@ -38,7 +38,8 @@ final class AppCommand extends Command
         {action : register|list|calls|run}
         {--install : calls: probe-install the app-call schedules through the schedule seam}
         {--app= : run: the app name (registry name)}
-        {--call= : run: the scheduled call name}';
+        {--call= : run: the scheduled call name}
+        {--raw : run: print the WHOLE call result (default prints its shape only — results carry account data)}';
 
     protected $description = 'Bot/user app framework: register (re-register defined apps onto the pipeline), list (registry rows), calls (installSpec preview / probe-install), run (one scheduled call now)';
 
@@ -171,12 +172,77 @@ final class AppCommand extends Command
         }
 
         $result = $this->service()->runCall($app, $call);
-        $encoded = json_encode($result, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
-        $this->line($encoded === false ? var_export($result, true) : $encoded);
+
+        // A call result is whatever the app's method returns on the wire — a
+        // chat history, an exportLoginToken, anything the app defines. The
+        // default output is therefore the SHAPE, never the values; --raw is
+        // the explicit, operator-typed opt-in for the whole payload (and even
+        // then a result that is not JSON-encodable is reported as such, never
+        // var_export()ed: that renders object internals, credentials included).
+        if ((bool) $this->option('raw')) {
+            $encoded = json_encode($result, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+            $this->line($encoded === false
+                ? 'result is not JSON-encodable ('.$this->describe($result).') — nothing printed.'
+                : $encoded);
+        } else {
+            $this->line('result: '.$this->describe($result));
+            $this->comment('values withheld — pass --raw to print the whole result.');
+        }
 
         $this->info("Ran call {$call} on app {$app} (offline probe — no schedule host required).");
 
         return self::SUCCESS;
+    }
+
+    /**
+     * A value-free description of a call result: the type, and for a
+     * structure the field names with their types and sizes. Enough to prove
+     * the call reached the wire and came back shaped, with nothing of the
+     * payload on stdout.
+     */
+    private function describe(mixed $result): string
+    {
+        if (! is_array($result)) {
+            // is_string/is_object rather than a blanket (string) cast: a
+            // resource or a closure must not be rendered into a description.
+            if (is_string($result)) {
+                return 'string('.strlen($result).')';
+            }
+            if (is_object($result)) {
+                return $result::class;
+            }
+            if (is_resource($result)) {
+                return 'resource';
+            }
+
+            return get_debug_type($result);
+        }
+
+        $rows = [];
+        foreach ($result as $key => $value) {
+            $rows[] = $key.'='.$this->describeValue($value);
+        }
+
+        return 'array{'.implode(', ', $rows).'}';
+    }
+
+    /** The type and size of one field, never its content. */
+    private function describeValue(mixed $value): string
+    {
+        if (is_array($value)) {
+            return 'array('.count($value).')';
+        }
+        if (is_string($value)) {
+            return 'string('.strlen($value).')';
+        }
+        if (is_object($value)) {
+            return $value::class;
+        }
+        if (is_resource($value)) {
+            return 'resource';
+        }
+
+        return get_debug_type($value);
     }
 
     private function service(): AppRuntime

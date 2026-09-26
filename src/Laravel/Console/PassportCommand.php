@@ -126,7 +126,13 @@ final class PassportCommand extends Command
             return self::FAILURE;
         }
 
-        $this->info('nonce probe ok: issued '.$nonce.' for user '.$userId.' — consumed once, replay refused ('.($nonces instanceof MemoryNonceRegistry ? 'memory registry' : 'PSR-16 registry').').');
+        // The nonce VALUE is never printed. It is a one-time 128-bit secret
+        // whose leak is account takeover by this module's own threat model
+        // (PassportLoginService:186-193) — and this probe has just consumed it,
+        // so nothing observable depends on seeing it. The probe reports that
+        // the round-trip held, and the length, which is what proves a full
+        // 128-bit nonce was issued.
+        $this->info('nonce probe ok: issued a '.strlen($nonce).'-char nonce for user '.$userId.' — consumed once, replay refused ('.($nonces instanceof MemoryNonceRegistry ? 'memory registry' : 'PSR-16 registry').').');
 
         return self::SUCCESS;
     }

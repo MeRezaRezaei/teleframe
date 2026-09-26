@@ -26,8 +26,12 @@ use RuntimeException;
  * daemon.accounts registry via AccountWorker::buildLiveScope) and builds
  * a TelegramVault over it.
  *
- * The passphrase comes from --passphrase or TELEFRAME_BACKUP_PASS-
- * PHRASE and is never logged or echoed.
+ * The passphrase is NEVER an argument. A shell argument lands in the shell
+ * history and in `ps` for every user on the box, and it is the key to every
+ * sealed object in the set. It is read, in order, from
+ * TELEFRAME_BACKUP_PASSPHRASE (the cron path), --passphrase-file=PATH, or a
+ * hidden STDIN prompt — the same shape teleframe:passport import uses for an
+ * exported authorization. Nothing echoes it, and the prompt is hidden.
  */
 final class BackupCommand extends Command
 {
@@ -39,7 +43,7 @@ final class BackupCommand extends Command
     protected $signature = 'teleframe:backup
         {action : run|restore|verify|status|prune}
         {--set=default : Backup set id (key under teleframe.backup.sets)}
-        {--passphrase= : Vault passphrase — or env TELEFRAME_BACKUP_PASSPHRASE (never logged)}
+        {--passphrase-file= : Read the vault passphrase from this file (never an argument — argv is visible in `ps` and shell history)}
         {--target= : Restore target directory (restore action)}
         {--sample=5 : Chunk sample size for verify}';
 
@@ -129,10 +133,7 @@ final class BackupCommand extends Command
         $vault = $this->vault($setId);
         $sample = max(1, (int) $this->option('sample'));
 
-        $passphrase = (string) ($this->option('passphrase') ?? '');
-        if ($passphrase === '') {
-            $passphrase = (string) (getenv('TELEFRAME_BACKUP_PASSPHRASE') ?: '');
-        }
+        $passphrase = $this->passphraseIfGiven() ?? '';
 
         if ($passphrase !== '') {
             $result = Verifier::verifyWithKey($vault, $passphrase, $sample);
@@ -234,20 +235,60 @@ final class BackupCommand extends Command
     }
 
     /**
-     * --passphrase= falls back to env TELEFRAME_BACKUP_PASSPHRASE;
-     * required actions fail loud (caught in handle) when neither is set.
-     * The value never reaches the output.
+     * The vault passphrase, from TELEFRAME_BACKUP_PASSPHRASE (cron), a
+     * --passphrase-file, or a HIDDEN STDIN prompt — never from argv.
+     * Returns null when the caller is non-interactive and nothing is
+     * configured, so `verify` can still run its keyless pass.
      */
-    private function passphrase(string $action): string
+    private function passphraseIfGiven(): ?string
     {
-        $passphrase = (string) ($this->option('passphrase') ?? '');
-
-        if ($passphrase === '') {
-            $passphrase = (string) (getenv('TELEFRAME_BACKUP_PASSPHRASE') ?: '');
+        $fromEnv = (string) (getenv('TELEFRAME_BACKUP_PASSPHRASE') ?: '');
+        if ($fromEnv !== '') {
+            return $fromEnv;
         }
 
-        if ($passphrase === '') {
-            throw new RuntimeException("{$action} needs --passphrase= or TELEFRAME_BACKUP_PASSPHRASE.");
+        $file = (string) ($this->option('passphrase-file') ?? '');
+        if ($file !== '') {
+            $contents = @file_get_contents($file);
+            if ($contents === false) {
+                throw new RuntimeException('cannot read --passphrase-file (unreadable path).');
+            }
+
+            return rtrim($contents, "\r\n");
+        }
+
+        // A human at a real terminal gets a hidden prompt; a cron job, a pipe
+        // or a test run must NEVER block on one.
+        if ($this->input->isInteractive() && $this->hasTerminal()) {
+            $typed = (string) $this->secret('vault passphrase');
+            if ($typed !== '') {
+                return $typed;
+            }
+        }
+
+        return null;
+    }
+
+    /** Whether a real terminal is attached to STDIN. */
+    private function hasTerminal(): bool
+    {
+        if (PHP_SAPI !== 'cli' || ! defined('STDIN')) {
+            return false;
+        }
+
+        return @stream_isatty(STDIN);
+    }
+
+    /** The passphrase for an action that cannot run without one. */
+    private function passphrase(string $action): string
+    {
+        $passphrase = $this->passphraseIfGiven();
+
+        if ($passphrase === null || $passphrase === '') {
+            throw new RuntimeException(
+                "{$action} needs the vault passphrase: set TELEFRAME_BACKUP_PASSPHRASE, pass --passphrase-file=PATH, "
+                .'or type it at the hidden prompt. It is never accepted as an argument — argv is world-readable in `ps`.'
+            );
         }
 
         return $passphrase;

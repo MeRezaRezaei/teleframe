@@ -11,6 +11,7 @@ use MeRezaRezaei\Teleframe\Core\Exceptions\Rpc\PhoneCodeException;
 use MeRezaRezaei\Teleframe\Core\MTProto\SessionData;
 use MeRezaRezaei\Teleframe\Core\Services\UserAccountScope;
 use MeRezaRezaei\Teleframe\Laravel\Exceptions\ResendLimitExceededException;
+use Psr\SimpleCache\CacheInterface;
 use RuntimeException;
 
 /**
@@ -32,6 +33,17 @@ class TeleframeAuthService
      */
     public const MAX_RESENDS_PER_LOGIN = 3;
 
+    /**
+     * PSR-16 key prefix for the resend budget. The KEY carries a sha256 of the
+     * phone_code_hash, never the hash itself: the cache (redis/file) is not a
+     * place a live login credential belongs, but the BUDGET is opaque either
+     * way, so a key can be a plain digest.
+     */
+    public const RESEND_KEY_PREFIX = 'teleframe.auth.resends.';
+
+    /** Budget lifetime: a login code is dead long before this, and the key is cheap. */
+    public const RESEND_TTL_SECONDS = 1800;
+
     protected TeleframeClient $client;
 
     protected bool $live;
@@ -39,10 +51,28 @@ class TeleframeAuthService
     /** Resends spent by resendCode() since this service was constructed. */
     protected int $resendsUsed = 0;
 
-    public function __construct(?TeleframeClient $client = null, bool $live = true)
+    /**
+     * Cross-request resend budget. The service is a container SINGLETON, but a
+     * web caller (controller, Livewire action) gets a fresh instance — and a
+     * fresh in-memory counter — on every request, so an in-process counter
+     * alone resets the cap to MAX_RESENDS_PER_LOGIN per request. The budget
+     * therefore lives in PSR-16, keyed on the phone_code_hash the resend
+     * rotates: the cap follows the LOGIN, not the process.
+     *
+     * Null (plain PHP, the standalone smoke, tests) degrades to the
+     * process-local map below — one process is one login there, which is the
+     * CLI case the counter was born for.
+     */
+    protected ?CacheInterface $resendBudget;
+
+    /** phone_code_hash => resends spent, the no-PSR-16 fallback store. */
+    protected array $resendsByHash = [];
+
+    public function __construct(?TeleframeClient $client = null, bool $live = true, ?CacheInterface $resendBudget = null)
     {
         $this->client = $client ?? new TeleframeClient;
         $this->live = $live;
+        $this->resendBudget = $resendBudget;
     }
 
     /**
@@ -168,20 +198,20 @@ class TeleframeAuthService
             if ($e->isExpired()) {
                 return [
                     'status' => 'code_expired',
-                    'resends_remaining' => $this->resendsRemaining(),
+                    'resends_remaining' => $this->resendsRemaining($phoneCodeHash),
                     'error' => $e->getMessage(),
                 ];
             }
 
             return [
                 'status' => 'code_rejected',
-                'resends_remaining' => $this->resendsRemaining(),
+                'resends_remaining' => $this->resendsRemaining($phoneCodeHash),
                 'error' => $e->getMessage(),
             ];
         } catch (FloodWaitException $e) {
             return [
                 'status' => 'flood_wait',
-                'resends_remaining' => $this->resendsRemaining(),
+                'resends_remaining' => $this->resendsRemaining($phoneCodeHash),
                 'seconds' => $e->seconds,
                 'error' => $e->getMessage(),
             ];
@@ -190,7 +220,7 @@ class TeleframeAuthService
         return [
             'status' => 'signed_in',
             'authorization' => $res,
-            'resends_remaining' => $this->resendsRemaining(),
+            'resends_remaining' => $this->resendsRemaining($phoneCodeHash),
         ];
     }
 
@@ -219,16 +249,27 @@ class TeleframeAuthService
         return $res;
     }
 
-    /** Resends already spent in this login attempt. */
-    public function resendsUsed(): int
+    /**
+     * Resends already spent in this login attempt.
+     *
+     * No argument = the process-local total (the CLI flow, which does the
+     * whole login in one process and reads the budget before it has a hash in
+     * hand). Pass the phone_code_hash to read the cross-request budget for one
+     * login — the cap a web caller must not be able to reset per request.
+     */
+    public function resendsUsed(?string $phoneCodeHash = null): int
     {
-        return $this->resendsUsed;
+        if ($phoneCodeHash === null) {
+            return $this->resendsUsed;
+        }
+
+        return $this->budgetFor($phoneCodeHash);
     }
 
     /** Resends still allowed before the cap refuses. */
-    public function resendsRemaining(): int
+    public function resendsRemaining(?string $phoneCodeHash = null): int
     {
-        return max(0, self::MAX_RESENDS_PER_LOGIN - $this->resendsUsed);
+        return max(0, self::MAX_RESENDS_PER_LOGIN - $this->resendsUsed($phoneCodeHash));
     }
 
     /**
@@ -238,6 +279,13 @@ class TeleframeAuthService
      * caller (CLI prompt, controller, Livewire action) must obtain explicit
      * operator consent first. The cap is enforced HERE, not by the caller, so
      * no caller can turn this into a loop.
+     *
+     * The budget is spent BEFORE the wire call and refunded only when Telegram
+     * itself refused the hash (a PHONE_CODE_* answer proves no second code was
+     * ever sent). A transport failure, timeout or DC migration is NOT a refund:
+     * the request may well have reached Telegram and a code may be on its way,
+     * so the retry a caller is about to make must not be free — that unbounded
+     * path is the PHONE_NUMBER_FLOOD the cap exists to stop.
      *
      * @return array{status: 'sent'|'restart_required', phone_code_hash?: string, resends_remaining: int, error?: string}
      *
@@ -249,9 +297,11 @@ class TeleframeAuthService
         string $phone,
         string $phoneCodeHash
     ): array {
-        if ($this->resendsRemaining() <= 0) {
-            throw new ResendLimitExceededException($this->resendsUsed, self::MAX_RESENDS_PER_LOGIN);
+        if ($this->resendsRemaining($phoneCodeHash) <= 0) {
+            throw new ResendLimitExceededException($this->resendsUsed($phoneCodeHash), self::MAX_RESENDS_PER_LOGIN);
         }
+
+        $this->spend($phoneCodeHash);
 
         try {
             $res = $user->call('auth.resendCode', [
@@ -262,23 +312,75 @@ class TeleframeAuthService
             // Telegram itself refused the hash (PHONE_CODE_EXPIRED /
             // PHONE_CODE_HASH_EMPTY — both are documented errors of
             // auth.resendCode): no amount of resending will help, the login
-            // restarts from auth.sendCode.
+            // restarts from auth.sendCode. Proven: no code was sent, so the
+            // pre-spent resend is refunded.
+            $this->refund($phoneCodeHash);
+
             return [
                 'status' => 'restart_required',
-                'resends_remaining' => $this->resendsRemaining(),
+                'resends_remaining' => $this->resendsRemaining($phoneCodeHash),
                 'error' => $e->getMessage(),
             ];
         }
 
-        $this->resendsUsed++;
         $newHash = (string) ($res['phone_code_hash'] ?? $phoneCodeHash);
 
         return [
             'status' => 'sent',
             'phone_code_hash' => $newHash,
-            'resends_remaining' => $this->resendsRemaining(),
+            'resends_remaining' => $this->resendsRemaining($phoneCodeHash),
             'raw' => $res,
         ];
+    }
+
+    /** Resends spent on one login (the PSR-16 budget, or the in-process fallback). */
+    private function budgetFor(string $phoneCodeHash): int
+    {
+        if ($this->resendBudget !== null) {
+            return (int) $this->resendBudget->get($this->budgetKey($phoneCodeHash), 0);
+        }
+
+        return $this->resendsByHash[$phoneCodeHash] ?? 0;
+    }
+
+    /**
+     * Spend one resend on the login's budget. Counting the attempt, not the
+     * success, is what makes a lost response unable to mint a free retry.
+     */
+    private function spend(string $phoneCodeHash): void
+    {
+        $used = $this->budgetFor($phoneCodeHash) + 1;
+
+        if ($this->resendBudget !== null) {
+            $this->resendBudget->set($this->budgetKey($phoneCodeHash), $used, self::RESEND_TTL_SECONDS);
+        }
+
+        $this->resendsByHash[$phoneCodeHash] = $used;
+        $this->resendsUsed = max($this->resendsUsed, $used);
+    }
+
+    /** Give a resend back — only for a provably code-free Telegram refusal. */
+    private function refund(string $phoneCodeHash): void
+    {
+        $used = max(0, $this->budgetFor($phoneCodeHash) - 1);
+
+        if ($this->resendBudget !== null) {
+            $this->resendBudget->set($this->budgetKey($phoneCodeHash), $used, self::RESEND_TTL_SECONDS);
+        }
+
+        $this->resendsByHash[$phoneCodeHash] = $used;
+        $this->resendsUsed = $used;
+    }
+
+    /**
+     * The PSR-16 key for one login's budget. sha256 of the phone_code_hash:
+     * the budget key must not itself be a usable login credential, and the
+     * hash is stable for the whole login (a fresh auth.sendCode = a fresh
+     * budget, which is exactly the "restart, don't loop" ruling).
+     */
+    private function budgetKey(string $phoneCodeHash): string
+    {
+        return self::RESEND_KEY_PREFIX.hash('sha256', $phoneCodeHash);
     }
 
     /**

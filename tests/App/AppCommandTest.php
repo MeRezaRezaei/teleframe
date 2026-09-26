@@ -150,8 +150,81 @@ final class AppCommandTest extends TestCase
         $out = Artisan::output(); // output() drains — capture once
 
         self::assertSame(AppCommand::SUCCESS, $exit);
-        self::assertStringContainsString('"result": "ok"', $out);
+        // The default probe output is the SHAPE of the result, not its values.
+        self::assertStringContainsString('result: array{_=string(', $out);
         self::assertStringContainsString('Ran call status-ping on app echo-bot', $out);
+        self::assertStringContainsString('--raw', $out);
+    }
+
+    /**
+     * A call result is whatever the app's method returns on the wire — a chat
+     * history, an auth.exportLoginToken, anything. The probe must not print
+     * it, and must certainly not var_export() it (that renders object
+     * internals, credentials included).
+     */
+    public function test_run_never_prints_the_result_values_by_default(): void
+    {
+        $this->seedEchoBot();
+        $this->app->config->set('teleframe.app.transport', static fn (AppMode $mode): CliScope => new CliScope([
+            '_' => 'auth.loginToken',
+            'token' => 'AQBsuperSecretLoginTokenValue==',
+            'expires' => 1_800_000_000,
+            'messages' => [['text' => 'my password is hunter2']],
+        ]));
+
+        $exit = Artisan::call('teleframe:app', [
+            'action' => 'run',
+            '--app' => 'echo-bot',
+            '--call' => 'status-ping',
+        ]);
+        $out = Artisan::output();
+
+        self::assertSame(AppCommand::SUCCESS, $exit);
+        self::assertStringNotContainsString('AQBsuperSecretLoginTokenValue', $out);
+        self::assertStringNotContainsString('hunter2', $out);
+        self::assertStringContainsString('token=string(31)', $out, 'the field is named, the value is not');
+        self::assertStringContainsString('messages=array(1)', $out);
+    }
+
+    public function test_run_raw_is_the_explicit_opt_in_for_the_whole_result(): void
+    {
+        $this->seedEchoBot();
+        $this->app->config->set('teleframe.app.transport', static fn (AppMode $mode): CliScope => new CliScope([
+            '_' => 'messages.sentMessage',
+            'text' => 'alive',
+        ]));
+
+        $exit = Artisan::call('teleframe:app', [
+            'action' => 'run',
+            '--app' => 'echo-bot',
+            '--call' => 'status-ping',
+            '--raw' => true,
+        ]);
+        $out = Artisan::output();
+
+        self::assertSame(AppCommand::SUCCESS, $exit);
+        self::assertStringContainsString('"text": "alive"', $out);
+    }
+
+    public function test_run_raw_never_var_exports_an_unencodable_result(): void
+    {
+        $this->seedEchoBot();
+        $this->app->config->set('teleframe.app.transport', static fn (AppMode $mode): CliScope => new CliScope([
+            'resource' => STDIN, // json_encode fails on a resource
+        ]));
+
+        $exit = Artisan::call('teleframe:app', [
+            'action' => 'run',
+            '--app' => 'echo-bot',
+            '--call' => 'status-ping',
+            '--raw' => true,
+        ]);
+        $out = Artisan::output();
+
+        self::assertSame(AppCommand::SUCCESS, $exit);
+        self::assertStringContainsString('not JSON-encodable', $out);
+        self::assertStringNotContainsString('resource(', $out);
+        self::assertStringNotContainsString('stream', strtolower($out));
     }
 
     public function test_run_without_app_and_call_returns_failure(): void
@@ -204,11 +277,14 @@ final class CliScope
     /** @var list<array{method: string, params: array<string, mixed>}> */
     public array $calls = [];
 
+    /** @param array<string, mixed>|null $answer the canned call result */
+    public function __construct(private readonly ?array $answer = null) {}
+
     /** @param array<string, mixed> $params */
     public function call(string $method, array $params = []): array
     {
         $this->calls[] = ['method' => $method, 'params' => $params];
 
-        return ['_' => $method, 'result' => 'ok'];
+        return $this->answer ?? ['_' => $method, 'result' => 'ok'];
     }
 }

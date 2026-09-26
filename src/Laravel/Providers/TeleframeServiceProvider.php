@@ -380,7 +380,19 @@ class TeleframeServiceProvider extends ServiceProvider
                     );
                 }
 
-                return TelegramVault::forScope($resolver($accountId), $setId);
+                // The manifest index is AEAD-sealed under a key derived from
+                // the set PASSPHRASE, not from the channel access_hash: the
+                // access hash is not a secret (Telegram issues it to every
+                // account that can see the channel), so deriving from it meant
+                // the manifest's own audience already held the key protecting
+                // it. That is why the passphrase is threaded here rather than
+                // left null — without it the vault refuses to read its own
+                // index, loudly, by design.
+                return TelegramVault::forScope(
+                    $resolver($accountId),
+                    $setId,
+                    $app->make('config')->get('teleframe.tstore.passphrase') ?: null,
+                );
             };
         });
 

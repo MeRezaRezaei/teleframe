@@ -58,4 +58,45 @@ final class VaultModelTest extends TestCase
 
         self::assertSame('123:ABC', $bot->fresh()->bot_token);
     }
+
+    /**
+     * The encrypted credential columns must not ride any generic
+     * serialization. The `encrypted` cast DECRYPTS on attribute read, so
+     * without $hidden one careless json($account) — a debug bar, an API
+     * resource, a log context — hands out a live session blob / bot token.
+     */
+    public function test_credential_columns_are_hidden_from_serialization(): void
+    {
+        $app = TelegramApp::query()->create([
+            'label' => 'teleframe',
+            'api_id' => 12345,
+            'api_hash' => 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5',
+        ]);
+        $account = TelegramAccount::query()->create([
+            'app_id' => $app->id,
+            'label' => 'main',
+            'type' => 'user',
+            'session' => 'my-session-string',
+            'bot_token' => '123:ABC',
+            'dc_id' => 2,
+        ]);
+
+        $accountArray = $account->toArray();
+        self::assertArrayNotHasKey('session', $accountArray);
+        self::assertArrayNotHasKey('bot_token', $accountArray);
+        self::assertArrayHasKey('label', $accountArray, 'non-credential attributes still serialize');
+        self::assertStringNotContainsString('my-session-string', (string) json_encode($accountArray));
+        self::assertStringNotContainsString('123:ABC', (string) json_encode($accountArray));
+
+        $appArray = $app->toArray();
+        self::assertArrayNotHasKey('api_hash', $appArray);
+        self::assertArrayHasKey('label', $appArray);
+        self::assertStringNotContainsString('a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5', (string) json_encode($appArray));
+
+        // The shipped read path is unaffected: $hidden is a serialization
+        // concern, not an attribute one.
+        self::assertSame('my-session-string', $account->session);
+        self::assertSame('123:ABC', $account->bot_token);
+        self::assertSame('a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5', $app->api_hash);
+    }
 }

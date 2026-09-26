@@ -226,10 +226,13 @@ Flag details and v1 report-only semantics: [bus.md](bus.md).
 ```
 
 ```bash
-php artisan teleframe:backup run     --set=default --passphrase='...'
+# Passphrase via env / --passphrase-file / hidden prompt — never an argument.
+export TELEFRAME_BACKUP_PASSPHRASE='...'
+
+php artisan teleframe:backup run     --set=default
 php artisan teleframe:backup verify  --set=default --sample=5   # keyless sampling
-php artisan teleframe:backup verify  --set=default --passphrase='...'  # full decrypt
-php artisan teleframe:backup restore --set=default --passphrase='...' --target=/tmp/restore
+php artisan teleframe:backup verify  --set=default              # full decrypt
+php artisan teleframe:backup restore --set=default --target=/tmp/restore
 ```
 
 Deeper treatment: [ingest.md](ingest.md), [bus.md](bus.md), [backup.md](backup.md).

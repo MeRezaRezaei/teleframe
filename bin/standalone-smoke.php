@@ -544,17 +544,27 @@ $checks = [
         return $cache->get('smoke', str_repeat('a', 64), 0) === 'bytes';
     },
     'Store\SyncUploadQueue enqueues single jobs (no wire)' => static function (): bool {
-        $queue = new SyncUploadQueue;
-        $queue->enqueue([
-            'account_id' => 1,
-            'bucket' => 'b',
-            'name' => 'n',
-            'mode' => 'raw',
-            'source_path' => '/tmp/smoke.bin',
-            'size' => 3,
-        ]);
+        // A REAL file: UploadJob confines source_path to a registered workspace
+        // root, so a payload naming a path that resolves to nothing is refused
+        // before any open (that confinement is UploadJobTest's coverage).
+        $source = tempnam(sys_get_temp_dir(), 'tf-smoke-');
+        file_put_contents((string) $source, 'abc');
 
-        return ! $queue->isAsync();
+        try {
+            $queue = new SyncUploadQueue;
+            $queue->enqueue([
+                'account_id' => 1,
+                'bucket' => 'b',
+                'name' => 'n',
+                'mode' => 'raw',
+                'source_path' => $source,
+                'size' => 3,
+            ]);
+
+            return ! $queue->isAsync();
+        } finally {
+            @unlink((string) $source);
+        }
     },
     'Store\NullSchedulePublisher describes a skipped implementation' => static function (): bool {
         $publisher = new NullSchedulePublisher;

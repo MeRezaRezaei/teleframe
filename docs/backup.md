@@ -91,12 +91,17 @@ that persists nothing — smoke tests and CI only. Real backups need
 ## CLI
 
 ```bash
-php artisan teleframe:backup run      --set=default --passphrase='...'
+# The passphrase is NEVER an argument: use the env var, a file, or the
+# hidden prompt (argv is world-readable in `ps` and lands in shell history).
+export TELEFRAME_BACKUP_PASSPHRASE='...'
+
+php artisan teleframe:backup run      --set=default
 php artisan teleframe:backup status   --set=default
 php artisan teleframe:backup verify   --set=default --sample=5
-php artisan teleframe:backup verify   --set=default --passphrase='...'   # full integrity
+php artisan teleframe:backup verify   --set=default                    # full integrity (keyed)
 php artisan teleframe:backup prune    --set=default
-php artisan teleframe:backup restore  --set=default --passphrase='...' --target=/tmp/restore
+php artisan teleframe:backup restore  --set=default --target=/tmp/restore
+php artisan teleframe:backup run      --set=default --passphrase-file=/run/secrets/tf-backup
 ```
 
 - `run` — scan → chunk → encrypt → dedup → upload uniques → post
@@ -116,7 +121,7 @@ chunk hashes from the latest manifest, re-downloads each, and counts
 Integrity is *not* re-proven here — it is structural: every chunk is a
 single-message secretstream sealed `FINAL`, so corruption fails loud at
 restore time. This keeps the routine staleness check secret-free (cron-
-safe). Pass `--passphrase` to upgrade to `verifyWithKey`: full decrypt +
+safe). Configure the passphrase (env / `--passphrase-file` / hidden prompt) to upgrade to `verifyWithKey`: full decrypt +
 plaintext sha256 against the content address, with `corrupt` counting
 decrypt/hash mismatches.
 
@@ -141,8 +146,9 @@ flight).
 
 ## Security notes
 
-- **Passphrase handling**: `--passphrase=` or env
-  `TELEFRAME_BACKUP_PASSPHRASE`; never logged or echoed. Lose it
+- **Passphrase handling**: env `TELEFRAME_BACKUP_PASSPHRASE`,
+  `--passphrase-file=PATH`, or a hidden prompt — NEVER `--passphrase=`
+  (argv is visible in `ps` and in shell history); never logged or echoed. Lose it
   and the chunks are unrecoverable by design (Argon2id + AEAD, no
   escrow). The salt is public (manifest), the key never leaves the
   process. Rotating the passphrase means rotating the set id — see the

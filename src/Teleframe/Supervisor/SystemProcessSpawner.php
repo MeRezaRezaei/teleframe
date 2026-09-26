@@ -56,8 +56,14 @@ final class SystemProcessSpawner implements ProcessSpawnerContract
         $resource = @proc_open($spec->command, $descriptors, $pipes, null, $env);
 
         if (! is_resource($resource)) {
+            // Name and reason only. argv is host-supplied data and a supervised
+            // spec may carry a credential in it; the caller (Supervisor::start)
+            // logs this message on every failed start of the restart loop, so
+            // anything in here is written to the log over and over. $spec->env
+            // is likewise never rendered.
             throw new RuntimeException(
-                'Cannot start supervised process "'.$spec->name.'" ('.implode(' ', $spec->command).'): proc_open failed.'
+                'Cannot start supervised process "'.$spec->name.'" ('
+                .count($spec->command).' argv entries): proc_open failed.'
             );
         }
 

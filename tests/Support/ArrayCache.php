@@ -74,4 +74,16 @@ final class ArrayCache implements CacheInterface
     {
         return array_key_exists($key, $this->values);
     }
+
+    /**
+     * Every stored key => value. Test-only introspection (a store double has
+     * no way to enumerate through the PSR-16 contract, and key-shape
+     * assertions need it).
+     *
+     * @return array<string, mixed>
+     */
+    public function all(): array
+    {
+        return $this->values;
+    }
 }

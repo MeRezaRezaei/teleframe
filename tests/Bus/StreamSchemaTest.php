@@ -88,4 +88,38 @@ final class StreamSchemaTest extends TestCase
 
         StreamSchema::decode($payload);
     }
+
+    /**
+     * A malformed entry error must NEVER carry the entry.
+     *
+     * A bus entry IS the user's message (text, entities, media metadata), and
+     * this message reaches a log or an error surface the moment a bad entry
+     * hits the consumer. The type and the size are enough to diagnose it.
+     */
+    public function test_a_rejected_entry_never_echoes_the_payload(): void
+    {
+        $secret = 'my bank password is hunter2 and my card is 4111-1111-1111-1111';
+
+        foreach (['"'.$secret.'"', '42', 'null', $secret] as $payload) {
+            try {
+                StreamSchema::decode($payload);
+                self::fail('expected a rejection for '.substr($payload, 0, 20));
+            } catch (\Throwable $e) {
+                self::assertStringNotContainsString($secret, $e->getMessage());
+                self::assertStringNotContainsString('hunter2', $e->getMessage());
+                self::assertStringNotContainsString('4111', $e->getMessage());
+            }
+        }
+    }
+
+    public function test_a_rejected_entry_still_names_the_type_and_the_size(): void
+    {
+        try {
+            StreamSchema::decode('"a-string"');
+            self::fail('expected a rejection');
+        } catch (\Throwable $e) {
+            self::assertStringContainsString('string', $e->getMessage());
+            self::assertStringContainsString('10 bytes', $e->getMessage()); // the raw payload '"a-string"' is 10 bytes
+        }
+    }
 }

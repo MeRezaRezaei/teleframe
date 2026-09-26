@@ -44,16 +44,38 @@ final class BackupCommandTest extends TestCase
         ]);
     }
 
+    /** @var list<string> */
+    private array $secretFiles = [];
+
     protected function tearDown(): void
     {
+        foreach ($this->secretFiles as $file) {
+            @unlink($file);
+        }
+        $this->secretFiles = [];
+
         self::rrmdir($this->source);
 
         parent::tearDown();
     }
 
+    /**
+     * The passphrase reaches the command through a FILE, never an argument:
+     * a shell argument is world-readable in `ps` and lands in shell history,
+     * and this is the key to every sealed chunk in the set.
+     */
+    private function passphraseFile(string $passphrase = 'correct horse'): string
+    {
+        $path = sys_get_temp_dir().'/tf-backup-pass-'.uniqid();
+        file_put_contents($path, $passphrase);
+        $this->secretFiles[] = $path;
+
+        return $path;
+    }
+
     public function test_run_status_verify_restore_end_to_end(): void
     {
-        $this->artisan('teleframe:backup', ['action' => 'run', '--passphrase' => 'correct horse'])
+        $this->artisan('teleframe:backup', ['action' => 'run', '--passphrase-file' => $this->passphraseFile()])
             ->expectsOutput('backup set=default {uploaded:5, skipped:2, files:3, bytes:61}')
             ->assertExitCode(0);
 
@@ -66,7 +88,7 @@ final class BackupCommandTest extends TestCase
             ->assertExitCode(0);
 
         $target = sys_get_temp_dir() . '/p4-cli-dst-' . uniqid();
-        $this->artisan('teleframe:backup', ['action' => 'restore', '--passphrase' => 'correct horse', '--target' => $target])
+        $this->artisan('teleframe:backup', ['action' => 'restore', '--passphrase-file' => $this->passphraseFile(), '--target' => $target])
             ->expectsOutput("restored set=default {files:3, bytes:61} -> {$target}")
             ->assertExitCode(0);
 
@@ -76,16 +98,16 @@ final class BackupCommandTest extends TestCase
 
     public function test_verify_with_passphrase_upgrades_to_full_integrity_check(): void
     {
-        $this->artisan('teleframe:backup', ['action' => 'run', '--passphrase' => 'correct horse'])->assertExitCode(0);
+        $this->artisan('teleframe:backup', ['action' => 'run', '--passphrase-file' => $this->passphraseFile()])->assertExitCode(0);
 
-        $this->artisan('teleframe:backup', ['action' => 'verify', '--passphrase' => 'correct horse'])
+        $this->artisan('teleframe:backup', ['action' => 'verify', '--passphrase-file' => $this->passphraseFile()])
             ->expectsOutput('verify set=default {checked:5, ok:5, missing:0, corrupt:0}')
             ->assertExitCode(0);
     }
 
     public function test_verify_failure_exits_nonzero(): void
     {
-        $this->artisan('teleframe:backup', ['action' => 'run', '--passphrase' => 'correct horse'])->assertExitCode(0);
+        $this->artisan('teleframe:backup', ['action' => 'run', '--passphrase-file' => $this->passphraseFile()])->assertExitCode(0);
 
         $this->app->instance(BackupCommand::VAULT_FACTORY_KEY, static fn (string $setId): VaultInterface => new HalfMissingVault());
 
@@ -96,9 +118,9 @@ final class BackupCommandTest extends TestCase
 
     public function test_run_second_time_uploads_nothing(): void
     {
-        $this->artisan('teleframe:backup', ['action' => 'run', '--passphrase' => 'correct horse'])->assertExitCode(0);
+        $this->artisan('teleframe:backup', ['action' => 'run', '--passphrase-file' => $this->passphraseFile()])->assertExitCode(0);
 
-        $this->artisan('teleframe:backup', ['action' => 'run', '--passphrase' => 'correct horse'])
+        $this->artisan('teleframe:backup', ['action' => 'run', '--passphrase-file' => $this->passphraseFile()])
             ->expectsOutput('backup set=default {uploaded:0, skipped:7, files:3, bytes:61}')
             ->assertExitCode(0);
     }
@@ -117,13 +139,45 @@ final class BackupCommandTest extends TestCase
     public function test_run_requires_passphrase(): void
     {
         $this->artisan('teleframe:backup', ['action' => 'run'])
-            ->expectsOutput('run needs --passphrase= or TELEFRAME_BACKUP_PASSPHRASE.')
+            ->expectsOutputToContain('run needs the vault passphrase')
+            ->assertExitCode(1);
+    }
+
+    /**
+     * The command has no --passphrase option at all: the secret must not be
+     * reachable through argv, where `ps` and the shell history expose it.
+     */
+    public function test_there_is_no_passphrase_argument_option(): void
+    {
+        $command = new BackupCommand;
+
+        self::assertStringContainsString('passphrase-file', $command->getDefinition()->getSynopsis());
+        self::assertFalse(
+            $command->getDefinition()->hasOption('passphrase'),
+            'a --passphrase argument would put the vault key in `ps` output and shell history',
+        );
+    }
+
+    public function test_run_reads_passphrase_from_a_file(): void
+    {
+        $this->artisan('teleframe:backup', ['action' => 'run', '--passphrase-file' => $this->passphraseFile()])
+            ->assertExitCode(0);
+
+        $this->artisan('teleframe:backup', ['action' => 'verify', '--passphrase-file' => $this->passphraseFile()])
+            ->expectsOutput('verify set=default {checked:5, ok:5, missing:0, corrupt:0}')
+            ->assertExitCode(0);
+    }
+
+    public function test_unreadable_passphrase_file_fails_loud(): void
+    {
+        $this->artisan('teleframe:backup', ['action' => 'run', '--passphrase-file' => '/nonexistent/tf-passphrase'])
+            ->expectsOutput('cannot read --passphrase-file (unreadable path).')
             ->assertExitCode(1);
     }
 
     public function test_restore_requires_target(): void
     {
-        $this->artisan('teleframe:backup', ['action' => 'restore', '--passphrase' => 'correct horse'])
+        $this->artisan('teleframe:backup', ['action' => 'restore', '--passphrase-file' => $this->passphraseFile()])
             ->expectsOutput('restore needs --target=<directory>.')
             ->assertExitCode(1);
     }
@@ -151,12 +205,12 @@ final class BackupCommandTest extends TestCase
 
     public function test_prune_gcs_chunks_orphaned_by_a_shrinking_set(): void
     {
-        $this->artisan('teleframe:backup', ['action' => 'run', '--passphrase' => 'correct horse'])->assertExitCode(0);
+        $this->artisan('teleframe:backup', ['action' => 'run', '--passphrase-file' => $this->passphraseFile()])->assertExitCode(0);
 
         unlink($this->source . '/a.txt');
         unlink($this->source . '/b.txt'); // twin content: both must go to orphan their 2 shared chunks
 
-        $this->artisan('teleframe:backup', ['action' => 'run', '--passphrase' => 'correct horse'])
+        $this->artisan('teleframe:backup', ['action' => 'run', '--passphrase-file' => $this->passphraseFile()])
             ->expectsOutput('backup set=default {uploaded:0, skipped:3, files:1, bytes:25}')
             ->assertExitCode(0);
 
@@ -170,7 +224,7 @@ final class BackupCommandTest extends TestCase
             ->assertExitCode(0);
 
         $target = sys_get_temp_dir() . '/w13-prune-dst-' . uniqid();
-        $this->artisan('teleframe:backup', ['action' => 'restore', '--passphrase' => 'correct horse', '--target' => $target])
+        $this->artisan('teleframe:backup', ['action' => 'restore', '--passphrase-file' => $this->passphraseFile(), '--target' => $target])
             ->expectsOutput("restored set=default {files:1, bytes:25} -> {$target}")
             ->assertExitCode(0);
 
@@ -194,7 +248,7 @@ final class BackupCommandTest extends TestCase
             throw new RuntimeException('scope resolver reached');
         });
 
-        $this->artisan('teleframe:backup', ['action' => 'run', '--passphrase' => 'x'])
+        $this->artisan('teleframe:backup', ['action' => 'run', '--passphrase-file' => $this->passphraseFile('x')])
             ->expectsOutputToContain('scope resolver reached')
             ->assertExitCode(1);
     }

@@ -75,7 +75,14 @@ final class StreamSchema
         $decoded = json_decode($payload, true, 512, JSON_THROW_ON_ERROR);
 
         if (! is_array($decoded)) {
-            throw new InvalidArgumentException('Bus entry must be a JSON object, got: '.$payload);
+            // NEVER the payload: a bus entry carries the user's raw message
+            // text, and this message reaches logs and error surfaces. Report
+            // the type and the size so the shape is diagnosable.
+            throw new InvalidArgumentException(sprintf(
+                'Bus entry must be a JSON object, got %s (%d bytes)',
+                get_debug_type($decoded),
+                strlen($payload),
+            ));
         }
 
         foreach (['account_id', 'update', 'ts'] as $key) {

@@ -74,8 +74,20 @@ final class TelegramAccount extends Model
      * the `encrypted` casts below. Guard: exportString output must never be
      * written to logs, exception messages, tests, or sessions-bound metrics.
      *
-     * @var array<string, string>
+     * They are also $hidden: every serialization path this package ships uses
+     * an explicit allow-list, but an `encrypted` cast DECRYPTS on attribute
+     * read, so one careless `json($account)` / `toArray()` in a host app would
+     * hand out plaintext credentials. $hidden costs nothing and makes the
+     * accidental path a no-op instead of a disclosure.
+     *
+     * @var list<string>
      */
+    protected $hidden = [
+        'session',
+        'bot_token',
+    ];
+
+    /** @var array<string, string> */
     protected $casts = [
         'user_id' => 'int',
         'app_id' => 'int',
