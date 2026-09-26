@@ -9,70 +9,29 @@ use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
 /**
- * PassportDecryptorE2eTest — the REAL crypto round-trip (design §8): a
- * throwaway RSA keypair is generated at test time (openssl, nothing
- * committed), a fixture passport payload is sealed into the Telegram
- * credential envelope (RSA-OAEP secret + AES-256-CBC data + SHA-256 hash —
- * exactly the envelope PassportDecryptor::decryptCredentials consumes),
- * and the decrypt asserts the exact payload comes back. Tampered hash and
- * bad base64 fail loud (the G1 intake contract) — the shipped
- * PassportDecryptor is consumed UNCHANGED, never modified.
+ * The REAL crypto round-trip: a throwaway RSA keypair is generated at test
+ * time (openssl, nothing committed), a fixture passport payload is sealed
+ * into the Telegram credential envelope with {@see SpecCredentialFactory} —
+ * transcribed from upstream's build order, NOT copied from the implementation
+ * — and the decrypt asserts the exact payload comes back.
+ *
+ * Why the factory and not a local `seal()`: the previous version of this file
+ * hashed the plaintext, applied no Telegram padding and let OpenSSL add PKCS#7,
+ * which described an algorithm Telegram does not use and passed only because
+ * the implementation made the same three mistakes. A test that pins the bug is
+ * worse than no test, so the fixture now has exactly one home and it is
+ * derived from the spec.
+ *
+ * The refusal cases are the other half of the contract: tampered hash, bad
+ * base64, wrong private key — and, new, the PKCS#7 shape the spec forbids.
  */
 final class PassportDecryptorE2eTest extends TestCase
 {
-    private string $privatePem = '';
-
-    private string $publicPem = '';
+    private SpecCredentialFactory $factory;
 
     protected function setUp(): void
     {
-        $key = openssl_pkey_new([
-            'private_key_bits' => 2048,
-            'private_key_type' => OPENSSL_KEYTYPE_RSA,
-        ]);
-        self::assertNotFalse($key, 'openssl_pkey_new failed');
-
-        $export = openssl_pkey_export($key, $privatePem);
-        self::assertTrue($export);
-
-        $details = openssl_pkey_get_details($key);
-        self::assertIsArray($details);
-
-        $this->privatePem = $privatePem;
-        $this->publicPem = $details['key'];
-    }
-
-    /**
-     * Seal a plain payload array into the Telegram credential envelope:
-     * data = base64(AES-256-CBC(json)), key/iv = SHA512(secret+hash),
-     * secret = base64(RSA-OAEP(secret)) under the given public PEM,
-     * hash = base64(SHA256(json)).
-     *
-     * @param  array<string, mixed>  $payload
-     * @return array{data: string, secret: string, hash: string}
-     */
-    private function seal(array $payload): array
-    {
-        $json = (string) json_encode($payload, JSON_THROW_ON_ERROR);
-        $rawHash = hash('sha256', $json, true);
-        $rawSecret = random_bytes(32);
-
-        $derived = hash('sha512', $rawSecret.$rawHash, true);
-        $aesKey = substr($derived, 0, 32);
-        $aesIv = substr($derived, 32, 16);
-
-        $data = openssl_encrypt($json, 'aes-256-cbc', $aesKey, OPENSSL_RAW_DATA, $aesIv);
-        self::assertNotFalse($data);
-
-        $sealedSecret = '';
-        $ok = openssl_public_encrypt($rawSecret, $sealedSecret, $this->publicPem, OPENSSL_PKCS1_OAEP_PADDING);
-        self::assertTrue($ok);
-
-        return [
-            'data' => base64_encode($data),
-            'secret' => base64_encode($sealedSecret),
-            'hash' => base64_encode($rawHash),
-        ];
+        $this->factory = new SpecCredentialFactory;
     }
 
     public function test_decrypt_returns_the_exact_sealed_payload(): void
@@ -83,14 +42,13 @@ final class PassportDecryptorE2eTest extends TestCase
                 'email' => ['address' => 'ada@example.com'],
             ],
             'nonce' => 'aabbccddeeff00112233445566778899',
-            'phone' => '+15551234567',
         ];
-        $envelope = $this->seal($payload);
+        $envelope = $this->factory->seal($payload);
 
         $decrypted = PassportDecryptor::decryptCredentials(
             $envelope['data'],
             $envelope['secret'],
-            $this->privatePem,
+            $this->factory->privateKeyPem(),
             $envelope['hash'],
         );
 
@@ -111,50 +69,75 @@ final class PassportDecryptorE2eTest extends TestCase
             'nonce' => 'abcdef0123456789',
         ];
 
-        $envelope = $this->seal($payload);
         $decrypted = PassportDecryptor::decryptCredentials(
-            $envelope['data'],
-            $envelope['secret'],
-            $this->privatePem,
-            $envelope['hash'],
+            ...$this->envelopeArgs($this->factory->seal($payload)),
         );
 
         self::assertSame($payload, $decrypted);
     }
 
+    public function test_the_envelope_carries_a_telegram_padding_not_a_bare_json(): void
+    {
+        // The padding is the point of the fix: a `Credentials` payload on the
+        // wire is 32..255 padding bytes followed by the JSON, never the bare
+        // JSON. If the implementation ever stops stripping it again, this
+        // still passes — the padding cases themselves live in
+        // PassportSpecConformanceTest — but the fixture stops pretending the
+        // bare shape is normal.
+        $json = '{"secure_data":{},"nonce":"deadbeef"}';
+        $padded = $this->factory->pad($json);
+        $envelope = $this->factory->sealPadded($padded);
+
+        self::assertNotSame($json, $padded);
+        self::assertSame($json, substr($padded, ord($padded[0])));
+        self::assertSame(0, strlen($padded) % 16);
+
+        $decrypted = PassportDecryptor::decryptCredentials(
+            ...$this->envelopeArgs($envelope),
+        );
+
+        self::assertSame(['secure_data' => [], 'nonce' => 'deadbeef'], $decrypted);
+    }
+
     public function test_tampered_hash_throws(): void
     {
-        $payload = [
+        $envelope = $this->factory->seal([
             'secure_data' => ['email' => ['address' => 'ada@example.com']],
             'nonce' => 'deadbeef',
-        ];
-        $envelope = $this->seal($payload);
-        $tamperedHash = str_starts_with($envelope['hash'], 'A')
-            ? 'B'.substr($envelope['hash'], 1)
-            : 'A'.substr($envelope['hash'], 1);
+        ]);
 
-        // A tampered hash disturbs the AES key/iv derivation AND the final
-        // hash_equals check — the loud refusal is the G1 contract. Which of
-        // the decryptor's RuntimeException messages fires is padding-dependent
-        // (the AES failure when the wrong-key decrypt hits invalid PKCS7
-        // padding, or the hash-mismatch when garbage happens to decrypt clean);
-        // both are loud refusals.
-        try {
-            PassportDecryptor::decryptCredentials(
-                $envelope['data'],
-                $envelope['secret'],
-                $this->privatePem,
-                $tamperedHash,
-            );
-            self::fail('a tampered hash must be refused loud');
-        } catch (RuntimeException $e) {
-            self::assertStringContainsString('Passport', $e->getMessage());
-        }
+        $rawHash = base64_decode($envelope['hash'], true);
+        self::assertIsString($rawHash);
+        // Flip one bit: still 32 bytes, so it survives the length check, and
+        // it disturbs BOTH the key/iv derivation and the hash_equals gate.
+        $flipped = $rawHash;
+        $flipped[0] = chr(ord($rawHash[0]) ^ 0x01);
+
+        $this->expectException(RuntimeException::class);
+        PassportDecryptor::decryptCredentials(
+            $envelope['data'],
+            $envelope['secret'],
+            $this->factory->privateKeyPem(),
+            base64_encode($flipped),
+        );
+    }
+
+    public function test_a_hash_that_is_not_32_bytes_is_refused(): void
+    {
+        $envelope = $this->factory->seal(['secure_data' => [], 'nonce' => 'x']);
+
+        $this->expectException(RuntimeException::class);
+        PassportDecryptor::decryptCredentials(
+            $envelope['data'],
+            $envelope['secret'],
+            $this->factory->privateKeyPem(),
+            base64_encode('too short'),
+        );
     }
 
     public function test_bad_base64_data_throws(): void
     {
-        $envelope = $this->seal(['secure_data' => [], 'nonce' => 'x']);
+        $envelope = $this->factory->seal(['secure_data' => [], 'nonce' => 'x']);
 
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('Invalid base64');
@@ -162,14 +145,14 @@ final class PassportDecryptorE2eTest extends TestCase
         PassportDecryptor::decryptCredentials(
             '!!! not base64 !!!',
             $envelope['secret'],
-            $this->privatePem,
+            $this->factory->privateKeyPem(),
             $envelope['hash'],
         );
     }
 
     public function test_bad_base64_secret_throws(): void
     {
-        $envelope = $this->seal(['secure_data' => [], 'nonce' => 'x']);
+        $envelope = $this->factory->seal(['secure_data' => [], 'nonce' => 'x']);
 
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('Invalid base64');
@@ -177,54 +160,77 @@ final class PassportDecryptorE2eTest extends TestCase
         PassportDecryptor::decryptCredentials(
             $envelope['data'],
             '@@@ not base64 @@@',
-            $this->privatePem,
+            $this->factory->privateKeyPem(),
             $envelope['hash'],
         );
     }
 
     public function test_wrong_private_key_throws(): void
     {
-        $envelope = $this->seal([
+        $envelope = $this->factory->seal([
             'secure_data' => ['email' => ['address' => 'ada@example.com']],
             'nonce' => 'wrong-key',
         ]);
 
-        // A second keypair — decrypting with the wrong private key must fail
-        // loud (the RW-refusal is the contract; which decryptor step fires
-        // the RuntimeException is padding-dependent), never return a payload.
-        $other = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
-        self::assertNotFalse($other);
-        $exported = openssl_pkey_export($other, $otherPem);
-        self::assertTrue($exported);
+        $other = new SpecCredentialFactory;
 
-        try {
-            PassportDecryptor::decryptCredentials(
-                $envelope['data'],
-                $envelope['secret'],
-                $otherPem,
-                $envelope['hash'],
-            );
-            self::fail('the wrong private key must be refused loud');
-        } catch (RuntimeException $e) {
-            self::assertStringContainsString('Passport', $e->getMessage());
+        $this->expectException(RuntimeException::class);
+        PassportDecryptor::decryptCredentials(
+            $envelope['data'],
+            $envelope['secret'],
+            $other->privateKeyPem(),
+            $envelope['hash'],
+        );
+    }
+
+    public function test_every_refusal_carries_the_one_indistinguishable_message(): void
+    {
+        // Padding-oracle hardening: an RSA-OAEP failure, an integrity failure
+        // and a bad padding byte must be indistinguishable to a caller, or the
+        // endpoint becomes an oracle for which step failed.
+        $envelope = $this->factory->seal(['secure_data' => [], 'nonce' => 'x']);
+        $other = new SpecCredentialFactory;
+
+        $refusals = [];
+
+        // 1. wrong key → the RSA-OAEP step.
+        $refusals[] = [
+            $envelope['data'], $envelope['secret'], $other->privateKeyPem(), $envelope['hash'],
+        ];
+        // 2. a flipped hash → the integrity gate.
+        $flipped = base64_decode($envelope['hash'], true);
+        self::assertIsString($flipped);
+        $flipped[0] = chr(ord($flipped[0]) ^ 0xFF);
+        $refusals[] = [
+            $envelope['data'], $envelope['secret'], $this->factory->privateKeyPem(), base64_encode($flipped),
+        ];
+        // 3. a first padding byte that is not a Telegram padding length.
+        $bogus = $this->factory->sealPadded(chr(0x01).random_bytes(31).str_repeat('{}', 8));
+        $refusals[] = [
+            $bogus['data'], $bogus['secret'], $this->factory->privateKeyPem(), $bogus['hash'],
+        ];
+
+        foreach ($refusals as $index => $args) {
+            try {
+                PassportDecryptor::decryptCredentials(...$args);
+                self::fail('refusal #'.$index.' must be refused');
+            } catch (RuntimeException $e) {
+                self::assertSame(PassportDecryptor::DECRYPT_ERROR, $e->getMessage(), 'refusal #'.$index);
+            }
         }
     }
 
-    public function test_empty_payload_json_decrypts_to_empty_array(): void
+    /**
+     * @param  array{data: string, secret: string, hash: string}  $envelope
+     * @return array{0: string, 1: string, 2: string, 3: string}
+     */
+    private function envelopeArgs(array $envelope): array
     {
-        $payload = [
-            'secure_data' => [],
-            'nonce' => 'x',
-        ];
-        $envelope = $this->seal($payload);
-
-        $decrypted = PassportDecryptor::decryptCredentials(
+        return [
             $envelope['data'],
             $envelope['secret'],
-            $this->privatePem,
+            $this->factory->privateKeyPem(),
             $envelope['hash'],
-        );
-
-        self::assertSame($payload, $decrypted);
+        ];
     }
 }

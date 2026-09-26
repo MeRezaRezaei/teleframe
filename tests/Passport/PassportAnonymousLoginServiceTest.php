@@ -205,7 +205,7 @@ final class PassportAnonymousLoginServiceTest extends TestCase
         $credentials = $this->seal([
             'secure_data' => ['email' => ['address' => 'x@y.test']],
             'nonce' => $ticket->nonce(),
-        ], $pem['public']);
+        ], $pem['private'], $pem['public']);
 
         $update = [
             'message' => [
@@ -243,7 +243,7 @@ final class PassportAnonymousLoginServiceTest extends TestCase
         $credentials = $this->seal([
             'secure_data' => ['email' => ['address' => 'x@y.test']],
             'nonce' => $ticket->nonce(),
-        ], $pem['public']);
+        ], $pem['private'], $pem['public']);
 
         $update = [
             'message' => [
@@ -301,26 +301,21 @@ final class PassportAnonymousLoginServiceTest extends TestCase
     }
 
     /**
+     * Seal a `Credentials` payload with the SPEC-FAITHFUL builder
+     * (`SpecCredentialFactory`), against the keypair `chainService()` made.
+     *
+     * The previous body built the fixture to match the implementation — hash
+     * over the unpadded plaintext, no Telegram padding, OpenSSL PKCS#7 on the
+     * ciphertext — so it agreed with the code by construction and could not
+     * catch a spec violation. See `SpecCredentialFactory` for the upstream
+     * build order it now transcribes.
+     *
+     * @param  array<string, mixed>  $payload
      * @return array{data: string, secret: string, hash: string}
      */
-    private function seal(array $payload, string $publicPem): array
+    private function seal(array $payload, string $privatePem, string $publicPem): array
     {
-        $json = (string) json_encode($payload, JSON_THROW_ON_ERROR);
-        $rawHash = hash('sha256', $json, true);
-        $rawSecret = random_bytes(32);
-        $derived = hash('sha512', $rawSecret.$rawHash, true);
-
-        $data = openssl_encrypt($json, 'aes-256-cbc', substr($derived, 0, 32), OPENSSL_RAW_DATA, substr($derived, 32, 16));
-        self::assertNotFalse($data);
-
-        $sealed = '';
-        self::assertTrue(openssl_public_encrypt($rawSecret, $sealed, $publicPem, OPENSSL_PKCS1_OAEP_PADDING));
-
-        return [
-            'data' => base64_encode($data),
-            'secret' => base64_encode($sealed),
-            'hash' => base64_encode($rawHash),
-        ];
+        return SpecCredentialFactory::withKeys($privatePem, $publicPem)->seal($payload);
     }
 
     private function onConfig(): PassportConfig

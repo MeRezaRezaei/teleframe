@@ -7,6 +7,44 @@ built against the **specification** rather than against anyone's inference:
 - **Telegram Passport (MTProto):** https://core.telegram.org/api/passport
 - Encryption internals: https://core.telegram.org/passport/encryption
 
+## 0. Corrections to this summary (read before §3)
+
+This file is a summary, and the upstream pages are authoritative. Two
+statements in it were wrong and are corrected below; both are marked.
+
+**C1 — §3.3/§4: the `hash` is over the AES INPUT, not over the ciphertext.**
+This document previously said the integrity hash is `SHA256(ciphertext)`. That
+is a misreading of the quote it was citing. Upstream writes, in this order:
+
+> Credentials are padded to a length which is divisible by 16 bytes. To achieve
+> this, 32 to 255 bytes are added at the beginning, where the first byte always
+> holds the number of added bytes and the rest are random.
+>
+> A hash of the **padded credentials** credentials_hash is calculated:
+> credentials_hash = SHA256( credentials )
+
+The padding paragraph comes first, the hash is explicitly "a hash of the
+padded credentials", and the variable that holds the ciphertext is
+`encrypted_credentials` — `credentials` is the AES input. The same wording
+appears for the nested elements ("We calculate the hash from this data
+data_hash: data_hash = SHA256( data_bytes )", with
+`encrypted_data = AES256_CBC_ENC(data, data_key, iv)`).
+
+It also cannot be otherwise: the key is derived from this hash
+(`data_secret_hash = SHA512(secret + hash)`), so "hash = SHA256(ciphertext)"
+asks for a fixed point — a ciphertext whose own SHA-256 seeds the key that
+produces it. No client can compute one and **no test fixture can be
+constructed**, which is how the misreading can be settled rather than argued.
+`PassportSpecConformanceTest` asserts both halves: the hash equals
+SHA-256(padded plaintext) and does NOT equal SHA-256(ciphertext).
+
+**C2 — §12's "no implicit padding" line was checked when the code did the
+opposite.** AES-256-CBC here carries no PKCS#7 block: upstream pads the
+payload itself to a multiple of 16. OpenSSL's default `OPENSSL_RAW_DATA`
+mode still validates and strips PKCS#7, so it removes 16 bytes that were
+never encrypted and fails outright on the random tail. The decryption must
+carry `OPENSSL_ZERO_PADDING`.
+
 Telegram Passport is a unified authorization method: a user uploads documents
 once, then shares them with any service that asks. It is best modelled as an
 **SSO / OpenID-Connect-shaped** federation — the Telegram client is the
@@ -54,9 +92,11 @@ MTProto):
    credentials_iv  = slice( credentials_secret_hash, 32, 16 )
    ```
    Concatenation, then raw (non-hex) SHA-512.
-3. AES-256-CBC decrypt the `data` field with `credentials_key`/`credentials_iv`.
-   **IMPORTANT: verify `hash == SHA256( credentials_data )` — i.e. the hash is
-   over the CIPHERTEXT `data` field, not over the decrypted plaintext.**
+3. AES-256-CBC decrypt the `data` field with `credentials_key`/`credentials_iv`,
+   **with no implicit block padding** (the payload is already a multiple of 16
+   — see C2). Then verify `hash == SHA256( credentials_data )` over the
+   decrypted, STILL-PADDED payload, i.e. the AES **input** — not over the
+   ciphertext (see C1).
 4. **The result is padded.** "Credentials data is padded with 32 to 255 random
    padding bytes to make its length divisible by 16 bytes. The first byte
    contains the length of this padding (including this byte). Remove the padding
@@ -74,10 +114,11 @@ data_key = slice( data_secret_hash, 0, 32 )
 data_iv  = slice( data_secret_hash, 32, 16 )
 ```
 
-AES-256-CBC decrypt the `EncryptedPassportElement.data` field. **Verify
-`data_hash == SHA256( data )` over the ciphertext.** Same 32–255 byte padding,
-first byte = padding length including itself. The plaintext is one of
-`PersonalDetails`, `IdDocumentData` or `ResidentialAddress`.
+AES-256-CBC decrypt the `EncryptedPassportElement.data` field (no implicit
+block padding). **Verify `data_hash == SHA256( data )` over the decrypted,
+still-padded payload — the AES input, not the ciphertext (C1).** Same 32–255
+byte padding, first byte = padding length including itself. The plaintext is
+one of `PersonalDetails`, `IdDocumentData` or `ResidentialAddress`.
 
 **`FileCredentials { file_hash, secret }`** — for `front_side`, `reverse_side`,
 `selfie`, `translation`, `files`:
@@ -88,9 +129,10 @@ file_key = slice( file_secret_hash, 0, 32 )
 file_iv  = slice( file_secret_hash, 32, 16 )
 ```
 
-Download the encrypted file with `getFile`, AES-256-CBC decrypt it, **verify
-`file_hash == SHA256( file_content )` over the downloaded ciphertext**, then
-strip the same padding. Files are JPG, max 10 MB.
+Download the encrypted file with `getFile`, AES-256-CBC decrypt it (no
+implicit block padding), **verify `file_hash == SHA256( file_content )` over
+the decrypted, still-padded payload — the AES input (C1)** — then strip the
+same padding. Files are JPG, max 10 MB.
 
 ## 5. `Credentials` JSON
 
@@ -184,23 +226,66 @@ errors are fixed.
 
 ## 12. Conformance checklist for this package
 
-Anything marked ✗ is a known deviation, not a claim.
+Re-audited 2026-09-26 against this reference, with a test per normative step
+(`tests/Passport/PassportSpecConformanceTest.php`,
+`PassportNonceConformanceTest.php`, `PassportScopeConformanceTest.php`).
+Anything marked ✗ is a known deviation, stated as one — not a claim.
 
-- [x] RSA **OAEP** only for the credentials secret
-- [x] `SHA512(secret + hash)` → key `[0,32]`, iv `[32,16]`
-- [x] AES-256-CBC, raw data, no implicit padding
-- [x] `hash_equals` integrity check before use
-- [ ] **`hash` is over the CIPHERTEXT, not the decrypted plaintext** — the
-      implementation currently hashes the plaintext. Deviation.
-- [ ] **32–255 byte padding is stripped**, first byte = padding length
-      including itself. The implementation does not strip padding at all.
-- [x] `nonce` is CSPRNG, single-use, compared to the request
-- [x] Verified email/phone read from the vetted location
+- [x] RSA **OAEP** only for the credentials secret — and a PKCS#1 v1.5 seal is
+      refused, so there is no fallback to distinguish padding modes with
+- [x] `SHA512(secret + hash)` → key `[0,32]`, iv `[32,16]`, raw, concatenation
+      order `secret + hash`
+- [x] AES-256-CBC with **no implicit block padding** (`OPENSSL_ZERO_PADDING`) —
+      was ✗ until this audit: `OPENSSL_RAW_DATA` alone made OpenSSL strip a
+      PKCS#7 block upstream never writes, which rejects real ciphertext
+- [x] `hash_equals` integrity check over the AES input, with the padding still
+      attached, before the padding is removed
+- [x] **32–255 byte padding is stripped**, first byte = padding length
+      INCLUDING itself, and a first byte outside 32..255 (or longer than the
+      payload) is refused rather than silently truncating — was ✗: nothing
+      stripped padding, and `json_decode` hid it by ignoring trailing bytes
+- [x] `nonce` is CSPRNG (128-bit `random_bytes`), single-use, expiring, and a
+      nonce the flow never issued is refused on BOTH the attach flow and the
+      anonymous login flow. **Stated precisely:** the anonymous flow compares
+      `hash_equals` over `sha256(nonce)` digests (constant time); the attach
+      flow enforces it with a one-time keyed registry lookup, which is
+      single-use rather than a byte-by-byte comparison.
+- [x] `scope` is the §8 object `{"v": 1, "data": [...]}` with `v` = 1, carries
+      only scope elements, expands `id_document`/`address_document`, and drops
+      an unknown entry rather than forwarding it. `email`/`phone` are **not**
+      scope types and are no longer emitted as if they were.
+- [ ] **Verified email/phone are NOT read from a Telegram-vetted location.**
+      This package reads `secure_data.email.address` /
+      `secure_data.phone.phone_number` and the decrypted JSON's top-level
+      `email`/`phone`. Neither is a location Telegram populates: per §5 the
+      `secure_data` keys are the document types plus `personal_details`, and
+      per §6 the verified values arrive as the PLAINTEXT `PassportData.email`
+      / `.phone_number` (Bot API) or `secureValue.plain_data`
+      (`securePlainEmail`/`securePlainPhone`, MTProto) — outside the
+      encrypted blob. The dashboard controller rebuilds `passport_data` with
+      `credentials` only, so a host's real `email`/`phone_number` are dropped
+      on the floor. **Field-mode and anonymous email/phone login therefore
+      cannot work against real Telegram data**; session-mode attach can, since
+      it never reads a claim. Fixing this means re-plumbing intake, the
+      payload value object, both resolvers and the provenance types — a
+      redesign, not a patch, and deliberately NOT done here.
 - [ ] Full `SecureValue` surface (documents, address, files, selfie,
-      translation). This package handles the identity fields only; the document
-      surface is not implemented.
-- [ ] Error reporting / re-request (`setPassportDataErrors`)
+      translation) is NOT implemented: no `front_side`, `reverse_side`,
+      `selfie`, `translation` or `files` traversal, no `getFile` download, no
+      `PersonalDetails`/`IdDocumentData`/`ResidentialAddress` modelling, and
+      no nested `SecureData.data` decryption on the intake path. The nested
+      CRYPTO primitive now exists and is spec-conformant
+      (`PassportDecryptor::decryptDataCredentials` /
+      `decryptFileCredentials`); the traversal that feeds it does not.
+- [ ] Error reporting / re-request is NOT implemented as an orchestrated
+      feature: no `setPassportDataErrors` (Bot API) and no
+      `users.setSecureValueErrors` (MTProto) call. `PassportFieldError` /
+      `PassportAuthorizationForm` only READ the per-field errors Telegram
+      returns in an authorization form. There is no way for a host to tell
+      Telegram a field was rejected, so a user cannot be asked to correct and
+      resend.
 
-Items ✗ above are tracked in the goals ledger. The two crypto deviations are
-security-relevant, not cosmetic: against real Telegram data the first rejects
-valid credentials and the second leaves trailing padding bytes in the JSON.
+**This package is identity-fields-only.** It is not full Telegram Passport and
+must not be presented as such: the document/file surface and the error
+re-request path are absent, and the verified email/phone channel is not wired
+to where Telegram actually puts those values.

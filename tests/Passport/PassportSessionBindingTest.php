@@ -53,6 +53,8 @@ final class PassportSessionBindingTest extends TestCase
 
     private string $publicPem = '';
 
+    private string $privatePem = '';
+
     protected function getPackageProviders(mixed $app): array
     {
         return [PassportServiceProvider::class];
@@ -67,13 +69,13 @@ final class PassportSessionBindingTest extends TestCase
 
         $key = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
         self::assertNotFalse($key);
-        $exported = openssl_pkey_export($key, $privatePem);
+        $exported = openssl_pkey_export($key, $this->privatePem);
         self::assertTrue($exported);
         $details = openssl_pkey_get_details($key);
         self::assertIsArray($details);
 
         $this->pemFile = (string) tempnam(sys_get_temp_dir(), 'teleframe-passport-binding-');
-        file_put_contents($this->pemFile, $privatePem);
+        file_put_contents($this->pemFile, $this->privatePem);
         chmod($this->pemFile, 0o600);
 
         $this->publicPem = (string) $details['key'];
@@ -494,27 +496,22 @@ final class PassportSessionBindingTest extends TestCase
     }
 
     /**
+     * Seal a `Credentials` payload with the SPEC-FAITHFUL builder
+     * (`SpecCredentialFactory`), against the key this test already generated.
+     *
+     * The previous body of this method built the fixture to match the
+     * IMPLEMENTATION — hash over the unpadded plaintext, no Telegram padding,
+     * OpenSSL PKCS#7 on the ciphertext — so it agreed with the code by
+     * construction and could not catch a spec violation. The factory is
+     * transcribed from upstream's own build order instead, so a drift in
+     * either direction is now a test failure.
+     *
      * @param  array<string, mixed>  $payload
      * @return array{data: string, secret: string, hash: string}
      */
     private function seal(array $payload): array
     {
-        $json = (string) json_encode($payload, JSON_THROW_ON_ERROR);
-        $rawHash = hash('sha256', $json, true);
-        $rawSecret = random_bytes(32);
-        $derived = hash('sha512', $rawSecret.$rawHash, true);
-
-        $data = openssl_encrypt($json, 'aes-256-cbc', substr($derived, 0, 32), OPENSSL_RAW_DATA, substr($derived, 32, 16));
-        self::assertNotFalse($data);
-
-        $sealed = '';
-        self::assertTrue(openssl_public_encrypt($rawSecret, $sealed, $this->publicPem, OPENSSL_PKCS1_OAEP_PADDING));
-
-        return [
-            'data' => base64_encode($data),
-            'secret' => base64_encode($sealed),
-            'hash' => base64_encode($rawHash),
-        ];
+        return SpecCredentialFactory::withKeys($this->privatePem, $this->publicPem)->seal($payload);
     }
 
     /**

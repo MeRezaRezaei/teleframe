@@ -23,6 +23,45 @@
 
 ---
 
+## 0. WHAT THIS PACKAGE DOES NOT DO — read before you rely on it
+
+This is **identity-fields-only** Telegram Passport. It is not full Passport,
+and nothing below should be read as a claim that it is.
+
+**Not implemented: the document surface.** `front_side`, `reverse_side`,
+`selfie`, `translation` and `files` are not traversed, downloaded with
+`getFile`, validated or decrypted anywhere in the module. There is no
+modelling of `PersonalDetails`, `IdDocumentData` or `ResidentialAddress`, and
+the intake path never performs the nested `SecureData.data` decryption, so a
+`secure_data` document entry arrives here still encrypted. The nested
+CRYPTO primitive does exist and is spec-conformant
+(`PassportDecryptor::decryptDataCredentials()` / `decryptFileCredentials()`) —
+but nothing calls it, because the traversal that would feed it does not exist.
+
+**Not implemented: error re-requesting.** There is no `setPassportDataErrors`
+(Bot API) call and no `users.setSecureValueErrors` (MTProto) call.
+`PassportFieldError` / `PassportAuthorizationForm` only *read* the per-field
+errors Telegram returns in an authorization form. A host therefore cannot tell
+Telegram that a field was rejected, and a user cannot be asked to correct and
+resend.
+
+**Not implemented correctly: the verified email/phone channel.** §6 of the
+normative reference (`docs/reference/telegram-passport-official.md`) is
+explicit that a verified email/phone is *not* inside the encrypted blob. This
+package reads it from `secure_data.email.address` /
+`secure_data.phone.phone_number` and from the decrypted JSON's top-level
+`email`/`phone` — locations Telegram never populates. The dashboard
+controller also rebuilds `passport_data` with `credentials` only, discarding
+the `email`/`phone_number` a real Bot API update carries. Consequence, stated
+plainly: **session-mode attach works; email/phone-based login (field mode and
+the anonymous flow) does not work against real Telegram data.** Treat those two
+as unproven, not as shipped features.
+
+`teleframe.passport.scope` mixes two vocabularies (document types plus
+`email`/`phone`); the `requestPassport` argument this package hands you
+(`PassportConfig::requestScope()`) emits only real scope elements in the
+spec's `{"v":1,"data":[…]}` object. Use that one, not the flat list.
+
 ## 1. Setup (the part the docs can't do for you)
 
 1. Generate an RSA-2048 keypair:

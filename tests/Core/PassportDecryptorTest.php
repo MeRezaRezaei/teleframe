@@ -4,56 +4,52 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Core\Tests;
 
-use PHPUnit\Framework\TestCase;
 use MeRezaRezaei\Teleframe\Core\Passport\PassportDecryptor;
+use MeRezaRezaei\Teleframe\Tests\Passport\SpecCredentialFactory;
+use PHPUnit\Framework\TestCase;
 
+/**
+ * The `Credentials` envelope round-trip, at the engine's own floor
+ * (`src/Core/Passport/PassportDecryptor.php`), on a fixture built from
+ * upstream's build order rather than from this repository's implementation.
+ *
+ * This test previously hashed the PLAINTEXT of an UNPADDED payload and let
+ * OpenSSL add PKCS#7 to the ciphertext — a fixture describing an algorithm
+ * Telegram never uses, which passed only because the implementation made the
+ * same three mistakes. The fixture is now `SpecCredentialFactory`'s; the
+ * per-step conformance proofs live in
+ * `tests/Passport/PassportSpecConformanceTest.php`.
+ */
 class PassportDecryptorTest extends TestCase
 {
-    public function testPassportDecryptionAndVerification(): void
+    public function test_passport_decryption_and_verification(): void
     {
-        // 1. Generate an RSA Key Pair for the Bot
-        $rsaKey = openssl_pkey_new([
-            'private_key_bits' => 2048,
-            'private_key_type' => OPENSSL_KEYTYPE_RSA,
-        ]);
-        openssl_pkey_export($rsaKey, $privateKeyPem);
-        $publicKeyDetails = openssl_pkey_get_details($rsaKey);
-        $publicKeyPem = $publicKeyDetails['key'];
+        $factory = new SpecCredentialFactory;
 
-        // 2. Prepare Sample Passport Data (Identity info)
         $passportData = [
-            'personal_details' => [
-                'first_name' => 'John',
-                'last_name' => 'Doe',
-                'birth_date' => '1990-01-01',
-                'country_code' => 'US',
-            ]
+            'secure_data' => [
+                'personal_details' => [
+                    'first_name' => 'John',
+                    'last_name' => 'Doe',
+                    'birth_date' => '01.01.1990',
+                    'country_code' => 'US',
+                ],
+            ],
+            'nonce' => '5f2b1c9d4e7a8b0c1d2e3f4a5b6c7d8e',
         ];
-        $plainJson = json_encode($passportData);
-        $hash = hash('sha256', $plainJson, true);
 
-        // 3. Simulate Telegram encrypting the secret with Bot's Public Key
-        $secret = random_bytes(32);
-        openssl_public_encrypt($secret, $encryptedSecret, $publicKeyPem, OPENSSL_PKCS1_OAEP_PADDING);
+        $envelope = $factory->seal($passportData);
 
-        // 4. Derive AES key and IV
-        $secretHash = hash('sha512', $secret . $hash, true);
-        $aesKey = substr($secretHash, 0, 32);
-        $aesIv = substr($secretHash, 32, 16);
-
-        // 5. Encrypt data with AES-256-CBC
-        $encryptedData = openssl_encrypt($plainJson, 'aes-256-cbc', $aesKey, OPENSSL_RAW_DATA, $aesIv);
-
-        // 6. Test PassportDecryptor
         $decrypted = PassportDecryptor::decryptCredentials(
-            encryptedData: base64_encode($encryptedData),
-            encryptedSecret: base64_encode($encryptedSecret),
-            privateKeyPem: $privateKeyPem,
-            hash: base64_encode($hash)
+            $envelope['data'],
+            $envelope['secret'],
+            $factory->privateKeyPem(),
+            $envelope['hash']
         );
 
-        $this->assertEquals('John', $decrypted['personal_details']['first_name']);
-        $this->assertEquals('Doe', $decrypted['personal_details']['last_name']);
-        $this->assertEquals('US', $decrypted['personal_details']['country_code']);
+        $this->assertSame($passportData, $decrypted);
+        $this->assertEquals('John', $decrypted['secure_data']['personal_details']['first_name']);
+        $this->assertEquals('Doe', $decrypted['secure_data']['personal_details']['last_name']);
+        $this->assertEquals('US', $decrypted['secure_data']['personal_details']['country_code']);
     }
 }

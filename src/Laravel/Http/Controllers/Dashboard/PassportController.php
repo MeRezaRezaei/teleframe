@@ -163,9 +163,14 @@ final class PassportController extends Controller
         // refuses the response unless it returns this exact nonce.
         $nonce = $passport->issueNonce($userId);
 
+        // The exact `requestPassport` argument list. `scope` is the SPEC
+        // object `{"v":1,"data":[…]}` (PassportConfig::requestScope()), not
+        // the flat configured list — Telegram requires the wrapper, and
+        // `email`/`phone` are not scope types at all. The flat list is still
+        // returned alongside it, for the host's own display.
         $request_ = [
             'bot_id' => $config->botId(),
-            'scope' => $config->scope(),
+            'scope' => $config->requestScope(),
             'nonce' => $nonce,
             'public_key' => $config->publicKey(),
         ];
@@ -385,7 +390,9 @@ final class PassportController extends Controller
             'scope' => $config->scope(),
             'request' => [
                 'bot_id' => $config->botId(),
-                'scope' => $config->scope(),
+                // The spec-shaped scope object, for the same reasons as the
+                // authenticated path above.
+                'scope' => $config->requestScope(),
                 'nonce' => $ticket->nonce(),
                 'public_key' => $config->publicKey(),
             ],

@@ -6,9 +6,9 @@ namespace MeRezaRezaei\Teleframe\Tests\Laravel\Http\Dashboard;
 
 use Illuminate\Cache\ArrayStore;
 use Illuminate\Contracts\Cache\LockProvider;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
-use Illuminate\Http\Request;
 use MeRezaRezaei\Teleframe\Laravel\Http\Controllers\Dashboard\DashboardRoutes;
 use MeRezaRezaei\Teleframe\Laravel\Http\Controllers\Dashboard\PassportController;
 use MeRezaRezaei\Teleframe\Laravel\PassportServiceProvider;
@@ -17,6 +17,7 @@ use MeRezaRezaei\Teleframe\Passport\NonceRegistry;
 use MeRezaRezaei\Teleframe\Passport\PassportLoginService;
 use MeRezaRezaei\Teleframe\Passport\PassportSupport;
 use MeRezaRezaei\Teleframe\Tests\Laravel\Http\Dashboard\Support\TestUser;
+use MeRezaRezaei\Teleframe\Tests\Passport\SpecCredentialFactory;
 
 /**
  * The Passport HTTP LOGIN surface end-to-end through the package's own
@@ -138,9 +139,21 @@ final class PassportLoginFlowTest extends TestCase
         // The nonce is bound to THIS session's user, one-time, and the
         // Telegram handshake carries it out of the package.
         self::assertSame((int) $user->getKey(), $this->nonces()->consume($nonce));
+        // The `scope` Telegram is actually asked for: the spec's
+        // `{"v":1,"data":[…]}` object, with `v` = 1. `email` and `phone` are
+        // NOT scope types — Telegram shares those (or not) from the user's
+        // Passport settings and delivers them as the plaintext
+        // `PassportData.email` / `.phone_number` — so the previous assertion
+        // of a flat ['personal_details','email','phone'] was asserting a
+        // request Telegram does not define.
+        self::assertSame(
+            ['v' => 1, 'data' => ['personal_details']],
+            $res->json('request.scope'),
+        );
+        // The flat list is still offered, for the host's own display.
         self::assertSame(
             ['personal_details', 'email', 'phone'],
-            $res->json('request.scope'),
+            $res->json('scope'),
         );
         self::assertSame($nonce, $res->json('request.nonce'));
         self::assertSame($this->publicPem, $res->json('request.public_key'));
@@ -671,38 +684,22 @@ final class PassportLoginFlowTest extends TestCase
     }
 
     /**
-     * Seal a plain payload into the Telegram credential envelope (the exact
-     * shape PassportDecryptor consumes): data = base64(AES-256-CBC(json)),
-     * key/iv = SHA512(secret+hash), secret = base64(RSA-OAEP(secret)),
-     * hash = base64(SHA256(json)).
+     * Seal a `Credentials` payload with the SPEC-FAITHFUL builder
+     * (`SpecCredentialFactory`), against the key this test already generated.
+     *
+     * The previous body of this method built the fixture to match the
+     * IMPLEMENTATION — hash over the unpadded plaintext, no Telegram padding,
+     * OpenSSL PKCS#7 on the ciphertext — so it agreed with the code by
+     * construction and could not catch a spec violation. The factory is
+     * transcribed from upstream's own build order instead, so a drift in
+     * either direction is now a test failure.
      *
      * @param  array<string, mixed>  $payload
      * @return array{data: string, secret: string, hash: string}
      */
     private function seal(array $payload): array
     {
-        $json = (string) json_encode($payload, JSON_THROW_ON_ERROR);
-        $rawHash = hash('sha256', $json, true);
-        $rawSecret = random_bytes(32);
-
-        $derived = hash('sha512', $rawSecret.$rawHash, true);
-        $data = openssl_encrypt(
-            $json,
-            'aes-256-cbc',
-            substr($derived, 0, 32),
-            OPENSSL_RAW_DATA,
-            substr($derived, 32, 16),
-        );
-        self::assertNotFalse($data);
-
-        $sealed = '';
-        self::assertTrue(openssl_public_encrypt($rawSecret, $sealed, $this->publicPem, OPENSSL_PKCS1_OAEP_PADDING));
-
-        return [
-            'data' => base64_encode($data),
-            'secret' => base64_encode($sealed),
-            'hash' => base64_encode($rawHash),
-        ];
+        return SpecCredentialFactory::withKeys($this->privatePem, $this->publicPem)->seal($payload);
     }
 }
 

@@ -16,6 +16,26 @@ namespace MeRezaRezaei\Teleframe\Passport;
  */
 final class PassportConfig
 {
+    /**
+     * The SecureValueTypes `requestPassport` can ask for as scope elements
+     * (§8) — every type except email and phone, which are not scope types.
+     *
+     * @var list<string>
+     */
+    private const SCOPE_ELEMENTS = [
+        'personal_details',
+        'passport',
+        'internal_passport',
+        'driver_license',
+        'identity_card',
+        'address',
+        'utility_bill',
+        'bank_statement',
+        'rental_agreement',
+        'passport_registration',
+        'temporary_registration',
+    ];
+
     /** @var array<string, mixed> */
     private readonly array $config;
 
@@ -256,6 +276,60 @@ final class PassportConfig
         }
 
         return $types;
+    }
+
+    /**
+     * The `scope` argument of `requestPassport`, in the shape the Bot API
+     * actually accepts: `{"v": 1, "data": [ … ]}` (§8). `v` MUST be 1.
+     *
+     * NOT the same value as `scope()`: this is the wire object, and it carries
+     * only the entries that are SCOPE ELEMENTS. The shipped `scope` list mixes
+     * two vocabularies — the SecureValueTypes a document request can name,
+     * plus `email` and `phone`, which are NOT scope types. There is no
+     * PassportScopeElement for an email or a phone: Telegram decides whether to
+     * share those from the user’s Passport settings, and when it does they
+     * arrive as the PLAINTEXT `PassportData.email` / `.phone_number` fields
+     * (§6), outside the scope entirely. Emitting them in the scope is not
+     * merely redundant — it names an element Telegram does not define.
+     *
+     * Unknown entries are DROPPED rather than forwarded, because one
+     * spec-invalid element makes the whole `requestPassport` fail: a typo in a
+     * host’s config would otherwise cost the login entirely. The §8 aliases
+     * are expanded, and each type appears at most once.
+     *
+     * @return array{v: int, data: list<string>}
+     */
+    public function requestScope(): array
+    {
+        $data = [];
+
+        foreach ($this->scope() as $type) {
+            foreach (self::expandScopeAlias($type) as $expanded) {
+                if (in_array($expanded, $data, true)) {
+                    continue; // "each type may appear only once"
+                }
+
+                $data[] = $expanded;
+            }
+        }
+
+        return ['v' => 1, 'data' => $data];
+    }
+
+    /**
+     * §8 aliases → the concrete SecureValueTypes; the non-scope types
+     * (email, phone) → nothing. Zero-regex: array lookups only.
+     *
+     * @return list<string>
+     */
+    private static function expandScopeAlias(string $type): array
+    {
+        return match ($type) {
+            'id_document' => ['passport', 'driver_license', 'identity_card', 'internal_passport'],
+            'address_document' => ['utility_bill', 'bank_statement', 'rental_agreement'],
+            'email', 'phone' => [], // not scope types — see requestScope()
+            default => in_array($type, self::SCOPE_ELEMENTS, true) ? [$type] : [],
+        };
     }
 
     /**

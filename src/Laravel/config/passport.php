@@ -59,7 +59,20 @@ return [
     'require_atomic_nonce' => (bool) env('TELEFRAME_PASSPORT_REQUIRE_ATOMIC_NONCE', false),
 
     /* Which SecureValueTypes the host accepts (allow-list; empty = refuse
-       all, loud at validate()). */
+       all, loud at validate()).
+
+       READ THIS BEFORE TRUSTING 'email'/'phone' HERE. They are not
+       SecureValueTypes: per the normative reference §5, the `secure_data`
+       keys are the document types plus `personal_details`, and per §6 a
+       verified email/phone arrives as the PLAINTEXT `PassportData.email` /
+       `.phone_number` (Bot API) or `secureValue.plain_data` (MTProto) —
+       outside the encrypted blob. This package reads them from
+       `secure_data.email.address` / `secure_data.phone.phone_number`, which
+       real Telegram data does not populate, so email/phone login is
+       UNPROVEN against the live API (see docs/usage/passport.md §0). The
+       default is kept as-is so nothing that depends on it breaks; treat the
+       two entries as a placeholder for a location that still has to be
+       plumbed. */
     'allowed_types' => ['personal_details', 'email', 'phone'],
 
     /* Identity resolution: 'session' (default — the nonce-issued userId) |
@@ -95,6 +108,16 @@ return [
     */
     'bot_id' => (int) env('TELEFRAME_PASSPORT_BOT_ID', 0),
     'bot_username' => (string) env('TELEFRAME_PASSPORT_BOT_USERNAME', ''),
+
+    /* The TYPES a request may name. `email`/`phone` are not scope types —
+       Telegram shares those from the user's Passport settings and never as
+       a PassportScopeElement — so `PassportConfig::requestScope()` (the
+       `requestPassport` argument this package hands you) drops them and emits
+       the spec's `{"v":1,"data":[…]}`. Add real element types here:
+       personal_details, passport, internal_passport, driver_license,
+       identity_card, address, utility_bill, bank_statement,
+       rental_agreement, passport_registration, temporary_registration — or
+       the two aliases `id_document` / `address_document`. */
     'scope' => ['personal_details', 'email', 'phone'],
     'public_key' => (string) env('TELEFRAME_PASSPORT_PUBLIC_KEY', ''),
 
