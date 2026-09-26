@@ -185,17 +185,30 @@ final class StoreService
      * passphrase is supplied (sealed). Cache misses fall through to the
      * channel, verify, and populate.
      *
+     * The assembled bytes are THEN compared against the manifest's
+     * whole-object sha256. Per-chunk checks alone are not enough: they
+     * read their expectations from the (editable) manifest itself, so a
+     * whole-object hash that is computed and never compared is decoration
+     * — a dropped final chunk or a substituted chunk set otherwise
+     * returns "success" over the wrong bytes.
+     *
      * @throws RuntimeException when the object is missing or any verification fails
      */
     public function get(string $bucket, string $name, ?string $passphrase = null): string
     {
         $manifest = $this->manifestFor($bucket, $name);
         $key = $this->keyFor($manifest, $passphrase);
+        $this->assertManifestAuthenticated($manifest, $key);
 
+        $wholeCtx = hash_init('sha256');
         $plain = '';
         foreach ($manifest->chunks() as $chunk) {
-            $plain .= $this->fetchChunkPlain($bucket, $manifest, $chunk, $key);
+            $bytes = $this->fetchChunkPlain($bucket, $manifest, $chunk, $key);
+            hash_update($wholeCtx, $bytes);
+            $plain .= $bytes;
         }
+
+        $this->assertAssembledHash($manifest, hash_final($wholeCtx), strlen($plain));
 
         return $plain;
     }
@@ -564,7 +577,10 @@ final class StoreService
     /**
      * Re-download every chunk and verify the manifest invariants: raw
      * chunks must match plaintext sha256; sealed chunks must match both
-     * wire and plaintext sha256.
+     * wire and plaintext sha256; a sealed manifest must carry a valid
+     * MAC; and the REASSEMBLED bytes must match the manifest's
+     * whole-object sha256 — the check that actually catches a manifest
+     * edited to describe a different byte string.
      *
      * @return array{ok: bool, chunks: int, errors: list<string>}
      */
@@ -574,11 +590,32 @@ final class StoreService
         $key = $this->keyFor($manifest, $passphrase);
         $errors = [];
 
+        try {
+            $this->assertManifestAuthenticated($manifest, $key);
+        } catch (RuntimeException $e) {
+            return ['ok' => false, 'chunks' => $manifest->chunkCount(), 'errors' => ['manifest: '.$e->getMessage()]];
+        }
+
+        $wholeCtx = hash_init('sha256');
+        $assembled = 0;
+
         foreach ($manifest->chunks() as $chunk) {
             try {
-                $this->fetchChunkPlain($bucket, $manifest, $chunk, $key);
+                $bytes = $this->fetchChunkPlain($bucket, $manifest, $chunk, $key);
+                hash_update($wholeCtx, $bytes);
+                $assembled += strlen($bytes);
             } catch (RuntimeException $e) {
                 $errors[] = 'chunk '.$chunk['n'].': '.$e->getMessage();
+            }
+        }
+
+        // Only meaningful when every chunk verified: a partial assembly
+        // would "mismatch" for a reason already reported per chunk.
+        if ($errors === []) {
+            try {
+                $this->assertAssembledHash($manifest, hash_final($wholeCtx), $assembled);
+            } catch (RuntimeException $e) {
+                $errors[] = 'object: '.$e->getMessage();
             }
         }
 
@@ -734,6 +771,14 @@ final class StoreService
             $saltHex,
             $chunks,
         );
+
+        // A sealed manifest is authenticated with the SAME key that sealed
+        // its chunks — the one secret this module holds, and one the channel
+        // audience does not. Raw manifests carry no mac (no key exists).
+        if ($mode === ObjectManifest::MODE_SEALED && $key !== null) {
+            $manifest = $manifest->withMac(ManifestMac::compute($key, $manifest->toArray()));
+        }
+
         $channel->putMessage(MetadataMessage::render($manifest));
 
         $now = ($this->now)();
@@ -976,6 +1021,58 @@ final class StoreService
         }
 
         return ($this->keyDeriver)($passphrase, $manifest->saltHex() ?? '');
+    }
+
+    /**
+     * The manifest trust gate for reads.
+     *
+     * A SEALED object is authenticated: its manifest must carry a MAC that
+     * verifies under the key derived from the caller's passphrase. Missing
+     * key or missing/mismatched MAC is a hard refusal — an editable,
+     * unauthenticated manifest must never be able to describe the bytes
+     * this module hands back, because that manifest is also where every
+     * per-chunk expectation comes from.
+     *
+     * A RAW object has no key by construction, so there is nothing to
+     * authenticate with. Its guarantee is the whole-object sha256
+     * comparison (assertAssembledHash) plus canonical chunk order. That is
+     * documented as a limit rather than papered over with a MAC under a
+     * value the channel audience also holds — which would authenticate
+     * nothing (see ManifestMac's docblock).
+     */
+    private function assertManifestAuthenticated(ObjectManifest $manifest, ?string $key): void
+    {
+        if ($manifest->mode() === ObjectManifest::MODE_RAW) {
+            return;
+        }
+
+        if ($key === null) {
+            throw new RuntimeException('sealed object requires a passphrase to authenticate its manifest');
+        }
+
+        ManifestMac::verify($key, $manifest->toArray(), $manifest->macHex(), 'object '.$manifest->name());
+    }
+
+    /**
+     * Compare the assembled bytes against the manifest's declared
+     * whole-object sha256 (and its declared size). A hash that is computed
+     * and never compared is decoration: this is the check that turns "every
+     * chunk verified against the manifest" into "the OBJECT is the one the
+     * manifest describes".
+     */
+    private function assertAssembledHash(ObjectManifest $manifest, string $actualHex, int $actualSize): void
+    {
+        if ($actualSize !== $manifest->size()) {
+            throw new RuntimeException(
+                "object {$manifest->name()} assembled {$actualSize} bytes but its manifest declares {$manifest->size()}",
+            );
+        }
+
+        if (! hash_equals($manifest->sha256(), $actualHex)) {
+            throw new RuntimeException(
+                "object {$manifest->name()} whole-object sha256 mismatch: the assembled bytes are not the ones the manifest describes",
+            );
+        }
     }
 
     private function upsertBucketRow(string $bucket, string $kind, int $channelId, int $accessHash): void

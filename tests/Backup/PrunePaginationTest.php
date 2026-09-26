@@ -6,6 +6,7 @@ namespace MeRezaRezaei\Teleframe\Tests\Backup;
 
 use MeRezaRezaei\Teleframe\Backup\Pruner;
 use MeRezaRezaei\Teleframe\Backup\TelegramVault;
+use MeRezaRezaei\Teleframe\Backup\VaultCrypto;
 use MeRezaRezaei\Teleframe\Core\MTProto\Client as MTProtoClient;
 use MeRezaRezaei\Teleframe\Core\MTProto\SessionData;
 use MeRezaRezaei\Teleframe\Core\Services\UserAccountScope;
@@ -42,7 +43,7 @@ final class PrunePaginationTest extends TestCase
         foreach (range(1, 247) as $id) {
             $scope->seedChunk($id, self::orphanHash($id));
         }
-        $vault = TelegramVault::forScope($scope, 'set250');
+        $vault = TelegramVault::forScope($scope, 'set250', 'correct horse');
 
         $stats = Pruner::prune($vault, [self::KEEP_A, self::KEEP_B]);
 
@@ -62,7 +63,7 @@ final class PrunePaginationTest extends TestCase
         foreach (range(1, 249) as $id) {
             $scope->seedChunk($id, self::orphanHash($id));
         }
-        $vault = TelegramVault::forScope($scope, 'set250');
+        $vault = TelegramVault::forScope($scope, 'set250', 'correct horse');
 
         $entries = $vault->listAllEntries();
 
@@ -157,9 +158,15 @@ class PaginatedHistoryScope extends UserAccountScope
         ];
     }
 
-    public function seedManifest(int $id, string $json): void
+    /**
+     * Seed a manifest message the way the vault really posts one: the
+     * payload is AEAD-sealed under the set passphrase, so the reader is
+     * exercised through the same openManifest() path production uses.
+     */
+    public function seedManifest(int $id, string $json, string $passphrase = 'correct horse'): void
     {
-        $this->messages[] = ['id' => $id, 'message' => 'TBMANIFEST1:' . base64_encode($json)];
+        $sealed = VaultCrypto::encryptChunk(VaultCrypto::deriveManifestKey($this->setId, $passphrase), $json);
+        $this->messages[] = ['id' => $id, 'message' => 'TBMANIFEST1:' . base64_encode($sealed)];
     }
 
     public function wasDeleted(int $id): bool

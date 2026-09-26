@@ -47,7 +47,7 @@ final class VerifierTest extends TestCase
 
         $result = Verifier::verify($set->vault, 2, self::allRng()); // n < count: rng decides, here all
 
-        self::assertSame(['checked' => 4, 'ok' => 4, 'missing' => 0], $result);
+        self::assertSame(['checked' => 4, 'ok' => 4, 'missing' => 0, 'corrupt' => 0], $result);
     }
 
     public function test_verify_samples_only_what_the_rng_returns(): void
@@ -64,7 +64,7 @@ final class VerifierTest extends TestCase
         $result = Verifier::verify($set->vault, 2, $rng);
 
         self::assertSame(2, $seenN);
-        self::assertSame(['checked' => 2, 'ok' => 2, 'missing' => 0], $result);
+        self::assertSame(['checked' => 2, 'ok' => 2, 'missing' => 0, 'corrupt' => 0], $result);
     }
 
     public function test_verify_covers_all_chunks_when_fewer_than_n(): void
@@ -73,7 +73,7 @@ final class VerifierTest extends TestCase
 
         $result = Verifier::verify($set->vault, 10, self::allRng()); // rng sees n = 3
 
-        self::assertSame(['checked' => 3, 'ok' => 3, 'missing' => 0], $result);
+        self::assertSame(['checked' => 3, 'ok' => 3, 'missing' => 0, 'corrupt' => 0], $result);
     }
 
     public function test_verify_default_rng_scales_with_n(): void
@@ -83,8 +83,8 @@ final class VerifierTest extends TestCase
         $all = Verifier::verify($set->vault, 4); // default shuffle+slice, n == count -> all
         $one = Verifier::verify($set->vault, 1);
 
-        self::assertSame(['checked' => 4, 'ok' => 4, 'missing' => 0], $all);
-        self::assertSame(['checked' => 1, 'ok' => 1, 'missing' => 0], $one);
+        self::assertSame(['checked' => 4, 'ok' => 4, 'missing' => 0, 'corrupt' => 0], $all);
+        self::assertSame(['checked' => 1, 'ok' => 1, 'missing' => 0, 'corrupt' => 0], $one);
     }
 
     public function test_verify_counts_missing_chunks(): void
@@ -94,18 +94,19 @@ final class VerifierTest extends TestCase
 
         $result = Verifier::verify($vault, 3, self::allRng());
 
-        self::assertSame(['checked' => 3, 'ok' => 2, 'missing' => 1], $result);
+        self::assertSame(['checked' => 3, 'ok' => 2, 'missing' => 1, 'corrupt' => 0], $result);
     }
 
-    public function test_verify_empty_chunk_is_checked_but_not_ok(): void
+    public function test_verify_empty_chunk_is_reported_corrupt_never_ok(): void
     {
         $set = self::populatedVault(2);
         $vault = SelectiveVault::empty($set->vault, [$set->hashes[0]]);
 
         $result = Verifier::verify($vault, 2, self::allRng());
 
-        // present (not missing) but unusable: ok + missing < checked flags it
-        self::assertSame(['checked' => 2, 'ok' => 1, 'missing' => 0], $result);
+        // Present (not missing) but unusable: it must be NAMED as corrupt,
+        // not merely inferred from ok + missing < checked.
+        self::assertSame(['checked' => 2, 'ok' => 1, 'missing' => 0, 'corrupt' => 1], $result);
     }
 
     public function test_verify_without_manifest_throws(): void
@@ -113,7 +114,7 @@ final class VerifierTest extends TestCase
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('no manifest');
 
-        Verifier::verify(new InMemoryVault(), 5, self::allRng());
+        Verifier::verify(new InMemoryVault, 5, self::allRng());
     }
 
     public function test_verify_rejects_sample_below_one(): void
@@ -131,7 +132,7 @@ final class VerifierTest extends TestCase
 
         $result = Verifier::verify($vault, 5, self::allRng());
 
-        self::assertSame(['checked' => 0, 'ok' => 0, 'missing' => 0], $result);
+        self::assertSame(['checked' => 0, 'ok' => 0, 'missing' => 0, 'corrupt' => 0], $result);
     }
 
     public function test_verify_with_key_full_decrypt_and_hash_all_ok(): void
@@ -167,7 +168,7 @@ final class VerifierTest extends TestCase
         // chunk stored under hash A actually decrypts to a different plaintext
         $decoy = VaultCrypto::encryptChunk(self::key(), 'totally other content');
 
-        $vault = new InMemoryVault();
+        $vault = new InMemoryVault;
         $vault->putChunk(hash('sha256', 'a'), $decoy);
         $vault->putManifest((string) json_encode([
             'version' => 1,
@@ -191,7 +192,7 @@ final class VerifierTest extends TestCase
 
     public function test_verify_with_key_requires_manifest_salt(): void
     {
-        $vault = new InMemoryVault();
+        $vault = new InMemoryVault;
         $vault->putChunk(hash('sha256', 'a'), 'irrelevant');
         $vault->putManifest((string) json_encode(['version' => 1, 'chunk_hashes' => [hash('sha256', 'a')]]));
 
@@ -213,7 +214,7 @@ final class VerifierTest extends TestCase
         $hashes = [];
 
         for ($i = 0; $i < $count; $i++) {
-            $plaintext = "chunk payload #{$i} " . str_repeat('x', 64 + $i);
+            $plaintext = "chunk payload #{$i} ".str_repeat('x', 64 + $i);
             $hash = hash('sha256', $plaintext);
             $vault->putChunk($hash, VaultCrypto::encryptChunk(self::key(), $plaintext));
             $hashes[] = $hash;
@@ -229,11 +230,11 @@ final class VerifierTest extends TestCase
     }
 
     /**
-     * @param list<string> $chunkHashes
+     * @param  list<string>  $chunkHashes
      */
     private static function manifestOnlyVault(array $chunkHashes): InMemoryVault
     {
-        $vault = new InMemoryVault();
+        $vault = new InMemoryVault;
         $vault->putManifest((string) json_encode([
             'version' => 1,
             'salt' => bin2hex(self::SALT),
@@ -255,8 +256,7 @@ final class SelectiveVault implements VaultInterface
         private readonly VaultInterface $inner,
         private readonly array $missing,
         private readonly array $empty,
-    ) {
-    }
+    ) {}
 
     public static function missing(VaultInterface $inner, array $hashes): self
     {

@@ -18,7 +18,8 @@ use Throwable;
  * (config said amqp, the operator must know). A broker that is down at
  * convenience time throws on the call, matching RabbitMQ's non-optional
  * role when `tstore.queue.driver=amqp` — the sync queue is the default;
- * choosing amqp is choosing the broker.
+ * choosing amqp is choosing the broker, and choosing it means choosing a
+ * broker IDENTITY too (see assertUsableIdentity()).
  */
 final class AmqpUploadQueue implements UploadQueueContract
 {
@@ -162,10 +163,11 @@ final class AmqpUploadQueue implements UploadQueueContract
         $config = array_merge([
             'host' => '127.0.0.1',
             'port' => 5672,
-            'user' => 'guest',
-            'pass' => 'guest',
+            'user' => '',
+            'pass' => '',
             'vhost' => '/',
         ], $this->config);
+        self::assertUsableIdentity((string) $config['host'], (string) $config['user'], (string) $config['pass']);
         try {
             $connection = new \AMQPConnection($config);
             $connection->connect();
@@ -179,5 +181,42 @@ final class AmqpUploadQueue implements UploadQueueContract
         $this->connection = $connection;
 
         return $connection;
+    }
+
+    /**
+     * Broker identity preflight — refuses to dial with the stock guest/guest
+     * pair against anything but a loopback broker.
+     *
+     * guest/guest is a well-known credential: every default RabbitMQ install
+     * ships it, and `tstore.upload` accepts a payload that (before the
+     * UploadJob confinement) named a local path. Shipping it as the DEFAULT
+     * would mean "anyone who can reach the broker can publish a job". On
+     * loopback the broker is unreachable off-host anyway, so local development
+     * keeps working; anywhere else the host must configure a dedicated
+     * identity. Public so `teleframe:doctor`-style preflights can check the
+     * config without dialing.
+     *
+     * @throws RuntimeException when the identity is the stock pair on a remote host
+     */
+    public static function assertUsableIdentity(string $host, string $user, string $pass): void
+    {
+        $user = $user === '' ? 'guest' : $user;
+        $pass = $pass === '' ? 'guest' : $pass;
+
+        if ($user !== 'guest' || $pass !== 'guest') {
+            return;
+        }
+
+        foreach (['127.0.0.1', '::1', 'localhost'] as $loopback) {
+            if (strcasecmp($host, $loopback) === 0) {
+                return; // local development broker
+            }
+        }
+
+        throw new RuntimeException(
+            'refusing to dial the amqp upload queue at '.$host.' with the stock guest/guest broker identity: '
+            .'anyone who can publish to '.self::QUEUE.' could drive the worker. Set dedicated credentials '
+            .'(TELEFRAME_TSTORE_AMQP_USER / TELEFRAME_TSTORE_AMQP_PASSWORD) or point the driver at a loopback broker.'
+        );
     }
 }

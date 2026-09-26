@@ -115,4 +115,43 @@ final class AmqpUploadQueueTest extends TestCase
         $again = $queue->consume(static function (array $payload): void {}, max: 5);
         $this->assertSame(0, $again, 'acked job must not redeliver');
     }
+
+    /**
+     * The stock guest/guest broker identity must never be used against a
+     * non-loopback broker.
+     *
+     * guest/guest is in every default RabbitMQ install's docs, and this queue
+     * accepts a payload the worker acts on. Shipping it as the DEFAULT would
+     * mean "anyone who can reach the broker can publish to tstore.upload".
+     * Loopback keeps working — that broker is unreachable off-host anyway.
+     */
+    public function test_the_stock_guest_identity_is_refused_off_loopback(): void
+    {
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('stock guest/guest broker identity');
+        AmqpUploadQueue::assertUsableIdentity('broker.example.com', 'guest', 'guest');
+    }
+
+    public function test_the_stock_guest_identity_is_refused_when_it_is_the_implicit_default(): void
+    {
+        // Empty config used to MEAN guest/guest — the reviewer's point exactly.
+        $this->expectException(RuntimeException::class);
+        AmqpUploadQueue::assertUsableIdentity('10.0.0.5', '', '');
+    }
+
+    public function test_a_dedicated_identity_is_always_accepted(): void
+    {
+        AmqpUploadQueue::assertUsableIdentity('broker.example.com', 'teleframe', 'a-real-password');
+
+        $this->assertTrue(true, 'no throw is the assertion');
+    }
+
+    public function test_a_local_development_broker_keeps_guest(): void
+    {
+        foreach (['127.0.0.1', 'localhost', '::1'] as $host) {
+            AmqpUploadQueue::assertUsableIdentity($host, 'guest', 'guest');
+        }
+
+        $this->assertTrue(true, 'loopback is not refused');
+    }
 }

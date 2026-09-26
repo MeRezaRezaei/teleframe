@@ -32,6 +32,7 @@ class LoginCommand extends Command
                             {--phone= : Phone number with country code (e.g. +1234567890)}
                             {--dc=2 : Target Telegram Data Center ID (1-5)}
                             {--app= : Vault app label (api_id/hash source)}
+                            {--show-session : Print the FULL session string to stdout (it is the complete auth key — a credential, never logged by default)}
                             {--account= : Vault account label (session is stored here, encrypted)}';
 
     protected $description = 'Interactive Telegram MTProto 2.0 Login (User Phone, QR Code Scan, or Bot Token)';
@@ -279,7 +280,7 @@ class LoginCommand extends Command
     {
         $sessionString = $session->exportString();
 
-        $this->storeSessionInVault($sessionString, $accountType);
+        $storedInVault = $this->storeSessionInVault($sessionString, $accountType);
 
         $this->newLine();
         $this->components->info("✅ Successfully Authenticated {$accountType}!");
@@ -294,14 +295,32 @@ class LoginCommand extends Command
             ]
         );
 
-        $this->newLine();
-        $this->line('<fg=cyan>Exported Session String:</>');
-        $this->line("<fg=yellow>{$sessionString}</>");
-        $this->newLine();
+        // The full session string is base64(dcId:base64(authKey):userId:delta:salt)
+        // — the COMPLETE AUTH KEY, i.e. full account takeover. It used to be
+        // echoed unconditionally BEFORE the .env/vault prompt, so an operator
+        // who chose to store it safely still got it on stdout, where
+        // `| tee login.log`, a CI job or a screen share keeps it in
+        // cleartext — contradicting this package's own rule at
+        // Vault\TelegramAccount (a session string is a credential, never
+        // logged). It is now shown only behind an explicit --show-session
+        // opt-in, and the default output says WHERE it went instead.
+        if ($this->option('show-session')) {
+            $this->newLine();
+            $this->line('<fg=cyan>Exported Session String (--show-session: treat as a credential — the full auth key):</>');
+            $this->line("<fg=yellow>{$sessionString}</>");
+        }
 
         if ($this->confirm("Would you like to save this session to your .env file as {$envKey}?", true)) {
             EnvFile::upsert(base_path('.env'), $envKey, $sessionString);
             $this->components->info("Saved to .env as {$envKey}.");
+            $this->line('The session string is not printed (pass --show-session to print it).');
+        } else {
+            $this->components->warn('Session string NOT saved to .env.');
+            $this->line(
+                $storedInVault
+                    ? 'Re-run with --show-session if you need to copy it out of the vault.'
+                    : 'Re-run with --show-session (or --account=LABEL) if you need the string at all — an unsaved session is lost when this process exits.',
+            );
         }
 
         return self::SUCCESS;
@@ -346,12 +365,15 @@ class LoginCommand extends Command
      * named vault account row (encrypted cast). The .env prompt below stays
      * untouched: single-account hosts keep the old flow, vault users get
      * both (env for now, vault for named/multi).
+     *
+     * @return bool true when the session reached the vault, so the caller can
+     *              say WHERE the credential is instead of printing it
      */
-    protected function storeSessionInVault(string $sessionString, string $accountType): void
+    protected function storeSessionInVault(string $sessionString, string $accountType): bool
     {
         $label = (string) ($this->option('account') ?? '');
         if ($label === '') {
-            return;
+            return false;
         }
 
         try {
@@ -359,7 +381,7 @@ class LoginCommand extends Command
             if ($account === null) {
                 $this->components->warn("unknown vault account '{$label}' — session kept in .env flow only.");
 
-                return;
+                return false;
             }
             $account->setAttribute('session', $sessionString);
             if (str_contains($accountType, 'Bot') && $account->getAttribute('type') === TelegramAccount::TYPE_BOT) {
@@ -374,8 +396,12 @@ class LoginCommand extends Command
 
             $account->save();
             $this->components->info("Session stored in vault account '{$label}' (encrypted).");
+
+            return true;
         } catch (\Throwable $e) {
             $this->components->warn('Vault store skipped (migrations not run?): '.$e->getMessage());
+
+            return false;
         }
     }
 }

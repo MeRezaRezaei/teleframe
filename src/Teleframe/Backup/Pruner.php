@@ -64,12 +64,7 @@ final class Pruner
         }
 
         try {
-            $keep = [];
-            foreach ($keepHashes as $hash) {
-                if (is_string($hash)) {
-                    $keep[$hash] = true;
-                }
-            }
+            $keep = self::keepSetFor($vault, $keepHashes);
 
             $inventory = method_exists($vault, 'listAllEntries')
                 ? $vault->listAllEntries()
@@ -95,6 +90,42 @@ final class Pruner
                 BackupRunner::releaseSetLock($setId, (string) $lock['token']);
             }
         }
+    }
+
+    /**
+     * The keep-set as NAMES ON THE WIRE.
+     *
+     * The caller passes the manifest's `chunk_hashes`, which are PLAINTEXT
+     * content addresses; documents are named by their CIPHERTEXT hash (see
+     * VaultInterface::putChunk), so comparing the two directly would make
+     * every live chunk look like an orphan and delete the whole backup. A
+     * vault that can resolve addresses (TelegramVault, InMemoryVault —
+     * duck-typed, like the listAllEntries walk above) is asked to map them;
+     * a vault that cannot is taken at its word, which is exactly right for
+     * the older fakes that really do name documents by plaintext.
+     *
+     * A mapping failure is NOT swallowed: an unreadable address book means
+     * the keep-set cannot be trusted, and a GC that guesses a keep-set
+     * deletes live backups.
+     *
+     * @param  list<mixed>  $keepHashes
+     * @return array<string, true>
+     */
+    private static function keepSetFor(VaultInterface $vault, array $keepHashes): array
+    {
+        $names = $keepHashes;
+        if (method_exists($vault, 'wireNamesFor')) {
+            $names = $vault->wireNamesFor($keepHashes);
+        }
+
+        $keep = [];
+        foreach ($names as $name) {
+            if (is_string($name)) {
+                $keep[$name] = true;
+            }
+        }
+
+        return $keep;
     }
 
     /**

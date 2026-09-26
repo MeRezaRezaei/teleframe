@@ -15,6 +15,33 @@ use PHPUnit\Framework\TestCase;
  */
 final class SyncUploadQueueTest extends TestCase
 {
+    /** @var list<string> */
+    private array $created = [];
+
+    protected function tearDown(): void
+    {
+        foreach ($this->created as $path) {
+            @unlink($path);
+        }
+        $this->created = [];
+        parent::tearDown();
+    }
+
+    /**
+     * A real file: UploadJob confines source_path to a registered workspace
+     * root, so a payload naming a path that does not exist is refused before
+     * any open — these tests exercise dispatch, not the confinement (that is
+     * UploadJobTest's job).
+     */
+    private function source(): string
+    {
+        $path = tempnam(sys_get_temp_dir(), 'tf-sync-queue-');
+        file_put_contents($path, 'x');
+        $this->created[] = $path;
+
+        return $path;
+    }
+
     public function test_enqueue_dispatches_handler_inline(): void
     {
         $seen = null;
@@ -27,7 +54,7 @@ final class SyncUploadQueueTest extends TestCase
             'bucket' => 'media-pool',
             'name' => 'docs/q3.zip',
             'mode' => 'sealed',
-            'source_path' => '/tmp/up',
+            'source_path' => $this->source(),
             'size' => 10,
         ]);
 
@@ -45,7 +72,7 @@ final class SyncUploadQueueTest extends TestCase
             'bucket' => 'b',
             'name' => 'a.txt',
             'mode' => 'raw',
-            'source_path' => '/tmp/a',
+            'source_path' => $this->source(),
             'size' => 1,
         ]));
     }

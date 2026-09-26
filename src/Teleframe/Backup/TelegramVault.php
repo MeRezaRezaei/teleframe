@@ -28,6 +28,17 @@ use RuntimeException;
  * messages.sendMedia with inputMediaUploadedDocument, messages.sendMes-
  * sage, messages.search, messages.deleteMessages and the upload.getFile
  * download loop.
+ *
+ * MANIFEST TRUST (findings H5 + rollback): the manifest is the index of
+ * the whole set — file tree, per-file chunk order, and the Argon2id salt
+ * — so it is AEAD-sealed under a key derived from the set PASSPHRASE
+ * (VaultCrypto::deriveManifestKey), never from the channel access hash,
+ * which Telegram hands to every account that can SEE the channel and
+ * which therefore authenticates nothing. A vault constructed without a
+ * passphrase cannot read or write manifests and says so, rather than
+ * falling back to a globally computable key. Manifests additionally
+ * carry a monotonic `generation` so a rollback to an older (or forged,
+ * empty) manifest is refused instead of becoming truth.
  */
 final class TelegramVault implements VaultInterface
 {
@@ -49,21 +60,33 @@ final class TelegramVault implements VaultInterface
 
     private const BIG_FILE_THRESHOLD = 10485760; // > 10 MB switches to saveBigFilePart
 
-    private const MANIFEST_STREAM_KEY_CONTEXT = 'teleframe-backup:vault-manifest:v1:';
-
     private const API_KEYS = ['findChannel', 'createChannel', 'uploadBytes', 'sendDocument', 'sendText', 'findMessagesByName', 'deleteMessages', 'listHistoryPage'];
 
     private ?int $channelId = null;
 
     private int $channelAccessHash = 0;
 
+    /** Highest manifest generation this instance has accepted (rollback tripwire). */
+    private int $highestGeneration = 0;
+
+    /** @var array<string, string>|null plaintext chunk sha256 → ciphertext sha256 (the manifest's wire_chunks) */
+    private ?array $wireChunkMap = null;
+
     /**
      * @param  array<string, callable>  $api  injectable teleframe call map; see scopeApi()
+     * @param  string|null  $manifestPassphrase  the set passphrase the manifest key is
+     *                                           derived from. NULL = this vault cannot read or write manifests
+     *                                           (putManifest()/getLatestManifest() throw): there is no secret to
+     *                                           authenticate the index with, and a key taken from the channel would
+     *                                           be one the channel audience already holds.
      *
      * @throws InvalidArgumentException when a required callable is missing
      */
-    public function __construct(private readonly string $setId, private readonly array $api)
-    {
+    public function __construct(
+        private readonly string $setId,
+        private readonly array $api,
+        private readonly ?string $manifestPassphrase = null,
+    ) {
         $missing = [];
         foreach (self::API_KEYS as $key) {
             if (! array_key_exists($key, $this->api)) {
@@ -82,9 +105,9 @@ final class TelegramVault implements VaultInterface
     }
 
     /** Vault over a real scope: the default call map below. */
-    public static function forScope(UserAccountScope $scope, string $setId): self
+    public static function forScope(UserAccountScope $scope, string $setId, ?string $manifestPassphrase = null): self
     {
-        return new self($setId, self::scopeApi($scope));
+        return new self($setId, self::scopeApi($scope), $manifestPassphrase);
     }
 
     /**
@@ -184,11 +207,25 @@ final class TelegramVault implements VaultInterface
         return (string) $msgId;
     }
 
+    /**
+     * Fetch a chunk BY ITS PLAINTEXT CONTENT ADDRESS.
+     *
+     * The document on the wire is named by its CIPHERTEXT hash (see
+     * putChunk), so a manifest written by BackupRunner carries a
+     * `wire_chunks` map (ciphertext sha256 → plaintext sha256) and the
+     * plaintext address is resolved through it. A legacy manifest with no
+     * such map falls back to treating the address as the wire name, which
+     * is exactly how those chunks were uploaded.
+     *
+     * @throws RuntimeException when the chunk is not in the channel
+     */
     public function getChunk(string $hash): string
     {
-        foreach ($this->findEntries($hash) as $entry) {
-            if (($entry['name'] ?? null) === $hash) {
-                $bytes = ($entry['fetch'])($hash);
+        $wire = $this->wireChunkMap()[$hash] ?? $hash;
+
+        foreach ($this->findEntries($wire) as $entry) {
+            if (($entry['name'] ?? null) === $wire) {
+                $bytes = ($entry['fetch'])($wire);
 
                 return is_string($bytes) ? $bytes : throw new RuntimeException("chunk {$hash} fetch did not return bytes");
             }
@@ -197,41 +234,128 @@ final class TelegramVault implements VaultInterface
         throw new RuntimeException("chunk {$hash} not found in channel {$this->setId}");
     }
 
+    /**
+     * The wire (ciphertext) document names for the given PLAINTEXT content
+     * addresses, in the same order. Duck-typed by Pruner so the chunk GC
+     * keeps documents by the name they actually have on the channel.
+     *
+     * @param  list<mixed>  $plainHashes  manifest data: entries are checked, not assumed
+     * @return list<string>
+     */
+    public function wireNamesFor(array $plainHashes): array
+    {
+        $map = $this->wireChunkMap();
+        $names = [];
+        foreach ($plainHashes as $hash) {
+            if (is_string($hash)) {
+                $names[] = $map[$hash] ?? $hash;
+            }
+        }
+
+        return $names;
+    }
+
     public function putManifest(string $json): string
     {
-        // Resolve the channel first so channelAccessHash is available, then
-        // seal the manifest: the on-channel text is marker + base64(XChaCha20-
-        // Poly1305 blob) — the plaintext JSON with its paths and salt never
-        // reaches the channel. A fresh ciphertext header per run means the
-        // manifest posts carry nothing stable to correlate across backups.
+        // Resolve the channel first (so channelAccessHash is validated),
+        // then seal the manifest: the on-channel text is marker +
+        // base64(XChaCha20-Poly1305 blob) — the plaintext JSON with its
+        // paths and salt never reaches the channel. A fresh ciphertext
+        // header per run means the manifest posts carry nothing stable to
+        // correlate across backups.
         $peer = $this->inputPeer();
         $sealed = VaultCrypto::encryptChunk($this->manifestKey(), $json);
         $text = self::MANIFEST_MARKER.base64_encode($sealed);
         $msgId = ($this->api['sendText'])($peer, $text);
+        $this->wireChunkMap = null; // the next manifest rewrites the address map
 
         return (string) $msgId;
     }
 
+    /**
+     * The manifest with the HIGHEST GENERATION wins — not the highest
+     * message id.
+     *
+     * "Highest message id wins" made a rollback undetectable: an attacker
+     * who can post in the channel (or a stale client) could post a forged
+     * EMPTY manifest and, being newest, become the truth. The generation
+     * counter lives INSIDE the sealed blob, so it cannot be forged without
+     * the passphrase, and it is compared across every manifest on the
+     * channel — a manifest that rolls the set back to an older generation
+     * loses to the newer one regardless of which was posted last. A
+     * generation this instance has already accepted and now sees a lower
+     * one is refused outright.
+     */
     public function getLatestManifest(): ?array
     {
-        $latestId = 0;
-        $latestName = null;
-        foreach ($this->findEntries(self::MANIFEST_MARKER) as $entry) {
+        $entries = $this->findEntries(self::MANIFEST_MARKER);
+
+        $newestId = 0;
+        foreach ($entries as $entry) {
             $name = $entry['name'] ?? null;
             if (! is_string($name) || ! str_starts_with($name, self::MANIFEST_MARKER)) {
                 continue; // decoys carrying the marker mid-string are skipped
             }
-            if ((int) $entry['id'] > $latestId) {
-                $latestId = (int) $entry['id'];
-                $latestName = $name;
+            $newestId = max($newestId, (int) ($entry['id'] ?? 0));
+        }
+
+        $best = null;
+        $bestGeneration = -1;
+        $bestId = 0;
+
+        foreach ($entries as $entry) {
+            $name = $entry['name'] ?? null;
+            if (! is_string($name) || ! str_starts_with($name, self::MANIFEST_MARKER)) {
+                continue;
+            }
+            $id = (int) ($entry['id'] ?? 0);
+
+            try {
+                $decoded = $this->openManifest($name);
+            } catch (RuntimeException $e) {
+                // The newest manifest post is unreadable: that IS the current
+                // state, so it fails loud. An older unreadable post is junk
+                // (another set's leftovers, a half-deleted row) and is skipped.
+                if ($id === $newestId) {
+                    throw $e;
+                }
+
+                continue;
+            }
+
+            $generation = is_int($decoded['generation'] ?? null) ? $decoded['generation'] : 0;
+            if ($generation > $bestGeneration || ($generation === $bestGeneration && $id > $bestId)) {
+                $best = $decoded;
+                $bestGeneration = $generation;
+                $bestId = $id;
             }
         }
 
-        if ($latestName === null) {
+        if ($best === null) {
             return null;
         }
 
-        $sealed = base64_decode(substr($latestName, strlen(self::MANIFEST_MARKER)), true);
+        if ($bestGeneration < $this->highestGeneration) {
+            throw new RuntimeException(
+                "manifest generation rollback refused for set {$this->setId}: the channel's newest-generation manifest is "
+                ."generation {$bestGeneration} but generation {$this->highestGeneration} was already accepted",
+            );
+        }
+        $this->highestGeneration = $bestGeneration;
+
+        $this->wireChunkMap = $this->parseWireChunkMap($best);
+
+        return $best;
+    }
+
+    /**
+     * Seal-open one marker payload: base64 → AEAD → JSON. Throws
+     * RuntimeException for a non-base64 payload, a payload sealed under
+     * another key, or non-JSON plaintext.
+     */
+    private function openManifest(string $name): array
+    {
+        $sealed = base64_decode(substr($name, strlen(self::MANIFEST_MARKER)), true);
         if ($sealed === false) {
             throw new RuntimeException('latest manifest payload is not valid base64');
         }
@@ -242,6 +366,49 @@ final class TelegramVault implements VaultInterface
         }
 
         return $decoded;
+    }
+
+    /**
+     * The manifest's plaintext → ciphertext chunk address map, inverted
+     * for getChunk(). Only string→string pairs are trusted; a hostile
+     * manifest can mislabel a document but it cannot forge the AEAD that
+     * carries the map, and a mislabelled document still fails its hash.
+     *
+     * @param  array<string, mixed>  $manifest
+     * @return array<string, string>
+     */
+    private function parseWireChunkMap(array $manifest): array
+    {
+        $wire = $manifest['wire_chunks'] ?? null;
+        if (! is_array($wire)) {
+            return [];
+        }
+
+        $inverted = [];
+        foreach ($wire as $wireHash => $plainHash) {
+            if (is_string($wireHash) && is_string($plainHash)) {
+                $inverted[$plainHash] = $wireHash;
+            }
+        }
+
+        return $inverted;
+    }
+
+    /**
+     * The (cached) plaintext → ciphertext chunk address map of the latest
+     * manifest. A vault with no manifest key throws — there is no manifest
+     * to read, and chunks are addressed through it.
+     *
+     * @return array<string, string>
+     */
+    private function wireChunkMap(): array
+    {
+        if ($this->wireChunkMap === null) {
+            $this->getLatestManifest();
+            $this->wireChunkMap ??= [];
+        }
+
+        return $this->wireChunkMap;
     }
 
     /**
@@ -344,6 +511,21 @@ final class TelegramVault implements VaultInterface
         $this->channelId = (int) $ref['id'];
         $this->channelAccessHash = (int) ($ref['access_hash'] ?? 0);
 
+        // An unresolved access hash is an ERROR, not a degraded default. It
+        // used to flow straight into the manifest key derivation, where 0
+        // produced a globally constant, publicly computable key (H5); a peer
+        // that cannot be addressed is a broken channel, and pretending
+        // otherwise hides it.
+        if ($this->channelAccessHash === 0) {
+            $resolvedId = $this->channelId;
+            $this->channelId = null;
+            $this->channelAccessHash = 0;
+            throw new RuntimeException(
+                "backup channel '{$title}' resolved to id {$resolvedId} with NO access_hash; "
+                .'refusing to address it (and refusing to derive any key from it)',
+            );
+        }
+
         return $this->channelId;
     }
 
@@ -356,16 +538,34 @@ final class TelegramVault implements VaultInterface
     }
 
     /**
-     * 32-byte domain key for AEAD-sealing manifests: a channel-scoped
-     * generic-hash over the access hash, so the sealed manifest key never
-     * depends on the user passphrase (putManifest takes none) yet differs
-     * per backup channel. The access hash is resolved by channelId() (every
-     * caller resolves before sealing/decrypting); access_hash 0 still yields
-     * a deterministic key, just a weaker one.
+     * 32-byte AEAD key for sealing manifests, derived from the set
+     * PASSPHRASE (VaultCrypto::deriveManifestKey).
+     *
+     * WHY NOT THE ACCESS HASH. This used to be
+     * `sodium_crypto_generichash(CONTEXT . $channelAccessHash)` — with the
+     * KEY ARGUMENT DEFAULTED TO "", i.e. an UNKEYED public hash function,
+     * so the AEAD key was BLAKE2b("teleframe-backup:vault-manifest:v1:"
+     * . access_hash): computable by anyone. Telegram hands that access_hash
+     * to every account that can SEE the channel, and this very class reads
+     * it at scopeApi()'s findChannel — the manifest's own audience already
+     * has the value protecting the manifest (which carries the file tree,
+     * the per-file chunk order and the Argon2id salt: a fully indexed
+     * plaintext oracle and an offline KDF target for anyone who can list
+     * the channel). An unresolved access hash made it worse: a
+     * hardcoded, globally constant key. A secret must come from something
+     * the adversary does NOT have, so it comes from the passphrase, and a
+     * missing passphrase throws instead of degrading to a public key.
      */
     private function manifestKey(): string
     {
-        return sodium_crypto_generichash(self::MANIFEST_STREAM_KEY_CONTEXT.$this->channelAccessHash);
+        if ($this->manifestPassphrase === null || $this->manifestPassphrase === '') {
+            throw new RuntimeException(
+                "backup set '{$this->setId}' has no manifest passphrase: the manifest index cannot be sealed or read "
+                .'without a secret (construct the vault with one — TelegramVault::forScope($scope, $setId, $passphrase))',
+            );
+        }
+
+        return VaultCrypto::deriveManifestKey($this->setId, $this->manifestPassphrase);
     }
 
     /**

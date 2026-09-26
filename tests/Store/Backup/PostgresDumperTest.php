@@ -122,4 +122,38 @@ final class PostgresDumperTest extends TestCase
 
         self::assertSame('pg_dump (PostgreSQL) 16.3', (new PostgresDumper($runner))->probe());
     }
+
+    /**
+     * probe() must not resolve or execute a binary through the CURRENT
+     * WORKING DIRECTORY.
+     *
+     * is_executable('pg_dump') checks the RELATIVE name against the CWD, so a
+     * pg_dump dropped in the process CWD was preferred over the system one and
+     * then executed — with PGPASSWORD/MYSQL_PWD in its child env. With a
+     * relative PATH entry ('.') the exploit is complete: posix_spawn resolves
+     * the bare name through that entry and runs the decoy. The lookup is now a
+     * PATH walk over ABSOLUTE entries only.
+     */
+    public function test_a_working_directory_binary_is_never_resolved_or_executed(): void
+    {
+        $cwd = getcwd();
+        $previousPath = getenv('PATH');
+        $decoy = $cwd.DIRECTORY_SEPARATOR.'pg_dump';
+        $marker = $cwd.DIRECTORY_SEPARATOR.'tf-decoy-was-executed';
+
+        file_put_contents($decoy, "#!/bin/sh\ntouch ".$marker."\necho 'attacker 9.9.9'\n");
+        chmod($decoy, 0o755);
+        putenv('PATH=.'); // the relative entry that makes the CWD resolvable
+
+        try {
+            // No runner injected: this is the raw path, the one that resolves
+            // and executes the binary itself.
+            self::assertNull((new PostgresDumper)->probe(), 'a CWD pg_dump must not be found');
+            self::assertFileDoesNotExist($marker, 'the decoy must never have been executed');
+        } finally {
+            @unlink($decoy);
+            @unlink($marker);
+            putenv($previousPath === false ? 'PATH' : 'PATH='.$previousPath);
+        }
+    }
 }

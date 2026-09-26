@@ -25,6 +25,13 @@ use RuntimeException;
  *
  * Parsing uses zero regex: the marker is peeled with str_starts_with,
  * the fence with line-based scanning.
+ *
+ * TRUST: this is still a plain, editable chat message — the marker makes a
+ * message RECOGNISABLE, it does not make it authentic. Authenticity lives
+ * in the manifest body: canonical chunk order (ObjectManifest) plus, for
+ * sealed objects, the keyed `mac` field (Store\ManifestMac). Raw objects
+ * carry no key and therefore no mac; their guarantee is the whole-object
+ * sha256 StoreService compares the assembled bytes against.
  */
 final class MetadataMessage
 {

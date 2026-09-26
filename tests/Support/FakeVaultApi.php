@@ -27,6 +27,9 @@ final class FakeVaultApi
     /** @var array<string, int> channel title → id */
     private array $channels = [];
 
+    /** @var array<string, int> channel title → access hash (0 = never resolved) */
+    private array $accessHashes = [];
+
     /** @var array<int, list<array{id: int, name: string, is_text: bool}>> channel id → messages, oldest first */
     private array $messages = [];
 
@@ -48,8 +51,23 @@ final class FakeVaultApi
         $id = $this->nextChannelId++;
         $this->channels[$title] = $id;
         $this->messages[$id] = [];
+        $this->accessHashes[$title] = 4242;
 
         return $id;
+    }
+
+    /**
+     * Make an EXISTING channel report access_hash 0 — the unresolved-hash
+     * case the vault must refuse rather than derive a (globally constant)
+     * key from.
+     */
+    public function addChannelWithoutAccessHash(int $channelId): void
+    {
+        foreach ($this->channels as $title => $id) {
+            if ($id === $channelId) {
+                $this->accessHashes[$title] = 0;
+            }
+        }
     }
 
     /** Post a raw text message (already in the channel, not via the vault). */
@@ -87,14 +105,14 @@ final class FakeVaultApi
                 $this->calls[] = ['call' => 'findChannel', 'args' => [$title]];
 
                 return isset($this->channels[$title])
-                    ? ['id' => $this->channels[$title], 'access_hash' => 4242]
+                    ? ['id' => $this->channels[$title], 'access_hash' => $this->accessHashes[$title] ?? 0]
                     : null;
             },
             'createChannel' => function (string $title, string $about): array {
                 $this->calls[] = ['call' => 'createChannel', 'args' => [$title, $about]];
                 $id = $this->addChannel($title);
 
-                return ['id' => $id, 'access_hash' => 4242];
+                return ['id' => $id, 'access_hash' => $this->accessHashes[$title] ?? 4242];
             },
             'uploadBytes' => function (string $name, string $bytes): array {
                 $this->calls[] = ['call' => 'uploadBytes', 'args' => [$name, $bytes]];
@@ -128,7 +146,7 @@ final class FakeVaultApi
                     if (count($entries) >= $limit) {
                         break;
                     }
-                    if (!str_contains($message['name'], $namePrefix)) {
+                    if (! str_contains($message['name'], $namePrefix)) {
                         continue; // deliberately loose: vault-side detection must filter
                     }
                     $entries[] = $this->entryOf($message);
@@ -158,7 +176,7 @@ final class FakeVaultApi
                 $key = $peer['channel_id'] ?? 0;
                 $this->messages[$key] = array_values(array_filter(
                     $this->messages[$key] ?? [],
-                    static fn (array $message): bool => !in_array($message['id'], $ids, true),
+                    static fn (array $message): bool => ! in_array($message['id'], $ids, true),
                 ));
 
                 return ['_' => 'updates.affectedMessages', 'pts' => 1, 'pts_count' => count($ids)];
@@ -185,7 +203,7 @@ final class FakeVaultApi
                 if ($message['is_text']) {
                     throw new RuntimeException("message {$message['id']} carries no document");
                 }
-                if (!isset($this->documents[$name])) {
+                if (! isset($this->documents[$name])) {
                     throw new RuntimeException("no document named {$name}");
                 }
 

@@ -21,6 +21,8 @@ use RuntimeException;
  */
 final class TelegramVaultTest extends TestCase
 {
+    private const PASSPHRASE = 'correct horse battery staple';
+
     // vendor/ is a symlink to the main tree: pin this tree's (fixed)
     // TelegramVault sources before any test body autoloads them.
     public static function setUpBeforeClass(): void
@@ -44,7 +46,7 @@ final class TelegramVaultTest extends TestCase
     public function test_channel_created_when_missing_then_cached(): void
     {
         $api = new FakeVaultApi;
-        $vault = new TelegramVault('set1', $api->map());
+        $vault = new TelegramVault('set1', $api->map(), self::PASSPHRASE);
 
         $msgId = $vault->putManifest('{"version":1}');
 
@@ -62,7 +64,7 @@ final class TelegramVaultTest extends TestCase
     {
         $api = new FakeVaultApi;
         $api->addChannel('teleframe-backup:set1');
-        $vault = new TelegramVault('set1', $api->map());
+        $vault = new TelegramVault('set1', $api->map(), self::PASSPHRASE);
 
         $vault->putChunk('hash-a', 'bytes-a');
 
@@ -79,7 +81,7 @@ final class TelegramVaultTest extends TestCase
     public function test_chunk_roundtrip_uploads_named_by_hash(): void
     {
         $api = new FakeVaultApi;
-        $vault = new TelegramVault('set1', $api->map());
+        $vault = new TelegramVault('set1', $api->map(), self::PASSPHRASE);
 
         $msgId = $vault->putChunk('hash-a', 'bytes-a');
 
@@ -100,7 +102,7 @@ final class TelegramVaultTest extends TestCase
         $channelId = $api->addChannel('teleframe-backup:set1');
         $api->postDocument($channelId, 'hash-a-v2', 'other bytes');
 
-        $vault = new TelegramVault('set1', $api->map());
+        $vault = new TelegramVault('set1', $api->map(), self::PASSPHRASE);
 
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('hash-a');
@@ -111,7 +113,7 @@ final class TelegramVaultTest extends TestCase
     public function test_manifest_latest_wins(): void
     {
         $api = new FakeVaultApi;
-        $vault = new TelegramVault('set1', $api->map());
+        $vault = new TelegramVault('set1', $api->map(), self::PASSPHRASE);
 
         $vault->putManifest('{"version":1}');
         $vault->putManifest('{"version":2}');
@@ -133,7 +135,7 @@ final class TelegramVaultTest extends TestCase
 
         // Real manifest first, then a HIGHER-id decoy with the marker NOT at
         // position 0: only vault-side str_starts_with can keep it out.
-        $vault = new TelegramVault('set1', $api->map());
+        $vault = new TelegramVault('set1', $api->map(), self::PASSPHRASE);
         $vault->putManifest('{"version":2}');
         $api->postText($channelId, 'noteTBMANIFEST1:'.base64_encode('{"version":9}'));
 
@@ -150,7 +152,7 @@ final class TelegramVaultTest extends TestCase
         $channelId = $api->addChannel('teleframe-backup:set1');
         $api->postDocument($channelId, 'hash-a', 'bytes-a');
 
-        $vault = new TelegramVault('set1', $api->map());
+        $vault = new TelegramVault('set1', $api->map(), self::PASSPHRASE);
 
         self::assertNull($vault->getLatestManifest());
     }
@@ -161,7 +163,7 @@ final class TelegramVaultTest extends TestCase
         $channelId = $api->addChannel('teleframe-backup:set1');
         $api->postText($channelId, 'TBMANIFEST1:not-base64-json!!');
 
-        $vault = new TelegramVault('set1', $api->map());
+        $vault = new TelegramVault('set1', $api->map(), self::PASSPHRASE);
 
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('not valid base64');
@@ -175,7 +177,7 @@ final class TelegramVaultTest extends TestCase
         $channelId = $api->addChannel('teleframe-backup:set1');
         $api->postText($channelId, 'TBMANIFEST1:'.base64_encode('{"version":1}'));
 
-        $vault = new TelegramVault('set1', $api->map());
+        $vault = new TelegramVault('set1', $api->map(), self::PASSPHRASE);
 
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('Decryption failed');
@@ -204,7 +206,7 @@ final class TelegramVaultTest extends TestCase
         foreach (range(1, 150) as $i) {
             $api->postDocument($channelId, 'hash-'.str_pad((string) $i, 3, '0', STR_PAD_LEFT), 'bytes-'.$i);
         }
-        $vault = new TelegramVault('set1', $api->map());
+        $vault = new TelegramVault('set1', $api->map(), self::PASSPHRASE);
 
         self::assertCount(100, $vault->findMessagesByName(''), 'SEARCH_LIMIT still caps the search-backed listing (find path)');
         $entries = $vault->listAllEntries();
@@ -224,7 +226,7 @@ final class TelegramVaultTest extends TestCase
         $api->postDocument($channelId, 'hash-a', 'bytes-a');
         $api->postDocument($channelId, 'hash-b', 'bytes-b');
 
-        $vault = new TelegramVault('set1', $api->map());
+        $vault = new TelegramVault('set1', $api->map(), self::PASSPHRASE);
         $vault->putManifest('{"version":1}');
         $names = array_column($vault->findMessagesByName(''), 'name');
 
@@ -240,7 +242,7 @@ final class TelegramVaultTest extends TestCase
         $api->postDocument($channelId, 'hash-a', 'bytes-a');
         $api->postDocument($channelId, 'hash-b', 'bytes-b');
 
-        $vault = new TelegramVault('set1', $api->map());
+        $vault = new TelegramVault('set1', $api->map(), self::PASSPHRASE);
 
         $ids = [];
         foreach ($vault->findMessagesByName('') as $entry) {
@@ -266,7 +268,7 @@ final class TelegramVaultTest extends TestCase
     public function test_delete_is_idempotent_for_absent_names(): void
     {
         $api = new FakeVaultApi;
-        $vault = new TelegramVault('set1', $api->map());
+        $vault = new TelegramVault('set1', $api->map(), self::PASSPHRASE);
 
         $vault->delete('never-stored-hash');
 

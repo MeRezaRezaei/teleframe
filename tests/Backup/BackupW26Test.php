@@ -65,7 +65,7 @@ final class BackupW26Test extends TestCase
     public function test_manifest_posts_never_embed_plaintext_paths_or_salt(): void
     {
         $api = new FakeVaultApi;
-        $vault = new TelegramVault('set1', $api->map());
+        $vault = new TelegramVault('set1', $api->map(), 'correct horse');
 
         $salt = bin2hex(VaultCrypto::newSalt());
         $manifest = [
@@ -95,7 +95,7 @@ final class BackupW26Test extends TestCase
     public function test_identical_manifest_posts_encode_differently(): void
     {
         $api = new FakeVaultApi;
-        $vault = new TelegramVault('set1', $api->map());
+        $vault = new TelegramVault('set1', $api->map(), 'correct horse');
 
         $vault->putManifest('{"version":1}');
         $vault->putManifest('{"version":1}');
@@ -113,7 +113,7 @@ final class BackupW26Test extends TestCase
     {
         $api = new FakeVaultApi;
         $channelId = $api->addChannel('teleframe-backup:set1');
-        $vault = new TelegramVault('set1', $api->map());
+        $vault = new TelegramVault('set1', $api->map(), 'correct horse');
 
         $vault->putManifest('{"version":1}');
         $text = $this->callsOf($api, 'sendText')[0]['args'][1];
@@ -131,7 +131,7 @@ final class BackupW26Test extends TestCase
     public function test_chunk_image_on_channel_keeps_hash_file_name_but_not_hash_caption(): void
     {
         $api = new FakeVaultApi;
-        $vault = new TelegramVault('set1', $api->map());
+        $vault = new TelegramVault('set1', $api->map(), 'correct horse');
 
         $vault->putChunk('hash-a', 'bytes-a');
         $send = $this->callsOf($api, 'sendDocument')[0];

@@ -259,18 +259,18 @@ final class PostgresDumper implements DatabaseDumper
     }
 
     /**
-     * Exec-safe binary lookup: cwd-relative is_executable first, then a
-     * PATH walk. Null = no usable pg_dump on this host.
+     * Exec-safe binary lookup: a PATH walk ONLY, and every PATH entry must be
+     * an ABSOLUTE directory. A relative name (or a relative PATH entry such as
+     * `.` or `bin`) is what makes this exec-safe: is_executable('pg_dump')
+     * resolves against the CURRENT WORKING DIRECTORY, so anyone who can drop
+     * a file in the process CWD could get their own binary preferred over the
+     * system one. Null = no usable pg_dump on this host.
      */
     private function resolveBinary(): ?string
     {
-        if (is_executable(self::BINARY)) {
-            return self::BINARY;
-        }
-
         $path = (string) getenv('PATH');
         foreach (explode(PATH_SEPARATOR, $path) as $dir) {
-            if ($dir === '') {
+            if ($dir === '' || ! $this->isAbsolute($dir)) {
                 continue;
             }
             $candidate = rtrim($dir, '/\\').DIRECTORY_SEPARATOR.self::BINARY;
@@ -280,6 +280,16 @@ final class PostgresDumper implements DatabaseDumper
         }
 
         return null;
+    }
+
+    /** Whether a PATH entry is absolute (Windows drive/UNC or a leading /). */
+    private function isAbsolute(string $dir): bool
+    {
+        if (str_starts_with($dir, '/') || str_starts_with($dir, '\\\\')) {
+            return true;
+        }
+
+        return strlen($dir) > 1 && $dir[1] === ':';
     }
 
     /** The spool file's observed byte size after the dump (fallback 0). */

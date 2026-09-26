@@ -21,12 +21,26 @@ use Throwable;
  * the vault's CURRENT manifest → upload unique chunks → post the new
  * manifest LAST (plan Phase 4: manifest-first restore, no server index).
  *
- * Chunk keys are the PLAINTEXT sha256 from Chunker, deliberately not a
- * ciphertext hash: secretstream encryption is non-deterministic (fresh
- * random header per call), so ciphertext addressing would defeat cross-run
- * dedup. A stable plaintext key + a per-set salt reused from the latest
- * manifest keep chunk hashes identical across runs, making "second
- * unchanged run uploads nothing" structurally true.
+ * Two addresses per chunk, and the distinction is the point:
+ *
+ *  - The PLAINTEXT sha256 (Chunker) is the content address used for
+ *    DEDUPLICATION and recorded in the manifest's `files[].chunks` /
+ *    `chunk_hashes`. secretstream encryption is non-deterministic (a fresh
+ *    random header per call), so ciphertext addressing would defeat
+ *    cross-run dedup — but the plaintext address must never appear on the
+ *    CHANNEL, because a document named by its plaintext hash is a
+ *    block-level chosen-plaintext confirmation oracle for anyone who can
+ *    list the channel, at public 4 MiB chunk boundaries. (TStore has
+ *    always documented this: ObjectManifest carries wire_sha256 for exactly
+ *    this reason.)
+ *  - The CIPHERTEXT sha256 is the wire/document name. The mapping
+ *    ciphertext → plaintext travels in `wire_chunks` INSIDE the sealed
+ *    manifest, so the address book is as protected as the file tree and
+ *    the KDF salt beside it.
+ *
+ * The manifest also carries a monotonic `generation`: TelegramVault reads
+ * the highest generation rather than the newest message id, so a rollback
+ * to an older manifest loses instead of becoming truth.
  */
 final class BackupRunner
 {
@@ -148,10 +162,16 @@ LUA;
         }
 
         try {
-            $salt = self::saltForSet($vault);
+            $previous = $vault->getLatestManifest();
+            $salt = self::saltForSet($previous);
             $key = VaultCrypto::deriveKey($passphrase, $salt);
 
-            $known = self::previousChunkHashes($vault);
+            $known = self::previousChunkHashes($previous);
+            // Ciphertext → plaintext address book, carried forward so a
+            // chunk skipped as already-stored keeps its wire name in the new
+            // manifest (its ciphertext is not recomputed — and could not be,
+            // encryption is non-deterministic).
+            $wireChunks = self::previousWireChunks($previous);
 
             $files = [];
             $chunkHashes = [];
@@ -179,7 +199,12 @@ LUA;
                         continue;
                     }
 
-                    $vault->putChunk($hash, VaultCrypto::encryptChunk($key, $chunk['data']));
+                    // Seal first, then name the document by the CIPHERTEXT:
+                    // the plaintext address must never be a name on the wire.
+                    $cipher = VaultCrypto::encryptChunk($key, $chunk['data']);
+                    $wireHash = hash('sha256', $cipher);
+                    $vault->putChunk($wireHash, $cipher);
+                    $wireChunks[$wireHash] = $hash;
                     $known[$hash] = true;
                     $uploaded++;
                 }
@@ -190,10 +215,12 @@ LUA;
             $manifest = [
                 'version' => self::MANIFEST_VERSION,
                 'set' => $setId,
+                'generation' => self::nextGeneration($previous),
                 'salt' => bin2hex($salt),
                 'created' => gmdate('c'),
                 'files' => $files,
                 'chunk_hashes' => array_keys($chunkHashes),
+                'wire_chunks' => $wireChunks,
             ];
 
             $vault->putManifest(
@@ -410,10 +437,11 @@ LUA;
      * Stable per-set salt: reuse the latest manifest's salt when present so
      * the derived key — and therefore every chunk hash — stays identical
      * across runs; otherwise mint a fresh one for this new set.
+     *
+     * @param  array<string, mixed>|null  $manifest
      */
-    private static function saltForSet(VaultInterface $vault): string
+    private static function saltForSet(?array $manifest): string
     {
-        $manifest = $vault->getLatestManifest();
         $saltHex = is_array($manifest) ? ($manifest['salt'] ?? null) : null;
 
         if (is_string($saltHex) && strlen($saltHex) === 32 && ctype_xdigit($saltHex)) {
@@ -424,11 +452,50 @@ LUA;
     }
 
     /**
+     * Next generation: strictly greater than the latest manifest's, so the
+     * set only ever moves forward. A manifest with no (or a non-integer)
+     * generation is a legacy v1 set and counts as generation 0.
+     *
+     * @param  array<string, mixed>|null  $manifest
+     */
+    private static function nextGeneration(?array $manifest): int
+    {
+        $current = is_array($manifest) ? ($manifest['generation'] ?? null) : null;
+
+        return (is_int($current) && $current > 0 ? $current : 0) + 1;
+    }
+
+    /**
+     * The previous manifest's ciphertext → plaintext chunk address book,
+     * carried into the new manifest. Non-string pairs are dropped rather
+     * than trusted (the manifest is data, whatever sealed it).
+     *
+     * @param  array<string, mixed>|null  $manifest
+     * @return array<string, string>
+     */
+    private static function previousWireChunks(?array $manifest): array
+    {
+        $wire = is_array($manifest) ? ($manifest['wire_chunks'] ?? null) : null;
+        if (! is_array($wire)) {
+            return [];
+        }
+
+        $carried = [];
+        foreach ($wire as $wireHash => $plainHash) {
+            if (is_string($wireHash) && is_string($plainHash)) {
+                $carried[$wireHash] = $plainHash;
+            }
+        }
+
+        return $carried;
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $manifest
      * @return array<string, true>
      */
-    private static function previousChunkHashes(VaultInterface $vault): array
+    private static function previousChunkHashes(?array $manifest): array
     {
-        $manifest = $vault->getLatestManifest();
         $hashes = is_array($manifest) ? ($manifest['chunk_hashes'] ?? null) : null;
         if (! is_array($hashes)) {
             return [];

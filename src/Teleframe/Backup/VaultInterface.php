@@ -14,14 +14,24 @@ namespace MeRezaRezaei\Teleframe\Backup;
 interface VaultInterface
 {
     /**
-     * Store encrypted chunk bytes under their ciphertext hash.
+     * Store encrypted chunk bytes under their CIPHERTEXT hash.
+     *
+     * The name on the wire is never the plaintext content address: a
+     * document named by its plaintext hash confirms a chosen plaintext to
+     * anyone who can list the channel, at public chunk boundaries. The
+     * ciphertext → plaintext mapping lives inside the sealed manifest
+     * (BackupRunner's `wire_chunks`).
      *
      * @return string message id of the stored chunk document
      */
     public function putChunk(string $hash, string $bytes): string;
 
     /**
-     * Fetch chunk bytes previously stored under $hash.
+     * Fetch chunk bytes by their PLAINTEXT content address — the address
+     * the manifest records — resolving it to the ciphertext name the
+     * document was actually stored under. A manifest written before the
+     * ciphertext-addressing change carries no address map, and there the
+     * two are the same string.
      *
      * @throws \RuntimeException when the chunk is not in the vault
      */
@@ -29,13 +39,18 @@ interface VaultInterface
 
     /**
      * Post a manifest JSON document; manifests form an ordered stack.
+     * Implementations that talk to an untrusted channel MUST authenticate
+     * the manifest with a secret the channel audience does not hold — the
+     * manifest carries the file tree, the chunk order and the KDF salt.
      *
      * @return string message id of the manifest message
      */
     public function putManifest(string $json): string;
 
     /**
-     * Decoded most-recent manifest.
+     * Decoded most-recent manifest. "Most recent" means highest
+     * `generation` (monotonic, inside the sealed body), not highest
+     * message id, so a rollback cannot become truth.
      *
      * @return array<string, mixed>|null null when no manifest was posted yet
      */

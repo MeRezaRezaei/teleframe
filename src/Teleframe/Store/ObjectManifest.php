@@ -21,6 +21,30 @@ use RuntimeException;
  * sealed document must be named by its ciphertext, never by plaintext
  * (naming a sealed doc by its plaintext hash would leak presence).
  * raw chunks omit wire_sha256 — the doc is named by plaintext hash.
+ *
+ * TRUST (the manifest is a plain chat message anyone who can post in the
+ * bucket can EDIT, so a parser that merely accepts well-formed JSON is
+ * not a trust boundary — see finding H4):
+ *
+ *  1. fromArray() REFUSES a chunk list whose `n` values are not exactly
+ *     0..count-1 in ascending order. A reordered / gapped / duplicated
+ *     chunk list is the one corruption every per-chunk check still
+ *     accepts (each chunk is fetched, decrypted and hashed against the
+ *     SAME unauthenticated expectation, so a reordering passes them all),
+ *     so it is rejected at parse time rather than tolerated.
+ *  2. `mac` (optional, sealed objects only) is a KEYED BLAKE2b over the
+ *     canonical manifest body, keyed by the object's own derived key —
+ *     see ManifestMac. Raw objects carry no key and therefore no mac;
+ *     they are integrity-checked (whole-object sha256) but not
+ *     authenticated, which is the honest limit of keyless storage.
+ *     A mac is NEVER derived from a value the channel audience already
+ *     holds (an access hash, a channel id, a message id): such a value
+ *     is public to the attacker, so it authenticates nothing.
+ *
+ * COMPATIBILITY: `mac` is optional in the shape, so a v2 manifest parses
+ * either way, but a SEALED manifest without one is refused at read time
+ * (StoreService::assertManifestAuthenticated) — it predates this field and
+ * nothing can vouch for it. Re-put the object to mint one.
  */
 final class ObjectManifest
 {
@@ -42,6 +66,7 @@ final class ObjectManifest
         private readonly ?string $saltHex,
         private readonly string $created,
         array $chunks,
+        private readonly ?string $macHex = null,
     ) {
         $this->chunks = $chunks;
     }
@@ -57,6 +82,7 @@ final class ObjectManifest
         string $mime,
         ?string $saltHex,
         array $chunks,
+        ?string $macHex = null,
     ): self {
         if ($name === '') {
             throw new InvalidArgumentException('object name must be non-empty');
@@ -71,8 +97,32 @@ final class ObjectManifest
             throw new InvalidArgumentException('raw objects carry no salt');
         }
         self::assertHex64($sha256, 'sha256');
+        if ($macHex !== null) {
+            self::assertHex64($macHex, 'mac');
+        }
+        self::assertChunkOrder($chunks);
 
-        return new self($name, $size, $sha256, $mode, $mime, $saltHex, gmdate('c'), $chunks);
+        return new self($name, $size, $sha256, $mode, $mime, $saltHex, gmdate('c'), $chunks, $macHex);
+    }
+
+    /**
+     * The same manifest with its keyed MAC attached. The MAC is computed
+     * over the body WITHOUT the mac field (ManifestMac::compute), so
+     * attaching it afterwards is not circular.
+     */
+    public function withMac(?string $macHex): self
+    {
+        return new self(
+            $this->name,
+            $this->size,
+            $this->sha256,
+            $this->mode,
+            $this->mime,
+            $this->saltHex,
+            $this->created,
+            $this->chunks,
+            $macHex,
+        );
     }
 
     /**
@@ -96,6 +146,7 @@ final class ObjectManifest
         $salt = $data['salt'] ?? null;
         $created = $data['created'] ?? null;
         $chunks = $data['chunks'] ?? null;
+        $mac = $data['mac'] ?? null;
 
         if (! is_string($name) || $name === '') {
             throw new RuntimeException('manifest name requires a non-empty string');
@@ -137,6 +188,17 @@ final class ObjectManifest
                 : ['n' => $chunk['n'], 'size' => $chunk['size'], 'sha256' => $hash, 'wire_sha256' => $wire];
         }
 
+        if ($mac !== null && (! is_string($mac) || ! self::isHex64($mac))) {
+            throw new RuntimeException('manifest mac requires hex64');
+        }
+
+        // Refuse a reordered / gapped / duplicated chunk list HERE, at parse
+        // time. Reordering is the one corruption every per-chunk check still
+        // accepts: each chunk is fetched and hashed against the expectation
+        // carried by this very (unauthenticated) manifest, so a swapped `n`
+        // passes all of them while the restored object is silently wrong.
+        self::assertChunkOrder($parsed);
+
         if ($mode === self::MODE_SEALED && (! is_string($salt) || $salt === '')) {
             throw new RuntimeException('sealed manifest requires a salt');
         }
@@ -144,7 +206,7 @@ final class ObjectManifest
             throw new RuntimeException('raw manifest carries no salt');
         }
 
-        return new self($name, $size, $sha256, $mode, $mime, is_string($salt) ? $salt : null, $created, $parsed);
+        return new self($name, $size, $sha256, $mode, $mime, is_string($salt) ? $salt : null, $created, $parsed, is_string($mac) ? $mac : null);
     }
 
     public function name(): string
@@ -175,6 +237,12 @@ final class ObjectManifest
     public function saltHex(): ?string
     {
         return $this->saltHex;
+    }
+
+    /** The keyed manifest MAC, or null for a raw (keyless) manifest. */
+    public function macHex(): ?string
+    {
+        return $this->macHex;
     }
 
     public function created(): string
@@ -230,8 +298,38 @@ final class ObjectManifest
         if ($this->saltHex !== null) {
             $data['salt'] = $this->saltHex;
         }
+        if ($this->macHex !== null) {
+            $data['mac'] = $this->macHex;
+        }
 
         return $data;
+    }
+
+    /**
+     * Chunk `n` must be exactly 0..count-1, ascending, with no gap and no
+     * repeat. Enforced on BOTH construction and parse, because the chunk
+     * list is the one part of the manifest every per-chunk verification
+     * takes its expectations FROM.
+     *
+     * @param  list<mixed>  $chunks  deliberately UNTYPED rows: this runs on
+     *                               data decoded from an editable chat message,
+     *                               so the row shape is asserted here rather
+     *                               than assumed by a PHPDoc
+     */
+    private static function assertChunkOrder(array $chunks): void
+    {
+        $position = 0;
+        foreach ($chunks as $chunk) {
+            $n = is_array($chunk) ? ($chunk['n'] ?? null) : null;
+            if ($n !== $position) {
+                throw new RuntimeException(
+                    'manifest chunk order must be exactly 0..'.(count($chunks) - 1).' in ascending order; '
+                    .'got n='.(is_int($n) ? $n : 'non-int').' at position '.$position
+                    .' (a reordered, gapped or duplicated chunk list is refused, not tolerated)',
+                );
+            }
+            $position++;
+        }
     }
 
     private static function assertHex64(string $value, string $field): void

@@ -10,13 +10,19 @@ use RuntimeException;
 /**
  * Staleness / availability spot-check for a vault (plan Phase 4).
  *
- * verify() is deliberately KEYLESS: it samples N chunk hashes from the
- * latest manifest, re-downloads each, and counts a chunk ok when it is
- * available AND non-empty. Integrity is NOT re-proven here — it is
- * structural: every chunk is a single-message secretstream sealed with
- * TAG_FINAL, so any truncation/tampering fails loud at RESTORE time in
- * VaultCrypto::decryptChunk. This keeps the cheap routine check (run from
- * cron, no secrets on disk) separate from the expensive one.
+ * verify() is KEYLESS — it samples N chunks from the latest manifest and
+ * re-downloads each — but it is NOT integrity-blind. Documents are named
+ * by their CIPHERTEXT hash and the manifest carries the ciphertext →
+ * plaintext address book, so a keyless reader can still PROVE the bytes it
+ * fetched are the bytes the (sealed) manifest names: sha256(fetched) must
+ * equal that wire hash. A mismatch is reported as `corrupt` and is never
+ * counted as `ok`; a verifier that reports tampered data as ok is worse
+ * than no verifier, because its result is believed.
+ *
+ * A LEGACY manifest (pre-ciphertext-addressing: no `wire_chunks`, chunks
+ * named by their plaintext hash) gives a keyless reader nothing to compare
+ * against; those samples stay availability-only and are counted in
+ * `checked` — full integrity for them is verifyWithKey()'s job.
  *
  * verifyWithKey() upgrades the check when the passphrase is at hand:
  * full decrypt + plaintext sha256 comparison against the chunk's content
@@ -29,16 +35,20 @@ use RuntimeException;
 final class Verifier
 {
     /**
-     * Availability-only verification (no passphrase).
+     * Keyless verification: availability PLUS ciphertext-address integrity
+     * wherever the manifest provides an address to check against.
      *
-     * @param callable(list<string> $hashes, int $n): list<string>|null $rng
-     * @return array{checked: int, ok: int, missing: int}
+     * @param  callable(list<string> $hashes, int $n): list<string>|null  $rng
+     * @return array{checked: int, ok: int, missing: int, corrupt: int}
      */
     public static function verify(VaultInterface $vault, int $sampleN = 5, ?callable $rng = null): array
     {
         $sample = self::sample($vault, $sampleN, $rng);
+        $wire = self::wireChunkMap($sample->manifest);
+
         $ok = 0;
         $missing = 0;
+        $corrupt = 0;
 
         foreach ($sample->hashes as $hash) {
             try {
@@ -48,14 +58,24 @@ final class Verifier
 
                 continue;
             }
+
+            $expectedWire = $wire[$hash] ?? null;
+            if ($expectedWire !== null && ! hash_equals($expectedWire, hash('sha256', $bytes))) {
+                // Present, plausible, and NOT the bytes the manifest names:
+                // corruption or tampering, never availability.
+                $corrupt++;
+
+                continue;
+            }
+
             if ($bytes !== '') {
                 $ok++;
+            } else {
+                $corrupt++;
             }
-            // present but empty: counted in `checked` only — ok + missing
-            // < checked is the signal to look closer (verifyWithKey).
         }
 
-        return ['checked' => count($sample->hashes), 'ok' => $ok, 'missing' => $missing];
+        return ['checked' => count($sample->hashes), 'ok' => $ok, 'missing' => $missing, 'corrupt' => $corrupt];
     }
 
     /**
@@ -63,7 +83,7 @@ final class Verifier
      * salt, decrypt every sampled chunk and compare sha256(plaintext)
      * against its content address.
      *
-     * @param callable(list<string> $hashes, int $n): list<string>|null $rng
+     * @param  callable(list<string> $hashes, int $n): list<string>|null  $rng
      * @return array{checked: int, ok: int, missing: int, corrupt: int}
      */
     public static function verifyWithKey(VaultInterface $vault, string $passphrase, int $sampleN = 5, ?callable $rng = null): array
@@ -71,7 +91,7 @@ final class Verifier
         $sample = self::sample($vault, $sampleN, $rng);
 
         $saltHex = $sample->manifest['salt'] ?? null;
-        if (!is_string($saltHex) || strlen($saltHex) !== 32 || !ctype_xdigit($saltHex)) {
+        if (! is_string($saltHex) || strlen($saltHex) !== 32 || ! ctype_xdigit($saltHex)) {
             throw new RuntimeException('manifest is malformed: missing or invalid salt');
         }
 
@@ -109,15 +129,41 @@ final class Verifier
     }
 
     /**
+     * The manifest's plaintext → ciphertext chunk address map (only
+     * string→string pairs are trusted; the manifest is data whatever
+     * sealed it). Empty for a legacy manifest, which then gets the
+     * availability-only treatment.
+     *
+     * @param  array<string, mixed>  $manifest
+     * @return array<string, string>
+     */
+    private static function wireChunkMap(array $manifest): array
+    {
+        $wire = $manifest['wire_chunks'] ?? null;
+        if (! is_array($wire)) {
+            return [];
+        }
+
+        $inverted = [];
+        foreach ($wire as $wireHash => $plainHash) {
+            if (is_string($wireHash) && is_string($plainHash)) {
+                $inverted[$plainHash] = $wireHash;
+            }
+        }
+
+        return $inverted;
+    }
+
+    /**
      * Chunk hashes + the manifest they came from, sampled down to $sampleN.
      *
-     * @param callable(list<string>, int): list<string>|null $rng
+     * @param  callable(list<string>, int): list<string>|null  $rng
      * @return object{hashes: list<string>, manifest: array<string, mixed>}
      */
     private static function sample(VaultInterface $vault, int $sampleN, ?callable $rng): object
     {
         if ($sampleN < 1) {
-            throw new InvalidArgumentException('sampleN must be at least 1, got ' . $sampleN);
+            throw new InvalidArgumentException('sampleN must be at least 1, got '.$sampleN);
         }
 
         $manifest = $vault->getLatestManifest();
@@ -126,7 +172,7 @@ final class Verifier
         }
 
         $all = $manifest['chunk_hashes'] ?? null;
-        if (!is_array($all)) {
+        if (! is_array($all)) {
             throw new RuntimeException('manifest is malformed: chunk_hashes must be a list');
         }
 
