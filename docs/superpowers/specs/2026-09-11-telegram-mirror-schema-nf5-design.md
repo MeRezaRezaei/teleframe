@@ -20,7 +20,7 @@ The operator's architecture decisions, in order of precedence:
 - **Input:** `schema/sources/TL_telegram_v227.tl` (types section only, up to `---functions---`).
 - **Parser:** 1508 constructors across 601 types extracted.
 - **Classifier:** deterministic curated mapping (see section 4) — a type is **mirrored** iff Telegram persists instances of it as first-class state; everything else is **ephemeral**.
-- **Artifacts:** this spec + `2026-09-11-telegram-mirror-catalog.json` (machine-readable catalog, committed). Both regenerate from the TL file by the schema pipeline.
+- **Artifacts:** this spec + the machine-readable catalog, committed as **`src/Schema/schema/mirror-catalog.json`**. Both regenerate from the TL file by the schema pipeline. (The catalog was originally `2026-09-11-telegram-mirror-catalog.json` in this directory; it moved to `src/Schema/schema/` on 2026-09-26 because `composer.json` `archive.exclude` drops `/docs` wholesale, so the dist shipped without the catalog and the entire NF5 ingest path fataled with "teleframe schema artifact not found" on a stock install. It is a runtime artifact, so it lives with the other schema artifacts that ship.)
 
 ## 3. The three-layer classification
 

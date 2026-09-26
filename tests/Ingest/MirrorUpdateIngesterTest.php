@@ -12,6 +12,7 @@ use MeRezaRezaei\Teleframe\Ingest\RoutingEventGateway;
 use MeRezaRezaei\Teleframe\Ingest\SelfOriginatedClassifier;
 use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
 use MeRezaRezaei\Teleframe\Ingest\UpdateRouter;
+use MeRezaRezaei\Teleframe\Laravel\SchemaArtifacts;
 use MeRezaRezaei\Teleframe\Laravel\Models\UpdateRoutingRule;
 use MeRezaRezaei\Teleframe\Laravel\Providers\TeleframeServiceProvider;
 use MeRezaRezaei\Teleframe\Mirror\Models\TfMessage;
@@ -40,7 +41,7 @@ final class MirrorUpdateIngesterTest extends TestbenchTestCase
         parent::setUp();
 
         $scheme = TlParser::parseFile(dirname(__DIR__, 2).'/schema/sources/TL_telegram_v227.tl');
-        $catalog = MirrorCatalog::load(dirname(__DIR__, 2).'/docs/superpowers/specs/2026-09-11-telegram-mirror-catalog.json', $scheme);
+        $catalog = MirrorCatalog::load(SchemaArtifacts::catalog(), $scheme);
         $resolver = new MirrorTableResolver($catalog, $scheme);
         $router = new UpdateRouter(DB::connection());
         $classifier = new SelfOriginatedClassifier($router);

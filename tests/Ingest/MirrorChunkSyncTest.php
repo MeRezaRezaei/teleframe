@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\DB;
 use MeRezaRezaei\Teleframe\Ingest\ChunkFetcher;
 use MeRezaRezaei\Teleframe\Ingest\MirrorChunkSync;
 use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
+use MeRezaRezaei\Teleframe\Laravel\SchemaArtifacts;
 use MeRezaRezaei\Teleframe\Laravel\Providers\TeleframeServiceProvider;
 use MeRezaRezaei\Teleframe\Schema\Generator\TlParser;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorCatalog;
@@ -31,7 +32,7 @@ final class MirrorChunkSyncTest extends TestbenchTestCase
         parent::setUp();
 
         $scheme = TlParser::parseFile(dirname(__DIR__, 2).'/schema/sources/TL_telegram_v227.tl');
-        $catalog = MirrorCatalog::load(dirname(__DIR__, 2).'/docs/superpowers/specs/2026-09-11-telegram-mirror-catalog.json', $scheme);
+        $catalog = MirrorCatalog::load(SchemaArtifacts::catalog(), $scheme);
         $resolver = new MirrorTableResolver($catalog, $scheme);
         $this->sync = new MirrorChunkSync(
             new MirrorChunkDecomposer(new MirrorFactDecomposer($resolver, $catalog), $catalog),

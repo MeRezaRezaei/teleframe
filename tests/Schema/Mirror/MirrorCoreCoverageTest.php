@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Tests\Schema\Mirror;
 
 use MeRezaRezaei\Teleframe\Schema\Eloquent\TfMirrorModel;
+use MeRezaRezaei\Teleframe\Laravel\SchemaArtifacts;
 use MeRezaRezaei\Teleframe\Schema\Generator\CodeWriter;
 use MeRezaRezaei\Teleframe\Schema\Generator\TlParser;
 use MeRezaRezaei\Teleframe\Schema\Mirror\Ddl\MirrorColumnType;
@@ -30,7 +31,7 @@ final class MirrorCoreCoverageTest extends TestCase
 
         $scheme = TlParser::parseFile(dirname(__DIR__, 3).'/schema/sources/TL_telegram_v227.tl');
         $this->catalog = MirrorCatalog::load(
-            dirname(__DIR__, 3).'/docs/superpowers/specs/2026-09-11-telegram-mirror-catalog.json',
+            SchemaArtifacts::catalog(),
             $scheme,
         );
     }
@@ -206,7 +207,7 @@ final class MirrorCoreCoverageTest extends TestCase
         $splitter = new MirrorCtorSplitter($scheme);
 
         $entries = json_decode(
-            (string) file_get_contents(dirname(__DIR__, 3).'/docs/superpowers/specs/2026-09-11-telegram-mirror-catalog.json'),
+            (string) file_get_contents(SchemaArtifacts::catalog()),
             true,
             512,
             JSON_THROW_ON_ERROR,

@@ -25,9 +25,15 @@ composer require merezarezaei/teleframe
 > `archive.exclude` drops `/docs`, `/tests`, `/bin`, `/examples`,
 > `/bootstrap` and `/storage`. Every path this guide names under `bin/` or
 > `docs/` is therefore a **repo working copy** path, not something you will
-> find in `vendor/merezarezaei/teleframe/`. What ships is `src/` — and
-> `src/Schema/` is deliberately *not* excluded, because the TL layer, the
-> method artefacts and the migrations are the package.
+> find in `vendor/merezarezaei/teleframe/`. What ships is `src/` plus the
+> packaged `schema/` TL sources — and `src/Schema/` is deliberately *not*
+> excluded, because the TL layer, the method artefacts, the NF5 mirror
+> catalogue (`src/Schema/schema/mirror-catalog.json`) and the migrations are
+> the package. Nothing under `docs/` is read at runtime: the mirror
+> catalogue used to live at
+> `docs/superpowers/specs/2026-09-11-telegram-mirror-catalog.json` and was
+> therefore absent from every dist install, which broke the whole NF5
+> ingest path at the first update while `tl()` kept working.
 
 ### Platform floor
 
