@@ -7,8 +7,11 @@ namespace MeRezaRezaei\Teleframe\Store;
 use InvalidArgumentException;
 use LogicException;
 use MeRezaRezaei\Teleframe\Core\Services\UserAccountScope;
+use MeRezaRezaei\Teleframe\Store\Backup\BackupException;
+use MeRezaRezaei\Teleframe\Store\Backup\PeerMembership;
 use MeRezaRezaei\Teleframe\Store\Backup\PeerTarget;
 use RuntimeException;
+use Throwable;
 
 /**
  * Channel-per-bucket wire ops (verbatim S5/S8, plan W2): one Telegram
@@ -19,9 +22,33 @@ use RuntimeException;
  * scopeApi() builds that map from a real UserAccountScope (a BotAccount-
  * Scope passes as-is — subclass) using teleframe's actual surfaces.
  *
- * PEER TARGETS: this channel is bucket-scoped by design. A configured
- * PeerTarget (channel/group destination) is REFUSED at construction —
- * see the RULING in the constructor. It is never silently ignored.
+ * PEER TARGETS: a configured PeerTarget (channel/group destination) IS
+ * honoured — it becomes the destination peer for every wire op (put, get,
+ * search, history, delete). See ROUTING below for the co-location
+ * invariant that makes a restore find every chunk, and REFUSAL below for
+ * the cases that still fail loudly.
+ *
+ * ROUTING (the index question, answered): the TFSTORE1 manifest message,
+ * the TFREGISTRY1 registry message and every chunk document of a bucket are
+ * written to ONE peer — the configured target when there is one, otherwise
+ * the bucket's own channel. Nothing is split: a manifest that lives in the
+ * target peer is never paired with chunks in the bucket channel, so a
+ * restore that finds the manifest finds the chunks it describes. Reads
+ * search the destination peer FIRST and fall back to the bucket's own
+ * channel, because an object written before a target was configured is
+ * still indexed there; and once a manifest has been resolved, that object's
+ * chunks are read from and deleted in the peer the manifest came from
+ * (findMessagesByNameIn/deleteMessagesIn) — never a fan-out across peers.
+ * A fan-out would let a second peer shadow a chunk by planting a document
+ * under the same content hash, which is a substitution the chunk hash check
+ * is too late to prevent on an unauthenticated manifest.
+ *
+ * REFUSAL (what still fails, loudly, before any byte moves): a target with
+ * no access hash (0/absent) cannot address the peer on the wire, and a
+ * target the account demonstrably cannot post in is refused up front rather
+ * than after a partial upload. Refusal is the exception, not the default.
+ * Never a passphrase, access hash, session string or token appears in any
+ * of these messages.
  *
  * The channel wraps the two long part loops — uploadPart (saveBigFilePart)
  * and getFile (upload.getFile) — in a ResilientCall built from the
@@ -65,11 +92,21 @@ final class TelegramStoreChannel
      * @param  array<string, callable>  $api  injectable teleframe call map; see scopeApi()
      * @param  callable(int): callable|null  $rebuild  DC-migration rebuild for the resilient wrapper
      * @param  callable(int): void|null  $sleep  injectable flood sleeper (tests)
-     * @param  PeerTarget|null  $peerTarget  a CONFIGURED channel/group destination — currently
-     *                                       REFUSED (see the throw below), never ignored
+     * @param  PeerTarget|null  $peerTarget  a CONFIGURED channel/group destination — HONOURED
+     *                                       as the destination peer (see ROUTING above)
+     * @param  PeerMembership|null  $membership  the join/invite/post-rights seam. When bound AND a
+     *                                           target is configured, membership is ensured and
+     *                                           post rights are probed HERE, before the first
+     *                                           upload, so an unusable peer is refused up front
+     *                                           instead of failing opaquely mid-upload. When
+     *                                           null (no live scope composed) the join/invite
+     *                                           and rights steps are skipped and only the
+     *                                           access-hash refusal below applies.
      *
      * @throws InvalidArgumentException when a required callable is missing
-     * @throws LogicException when a peer target is configured (not yet wired — see below)
+     * @throws LogicException when a configured target is unusable (no access hash, or the
+     *                        account cannot post there) — refused BEFORE any upload
+     * @throws BackupException when the membership seam itself fails to join/invite
      */
     public function __construct(
         private readonly string $bucket,
@@ -77,30 +114,11 @@ final class TelegramStoreChannel
         ?callable $rebuild = null,
         private readonly int $maxFloodWaitSeconds = 120,
         ?callable $sleep = null,
-        ?PeerTarget $peerTarget = null,
+        private readonly ?PeerTarget $peerTarget = null,
+        ?PeerMembership $membership = null,
     ) {
-        // RULING (peer target — REFUSED, never silently redirected):
-        // inputPeer() below ALWAYS resolves the bucket's own channel, so
-        // accepting a configured peer target would upload every object to
-        // the private bucket channel while the host believed it was
-        // writing to their group — a silent wrong-destination bug, worse
-        // than an error. Routing is NOT yet wired: put/get/search/history
-        // all key off the bucket channel, the account's ability to post in
-        // a foreign peer is unproven (PeerMembership's join/invite seams
-        // are not called from anywhere in src/), and an access_hash of 0
-        // would be rejected server-side. So a configured target is refused
-        // here, at bind time, with a message that names what was asked
-        // for. Never log a passphrase, access hash or peer secret here.
-        if ($peerTarget !== null) {
-            throw new LogicException(sprintf(
-                'store bucket "%s": a peer target (peer_id %s, peer_type %s) is configured but '
-                .'channel/group targets are NOT supported yet — this channel always uploads to '
-                .'its own bucket channel ("%s"). Unset the peer target to store to the bucket channel.',
-                $this->bucket,
-                (string) $peerTarget->peerId,
-                $peerTarget->peerType,
-                self::channelTitle($this->bucket),
-            ));
+        if ($this->peerTarget !== null) {
+            $this->assertTargetUsable($this->peerTarget, $membership);
         }
 
         $missing = [];
@@ -123,6 +141,100 @@ final class TelegramStoreChannel
         );
     }
 
+    /**
+     * REFUSAL + MEMBERSHIP GATE, run at bind time — before the first byte
+     * moves, so an unusable destination is a clear error rather than a
+     * half-finished upload. Order is membership → rights → invite, because
+     * a group the account has not joined cannot post at all, and inviting
+     * redundant members into a peer the account cannot post in is pointless.
+     *
+     * 1. NO ACCESS HASH → refuse. A hash of 0 is the MTProto "unknown peer"
+     *    sentinel; the invitation/join flows identify a peer by id, but an
+     *    upload (sendDocument/sendMessage) does not, so the server rejects
+     *    it mid-upload. Pure data check — no seam needed.
+     * 2. JOIN (when a seam is bound): channels.joinChannel, tolerating ONLY
+     *    the "already a participant" reply. Any other join error (a private
+     *    peer we were never invited to, an invite link that expired) means
+     *    this account cannot post there, and it propagates rather than
+     *    being swallowed into a later opaque failure.
+     * 3. POST RIGHTS (when a seam is bound): the STRICT three-state probe.
+     *    A definitive false is refused here. null (unverifiable — offline,
+     *    no scope, or a reply that says nothing about participants) is NOT
+     *    a denial: refusing on "could not tell" would make offline and
+     *    partially-probed installs unusable, and the probe's own docblock
+     *    is explicit that it never fatals. It is documented rather than
+     *    silently ignored, because unverifiable is a weaker guarantee than
+     *    verified and the host should know that.
+     * 4. INVITE the configured member accounts (when a seam is bound and
+     *    the target names any) — the redundant-accounts seam, last.
+     *
+     * No access hash, passphrase, session string or token is ever named in
+     * these messages: an access hash is a capability-granting value, and an
+     * error message is exactly where it would leak.
+     */
+    private function assertTargetUsable(PeerTarget $target, ?PeerMembership $membership): void
+    {
+        if ((int) ($target->accessHash ?? 0) <= 0) {
+            throw new LogicException(sprintf(
+                'store bucket "%s": the configured peer target (peer_id %s, peer_type %s) has no '
+                .'access hash. Telegram addresses a channel/group by id AND access hash on every '
+                .'upload, and hash 0 is the "unknown peer" sentinel — it would be rejected '
+                .'mid-upload. Supply the peer access hash in teleframe.tstore.peer_target, or unset '
+                .'the target to store to the bucket channel ("%s").',
+                $this->bucket,
+                (string) $target->peerId,
+                $target->peerType,
+                self::channelTitle($this->bucket),
+            ));
+        }
+
+        if ($membership === null) {
+            return;
+        }
+
+        try {
+            $membership->joinPublic($target);
+        } catch (BackupException $e) {
+            throw $e; // the seam could not even attempt a join — loud
+        } catch (Throwable $e) {
+            if (! self::isAlreadyMember($e)) {
+                throw $e;
+            }
+            // Already a member: the join is a no-op and the account may post.
+        }
+
+        if ($membership->probePostRights($target) === false) {
+            throw new LogicException(sprintf(
+                'store bucket "%s": the account cannot post in the configured peer target '
+                .'(peer_id %s, peer_type %s) — its administrator set is empty, so no identity '
+                .'this account holds can post there. Nothing was uploaded. Grant the account '
+                .'posting rights, or unset teleframe.tstore.peer_target to store to the bucket '
+                .'channel ("%s").',
+                $this->bucket,
+                (string) $target->peerId,
+                $target->peerType,
+                self::channelTitle($this->bucket),
+            ));
+        }
+
+        if ($target->memberAccounts !== []) {
+            $membership->ensureMember($target, $target->memberAccounts);
+        }
+    }
+
+    /**
+     * Whether a join failure is the benign "this account is already in the
+     * peer" reply. Zero regex: the Telegram error code is a plain substring
+     * of the message. Every OTHER join error (a private peer never invited
+     * to, an expired invite link, a transport fault) is deliberately NOT
+     * tolerated — those are exactly the cases that would otherwise surface
+     * as an opaque mid-upload write failure.
+     */
+    private static function isAlreadyMember(Throwable $e): bool
+    {
+        return str_contains(strtoupper($e->getMessage()), 'USER_ALREADY_PARTICIPANT');
+    }
+
     /** Channel title for a bucket: CHANNEL_PREFIX + bucket. */
     public static function channelTitle(string $bucket): string
     {
@@ -133,8 +245,8 @@ final class TelegramStoreChannel
      * Channel over a real scope with the default call map. $rebuild lets
      * the owner rebind the underlying call after a DC migration (see
      * ResilientCall); pass null when the scope cannot rebuild (migrations
-     * then rethrow). $peerTarget is refused, never ignored — see the
-     * constructor's PEER TARGET RULING.
+     * then rethrow). $peerTarget becomes the destination peer and is
+     * gated by $membership (join + post rights) at bind time.
      */
     public static function forScope(
         UserAccountScope $scope,
@@ -143,6 +255,7 @@ final class TelegramStoreChannel
         int $maxFloodWaitSeconds = 120,
         ?callable $sleep = null,
         ?PeerTarget $peerTarget = null,
+        ?PeerMembership $membership = null,
     ): self {
         return new self(
             $bucket,
@@ -151,6 +264,10 @@ final class TelegramStoreChannel
             $maxFloodWaitSeconds,
             $sleep,
             $peerTarget,
+            // No seam was composed → no join/rights probe, only the
+            // access-hash refusal. Documented, not silent: forScope callers
+            // that configure a target are expected to pass the seam.
+            $membership ?? ($peerTarget === null ? null : new PeerMembership($scope)),
         );
     }
 
@@ -370,15 +487,18 @@ final class TelegramStoreChannel
 
     /**
      * Find TStore messages by a name/query prefix ('' = all). Entries are
-     * {id, name, fetch(name)} — fetch streams a document back.
+     * {id, name, fetch(name)} — fetch streams a document back. Searches the
+     * destination peer first, then the bucket's own channel (objects
+     * written before a target was configured); use locate() when the caller
+     * needs to know WHICH peer answered.
      *
      * @return list<array<string, mixed>>
      */
     public function findMessagesByName(string $prefix, int $limit = 0): array
     {
-        $rows = ($this->api['searchMessages'])($this->inputPeer(), $prefix, $limit > 0 ? $limit : self::SEARCH_LIMIT);
+        $found = $this->locate($prefix, $limit);
 
-        return is_array($rows) ? $rows : [];
+        return $found === null ? [] : $found['entries'];
     }
 
     /**
@@ -412,9 +532,11 @@ final class TelegramStoreChannel
 
     /**
      * Shared uncapped history crawl (offset_id cursor, dedup, progress
-     * guard, hard cap). Returns full rows; name is resolved the same way
-     * rowsToEntries resolves it, so callers see a stable {id, name, ...}
-     * shape on top of the raw message.
+     * guard, hard cap), walked per read peer with an INDEPENDENT cursor:
+     * each peer is its own chat with its own message-id space, so paging
+     * one peer's ids against another's would skip messages. Returns full
+     * rows; name is resolved the same way rowsToEntries resolves it, so
+     * callers see a stable {id, name, ...} shape on top of the raw message.
      *
      * @return list<array<string, mixed>>
      */
@@ -423,9 +545,41 @@ final class TelegramStoreChannel
         $rows = [];
         $seen = [];
         $fetched = 0;
+
+        foreach ($this->readPeers() as $peer) {
+            $peerRows = $this->walkPeerHistory($peer, $pageSize, $hardCap, $fetched);
+            foreach ($peerRows as $row) {
+                $id = (int) $row['id'];
+                if (isset($seen[$id])) {
+                    continue;
+                }
+                $seen[$id] = true;
+                $rows[] = $row;
+            }
+            $fetched += count($peerRows);
+            if ($fetched > $hardCap) {
+                throw new RuntimeException(
+                    'store channel '.$this->bucket.' exceeds the '.$hardCap.'-entry listing hard cap; aborting for manual review',
+                );
+            }
+        }
+
+        return $rows;
+    }
+
+    /**
+     * One peer's history, paged below $offsetId (0 = newest) until empty.
+     *
+     * @param  array<string, mixed>  $peer
+     * @param  int  $fetched  entries already seen in earlier peers (hard cap)
+     * @return list<array<string, mixed>>
+     */
+    private function walkPeerHistory(array $peer, int $pageSize, int $hardCap, int $fetched): array
+    {
+        $rows = [];
         $offsetId = 0;
         while (true) {
-            $page = ($this->api['historyPage'])($this->inputPeer(), $pageSize, $offsetId);
+            $page = ($this->api['historyPage'])($peer, $pageSize, $offsetId);
             $page = is_array($page) ? array_values(array_filter($page, 'is_array')) : [];
             if ($page === []) {
                 break;
@@ -442,10 +596,6 @@ final class TelegramStoreChannel
             foreach ($page as $row) {
                 $id = (int) ($row['id'] ?? 0);
                 $oldest = $oldest === 0 ? $id : min($oldest, $id);
-                if (isset($seen[$id])) {
-                    continue;
-                }
-                $seen[$id] = true;
                 // historyPage rows arrive as {id, name, fetch} entry shapes;
                 // when a raw message row slips through (media index walk)
                 // resolve the name from the document filename/message text.
@@ -510,14 +660,17 @@ final class TelegramStoreChannel
     }
 
     /**
-     * Delete messages by id (revoke). Idempotent: absent ids delete
-     * nothing.
+     * Delete messages by id from the DESTINATION peer (revoke). Idempotent:
+     * absent ids delete nothing. An object written before a target was
+     * configured lives in the bucket's own channel — use
+     * deleteMessagesIn() with the peer its manifest came from when the
+     * index row says so.
+     *
+     * @param  list<int>  $ids
      */
     public function deleteMessages(array $ids): void
     {
-        if ($ids !== []) {
-            ($this->api['deleteMessages'])($this->inputPeer(), $ids);
-        }
+        $this->deleteMessagesIn($this->inputPeer(), $ids);
     }
 
     public function bucket(): string
@@ -572,12 +725,120 @@ final class TelegramStoreChannel
         return $this->channelId;
     }
 
-    /** MTProto inputPeerChannel for the bucket channel. @return array<string, mixed> */
+    /**
+     * THE DESTINATION PEER: the configured target when there is one,
+     * otherwise the bucket's own channel. Every write goes here (chunk
+     * documents, the TFSTORE1 manifest message, the TFREGISTRY1 registry
+     * message) — co-located by construction, which is what makes a restore
+     * able to find every chunk. Reads search this peer first and fall back
+     * to bucketInputPeer() for objects written before a target existed.
+     *
+     * @return array<string, mixed> MTProto inputPeerChannel
+     */
     public function inputPeer(): array
+    {
+        if ($this->peerTarget !== null) {
+            return $this->peerTarget->inputPeer();
+        }
+
+        return $this->bucketInputPeer();
+    }
+
+    /**
+     * The bucket's OWN channel, whatever the target is. It stays reachable
+     * for the legacy read fallback and for the bucket identity; it is never
+     * a write destination once a target is configured.
+     *
+     * @return array<string, mixed> MTProto inputPeerChannel
+     */
+    public function bucketInputPeer(): array
     {
         $this->channelId();
 
         return ['_' => 'inputPeerChannel', 'channel_id' => $this->channelId, 'access_hash' => $this->channelAccessHash];
+    }
+
+    /**
+     * The configured target, or null when this channel writes to its own
+     * bucket channel. Lets a caller tell "which destination am I talking
+     * to" without inspecting peer arrays.
+     */
+    public function peerTarget(): ?PeerTarget
+    {
+        return $this->peerTarget;
+    }
+
+    /**
+     * The ordered READ peers: the destination peer first, then the bucket's
+     * own channel for objects written before the target was configured.
+     * Exactly one entry when no target is configured, so the default path is
+     * byte-for-byte what it always was.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function readPeers(): array
+    {
+        $peers = [$this->inputPeer()];
+        if ($this->peerTarget === null) {
+            return $peers;
+        }
+
+        $legacy = $this->bucketInputPeer();
+        if ((int) ($legacy['channel_id'] ?? 0) !== (int) ($peers[0]['channel_id'] ?? 0)) {
+            $peers[] = $legacy;
+        }
+
+        return $peers;
+    }
+
+    /**
+     * Locate a name in the ordered read peers, returning BOTH the entries
+     * and the peer they were found in. The peer is the point: a caller that
+     * resolves a MANIFEST here must read that object's chunks from the same
+     * peer (findMessagesByNameIn), not fan out — otherwise a second peer can
+     * shadow a chunk with a same-named document.
+     *
+     * @return array{peer: array<string, mixed>, entries: list<array<string, mixed>>}|null null when no peer holds the name
+     */
+    public function locate(string $prefix, int $limit = 0): ?array
+    {
+        $searchLimit = $limit > 0 ? $limit : self::SEARCH_LIMIT;
+        foreach ($this->readPeers() as $peer) {
+            $rows = ($this->api['searchMessages'])($peer, $prefix, $searchLimit);
+            $rows = is_array($rows) ? $rows : [];
+            if ($rows !== []) {
+                return ['peer' => $peer, 'entries' => $rows];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Find TStore messages by a name/query prefix ('' = all) in ONE
+     * specific peer — the pinned form used for chunk reads and deletes once
+     * the owning manifest has been located.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function findMessagesByNameIn(array $peer, string $prefix, int $limit = 0): array
+    {
+        $rows = ($this->api['searchMessages'])($peer, $prefix, $limit > 0 ? $limit : self::SEARCH_LIMIT);
+
+        return is_array($rows) ? $rows : [];
+    }
+
+    /**
+     * Delete messages by id from ONE specific peer (revoke). Idempotent:
+     * absent ids delete nothing.
+     *
+     * @param  list<int>  $ids
+     */
+    public function deleteMessagesIn(array $peer, array $ids): void
+    {
+        if ($ids !== []) {
+            ($this->api['deleteMessages'])($peer, $ids);
+        }
     }
 
     /**

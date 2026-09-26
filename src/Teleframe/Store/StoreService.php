@@ -111,6 +111,8 @@ final class StoreService
             throw new InvalidArgumentException('sealed objects require a passphrase');
         }
 
+        $this->assertTargetSealPolicy($bucket, $mode);
+
         [$handle, $size] = $this->resolveSource($source);
         $closeHandle = ! is_resource($source); // caller-owned streams stay open
 
@@ -154,6 +156,12 @@ final class StoreService
             throw new RuntimeException('upload job source is not a readable file: '.$job->sourcePath);
         }
 
+        // The queued path is the SAME upload and must honour the same seal
+        // policy: a job enqueued before a target was configured must not
+        // post readable plaintext into a shared group because the enqueue
+        // was accepted.
+        $this->assertTargetSealPolicy($job->bucket, $job->mode);
+
         $handle = fopen($job->sourcePath, 'rb');
         if ($handle === false) {
             throw new RuntimeException('cannot open upload job source: '.$job->sourcePath);
@@ -196,14 +204,14 @@ final class StoreService
      */
     public function get(string $bucket, string $name, ?string $passphrase = null): string
     {
-        $manifest = $this->manifestFor($bucket, $name);
+        [$manifest, $peer] = $this->manifestSourceFor($bucket, $name);
         $key = $this->keyFor($manifest, $passphrase);
         $this->assertManifestAuthenticated($manifest, $key);
 
         $wholeCtx = hash_init('sha256');
         $plain = '';
         foreach ($manifest->chunks() as $chunk) {
-            $bytes = $this->fetchChunkPlain($bucket, $manifest, $chunk, $key);
+            $bytes = $this->fetchChunkPlain($bucket, $manifest, $chunk, $key, $peer);
             hash_update($wholeCtx, $bytes);
             $plain .= $bytes;
         }
@@ -245,6 +253,11 @@ final class StoreService
      * Delete an object from Telegram and the truth tables: removes every
      * chunk document + the TFSTORE1 metadata message, drops the index row
      * and all cached chunks. Idempotent (missing messages delete nothing).
+     *
+     * The revoke is addressed to the peer the object's metadata message was
+     * found in — with a target configured that is NOT necessarily the
+     * current destination, and revoking against the wrong peer would leave
+     * the messages in place while reporting success.
      */
     public function delete(string $bucket, string $name): void
     {
@@ -254,13 +267,14 @@ final class StoreService
         }
         $manifest = ObjectManifest::fromArray($row['metadata']);
         $channel = ($this->channelFactory)($bucket);
+        $peer = $this->owningPeer($channel, $name);
 
         $ids = [];
-        $ids = array_merge($ids, $this->messageIdsFor($channel, MetadataMessage::MARKER.' '.$name));
+        $ids = array_merge($ids, $this->messageIdsFor($channel, MetadataMessage::MARKER.' '.$name, $peer));
         foreach ($manifest->chunks() as $chunk) {
-            $ids = array_merge($ids, $this->messageIdsFor($channel, $manifest->chunkDocName($chunk['n'])));
+            $ids = array_merge($ids, $this->messageIdsFor($channel, $manifest->chunkDocName($chunk['n']), $peer));
         }
-        $channel->deleteMessages(array_values(array_unique($ids)));
+        $channel->deleteMessagesIn($peer, array_values(array_unique($ids)));
 
         $this->cache->forget($bucket, $manifest->sha256());
         $this->index->deleteObject($this->accountId, $bucket, $name);
@@ -586,7 +600,7 @@ final class StoreService
      */
     public function verify(string $bucket, string $name, ?string $passphrase = null): array
     {
-        $manifest = $this->manifestFor($bucket, $name);
+        [$manifest, $peer] = $this->manifestSourceFor($bucket, $name);
         $key = $this->keyFor($manifest, $passphrase);
         $errors = [];
 
@@ -601,7 +615,7 @@ final class StoreService
 
         foreach ($manifest->chunks() as $chunk) {
             try {
-                $bytes = $this->fetchChunkPlain($bucket, $manifest, $chunk, $key);
+                $bytes = $this->fetchChunkPlain($bucket, $manifest, $chunk, $key, $peer);
                 hash_update($wholeCtx, $bytes);
                 $assembled += strlen($bytes);
             } catch (RuntimeException $e) {
@@ -897,10 +911,16 @@ final class StoreService
      * (for sealed) verify wire sha, decrypt, verify plaintext sha. Cache
      * hits are always verified against the manifest before use.
      *
+     * $peer is the peer the object's manifest came from (see
+     * manifestSourceFor): the chunk is searched THERE ONLY, so a second
+     * peer cannot shadow a chunk with a same-named document. null falls
+     * back to the channel's ordered read peers.
+     *
      * @param  array{n: int, size: int, sha256: string, wire_sha256?: string}  $chunk
+     * @param  array<string, mixed>|null  $peer
      * @return string the chunk's plaintext bytes
      */
-    private function fetchChunkPlain(string $bucket, ObjectManifest $manifest, array $chunk, ?string $key): string
+    private function fetchChunkPlain(string $bucket, ObjectManifest $manifest, array $chunk, ?string $key, ?array $peer = null): string
     {
         $sha = $manifest->sha256();
         $cached = $this->cache->get($bucket, $sha, $chunk['n']);
@@ -914,7 +934,9 @@ final class StoreService
 
         $channel = ($this->channelFactory)($bucket);
         $docName = $manifest->chunkDocName($chunk['n']);
-        $entries = $channel->findMessagesByName($docName, 1);
+        $entries = $peer === null
+            ? $channel->findMessagesByName($docName, 1)
+            : $channel->findMessagesByNameIn($peer, $docName, 1);
         if ($entries === []) {
             throw new RuntimeException("chunk document not found: {$docName}");
         }
@@ -978,22 +1000,74 @@ final class StoreService
     }
 
     /**
-     * The object's manifest: truth table first, channel TFSTORE1 message
-     * fallback (fresh-login rediscovery; the row is re-upserted).
+     * SEAL POLICY for a configured peer target. A group/channel destination
+     * the account shares with other people is exactly the owner's case:
+     * "you can make them public but put pass on whatever you send there".
+     * PeerTarget::requiresSeal() says so — a group always does, and an
+     * owned channel does under the sealed default — so a RAW put aimed at
+     * a target that requires a seal is refused HERE, before a single byte
+     * is written, rather than posting readable plaintext into a shared peer.
+     *
+     * Untargeted buckets (no peer target) keep their existing raw/sealed
+     * freedom: they write to the account's own private bucket channel, so
+     * there is no audience to protect from.
      */
-    private function manifestFor(string $bucket, string $name): ObjectManifest
+    private function assertTargetSealPolicy(string $bucket, string $mode): void
     {
-        $row = $this->index->findObject($this->accountId, $bucket, $name);
-        if ($row !== null) {
-            return ObjectManifest::fromArray($row['metadata']);
+        $target = ($this->channelFactory)($bucket)->peerTarget();
+        if ($target === null || ! $target->requiresSeal()) {
+            return;
         }
 
+        if ($mode !== ObjectManifest::MODE_RAW) {
+            return;
+        }
+
+        throw new InvalidArgumentException(sprintf(
+            'bucket "%s" is routed to a %s peer target (peer_id %s) that requires sealed uploads, '
+            .'but this put is raw. A shared group/channel destination would carry readable plaintext — '
+            .'store it sealed (ObjectManifest::MODE_SEALED plus a passphrase), or unset the peer '
+            .'target to store raw to the account\'s own private bucket channel.',
+            $bucket,
+            $target->peerType,
+            (string) $target->peerId,
+        ));
+    }
+
+    /**
+     * The object's manifest AND the peer it was found in.
+     *
+     * The peer is not incidental: the manifest is the index, and it is
+     * always co-located with the chunks it describes (the channel writes
+     * both to one destination peer). So a caller that gets the manifest
+     * back MUST read that object's chunks from the same peer — a fan-out
+     * across peers would let a second peer shadow a chunk by planting a
+     * document under the same content hash.
+     *
+     * Truth table first, channel TFSTORE1 message fallback (fresh-login
+     * rediscovery; the row is re-upserted). When the truth row already has
+     * the manifest, the owning peer is still located (cheaply, and only
+     * when more than one peer is in play) so a legacy object keeps reading
+     * from the peer it was actually written to.
+     *
+     * @return array{0: ObjectManifest, 1: array<string, mixed>}
+     */
+    private function manifestSourceFor(string $bucket, string $name): array
+    {
         $channel = ($this->channelFactory)($bucket);
-        $entries = $channel->findMessagesByName(MetadataMessage::MARKER.' '.$name, 1);
-        if ($entries === []) {
+        $row = $this->index->findObject($this->accountId, $bucket, $name);
+
+        if ($row !== null) {
+            $manifest = ObjectManifest::fromArray($row['metadata']);
+
+            return [$manifest, $this->owningPeer($channel, $name)];
+        }
+
+        $found = $channel->locate(MetadataMessage::MARKER.' '.$name, 1);
+        if ($found === null) {
             throw new RuntimeException("object not found: {$bucket}/{$name}");
         }
-        $text = (string) ($entries[0]['fetch'] ?? '')();
+        $text = (string) ($found['entries'][0]['fetch'] ?? '')();
         $manifest = MetadataMessage::parse($text);
         if ($manifest === null) {
             throw new RuntimeException("first candidate for {$bucket}/{$name} is not a TFSTORE1 message");
@@ -1008,7 +1082,32 @@ final class StoreService
             'updated_at_unix' => ($this->now)(),
         ]);
 
-        return $manifest;
+        return [$manifest, $found['peer']];
+    }
+
+    /**
+     * Which peer holds an object's metadata message — the peer its chunks
+     * must be read from. With a single read peer (the default, no target
+     * configured) this is that peer with NO extra wire call, so the default
+     * read path is unchanged; with a target configured it is one search,
+     * which is the price of reading a legacy object out of the peer it was
+     * actually written to.
+     *
+     * @return array<string, mixed>
+     */
+    private function owningPeer(TelegramStoreChannel $channel, string $name): array
+    {
+        $peers = $channel->readPeers();
+        if (count($peers) < 2) {
+            return $peers[0];
+        }
+
+        $found = $channel->locate(MetadataMessage::MARKER.' '.$name, 1);
+
+        // Not locatable in any peer: fall back to the destination. A missing
+        // index message is a loud, honest error — the chunk fetch below
+        // raises it — rather than a silent read from somewhere plausible.
+        return $found === null ? $peers[0] : $found['peer'];
     }
 
     private function keyFor(ObjectManifest $manifest, ?string $passphrase): ?string
@@ -1085,11 +1184,18 @@ final class StoreService
         ]);
     }
 
-    /** @return list<int> */
-    private function messageIdsFor(TelegramStoreChannel $channel, string $prefix): array
+    /**
+     * Message ids for a name in ONE specific peer (the peer the object was
+     * located in) — a revoke must address the peer that actually holds the
+     * messages.
+     *
+     * @param  array<string, mixed>  $peer
+     * @return list<int>
+     */
+    private function messageIdsFor(TelegramStoreChannel $channel, string $prefix, array $peer): array
     {
         $ids = [];
-        foreach ($channel->findMessagesByName($prefix, 100) as $entry) {
+        foreach ($channel->findMessagesByNameIn($peer, $prefix, 100) as $entry) {
             $id = (int) ($entry['id'] ?? 0);
             if ($id > 0) {
                 $ids[] = $id;

@@ -449,10 +449,21 @@ return [
     |   TELEFRAME_TSTORE_PREMIUM=1 only when the account_id's account really
     |   is premium, which raises the cap to PREMIUM_CAP = 4194304000 bytes
     |   (3.90625 GiB). See ChunkPlanner for the exact byte math.
-    | - peer_target: reserved for routing a bucket to a configured
-    |   channel/group instead of the bucket's own channel. NOT SUPPORTED
-    |   YET: any non-null value is REFUSED loudly at channel construction
-    |   rather than silently uploading to the bucket channel. Leave null.
+    | - peer_target: routes a bucket to a configured channel/group
+    |   instead of the bucket's own channel. Honoured: the manifest
+    |   (TFSTORE1), the registry (TFREGISTRY1) and every chunk document are
+    |   written to THAT peer, so a restore finds all of them together
+    |   (reads fall back to the bucket's own channel for objects written
+    |   before a target was configured). The account is joined to the peer
+    |   and its post rights probed BEFORE the first upload, so an unusable
+    |   destination is refused up front rather than failing mid-upload.
+    |   Supported keys: bucket, peer_id, access_hash, peer_type
+    |   (channel|group), mode (raw|sealed, default sealed), passphrase,
+    |   members (user ids/usernames to invite). Leave null (the default)
+    |   to store to the bucket's own channel. A target with no access_hash,
+    |   or one the account cannot post in, is REFUSED loudly — as is a
+    |   group in raw mode, which must be sealed. Set
+    |   TELEFRAME_TSTORE_PEER_TARGET to a JSON object for this.
     | - queue: 'sync' (inline) or 'amqp' (ext-amqp, durable tstore.upload);
     |   enqueue defers uploads to `teleframe:tstore work`.
     | - schedules: 'null' (off) or 'temporal' (127.0.0.1:7233 default ns).

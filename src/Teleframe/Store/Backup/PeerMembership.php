@@ -238,6 +238,77 @@ final class PeerMembership
     }
 
     /**
+     * STRICT, three-state post-rights probe — the one this module's
+     * UPLOAD path uses, as distinct from the permissive hasPostRights()
+     * above. It exists because "probe failed, assume yes" is correct for a
+     * best-effort guard (prune) and WRONG for a gate that must refuse a
+     * peer the account cannot post in BEFORE the first upload: a refusal
+     * that never fires is indistinguishable from a bug.
+     *
+     * Ruling (documented, the same shape as hasPostRights plus one
+     * unambiguous signal):
+     *
+     *  - channel targets are ASSUMED OWNED → true (the hasPostRights ruling
+     *    is unchanged and still stands: created by the account → admin by
+     *    construction, and detecting a non-admin account would need the
+     *    account's own user id from the session, out of scope here).
+     *  - group targets probe getParticipants with the admins filter. The
+     *    reply's participant list is the only UNAMBIGUOUS verdict available
+     *    without the account's own id: an EMPTY admin set is a definitive
+     *    false (there is no identity the account could post as an admin),
+     *    a NON-EMPTY one is true.
+     *  - no scope bound, no participants-like call, a transport error, or a
+     *    reply carrying neither a count nor a participant list → null
+     *    (UNVERIFIABLE). null is NOT a denial: the caller decides, and the
+     *    upload path documents what it does with it.
+     *
+     * NEVER throws, exactly like hasPostRights().
+     */
+    public function probePostRights(PeerTarget $target): ?bool
+    {
+        if ($target->peerType === 'channel') {
+            return true;
+        }
+
+        if ($this->scope === null || ! method_exists($this->scope, 'getParticipants')) {
+            return null;
+        }
+
+        try {
+            $result = $this->scope->getParticipants($target->inputPeer(), ['_' => 'channelParticipantsAdmins'], 0, 50);
+        } catch (Throwable $e) {
+            $this->logError('backup membership: strict post-rights probe failed — unverifiable', $e, $target);
+
+            return null;
+        }
+
+        return self::adminVerdict(is_array($result) ? $result : []);
+    }
+
+    /**
+     * The three-state verdict from a getParticipants reply: false for an
+     * empty admin set, true for a non-empty one, null when the reply says
+     * nothing about participants at all. Zero regex — a count/participants
+     * lookup, nothing more.
+     *
+     * @param  array<string, mixed>  $result
+     */
+    private static function adminVerdict(array $result): ?bool
+    {
+        $participants = $result['participants'] ?? null;
+        if (is_array($participants)) {
+            return $participants !== [];
+        }
+
+        $count = $result['count'] ?? null;
+        if (is_int($count) || (is_string($count) && ctype_digit($count))) {
+            return (int) $count > 0;
+        }
+
+        return null;
+    }
+
+    /**
      * The live scope, or a loud BackupException at FIRST USE — the
      * null-scope RULING: construction stays plain-PHP (and null-safe for
      * any future container binding); use is where a missing scope is

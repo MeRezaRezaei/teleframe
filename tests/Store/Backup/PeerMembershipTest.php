@@ -197,6 +197,100 @@ final class PeerMembershipTest extends TestCase
         self::assertTrue((new PeerMembership)->hasPostRights($this->target()));
     }
 
+    // ── probePostRights: the STRICT three-state gate the upload path uses
+
+    public function test_strict_probe_is_true_for_a_channel_target_without_probing(): void
+    {
+        $scope = new class
+        {
+            public array $probed = [];
+
+            public function getParticipants(mixed $channel, array $filter, int $offset, int $limit): array
+            {
+                $this->probed[] = [$channel, $filter, $offset, $limit];
+
+                return ['count' => 0, 'participants' => []];
+            }
+        };
+
+        self::assertTrue((new PeerMembership($scope))->probePostRights($this->target()));
+        self::assertSame([], $scope->probed, 'channel targets stay assumed-owned — no probe');
+    }
+
+    public function test_strict_probe_denies_a_group_with_an_empty_admin_set(): void
+    {
+        $scope = new class
+        {
+            public function getParticipants(mixed $channel, array $filter, int $offset, int $limit): array
+            {
+                return ['_' => 'channelParticipants', 'count' => 0, 'participants' => []];
+            }
+        };
+
+        self::assertFalse((new PeerMembership($scope))->probePostRights($this->groupTarget()));
+    }
+
+    public function test_strict_probe_allows_a_group_with_admins(): void
+    {
+        $scope = new class
+        {
+            public function getParticipants(mixed $channel, array $filter, int $offset, int $limit): array
+            {
+                return ['_' => 'channelParticipants', 'count' => 3, 'participants' => [1, 2, 3]];
+            }
+        };
+
+        self::assertTrue((new PeerMembership($scope))->probePostRights($this->groupTarget()));
+    }
+
+    public function test_strict_probe_is_unverifiable_not_a_denial_when_the_probe_fails(): void
+    {
+        $scope = new class
+        {
+            public function getParticipants(mixed $channel, array $filter, int $offset, int $limit): array
+            {
+                throw new RuntimeException('transport down');
+            }
+        };
+
+        // null, NOT false: "could not tell" must not masquerade as "cannot
+        // post", or an offline install could never upload at all.
+        self::assertNull((new PeerMembership($scope))->probePostRights($this->groupTarget()));
+        self::assertNull((new PeerMembership)->probePostRights($this->groupTarget()));
+        self::assertNull((new PeerMembership(new class {}))->probePostRights($this->groupTarget()));
+    }
+
+    public function test_strict_probe_is_unverifiable_when_the_reply_says_nothing_about_participants(): void
+    {
+        $scope = new class
+        {
+            public function getParticipants(mixed $channel, array $filter, int $offset, int $limit): array
+            {
+                return ['_' => 'channelParticipants'];
+            }
+        };
+
+        self::assertNull((new PeerMembership($scope))->probePostRights($this->groupTarget()));
+    }
+
+    public function test_the_permissive_probe_still_never_denies(): void
+    {
+        // The documented ruling is unchanged: hasPostRights() stays
+        // permissive for the prune guard, and only the upload path uses the
+        // strict probe. This pins the two are not the same method.
+        $scope = new class
+        {
+            public function getParticipants(mixed $channel, array $filter, int $offset, int $limit): array
+            {
+                return ['count' => 0, 'participants' => []];
+            }
+        };
+
+        $membership = new PeerMembership($scope);
+        self::assertTrue($membership->hasPostRights($this->groupTarget()));
+        self::assertFalse($membership->probePostRights($this->groupTarget()));
+    }
+
     public function test_missing_scope_method_throws_backup_exception_loud(): void
     {
         $scope = new class

@@ -80,6 +80,7 @@ use MeRezaRezaei\Teleframe\Store\Cache\MemoryHotCache;
 use MeRezaRezaei\Teleframe\Store\Index\EloquentStoreIndex;
 use MeRezaRezaei\Teleframe\Store\Index\MemoryStoreIndex;
 use MeRezaRezaei\Teleframe\Store\Index\StoreIndexContract;
+use MeRezaRezaei\Teleframe\Store\ObjectManifest;
 use MeRezaRezaei\Teleframe\Store\Queue\AmqpUploadQueue;
 use MeRezaRezaei\Teleframe\Store\Queue\SyncUploadQueue;
 use MeRezaRezaei\Teleframe\Store\Queue\UploadQueueContract;
@@ -531,8 +532,28 @@ class TeleframeServiceProvider extends ServiceProvider
         /** @var ConfigRepository $config */
         $config = $this->app->make('config');
 
-        $this->app->bind(TstoreCommand::CHANNEL_FACTORY_KEY, static function ($app) use ($config): callable {
-            return static function (string $bucket) use ($app, $config): TelegramStoreChannel {
+        // One TelegramStoreChannel per bucket for the life of this factory.
+        // The channel is STATEFUL by design (it caches the resolved channel
+        // id/access hash, and a configured peer target's membership gate
+        // runs once, at construction). Building a fresh channel per call —
+        // which this factory used to do — re-ran findChannel on every read
+        // AND re-ran the peer membership join + post-rights probe on every
+        // read: six extra RPCs for one put and three gets, in a module whose
+        // entire posture is flood-wait handling. The memo is what makes the
+        // gate "ensured before the first upload" rather than "before every
+        // single call".
+        //
+        // A channel is only ever built after the account_id check below, so
+        // the memo is not a way to skip that refusal: an unconfigured
+        // install still throws on first use, every time.
+        $channels = [];
+
+        $this->app->bind(TstoreCommand::CHANNEL_FACTORY_KEY, static function ($app) use ($config, &$channels): callable {
+            return static function (string $bucket) use ($app, $config, &$channels): TelegramStoreChannel {
+                if (isset($channels[$bucket])) {
+                    return $channels[$bucket];
+                }
+
                 $accountId = (int) ($config->get('teleframe.tstore.account_id') ?? 0);
                 if ($accountId <= 0) {
                     throw new RuntimeException(
@@ -550,14 +571,19 @@ class TeleframeServiceProvider extends ServiceProvider
 
                 $scope = $resolver($accountId);
 
-                // A configured peer target is REFUSED, never silently
-                // ignored: TelegramStoreChannel is bucket-scoped, so a
-                // group/channel destination is not honoured yet and
-                // passing it through would upload to the bucket channel
-                // anyway. Refuse at bind time with the bucket + peer named.
-                $peerTarget = $config->get('teleframe.tstore.peer_target');
-                if (is_array($peerTarget) && $peerTarget !== []) {
-                    return TelegramStoreChannel::forScope(
+                // A configured peer target IS HONOURED: TelegramStoreChannel
+                // routes every write to it, and the PeerMembership seam is
+                // composed from the SAME live scope so the account is joined
+                // to the peer and its post rights are proven BEFORE the
+                // first upload. A target with no access hash, or one the
+                // account cannot post in, is refused there — up front, with
+                // a reason, instead of failing opaquely mid-upload.
+                $peerTarget = self::peerTargetRow($config->get('teleframe.tstore.peer_target'));
+                if ($peerTarget !== []) {
+                    $mode = (string) ($peerTarget['mode'] ?? ObjectManifest::MODE_SEALED);
+                    $passphrase = $peerTarget['passphrase'] ?? null;
+
+                    return $channels[$bucket] = TelegramStoreChannel::forScope(
                         $scope,
                         $bucket,
                         peerTarget: new PeerTarget(
@@ -565,11 +591,18 @@ class TeleframeServiceProvider extends ServiceProvider
                             peerId: $peerTarget['peer_id'] ?? $peerTarget['peerId'] ?? 0,
                             accessHash: $peerTarget['access_hash'] ?? $peerTarget['accessHash'] ?? null,
                             peerType: (string) ($peerTarget['peer_type'] ?? $peerTarget['peerType'] ?? 'channel'),
+                            mode: in_array($mode, [ObjectManifest::MODE_RAW, ObjectManifest::MODE_SEALED], true)
+                                ? $mode
+                                : ObjectManifest::MODE_SEALED,
+                            passphrase: is_string($passphrase) && $passphrase !== '' ? $passphrase : null,
+                            memberAccounts: array_values(
+                                is_array($peerTarget['members'] ?? null) ? $peerTarget['members'] : [],
+                            ),
                         ),
                     );
                 }
 
-                return TelegramStoreChannel::forScope($scope, $bucket);
+                return $channels[$bucket] = TelegramStoreChannel::forScope($scope, $bucket);
             };
         });
 
@@ -788,6 +821,40 @@ class TeleframeServiceProvider extends ServiceProvider
      *
      * The VALUE is never logged, echoed or included in the message.
      */
+    /**
+     * The teleframe.tstore.peer_target row, normalised from whatever shape
+     * config gives us. It arrives as an ARRAY when the host sets it in
+     * config/teleframe.php, and as a STRING when it comes from
+     * TELEFRAME_TSTORE_PEER_TARGET (an env var is always a string, so the
+     * row is a JSON object). Both are accepted; anything else — and any
+     * malformed JSON — is a config error refused loudly, never silently
+     * treated as "no target": a host that believes it configured a group
+     * destination must not quietly get its bucket channel instead.
+     *
+     * @return array<string, mixed>
+     */
+    private static function peerTargetRow(mixed $raw): array
+    {
+        if (is_array($raw)) {
+            return $raw;
+        }
+
+        if (! is_string($raw) || trim($raw) === '') {
+            return [];
+        }
+
+        $decoded = json_decode($raw, true);
+        if (! is_array($decoded)) {
+            throw new RuntimeException(
+                'teleframe.tstore.peer_target must be a JSON object (env var) or an array (config), '
+                .'e.g. {"peer_id":-1001234567890,"access_hash":123,"peer_type":"group","mode":"sealed"}. '
+                .'Unset it to store to the bucket\'s own channel.',
+            );
+        }
+
+        return $decoded;
+    }
+
     private static function resolveBackupPassphrase(ConfigRepository $config): ?string
     {
         $primary = (string) ($config->get('teleframe.backup.passphrase') ?: '');
