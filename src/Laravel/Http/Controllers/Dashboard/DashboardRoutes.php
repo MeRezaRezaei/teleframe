@@ -84,6 +84,11 @@ final class DashboardRoutes
             // the terminal the switch returns).
             $router->post('accounts/{id}/switch', [RelaySwitchController::class, 'store'])->whereNumber('id')->name('teleframe.accounts.switch');
 
+            // Operations: recent + failed work (ingest strike ledger,
+            // dead-letter stream, stream backlog) as JSON — the Horizon-style
+            // failed-jobs view the package's own supervisor feeds.
+            $router->get('ops', [OpsController::class, 'show'])->name('teleframe.ops.index');
+
             // Telegram phone-login flow (stateful, parked in cache).
             $router->post('telegram/start', [TelegramLoginController::class, 'start'])->name('teleframe.telegram.start');
             $router->post('telegram/verify', [TelegramLoginController::class, 'verify'])->name('teleframe.telegram.verify');

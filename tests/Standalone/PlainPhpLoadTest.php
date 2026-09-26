@@ -37,6 +37,12 @@ use MeRezaRezaei\Teleframe\Store\ObjectManifest;
 use MeRezaRezaei\Teleframe\Store\Queue\SyncUploadQueue;
 use MeRezaRezaei\Teleframe\Store\Schedules\NullSchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\StoreService;
+use MeRezaRezaei\Teleframe\Supervisor\OpsReadModel;
+use MeRezaRezaei\Teleframe\Supervisor\ProcessCatalog;
+use MeRezaRezaei\Teleframe\Supervisor\ProcessSpec;
+use MeRezaRezaei\Teleframe\Supervisor\Supervisor;
+use MeRezaRezaei\Teleframe\Supervisor\SystemProcessSpawner;
+use MeRezaRezaei\Teleframe\Supervisor\UnknownProcessException;
 use MeRezaRezaei\Teleframe\Teleclient;
 use MeRezaRezaei\Teleframe\Teleframe;
 use MeRezaRezaei\Teleframe\Testing\FakeDispatcher;
@@ -303,6 +309,43 @@ final class PlainPhpLoadTest extends TestCase
         $relay = new WebSocketRelayServer;
 
         self::assertInstanceOf(WebSocketRelayServer::class, $relay);
+    }
+
+    public function test_the_supervisor_constructs_with_no_container_and_starts_nothing(): void
+    {
+        $supervisor = new Supervisor(new SystemProcessSpawner);
+
+        self::assertSame([], $supervisor->report(), 'no process is spawned at construction');
+        self::assertNull($supervisor->state('ingest'));
+        self::assertSame(
+            ['daemon', 'ingest', 'relay', 'tstore-work'],
+            (new ProcessCatalog)->names(),
+        );
+    }
+
+    public function test_the_ops_read_model_constructs_and_reads_the_memory_redis_double(): void
+    {
+        self::assertFalse((new OpsReadModel)->snapshot()->bus, 'no bus bound is honest, not fatal');
+
+        $redis = new ArrayRedis;
+        $redis->hset(StreamSchema::STRIKES_KEY, '1-0', '2');
+        $snapshot = (new OpsReadModel($redis))->snapshot();
+
+        self::assertSame([['entry_id' => '1-0', 'attempts' => 2, 'failing' => true]], $snapshot->failingIngest);
+    }
+
+    public function test_an_unknown_supervised_process_name_refuses_loudly(): void
+    {
+        $this->expectException(UnknownProcessException::class);
+
+        (new ProcessCatalog)->specFor('ingst');
+    }
+
+    public function test_process_spec_builds_argv_without_a_process(): void
+    {
+        $spec = new ProcessSpec(name: 'ingest', command: ['php', 'artisan', 'teleframe:ingest']);
+
+        self::assertSame(['php', 'artisan', 'teleframe:ingest'], $spec->command);
     }
 
     public function test_read_only_scope_and_dispatch_are_plain_php_constructible(): void

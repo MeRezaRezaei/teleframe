@@ -12,6 +12,7 @@ use MeRezaRezaei\Teleframe\Laravel\PassportServiceProvider;
 use MeRezaRezaei\Teleframe\Laravel\Providers\TeleframeServiceProvider;
 use MeRezaRezaei\Teleframe\Laravel\SchemaArtifacts;
 use MeRezaRezaei\Teleframe\Laravel\StoreBackupServiceProvider;
+use MeRezaRezaei\Teleframe\Laravel\SupervisorServiceProvider;
 use MeRezaRezaei\Teleframe\Notify\FacadeSupport;
 use MeRezaRezaei\Teleframe\Tests\Support\ArrayRedis;
 use Orchestra\Testbench\TestCase as TestbenchTestCase;
@@ -27,7 +28,7 @@ use Throwable;
  * A seam that cannot be built without credentials must fail LOUD, never
  * silently.
  *
- * This mounts all five auto-discovered providers together in one app and
+ * This mounts all six auto-discovered providers together in one app and
  * asserts the rule per provider. The companion live proof (a real host app
  * installed from packagist metadata) is reported in the release notes.
  */
@@ -44,6 +45,7 @@ final class ZeroConfigBootTest extends TestbenchTestCase
             StoreBackupServiceProvider::class,
             AppServiceProvider::class,
             PassportServiceProvider::class,
+            SupervisorServiceProvider::class,
         ];
     }
 
@@ -63,10 +65,12 @@ final class ZeroConfigBootTest extends TestbenchTestCase
     }
 
     /**
-     * (a) All five providers are the ones composer.json declares for
-     * auto-discovery, and all five register + boot with an empty config.
+     * (a) All SIX providers are the ones composer.json declares for
+     * auto-discovery, and all of them register + boot with an empty config.
+     * (Six since Cycle 20: SupervisorServiceProvider joined the list —
+     * `teleframe:supervise` + the ops read-model are the package's own.)
      */
-    public function test_all_five_declared_providers_are_mounted_and_boot_unconfigured(): void
+    public function test_all_six_declared_providers_are_mounted_and_boot_unconfigured(): void
     {
         $declared = json_decode(
             (string) file_get_contents(dirname(__DIR__, 3).'/composer.json'),
@@ -79,7 +83,7 @@ final class ZeroConfigBootTest extends TestbenchTestCase
             self::assertContains($provider, $mounted, $provider.' did not register.');
         }
 
-        self::assertCount(5, $declared);
+        self::assertCount(6, $declared);
     }
 
     /**

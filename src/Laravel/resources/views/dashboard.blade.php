@@ -99,6 +99,21 @@
                 <tbody id="accounts-body"><tr><td colspan="7" class="muted">Loading…</td></tr></tbody>
             </table>
         </section>
+        {{-- Operations: the supervisor's state + the failed-work ledger the package already records.
+             Read from GET ops (JSON) — same read-model `teleframe:supervise --status` prints. --}}
+        <section>
+            <h2>Operations</h2>
+            <p class="muted" id="ops-summary" style="margin:0 0 .6rem">Loading…</p>
+            <table>
+                <thead><tr><th>Process</th><th>Status</th><th>PID</th><th>Restarts</th><th>Last exit</th><th>Backoff</th></tr></thead>
+                <tbody id="ops-procs"><tr><td colspan="6" class="muted">No supervisor rows published.</td></tr></tbody>
+            </table>
+            <h2 style="margin-top:1rem">Failed work</h2>
+            <table>
+                <thead><tr><th>Where</th><th>Entry</th><th>Detail</th></tr></thead>
+                <tbody id="ops-failed"><tr><td colspan="3" class="muted">Loading…</td></tr></tbody>
+            </table>
+        </section>
     </main>
 
     <script>
@@ -227,8 +242,50 @@
                 loadAccounts();
             }
 
+            async function loadOps() {
+                const data = await api('ops');
+                const s = data.summary || {};
+                document.getElementById('ops-summary').textContent =
+                    'stream backlog ' + (s.stream_backlog || 0)
+                    + ' · dead letters ' + (s.dead_letter_total || 0)
+                    + ' · failing entries ' + (s.failing_ingest || 0)
+                    + ' · supervised running ' + (s.supervised_running || 0)
+                    + (data.bus ? '' : ' · bus state unavailable (no redis seam bound)');
+
+                const procs = document.getElementById('ops-procs');
+                procs.innerHTML = '';
+                (data.supervised || []).forEach((row) => {
+                    const tr = document.createElement('tr');
+                    tr.innerHTML = '<td>' + esc(row.name) + '</td><td>' + esc(row.status) + '</td><td>'
+                        + (row.pid || '-') + '</td><td>' + (row.restarts || 0) + '</td><td>'
+                        + (row.last_exit_code === null ? '-' : row.last_exit_code) + '</td><td>'
+                        + (row.backoff_seconds ? row.backoff_seconds + 's' : '-') + '</td>';
+                    procs.appendChild(tr);
+                });
+                if (!(data.supervised || []).length) {
+                    procs.innerHTML = '<tr><td colspan="6" class="muted">No supervisor rows published. Run: php artisan teleframe:supervise</td></tr>';
+                }
+
+                const failed = document.getElementById('ops-failed');
+                failed.innerHTML = '';
+                (data.failing_ingest || []).forEach((row) => {
+                    const tr = document.createElement('tr');
+                    tr.innerHTML = '<td>ingest strikes</td><td>' + esc(row.entry_id) + '</td><td>' + (row.attempts || 0) + ' failed attempts</td>';
+                    failed.appendChild(tr);
+                });
+                (data.dead_letters || []).forEach((row) => {
+                    const tr = document.createElement('tr');
+                    tr.innerHTML = '<td>dead letter</td><td>' + esc(row.id) + '</td><td>' + esc(row.reason || '-') + (row.error ? ': ' + esc(row.error) : '') + '</td>';
+                    failed.appendChild(tr);
+                });
+                if (!(data.failing_ingest || []).length && !(data.dead_letters || []).length) {
+                    failed.innerHTML = '<tr><td colspan="3" class="muted">No failing or dead-lettered work.</td></tr>';
+                }
+            }
+
             loadApps().catch((e) => msg(document.getElementById('app-msg'), e.message, false));
             loadAccounts().catch((e) => msg(document.getElementById('link-msg'), e.message, false));
+            loadOps().catch((e) => msg(document.getElementById('ops-summary'), e.message, false));
         })();
     </script>
 </body>

@@ -25,6 +25,9 @@
         <testsuite name="Pg">
             <directory>tests/Pg</directory>
         </testsuite>
+        <testsuite name="Supervisor">
+            <directory>tests/Supervisor</directory>
+        </testsuite>
         <testsuite name="Bus">
             <directory>tests/Bus</directory>
         </testsuite>

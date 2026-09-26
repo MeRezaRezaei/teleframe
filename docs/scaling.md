@@ -8,68 +8,92 @@ How to run Teleframe across many accounts and bots today, and what the roadmap c
 
 Teleframe's MTProto connection is a **blocking request/response socket**: a sequential `call()` sends one query and reads until its `rpc_result` returns, while `callMany()` batches N independent queries into a single `msg_container` round-trip (`EncryptedConnection::callBatch` + receive demux by inner msg_id). There is no shared event loop and no in-process multiplexing *across* batches — one batch in flight at a time — by design, this is what keeps the engine small and stateless.
 
-The supported scaling model is **horizontal: one process per account/bot**, driven by Laravel queue workers or Horizon.
+The supported scaling model is **horizontal: one process per account/bot**, and
+since Cycle 20 the package ships the thing that keeps those processes alive:
+**`teleframe:supervise`**. You no longer paste a `config/horizon.php` and write
+a polling job — the package supervises its own long-running commands.
 
 Two facts make this safe:
 
 1. **The same auth key may be used from multiple `session_id`s.** Every `EncryptedConnection` generates its own random `session_id` at construction; Telegram treats each `session_id` as an independent authorized session on the same authorization. Two workers using the same session string are two independent connections, not a conflict.
 2. **A session string is a value, not a lock.** Sessions are plain strings (no files, no SQLite). Each worker loads its account's session string from your encrypted storage, builds its own `Client` → `EncryptedConnection` → server salt, and never shares mutable state with other workers.
 
-### Horizon Supervisor for 20 Accounts
+### The package's own supervisor — one command, nothing to write
 
-Dispatch one long-running polling job per account onto a dedicated queue; Horizon keeps 20 processes alive (one job each):
+```bash
+# 1. keep the long-running package commands alive (daemon + ingest by default)
+php artisan teleframe:supervise
+
+# 2. or supervise a specific subset
+php artisan teleframe:supervise --process=daemon --process=ingest --process=tstore-work
+
+# 3. operations snapshot as JSON — no process started
+php artisan teleframe:supervise --status
+
+# 4. one bounded tick, then exit (CI / smoke / diagnostics)
+php artisan teleframe:supervise --once
+```
+
+`teleframe:supervise` supervises the closed catalog of long-running commands
+the package ships — `daemon`, `ingest`, `tstore-work`, `relay`
+(`MeRezaRezaei\Teleframe\Supervisor\ProcessCatalog`). It polls liveness every
+5 seconds, restarts a dead process after an exponential backoff
+(config `restart_delay_seconds` → `max_backoff_seconds`), and reports the
+result. `Ctrl-C` / `SIGTERM` kills the children instead of orphaning them.
+
+The whole integration is the package's own config block, which ships with it:
 
 ```php
-// config/horizon.php
-'supervisors' => [
-    [
-        'name' => 'teleframe',
-        'connection' => 'redis',
-        'queue' => ['teleframe-accounts'],
-        'processes' => 20,          // one process per account
-        'balance' => 'simple',      // each process takes exactly one job
-        'maxTime' => 0,             // polling jobs run until deployed/stopped
-        'sleep' => 0,
-        'tries' => 1,
-        'timeout' => 0,             // long-lived; rely on `stop()` / redeploy
-    ],
+// config/teleframe.php — nothing to add, override only if you want to
+'supervisor' => [
+    'processes' => ['daemon', 'ingest'],  // or any subset of the catalog
+    'restart_delay_seconds' => 5,
+    'max_backoff_seconds' => 300,
+    'max_restarts' => 0,                  // 0 = unlimited
 ],
 ```
 
-```php
-// App\Jobs\PollTelegramAccount — dispatched once per account row
-use Illuminate\Support\Facades\Crypt;
-use MeRezaRezaei\Teleframe\Laravel\Facades\TF;
-use MeRezaRezaei\Teleframe\Laravel\Services\UpdatePollerService;
+An **unknown process name is a loud failure** (exit code 1), never a silent
+skip: a supervisor that supervises nothing looks exactly like a healthy one.
+To supervise your OWN long-running command, bind a
+`ProcessSpec` list at `ProcessCatalog::SPECS_KEY` and name it in
+`supervisor.processes`.
 
-public function handle(): void
-{
-    $account = TelegramAccount::findOrFail($this->accountId);
+**Many accounts.** The `daemon` process already holds a worker per account and
+rotates them (see the daemon's own docblock), so one supervised `daemon` covers
+a whole account set. Run additional `ingest` processes as your throughput
+requires — extra processes may share one auth key, so horizontal scale-out is
+just `--process` entries or extra supervised daemons.
 
-    // Each worker owns its Client + connection + salt,
-    // built from the encrypted session string it alone loads:
-    $sessionString = Crypt::decryptString($account->telegram_session);
-    $user = TF::fromSession($sessionString);
+### Seeing it: the operations surface
 
-    (new UpdatePollerService(new RedisStreamSink()))
-        ->pollUser($user, pts: $account->pts, date: $account->date, qts: $account->qts);
-}
-```
+The state that used to sit unread in Redis — the ingest retry ledger
+(`tg:bus:strikes`), the dead-letter stream (`tg:stream:dead-letter`) and the
+undrained backlog — is now projected by one read-model
+(`MeRezaRezaei\Teleframe\Supervisor\OpsReadModel`):
 
-```php
-// Bootstrap: push 20 jobs (idempotent — re-dispatch on deploy)
-TelegramAccount::query()->pluck('id')->each(
-    fn ($id) => PollTelegramAccount::dispatch($id)->onQueue('teleframe-accounts')
-);
-```
+- `php artisan teleframe:supervise --status` prints it as JSON;
+- `GET <dashboard-prefix>/ops` (`teleframe.ops.index`) returns the same JSON and
+  renders as the **Operations** section of the existing dashboard, under the
+  same host auth guard as everything else.
 
-Because `maxTime`/`timeout` are `0`, each job polls until Horizon restarts it on deploy. The poller's `stop()` and its interruptible backoff sleep (`UpdatePollerService::MAX_BACKOFF_SECONDS`) keep shutdowns and FLOOD_WAIT windows well-behaved inside those long-lived workers.
+No new storage was invented for it — it reads the keys the bus already writes.
+**Honest gap**: the daemon's *rotation / seat* state is process-local
+(`Daemon::seat()` keeps it in the daemon's own memory), so the snapshot reports
+`daemon_rotation: not-recorded` rather than pretending otherwise. A host that
+wants it recorded publishes its own rows through
+`OpsReadModel::SUPERVISOR_STATE_KEY`.
 
-For **bots**, the same layout applies — swap `pollUser()` for `pollBot(TF::bot($account->bot_token))`, one process per bot token.
+### Still true: the host may use Horizon instead
+
+Nothing forbids driving the engine from Laravel queue workers or Horizon — the
+multi-process safety facts above hold for any supervisor. But it is no longer
+the *supported* path and no longer requires any host file: `teleframe:supervise`
+is the one the package maintains, ships and tests.
 
 ---
 
-## ❄️ Cold Start, Measured
+## ❄️ Cold Start, Measured## ❄️ Cold Start, Measured
 
 Real numbers from a live measurement (fresh PHP process → one delivered `messages.sendMessage` RPC):
 
@@ -83,7 +107,7 @@ The key fact: the ~49 ms cold cost is **socket + encrypted-session setup only �
 What that means per Laravel runtime:
 
 - **PHP-FPM** — every request is a cold process. ~49 ms of setup is perfectly fine for *occasional* Telegram work (a notification, a Passport callback). Don't push a per-request hot path through MTProto at volume; that's what workers are for.
-- **Queue workers / Horizon** — each worker boots once per account and stays warm: every subsequent call is the ~5 ms path. The layout above already gives you this for free.
+- **Queue workers / a supervised daemon** — each worker boots once per account and stays warm: every subsequent call is the ~5 ms path. The layout above already gives you this for free.
 - **Octane** — boot once, stay warm over HTTP: build the client in a container binding during boot and reuse it across requests (workers handle one request at a time, matching the blocking connection). Batch a request's independent calls with `callMany()` — N-in-1-RTT on the warm socket.
 
 ```text
@@ -97,7 +121,7 @@ teleframe:login     ──▶  load session string        ──▶  warm RPC �
                                                                   warm from call #2
 ```
 
-The honest takeaway: Teleframe has no daemon precisely because cold start is cheap. You only reach for long-lived workers when you want *warm* latency or continuous polling — not because the library forces you to.
+The honest takeaway: Teleframe's *wire* layer needs no background thread precisely because cold start is cheap. Long-lived workers exist for *warm* latency and continuous polling — and `teleframe:supervise` is the package-owned thing that keeps them alive, so you never hand-write one.
 
 ---
 
@@ -174,7 +198,7 @@ There is no internal buffer: a sink that blocks (heavy DB work, synchronous HTTP
 | In-flight queries per connection | 1 (blocking `call()`) | N in one `callMany()` batch | Multiple batches |
 | Round trips for N requests | N | ~1 | ~1 per pool lane |
 | Throughput ceiling per connection | ~1/RTT per query | RTT-amortized per batch | Multiplied by pool size |
-| Concurrent accounts | One process each (Horizon/queue workers) | Same — process model does not change | Same |
+| Concurrent accounts | One process each (`teleframe:supervise` keeps them alive) | Same — process model does not change | Same |
 
 Rules of thumb:
 

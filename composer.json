@@ -124,7 +124,8 @@
                 "MeRezaRezaei\\Teleframe\\Laravel\\NotifyServiceProvider",
                 "MeRezaRezaei\\Teleframe\\Laravel\\StoreBackupServiceProvider",
                 "MeRezaRezaei\\Teleframe\\Laravel\\AppServiceProvider",
-                "MeRezaRezaei\\Teleframe\\Laravel\\PassportServiceProvider"
+                "MeRezaRezaei\\Teleframe\\Laravel\\PassportServiceProvider",
+                "MeRezaRezaei\\Teleframe\\Laravel\\SupervisorServiceProvider"
             ],
             "aliases": {
                 "TF": "MeRezaRezaei\\Teleframe\\Laravel\\Facades\\TF",

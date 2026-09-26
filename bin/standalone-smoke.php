@@ -127,6 +127,12 @@ use MeRezaRezaei\Teleframe\Store\Schedules\NullSchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\StoreService;
 use MeRezaRezaei\Teleframe\Teleclient;
 use MeRezaRezaei\Teleframe\Teleframe;
+use MeRezaRezaei\Teleframe\Supervisor\OpsReadModel;
+use MeRezaRezaei\Teleframe\Supervisor\ProcessCatalog;
+use MeRezaRezaei\Teleframe\Supervisor\ProcessSpec;
+use MeRezaRezaei\Teleframe\Supervisor\SystemProcessSpawner;
+use MeRezaRezaei\Teleframe\Supervisor\Supervisor;
+use MeRezaRezaei\Teleframe\Supervisor\UnknownProcessException;
 use MeRezaRezaei\Teleframe\Testing\FakeDispatcher;
 use Psr\Container\ContainerInterface;
 use Psr\SimpleCache\CacheInterface;
@@ -311,6 +317,51 @@ final class SmokeDispatcher implements EventsDispatcher
     public function forgetPushed(): void {}
 }
 
+/** Minimal in-memory ProcessSpawnerContract double (no real process, ever). */
+final class SmokeSpawner implements \MeRezaRezaei\Teleframe\Supervisor\ProcessSpawnerContract
+{
+    public int $spawns = 0;
+
+    /** @var array<int, array{name: string, running: bool, exitCode: int|null}> */
+    private array $handles = [];
+
+    private int $nextId = 1;
+
+    public function spawn(ProcessSpec $spec): \MeRezaRezaei\Teleframe\Supervisor\ProcessHandle
+    {
+        $id = $this->nextId++;
+        $this->handles[$id] = ['name' => $spec->name, 'running' => true, 'exitCode' => null];
+        $this->spawns++;
+
+        return new \MeRezaRezaei\Teleframe\Supervisor\ProcessHandle($id, $spec->name, 4000 + $id);
+    }
+
+    public function isAlive(\MeRezaRezaei\Teleframe\Supervisor\ProcessHandle $handle): bool
+    {
+        return $this->handles[$handle->id]['running'] ?? false;
+    }
+
+    public function kill(\MeRezaRezaei\Teleframe\Supervisor\ProcessHandle $handle): void
+    {
+        $this->handles[$handle->id]['running'] = false;
+    }
+
+    public function exitCode(\MeRezaRezaei\Teleframe\Supervisor\ProcessHandle $handle): ?int
+    {
+        return $this->handles[$handle->id]['exitCode'] ?? null;
+    }
+
+    public function crash(string $name, int $exitCode): void
+    {
+        foreach ($this->handles as $id => $entry) {
+            if ($entry['name'] === $name) {
+                $this->handles[$id]['running'] = false;
+                $this->handles[$id]['exitCode'] = $exitCode;
+            }
+        }
+    }
+}
+
 $ingestor = new UpdateIngestor(events: new SmokeDispatcher);
 $entities = new EntityAggregator;
 
@@ -334,6 +385,46 @@ $checks = [
 
         return StreamSchema::decode(StreamSchema::encode($entry)) === $entry;
     },
+
+    // Supervisor (Cycle 20): the package-owned process supervisor and its ops
+    // read-model must construct with NO container booted and NO process spawned.
+    'Supervisor\ProcessCatalog constructs (no container)' => static fn (): bool => (new ProcessCatalog)->names() === ['daemon', 'ingest', 'relay', 'tstore-work'],
+    'Supervisor\ProcessSpec builds argv, no process' => static fn (): bool => (new ProcessSpec(name: 'ingest', command: ['php', 'artisan', 'teleframe:ingest']))->command === ['php', 'artisan', 'teleframe:ingest'],
+    'Supervisor\Supervisor constructs over the real spawner without spawning' => static fn (): bool => (new Supervisor(new SystemProcessSpawner))->report() === [],
+    'Supervisor\Supervisor restarts a dead process from an injected seam' => static function (): bool {
+        $spawner = new SmokeSpawner;
+        $now = 1700000000;
+        $supervisor = new Supervisor($spawner, clock: static function () use (&$now): int { return $now; }, sleeper: static function (int $s): void {});
+
+        $supervisor->adopt(new ProcessSpec(name: 'ingest', command: ['php', 'artisan', 'teleframe:ingest'], restartDelaySeconds: 5));
+        $spawner->crash('ingest', 137);
+        $supervisor->tick();
+        if ($spawner->spawns !== 1 || $supervisor->state('ingest')?->status !== 'backoff') {
+            return false;
+        }
+
+        $now += 6;
+        $supervisor->tick();
+
+        return $spawner->spawns === 2 && $supervisor->state('ingest')?->status === 'running';
+    },
+    'Supervisor refuses an unknown process name loudly' => static function (): bool {
+        try {
+            (new ProcessCatalog)->specFor('ingst');
+        } catch (UnknownProcessException) {
+            return true;
+        }
+
+        return false;
+    },
+    'Supervisor\OpsReadModel snapshots the failed-work ledger (redis double)' => static function (): bool {
+        $redis = new SmokeRedis;
+        $redis->hset(StreamSchema::STRIKES_KEY, '1-0', '2');
+        $snapshot = (new OpsReadModel($redis))->snapshot();
+
+        return $snapshot->failingIngest === [['entry_id' => '1-0', 'attempts' => 2, 'failing' => true]];
+    },
+    'Supervisor\OpsReadModel constructs with no bus at all' => static fn (): bool => (new OpsReadModel)->snapshot()->bus === false,
 
     'Bus\RouteTable constructs (redis double)' => static fn (): bool => new RouteTable(new SmokeRedis) instanceof RouteTable,
     'Bus\RedisStreamSink constructs (redis double)' => static fn (): bool => new RedisStreamSink(new SmokeRedis, 42) instanceof RedisStreamSink,

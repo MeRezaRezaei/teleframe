@@ -274,6 +274,33 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Supervisor (teleframe:supervise — the package's OWN process supervisor)
+    |--------------------------------------------------------------------------
+    |
+    | 'processes' is the set of long-running package commands the supervisor
+    | keeps alive: 'daemon', 'ingest', 'tstore-work', 'relay' (the closed
+    | catalog in MeRezaRezaei\Teleframe\Supervisor\ProcessCatalog). A name
+    | outside the catalog is a LOUD failure, never a silent skip. The host
+    | wires NOTHING: no config/horizon.php, no polling job.
+    |
+    | 'restart_delay_seconds' is the base of the exponential restart ladder,
+    | 'max_backoff_seconds' its ceiling, 'max_restarts' the restarts allowed
+    | per process (0 = unlimited). 'env' holds per-process environment
+    | overrides, keyed by process name.
+    */
+    'supervisor' => [
+        'processes' => array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) env('TELEFRAME_SUPERVISOR_PROCESSES', 'daemon,ingest'))
+        ))),
+        'restart_delay_seconds' => (int) env('TELEFRAME_SUPERVISOR_RESTART_DELAY', 5),
+        'max_backoff_seconds' => (int) env('TELEFRAME_SUPERVISOR_MAX_BACKOFF', 300),
+        'max_restarts' => (int) env('TELEFRAME_SUPERVISOR_MAX_RESTARTS', 0),
+        'env' => [],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Daemon (multi-account supervisor registry)
     |--------------------------------------------------------------------------
     */
