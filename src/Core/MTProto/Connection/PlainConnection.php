@@ -42,19 +42,46 @@ class PlainConnection
         return $this;
     }
 
-    public static function connect(string $host, int $port = 443, float $timeout = 10.0, ?LoggerInterface $logger = null): static
-    {
+    /**
+     * @param  array{type?: string, host?: string, port?: int, username?: string, password?: string}|null  $proxy
+     * @param  bool  $tls  When true the TARGET stream is upgraded to TLS after the
+     *                     (tunnelled) connect and verified against
+     *                     StreamSocket::DEFAULT_TLS_PEER_NAME, never the proxy.
+     */
+    public static function connect(
+        string $host,
+        int $port = 443,
+        float $timeout = 10.0,
+        ?LoggerInterface $logger = null,
+        ?array $proxy = null,
+        bool $tls = false,
+        ?string $peerName = null,
+        ?string $cafile = null
+    ): static {
         $logger?->debug('teleframe.mtproto.plain.connect.start', [
             'host' => $host,
             'port' => $port,
             'timeout' => $timeout,
+            'proxied' => $proxy !== null,
+            'tls' => $tls,
         ]);
 
         try {
-            $socket = StreamSocket::createConnection($host, $port, timeout: $timeout, logger: $logger);
+            $socket = StreamSocket::createConnection(
+                host: $host,
+                port: $port,
+                proxy: $proxy,
+                timeout: $timeout,
+                tls: $tls,
+                logger: $logger,
+                cafile: $cafile,
+                peerName: $peerName
+            );
             $logger?->debug('teleframe.mtproto.plain.connect.open', [
                 'host' => $host,
                 'port' => $port,
+                'proxied' => $proxy !== null,
+                'tls' => $tls,
             ]);
 
             FrameCodec::writeInit($socket);

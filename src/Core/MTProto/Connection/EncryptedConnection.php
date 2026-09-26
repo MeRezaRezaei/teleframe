@@ -116,10 +116,34 @@ class EncryptedConnection
         return $this;
     }
 
-    public static function connect(SessionData $session, string $host, int $port = 443, float $timeout = 10.0, ?LoggerInterface $logger = null): static
-    {
+    /**
+     * @param  array{type?: string, host?: string, port?: int, username?: string, password?: string}|null  $proxy
+     * @param  bool  $tls  When true the TARGET stream is upgraded to TLS after the
+     *                     (tunnelled) connect and verified against
+     *                     StreamSocket::DEFAULT_TLS_PEER_NAME, never the proxy.
+     */
+    public static function connect(
+        SessionData $session,
+        string $host,
+        int $port = 443,
+        float $timeout = 10.0,
+        ?LoggerInterface $logger = null,
+        ?array $proxy = null,
+        bool $tls = false,
+        ?string $peerName = null,
+        ?string $cafile = null
+    ): static {
         try {
-            $socket = StreamSocket::createConnection($host, $port, timeout: $timeout, logger: $logger);
+            $socket = StreamSocket::createConnection(
+                host: $host,
+                port: $port,
+                proxy: $proxy,
+                timeout: $timeout,
+                tls: $tls,
+                logger: $logger,
+                cafile: $cafile,
+                peerName: $peerName
+            );
             FrameCodec::writeInit($socket);
         } catch (RuntimeException $e) {
             $logger?->error('teleframe.mtproto.connection.failed', [
@@ -132,6 +156,8 @@ class EncryptedConnection
         $logger?->debug('teleframe.mtproto.connection.connect', [
             'host' => $host,
             'port' => $port,
+            'proxied' => $proxy !== null,
+            'tls' => $tls,
         ]);
 
         return new static($session, $socket, logger: $logger);

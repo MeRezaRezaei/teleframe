@@ -11,12 +11,16 @@ use RuntimeException;
  * Standard PHP Stream Socket Transport for Telegram MTProto.
  * Connects directly or tunnels through SOCKS5 / HTTP proxies using standard stream transports.
  *
- * TLS on the tunneled target stream is VERIFIED by default (verify_peer +
- * verify_peer_name, with an optional explicit CA bundle). The
- * TF_INSECURE_TLS=1 environment opt-out keeps proxy-tunneled development
- * working against self-signed endpoints; it is off unless explicitly set.
- * An environment can forbid that opt-out entirely (or force it) by
- * constructing a StreamSocket with a verifyPeer pin (see __construct).
+ * TLS on the target stream is VERIFIED by default, and — the part that matters
+ * for a tunnel — the certificate is verified against the TUNNELED TARGET's
+ * name (peer_name), never against the proxy endpoint. See resolvePeerName().
+ *
+ * The TF_INSECURE_TLS=1 opt-out exists for local debugging against self-signed
+ * endpoints. It is deliberately NOT a process-wide static: it is read at the
+ * one explicit call site (createConnection), it is overridable there, and
+ * every time it (or an explicit verifyPeer: false) disables verification a
+ * warning is logged. Nothing in the process can silently and stickily turn
+ * verification off.
  */
 class StreamSocket
 {
@@ -24,49 +28,56 @@ class StreamSocket
     private const INSECURE_TLS_TRUE = ['1', 'true', 'yes', 'on'];
 
     /**
-     * Process-wide TLS verification pin set by construction; null defers to
-     * the TF_INSECURE_TLS env default. Sticky: a later null construction
-     * does not undo a pin.
+     * Name the tunneled target is verified as when the target was dialled by
+     * bare IP. The Telegram DC addresses in Client::DC_IPS are literals, and a
+     * literal cannot authenticate anything: a proxy that terminates the tunnel
+     * with SAN=IP:<its own address> would satisfy an IP-SAN check. Verifying
+     * this name instead is what binds the TLS session to Telegram.
      */
-    private static ?bool $defaultVerifyPeer = null;
+    public const DEFAULT_TLS_PEER_NAME = 'dc.telegram.org';
+
+    /** Never block forever: stream_set_timeout(0) means "no timeout". */
+    private const MIN_STREAM_TIMEOUT_SECONDS = 1;
+
+    /** Never hand stream_socket_client a non-positive timeout. */
+    private const MIN_CONNECT_TIMEOUT_SECONDS = 0.001;
 
     /**
-     * @param  bool|null  $verifyPeer  Optional process-wide pin for tunneled
-     *                                 TLS peer verification: true forbids the
-     *                                 TF_INSECURE_TLS=1 env opt-out entirely,
-     *                                 false forces verification off. Null
-     *                                 (default) preserves the env-based
-     *                                 behavior for backward compatibility.
-     *                                 Existing static callers are unaffected
-     *                                 (all parameters optional).
+     * Builds the SSL context options for the target stream.
+     *
+     * Verified by default: verify_peer + verify_peer_name are on, the chain is
+     * checked against $cafile when given (else PHP's default CA store), and —
+     * when a $peerName is given — the certificate must actually be issued for
+     * that name.
+     *
+     * @param  string|null  $cafile  PEM bundle path for the target's certificate chain
+     * @param  string|null  $peerName  Name the target certificate must be issued for;
+     *                                 null omits the option (only meaningful when TLS is on)
+     * @param  bool|null  $verifyPeer  true forbids the TF_INSECURE_TLS opt-out entirely,
+     *                                 false forces verification off, null defers to the env
+     * @param  LoggerInterface|null  $logger  When verification ends up disabled, a warning
+     *                                        is emitted here so it is never silent
+     * @return array{verify_peer: bool, verify_peer_name: bool, peer_name?: string, cafile?: string}
      */
-    public function __construct(?bool $verifyPeer = null)
-    {
-        if ($verifyPeer !== null) {
-            self::$defaultVerifyPeer = $verifyPeer;
-        }
-    }
+    public static function tlsContextOptions(
+        ?string $cafile = null,
+        ?string $peerName = null,
+        ?bool $verifyPeer = null,
+        ?LoggerInterface $logger = null
+    ): array {
+        if (self::verificationDisabled($verifyPeer)) {
+            $logger?->warning('teleframe.mtproto.socket.tls_verification_disabled', [
+                'reason' => $verifyPeer === false ? 'explicit_verify_peer_false' : 'env_TF_INSECURE_TLS',
+                'peer_name' => $peerName,
+            ]);
 
-    /**
-     * Builds the SSL context options for the tunneled target stream.
-     *
-     * Verified by default: verify_peer + verify_peer_name are on, and the
-     * target's chain is checked against $cafile when given, else PHP's
-     * default CA store. The TF_INSECURE_TLS=1 opt-out disables both (the
-     * proxy-tunneled development path against self-signed endpoints), unless
-     * a StreamSocket verifyPeer pin forbids or forces the opt-out.
-     *
-     * @param  string|null  $cafile  PEM bundle path for the tunneled target's
-     *                               certificate chain; null uses PHP's default store
-     * @return array{verify_peer: bool, verify_peer_name: bool, cafile?: string}
-     */
-    public static function tlsContextOptions(?string $cafile = null): array
-    {
-        if (self::verificationDisabled()) {
             return ['verify_peer' => false, 'verify_peer_name' => false];
         }
 
         $options = ['verify_peer' => true, 'verify_peer_name' => true];
+        if ($peerName !== null && $peerName !== '') {
+            $options['peer_name'] = $peerName;
+        }
         if ($cafile !== null && $cafile !== '') {
             $options['cafile'] = $cafile;
         }
@@ -75,21 +86,22 @@ class StreamSocket
     }
 
     /**
-     * Whether TLS peer verification is disabled for the tunneled stream. A
-     * true constructor pin forbids the insecure opt-out, a false pin forces
-     * it, and no pin falls back to the TF_INSECURE_TLS env default.
+     * Whether TLS peer verification ends up disabled for one connection. An
+     * explicit true pin forbids the env opt-out, an explicit false forces it
+     * off, and null falls back to the TF_INSECURE_TLS env default. Purely a
+     * per-call decision — there is no process-wide state to poison.
      */
-    private static function verificationDisabled(): bool
+    private static function verificationDisabled(?bool $verifyPeer = null): bool
     {
-        if (self::$defaultVerifyPeer !== null) {
-            return ! self::$defaultVerifyPeer;
+        if ($verifyPeer !== null) {
+            return ! $verifyPeer;
         }
 
         return self::insecureTlsEnabled();
     }
 
     /**
-     * Whether TLS peer verification is disabled for this process
+     * Whether TLS peer verification is disabled by environment
      * (TF_INSECURE_TLS=1/true/yes/on). Defaults to false — verification on.
      */
     public static function insecureTlsEnabled(): bool
@@ -97,6 +109,25 @@ class StreamSocket
         $value = getenv('TF_INSECURE_TLS');
 
         return is_string($value) && in_array(strtolower($value), self::INSECURE_TLS_TRUE, true);
+    }
+
+    /**
+     * The name the target certificate is verified as.
+     *
+     * This is the INNER target — the Telegram DC — never the proxy endpoint.
+     * An explicit $peerName wins; otherwise the dialed host is used, unless
+     * that host is a bare IP literal, which cannot authenticate a name and so
+     * falls back to the Telegram DC name.
+     */
+    public static function resolvePeerName(string $targetHost, ?string $peerName = null): string
+    {
+        $candidate = $peerName !== null && $peerName !== '' ? $peerName : $targetHost;
+
+        if (filter_var($candidate, FILTER_VALIDATE_IP) !== false) {
+            return self::DEFAULT_TLS_PEER_NAME;
+        }
+
+        return $candidate;
     }
 
     /**
@@ -115,16 +146,23 @@ class StreamSocket
      * @param  int  $port  Target Telegram DC Port (default 443)
      * @param  array{type?: string, host?: string, port?: int, username?: string, password?: string}|null  $proxy
      * @param  float  $timeout  Timeout in seconds
-     * @param  bool  $tls  When true, the tunneled stream is upgraded with TLS via
-     *                     stream_socket_enable_crypto() after the proxy handshake. TLS
-     *                     wraps the tunneled target stream only — the connection to the
-     *                     proxy itself always stays plain TCP. The target is VERIFIED
-     *                     (verify_peer + verify_peer_name), against $cafile when given,
-     *                     unless TF_INSECURE_TLS is set (or the constructor
-     *                     verifyPeer pin forces/forbids it). Ignored for direct
-     *                     (no-proxy) connections.
-     * @param  string|null  $cafile  Explicit PEM CA bundle for the tunneled target's
-     *                               chain; null uses PHP's default CA store
+     * @param  bool  $tls  When true, the TARGET stream is upgraded with TLS via
+     *                     stream_socket_enable_crypto() after the connect (or after the
+     *                     proxy handshake). TLS wraps the target stream only — the
+     *                     connection to the proxy itself always stays plain TCP — and
+     *                     it is applied on the direct path too, so asking for TLS is
+     *                     never silently downgraded to plaintext. The target is
+     *                     VERIFIED (verify_peer + verify_peer_name + peer_name =
+     *                     resolvePeerName($host, $peerName), i.e. the DC, never the
+     *                     proxy), against $cafile when given, unless
+     *                     TF_INSECURE_TLS is set or verifyPeer is explicitly false —
+     *                     either of which logs a warning.
+     * @param  string|null  $cafile  Explicit PEM CA bundle for the target's chain;
+     *                               null uses PHP's default CA store
+     * @param  string|null  $peerName  Name the target certificate must be issued for;
+     *                                 null derives it from $host
+     * @param  bool|null  $verifyPeer  Per-call verification pin (see tlsContextOptions);
+     *                                 never sticky, never process-wide
      * @param  LoggerInterface|null  $logger  PSR-3 logger for socket.connect (optional, never stored as static state)
      * @return resource Writable stream socket
      */
@@ -135,13 +173,19 @@ class StreamSocket
         float $timeout = 10.0,
         bool $tls = false,
         ?LoggerInterface $logger = null,
-        ?string $cafile = null
+        ?string $cafile = null,
+        ?string $peerName = null,
+        ?bool $verifyPeer = null
     ) {
+        // The peer name is the tunneled TARGET, resolved before the proxy is even
+        // known to exist, so no proxy field can ever end up in it.
+        $resolvedPeerName = self::resolvePeerName($host, $peerName);
+
         $options = [
             'socket' => [
                 'tcp_nodelay' => true,
             ],
-            'ssl' => self::tlsContextOptions($cafile),
+            'ssl' => self::tlsContextOptions($cafile, $tls ? $resolvedPeerName : null, $verifyPeer, $logger),
         ];
 
         $context = stream_context_create($options);
@@ -152,7 +196,7 @@ class StreamSocket
                 $remoteSocket,
                 $errno,
                 $errstr,
-                $timeout,
+                self::connectTimeout($timeout),
                 STREAM_CLIENT_CONNECT,
                 $context
             );
@@ -166,17 +210,69 @@ class StreamSocket
                 throw new RuntimeException("Failed to connect to Telegram DC {$remoteSocket}: {$errstr} ({$errno})");
             }
 
-            stream_set_timeout($socket, (int) $timeout);
+            stream_set_timeout($socket, self::streamTimeout($timeout));
+
+            if ($tls) {
+                self::enableTargetTls($socket, $host, $port, $resolvedPeerName, $logger, false);
+            }
 
             $logger?->debug('teleframe.mtproto.socket.connect', [
                 'host' => $host,
                 'port' => $port,
+                'proxied' => false,
+                'tls' => $tls,
+                'peer_name' => $tls ? $resolvedPeerName : null,
             ]);
 
             return $socket;
         }
 
-        return self::connectViaProxy($host, $port, $proxy, $options, $timeout, $tls);
+        return self::connectViaProxy($host, $port, $proxy, $options, $timeout, $tls, $logger, $resolvedPeerName);
+    }
+
+    /**
+     * Upgrades an already-connected TARGET stream to TLS and verifies it.
+     * Shared by the direct and the tunnelled path; the proxy hop is never
+     * touched by this method (its stream is already the tunnel).
+     *
+     * @param  resource  $socket
+     */
+    private static function enableTargetTls(
+        $socket,
+        string $host,
+        int $port,
+        string $peerName,
+        ?LoggerInterface $logger = null,
+        bool $viaProxy = true
+    ): void {
+        // The socket already carries the ssl-context options it was created
+        // with (including peer_name = $peerName); enabling crypto wraps the
+        // TARGET stream — tunnelled or direct — never the proxy hop.
+        $enabled = @stream_socket_enable_crypto($socket, true, STREAM_CRYPTO_METHOD_TLS_CLIENT);
+        if ($enabled !== true) {
+            fclose($socket);
+            $logger?->error('teleframe.mtproto.socket.tls_upgrade_failed', [
+                'host' => $host,
+                'port' => $port,
+                'peer_name' => $peerName,
+                'proxied' => $viaProxy,
+            ]);
+            throw new RuntimeException(
+                $viaProxy
+                    ? 'StreamSocket: TLS upgrade over the proxy tunnel failed'
+                    : 'StreamSocket: TLS upgrade on the direct connection failed'
+            );
+        }
+
+        $crypto = stream_get_meta_data($socket)['crypto'] ?? [];
+
+        $logger?->debug('teleframe.mtproto.socket.tls_established', [
+            'host' => $host,
+            'port' => $port,
+            'peer_name' => $peerName,
+            'proxied' => $viaProxy,
+            'protocol' => (string) ($crypto['protocol'] ?? 'unknown'),
+        ]);
     }
 
     /**
@@ -186,8 +282,8 @@ class StreamSocket
      * the already-connected tunneled stream, never to the proxy connection itself.
      *
      * @param  array{type?: string, host?: string, port?: int, username?: string, password?: string}  $proxy
-     * @param  array{socket: array{tcp_nodelay: bool}, ssl: array{verify_peer: bool, verify_peer_name: bool, cafile?: string}}  $options
-     * @return resource Writable stream socket (tunneled through the proxy)
+     * @param  array{socket: array{tcp_nodelay: bool}, ssl: array{verify_peer: bool, verify_peer_name: bool, peer_name?: string, cafile?: string}}  $options
+     * @return resource Writable stream socket, tunnelled through the proxy
      */
     private static function connectViaProxy(
         string $host,
@@ -196,7 +292,8 @@ class StreamSocket
         array $options,
         float $timeout,
         bool $tls,
-        ?LoggerInterface $logger = null
+        ?LoggerInterface $logger = null,
+        ?string $peerName = null
     ) {
         $type = strtolower((string) ($proxy['type'] ?? 'socks5'));
 
@@ -216,7 +313,7 @@ class StreamSocket
             $proxyEndpoint,
             $errno,
             $errstr,
-            $timeout,
+            self::connectTimeout($timeout),
             STREAM_CLIENT_CONNECT,
             stream_context_create($options)
         );
@@ -225,12 +322,13 @@ class StreamSocket
             $logger?->error('teleframe.mtproto.socket.connect', [
                 'host' => $host,
                 'port' => $port,
+                'proxy' => $proxyEndpoint,
                 'error' => $errstr,
             ]);
             throw new RuntimeException("Failed to connect to proxy {$proxyEndpoint}: {$errstr} ({$errno})");
         }
 
-        stream_set_timeout($socket, (int) $timeout);
+        stream_set_timeout($socket, self::streamTimeout($timeout));
 
         if ($type === 'http' || $type === 'https') {
             self::httpTunnel($socket, $host, $port, $proxy);
@@ -239,21 +337,47 @@ class StreamSocket
         }
 
         if ($tls) {
-            // The socket already carries the ssl-context options it was created
-            // with; enabling crypto wraps the TUNNELED stream (never the proxy hop).
-            $enabled = @stream_socket_enable_crypto($socket, true, STREAM_CRYPTO_METHOD_TLS_CLIENT);
-            if ($enabled !== true) {
-                fclose($socket);
-                throw new RuntimeException('StreamSocket: TLS upgrade over the proxy tunnel failed');
-            }
+            self::enableTargetTls(
+                $socket,
+                $host,
+                $port,
+                $peerName ?? self::resolvePeerName($host),
+                $logger,
+                true
+            );
         }
 
         $logger?->debug('teleframe.mtproto.socket.connect', [
             'host' => $host,
             'port' => $port,
+            'proxied' => true,
+            'proxy' => $proxyEndpoint,
+            'tls' => $tls,
+            'peer_name' => $tls ? ($peerName ?? self::resolvePeerName($host)) : null,
         ]);
 
         return $socket;
+    }
+
+    /**
+     * Connect timeout for stream_socket_client(): never zero, never negative
+     * (a non-positive float is not a meaningful connect deadline).
+     */
+    private static function connectTimeout(float $timeout): float
+    {
+        return $timeout > self::MIN_CONNECT_TIMEOUT_SECONDS ? $timeout : self::MIN_CONNECT_TIMEOUT_SECONDS;
+    }
+
+    /**
+     * Whole-second stream timeout for stream_set_timeout(). A truncation to 0
+     * would mean "block forever", so a sub-1.0 value floors at 1 second
+     * instead of turning into an unbounded read.
+     */
+    private static function streamTimeout(float $timeout): int
+    {
+        $seconds = (int) ceil($timeout);
+
+        return $seconds > self::MIN_STREAM_TIMEOUT_SECONDS ? $seconds : self::MIN_STREAM_TIMEOUT_SECONDS;
     }
 
     /**

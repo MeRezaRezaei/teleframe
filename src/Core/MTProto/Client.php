@@ -50,6 +50,25 @@ class Client
 
     protected ?array $proxyConfig = null;
 
+    /**
+     * Whether the TARGET stream is upgraded to TLS after (tunnelled) connect.
+     *
+     * Off by default, and that is a protocol requirement, not an oversight: a
+     * Telegram DC on 443 speaks obfuscated2, not TLS — a ClientHello would be
+     * answered with garbage and every live connection would break. TLS here is
+     * for tunnelling to something that IS a TLS endpoint (a local relay, a
+     * lab DC). It is opt-in, and once on it is applied on both the direct and
+     * the proxied path and the certificate is verified against
+     * StreamSocket::DEFAULT_TLS_PEER_NAME.
+     */
+    protected bool $tlsEnabled = false;
+
+    /** Name the tunneled/direct target certificate is verified as; null derives it. */
+    protected ?string $tlsPeerName = null;
+
+    /** Explicit PEM CA bundle for the target's chain; null uses PHP's default store. */
+    protected ?string $tlsCaFile = null;
+
     /** Tri-state: null = defer to config('teleframe.live_mode') at first use; true/false = explicit. */
     private ?bool $live = null;
 
@@ -101,6 +120,23 @@ class Client
     }
 
     /**
+     * Opt the socket path into TLS on the TARGET stream (after the tunnel).
+     *
+     * @param  bool  $enabled  When true, the target is verified against
+     *                         $peerName (default StreamSocket::DEFAULT_TLS_PEER_NAME)
+     * @param  string|null  $peerName  Name the target certificate must be issued for
+     * @param  string|null  $cafile  PEM CA bundle for the target's chain
+     */
+    public function setTls(bool $enabled, ?string $peerName = null, ?string $cafile = null): self
+    {
+        $this->tlsEnabled = $enabled;
+        $this->tlsPeerName = $peerName;
+        $this->tlsCaFile = $cafile;
+
+        return $this;
+    }
+
+    /**
      * Connects to the active DC stream socket.
      *
      * @return resource
@@ -114,7 +150,10 @@ class Client
             host: $host,
             port: self::DEFAULT_PORT,
             proxy: $this->proxyConfig,
-            logger: $this->logger
+            logger: $this->logger,
+            cafile: $this->tlsCaFile,
+            peerName: $this->tlsPeerName,
+            tls: $this->tlsEnabled
         );
     }
 
@@ -487,7 +526,15 @@ class Client
             return new EncryptedConnection($session, $promotedSocket, $this->apiId, $this->logger);
         }
         try {
-            $socket = StreamSocket::createConnection($host, $port, logger: $this->logger);
+            $socket = StreamSocket::createConnection(
+                host: $host,
+                port: $port,
+                proxy: $this->proxyConfig,
+                logger: $this->logger,
+                cafile: $this->tlsCaFile,
+                peerName: $this->tlsPeerName,
+                tls: $this->tlsEnabled
+            );
             FrameCodec::writeInit($socket, $this->logger);
         } catch (RuntimeException $e) {
             throw new RuntimeException("MTProto connect to {$host}:{$port} failed: ".$e->getMessage(), 0, $e);
