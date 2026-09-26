@@ -6,11 +6,12 @@ declare(strict_types=1);
 // sources, core.telegram.org errors.json and MadelineProto extracted.json.
 // Run: php bin/generate-method-schema.php
 
-require __DIR__ . '/../vendor/autoload.php';
+require __DIR__.'/../vendor/autoload.php';
 
 use MeRezaRezaei\Teleframe\Core\MTProto\TL\TLSignatureParser;
+use MeRezaRezaei\Teleframe\Schema\WireSchemaCoverage;
 
-$root = dirname(__DIR__) . '/src/Schema';
+$root = dirname(__DIR__).'/src/Schema';
 $layer = 0;
 /** @var array<string, array{id: string, params: list<array{name: string, type: string, flag_word: string|null, bit: int|null, description: string}>, return: string, docs: string, errors: list<string>, description: string}> $methods */
 $methods = [];
@@ -28,20 +29,23 @@ foreach (['api.tl', 'mtproto.tl'] as $file) {
         $line = trim($raw);
         if ($line === '---functions---') {
             $inFunctions = true;
+
             continue;
         }
         if ($line === '---types---') {
             $inFunctions = false;
+
             continue;
         }
         if (str_starts_with($line, '// LAYER ')) {
             $layer = max($layer, (int) substr($line, 9));
+
             continue;
         }
         if ($line === '' || str_starts_with($line, '//') || str_starts_with($line, '---')) {
             continue;
         }
-        if (!$inFunctions) {
+        if (! $inFunctions) {
             continue;
         }
         $line = rtrim($line, ';');
@@ -50,11 +54,13 @@ foreach (['api.tl', 'mtproto.tl'] as $file) {
         } catch (InvalidArgumentException $e) {
             fwrite(STDERR, "skipping unparseable function line in {$file} ({$e->getMessage()}): {$line}\n");
             $skipped++;
+
             continue;
         }
-        if (!$sig->hasExplicitId) {
+        if (! $sig->hasExplicitId) {
             fwrite(STDERR, "skipping function without explicit id in {$file}: {$line}\n");
             $skipped++;
+
             continue;
         }
         $params = [];
@@ -120,10 +126,41 @@ foreach ($methods as $name => &$m) {
 }
 unset($m);
 
+// 3b) WIRE COVERAGE STAMP — the honesty field.
+//
+// A catalogue entry is a record of what Telegram's schema DECLARES, which is a
+// broader question than whether this client can put the method on the wire.
+// The catalogue is generated from `api.tl`/`mtproto.tl`; encoding goes through
+// the mirror `TLRegistry` loads, `api_full.tl`/`mtproto_full.tl`. Those are
+// different layers, so a slice of the catalogue is real-but-unreachable, plus a
+// handful of .tl "functions" that were never host-addressable endpoints (generic
+// request envelopes, `mtproto.tl` service requests).
+//
+// Without this stamp the artifact says a method exists and a host only learns
+// otherwise from an encoder throw. With it, the artifact itself answers "can I
+// call this" and "why not". The verdicts come from `WireSchemaCoverage`, the
+// same classifier the runtime query seam uses, so the file and the code cannot
+// tell two different stories — and `tests/Schema/CataloguedMethodsAreEncodableTest`
+// asserts the stamped flags still agree with what genuinely encodes.
+$callableCount = 0;
+foreach ($methods as $name => &$m) {
+    $verdict = WireSchemaCoverage::classify($name);
+    $callable = $verdict === WireSchemaCoverage::CALLABLE;
+    if ($callable) {
+        $callableCount++;
+    }
+    $m['wire'] = [
+        'callable' => $callable,
+        'blocked_by' => $callable ? null : $verdict,
+        'reason' => WireSchemaCoverage::reason($name),
+    ];
+}
+unset($m);
+
 ksort($methods);
 // Optional argv[1]: output directory (defaults to repo schema/; sources always read from repo schema/sources/)
 $outDir = isset($argv[1]) && is_string($argv[1]) ? rtrim($argv[1], '/') : "{$root}/schema";
-if (!is_dir($outDir)) {
+if (! is_dir($outDir)) {
     mkdir($outDir, 0777, true);
 }
 file_put_contents(
@@ -134,7 +171,17 @@ file_put_contents(
         'layer' => $layer,
         'layers' => ['schema' => $tlLayer, 'errors' => $errorsLayer],
         'source' => 'tdesktop dev api.tl + mtproto.tl + core.telegram.org/api/errors.json + MadelineProto extracted.json',
+        'wire' => [
+            'callable_count' => $callableCount,
+            'unsupported_count' => count($methods) - $callableCount,
+            'mirror_files' => ['api_full.tl', 'mtproto_full.tl'],
+            'mirror_layer' => WireSchemaCoverage::layerOf('api_full.tl'),
+            'note' => 'A method\'s presence here records what Telegram\'s schema DECLARES. Whether THIS client can put '
+                .'it on the wire is answered per method by its `wire` block; the two differ because the catalogue is '
+                .'generated from a newer .tl layer than the wire mirror TLRegistry encodes against. Ask '
+                .'MethodRegistry::isCallable()/unsupportedReason() for the authoritative answer.',
+        ],
         'methods' => $methods,
-    ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n"
+    ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)."\n"
 );
 printf("methods-mtproto.json: %d methods, layer %d (%d skipped)\n", count($methods), $layer, $skipped);

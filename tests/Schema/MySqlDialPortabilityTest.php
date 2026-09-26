@@ -46,7 +46,7 @@ final class MySqlDialPortabilityTest extends TestCase
      *     telegram_accounts, add_user_id_to_telegram_accounts,
      *     tg_update_routing)
      *   -  1 cross-domain FK wiring (2026_09_14_299999_create_tf_foreign_keys)
-     * ShipDialGoldenTest asserts the same set within 16..27 bounds; this
+     * ShipDialGoldenTest asserts the same set within 16..28 bounds; this
      * pins the count so a regenerate/curation slip changes the number.
      *
      * Raised 26 -> 27 by Cycle 17 (2026-09-25): the durable backfill cursor
@@ -54,8 +54,15 @@ final class MySqlDialPortabilityTest extends TestCase
      * account history" crawl reach message id 1 across restarts. This pin
      * exists to make a count change LOUD, so a new curated migration must
      * move it deliberately — never be dropped to keep the number still.
+     *
+     * Raised 27 -> 28 by Version One (2026-09-26): Telegram Passport
+     * authentication provenance on tl_user_bindings (passport_fields,
+     * passport_verified_at). This pin is the SECOND of two — ShipDialGoldenTest
+     * carries the same bound — and it caught the omission, because raising only
+     * the golden test's bound left this one red on 28 files. Two pins guarding
+     * one number is the correct redundancy: neither is a silent single point.
      */
-    private const CURATED_DIAL_COUNT = 27;
+    private const CURATED_DIAL_COUNT = 28;
 
     public function test_curated_dial_count_is_pinned(): void
     {

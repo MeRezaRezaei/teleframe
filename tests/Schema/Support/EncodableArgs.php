@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Tests\Schema\Support;
 
+use MeRezaRezaei\Teleframe\Core\MTProto\TL\TLRegistry;
+use MeRezaRezaei\Teleframe\Core\MTProto\TL\TLSignatureParser;
 use MeRezaRezaei\Teleframe\Schema\SchemaArtifacts;
 
 /**
@@ -54,24 +56,18 @@ final class EncodableArgs
      */
     public static function forConstructor(string $constructor): ?array
     {
-        $parsed = self::parsed($constructor);
-        if ($parsed === null) {
+        $fields = self::fieldsOf($constructor);
+        if ($fields === null) {
             return null;
         }
 
         $args = [];
-        foreach ($parsed->fields as $field) {
-            if ($field['type'] === '#' || $field['type'] === 'flags') {
-                continue; // the flag mask is computed by the encoder
-            }
-            if ($field['flagWord'] !== null) {
-                continue; // conditional: leaving the bit clear is a valid call
-            }
-            $value = self::value($field['type'], 0);
+        foreach ($fields as [$name, $type]) {
+            $value = self::value($type, 0);
             if ($value === null) {
                 return null;
             }
-            $args[$field['name']] = $value;
+            $args[$name] = $value;
         }
 
         return $args;
@@ -156,8 +152,11 @@ final class EncodableArgs
                 if (! str_contains($line, '#') || str_contains($line, '{')) {
                     continue; // the loader skips these, so they cannot resolve a value
                 }
-                $parsed = self::parseOrNull($line);
-                $return = $parsed?->returnType;
+                try {
+                    $return = TLSignatureParser::parse($line)->returnType;
+                } catch (\Throwable) {
+                    continue;
+                }
                 if (! is_string($return) || $return === '' || isset($map[$return])) {
                     continue;
                 }
