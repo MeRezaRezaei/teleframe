@@ -979,3 +979,28 @@ The newest directives are archived and indexed: `you seem to not extract index a
   - **No operations view either.** `src/Laravel/resources/views/dashboard.blade.php:47-101` is management-only (add app / apps / link account / accounts) and `DashboardRoutes.php:57-86` registers no worker, queue or failure route. Meanwhile the data for one already exists with **no reader**: `StreamSchema::STRIKES_KEY` (`src/Teleframe/Bus/StreamSchema.php:33`) is written and read only by `IngestConsumer` for retry counting — Horizon's "failed jobs" ledger exists and nothing surfaces it.
   - **Success criteria, in the user's words** — *"the package to be able to handle the thing by itself like laravel horizon"*: (1) ONE package-owned command supervises the shipped long-running processes and survives one dying; (2) an operations surface shows recent and failed work, built on state the package already records (`STRIKES_KEY`, `tg:stream:dead-letter`, daemon rotation state); (3) **the host writes no `horizon.php` and no polling job** — that is the part the user actually asked for and the part the current docs delegate away; (4) an unknown/absent process fails loudly rather than being skipped; (5) supervision remains plain-PHP-constructible with injected process seams, so the standalone-smoke gate still constructs it with no container booted; (6) `docs/scaling.md` is rewritten so the supported path is the package's own supervisor rather than a config the host must paste.
   - **Mission plan:** 1. gap writeup + design ruling in `docs/superpowers/{specs,plans}/`; 2. `src/Teleframe/Supervisor/` — a process-supervisor contract (spawn, health, restart-with-backoff, loud refusal on unknown process) over the existing commands, exposed as `teleframe:supervise`; 3. the operations read-model over `STRIKES_KEY` + the dead-letter stream + daemon rotation state, served as JSON and as one section on the existing dashboard; 4. tests with plain-PHP fakes (a crash restarts; a dead-letter is visible; smoke stays containerless); 5. gates + the `docs/scaling.md` rewrite.
+
+## Version One — the umbrella milestone the whole cycle serves (declared 2026-09-24, never indexed until 2026-09-26)
+
+- [ ] **"ok i am going to add another verbatim for now i need a version of this package to be ready and it must only have these things that i am about to say and they are"** — `docs/verbatim/2026-09-24-notification-logger-backup-and-bot-framework.md:7-9`.
+
+  **This is the standing milestone, and it was MISSING from this index.** `grep -i "version one\|v1 readiness\|package-readiness" docs/verbatim-goals.md` returned **0 hits** before this entry: cycles 15-20 each fixed an individual defect, but nothing ever recorded "is Version One done?" as a checkable goal, so no one could answer that question. The two directives that make it explicit:
+
+  - *"i want the package verson one to be ready as soon as posible"* — `docs/verbatim/2026-09-25-notes.md:5949`
+  - *"we need to make package ready as I explained in the verbatims and since I need it to get integrated into other project i need you to organize task to reach that state"* — `docs/verbatim/2026-09-25-notes.md:7794`
+
+  **The six things it must have**, in the user's own order, with the line each was declared on:
+
+  | # | Capability | Declared at | Status |
+  |---|---|---|---|
+  | V1.1 | **Notification / logger core** — *"it's the first thing and it's too important also it's the core"*; topic-per-log-level in a channel/group, queue-shaped sending, Telegram's message-length and file limits managed, long content split into file + message context, files rendered in a browser like a Laravel exception | `:10-36` | unscored |
+  | V1.2 | **Telegram as permanent backup storage** — ftp/rsync/s3, 4 GB chunks, password-protected, metadata as the message context, also usable in channels/groups | `:38-47` | unscored |
+  | V1.3 | **Laravel DB auto-dump + hash backup** — scheduled dump of the Laravel database to a channel, and the *pure* kind: keep the hash Telegram gives for media in a private channel, post by hash in a public channel, so hot and cold data stay intact | `:49-60` | unscored |
+  | V1.4 | **mtproto-all** — *"this app must be able to do whatever telegram activity needed using mtproto call both for user and bot"* | `:62-63` | unscored |
+  | V1.5 | **Telegram Passport** — *"it must be able to let laravel users login using it when one configures them"* | `:65-66` | unscored |
+  | V1.6 | **Bot/user app framework** — apps that respond to updates and schedule Telegram calls, using data models, database observers, Redis hot reload, so *"if i want to connect my ai to read my telegram messages and answer them i should be able to"*; *"its supposed to have this concern to handle the telegram part for me and just give me a facade in codes"* | `:68-77` | unscored |
+
+  Note on counting: an earlier dispatch summary compressed these to "five capabilities", folding V1.2 and V1.3 into one backup item and dropping V1.6. The user's own text names **six**, and the curated file's own title lists the app framework separately. The six above follow the text.
+
+  **Definition of done:** each of V1.1-V1.6 is scored against the code by evidence, not by intent; anything partial says so; and the package installs and boots in a fresh Laravel app. The stop condition for the whole cycle is three consecutive empty extraction rounds — NOT "the six are declared". Scoring V1.1-V1.6 is itself a source of further goals, which is the point.
+
