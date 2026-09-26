@@ -39,6 +39,20 @@ from datetime import datetime, timezone
 DB = os.environ.get("VERBATIM_DB", "/home/me/.local/share/opencode/opencode.db")
 OUT_DIR = os.environ.get("SUBAGENT_OUT", "docs/subagents")
 
+# SCOPE: this ledger belongs to THIS repository and nothing else.
+#
+# The opencode database is shared by every project on the machine — one file,
+# thousands of sessions from unrelated codebases. Unscoped, the first run of
+# this exporter swept up 3351 delegated sessions of which only a fraction were
+# ever about this package. The verbatim generator already scopes itself the same
+# way (its SQL filters `directory IN (...)`); this exporter must not be looser
+# than the archive it sits beside.
+#
+# Override with SUBAGENT_DIR only when deliberately exporting another project.
+REPO_DIR = os.environ.get("SUBAGENT_DIR") or os.path.abspath(
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir)
+)
+
 
 def iso(ms: int | None) -> str:
     """Render a millisecond epoch as an ISO-8601 UTC stamp."""
@@ -86,6 +100,7 @@ def main() -> int:
 
     # A delegated session is one with a parent. Everything else is a main-agent
     # lane, and main-agent user text belongs to the verbatim archive instead.
+    # Scoped to this repository's directory: see REPO_DIR above for why.
     sessions = con.execute(
         """
         SELECT id, parent_id, title, agent, model,
@@ -93,8 +108,10 @@ def main() -> int:
                tokens_input, tokens_output, tokens_reasoning, cost
           FROM session
          WHERE parent_id IS NOT NULL
+           AND directory = ?
       ORDER BY time_created, id
-        """
+        """,
+        (REPO_DIR,),
     ).fetchall()
 
     by_id = {
@@ -147,7 +164,7 @@ def main() -> int:
         "> capability scorecard, audit and gate receipt was written by a subagent,",
         "> and none of it is in the verbatim archive.",
         "",
-        f"> Delegated sessions: **{len(by_id)}**",
+        f"> Delegated sessions: **{len(by_id)}** (scoped to `{REPO_DIR}`)",
         "",
         "| Session | Agent | Started (UTC) | Msgs | Tokens in/out | Report? |",
         "|---|---|---|---|---|---|",
