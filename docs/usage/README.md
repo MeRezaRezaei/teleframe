@@ -1,4 +1,4 @@
-# Usage — the five release areas
+# Usage — the six release areas
 
 > **Release areas (cycle 10).** The consumer-facing surfaces of Teleframe,
 > each one documented against the shipped source — every class, facade and
@@ -20,10 +20,11 @@ There are **two different `Teleframe` classes** — don't mix them up:
 
 ---
 
-## The five areas
+## The six areas (install first)
 
 | Doc | Area | What you'll find |
-| :--- | :--- | :--- |
+| :--- | --- | --- |
+| [host-install.md](host-install.md) | **INSTALL** | **Start here if you are integrating the package into another project.** The numbered integrator-friction list, the six facades' unconfigured contract, and the gate (`bin/prove-host-install.php`) that proves the package installs and boots in a fresh host app. |
 | [notify.md](notify.md) | **NOTIFY** | Acquiring clients (`user`/`fromSession`/`bot`/`botMtproto`), sending via `BotClient` and the `Methods` builders, `ReplyKeyboard`/`InlineKeyboard`, the `Notify` facade (`log`/`to`/`report`), `PendingNotify`, `teleframe:notify`, `MessageFactory` template plans. |
 | [store-backup.md](store-backup.md) | **STORE + BACKUP** | The TStore encrypted object archive (`teleframe:tstore`, sealed/raw, `TStore` facade), the Telegram-channel backup vault (`teleframe:backup`), the credential vault (`teleframe:vault-*`), and the DB store-backup (`teleframe:tstore backup|schedule`, `StoreBackup` facade). |
 | [mtproto.md](mtproto.md) | **RAW MTProto** | The raw wire: `SessionData` (export/import), `Client`, `EncryptedConnection` (`call`/`callBatch`, Layer 227), TL constructor arrays, `InputPeer::*`, `Methods` builders, `PasswordCalculator` (2FA SRP). |

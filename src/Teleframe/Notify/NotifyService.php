@@ -277,6 +277,17 @@ final class NotifyService
      * Compile the job (design §5 wire shape) and hand it to the queue.
      * Unknown topic → NotifyException here, before anything is queued.
      *
+     * UNDELIVERABLE JOB → NotifyException here too, for EVERY driver. The
+     * chat is known at enqueue time (it is the value the job carries in
+     * `target.chat`), so a job with no target chat can never be delivered by
+     * any consumer. On the sync driver handle() raised that; on the async
+     * drivers the job was accepted, the caller got a job id back, and the
+     * notification died later inside a worker — a silent drop from the
+     * caller's point of view, and the exact failure the facade's
+     * "sends throw on first transport use, never silent-drop" promise
+     * forbids. Refusing at the boundary is driver-independent: the caller's
+     * thread is the only place the throw can be seen and acted on.
+     *
      * @return string the queue job id
      */
     private function enqueue(string $topic, Level $level, string $brief, array $context, ?AttachmentFile $attachment, bool $premium): string
@@ -286,6 +297,11 @@ final class NotifyService
             throw new NotifyException('unknown topic "'.$topic.'"');
         }
         $def = $rows[$topic];
+
+        $chat = $def->chatOr('');
+        if ($chat === '') {
+            throw new NotifyException('unknown topic "'.$topic.'" — no target chat on the topic row or the send');
+        }
 
         $this->guardBudgets($topic, $def, PremiumStatus::fromBool($premium));
 
@@ -297,7 +313,7 @@ final class NotifyService
             context: $context,
             attachment: $attachment?->toArray(),
             target: [
-                'chat' => $def->chatOr(''),
+                'chat' => $chat,
                 'thread_id' => $def->threadId(),
             ],
             premium: $premium,

@@ -14,6 +14,7 @@ stages:
   - guard
   - verify
   - regen
+  - host-install
   - pg
 
 workflow:
@@ -83,6 +84,27 @@ regen-idempotence:
     # "script config should be a string or a nested array of strings".
     - 'test -z "$(git status --porcelain -- src/Schema/Generated)" || { echo "ERROR: src/Schema/Generated drift — run php bin/regenerate and commit the result"; exit 1; }'
     - vendor/bin/phpunit tests/Schema tests/DataCore
+
+# "The package installs and boots in a real host app" is the owner's definition
+# of done for Version One, and it was proved once BY HAND and thrown away. This
+# job makes it a gate: it builds a throwaway laravel/laravel host, installs
+# this package into it as a path repository, and asserts the onboarding path
+# end to end (all six providers auto-discovered, every publish tag lands its
+# config, teleframe:doctor refuses fast instead of hanging, every command in
+# `artisan list`, and all six facades resolving, callable, and THROWING on
+# first real transport use rather than silently dropping).
+#
+# It needs the network (installing Laravel means resolving packages) and it
+# writes nothing into this repository — the script asserts that itself. The
+# distinct exit codes matter here: 3 means "no network", NOT "package broken",
+# so an offline runner is visibly an environment failure and never a pass.
+host-install:
+  <<: *php-setup
+  stage: host-install
+  image: php:8.4-cli
+  script:
+    - composer install --no-interaction --prefer-dist
+    - php bin/prove-host-install.php
 
 pg-tests:
   <<: *php-setup
