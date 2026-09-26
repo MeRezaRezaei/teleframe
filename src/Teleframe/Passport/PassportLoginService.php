@@ -169,9 +169,37 @@ final class PassportLoginService
             );
         }
 
-        // (f) identity — the consumed nonce's userId ties the response to
+        // (f) verification gate — the `require_verified` toggle MEANS
+        //     something here, not only at provider-registration time. A
+        //     claim-based identity is refused BEFORE the user table is
+        //     touched when the host demands proof and the payload does not
+        //     carry it, so an unverified claim never reaches a query.
+        //     Session mode (the default) is structurally exempt: it binds to
+        //     an already-authenticated session via the consumed nonce, not to
+        //     any claim in the payload, so the default flow is untouched.
+        $this->assertVerificationSatisfied($payload);
+
+        // (g) identity — the consumed nonce's userId ties the response to
         //     the web session that started the login; a non-Model resolution
         //     is refused loud, never a silent drop.
+        //
+        //     BIND THE SESSION, DO NOT JUST RECORD IT. The nonce alone is not
+        //     proof of who is presenting it: it travels through Telegram and
+        //     can appear in a URL, a referrer log or a proxy log on the way.
+        //     Without this check any authenticated user who learns another
+        //     user's nonce can spend it, and the host-auth ride then logs
+        //     THAT user into THEIR browser — full account takeover. Identity
+        //     comes from the nonce, so the session that presents it has to
+        //     be the session the nonce was issued to.
+        if ($sessionUserId !== null
+            && $consumedUserId !== null
+            && $sessionUserId !== $consumedUserId
+        ) {
+            throw new PassportLoginException(
+                'passport nonce was issued to a different session than the one presenting it'
+            );
+        }
+
         $user = $this->identity->resolve($payload, $consumedUserId);
         if (! $user instanceof Model) {
             throw new PassportLoginException(
@@ -179,7 +207,7 @@ final class PassportLoginService
             );
         }
 
-        // (g) optional SRP 2FA re-confirm (G5, default-off): the update's
+        // (h) optional SRP 2FA re-confirm (G5, default-off): the update's
         //     `password` field + the injected confirmer seam; a missing
         //     password or a missing seam is loud, never a skip.
         if ($this->config->requirePasswordConfirmation()) {
@@ -201,7 +229,7 @@ final class PassportLoginService
             $confirmer->confirm($password);
         }
 
-        // (h) tg identity — message.from.id ONLY (passport is user-only;
+        // (i) tg identity — message.from.id ONLY (passport is user-only;
         //     sender_chat is refused). Digit strings are accepted, 0 refused.
         $tgId = $this->resolveSenderTgId($update);
         if ($tgId <= 0) {
@@ -213,7 +241,14 @@ final class PassportLoginService
         $accountId = $this->config->primaryAccountId();
         $binding = $this->writer->bind($tgId, $accountId, $user);
 
-        // (i) host hook — the auth ride (Cycle-8b): the package never calls
+        // (j) provenance — "which of my users authenticated via Telegram, and
+        //     with what proof?" Until this existed a passport login left the
+        //     users row byte-identical to a password login. TYPES only, never
+        //     values: a verified email written to a column would copy personal
+        //     data into a table nobody was expecting it in.
+        $this->recordProvenance($tgId, $accountId, $this->fieldsVerified($payload));
+
+        // (k) host hook — the auth ride (Cycle-8b): the package never calls
         //     Auth::login; the injected hook owns the session. Null = the
         //     host does its own thing (plain-PHP hosts).
         $onLogin = $this->onLogin;
@@ -221,7 +256,7 @@ final class PassportLoginService
             $onLogin($user);
         }
 
-        // (j) ONE login outcome.
+        // (l) ONE login outcome.
         return new LoginResult(
             tgUserId: $tgId,
             accountId: $accountId,
@@ -229,6 +264,111 @@ final class PassportLoginService
             binding: $binding,
             fieldsVerified: $this->fieldsVerified($payload),
         );
+    }
+
+    /**
+     * The `require_verified` gate, checked on the LOGIN path.
+     *
+     * THE EXACT REFUSAL CONDITION — all three must hold:
+     *   1. `teleframe.passport.require_verified` is true (the host demands
+     *      proof; the shipped default is false, so this is inert by default);
+     *   2. the identity seam is a CLAIM-MATCHING one, i.e. a
+     *      `FieldIdentityResolver`, which resolves a login by matching a
+     *      payload field against the users table; and
+     *   3. the payload carries an identity field (email/phone) that is NOT in
+     *      Telegram's vetted `secure_data` list — i.e. only as a bare
+     *      top-level plain scalar.
+     *
+     * Why (2) matters and is not paranoia: session mode, the default, derives
+     * the identity from the consumed nonce's userId — an already
+     * authenticated web session — and never looks at a claim. Refusing it for
+     * carrying an unvetted field would break a flow that never depended on one.
+     * Why (3) is the honest test of "unverified": `PassportPayload::plainValue`
+     * reads ONLY the vetted `secure_data` entries by design (widening it to
+     * fall through to the top-level scalars was reverted upstream as a
+     * security regression), so `plainValue() === null` alongside a present
+     * top-level scalar is exactly the shape `FieldIdentityResolver` falls back
+     * to — the unverified path. A payload that lists the type in `secure_data`
+     * is verified and is never refused here.
+     *
+     * Note the deliberate asymmetry with the provider-time guard, which is
+     * left untouched: that one refuses to BUILD a field resolver without
+     * require_verified, while this one enforces what the flag says at login
+     * time. A host that sets require_verified=true and verifies the claim
+     * itself (confirmation mail, phone OTP) is unaffected — it only has to
+     * carry the type in the payload's vetted list.
+     *
+     * @throws PassportLoginException when the host demands proof and the
+     *                                identity rests on an unverified field
+     */
+    private function assertVerificationSatisfied(PassportPayload $payload): void
+    {
+        if (! $this->config->requireVerified()) {
+            return;
+        }
+
+        if (! $this->identity instanceof FieldIdentityResolver) {
+            return; // session mode (or a session-shaped custom seam): no claim involved
+        }
+
+        $unverified = $this->unverifiedIdentityFields($payload);
+        if ($unverified === []) {
+            return;
+        }
+
+        throw new PassportLoginException(
+            'passport login refused: teleframe.passport.require_verified is enabled and the '
+            .'login resolves on an unverified field ('.implode(', ', $unverified).'). Telegram did not '
+            .'list it in the payload secure_data, so it is a bare claim; verify it out of band or keep '
+            .'teleframe.passport.user_lookup=session.'
+        );
+    }
+
+    /**
+     * The identity fields (email/phone) the payload carries as bare top-level
+     * plain scalars WITHOUT listing the type in its vetted `secure_data` — the
+     * unverified claims, by type name only. Zero-regex: array key lookups.
+     *
+     * @return list<string>
+     */
+    private function unverifiedIdentityFields(PassportPayload $payload): array
+    {
+        $row = $payload->toArray();
+        $unverified = [];
+
+        foreach (['email', 'phone'] as $type) {
+            $scalar = $row[$type] ?? null;
+            if (! is_string($scalar) || $scalar === '') {
+                continue;
+            }
+
+            if ($payload->plainValue($type) === null) {
+                $unverified[] = $type;
+            }
+        }
+
+        return $unverified;
+    }
+
+    /**
+     * Record the login's authentication provenance on the binding, TYPES ONLY.
+     *
+     * Delegates to the writer when it implements `PassportProvenanceRecorder`
+     * (the shipped Eloquent + memory writers do). A host that injected its own
+     * `BindingWriter` predating this seam simply does not record — checked
+     * with `instanceof`, never an interface-method call, so adding provenance
+     * is NOT a breaking change for an existing host implementation and a
+     * missing recorder is never fatal.
+     *
+     * @param  list<string>  $fieldsVerified  SecureValueType NAMES, never values
+     */
+    private function recordProvenance(int $tgId, ?int $accountId, array $fieldsVerified): void
+    {
+        $writer = $this->writer;
+
+        if ($writer instanceof PassportProvenanceRecorder) {
+            $writer->recordProvenance($tgId, $accountId, $fieldsVerified);
+        }
     }
 
     /**
