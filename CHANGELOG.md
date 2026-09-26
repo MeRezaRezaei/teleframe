@@ -27,6 +27,7 @@ The five capabilities are the ones declared verbatim in
 | 3 | Laravel DB auto-dump + hash-reference backup kind | **PARTIAL** |
 | 4 | "whatever telegram activity needed using mtproto call both for user and bot" | **PARTIAL** |
 | 5 | Telegram Passport login for Laravel users | **PARTIAL** |
+| 6 | Bot and user apps that respond to updates | **SHIPPED** |
 
 ### 1. Notification / logger system → Telegram — SHIPPED
 
@@ -200,6 +201,25 @@ when a Laravel auth factory is actually bound
    login entry point itself. There is no `passport` dashboard controller under
    `src/Laravel/Http/Controllers/Dashboard/`.
 
+### 6. Bot and user apps that respond to updates — SHIPPED
+
+The sixth thing the release scope names (verbatim 2026-09-24:68, *"also we need
+a way to make bot and user apps that are going to respond to"*) was built and
+shipped, but the previous draft of this changelog listed only five capabilities
+and omitted it — so a reader of the release notes would have concluded a
+delivered feature did not exist.
+
+`src/Teleframe/App/` (11 classes) is a declarative app substrate: `AppDefinition`
+declares what an app listens for and how it answers, `AppRegistry` resolves a
+routing rule to an app, `AppCall`/`AppCallSpec` describe an outbound call, and
+`AppMode` separates bot from user behaviour. It is reachable from the host via
+the `TelegramApp` facade, and the same `SchedulePublisher` seam that the
+Temporal work now fills powers its scheduled side. Hot-reload of a running app's
+account/bot bindings is served by the existing reload channel.
+
+The honest limit: an app still needs its own handler, and browser E2E over it
+cannot be validated without the maintainer in the loop (below).
+
 ### Known non-goals and limits for this release
 
 - **Browser E2E cannot be validated without the maintainer.** The interactive
@@ -208,11 +228,19 @@ when a Laravel auth factory is actually bound
   validate it without me it needs interaction". Those paths are covered only by
   unit/integration tests and the plain-PHP smoke gate, never by an automated
   browser run. `bin/test-e2e.php` is a manual, credential-gated script.
-- **GitLab CI cannot run yet — no credits.** `.gitlab-ci.yml` exists and
-  mirrors the former GitHub Actions pipeline (guard / verify / regen / pg), but
-  the pipeline has never executed because the GitLab account has no runner
-  minutes. The gates below were run locally instead. Do not read a green
-  `.gitlab-ci.yml` as a green CI.
+- **GitLab CI IS RUNNING, and it is the only place some of this was ever
+  verified.** `.gitlab-ci.yml` (guard / verify:8.3 / verify:8.4 / regen /
+  pg) is live on a self-hosted runner and the full five-job pipeline is green
+  on PHP 8.3, PHP 8.4, the Postgres track and regeneration idempotence. That
+  matters because **it found seven real defects that 2105 locally-green tests
+  could not**: the committed config had never been valid (an unquoted brace
+  group parsed as a YAML flow mapping), `ext-sockets` was missing for
+  `temporal/sdk`, the container's 128M `memory_limit` was fatal where local PHP
+  runs `-1`, one test allocated 2 GiB to assert a chunk boundary, and — worst —
+  three `catch (RuntimeException)` guards around the redis bus could not catch
+  `Error`, so **any consumer without `ext-redis` would have failed to boot this
+  package**. Local green was evidence about a different environment, not about
+  the gate.
 - **The curated-method ceiling** is described in full under capability 4 above:
   1,113 method signatures callable by string (out of 2,452 total signatures),
   20 + 10 curated fluent builder groups. The 823-method figure quoted in the
@@ -238,11 +266,17 @@ when a Laravel auth factory is actually bound
 
 ### Added
 
-- **`version` is now declared in `composer.json` (`1.3.0`).** Without it, a
-  path/VCS install of the package resolved to `dev-<branch>` and could not be
-  installed at all under a normal stability constraint. Rationale: the last git
-  tag is `v1.2.1` (2026-08-29) and this release is 310 commits ahead of it,
-  carrying five new capability modules that no changelog entry ever described;
+- **The version is declared as a git TAG, not in `composer.json`.** An earlier
+  draft of this entry added `"version": "1.3.0"` to `composer.json`; the first
+  real GitLab pipeline failed on it, because `composer validate --strict`
+  promotes the warning *"the version field is present, it is recommended to
+  leave it out if the package is published on Packagist"* into a non-zero exit.
+  Composer is explicit that a published package takes its version from a tag,
+  so the field was removed and the version is `v1.3.0` + subsequent tags. The
+  field goes stale and can disagree with the actual commit; a tag cannot.
+  Rationale for the release itself: the last prior tag was `v1.2.1` and this
+  release is 310 commits ahead of it, carrying five new capability modules that
+  no changelog entry ever described;
   a minor bump is the honest next number in the 1.x line. It is not a
   marketing "2.0" and not a re-used `1.0.0` — that tag already exists.
 - **Zero-config boot proof** as a permanent gate:
