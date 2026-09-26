@@ -29,4 +29,17 @@ final class FacadeSupport
 
     /** Container seam: SchedulePublisher (null default, Temporal later). */
     public const SCHEDULES_KEY = 'teleclient.notify.schedules';
+
+    /**
+     * Container seam: the SHARED NoShowWatchdog singleton. Producers (the
+     * store backup run that records the heartbeat) and the check (the CLI,
+     * the scheduler, a host cron) must meet on ONE object over ONE PSR-16
+     * store — two watchdogs are two different notions of "what is watched".
+     *
+     * Bound by whichever module owns a watch (the store backup module binds
+     * the backup no-show); unbound when no module watches anything, and the
+     * CLI then builds its own local watchdog (same construction, same
+     * durable state, no host obligation).
+     */
+    public const WATCHDOG_KEY = 'teleclient.notify.watchdog';
 }

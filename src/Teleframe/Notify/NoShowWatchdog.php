@@ -32,8 +32,23 @@ use Throwable;
  * AND age > expectEverySeconds. NO last-seen yet = grace period (a fresh
  * registration must not false-alarm on first deploy).
  *
- * Registration is process-lifetime configuration (hosts call
- * register()/Notify::watch() at boot); last-seen survives in WatchState.
+ * REGISTRATION MUST SURVIVE THE PROCESS BOUNDARY. An in-memory
+ * registration map can only work when registration and check() run in the
+ * SAME process, which is never true of the owner's own example: the backup
+ * run records the heartbeat in the process that dumps, and the no-show
+ * check has to run in some other, later process. So a watchdog may also
+ * carry a DERIVED registration source — a callable returning
+ * topic ⇒ expected-every — which is re-read on every registrations()/
+ * isRegistered()/check() call. The durable backup schedule spec is such a
+ * source (StoreBackupServiceProvider), which is why the shipped backup
+ * no-show works at all: the heartbeat is recorded in PSR-16 and the
+ * expectation is derived from the same config the schedule install reads.
+ *
+ * Precedence: an in-memory register() row wins over a derived row for the
+ * same topic (a host override is the more specific decision). A derived row
+ * is validated exactly like a registered one — a registration IS a
+ * decision, never silently misconfigured.
+ *
  * A probe (callable(string): ?int) is the optional alternative observed
  * source: when it answers non-null for a topic, check() prefers it over
  * the state's last-seen. Zero regex — str_* and concatenation only.
@@ -43,11 +58,22 @@ final class NoShowWatchdog
     /** @var array<string, array{expected_every: int, probe: ?callable}> topic ⇒ registration */
     private array $registrations = [];
 
+    /**
+     * @param  WatchState  $state  durable last-seen per watched topic
+     * @param  NotificationQueueContract|null  $notify  the alert sender; null = alerts are only returned + logged
+     * @param  \Closure(): int|null  $now  injected clock (default time())
+     * @param  LoggerInterface|null  $logger  every alert is logged at alert level
+     * @param  (\Closure(): array<array-key, mixed>)|null  $registrationSource  DERIVED registrations
+     *                                                                         (topic ⇒ expected-every), re-read on
+     *                                                                         every check so the expectation
+     *                                                                         survives the process boundary
+     */
     public function __construct(
         private readonly WatchState $state,
         private readonly ?NotificationQueueContract $notify = null,
         private readonly ?\Closure $now = null,
         private readonly ?LoggerInterface $logger = null,
+        private readonly ?\Closure $registrationSource = null,
     ) {}
 
     /**
@@ -101,7 +127,7 @@ final class NoShowWatchdog
         $now = $this->clock();
         $alerts = [];
 
-        foreach ($this->registrations as $topic => $registration) {
+        foreach ($this->effectiveRegistrations() as $topic => $registration) {
             $lastSeen = $this->observed($topic, $registration);
             if ($lastSeen === null) {
                 continue; // grace period — a fresh registration is not a false alarm
@@ -121,20 +147,57 @@ final class NoShowWatchdog
     }
 
     /**
-     * The registration map (CLI status + the schedule-seam install
-     * payload: temporal interval = min over the rows).
+     * The effective registration map: the in-memory rows layered OVER the
+     * derived source rows. Re-read on every call so a check in a fresh
+     * process sees the same expectations the registering process had.
      *
      * @return array<string, array{expected_every: int, probe: ?callable}>
      */
     public function registrations(): array
     {
-        return $this->registrations;
+        return $this->effectiveRegistrations();
     }
 
-    /** Whether $topic is currently watched by this process. */
+    /** Whether $topic is currently watched — in memory OR by the derived source. */
     public function isRegistered(string $topic): bool
     {
-        return isset($this->registrations[$topic]);
+        return isset($this->effectiveRegistrations()[$topic]);
+    }
+
+    /**
+     * Layer the derived source under the in-memory rows, validating every
+     * derived row exactly like register() does.
+     *
+     * @return array<string, array{expected_every: int, probe: ?callable}>
+     */
+    private function effectiveRegistrations(): array
+    {
+        $source = $this->registrationSource;
+        if ($source === null) {
+            return $this->registrations;
+        }
+
+        $rows = $this->registrations;
+
+        foreach (($source)() as $topic => $expectEvery) {
+            $topic = trim((string) $topic);
+            if (isset($rows[$topic])) {
+                continue; // an in-memory row is the more specific decision
+            }
+            if ($topic === '') {
+                throw new InvalidArgumentException('watchdog topic must not be empty.');
+            }
+            $expect = is_numeric($expectEvery) ? (int) $expectEvery : 0;
+            if ($expect <= 0) {
+                throw new InvalidArgumentException(
+                    'watchdog expectEverySeconds must be > 0, got '.get_debug_type($expectEvery).'.',
+                );
+            }
+
+            $rows[$topic] = ['expected_every' => $expect, 'probe' => null];
+        }
+
+        return $rows;
     }
 
     /** The last observed heartbeat for $topic (WatchState passthrough — CLI status). */

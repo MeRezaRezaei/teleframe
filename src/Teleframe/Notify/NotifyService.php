@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Notify;
 
 use Psr\Log\LoggerInterface;
+use Psr\SimpleCache\CacheInterface;
 use Throwable;
 
 /**
@@ -40,6 +41,15 @@ final class NotifyService
     /** Bot API media caption length (data row `caption` in CapabilityTable — §6). */
     public const CAPTION_BUDGET = 1024;
 
+    /** Key namespace for the durable budget counters (opaque, never renamed). */
+    private const BUDGET_PREFIX = 'teleframe.notify.budget.';
+
+    /** @var array<string, list<int>> per-process counters, used when no PSR-16 store is injected */
+    private array $localBudgets = [];
+
+    /** Upper bound on a stored counter's timestamps (a runaway loop cannot grow the store). */
+    private const BUDGET_HISTORY = 240;
+
     /**
      * @param  Topic  $registry  topic = predefined log level + placement rows (Topic::defaults() + host define())
      * @param  CapabilityCheck  $checker  data-driven send-capability gate (premium honored by the table rows)
@@ -52,6 +62,21 @@ final class NotifyService
      * @param  bool|null  $premium  default premium flag (config teleframe.notify.premium)
      * @param  \Closure(): int|null  $now  unix clock (default time)
      * @param  LoggerInterface|null  $logger  failures logged at error — ALWAYS rethrown, never swallowed
+     * @param  PremiumProbe|null  $premiumProbe  the LIVE per-user premium flag. The owner asked for an
+     *                                           "enhanced check on … if they have premium" and the static
+     *                                           flag alone only ever honours the table's multiplier;
+     *                                           with a probe wired the flag is RE-CONFIRMED per send.
+     *                                           Best-effort: an `unknown` answer falls back to the
+     *                                           static flag, never to a raised cap it cannot prove.
+     * @param  int|null  $premiumUserId  the user id the probe answers for; null = no probe
+     * @param  CacheInterface|null  $budgets  durable PSR-16 store for the
+     *                                        send-rate / per-chat-rate / per-topic-hourly counters. Null
+     *                                        = per-process counters (see guardBudgets()).
+     * @param  bool  $enforceBudgets  true = an over-budget send is REFUSED loudly
+     *                                (NotifyException, never a silent drop); false = advisory
+     *                                (logged at warning, the send still goes out — the
+     *                                right posture for a watchdog alert you cannot afford
+     *                                to lose).
      */
     public function __construct(
         private readonly Topic $registry,
@@ -65,7 +90,36 @@ final class NotifyService
         private readonly ?bool $premium = null,
         private readonly ?\Closure $now = null,
         private readonly ?LoggerInterface $logger = null,
+        private readonly ?PremiumProbe $premiumProbe = null,
+        private readonly ?int $premiumUserId = null,
+        private readonly ?CacheInterface $budgets = null,
+        private readonly bool $enforceBudgets = true,
     ) {}
+
+    /**
+     * The effective premium status for a send: the per-send/config flag
+     * FIRST (design §6.4 — an explicit flag is a decision), and when it says
+     * "not premium" AND a live probe is wired for a known user, the probe is
+     * consulted to upgrade it. A probe that fails or cannot read the flag
+     * answers `unknown`, which falls back to the flag — a broken probe must
+     * never cost a send its premium caps, and never break the send.
+     */
+    private function premiumStatus(bool $flag): PremiumStatus
+    {
+        $status = PremiumStatus::fromBool($flag);
+
+        if ($status->isPremium()) {
+            return $status; // an explicit premium flag is final
+        }
+
+        if ($this->premiumProbe === null || $this->premiumUserId === null) {
+            return $status;
+        }
+
+        $probed = $this->premiumProbe->probe($this->premiumUserId);
+
+        return $probed->isPremium() ? $probed : $status;
+    }
 
     /**
      * Log a notification: topic defaults to the level's predefined topic
@@ -77,8 +131,8 @@ final class NotifyService
     public function log(Level $level, string $brief, array $context = [], ?string $topic = null): string
     {
         $topic ??= $level->defaultTopic();
-        $premium = $this->premium ?? false;
-        $status = PremiumStatus::fromBool($premium);
+        $status = $this->premiumStatus($this->premium ?? false);
+        $premium = $status->isPremium();
 
         $verdict = $this->checker->checkText($brief, $status);
         $body = null;
@@ -126,8 +180,8 @@ final class NotifyService
      */
     public function report(string $title, array $sections, array $context = []): string
     {
-        $premium = $this->premium ?? false;
-        $status = PremiumStatus::fromBool($premium);
+        $status = $this->premiumStatus($this->premium ?? false);
+        $premium = $status->isPremium();
 
         $file = AttachmentFile::fromArray(
             $this->renderer()->render($title, $context, $this->renderSections($sections), $this->attachmentDir()),
@@ -170,7 +224,10 @@ final class NotifyService
             throw new NotifyException('unknown topic "'.$topic.'" — no target chat on the topic row or the send');
         }
 
-        $status = PremiumStatus::fromBool($job->premium);
+        // The job carries the flag the producer resolved; when it says "not
+        // premium" the live probe gets a say here too, so an async consumer
+        // is not stuck with a stale flag.
+        $status = $this->premiumStatus($job->premium);
 
         [$metadataBlock] = $this->segmenter->metadataBlock($job->context, $this->inlineBudget());
         $text = $this->composeMessage($level, $topic, $job->brief, $metadataBlock);
@@ -230,6 +287,8 @@ final class NotifyService
         }
         $def = $rows[$topic];
 
+        $this->guardBudgets($topic, $def, PremiumStatus::fromBool($premium));
+
         $job = new NotificationJob(
             jobId: 'tf-'.bin2hex(random_bytes(8)),
             topic: $topic,
@@ -274,6 +333,140 @@ final class NotifyService
         }
 
         return mb_substr($value, 0, $room).$marker;
+    }
+
+    /**
+     * The RATE rows, enforced (design §6 "its constraints must have been
+     * managed"): send_rate (30 msg/s), per_chat_rate (1 msg/s) and
+     * topic_budget (60 msg/h) were rows nothing read — checkRate() shipped a
+     * verdict nobody ever asked for, and Topic::throttlePerHour() was a
+     * number printed by `teleframe:notify topics` and honoured by nothing.
+     * They are consulted here, at the ONE place a notification is decided.
+     *
+     * Counting is per (scope, window) in the injected PSR-16 store, so the
+     * budget holds across the processes of a web host. With no store the
+     * counters are per-process — honest, but only as real as the process
+     * lives, which is why a host that cares binds a store (the provider
+     * wires the host's own cache). A refused send throws NotifyException
+     * (never a silent drop) unless the service is in advisory mode, where it
+     * is logged at warning and the send proceeds.
+     */
+    private function guardBudgets(string $topic, Topic $def, PremiumStatus $status): void
+    {
+        $now = ($this->now ?? static fn (): int => time())();
+
+        // 1. global send rate.
+        $this->applyRateVerdict(
+            $this->checker->checkRate($this->hits('send', 1, $now) + 1, $status, 'send_rate'),
+        );
+
+        // 2. per-chat rate — the row's own chat, never the payload's.
+        $chat = $def->chatOr('');
+        if ((string) $chat !== '') {
+            $this->applyRateVerdict(
+                $this->checker->checkRate($this->hits('chat:'.(string) $chat, 1, $now) + 1, $status, 'per_chat_rate'),
+            );
+        }
+
+        // 3. the topic's own hourly budget: the row's throttle_per_hour is
+        //    the operator's decision, the table's topic_budget row is the
+        //    premium-raised ceiling — the lower of the two governs.
+        $budget = $def->throttlePerHour();
+        if ($budget !== null && $budget > 0) {
+            $key = 'topic:'.$topic;
+            $count = $this->hits($key, 3600, $now) + 1;
+            $ceiling = min($budget, $this->checker->checkRate($count, $status, 'topic_budget')->effective());
+
+            if ($count > $ceiling) {
+                $this->applyRateVerdict(CapabilityCheckResult::refuse(
+                    'topic "'.$topic.'" sent '.$count.' messages in the last hour, over its budget of '.$ceiling
+                    .' (topic_budget / throttle_per_hour) — refusing',
+                    $ceiling,
+                ));
+            }
+
+            $this->record($key, $now);
+        }
+
+        $this->record('send', $now);
+        if ((string) $chat !== '') {
+            $this->record('chat:'.(string) $chat, $now);
+        }
+    }
+
+    /** Enforce (throw) or advise (log) one rate verdict. */
+    private function applyRateVerdict(CapabilityCheckResult $verdict): void
+    {
+        if ($verdict->allowed()) {
+            return;
+        }
+
+        if (! $this->enforceBudgets) {
+            $this->logger?->warning('notify budget exceeded (advisory — sending anyway)', [
+                'reason' => $verdict->reason(),
+                'effective' => $verdict->effective(),
+            ]);
+
+            return;
+        }
+
+        throw new NotifyException('notify send refused: '.($verdict->reason() ?? 'rate budget exceeded'));
+    }
+
+    /**
+     * How many sends the counter for $key recorded inside the last $window
+     * seconds. Read from the PSR-16 store when one is wired, else from this
+     * process's own map.
+     *
+     * @return int
+     */
+    private function hits(string $key, int $window, int $now)
+    {
+        $stamps = $this->budgetStamps($key);
+        $count = 0;
+        foreach ($stamps as $stamp) {
+            if ($stamp > $now - $window) {
+                $count++;
+            }
+        }
+
+        return $count;
+    }
+
+    /** Record one send against $key's counter. */
+    private function record(string $key, int $now): void
+    {
+        $stamps = $this->budgetStamps($key);
+        $stamps[] = $now;
+
+        if (count($stamps) > self::BUDGET_HISTORY) {
+            $stamps = array_slice($stamps, -self::BUDGET_HISTORY);
+        }
+
+        if ($this->budgets !== null) {
+            $this->budgets->set(self::BUDGET_PREFIX.$key, $stamps, 7_200);
+
+            return;
+        }
+
+        $this->localBudgets[$key] = $stamps;
+    }
+
+    /**
+     * @return list<int> unix timestamps recorded for $key
+     */
+    private function budgetStamps(string $key): array
+    {
+        if ($this->budgets !== null) {
+            $stored = $this->budgets->get(self::BUDGET_PREFIX.$key);
+            if (is_array($stored)) {
+                return array_values(array_map(static fn ($stamp): int => (int) $stamp, $stored));
+            }
+
+            return [];
+        }
+
+        return $this->localBudgets[$key] ?? [];
     }
 
     private function renderer(): HtmlAttachment

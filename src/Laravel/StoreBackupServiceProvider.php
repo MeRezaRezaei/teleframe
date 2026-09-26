@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Laravel;
 
-use Illuminate\Contracts\Config\Repository;
+use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Contracts\Cache\Repository;
+use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\ServiceProvider;
 use MeRezaRezaei\Teleframe\Handler\InMemoryCache;
 use MeRezaRezaei\Teleframe\Laravel\Console\TstoreCommand;
+use MeRezaRezaei\Teleframe\Notify\FacadeSupport;
 use MeRezaRezaei\Teleframe\Notify\NoShowWatchdog;
+use MeRezaRezaei\Teleframe\Notify\NotificationQueueContract;
 use MeRezaRezaei\Teleframe\Notify\WatchState;
 use MeRezaRezaei\Teleframe\Store\Backup\BackupException;
 use MeRezaRezaei\Teleframe\Store\Backup\BackupRunIndexContract;
@@ -33,6 +37,8 @@ use MeRezaRezaei\Teleframe\Store\Schedules\SchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\Schedules\TemporalScheduleClient;
 use MeRezaRezaei\Teleframe\Store\Schedules\TemporalSchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\StoreService;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 use Psr\SimpleCache\CacheInterface;
 use RuntimeException;
 use Throwable;
@@ -82,12 +88,12 @@ final class StoreBackupServiceProvider extends ServiceProvider
     {
         $this->mergeConfigFrom(__DIR__.'/config/store-backup.php', 'teleframe.store.backup');
 
-        /** @var Repository $config */
+        /** @var ConfigRepository $config */
         $config = $this->app->make('config');
 
         $this->registerDumper($config);
         $this->registerRunIndex();
-        $this->registerWatchdog();
+        $this->registerWatchdog($config);
         $this->registerUploadQueue($config);
         $this->registerSchedules($config);
         $this->registerTargets($config);
@@ -109,7 +115,7 @@ final class StoreBackupServiceProvider extends ServiceProvider
             TstoreCommand::class,
         ]);
 
-        $this->registerBackupWatchdog();
+        $this->scheduleBackupWatchdogCheck();
     }
 
     /**
@@ -119,7 +125,7 @@ final class StoreBackupServiceProvider extends ServiceProvider
      * still constructs (schedule status, ledger) and backup() fails loud,
      * never a silent no-op.
      */
-    private function registerDumper(Repository $config): void
+    private function registerDumper(ConfigRepository $config): void
     {
         $this->app->bind(BackupSupport::DUMPER_KEY, static function () use ($config): DatabaseDumper {
             $driver = (string) ($config->get('teleframe.store.backup.database.driver') ?? '');
@@ -170,23 +176,128 @@ final class StoreBackupServiceProvider extends ServiceProvider
      * teleclient.store.backup.watchdog — ?NoShowWatchdog (heartbeat on the
      * 'backup' topic after every successful dump; a null watchdog = no-op,
      * unconfigured-safe). Built from WatchState over a shared PSR-16 store:
-     * the container's CacheInterface binding when present, else a fresh
-     * InMemoryCache. Wrapped null-safe — absent Notify classes resolve to
-     * null, never fatal.
+     * the container's CacheInterface binding when present, else the host's
+     * own cache store, else a fresh InMemoryCache.
+     *
+     * THE ALERT SEAMS ARE NOT OPTIONAL (the defect this fixes). This binding
+     * used to be `new NoShowWatchdog(new WatchState($cache, …))` — no notify
+     * queue, no logger, no registration — which made emit() return before it
+     * ever reached enqueue(). A watchdog that cannot report its own silence
+     * is decoration: the heartbeat was recorded durably on every successful
+     * dump and NOTHING could ever alert on it. Each seam is now resolved
+     * defensively and independently, so one missing binding degrades a single
+     * capability instead of nulling the whole watchdog (a null watchdog would
+     * stop the heartbeat itself).
+     *
+     * THE REGISTRATION IS DERIVED, NOT HELD (process boundary). The 'backup'
+     * row comes from a source closure re-read on every check() — backed by
+     * the same teleframe.store.backup.schedule.* spec the schedule install
+     * reads — so a check in a different process than the dump watches exactly
+     * what the schedule says it watches. A second durable copy of the
+     * expectation (a persisted registration list) would only be able to
+     * disagree with the schedule; deriving cannot.
      */
-    private function registerWatchdog(): void
+    private function registerWatchdog(ConfigRepository $config): void
     {
-        $this->app->singleton(BackupSupport::WATCHDOG_KEY, static function ($app): ?NoShowWatchdog {
+        $this->app->singleton(BackupSupport::WATCHDOG_KEY, static function ($app) use ($config): ?NoShowWatchdog {
             try {
-                $cache = $app->bound(CacheInterface::class)
-                    ? $app->make(CacheInterface::class)
-                    : new InMemoryCache;
+                $cache = self::watchStateStore($app);
 
-                return new NoShowWatchdog(new WatchState($cache, 'teleframe.notify.watch.'));
+                $notify = null;
+                try {
+                    $queue = $app->bound(FacadeSupport::QUEUE_KEY) ? $app->make(FacadeSupport::QUEUE_KEY) : null;
+                    $notify = $queue instanceof NotificationQueueContract ? $queue : null;
+                } catch (Throwable) {
+                    // No notify provider installed / unknown driver: the
+                    // watchdog still watches and still logs, it just cannot
+                    // enqueue (emit() is null-safe by design).
+                }
+
+                $logger = null;
+                try {
+                    $resolved = $app->bound(LoggerInterface::class) ? $app->make(LoggerInterface::class) : null;
+                    $logger = $resolved instanceof LoggerInterface ? $resolved : new NullLogger;
+                } catch (Throwable) {
+                    $logger = new NullLogger;
+                }
+
+                return new NoShowWatchdog(
+                    state: new WatchState($cache, 'teleframe.notify.watch.'),
+                    notify: $notify,
+                    logger: $logger,
+                    registrationSource: self::backupWatchSource($config),
+                );
             } catch (Throwable) {
                 return null;
             }
         });
+
+        // ONE watchdog, two names: producers and checkers must meet on the
+        // same object over the same durable state.
+        $this->app->alias(BackupSupport::WATCHDOG_KEY, FacadeSupport::WATCHDOG_KEY);
+    }
+
+    /**
+     * The PSR-16 store the heartbeat survives in. Laravel binds
+     * Psr\SimpleCache\CacheInterface on most installs; a host that binds only
+     * the cache repository is still served (its store() is a PSR-16 store);
+     * with neither, an InMemoryCache keeps the module constructible — the
+     * heartbeat then lives only for the process, which is the documented
+     * unconfigured posture, never a fatal.
+     */
+    private static function watchStateStore(mixed $app): CacheInterface
+    {
+        if ($app->bound(CacheInterface::class)) {
+            $cache = $app->make(CacheInterface::class);
+            if ($cache instanceof CacheInterface) {
+                return $cache;
+            }
+        }
+
+        if ($app->bound('cache')) {
+            try {
+                $repository = $app->make('cache');
+                if ($repository instanceof Repository && method_exists($repository, 'store')) {
+                    $store = $repository->store();
+                    if ($store instanceof CacheInterface) {
+                        return $store;
+                    }
+                }
+            } catch (Throwable) {
+                // Fall through to the in-memory posture.
+            }
+        }
+
+        return new InMemoryCache;
+    }
+
+    /**
+     * The DERIVED 'backup' registration: topic ⇒ expect-every, read fresh on
+     * every check() (design §5). Gated by the master switch + the schedule
+     * switch, and the expect window is interval ×
+     * watchdog_expect_multiplier with a 3600 s floor (fresh-install grace) —
+     * at the shipped multiplier of 2 this is exactly
+     * BackupScheduleSpec::watchdogInterval(), which is the same window the
+     * backup-watchdog-check schedule polls at.
+     *
+     * @return \Closure(): array<string, int>
+     */
+    private static function backupWatchSource(ConfigRepository $config): \Closure
+    {
+        return static function () use ($config): array {
+            $enabled = (bool) ($config->get('teleframe.store.backup.enabled') ?? false)
+                || (bool) ($config->get('teleframe.store.backup.schedule.enabled') ?? false);
+            $scheduled = (bool) ($config->get('teleframe.store.backup.schedule.enabled') ?? false);
+
+            if (! $enabled || ! $scheduled) {
+                return [];
+            }
+
+            $interval = (int) ($config->get('teleframe.store.backup.schedule.interval_seconds') ?? 86400);
+            $multiplier = (int) ($config->get('teleframe.store.backup.schedule.watchdog_expect_multiplier') ?? 2);
+
+            return ['backup' => max(3600, $interval * max(1, $multiplier))];
+        };
     }
 
     /**
@@ -214,7 +325,7 @@ final class StoreBackupServiceProvider extends ServiceProvider
      *     the host believing backups are async while a dump uploads inline
      *     on the web request that triggered it.
      */
-    private function registerUploadQueue(Repository $config): void
+    private function registerUploadQueue(ConfigRepository $config): void
     {
         $driver = strtolower(trim((string) ($config->get('teleframe.store.backup.queue') ?? 'sync')));
 
@@ -249,7 +360,7 @@ final class StoreBackupServiceProvider extends ServiceProvider
      * naming the class to bind. It never silently reports success. Binding
      * stays deferred: no container, no dial at boot (standalone-smoke gate).
      */
-    private function registerSchedules(Repository $config): void
+    private function registerSchedules(ConfigRepository $config): void
     {
         $this->app->singleton(BackupSupport::SCHEDULES_KEY, static function ($app) use ($config): SchedulePublisher {
             // Cycle 19: this key was declared in config since it shipped
@@ -329,7 +440,7 @@ final class StoreBackupServiceProvider extends ServiceProvider
      *
      * @return list<array<string, mixed>>
      */
-    private static function targetRows(Repository $config): array
+    private static function targetRows(ConfigRepository $config): array
     {
         $rows = $config->get('teleframe.store.backup.targets');
         if (is_array($rows) && $rows !== []) {
@@ -353,7 +464,7 @@ final class StoreBackupServiceProvider extends ServiceProvider
         return [$singular];
     }
 
-    private function registerTargets(Repository $config): void
+    private function registerTargets(ConfigRepository $config): void
     {
         $this->app->singleton(BackupSupport::TARGETS_KEY, static function () use ($config): mixed {
             $rows = self::targetRows($config);
@@ -383,7 +494,7 @@ final class StoreBackupServiceProvider extends ServiceProvider
      * a host enables Temporal simply by rebinding
      * teleclient.store.backup.schedules to its TemporalSchedulePublisher.
      */
-    private function registerScheduler(Repository $config): void
+    private function registerScheduler(ConfigRepository $config): void
     {
         $this->app->singleton(BackupSupport::SCHEDULER_KEY, static function ($app) use ($config): TemporalBackupScheduler {
             $interval = (int) ($config->get('teleframe.store.backup.schedule.interval_seconds') ?? 86400);
@@ -406,7 +517,7 @@ final class StoreBackupServiceProvider extends ServiceProvider
      * target from config and hands it in"), so the CLI command resolves
      * the same target to pass into backup().
      */
-    private function registerService(Repository $config): void
+    private function registerService(ConfigRepository $config): void
     {
         $this->app->bind(DatabaseTarget::class, static function () use ($config): DatabaseTarget {
             $dbConfig = (array) ($config->get('teleframe.store.backup.database') ?? []);
@@ -450,31 +561,49 @@ final class StoreBackupServiceProvider extends ServiceProvider
     }
 
     /**
-     * Boot-time heartbeat registration (design §5): with
-     * teleframe.store.backup.schedule.enabled, register the 'backup'
-     * topic on the watchdog seam so a missed dump raises `backup.missing`
-     * through the shipped Notify path. A null watchdog = skip
-     * (unconfigured-safe). expect-every = interval ×
-     * watchdog_expect_multiplier, floor 3600 s (fresh-install grace).
+     * Schedule the no-show CHECK — the registration itself is derived now
+     * (see backupWatchSource()), so all that is left is deciding WHEN the
+     * check runs.
+     *
+     * It used to be register()'d here, in a CONSOLE-ONLY boot, into an
+     * in-memory array. That is a registration no other process could ever
+     * see, which is why the owner's own example — "a database backup did
+     * not come in time" — could not fire. The check now runs on Laravel's
+     * scheduler, hourly: the cadence BackupScheduleSpec's
+     * backup-watchdog-check schedule uses (min(interval × 2, 3600), i.e. at
+     * least hourly) so an overdue heartbeat is caught inside its own window
+     * for a daily dump, and never polled faster than hourly.
+     *
+     * Deliberately NOT gated on the schedule publisher driver: Temporal is
+     * off by default and the owner's example must not depend on a Temporal
+     * install. A host WITH Temporal maps the
+     * `teleclient.notify.check-no-show` activity onto the same command; a
+     * host without any scheduler runs `php artisan teleframe:notify watch
+     * --check` from cron. Registered as the command STRING (not a closure),
+     * so `schedule:run` forks one process per tick instead of running a
+     * watchdog check inside the scheduler's own process.
      */
-    private function registerBackupWatchdog(): void
+    private function scheduleBackupWatchdogCheck(): void
     {
-        /** @var Repository $config */
+        /** @var ConfigRepository $config */
         $config = $this->app->make('config');
 
-        if (! (bool) ($config->get('teleframe.store.backup.schedule.enabled') ?? $config->get('teleframe.store.backup.enabled') ?? false)) {
+        $enabled = (bool) ($config->get('teleframe.store.backup.enabled') ?? false)
+            || (bool) ($config->get('teleframe.store.backup.schedule.enabled') ?? false);
+        if (! $enabled) {
             return;
         }
 
-        $watchdog = $this->app->make(BackupSupport::WATCHDOG_KEY);
-        if (! $watchdog instanceof NoShowWatchdog) {
-            return;
+        if (! $this->app->bound(Schedule::class)) {
+            return; // no scheduler in this process (a bare console, a worker)
         }
 
-        $interval = (int) ($config->get('teleframe.store.backup.schedule.interval_seconds') ?? 86400);
-        $multiplier = (int) ($config->get('teleframe.store.backup.schedule.watchdog_expect_multiplier') ?? 2);
-
-        $expectEvery = max(3600, $interval * max(1, $multiplier));
-        $watchdog->register('backup', $expectEvery);
+        try {
+            $schedule = $this->app->make(Schedule::class);
+            $schedule->command('teleframe:notify watch --check')->hourly()->withoutOverlapping();
+        } catch (Throwable) {
+            // A host without the scheduling surface still gets the check from
+            // Temporal, from cron, or by hand — never a boot failure.
+        }
     }
 }

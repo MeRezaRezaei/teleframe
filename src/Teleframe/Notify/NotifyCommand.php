@@ -28,10 +28,22 @@ use RuntimeException;
  *
  * Every dependency comes from the container through the public bind keys
  * below (mirrors TstoreCommand seams). The provider default resolves from
- * teleframe.notify config; hosts rebind any key. The watchdog is built
- * from the container seams here (PSR-16 cache → WatchState, queue →
- * alert sender, optional PSR-3 logger) with the InMemoryCache fallback —
- * no watchdog bind key exists yet (integrator wave wires the provider).
+ * teleframe.notify config; hosts rebind any key. The watchdog is the
+ * SHARED container singleton when a module binds
+ * FacadeSupport::WATCHDOG_KEY (the store backup module does, with the
+ * backup no-show derived from the durable schedule spec), else one built
+ * from the container seams here (PSR-16 cache → WatchState, queue → alert
+ * sender, optional PSR-3 logger) with the InMemoryCache fallback.
+ *
+ * WHERE THE CHECK RUNS. `teleframe:notify watch --check` is the check, and
+ * it is now safe to run in ANY process on ANY cadence: the expectations it
+ * checks are derived from durable state, not from whatever this process
+ * registered. The store backup module registers that command on Laravel's
+ * scheduler (hourly) when teleframe.store.backup.schedule.enabled, which
+ * matches BackupScheduleSpec's backup-watchdog-check cadence; a host
+ * without the scheduler runs the same line from cron, and a host WITH
+ * Temporal maps the backup-watchdog-check activity
+ * ('teleclient.notify.check-no-show') onto it.
  */
 final class NotifyCommand extends Command
 {
@@ -151,6 +163,9 @@ final class NotifyCommand extends Command
 
                 return self::FAILURE;
             }
+            // Deliberately per-process: an ad-hoc CLI registration is a
+            // one-off decision for THIS run, and it layers over the
+            // derived rows (see NoShowWatchdog::effectiveRegistrations()).
             $watchdog->register($register, $every);
             $this->info("Registered watchdog topic \"{$register}\" (expect a heartbeat every {$every}s — no-show lands on {$register}.missing).");
         }
@@ -227,15 +242,41 @@ final class NotifyCommand extends Command
     }
 
     /**
-     * Build the wave-2 watchdog from the container seams (no dedicated
-     * bind key yet): PSR-16 cache → WatchState (InMemoryCache fallback,
-     * Teleframe.php pattern), the notify queue → alert sender, optional
-     * PSR-3 logger. Plain-PHP constructible — no provider change needed.
+     * The watchdog the CLI checks with: the SHARED container singleton when
+     * a module binds one (the store backup module binds
+     * FacadeSupport::WATCHDOG_KEY), else a watchdog built here from the same
+     * container seams.
+     *
+     * WHY THE SHARED ONE MATTERS (the defect this fixes): building a fresh
+     * watchdog with zero registrations made `--check` structurally blind — a
+     * registration is per-process state, so a CLI process can never see the
+     * registration the application process made at boot, and the backup
+     * no-show could never fire from here. The shared binding carries the
+     * DERIVED registrations, so a check in any process watches what the
+     * durable schedule spec says it watches.
      */
     private function watchdog(): NoShowWatchdog
     {
         $app = $this->getLaravel();
 
+        if ($app->bound(FacadeSupport::WATCHDOG_KEY)) {
+            $shared = $app->make(FacadeSupport::WATCHDOG_KEY);
+            if ($shared instanceof NoShowWatchdog) {
+                return $shared;
+            }
+        }
+
+        return $this->buildWatchdog($app);
+    }
+
+    /**
+     * Build a watchdog from the container seams (no dedicated bind key):
+     * PSR-16 cache → WatchState (InMemoryCache fallback, Teleframe.php
+     * pattern), the notify queue → alert sender, optional PSR-3 logger.
+     * Plain-PHP constructible — no provider change needed.
+     */
+    private function buildWatchdog(mixed $app): NoShowWatchdog
+    {
         $cache = $app->bound(CacheInterface::class) ? $app->make(CacheInterface::class) : null;
         if (! $cache instanceof CacheInterface) {
             $cache = new InMemoryCache;
@@ -259,7 +300,12 @@ final class NotifyCommand extends Command
     {
         $registrations = $watchdog->registrations();
         if ($registrations === []) {
-            $this->info('No watchdog registrations in this process. Register one: teleframe:notify watch --register=backup --every=3600 (the backup heartbeat no-show lands on backup.missing).');
+            $this->info(
+                'No watchdog registrations. Either nothing is watched (the backup no-show derives from '
+                .'teleframe.store.backup.schedule.* — enable it, or bind '.FacadeSupport::WATCHDOG_KEY.'), '
+                .'or register one: teleframe:notify watch --register=backup --every=3600 '
+                .'(the backup heartbeat no-show lands on backup.missing).'
+            );
 
             return self::SUCCESS;
         }

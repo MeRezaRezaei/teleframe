@@ -22,12 +22,14 @@ use MeRezaRezaei\Teleframe\Notify\NotificationQueueContract;
 use MeRezaRezaei\Teleframe\Notify\NotificationSender;
 use MeRezaRezaei\Teleframe\Notify\NotifyCommand;
 use MeRezaRezaei\Teleframe\Notify\NotifyService;
+use MeRezaRezaei\Teleframe\Notify\PremiumProbe;
 use MeRezaRezaei\Teleframe\Notify\SyncNotificationQueue;
 use MeRezaRezaei\Teleframe\Notify\Topic;
 use MeRezaRezaei\Teleframe\Store\Schedules\NullSchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\Schedules\SchedulePublisher;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
+use Psr\SimpleCache\CacheInterface;
 use RuntimeException;
 use Throwable;
 
@@ -65,6 +67,26 @@ final class NotifyServiceProvider extends ServiceProvider
      */
     public const QUEUE_REPORT_KEY = 'teleclient.notify.queue.report';
 
+    /**
+     * Container seam: the PREMIUM PROBE TRANSPORT —
+     * callable(string $method, array $params): array — the one method dialer
+     * the live premium probe needs.
+     *
+     * WHY A SEAM AND NOT A WIRING: users.getFullUser is an MTProto method; a
+     * BOT token cannot call it. The notification core's own transport is a
+     * BotClient, so the provider cannot build a probe that would ever answer
+     * anything but `unknown`. A host with an MTProto user scope binds the
+     * dialer it already has and the probe starts answering; with nothing
+     * bound the static teleframe.notify.premium flag governs, exactly as
+     * before. The alternative — a probe wired to a bot transport — would be
+     * decoration again, one level down.
+     *
+     *   $this->app->bind(NotifyServiceProvider::PREMIUM_TRANSPORT_KEY, fn () =>
+     *       fn (string $method, array $params): array =>
+     *           app(TeleframeClient::class)->user()->mtproto->call($method, $params));
+     */
+    public const PREMIUM_TRANSPORT_KEY = 'teleclient.notify.premium.transport';
+
     /** One inline-fallback warning per process, not one per resolve. */
     private bool $warned = false;
 
@@ -89,6 +111,14 @@ final class NotifyServiceProvider extends ServiceProvider
             logger: $this->app->bound(LoggerInterface::class)
                 ? $this->app->make(LoggerInterface::class)
                 : new NullLogger,
+        ));
+
+        // Live premium probe: only ever built when the host bound a
+        // transport that can actually answer users.getFullUser.
+        $this->app->singleton(PremiumProbe::class, fn ($app): PremiumProbe => new PremiumProbe(
+            call: $app->make(self::PREMIUM_TRANSPORT_KEY),
+            ttlSeconds: (int) ($app->make('config')->get('teleframe.notify.premium_probe.ttl_seconds') ?? 60),
+            logger: $app->bound(LoggerInterface::class) ? $app->make(LoggerInterface::class) : new NullLogger,
         ));
 
         // Schedule seam: null by default — probe-only until a host rebinds
@@ -149,6 +179,14 @@ final class NotifyServiceProvider extends ServiceProvider
                 $attachmentDir !== '' ? $attachmentDir : sys_get_temp_dir(),
             );
 
+            // The three capabilities the readiness audit found computed but
+            // never consulted: the live premium flag, the rate rows
+            // (checkRate) and the per-topic hourly budget
+            // (Topic::throttlePerHour). All three are consulted inside
+            // NotifyService on every send; these are the seams that make
+            // them real in a Laravel host.
+            $premiumUserId = (int) ($config->get('teleframe.notify.premium_probe.user_id') ?? 0);
+
             return new NotifyService(
                 registry: $registry,
                 checker: new CapabilityCheck($table),
@@ -159,6 +197,13 @@ final class NotifyServiceProvider extends ServiceProvider
                 inlineBudget: (int) ($config->get('teleframe.notify.inline_budget') ?? 800),
                 attachmentDir: $attachmentDir !== '' ? $attachmentDir : null,
                 premium: (bool) ($config->get('teleframe.notify.premium') ?? false),
+                logger: $app->bound(LoggerInterface::class) ? $app->make(LoggerInterface::class) : null,
+                premiumProbe: ($premiumUserId > 0 && $app->bound(self::PREMIUM_TRANSPORT_KEY))
+                    ? $app->make(PremiumProbe::class)
+                    : null,
+                premiumUserId: $premiumUserId > 0 ? $premiumUserId : null,
+                budgets: self::psr16($app),
+                enforceBudgets: (bool) ($config->get('teleframe.notify.budgets.enforce') ?? true),
             );
         });
     }
@@ -176,6 +221,28 @@ final class NotifyServiceProvider extends ServiceProvider
                 NotifyCommand::class,
             ]);
         }
+    }
+
+    /**
+     * The host's PSR-16 store, or null. The send-rate / per-chat-rate /
+     * per-topic-hourly counters live here, so a budget holds across the
+     * processes of a web host instead of resetting with every request.
+     * Null (no PSR-16 binding) keeps the counters per-process — the counters
+     * are still consulted, they simply do not outlive the request.
+     */
+    private static function psr16(mixed $app): ?CacheInterface
+    {
+        if (! $app->bound(CacheInterface::class)) {
+            return null;
+        }
+
+        try {
+            $cache = $app->make(CacheInterface::class);
+        } catch (Throwable) {
+            return null;
+        }
+
+        return $cache instanceof CacheInterface ? $cache : null;
     }
 
     /**

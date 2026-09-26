@@ -33,8 +33,54 @@ return [
     'attachment_dir' => env('TELEFRAME_NOTIFY_ATTACHMENT_DIR', ''),
 
     /* Default premium flag — raises capability limits (×2 file, ×4.5
-       send-rate rows). Per-send override: PendingNotify::premium(bool). */
+       send-rate rows). Per-send override: PendingNotify::premium(bool).
+
+       THE OWNER ASKED FOR MORE THAN THIS: "enhanced check on … if they have
+       premium" is a LIVE flag, not a config guess. With
+       `premium_probe.user_id` set AND the host binding
+       teleclient.notify.premium.transport (users.getFullUser is MTProto — a
+       bot token cannot call it), every send re-confirms the flag against the
+       account and the raised caps apply. A probe that fails answers
+       `unknown` and the static flag above still governs, so a broken probe
+       never costs a send its caps and never breaks the send.
+
+           $this->app->bind(NotifyServiceProvider::PREMIUM_TRANSPORT_KEY, fn () =>
+               fn (string $method, array $params): array =>
+                   app(\\MeRezaRezaei\\Teleframe\\Laravel\\Services\\TeleframeClient::class)
+                       ->user()->mtproto->call($method, $params)); */
     'premium' => (bool) env('TELEFRAME_NOTIFY_PREMIUM', false),
+    'premium_probe' => [
+        /* Telegram user id whose premium flag is probed. 0 = no live probe
+           (the static flag above governs, as before). */
+        'user_id' => (int) env('TELEFRAME_NOTIFY_PREMIUM_USER_ID', 0),
+        /* Sync cache TTL for the probe result (a failing target is not
+           re-probed on every send). */
+        'ttl_seconds' => (int) env('TELEFRAME_NOTIFY_PREMIUM_TTL', 60),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Rate + budget guards — the constraints that were computed and never
+    | consulted (CapabilityCheck::checkRate's send_rate / per_chat_rate /
+    | topic_budget rows and each topic row's throttle_per_hour).
+    |
+    | They are now enforced on every send, counted in the host's PSR-16 cache
+    | so a budget holds across processes. Over budget = a LOUD
+    | NotifyException, never a silent drop — the same posture as every other
+    | cap in the pipeline.
+    |
+    | `enforce => false` makes the guards ADVISORY: the over-budget send is
+    | logged at warning and still goes out. The right posture for a host
+    | that would rather flood than lose a watchdog alert.
+    |
+    | WATCH OUT: the shipped per_chat_rate row is 1 msg/s (Telegram's real
+    | per-chat bot limit), so two notifications in the same second to the
+    | same chat raise. Merge a `capabilities` row to widen it, or set
+    | enforce=false.
+    */
+    'budgets' => [
+        'enforce' => (bool) env('TELEFRAME_NOTIFY_BUDGET_ENFORCE', true),
+    ],
 
     /*
     | Exception reporting. OFF by default: sending every Laravel exception to

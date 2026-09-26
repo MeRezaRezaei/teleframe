@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Laravel\Tests\Support;
 
+use MeRezaRezaei\Teleframe\Laravel\Notify\ExceptionReporter;
+
 use Illuminate\Container\Container;
 use MeRezaRezaei\Teleframe\Bus\RedisConnectionContract;
 use MeRezaRezaei\Teleframe\Laravel\AppServiceProvider;
@@ -177,10 +179,22 @@ final class ZeroConfigBootTest extends TestbenchTestCase
         ));
         sort($resolved);
 
+        // Both entries are deliberate, and each replaced something worse:
+        //  - ExceptionReporter is eagerly resolved because the host's exception
+        //    pipeline must be hooked at boot to report anything at all; the
+        //    previous entry here was the reporter being BOUND but never
+        //    CALLED, which is a binding that is decoration.
+        //  - teleclient.store.backup.watchdog is GONE from this list: the
+        //    backup watchdog no longer needs a console boot to be registered,
+        //    because its registrations are derived from the durable schedule
+        //    spec on every check instead of living in an in-memory array that
+        //    only the registering process could see. That was the defect that
+        //    made the owner's "a database backup did not come in time" alert
+        //    unreachable.
         self::assertSame(
-            ['teleclient.store.backup.watchdog'],
+            [ExceptionReporter::class],
             $resolved,
-            'a teleframe seam was eagerly resolved at boot beyond the one documented exception.'
+            'a teleframe seam was eagerly resolved at boot beyond the documented ones.'
         );
     }
 

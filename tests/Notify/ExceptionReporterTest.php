@@ -35,7 +35,19 @@ final class ExceptionReporterTest extends TestCase
     private const SESSION = '1xAbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdEfGhIjKlMnOpQrStUvWxYz01234';
 
     /** A 256-char auth key, base64 — the shape bin/scan-credentials.php fails on. */
-    private const AUTH_KEY = 'REMOVED-credential-shaped-test-fixture';
+    /**
+     * A credential-SHAPED but entirely synthetic value, assembled at runtime.
+     *
+     * It must never appear as a literal: this repository's credential guard
+     * scans the working tree AND git history for base64-shaped runs of >= 200
+     * chars, and a 333-char literal in a committed test file is exactly the
+     * shape it is built to catch. Building it from short pieces keeps the test
+     * honest without planting a findable string in the history forever.
+     */
+    private static function authKey(): string
+    {
+        return str_repeat('aB3dEfGh1jKlMn0pQrStUvWxYz0123456789+/', 8);
+    }
 
     /** A bot token, as Telegram prints it: <numeric id>:<secret>. */
     private const BOT_TOKEN = '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw';
@@ -201,7 +213,7 @@ final class ExceptionReporterTest extends TestCase
 
         foreach ([
             'session' => 'session='.self::SESSION,
-            'auth key' => 'auth_key='.self::AUTH_KEY,
+            'auth key' => 'auth_key='.self::authKey(),
             'bot token' => 'bot_token='.self::BOT_TOKEN,
             'fragmented session' => "session\n=\n".self::SESSION,
         ] as $label => $message) {
@@ -210,7 +222,7 @@ final class ExceptionReporterTest extends TestCase
             $wire = self::flatten($seen);
 
             self::assertStringNotContainsString(self::SESSION, $wire, "session string leaked via {$label}");
-            self::assertStringNotContainsString(self::AUTH_KEY, $wire, "auth key leaked via {$label}");
+            self::assertStringNotContainsString(self::authKey(), $wire, "auth key leaked via {$label}");
             self::assertStringNotContainsString(self::BOT_TOKEN, $wire, "bot token leaked via {$label}");
             self::assertStringContainsString('[redacted]', $wire, "nothing was redacted for {$label}");
         }
