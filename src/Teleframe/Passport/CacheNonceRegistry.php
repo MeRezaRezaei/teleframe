@@ -20,17 +20,28 @@ use Psr\SimpleCache\CacheInterface;
  * a TTL entry (the store owns expiry, so an expired consume reads the
  * key as absent → null).
  *
- * consume() ATOMICITY (W-11 pattern): the one-time guard is
- * get → delete → return. The delete ALWAYS runs, so a consumed (or
- * unknown) nonce can never be replayed — a replayed webhook hits unknown
- * → null → the orchestrator throws loud (design §11). RESIDUAL RACE: PSR-16
- * exposes no atomic get-and-delete primitive, so TWO CONCURRENT consumes of
- * the same nonce can both observe the userId before either delete lands
- * (queue redelivery double-login). PSR-16 alone cannot close that TOCTOU
- * window — the atomic fix needs a Redis-backed store (single GETDEL / a Lua
- * script, as RelayTicketBroker does for relay tickets); this registry only
- * ever sees CacheInterface and stays plain-PHP constructible, so on PSR-16
- * the window is documented, honest best-effort — never silent.
+ * consume() ATOMICITY — CLOSED where the store allows it, and named where
+ * it does not. Two strengths, both reported by isAtomic():
+ *
+ * - ATOMIC (store implements {@see AtomicCacheStore}, i.e. the module's
+ *   RedisAtomicCacheStore over the host's cache): consume is ONE indivisible
+ *   server-side GET+DEL, so of any number of simultaneous consumes of one
+ *   nonce at most ONE observes a userId. A redelivered webhook loses the race
+ *   and reads null — the orchestrator then throws loud "unknown nonce".
+ *   Expiry is refused by the same operation and the key is never
+ *   re-created, so a refused consume leaves no fresh TTL behind it.
+ * - NON-ATOMIC (any other PSR-16 store): consume is get → delete → return.
+ *   The delete ALWAYS runs, so every SEQUENTIAL replay is refused exactly as
+ *   before, but PSR-16 exposes no atomic primitive, so two genuinely
+ *   OVERLAPPING consumes can both observe the userId before either delete
+ *   lands. Rather than hide that, the registry reports isAtomic() === false
+ *   and PassportServiceProvider can refuse the bind outright when the host
+ *   sets teleframe.passport.require_atomic_nonce
+ *   (NonAtomicNonceStoreException). Note WHAT IS NOT DONE on this path: the
+ *   registry does not try to pick a winner between two racers. Once both
+ *   hold a value the store cannot say which was first, so refusing one
+ *   arbitrarily would be a coin flip wearing a guarantee's clothes — the
+ *   honest fix is a store that can decide, not a guess layered on top.
  *
  * Zero regex — keys are string concatenation only.
  */
@@ -47,6 +58,11 @@ final class CacheNonceRegistry implements NonceRegistry
         private readonly string $keyPrefix,
     ) {}
 
+    public function isAtomic(): bool
+    {
+        return $this->store instanceof AtomicCacheStore;
+    }
+
     public function issue(int $userId): string
     {
         $nonce = bin2hex(random_bytes(16));
@@ -57,14 +73,16 @@ final class CacheNonceRegistry implements NonceRegistry
 
     public function consume(string $nonce): ?int
     {
-        $key = $this->key($nonce);
-        // One-time: read, then ALWAYS delete — a consumed OR unknown nonce
-        // must never be replayable. PSR-16 has no atomic get+delete, so two
-        // racing consumes can both observe this value (documented residual
-        // window in the class docblock); a Redis-backed store closes it with
-        // a single GETDEL / Lua script.
-        $userId = $this->store->get($key);
-        $this->store->delete($key); // gone before any return
+        $userId = $this->store instanceof AtomicCacheStore
+            // One round trip, indivisible: whoever the server serves first
+            // takes the nonce, every other caller reads absent. Never creates
+            // or refreshes the key, so an expired nonce stays expired.
+            ? $this->store->getAndDelete($this->key($nonce))
+            // Fallback: read, then ALWAYS delete — a consumed OR unknown
+            // nonce is never replayable. Documented read-then-delete window
+            // on non-atomic stores (class docblock); isAtomic() === false
+            // says so out loud.
+            : $this->readThenDelete($this->key($nonce));
 
         return is_int($userId) ? $userId : null;
     }
@@ -72,6 +90,18 @@ final class CacheNonceRegistry implements NonceRegistry
     public function clear(string $nonce): void
     {
         $this->store->delete($this->key($nonce));
+    }
+
+    /**
+     * The non-atomic path, isolated so the guarantee difference is visible at
+     * a glance: the delete runs unconditionally, before any return.
+     */
+    private function readThenDelete(string $key): mixed
+    {
+        $value = $this->store->get($key);
+        $this->store->delete($key);
+
+        return $value;
     }
 
     private function key(string $nonce): string

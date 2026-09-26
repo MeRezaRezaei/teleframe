@@ -135,6 +135,21 @@ final class PassportConfig
         return $column === '' ? 'email' : $column;
     }
 
+    /**
+     * Must the one-time nonce store be able to consume atomically?
+     *
+     * A plain PSR-16 store cannot: `get` then `delete` lets two overlapping
+     * consumes both observe the nonce, and both log in. Sequential replays are
+     * still refused either way, so the default is false — a loud bind-time
+     * refusal would break every host on file or database cache. A host that
+     * needs the hard guarantee sets this true and gets a NonAtomicNonceStore
+     * Exception at resolve instead of a double login at runtime.
+     */
+    public function requireAtomicNonce(): bool
+    {
+        return (bool) ($this->config['require_atomic_nonce'] ?? false);
+    }
+
     /** users-table column field mode compares a payload `phone` against. */
     public function phoneColumn(): string
     {
@@ -226,6 +241,7 @@ final class PassportConfig
             // the provider's own fallbacks exactly (PassportServiceProvider
             // registerIdentity): require_verified=false, email, phone.
             'require_verified' => false,
+            'require_atomic_nonce' => false,
             'email_column' => 'email',
             'phone_column' => 'phone',
             // The Telegram-side handshake the HTTP login surface hands to

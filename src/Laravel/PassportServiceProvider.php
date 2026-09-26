@@ -22,6 +22,7 @@ use MeRezaRezaei\Teleframe\Passport\EloquentBindingWriter;
 use MeRezaRezaei\Teleframe\Passport\FieldIdentityResolver;
 use MeRezaRezaei\Teleframe\Passport\IdentityResolver;
 use MeRezaRezaei\Teleframe\Passport\MemoryNonceRegistry;
+use MeRezaRezaei\Teleframe\Passport\NonAtomicNonceStoreException;
 use MeRezaRezaei\Teleframe\Passport\NonceRegistry;
 use MeRezaRezaei\Teleframe\Passport\PassportConfig;
 use MeRezaRezaei\Teleframe\Passport\PassportKeyLoader;
@@ -31,6 +32,7 @@ use MeRezaRezaei\Teleframe\Passport\PassportSupport;
 use MeRezaRezaei\Teleframe\Passport\PassportWireContract;
 use MeRezaRezaei\Teleframe\Passport\PassportWireLogin;
 use MeRezaRezaei\Teleframe\Passport\PasswordConfirmer;
+use MeRezaRezaei\Teleframe\Passport\RedisAtomicCacheStore;
 use MeRezaRezaei\Teleframe\Passport\SessionIdentityResolver;
 use MeRezaRezaei\Teleframe\Passport\UserScopePassportWire;
 use Psr\Log\LoggerInterface;
@@ -117,26 +119,55 @@ final class PassportServiceProvider extends ServiceProvider
      * (durable — nonces must survive between the issuing web session and the
      * webhook); '' uses the in-process MemoryNonceRegistry (tests /
      * plain-PHP / unconfigured).
+     *
+     * ATOMIC ONE-TIME (the replay guard, closed rather than documented). A
+     * PSR-16 store has no get-and-delete, so a plain read-then-delete consume
+     * lets two overlapping requests both pass — a redelivered webhook, a
+     * double submit, two logins from one nonce. When the host's store is
+     * Redis, this provider wraps it in RedisAtomicCacheStore so consume is a
+     * single server-side GET+DEL: same seam, same drivers, same Lua script
+     * RelayTicketBroker uses for relay tickets, no new binding to configure.
+     *
+     * When the store CANNOT be atomic, the registry is still bound (the
+     * shipped behaviour is unchanged) and simply reports isAtomic() === false.
+     * A host that needs a hard guarantee opts into a loud refusal instead of
+     * a quiet downgrade: teleframe.passport.require_atomic_nonce = true throws
+     * NonAtomicNonceStoreException here, at resolve, naming the store class —
+     * a failed boot is better than a double login. A host can also ask in
+     * advance, without binding: any NonceRegistry answers isAtomic().
      */
     private function registerNonces(Repository $config): void
     {
         $this->app->singleton(PassportSupport::NONCES_KEY, static function ($app) use ($config): NonceRegistry {
             $storeKey = (string) ($config->get('teleframe.passport.nonce_store') ?? '');
             $ttl = (int) ($config->get('teleframe.passport.nonce_ttl') ?? 900);
+            $requireAtomic = (bool) ($config->get('teleframe.passport.require_atomic_nonce') ?? false);
 
-            if ($storeKey !== '') {
-                $store = $app->make(CacheInterface::class);
-                if (! $store instanceof CacheInterface) {
-                    throw new RuntimeException(
-                        'teleframe.passport.nonce_store is set but '.CacheInterface::class
-                        .' is not bound — bind a PSR-16 store (or clear nonce_store for the memory registry).'
-                    );
-                }
-
-                return new CacheNonceRegistry($store, $ttl, 'teleframe.passport.nonce.');
+            if ($storeKey === '') {
+                return new MemoryNonceRegistry($ttl);
             }
 
-            return new MemoryNonceRegistry($ttl);
+            $store = $app->make(CacheInterface::class);
+            if (! $store instanceof CacheInterface) {
+                throw new RuntimeException(
+                    'teleframe.passport.nonce_store is set but '.CacheInterface::class
+                    .' is not bound — bind a PSR-16 store (or clear nonce_store for the memory registry).'
+                );
+            }
+
+            // Probe the store CLASSES, never a connection: this runs at
+            // resolve time and must not dial anything.
+            $registry = new CacheNonceRegistry(
+                RedisAtomicCacheStore::supports($store) ? new RedisAtomicCacheStore($store) : $store,
+                $ttl,
+                'teleframe.passport.nonce.',
+            );
+
+            if ($requireAtomic && ! $registry->isAtomic()) {
+                throw NonAtomicNonceStoreException::forStore($store::class);
+            }
+
+            return $registry;
         });
     }
 

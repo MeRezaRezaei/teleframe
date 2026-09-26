@@ -17,6 +17,7 @@ require __DIR__.'/../vendor/autoload.php';
 
 use Illuminate\Contracts\Events\Dispatcher as EventsDispatcher;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Http\Request;
 use MeRezaRezaei\Teleframe\App\AppCall;
 use MeRezaRezaei\Teleframe\App\AppCallSpec;
 use MeRezaRezaei\Teleframe\App\AppDefinition;
@@ -95,6 +96,7 @@ use MeRezaRezaei\Teleframe\Passport\PassportWireLogin;
 use MeRezaRezaei\Teleframe\Passport\PasswordConfirmer;
 use MeRezaRezaei\Teleframe\Passport\PasswordConfirmerContract;
 use MeRezaRezaei\Teleframe\Passport\PasswordRequiredException;
+use MeRezaRezaei\Teleframe\Passport\RedisAtomicCacheStore;
 use MeRezaRezaei\Teleframe\Passport\SessionIdentityResolver;
 use MeRezaRezaei\Teleframe\Passport\UserScopePassportWire;
 use MeRezaRezaei\Teleframe\Realtime\CentrifugoBridge;
@@ -125,14 +127,16 @@ use MeRezaRezaei\Teleframe\Store\ReclaimOutcome;
 use MeRezaRezaei\Teleframe\Store\ReferencePolicy;
 use MeRezaRezaei\Teleframe\Store\Schedules\NullSchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\StoreService;
-use MeRezaRezaei\Teleframe\Teleclient;
-use MeRezaRezaei\Teleframe\Teleframe;
 use MeRezaRezaei\Teleframe\Supervisor\OpsReadModel;
 use MeRezaRezaei\Teleframe\Supervisor\ProcessCatalog;
+use MeRezaRezaei\Teleframe\Supervisor\ProcessHandle;
+use MeRezaRezaei\Teleframe\Supervisor\ProcessSpawnerContract;
 use MeRezaRezaei\Teleframe\Supervisor\ProcessSpec;
-use MeRezaRezaei\Teleframe\Supervisor\SystemProcessSpawner;
 use MeRezaRezaei\Teleframe\Supervisor\Supervisor;
+use MeRezaRezaei\Teleframe\Supervisor\SystemProcessSpawner;
 use MeRezaRezaei\Teleframe\Supervisor\UnknownProcessException;
+use MeRezaRezaei\Teleframe\Teleclient;
+use MeRezaRezaei\Teleframe\Teleframe;
 use MeRezaRezaei\Teleframe\Testing\FakeDispatcher;
 use Psr\Container\ContainerInterface;
 use Psr\SimpleCache\CacheInterface;
@@ -318,7 +322,7 @@ final class SmokeDispatcher implements EventsDispatcher
 }
 
 /** Minimal in-memory ProcessSpawnerContract double (no real process, ever). */
-final class SmokeSpawner implements \MeRezaRezaei\Teleframe\Supervisor\ProcessSpawnerContract
+final class SmokeSpawner implements ProcessSpawnerContract
 {
     public int $spawns = 0;
 
@@ -327,26 +331,26 @@ final class SmokeSpawner implements \MeRezaRezaei\Teleframe\Supervisor\ProcessSp
 
     private int $nextId = 1;
 
-    public function spawn(ProcessSpec $spec): \MeRezaRezaei\Teleframe\Supervisor\ProcessHandle
+    public function spawn(ProcessSpec $spec): ProcessHandle
     {
         $id = $this->nextId++;
         $this->handles[$id] = ['name' => $spec->name, 'running' => true, 'exitCode' => null];
         $this->spawns++;
 
-        return new \MeRezaRezaei\Teleframe\Supervisor\ProcessHandle($id, $spec->name, 4000 + $id);
+        return new ProcessHandle($id, $spec->name, 4000 + $id);
     }
 
-    public function isAlive(\MeRezaRezaei\Teleframe\Supervisor\ProcessHandle $handle): bool
+    public function isAlive(ProcessHandle $handle): bool
     {
         return $this->handles[$handle->id]['running'] ?? false;
     }
 
-    public function kill(\MeRezaRezaei\Teleframe\Supervisor\ProcessHandle $handle): void
+    public function kill(ProcessHandle $handle): void
     {
         $this->handles[$handle->id]['running'] = false;
     }
 
-    public function exitCode(\MeRezaRezaei\Teleframe\Supervisor\ProcessHandle $handle): ?int
+    public function exitCode(ProcessHandle $handle): ?int
     {
         return $this->handles[$handle->id]['exitCode'] ?? null;
     }
@@ -394,7 +398,9 @@ $checks = [
     'Supervisor\Supervisor restarts a dead process from an injected seam' => static function (): bool {
         $spawner = new SmokeSpawner;
         $now = 1700000000;
-        $supervisor = new Supervisor($spawner, clock: static function () use (&$now): int { return $now; }, sleeper: static function (int $s): void {});
+        $supervisor = new Supervisor($spawner, clock: static function () use (&$now): int {
+            return $now;
+        }, sleeper: static function (int $s): void {});
 
         $supervisor->adopt(new ProcessSpec(name: 'ingest', command: ['php', 'artisan', 'teleframe:ingest'], restartDelaySeconds: 5));
         $spawner->crash('ingest', 137);
@@ -791,6 +797,59 @@ $checks = [
             && PassportSupport::IDENTITY_KEY === 'teleclient.passport.identity'
             && PassportSupport::WRITER_KEY === 'teleclient.passport.writer'
             && PassportSupport::CONFIRMER_KEY === 'teleclient.passport.confirmer';
+    },
+    'Passport\RedisAtomicCacheStore refuses to degrade on a non-Redis store' => static function (): bool {
+        // Plain-PHP constructible with NO illuminate/redis present: a named
+        // capability must be constructible before it is ever usable, or a
+        // consumer without Redis cannot even autoload it.
+        $nonRedis = new class implements CacheInterface
+        {
+            public function get(string $key, mixed $default = null): mixed
+            {
+                return $default;
+            }
+
+            public function set(string $key, mixed $value, null|int|DateInterval $ttl = null): bool
+            {
+                return true;
+            }
+
+            public function delete(string $key): bool
+            {
+                return true;
+            }
+
+            public function clear(): bool
+            {
+                return true;
+            }
+
+            public function getMultiple(iterable $keys, mixed $default = null): iterable
+            {
+                return [];
+            }
+
+            public function setMultiple(iterable $values, null|int|DateInterval $ttl = null): bool
+            {
+                return true;
+            }
+
+            public function deleteMultiple(iterable $keys): bool
+            {
+                return true;
+            }
+
+            public function has(string $key): bool
+            {
+                return false;
+            }
+        };
+
+        // Refuses rather than silently degrading to get-then-delete: a caller
+        // that asked for atomicity must never be handed a weaker guarantee.
+        return RedisAtomicCacheStore::supports($nonRedis) === false
+            && $nonRedis instanceof CacheInterface
+            && (new PassportConfig([]))->requireAtomicNonce() === false;
     },
     'Passport\PassportLoginException is a RuntimeException' => static fn (): bool => new PassportLoginException('x') instanceof RuntimeException,
     'Passport\PassportConfig is inert by default (enabled=false)' => static fn (): bool => (new PassportConfig([]))->enabled() === false,
@@ -1216,11 +1275,11 @@ $checks = [
         $guard = new RequireTelegramUserSession(static fn (): bool => false);
         $reached = false;
         $refused = $guard->handle(
-            \Illuminate\Http\Request::create('/tg/'),
-            static function () use (&$reached): \Symfony\Component\HttpFoundation\Response {
+            Request::create('/tg/'),
+            static function () use (&$reached): Response {
                 $reached = true;
 
-                return new \Symfony\Component\HttpFoundation\Response;
+                return new Response;
             },
         );
 

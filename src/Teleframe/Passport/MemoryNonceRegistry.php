@@ -17,6 +17,23 @@ namespace MeRezaRezaei\Teleframe\Passport;
  * the injected clock seam so tests can fast-forward time: `$now` returns
  * the current unix timestamp (default `time()`).
  *
+ * isAtomic() — TRUE, and here is the whole argument, without pretending it is
+ * Redis's guarantee. The array is private to ONE process, and consume() does
+ * no I/O: it reads a local array and unsets a key, with no point at which the
+ * runtime can switch to another request (no syscall, no coroutine yield, no
+ * await point), so no second consumer can observe a half-consumed nonce. The
+ * two honest caveats, stated rather than glossed:
+ *
+ * - This is atomicity from LACK OF CONCURRENCY, not from a store-side
+ *   indivisible operation. A future implementation that adds I/O to consume()
+ *   would silently lose the guarantee, which is why the claim is documented
+ *   here and the array stays the only state.
+ * - The flip side of process-local state is that a nonce is invisible to every
+ *   OTHER process: a second worker cannot double-consume it (it simply does not
+ *   know it), and it also cannot consume it legitimately — which is why this
+ *   registry is for tests / plain-PHP / unconfigured hosts, and a real host
+ *   binds CacheNonceRegistry over a durable store.
+ *
  * issue() uses random_bytes→bin2hex (128 bits of entropy — collision-
  * negligible, and deliberately NOT uniqid, which leaks time/sequence).
  * Zero regex — array keys only.
@@ -39,6 +56,11 @@ final class MemoryNonceRegistry implements NonceRegistry
     {
         $this->ttl = $ttl;
         $this->now = $now ?? static fn (): int => time();
+    }
+
+    public function isAtomic(): bool
+    {
+        return true; // see the class docblock: no I/O in consume(), no interleaving possible
     }
 
     public function issue(int $userId): string

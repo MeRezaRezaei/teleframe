@@ -43,6 +43,21 @@ return [
     'nonce_ttl' => (int) env('TELEFRAME_PASSPORT_NONCE_TTL', 900),
     'nonce_store' => (string) env('TELEFRAME_PASSPORT_NONCE_STORE', ''),
 
+    /*
+    | Refuse to boot unless the nonce store can consume ATOMICALLY.
+    |
+    | A plain PSR-16 store (file, database, array) consumes with get-then-delete.
+    | Sequential replays are refused either way; two OVERLAPPING consumes — a
+    | redelivered webhook, a double submit — can both observe the nonce and both
+    | log in. A Redis-backed store is wrapped in a single server-side Lua
+    | GET+DEL and is genuinely atomic.
+    |
+    | Default false so a file/database-cache host keeps working unchanged. Set
+    | true and the provider throws NonAtomicNonceStoreException at resolve,
+    | naming the store class — a failed boot beats a double login.
+    */
+    'require_atomic_nonce' => (bool) env('TELEFRAME_PASSPORT_REQUIRE_ATOMIC_NONCE', false),
+
     /* Which SecureValueTypes the host accepts (allow-list; empty = refuse
        all, loud at validate()). */
     'allowed_types' => ['personal_details', 'email', 'phone'],
