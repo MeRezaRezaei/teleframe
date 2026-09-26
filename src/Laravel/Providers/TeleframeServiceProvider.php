@@ -341,17 +341,26 @@ class TeleframeServiceProvider extends ServiceProvider
         });
 
         // Backup vault factory (Phase 2, Task 6): callable(string $setId):
-        // VaultInterface for teleframe:backup. Driver-aware — 'memory'
-        // shares one InMemoryVault per set for the process (so run→restore
-        // round-trips offline; nothing is persisted), while 'telegram'
-        // reuses the backfill SCOPE_RESOLVER_KEY seam (shared
+        // VaultInterface for teleframe:backup. Driver-aware — 'telegram'
+        // (the DEFAULT) reuses the backfill SCOPE_RESOLVER_KEY seam (shared
         // daemon.accounts registry, AccountWorker::buildLiveScope) to build
-        // the real channel-backed TelegramVault.
+        // the real channel-backed TelegramVault, while 'memory' shares one
+        // InMemoryVault per set for the process: an OFFLINE TEST double that
+        // persists nothing. It is no longer the shipped default — a backup
+        // that reports success and stores nothing must never be what a
+        // default install gets; BackupCommand refuses a `run` against it
+        // unless teleframe.backup.allow_volatile_vault acknowledges it.
         $this->app->bind(BackupCommand::VAULT_FACTORY_KEY, static function ($app): callable {
-            return static function (string $setId) use ($app): VaultInterface {
+            // ONE secret for ONE vault, resolved HERE — at bind time, before
+            // any vault exists — so a disagreement between the two accepted
+            // keys is a loud refusal instead of chunks written under one
+            // secret and an index that cannot be read back under another.
+            $passphrase = self::resolveBackupPassphrase($app->make('config'));
+
+            return static function (string $setId) use ($app, $passphrase): VaultInterface {
                 /** @var ConfigRepository $config */
                 $config = $app->make('config');
-                $driver = (string) $config->get('teleframe.backup.driver', 'memory');
+                $driver = (string) $config->get('teleframe.backup.driver', 'telegram');
 
                 if ($driver === 'memory') {
                     $key = 'teleframe.backup.vault.'.$setId;
@@ -389,10 +398,14 @@ class TeleframeServiceProvider extends ServiceProvider
                 // it. That is why the passphrase is threaded here rather than
                 // left null — without it the vault refuses to read its own
                 // index, loudly, by design.
+                //
+                // It is the SAME passphrase the command seals the chunks with
+                // (TELEFRAME_BACKUP_PASSPHRASE), so the index and the chunks
+                // it indexes are one sealed set.
                 return TelegramVault::forScope(
                     $resolver($accountId),
                     $setId,
-                    $app->make('config')->get('teleframe.tstore.passphrase') ?: null,
+                    $passphrase,
                 );
             };
         });
@@ -757,5 +770,41 @@ class TeleframeServiceProvider extends ServiceProvider
                 $events->listen(UpdateStored::class, UpdateStoredTstoreListener::class);
             }
         }
+    }
+
+    /**
+     * The ONE vault secret, read from teleframe.backup.passphrase
+     * (TELEFRAME_BACKUP_PASSPHRASE) — the same value teleframe:backup seals
+     * the chunks with, so the manifest index and the chunks it indexes are
+     * one sealed set.
+     *
+     * teleframe.tstore.passphrase is accepted as a LEGACY ALIAS only when the
+     * real key is empty. It used to be the only key consulted, which is the
+     * defect: chunks sealed under TELEFRAME_BACKUP_PASSPHRASE, index sealed
+     * under TELEFRAME_TSTORE_PASSPHRASE, so a set written by `run` could not
+     * be verified, restored or pruned by the same command. Two keys holding
+     * two different secrets is therefore refused HERE — at bind time, naming
+     * both — rather than surfacing later as an unreadable manifest.
+     *
+     * The VALUE is never logged, echoed or included in the message.
+     */
+    private static function resolveBackupPassphrase(ConfigRepository $config): ?string
+    {
+        $primary = (string) ($config->get('teleframe.backup.passphrase') ?: '');
+        $legacy = (string) ($config->get('teleframe.tstore.passphrase') ?: '');
+
+        if ($primary !== '' && $legacy !== '' && ! hash_equals($primary, $legacy)) {
+            throw new RuntimeException(
+                'refusing to build a backup vault: teleframe.backup.passphrase (TELEFRAME_BACKUP_PASSPHRASE) and its '
+                .'legacy alias teleframe.tstore.passphrase (TELEFRAME_TSTORE_PASSPHRASE) are both set to DIFFERENT '
+                .'secrets. One vault has one secret: the chunks are sealed with the first and the manifest index with the '
+                .'second, so neither could read the other back. Set both to the same value, or clear '
+                .'teleframe.tstore.passphrase and keep only teleframe.backup.passphrase.',
+            );
+        }
+
+        $secret = $primary !== '' ? $primary : $legacy;
+
+        return $secret !== '' ? $secret : null;
     }
 }

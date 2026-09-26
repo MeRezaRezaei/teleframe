@@ -6,10 +6,11 @@ namespace MeRezaRezaei\Teleframe\Laravel\Console;
 
 use Illuminate\Console\Command;
 use MeRezaRezaei\Teleframe\Backup\BackupRunner;
+use MeRezaRezaei\Teleframe\Backup\InMemoryVault;
 use MeRezaRezaei\Teleframe\Backup\Pruner;
 use MeRezaRezaei\Teleframe\Backup\Restorer;
-use MeRezaRezaei\Teleframe\Backup\Verifier;
 use MeRezaRezaei\Teleframe\Backup\VaultInterface;
+use MeRezaRezaei\Teleframe\Backup\Verifier;
 use RuntimeException;
 
 /**
@@ -55,7 +56,7 @@ final class BackupCommand extends Command
     {
         $action = (string) $this->argument('action');
 
-        if (!in_array($action, self::ACTIONS, true)) {
+        if (! in_array($action, self::ACTIONS, true)) {
             $this->error(sprintf('unknown action "%s" — expected run|restore|verify|status|prune.', $action));
 
             return self::FAILURE;
@@ -64,9 +65,9 @@ final class BackupCommand extends Command
         $setId = (string) $this->option('set');
 
         /** @var array<string, mixed>|null $setConfig */
-        $setConfig = $this->getLaravel()->make('config')->get('teleframe.backup.sets.' . $setId);
+        $setConfig = $this->getLaravel()->make('config')->get('teleframe.backup.sets.'.$setId);
 
-        if (!is_array($setConfig)) {
+        if (! is_array($setConfig)) {
             $this->error(sprintf('unknown backup set "%s" — configure teleframe.backup.sets.%s.', $setId, $setId));
 
             return self::FAILURE;
@@ -90,12 +91,18 @@ final class BackupCommand extends Command
     /** @param array<string, mixed> $setConfig */
     private function runAction(string $setId, array $setConfig): int
     {
+        $vault = $this->vault($setId);
+
+        $this->assertPathsConfigured($setId, $setConfig);
+        $this->assertVaultPersists($setId, $vault);
+        $this->assertManifestSecretConfigured();
+
         $stats = BackupRunner::run(
             $setConfig + [
                 'set' => $setId,
                 'chunk_size' => (int) $this->getLaravel()->make('config')->get('teleframe.backup.chunk_size', 4194304),
             ],
-            $this->vault($setId),
+            $vault,
             $this->passphrase('run'),
         );
 
@@ -109,6 +116,63 @@ final class BackupCommand extends Command
         ));
 
         return self::SUCCESS;
+    }
+
+    /**
+     * The shipped `default` set has an empty `paths` list, and a backup with
+     * nothing to back up is a configuration mistake, not a crash: name the
+     * key to fill instead of letting BackupRunner throw
+     * "setConfig must list at least one path" from four frames down.
+     *
+     * @param  array<string, mixed>  $setConfig
+     */
+    private function assertPathsConfigured(string $setId, array $setConfig): void
+    {
+        $paths = $setConfig['paths'] ?? null;
+        $paths = is_array($paths) ? array_values(array_filter($paths, static fn ($p): bool => is_string($p) && $p !== '')) : [];
+
+        if ($paths !== []) {
+            return;
+        }
+
+        throw new RuntimeException(sprintf(
+            'backup set "%s" has no paths: nothing to back up. List at least one path or directory under '
+            .'teleframe.backup.sets.%s.paths (e.g. base_path("storage/app")), or point --set= at a set that has some. '
+            .'A backup that captures no files is not a backup, so this refuses rather than reporting success.',
+            $setId,
+            $setId,
+        ));
+    }
+
+    /**
+     * A process-local vault is a legitimate OFFLINE TEST double and a
+     * catastrophic default: it reported a green "backup set=… {uploaded:N}"
+     * while nothing left the process. It stays available, but only to a host
+     * that acknowledged it in configuration
+     * (teleframe.backup.allow_volatile_vault) — and even then the run says
+     * so out loud. The secret is never printed.
+     */
+    private function assertVaultPersists(string $setId, VaultInterface $vault): void
+    {
+        if (! $vault instanceof InMemoryVault) {
+            return;
+        }
+
+        if (! (bool) $this->getLaravel()->make('config')->get('teleframe.backup.allow_volatile_vault', false)) {
+            throw new RuntimeException(sprintf(
+                'refusing to run backup set "%s" against the "memory" driver: it is a PROCESS-LOCAL vault that stores '
+                .'NOTHING — every chunk and the manifest die with this command, so a green run here is a backup that '
+                .'does not exist. Point TELEFRAME_BACKUP_DRIVER at a durable store ("telegram" is the shipped default '
+                .'and needs TELEFRAME_BACKUP_ACCOUNT), or set TELEFRAME_BACKUP_ALLOW_VOLATILE=1 to acknowledge the '
+                .'volatile vault deliberately (tests only).',
+                $setId,
+            ));
+        }
+
+        $this->warn(sprintf(
+            'WARNING: backup set=%s is running on the "memory" driver — this run stores NOTHING and survives no process.',
+            $setId,
+        ));
     }
 
     private function restoreAction(string $setId): int
@@ -227,11 +291,42 @@ final class BackupCommand extends Command
     {
         $factory = $this->getLaravel()->make(self::VAULT_FACTORY_KEY);
 
-        if (!is_callable($factory) || is_string($factory)) {
-            throw new RuntimeException(self::VAULT_FACTORY_KEY . ' must bind a callable(string): VaultInterface');
+        if (! is_callable($factory) || is_string($factory)) {
+            throw new RuntimeException(self::VAULT_FACTORY_KEY.' must bind a callable(string): VaultInterface');
         }
 
         return $factory($setId);
+    }
+
+    /**
+     * The manifest INDEX is sealed by the vault with a key derived from
+     * teleframe.backup.passphrase (env TELEFRAME_BACKUP_PASSPHRASE) — a CONFIG
+     * value, because a set written now must be readable by every later
+     * process (restore from a fresh shell, a cron prune, an incident). A
+     * passphrase typed at this command's hidden prompt, or handed over in a
+     * file, seals the CHUNKS only; the index would then be written under a key
+     * this process does not have and the set could never be read back. Say so
+     * here rather than letting the vault throw from four frames down.
+     */
+    private function assertManifestSecretConfigured(): void
+    {
+        $config = $this->getLaravel()->make('config');
+
+        if ((string) ($config->get('teleframe.backup.driver') ?? '') !== 'telegram') {
+            return;
+        }
+
+        if ((string) ($config->get('teleframe.backup.passphrase') ?: '') !== ''
+            || (string) ($config->get('teleframe.tstore.passphrase') ?: '') !== '') {
+            return;
+        }
+
+        throw new RuntimeException(
+            'backup driver "telegram" needs the vault passphrase in CONFIG (TELEFRAME_BACKUP_PASSPHRASE -> '
+            .'teleframe.backup.passphrase): it seals the manifest index, which every later process — a restore from a '
+            .'fresh shell, a cron prune — must be able to read back. A --passphrase-file or hidden prompt seals the '
+            .'chunks only, so the set would be written and then be unreadable.',
+        );
     }
 
     /**

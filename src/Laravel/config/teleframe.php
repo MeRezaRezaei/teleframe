@@ -387,17 +387,46 @@ return [
     | The only hard ceiling is Telegram's document cap, read from
     | Store\ChunkPlanner::PREMIUM_CAP (4194304000 bytes = 3.90625 GiB) at run time — never restated
     | as a literal here, so the two modules cannot drift apart.
+    |
+    | - driver: 'telegram' (DEFAULT) is the only DURABLE driver. 'memory' is
+    |   a PROCESS-LOCAL InMemoryVault kept for offline tests: it is not a
+    |   backup, nothing survives the process, and it used to be the shipped
+    |   default — so a default install printed a green "backup set=..."
+    |   having stored nothing at all. It is now opt-in twice over: set
+    |   TELEFRAME_BACKUP_DRIVER=memory AND TELEFRAME_BACKUP_ALLOW_VOLATILE=1
+    |   to acknowledge, in configuration, that a run will not persist. A
+    |   backup that stores nothing must never be the DEFAULT answer.
+    | - account: the daemon.accounts account_id whose channel hosts the set
+    |   (required by the telegram driver; unset => run refuses loudly).
+    | - passphrase: THE single secret for this vault, read from
+    |   TELEFRAME_BACKUP_PASSPHRASE. It seals BOTH the chunks (the command
+    |   reads it from the environment / --passphrase-file / hidden prompt)
+    |   AND the manifest index (here, for the vault's AEAD key). The two used
+    |   to come from DIFFERENT keys — chunks from TELEFRAME_BACKUP_PASSPHRASE,
+    |   the index from TELEFRAME_TSTORE_PASSPHRASE — so `run` wrote chunks
+    |   under one secret and could not read back its own index under another,
+    |   and verify/restore/prune of a set you had just created could not
+    |   work. This key is the source of truth. teleframe.tstore.passphrase is
+    |   still ACCEPTED as an alias when this one is empty, but setting BOTH
+    |   to different values is refused loudly at bind time, naming both keys.
+    | - allow_volatile_vault: the explicit acknowledgement that the memory
+    |   driver stores nothing. False by default.
     */
     'backup' => [
-        'driver' => env('TELEFRAME_BACKUP_DRIVER', 'memory'),
+        'driver' => env('TELEFRAME_BACKUP_DRIVER', 'telegram'),
         'account' => env('TELEFRAME_BACKUP_ACCOUNT'),
+        'passphrase' => env('TELEFRAME_BACKUP_PASSPHRASE', ''),
+        'allow_volatile_vault' => (bool) env('TELEFRAME_BACKUP_ALLOW_VOLATILE', false),
         'chunk_size' => env('TELEFRAME_BACKUP_CHUNK_SIZE', 4194304), // bytes; 4 MiB — see the section note above
         'sets' => [
             'default' => [
                 'paths' => [
-                    // env('TELEFRAME_BACKUP_PATHS') is a sensible host
-                    // pattern: base_path('...') entries go here — the runner
-                    // requires at least one path before it uploads anything.
+                    // Nothing is backed up until this is filled in, and
+                    // `teleframe:backup run` says exactly that (naming
+                    // teleframe.backup.sets.default.paths) rather than
+                    // throwing a bare "setConfig must list at least one
+                    // path" from deep inside the runner. A sensible host
+                    // pattern: base_path('...') entries go here.
                 ],
                 'excludes' => [],
             ],

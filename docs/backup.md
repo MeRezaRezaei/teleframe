@@ -72,7 +72,12 @@ starve ingestion.
 ```php
 // config/teleframe.php
 'backup' => [
-    'driver' => env('TELEFRAME_BACKUP_DRIVER', 'memory'), // memory|telegram
+    // 'telegram' is the ONLY durable driver and the default. 'memory' is a
+    // process-local InMemoryVault: a backup taken with it is gone when the
+    // process exits, so it now requires an explicit
+    // TELEFRAME_BACKUP_ALLOW_VOLATILE=1 acknowledgement and still prints a
+    // WARNING. A green run that stored nothing is not reachable.
+    'driver' => env('TELEFRAME_BACKUP_DRIVER', 'telegram'), // telegram|memory(volatile)
     'account' => env('TELEFRAME_BACKUP_ACCOUNT'),         // daemon.accounts account_id (telegram driver)
     'chunk_size' => env('TELEFRAME_BACKUP_CHUNK_SIZE', 4194304),
     'sets' => [

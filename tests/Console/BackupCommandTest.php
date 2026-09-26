@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Tests\Console;
 
-use MeRezaRezaei\Teleframe\Backup\InMemoryVault;
+use Illuminate\Contracts\Console\Kernel;
 use MeRezaRezaei\Teleframe\Backup\VaultInterface;
-use MeRezaRezaei\Teleframe\Laravel\Console\BackupCommand;
 use MeRezaRezaei\Teleframe\Laravel\Console\BackfillCommand;
+use MeRezaRezaei\Teleframe\Laravel\Console\BackupCommand;
 use MeRezaRezaei\Teleframe\Laravel\Providers\TeleframeServiceProvider;
 use Orchestra\Testbench\TestCase;
 use RuntimeException;
@@ -29,14 +29,18 @@ final class BackupCommandTest extends TestCase
 
     protected function getEnvironmentSetUp($app): void
     {
-        $this->source = sys_get_temp_dir() . '/p4-cli-src-' . uniqid();
-        mkdir($this->source . '/sub', 0777, true);
-        file_put_contents($this->source . '/a.txt', 'hello backup world');
-        file_put_contents($this->source . '/b.txt', 'hello backup world'); // dedup twin
-        file_put_contents($this->source . '/sub/c.txt', 'totally different payload');
+        $this->source = sys_get_temp_dir().'/p4-cli-src-'.uniqid();
+        mkdir($this->source.'/sub', 0777, true);
+        file_put_contents($this->source.'/a.txt', 'hello backup world');
+        file_put_contents($this->source.'/b.txt', 'hello backup world'); // dedup twin
+        file_put_contents($this->source.'/sub/c.txt', 'totally different payload');
 
         $app['config']->set('teleframe.backup', [
             'driver' => 'memory',
+            // The memory driver stores nothing; this suite exercises the CLI
+            // loop against it, so it acknowledges that explicitly (a `run`
+            // without this acknowledgement refuses — see BackupDurabilityTest).
+            'allow_volatile_vault' => true,
             'chunk_size' => 10, // 24 bytes of unique content -> 3 chunks
             'sets' => [
                 'default' => ['paths' => [$this->source], 'excludes' => []],
@@ -87,12 +91,12 @@ final class BackupCommandTest extends TestCase
             ->expectsOutput('verify set=default {checked:3, ok:3, missing:0}')
             ->assertExitCode(0);
 
-        $target = sys_get_temp_dir() . '/p4-cli-dst-' . uniqid();
+        $target = sys_get_temp_dir().'/p4-cli-dst-'.uniqid();
         $this->artisan('teleframe:backup', ['action' => 'restore', '--passphrase-file' => $this->passphraseFile(), '--target' => $target])
             ->expectsOutput("restored set=default {files:3, bytes:61} -> {$target}")
             ->assertExitCode(0);
 
-        self::assertSame(hash_file('sha256', $this->source . '/sub/c.txt'), hash_file('sha256', $target . '/sub/c.txt'));
+        self::assertSame(hash_file('sha256', $this->source.'/sub/c.txt'), hash_file('sha256', $target.'/sub/c.txt'));
         self::rrmdir($target);
     }
 
@@ -109,7 +113,7 @@ final class BackupCommandTest extends TestCase
     {
         $this->artisan('teleframe:backup', ['action' => 'run', '--passphrase-file' => $this->passphraseFile()])->assertExitCode(0);
 
-        $this->app->instance(BackupCommand::VAULT_FACTORY_KEY, static fn (string $setId): VaultInterface => new HalfMissingVault());
+        $this->app->instance(BackupCommand::VAULT_FACTORY_KEY, static fn (string $setId): VaultInterface => new HalfMissingVault);
 
         $this->artisan('teleframe:backup', ['action' => 'verify', '--sample' => '3'])
             ->expectsOutput('verify set=default {checked:3, ok:1, missing:2}')
@@ -207,8 +211,8 @@ final class BackupCommandTest extends TestCase
     {
         $this->artisan('teleframe:backup', ['action' => 'run', '--passphrase-file' => $this->passphraseFile()])->assertExitCode(0);
 
-        unlink($this->source . '/a.txt');
-        unlink($this->source . '/b.txt'); // twin content: both must go to orphan their 2 shared chunks
+        unlink($this->source.'/a.txt');
+        unlink($this->source.'/b.txt'); // twin content: both must go to orphan their 2 shared chunks
 
         $this->artisan('teleframe:backup', ['action' => 'run', '--passphrase-file' => $this->passphraseFile()])
             ->expectsOutput('backup set=default {uploaded:0, skipped:3, files:1, bytes:25}')
@@ -223,12 +227,12 @@ final class BackupCommandTest extends TestCase
             ->expectsOutput('prune set=default {scanned:5, pruned:0}')
             ->assertExitCode(0);
 
-        $target = sys_get_temp_dir() . '/w13-prune-dst-' . uniqid();
+        $target = sys_get_temp_dir().'/w13-prune-dst-'.uniqid();
         $this->artisan('teleframe:backup', ['action' => 'restore', '--passphrase-file' => $this->passphraseFile(), '--target' => $target])
             ->expectsOutput("restored set=default {files:1, bytes:25} -> {$target}")
             ->assertExitCode(0);
 
-        self::assertSame(hash_file('sha256', $this->source . '/sub/c.txt'), hash_file('sha256', $target . '/sub/c.txt'));
+        self::assertSame(hash_file('sha256', $this->source.'/sub/c.txt'), hash_file('sha256', $target.'/sub/c.txt'));
         self::rrmdir($target);
     }
 
@@ -274,21 +278,21 @@ final class BackupCommandTest extends TestCase
 
     public function test_command_is_registered(): void
     {
-        $kernel = $this->app->make(\Illuminate\Contracts\Console\Kernel::class);
+        $kernel = $this->app->make(Kernel::class);
 
         self::assertArrayHasKey('teleframe:backup', $kernel->all());
     }
 
     private static function rrmdir(string $dir): void
     {
-        if (!is_dir($dir)) {
+        if (! is_dir($dir)) {
             return;
         }
         foreach (scandir($dir) as $entry) {
             if ($entry === '.' || $entry === '..') {
                 continue;
             }
-            $path = $dir . '/' . $entry;
+            $path = $dir.'/'.$entry;
             is_dir($path) ? self::rrmdir($path) : unlink($path);
         }
         rmdir($dir);
@@ -333,7 +337,5 @@ final class HalfMissingVault implements VaultInterface
         return [];
     }
 
-    public function delete(string $name): void
-    {
-    }
+    public function delete(string $name): void {}
 }
