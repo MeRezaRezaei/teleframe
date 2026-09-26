@@ -297,7 +297,12 @@ final class PassportAnonymousLoginService
             $this->keys->key(),
             $credentials->hash,
         );
-        $payload = new PassportPayload($decrypted);
+        // The verified email/phone are the §6 plaintext on the matching
+        // `EncryptedPassportElement` in `PassportData.data`, carried in by the
+        // intake — never re-derived from the decrypted blob, whose
+        // `Credentials` JSON is `{secure_data, nonce}` (§5) and holds no
+        // identity.
+        $payload = new PassportPayload($decrypted, $credentials->claims);
 
         if (! SessionFingerprint::matches($binding->nonceDigest(), hash('sha256', $payload->nonce()))) {
             throw new PassportLoginException(
@@ -386,18 +391,20 @@ final class PassportAnonymousLoginService
      * The ONE identity field this path will act on, as a [column, value] pair
      * ready for a single equality lookup.
      *
+     * The value comes from §6 and nowhere else: the Bot API `PassportData`
+     * the `EncryptedPassportElement` entries in `PassportData.data[]`
+     * (typed `email` / `phone_number`), which Telegram has already verified. It is NOT `secure_data.email` / `secure_data.phone` (not §5
+     * types, so a payload carrying one is refused by the validator before
+     * this runs) and NOT the decrypted blob's own top-level scalars (the
+     * `Credentials` JSON is `{secure_data, nonce}`).
+     *
      * Refusals, all loud:
-     *  - the field is present only as a top-level plain scalar (Telegram never
-     *    listed it in `secure_data`) → unverified, refused. This is the
-     *    unconditional verification requirement: an anonymous login rests on
-     *    this field, so an unvouched one is never good enough. When the host
-     *    ALSO set `require_verified` the message says so; the outcome is the
-     *    same either way, which is the point.
-     *  - a vetted value that DISAGREES with the payload's own top-level
-     *    scalar of the same type → the payload contradicts itself.
      *  - both an email and a phone → self-inconsistent, refused rather than
-     *    preferring one.
-     *  - neither → there is nothing to log in with.
+     *    preferring one. A payload that disagrees with itself is evidence of a
+     *    problem, not of a user.
+     *  - neither → there is nothing to log in with. When the only identity
+     *    present sits at a non-spec location the message says so, by TYPE
+     *    NAME only, never the value.
      *
      * @return array{0: string, 1: string}
      *
@@ -405,55 +412,36 @@ final class PassportAnonymousLoginService
      */
     private function verifiedIdentityField(PassportPayload $payload): array
     {
-        $vettedEmail = $payload->plainValue('email');
-        $vettedPhone = $payload->plainValue('phone');
-        $row = $payload->toArray();
+        $email = $payload->plainEmail();
+        $phone = $payload->plainPhone();
 
-        $plainEmail = is_string($row['email'] ?? null) && $row['email'] !== '' ? $row['email'] : null;
-        $plainPhone = is_string($row['phone'] ?? null) && $row['phone'] !== '' ? $row['phone'] : null;
-
-        if ($vettedEmail !== null && $plainEmail !== null && $vettedEmail !== $plainEmail) {
+        if ($email !== null && $phone !== null) {
             throw new PassportLoginException(
-                'refused: the passport email contradicts itself between its vetted and its plain form'
+                'refused: the payload carries both a verified email and a verified phone, so it does not name one identity'
             );
         }
 
-        if ($vettedPhone !== null && $plainPhone !== null && $vettedPhone !== $plainPhone) {
-            throw new PassportLoginException(
-                'refused: the passport phone contradicts itself between its vetted and its plain form'
-            );
+        if ($email !== null) {
+            return [$this->config->emailColumn(), $email];
         }
 
-        if ($vettedEmail !== null && $vettedPhone !== null) {
-            throw new PassportLoginException(
-                'refused: the payload carries both a vetted email and a vetted phone, so it does not name one identity'
-            );
+        if ($phone !== null) {
+            return [$this->config->phoneColumn(), $phone];
         }
 
-        if ($vettedEmail !== null) {
-            return [$this->config->emailColumn(), $vettedEmail];
-        }
-
-        if ($vettedPhone !== null) {
-            return [$this->config->phoneColumn(), $vettedPhone];
-        }
-
-        // No vetted field. Say precisely which unverified claims were present
-        // — TYPE NAMES ONLY, never the values, which are personal data and
-        // must not reach a log, a response body or a referrer.
-        $unverified = [];
-        if ($plainEmail !== null) {
-            $unverified[] = 'email';
-        }
-        if ($plainPhone !== null) {
-            $unverified[] = 'phone';
-        }
+        // No verified field. Say precisely which unverified claims were
+        // present — TYPE NAMES ONLY, never the values, which are personal data
+        // and must not reach a log, a response body or a referrer.
+        $stray = $payload->strayClaimTypes();
 
         throw new PassportLoginException(
-            $unverified === []
-                ? 'refused: the payload carries no verified email or phone, so there is no identity to log in with'
-                : 'refused: an anonymous passport login requires a field Telegram listed in its vetted secure_data, '
-                    .'but the payload only carries unverified ('.implode(', ', $unverified).')'
+            $stray === []
+                ? 'refused: the payload carries no verified email or phone, so there is no identity to log in with. '
+                    .'Telegram sends the verified values as plaintext on the EncryptedPassportElement entries in '
+                    .'PassportData.data (an element typed email / phone_number), beside each element own encrypted data'
+                : 'refused: an anonymous passport login requires the Telegram-verified email or phone from the '
+                    .'PassportData.data elements, but the only identity present is at a location Telegram does '
+                    .'not send ('.implode(', ', $stray).') — inside the encrypted credentials'
                     .($this->config->requireVerified()
                         ? ' — teleframe.passport.require_verified is enabled and is honoured here too'
                         : '')
@@ -520,18 +508,15 @@ final class PassportAnonymousLoginService
     }
 
     /**
-     * The verified secure_data types as a plain list — evidence, not stored.
+     * The verified field TYPES — the §5 document types plus the §6 claim types
+     * Telegram verified. NAMES only, never values, for the same reason as the
+     * authenticated path.
      *
      * @return list<string>
      */
     private function fieldsVerified(PassportPayload $payload): array
     {
-        $fields = [];
-        foreach (array_keys($payload->toArray()['secure_data']) as $key) {
-            $fields[] = $key;
-        }
-
-        return $fields;
+        return $payload->verifiedFieldTypes();
     }
 
     /**

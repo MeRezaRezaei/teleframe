@@ -27,18 +27,30 @@ use PHPUnit\Framework\TestCase;
  * carrying zero verified fields, and any caller handing a payload straight to
  * `FieldIdentityResolver` bypassed the acknowledgement completely.
  *
- * THE RULE UNDER TEST, exactly as implemented:
+ * THE RULE UNDER TEST, as implemented BEFORE the 2026-09-26 re-plumb:
  *   refuse ⟺ require_verified is true
  *           AND the identity seam is claim-matching (a FieldIdentityResolver)
  *           AND the payload carries an email/phone that Telegram did NOT list
  *               in its vetted `secure_data`.
  *
- * Note the third clause is deliberately narrow. `PassportPayload::plainValue`
- * reads only the vetted `secure_data` entries (widening it to fall through to
- * the top-level scalars was reverted upstream as a security regression), so
- * "top-level scalar present + plainValue() === null" is precisely the
- * unverified shape FieldIdentityResolver falls back to — the claim Telegram
- * did not vouch for.
+ * AND WHY THAT RULE WAS WRONG, which is the reason this file moved. The third
+ * clause described the pre-re-plumb intake, where the only readable email was
+ * a `secure_data.email` entry. Per §5 of the reference there is no such
+ * `secure_data` key: the verified values are the Bot API `PassportData`
+ * element plaintext in `PassportData.data[]` (§6). Under the old rule every REAL Telegram response
+ * was refused, so the flag was a lockout rather than a check — and the old
+ * `secure_data` shape it did admit was a shape Telegram never sends.
+ *
+ * THE RULE AS IT STANDS:
+ *   refuse ⟺ require_verified is true
+ *           AND the identity seam is claim-matching (a FieldIdentityResolver)
+ *           AND the response carries NO Telegram-verified field at all.
+ *
+ * A claim Telegram vouched for (the §6 plaintext) satisfies the host's demand
+ * by definition; a claim at a non-spec location cannot become one, because
+ * `PassportPayload` no longer reads it and `PassportValueValidator` refuses a
+ * `secure_data.email` outright. The refusal is still raised BEFORE the users
+ * table is touched, and the message still names TYPES only.
  */
 final class PassportRequireVerifiedTest extends TestCase
 {
@@ -127,24 +139,29 @@ final class PassportRequireVerifiedTest extends TestCase
     }
 
     /**
+     * A REAL Bot API update: the sealed credentials plus, when supplied, the
+     * §6 verified plaintext siblings Telegram sends beside them.
+     *
      * @param  array{data: string, secret: string, hash: string}  $envelope
+     * @param  array<string, string>  $passportData
      * @return array<string, mixed>
      */
-    private function updateWith(array $envelope, int $fromId = 4242): array
+    private function updateWith(array $envelope, int $fromId = 4242, array $passportData = []): array
     {
         return [
             'update_id' => 1,
             'message' => [
                 'from' => ['id' => $fromId],
-                'passport_data' => ['credentials' => $envelope],
+                'passport_data' => PassportElementFactory::passportData($envelope, $passportData),
             ],
         ];
     }
 
     /**
-     * A payload whose ONLY identity evidence is a bare top-level `email` — a
-     * claim Telegram never listed in `secure_data`. This is the shape
-     * FieldIdentityResolver falls back to, and the shape the gate must refuse.
+     * A response whose ONLY identity evidence is a bare top-level `email`
+     * INSIDE the encrypted blob. Per §5 the `Credentials` JSON is
+     * `{secure_data, nonce}`, so this coordinate does not exist; it is the
+     * shape the pre-re-plumb implementation read as a claim.
      *
      * @return array<string, mixed>
      */
@@ -241,22 +258,23 @@ final class PassportRequireVerifiedTest extends TestCase
         self::assertFalse($hooked, 'a refused login must never reach the host auth ride');
     }
 
-    public function test_require_verified_still_admits_a_field_mode_login_on_a_verifie_d_field(): void
+    public function test_require_verified_still_admits_a_field_mode_login_on_a_verified_field(): void
     {
         $nonces = new MemoryNonceRegistry(900);
         $service = $this->service(['require_verified' => true], $nonces, fieldMode: true);
         $nonce = $nonces->issue(42);
         VerificationUser::$resolved = VerificationUser::forId(42);
 
-        // The type IS in the vetted secure_data list, so Telegram vouched for
-        // it and the host's demand for proof is satisfied.
-        $result = $service->login($this->updateWith($this->seal([
-            'secure_data' => [
-                'personal_details' => ['first_name' => 'Ada'],
-                'email' => ['address' => 'verified@example.com'],
-            ],
-            'nonce' => $nonce,
-        ])), 42);
+        // §6: Telegram's own verified plaintext `email` ELEMENT. This is
+        // what a real response looks like, and it is the only shape that can
+        // satisfy a host that demands proof.
+        $result = $service->login($this->updateWith(
+            $this->seal([
+                'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
+                'nonce' => $nonce,
+            ]),
+            passportData: ['email' => 'verified@example.com'],
+        ), 42);
 
         self::assertInstanceOf(LoginResult::class, $result);
         self::assertSame(['personal_details', 'email'], $result->fieldsVerified);
@@ -285,18 +303,46 @@ final class PassportRequireVerifiedTest extends TestCase
         }
     }
 
-    public function test_the_default_configuration_leaves_an_unverified_field_mode_login_working(): void
+    public function test_the_default_configuration_admits_a_real_verified_claim(): void
     {
-        // require_verified defaults to FALSE, so existing field-mode hosts keep
-        // their current behaviour: the gate is opt-in, never a surprise lockout.
+        // require_verified defaults to FALSE, so an ordinary field-mode login
+        // on a REAL Telegram response keeps working: the gate is opt-in, never
+        // a surprise lockout.
         $nonces = new MemoryNonceRegistry(900);
         $service = $this->service([], $nonces, fieldMode: true);
         $nonce = $nonces->issue(42);
         VerificationUser::$resolved = VerificationUser::forId(42);
 
-        $result = $service->login($this->updateWith($this->seal($this->unverifiedEmailPayload($nonce))), 42);
+        $result = $service->login($this->updateWith(
+            $this->seal([
+                'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
+                'nonce' => $nonce,
+            ]),
+            passportData: ['email' => 'verified@example.com'],
+        ), 42);
 
         self::assertInstanceOf(LoginResult::class, $result);
+    }
+
+    /**
+     * THE DEFAULT CONFIGURATION NO LONGER LOGS IN FROM A NON-SPEC LOCATION.
+     * This is the defect, restated as a test of the shipped default: before
+     * the re-plumb this exact payload produced a `LoginResult` with the gate
+     * OFF, because a bare `email` inside the blob was read as a claim. It now
+     * resolves nothing and the service throws loud — and with the gate ON the
+     * refusal names `require_verified` (the tests above).
+     */
+    public function test_the_default_configuration_refuses_a_claim_from_a_non_spec_location(): void
+    {
+        $nonces = new MemoryNonceRegistry(900);
+        $service = $this->service([], $nonces, fieldMode: true);
+        $nonce = $nonces->issue(42);
+        VerificationUser::$resolved = VerificationUser::forId(42);
+
+        $this->expectException(PassportLoginException::class);
+        $this->expectExceptionMessage('unresolved');
+
+        $service->login($this->updateWith($this->seal($this->unverifiedEmailPayload($nonce))), 42);
     }
 
     public function test_a_bare_unverified_phone_is_refused_too(): void

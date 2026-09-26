@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Tests\Laravel\Http\Dashboard;
 
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Testing\TestResponse;
 use MeRezaRezaei\Teleframe\Laravel\Http\Controllers\Dashboard\DashboardRoutes;
 use MeRezaRezaei\Teleframe\Laravel\PassportServiceProvider;
 use MeRezaRezaei\Teleframe\Passport\MemoryBindingWriter;
@@ -12,10 +13,10 @@ use MeRezaRezaei\Teleframe\Passport\MemoryPendingLoginRegistry;
 use MeRezaRezaei\Teleframe\Passport\PassportAnonymousLoginService;
 use MeRezaRezaei\Teleframe\Passport\PassportLoginException;
 use MeRezaRezaei\Teleframe\Passport\PassportSupport;
-use MeRezaRezaei\Teleframe\Tests\Passport\SpecCredentialFactory;
 use MeRezaRezaei\Teleframe\Passport\PendingLoginRegistry;
 use MeRezaRezaei\Teleframe\Passport\SessionFingerprint;
 use MeRezaRezaei\Teleframe\Tests\Laravel\Http\Dashboard\Support\TestUser;
+use MeRezaRezaei\Teleframe\Tests\Passport\SpecCredentialFactory;
 use Psr\Log\AbstractLogger;
 use Psr\Log\LoggerInterface;
 use ReflectionMethod;
@@ -146,12 +147,12 @@ final class PassportAnonymousLoginFlowTest extends TestCase
         self::assertNotSame('', $nonce);
         self::assertNotSame($flow, $nonce, 'the flow handle and the passport nonce must be two different secrets');
 
-        // A real Telegram-shaped encrypted credential set, carrying the nonce
-        // the trip was issued and a TELEGRAM-VETTED email (secure_data).
+        // A real Telegram-shaped response: the encrypted credential set
+        // carries the nonce the trip was issued, and the Telegram-VERIFIED
+        // email is the §6 `PassportData` plaintext posted beside it.
         $credentials = $this->seal([
             'secure_data' => [
                 'personal_details' => ['first_name' => 'Ada', 'last_name' => 'Lovelace'],
-                'email' => ['address' => 'ada@example.test'],
             ],
             'nonce' => $nonce,
         ]);
@@ -161,6 +162,7 @@ final class PassportAnonymousLoginFlowTest extends TestCase
             'data' => $credentials['data'],
             'hash' => $credentials['hash'],
             'secret' => $credentials['secret'],
+            'email' => 'ada@example.test',
             'from_id' => 1724372757,
         ]);
 
@@ -201,7 +203,7 @@ final class PassportAnonymousLoginFlowTest extends TestCase
         $before = $this->sessionId();
 
         $credentials = $this->seal([
-            'secure_data' => ['email' => ['address' => 'grace@example.test']],
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
             'nonce' => (string) $start->json('nonce'),
         ]);
 
@@ -210,6 +212,7 @@ final class PassportAnonymousLoginFlowTest extends TestCase
             'data' => $credentials['data'],
             'hash' => $credentials['hash'],
             'secret' => $credentials['secret'],
+            'email' => 'grace@example.test',
             'from_id' => 4242,
         ])->assertOk();
 
@@ -230,8 +233,7 @@ final class PassportAnonymousLoginFlowTest extends TestCase
 
         $start = $this->hit('postJson', '/teleframe/passport/login/start');
         $credentials = $this->seal([
-            'secure_data' => ['phone' => ['phone_number' => '+15551234567']],
-            'phone' => '+15551234567',
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
             'nonce' => (string) $start->json('nonce'),
         ]);
 
@@ -240,6 +242,7 @@ final class PassportAnonymousLoginFlowTest extends TestCase
             'data' => $credentials['data'],
             'hash' => $credentials['hash'],
             'secret' => $credentials['secret'],
+            'phone_number' => '+15551234567',
             'from_id' => 4242,
         ])->assertOk();
 
@@ -279,7 +282,7 @@ final class PassportAnonymousLoginFlowTest extends TestCase
         self::assertNotSame('', $sessionA);
 
         $credentials = $this->seal([
-            'secure_data' => ['email' => ['address' => 'victim@example.test']],
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
             'nonce' => (string) $start->json('nonce'),
         ]);
 
@@ -293,6 +296,7 @@ final class PassportAnonymousLoginFlowTest extends TestCase
             'data' => $credentials['data'],
             'hash' => $credentials['hash'],
             'secret' => $credentials['secret'],
+            'email' => 'victim@example.test',
             'from_id' => 1724372757,
         ]);
 
@@ -320,7 +324,7 @@ final class PassportAnonymousLoginFlowTest extends TestCase
 
         $start = $this->hit('postJson', '/teleframe/passport/login/start');
         $credentials = $this->seal([
-            'secure_data' => ['email' => ['address' => 'victim@example.test']],
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
             'nonce' => (string) $start->json('nonce'),
         ]);
 
@@ -331,6 +335,7 @@ final class PassportAnonymousLoginFlowTest extends TestCase
             'data' => $credentials['data'],
             'hash' => $credentials['hash'],
             'secret' => $credentials['secret'],
+            'email' => 'victim@example.test',
             'from_id' => 1724372757,
         ]);
 
@@ -370,7 +375,7 @@ final class PassportAnonymousLoginFlowTest extends TestCase
 
         $start = $this->hit('postJson', '/teleframe/passport/login/start');
         $credentials = $this->seal([
-            'secure_data' => ['email' => ['address' => 'dave@example.test']],
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
             'nonce' => (string) $start->json('nonce'),
         ]);
         $body = [
@@ -378,6 +383,7 @@ final class PassportAnonymousLoginFlowTest extends TestCase
             'data' => $credentials['data'],
             'hash' => $credentials['hash'],
             'secret' => $credentials['secret'],
+            'email' => 'dave@example.test',
             'from_id' => 1724372757,
         ];
 
@@ -425,7 +431,7 @@ final class PassportAnonymousLoginFlowTest extends TestCase
         $start->assertOk();
 
         $credentials = $this->seal([
-            'secure_data' => ['email' => ['address' => 'erin@example.test']],
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
             'nonce' => (string) $start->json('nonce'),
         ]);
 
@@ -437,6 +443,7 @@ final class PassportAnonymousLoginFlowTest extends TestCase
             'data' => $credentials['data'],
             'hash' => $credentials['hash'],
             'secret' => $credentials['secret'],
+            'email' => 'erin@example.test',
             'from_id' => 1724372757,
         ]);
 
@@ -471,7 +478,7 @@ final class PassportAnonymousLoginFlowTest extends TestCase
 
         $start = $this->hit('postJson', '/teleframe/passport/login/start');
         $credentials = $this->seal([
-            'secure_data' => ['email' => ['address' => 'heidi@example.test']],
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
             'nonce' => (string) $start->json('nonce'),
         ]);
 
@@ -480,6 +487,7 @@ final class PassportAnonymousLoginFlowTest extends TestCase
             'data' => $credentials['data'],
             'hash' => $credentials['hash'],
             'secret' => $credentials['secret'],
+            'email' => 'heidi@example.test',
             'from_id' => 1724372757,
         ]);
 
@@ -504,7 +512,7 @@ final class PassportAnonymousLoginFlowTest extends TestCase
 
         $start = $this->hit('postJson', '/teleframe/passport/login/start');
         $foreign = $this->seal([
-            'secure_data' => ['email' => ['address' => 'ivan@example.test']],
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
             // A well-formed nonce that is NOT the one this flow was issued.
             'nonce' => bin2hex(random_bytes(16)),
         ]);
@@ -559,7 +567,11 @@ final class PassportAnonymousLoginFlowTest extends TestCase
 
         $res->assertStatus(422)->assertJsonPath('ok', false);
         $message = (string) $res->json('message');
-        self::assertStringContainsString('unverified', $message);
+        self::assertStringContainsString(
+            'PassportData.data elements',
+            $message,
+            'the refusal says where a verified value would have been',
+        );
         self::assertStringContainsString('email', $message, 'the refusal names the field TYPE');
         self::assertStringNotContainsString(
             'frank@example.test',
@@ -601,8 +613,8 @@ final class PassportAnonymousLoginFlowTest extends TestCase
 
         $res->assertStatus(422)->assertJsonPath('ok', false);
         $message = (string) $res->json('message');
-        self::assertStringContainsString('unverified', $message);
         self::assertStringContainsString('require_verified', $message);
+        self::assertStringContainsString('email', $message, 'the refusal names the TYPE, not the value');
         self::assertStringNotContainsString('gina@example.test', $message);
 
         self::assertFalse($this->app['auth']->check());
@@ -619,11 +631,7 @@ final class PassportAnonymousLoginFlowTest extends TestCase
 
         $start = $this->hit('postJson', '/teleframe/passport/login/start');
         $credentials = $this->seal([
-            'secure_data' => [
-                'email' => ['address' => 'heidi@example.test'],
-                'phone' => ['phone_number' => '+15551234567'],
-            ],
-            'phone' => '+15551234567',
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
             'nonce' => (string) $start->json('nonce'),
         ]);
 
@@ -632,6 +640,8 @@ final class PassportAnonymousLoginFlowTest extends TestCase
             'data' => $credentials['data'],
             'hash' => $credentials['hash'],
             'secret' => $credentials['secret'],
+            'email' => 'heidi@example.test',
+            'phone_number' => '+15551234567',
             'from_id' => 1724372757,
         ]);
 
@@ -642,12 +652,21 @@ final class PassportAnonymousLoginFlowTest extends TestCase
     }
 
     /**
-     * A payload whose vetted email CONTRADICTS its own plain email is evidence
-     * of a problem, not of a user. Refused rather than preferring one — and the
-     * proof that the comparison at PassportAnonymousLoginService's field check
-     * is a COMPARISON, not a lookup that happens to use the vetted value.
+     * THE OLD "SELF-CONTRADICTING PAYLOAD" TEST, AND WHY IT IS GONE.
+     *
+     * It asserted that a payload whose `secure_data.email` disagreed with its
+     * own top-level `email` was refused — a comparison between the vetted and
+     * the plain form of the same claim. After the re-plumb there is only ONE
+     * place a claim can be (§6), so the pair no longer exists and the
+     * comparison has nothing to compare.
+     *
+     * What replaces it is stronger and simpler: the non-spec value is not
+     * merely contradicted, it is NEVER READ. A payload carrying an email
+     * inside the encrypted blob AND a different one in §6's location logs in
+     * exactly the §6 user, and the blob value has no influence whatsoever —
+     * there is no branch left to bypass.
      */
-    public function test_a_self_contradicting_payload_is_refused(): void
+    public function test_a_claim_inside_the_blob_is_never_read_even_beside_a_real_one(): void
     {
         $this->passportConfig(['anonymous_login' => true]);
         DashboardRoutes::register();
@@ -657,9 +676,10 @@ final class PassportAnonymousLoginFlowTest extends TestCase
 
         $start = $this->hit('postJson', '/teleframe/passport/login/start');
         $credentials = $this->seal([
-            'secure_data' => ['email' => ['address' => 'attacker@example.test']],
-            // The plain form names somebody ELSE. One payload, two users.
-            'email' => 'ivan@example.test',
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
+            // A non-spec coordinate (§5: the Credentials JSON is
+            // {secure_data, nonce}). It names the OTHER user.
+            'email' => 'attacker@example.test',
             'nonce' => (string) $start->json('nonce'),
         ]);
 
@@ -668,13 +688,18 @@ final class PassportAnonymousLoginFlowTest extends TestCase
             'data' => $credentials['data'],
             'hash' => $credentials['hash'],
             'secret' => $credentials['secret'],
+            // §6: the one value that is read.
+            'email' => 'ivan@example.test',
             'from_id' => 1724372757,
         ]);
 
-        $res->assertStatus(422);
-        self::assertStringContainsString('contradicts itself', (string) $res->json('message'));
-        self::assertFalse($this->app['auth']->check());
-        self::assertSame([], $this->writer->rows());
+        $res->assertOk()->assertJsonPath('ok', true);
+        self::assertTrue($this->app['auth']->check());
+        self::assertSame(
+            'ivan@example.test',
+            (string) $this->app['auth']->user()?->getAttribute('email'),
+            'the only identity acted on is the one Telegram verified',
+        );
     }
 
     // ── the claim may not provision ───────────────────────────────────
@@ -697,7 +722,7 @@ final class PassportAnonymousLoginFlowTest extends TestCase
 
         $start = $this->hit('postJson', '/teleframe/passport/login/start');
         $credentials = $this->seal([
-            'secure_data' => ['email' => ['address' => 'stranger@example.test']],
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
             'nonce' => (string) $start->json('nonce'),
         ]);
 
@@ -706,6 +731,7 @@ final class PassportAnonymousLoginFlowTest extends TestCase
             'data' => $credentials['data'],
             'hash' => $credentials['hash'],
             'secret' => $credentials['secret'],
+            'email' => 'stranger@example.test',
             'from_id' => 1724372757,
         ]);
 
@@ -735,7 +761,7 @@ final class PassportAnonymousLoginFlowTest extends TestCase
 
         $start = $this->hit('postJson', '/teleframe/passport/login/start');
         $credentials = $this->seal([
-            'secure_data' => ['email' => ['address' => 'stranger@example.test']],
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
             'nonce' => (string) $start->json('nonce'),
         ]);
 
@@ -744,6 +770,7 @@ final class PassportAnonymousLoginFlowTest extends TestCase
             'data' => $credentials['data'],
             'hash' => $credentials['hash'],
             'secret' => $credentials['secret'],
+            'email' => 'stranger@example.test',
             'from_id' => 1724372757,
         ]);
 
@@ -789,7 +816,7 @@ final class PassportAnonymousLoginFlowTest extends TestCase
         $legit = $this->hit('postJson', '/teleframe/passport/login/start');
         $legit->assertOk();
         $credentials = $this->seal([
-            'secure_data' => ['email' => ['address' => 'victim@example.test']],
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
             'nonce' => (string) $legit->json('nonce'),
         ]);
 
@@ -802,6 +829,7 @@ final class PassportAnonymousLoginFlowTest extends TestCase
             'data' => $credentials['data'],
             'hash' => $credentials['hash'],
             'secret' => $credentials['secret'],
+            'email' => 'victim@example.test',
             'from_id' => 1724372757,
         ]);
 
@@ -892,7 +920,7 @@ final class PassportAnonymousLoginFlowTest extends TestCase
         $session = $this->sessionId();
 
         $credentials = $this->seal([
-            'secure_data' => ['email' => ['address' => 'leak@example.test']],
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
             'nonce' => $nonce,
         ]);
 
@@ -901,6 +929,7 @@ final class PassportAnonymousLoginFlowTest extends TestCase
             'data' => $credentials['data'],
             'hash' => $credentials['hash'],
             'secret' => $credentials['secret'],
+            'email' => 'leak@example.test',
             'from_id' => 1724372757,
         ]);
         $ok->assertRedirect('https://host.test/dashboard');
@@ -926,7 +955,7 @@ final class PassportAnonymousLoginFlowTest extends TestCase
         $this->becomeNewBrowser();
         $foreignTrip = $this->hit('postJson', '/teleframe/passport/login/start');
         $foreign = $this->seal([
-            'secure_data' => ['email' => ['address' => 'leak@example.test']],
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
             'nonce' => (string) $foreignTrip->json('nonce'),
         ]);
         $this->becomeNewBrowser();
@@ -967,7 +996,7 @@ final class PassportAnonymousLoginFlowTest extends TestCase
         $this->becomeNewBrowser();
         $strangerTrip = $this->hit('postJson', '/teleframe/passport/login/start');
         $stranger = $this->seal([
-            'secure_data' => ['email' => ['address' => 'stranger@example.test']],
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
             'nonce' => (string) $strangerTrip->json('nonce'),
         ]);
         $unknown = $this->hit('postJson', '/teleframe/passport/login/callback', [
@@ -1101,7 +1130,7 @@ final class PassportAnonymousLoginFlowTest extends TestCase
      * whose session id changes on every call.
      *
      * @param  array<string, mixed>  $data
-     * @return \Illuminate\Testing\TestResponse
+     * @return TestResponse
      */
     private function hit(string $method, string $uri, array $data = [])
     {
@@ -1266,7 +1295,6 @@ final class PassportAnonymousLoginFlowTest extends TestCase
     {
         return SpecCredentialFactory::withKeys($this->privatePem, $this->publicPem)->seal($payload);
     }
-
 }
 
 /**

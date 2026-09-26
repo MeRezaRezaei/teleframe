@@ -188,7 +188,15 @@ final class PassportLoginService
             $this->keys->key(),
             $credentials->hash,
         );
-        $payload = new PassportPayload($decrypted);
+        // The verified email/phone come from the INTAKE — the §6 plaintext on
+        // the Bot API `PassportData` object — and are passed IN. They are
+        // never re-derived from `$decrypted`, whose `Credentials` JSON is
+        // `{secure_data, nonce}` (§5) and therefore carries no identity at
+        // all. The previous build read `secure_data.email.address`,
+        // `secure_data.phone.phone_number` and the blob's top-level
+        // `email`/`phone` — three coordinates Telegram never writes, which is
+        // why a real response resolved as "no identity".
+        $payload = new PassportPayload($decrypted, $credentials->claims);
 
         // (d) allowed-types + required-field rules (zero-regex allow-list).
         (new PassportValueValidator)->validate($payload, $this->config->allowedTypes());
@@ -310,41 +318,49 @@ final class PassportLoginService
     /**
      * The `require_verified` gate, checked on the LOGIN path.
      *
-     * THE EXACT REFUSAL CONDITION — all three must hold:
+     * THE EXACT REFUSAL CONDITION — both must hold:
      *   1. `teleframe.passport.require_verified` is true (the host demands
      *      proof; the shipped default is false, so this is inert by default);
      *   2. the identity seam is a CLAIM-MATCHING one, i.e. a
-     *      `FieldIdentityResolver`, which cross-checks the login by matching
-     *      a payload field against the users table; and
-     *   3. the payload carries an identity field (email/phone) that is NOT in
-     *      Telegram's vetted `secure_data` list — i.e. only as a bare
-     *      top-level plain scalar.
+     *      `FieldIdentityResolver`, and the response carries NO claim from a
+     *      location Telegram vouched for — i.e. no `email` / `phone_number`
+     *      element in `PassportData.data` (§6).
      *
-     * Why (2) matters and is not paranoia: session mode, the default, derives
-     * the identity from the consumed nonce's userId — an already
-     * authenticated web session — and never looks at a claim. Field mode is
-     * now a CROSS-CHECK on that same session-bound user (it may confirm the
-     * bound user, never select one), so a host that set require_verified is
-     * saying it will not accept even that cross-check on a field Telegram
-     * never vouched for. Refusing session mode for carrying an unvetted field
-     * would break a flow that never depended on one.
-     * Why (3) is the honest test of "unverified": `PassportPayload::plainValue`
-     * reads ONLY the vetted `secure_data` entries by design (widening it to
-     * fall through to the top-level scalars was reverted upstream as a
-     * security regression), so `plainValue() === null` alongside a present
-     * top-level scalar is exactly the shape `FieldIdentityResolver` falls back
-     * to — the unverified path. A payload that lists the type in `secure_data`
-     * is verified and is never refused here.
+     * What changed on 2026-09-26, and why the rule MOVED rather than
+     * weakened. The gate used to refuse "an email/phone that Telegram did not
+     * list in `secure_data`" — which, per §5/§6, was every real claim, because
+     * the verified values do not live in `secure_data` at all: they are the
+     * Bot API `PassportData` plaintext. Honouring a host's demand for proof
+     * under that reading meant refusing every real Telegram response, i.e. the
+     * flag was a lockout, not a check.
+     *
+     * So the rule is restated against the specification: a claim is VERIFIED
+     * when Telegram put it there (the §6 plaintext), and UNVERIFIED when it
+     * appears only at a coordinate the specification does not define (a
+     * top-level `email`/`phone` inside the blob, or a `secure_data.email` /
+     * `secure_data.phone` entry). Under the re-plumb a claim cannot come from
+     * the second family at all — `PassportPayload` does not read it and
+     * `PassportValueValidator` refuses the `secure_data` form outright — so
+     * the honest remaining refusal is a payload with NO verified claim at all
+     * reaching a claim-matching seam. It is still a real refusal, it is still
+     * raised BEFORE the users table is touched, and the message names the
+     * offending TYPES only (`PassportPayload::strayClaimTypes()`), never a
+     * value.
+     *
+     * Why (2) is not paranoia: session mode, the default, derives the
+     * identity from the consumed nonce's userId — an already authenticated web
+     * session — and never looks at a claim. Refusing session mode for lacking
+     * a claim would break a flow that never depended on one.
      *
      * Note the deliberate asymmetry with the provider-time guard, which is
      * left untouched: that one refuses to BUILD a field resolver without
      * require_verified, while this one enforces what the flag says at login
-     * time. A host that sets require_verified=true and verifies the claim
-     * itself (confirmation mail, phone OTP) is unaffected — it only has to
-     * carry the type in the payload's vetted list.
+     * time. A host that sets require_verified=true and wants a second factor
+     * of its own on top still reads Telegram's own verification, and now
+     * honestly gets it.
      *
      * @throws PassportLoginException when the host demands proof and the
-     *                                identity rests on an unverified field
+     *                                identity has no Telegram-verified claim
      */
     private function assertVerificationSatisfied(PassportPayload $payload): void
     {
@@ -356,43 +372,28 @@ final class PassportLoginService
             return; // session mode (or a session-shaped custom seam): no claim involved
         }
 
-        $unverified = $this->unverifiedIdentityFields($payload);
-        if ($unverified === []) {
-            return;
+        // The CLAIM, specifically. A document in `secure_data` is verified
+        // evidence about a person, but on a claim-matching seam the identity
+        // rests on the email/phone, so the flag is about THOSE: Telegram put
+        // them there (§6) or it did not verify anything this login needs.
+        if ($payload->claims()->types() !== []) {
+            return; // Telegram sent a verified claim — the host's demand is met
         }
+
+        // TYPE NAMES ONLY. The values at a non-spec location are never read
+        // by anything in this module, so they cannot leak through here.
+        $stray = $payload->strayClaimTypes();
 
         throw new PassportLoginException(
             'passport login refused: teleframe.passport.require_verified is enabled and the '
-            .'login carries an unverified field ('.implode(', ', $unverified).'). Telegram did not '
-            .'list it in the payload secure_data, so it is a bare claim; verify it out of band or keep '
-            .'teleframe.passport.user_lookup=session.'
+            .'response carries no Telegram-verified field. The verified email and phone arrive as plaintext '
+            .'on the EncryptedPassportElement entries in PassportData.data (an element typed email / phone_number), '
+            .'beside each element own encrypted data — never inside secure_data; '
+            .($stray === []
+                ? 'nothing was present at all'
+                : 'the only identity present is at a location Telegram does not send ('.implode(', ', $stray).')')
+            .'. Verify the claim out of band or keep teleframe.passport.user_lookup=session.'
         );
-    }
-
-    /**
-     * The identity fields (email/phone) the payload carries as bare top-level
-     * plain scalars WITHOUT listing the type in its vetted `secure_data` — the
-     * unverified claims, by type name only. Zero-regex: array key lookups.
-     *
-     * @return list<string>
-     */
-    private function unverifiedIdentityFields(PassportPayload $payload): array
-    {
-        $row = $payload->toArray();
-        $unverified = [];
-
-        foreach (['email', 'phone'] as $type) {
-            $scalar = $row[$type] ?? null;
-            if (! is_string($scalar) || $scalar === '') {
-                continue;
-            }
-
-            if ($payload->plainValue($type) === null) {
-                $unverified[] = $type;
-            }
-        }
-
-        return $unverified;
     }
 
     /**
@@ -440,18 +441,17 @@ final class PassportLoginService
     }
 
     /**
-     * The verified secure_data types as a plain list — evidence, not stored.
+     * The verified field TYPES as a plain list — the §5 secure_data document
+     * types Telegram sent plus the §6 claim types it verified. NAMES only:
+     * this is what `LoginResult::fieldsVerified` and the provenance recorder
+     * carry, and a verified email is evidence of a verified email whether it
+     * arrived as a document or as the plaintext `PassportData` field.
      *
      * @return list<string>
      */
     private function fieldsVerified(PassportPayload $payload): array
     {
-        $fields = [];
-        foreach (array_keys($payload->toArray()['secure_data']) as $key) {
-            $fields[] = $key;
-        }
-
-        return $fields;
+        return $payload->verifiedFieldTypes();
     }
 
     /**

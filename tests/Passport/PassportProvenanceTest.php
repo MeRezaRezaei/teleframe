@@ -113,22 +113,38 @@ final class PassportProvenanceTest extends TestCase
     }
 
     /**
+     * The verified §6 plaintext fields, which live BESIDE the encrypted
+     * credentials on the `PassportData` object, not inside it.
+     *
+     * @return array<string, string>
+     */
+    private function claims(): array
+    {
+        return [
+            'email' => 'ada.lovelace@example.com',
+            'phone_number' => '+15551234567',
+        ];
+    }
+
+    /**
+     * @param  array<string, string>  $passportData
      * @return array<string, mixed>
      */
-    private function updateWith(array $envelope, int $fromId = 555000111): array
+    private function updateWith(array $envelope, int $fromId = 555000111, array $passportData = []): array
     {
         return [
             'update_id' => 1,
             'message' => [
                 'from' => ['id' => $fromId],
-                'passport_data' => ['credentials' => $envelope],
+                'passport_data' => PassportElementFactory::passportData($envelope, $passportData),
             ],
         ];
     }
 
     /**
-     * A full-strength payload: all three types, with real-looking values that
-     * must NOT appear in the recorded provenance.
+     * A full-strength response: a §5 `personal_details` document inside the
+     * blob, the verified email and phone as the §6 plaintext, with
+     * real-looking values that must NOT appear in the recorded provenance.
      *
      * @return array<string, mixed>
      */
@@ -137,8 +153,6 @@ final class PassportProvenanceTest extends TestCase
         return [
             'secure_data' => [
                 'personal_details' => ['first_name' => 'Ada', 'last_name' => 'Lovelace'],
-                'email' => ['address' => 'ada.lovelace@example.com'],
-                'phone' => ['phone_number' => '+15551234567'],
             ],
             'nonce' => $nonce,
         ];
@@ -152,7 +166,7 @@ final class PassportProvenanceTest extends TestCase
         $nonce = $nonces->issue(42);
         ProvenanceUser::$resolved = new ProvenanceUser;
 
-        $result = $service->login($this->updateWith($this->seal($this->richPayload($nonce))), 42);
+        $result = $service->login($this->updateWith($this->seal($this->richPayload($nonce)), passportData: $this->claims()), 42);
 
         self::assertInstanceOf(LoginResult::class, $result);
 
@@ -170,7 +184,7 @@ final class PassportProvenanceTest extends TestCase
         $nonce = $nonces->issue(42);
         ProvenanceUser::$resolved = new ProvenanceUser;
 
-        $result = $service->login($this->updateWith($this->seal($this->richPayload($nonce))), 42);
+        $result = $service->login($this->updateWith($this->seal($this->richPayload($nonce)), passportData: $this->claims()), 42);
 
         $serialized = (string) json_encode($writer->provenance($result->tgUserId, $result->accountId));
 
@@ -220,7 +234,7 @@ final class PassportProvenanceTest extends TestCase
         $nonce = $nonces->issue(42);
         ProvenanceUser::$resolved = new ProvenanceUser;
 
-        $result = $service->login($this->updateWith($this->seal($this->richPayload($nonce))), 42);
+        $result = $service->login($this->updateWith($this->seal($this->richPayload($nonce)), passportData: $this->claims()), 42);
 
         self::assertCount(1, $seen);
         self::assertSame($result->tgUserId, $seen[0]['tg_id']);
@@ -256,7 +270,7 @@ final class PassportProvenanceTest extends TestCase
         $nonce = $nonces->issue(42);
         ProvenanceUser::$resolved = new ProvenanceUser;
 
-        $result = $service->login($this->updateWith($this->seal($this->richPayload($nonce))), 42);
+        $result = $service->login($this->updateWith($this->seal($this->richPayload($nonce)), passportData: $this->claims()), 42);
 
         self::assertInstanceOf(LoginResult::class, $result);
         self::assertSame(['legacy' => true], $result->binding);
@@ -293,7 +307,7 @@ final class PassportProvenanceTest extends TestCase
 
         $nonce = $nonces->issue(42);
         ProvenanceUser::$resolved = new ProvenanceUser;
-        $service->login($this->updateWith($this->seal($this->richPayload($nonce))), 42);
+        $service->login($this->updateWith($this->seal($this->richPayload($nonce)), passportData: $this->claims()), 42);
 
         self::assertSame(['provenance', 'onLogin'], $order);
     }

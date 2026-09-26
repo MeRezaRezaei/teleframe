@@ -7,10 +7,13 @@ built against the **specification** rather than against anyone's inference:
 - **Telegram Passport (MTProto):** https://core.telegram.org/api/passport
 - Encryption internals: https://core.telegram.org/passport/encryption
 
-## 0. Corrections to this summary (read before §3)
+## 0. Corrections to this summary (read before §3 and §6)
 
-This file is a summary, and the upstream pages are authoritative. Two
-statements in it were wrong and are corrected below; both are marked.
+This file is a summary, and the upstream pages are authoritative. Three
+statements in it were wrong and are corrected below; all are marked. Two
+(C1, C2) were found by an audit; the third (C3) was found by implementing
+against this file and finding the implementation unreachable from real
+Telegram — which is the failure mode this section exists to prevent.
 
 **C1 — §3.3/§4: the `hash` is over the AES INPUT, not over the ciphertext.**
 This document previously said the integrity hash is `SHA256(ciphertext)`. That
@@ -147,10 +150,16 @@ same padding. Files are JPG, max 10 MB.
 
 ## 6. Where email and phone actually arrive
 
-This is the detail implementations most often get wrong.
+This is the detail implementations most often get wrong — and it is where this
+document was wrong once, so read **C3** below before relying on it.
 
-- **Bot API:** `phone_number` and `email` are returned as **plaintext strings**
-  in the `PassportData` payload — not inside `secure_data`.
+- **Bot API:** they are returned as **plaintext strings on the
+  `EncryptedPassportElement`** — the entries in `PassportData.data[]`. An
+  element whose `type` is `"email"` carries the address in its own `email`
+  field; one whose `type` is `"phone_number"` carries it in `phone_number`.
+  They are *outside* the encrypted blob (they sit beside that element's
+  `data`/`hash`), and the Bot API says so in as many words: *"User's verified
+  email address; available only for `email` type"*.
 - **MTProto:** they arrive in `secureValue.plain_data` as
   `securePlainEmail` / `securePlainPhone`.
 
@@ -158,6 +167,33 @@ Both are **already verified** by Telegram ("Emails and phone numbers sent using
 telegram passport are *already verified*"). Reading a verified email out of an
 arbitrary payload field instead of the vetted location is a security defect, not
 a shortcut.
+
+**C3 — §6 previously said the Bot API values are "top-level siblings of
+`credentials`". They are not.** `PassportData` has exactly TWO fields:
+
+```
+PassportData
+  data        Array of EncryptedPassportElement
+  credentials EncryptedCredentials
+```
+
+There is no top-level `email` and no top-level `phone_number` on
+`PassportData`; those two names are fields of an ELEMENT. A reader that looks
+for them beside `credentials` finds nothing on a genuine response — which is
+the same class of defect as the `secure_data.email` this very section exists to
+warn about. That mis-reading was implemented (twice, in two successive
+revisions) and was caught only because a test was written to pin the invented
+coordinate, which is the strongest argument for pinning coordinates in tests
+rather than inferring them from prose.
+
+Also note the scope side, because it is the other half of the same trap: the
+manual's `PassportScopeElementOne.type` DOES include `"phone_number"` and
+`"email"`, and the Fields table lists them as requestable with a plain `String`
+payload. They are therefore legitimately IN a `scope`. "They arrive as
+plaintext" describes the RESPONSE shape and says nothing about whether they are
+requestable. A scope that omits them means Telegram never puts them in
+`PassportData.data`, so the §6 channel stays empty.
+
 
 ## 7. `SecureValue` fields
 
@@ -252,23 +288,39 @@ Anything marked ✗ is a known deviation, stated as one — not a claim.
       single-use rather than a byte-by-byte comparison.
 - [x] `scope` is the §8 object `{"v": 1, "data": [...]}` with `v` = 1, carries
       only scope elements, expands `id_document`/`address_document`, and drops
-      an unknown entry rather than forwarding it. `email`/`phone` are **not**
-      scope types and are no longer emitted as if they were.
-- [ ] **Verified email/phone are NOT read from a Telegram-vetted location.**
-      This package reads `secure_data.email.address` /
-      `secure_data.phone.phone_number` and the decrypted JSON's top-level
-      `email`/`phone`. Neither is a location Telegram populates: per §5 the
-      `secure_data` keys are the document types plus `personal_details`, and
-      per §6 the verified values arrive as the PLAINTEXT `PassportData.email`
-      / `.phone_number` (Bot API) or `secureValue.plain_data`
-      (`securePlainEmail`/`securePlainPhone`, MTProto) — outside the
-      encrypted blob. The dashboard controller rebuilds `passport_data` with
-      `credentials` only, so a host's real `email`/`phone_number` are dropped
-      on the floor. **Field-mode and anonymous email/phone login therefore
-      cannot work against real Telegram data**; session-mode attach can, since
-      it never reads a claim. Fixing this means re-plumbing intake, the
-      payload value object, both resolvers and the provenance types — a
-      redesign, not a patch, and deliberately NOT done here.
+      an unknown entry rather than forwarding it. `email` and `phone` ARE
+      scope element types (see §6/C3) and are emitted under the Bot API's own
+      spelling — the phone as `phone_number` — so a host that configured `phone`
+      still asks Telegram for the right thing.
+- [x] **Verified email/phone are read ONLY from the Telegram-vetted location.**
+      The three coordinates this package used to read — `secure_data.email.address`,
+      `secure_data.phone.phone_number`, and the decrypted blob's own top-level
+      `email`/`phone` — are gone from the code, and the blob's top-level
+      scalars are not read at all. Per §5 `secure_data` may carry only the 11
+      document types plus `personal_details`, and `PassportValueValidator`
+      REFUSES any other key before the host's allow-list is even consulted,
+      so a host cannot opt back into a non-spec field. Per §6 the verified
+      values arrive as plaintext on the matching `EncryptedPassportElement` in
+      `PassportData.data[]`, and that is the single place an identity is read
+      from (`PassportVerifiedClaims`). The element's `type` is what selects the
+      field, an element's encrypted `data` sub-object is never descended into,
+      and two elements of one claim type that DISAGREE yield no claim at all
+      rather than a winner. Provenance: `tests/Passport/PassportIdentityIntakeTest.php`
+      builds real `PassportData` objects via `PassportElementFactory`, and
+      pins the three removed coordinates as negatives.
+- [ ] **The MTProto claim channel is NOT implemented**, and this is a stated
+      limit, not half-support. §6 also places the verified email/phone at
+      `secureValue.plain_data` (`securePlainEmail`/`securePlainPhone`), on the
+      `values: Vector<SecureValue>` sibling of `SecureCredentialsEncrypted`.
+      Reading that is part of the `SecureValue` traversal the next item says
+      is absent, so a half-parser here would be a path no fixture exercises —
+      which is how the current defect shipped green twice. The Bot API element
+      is therefore the ONE authoritative shape for this package's intake, and
+      an MTProto-shaped update yields NO claim: a field-mode or anonymous login
+      on that shape is refused loudly rather than resolved from a value nobody
+      vouched for. Session-mode attach still works there, since it never reads
+      a claim. When the `SecureValue` surface lands, `PassportVerifiedClaims`
+      gains a second named constructor and nothing else changes.
 - [ ] Full `SecureValue` surface (documents, address, files, selfie,
       translation) is NOT implemented: no `front_side`, `reverse_side`,
       `selfie`, `translation` or `files` traversal, no `getFile` download, no
@@ -286,6 +338,31 @@ Anything marked ✗ is a known deviation, stated as one — not a claim.
       resend.
 
 **This package is identity-fields-only.** It is not full Telegram Passport and
-must not be presented as such: the document/file surface and the error
-re-request path are absent, and the verified email/phone channel is not wired
-to where Telegram actually puts those values.
+must not be presented as such. Concretely, and as a list of things that do NOT
+work:
+
+- **No document or file surface.** No traversal of `front_side`, `reverse_side`,
+  `selfie`, `translation` or `files`; no `getFile` download; no nested
+  `SecureData.data` decryption on the intake path. The nested CRYPTO primitive
+  exists and is spec-conformant (`PassportDecryptor::decryptDataCredentials` /
+  `decryptFileCredentials`) but nothing feeds it. The one document field this
+  package models is `personal_details.first_name`.
+- **No payload modelling.** No `PersonalDetails`, `IdDocumentData` or
+  `ResidentialAddress` value objects (§9), so a document arrives as an opaque
+  entry and its contents are never read.
+- **No re-request path.** No `setPassportDataErrors` (Bot API) and no
+  `users.setSecureValueErrors` (MTProto) call. `PassportFieldError` /
+  `PassportAuthorizationForm` only READ the per-field errors Telegram returns
+  in an authorization form, so a host cannot tell Telegram a field was
+  rejected and a user cannot be asked to correct and resend.
+- **No MTProto claim channel** (§6 above): a verified email/phone on the
+  MTProto `SecureValue` surface is not read.
+- **`secure_data` is validated for SHAPE, not content.** A present §5 type is
+  checked against the host allow-list and, for `personal_details`, for the one
+  required plain field. Nothing deeper is verified, because nothing deeper is
+  read.
+
+The verified email/phone channel IS now wired to where Telegram actually puts
+those values, on the Bot API element shape — but only that shape, and only the
+identity fields. Everything above remains absent, and adding any of it is a
+redesign rather than a patch.

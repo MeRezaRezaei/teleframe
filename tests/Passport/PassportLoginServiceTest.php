@@ -121,6 +121,11 @@ final class PassportLoginServiceTest extends TestCase
     }
 
     /**
+     * The DECRYPTED `Credentials` payload, which per §5 is
+     * `{secure_data, nonce}` and holds the DOCUMENT types only. The verified
+     * email/phone are NOT here — they are the `PassportData` plaintext, and
+     * they travel in `updateWith()`'s $passportData.
+     *
      * @return array{secure_data: array<string, array<string, string>>, nonce: string}
      */
     private function payloadFor(string $nonce): array
@@ -128,7 +133,6 @@ final class PassportLoginServiceTest extends TestCase
         return [
             'secure_data' => [
                 'personal_details' => ['first_name' => 'Ada', 'last_name' => 'Lovelace'],
-                'email' => ['address' => 'ada@example.com'],
             ],
             'nonce' => $nonce,
         ];
@@ -137,17 +141,26 @@ final class PassportLoginServiceTest extends TestCase
     /**
      * A full Bot API update carrying the sealed credentials.
      *
+     * A REAL Bot API update. $passportData carries the §6 verified plaintext
+     * fields (`email` / `phone_number`) as top-level siblings of
+     * `credentials` — which is the only place Telegram sends them.
+     *
      * @param  array{data: string, secret: string, hash: string}  $envelope
      * @param  array<string, mixed>  $extraMessage
+     * @param  array<string, string>  $passportData
      * @return array<string, mixed>
      */
-    private function updateWith(array $envelope, int|string $fromId = 42, array $extraMessage = []): array
-    {
+    private function updateWith(
+        array $envelope,
+        int|string $fromId = 42,
+        array $extraMessage = [],
+        array $passportData = [],
+    ): array {
         return [
             'update_id' => 1,
             'message' => array_merge([
                 'from' => ['id' => $fromId],
-                'passport_data' => ['credentials' => $envelope],
+                'passport_data' => PassportElementFactory::passportData($envelope, $passportData),
             ], $extraMessage),
         ];
     }
@@ -166,7 +179,11 @@ final class PassportLoginServiceTest extends TestCase
         );
         $nonce = $nonces->issue(42);
         FakePassportUser::$resolved = new FakePassportUser;
-        $update = $this->updateWith($this->seal($this->payloadFor($nonce)), fromId: 987654321);
+        $update = $this->updateWith(
+            $this->seal($this->payloadFor($nonce)),
+            fromId: 987654321,
+            passportData: ['email' => 'ada@example.com'],
+        );
 
         $result = $service->login($update, 42);
 
@@ -196,13 +213,16 @@ final class PassportLoginServiceTest extends TestCase
         $nonce = $nonces->issue(42);
         FakePassportUser::$resolved = new FakePassportUser;
 
-        $payload = $this->payloadFor($nonce);
-        // phone + every allowed type present
-        $payload['secure_data']['phone'] = ['phone_number' => '+15551234567'];
-        $result = $service->login($this->updateWith($this->seal($payload), fromId: '4242424242'), 42);
+        // §6 — the verified phone is the PassportData plaintext, NOT a
+        // secure_data entry (there is no such §5 type).
+        $result = $service->login($this->updateWith(
+            $this->seal($this->payloadFor($nonce)),
+            fromId: '4242424242',
+            passportData: ['phone_number' => '+15551234567'],
+        ), 42);
 
         self::assertSame(4242424242, $result->tgUserId);
-        self::assertSame(['personal_details', 'email', 'phone'], $result->fieldsVerified);
+        self::assertSame(['personal_details', 'phone'], $result->fieldsVerified);
         self::assertInstanceOf(FakePassportUser::class, $result->user);
     }
 
@@ -215,7 +235,10 @@ final class PassportLoginServiceTest extends TestCase
 
         // login($update, 42) — the consuming session
         // userId (42) is what resolves the identity.
-        $result = $service->login($this->updateWith($this->seal($this->payloadFor($nonce))), 42);
+        $result = $service->login(
+            $this->updateWith($this->seal($this->payloadFor($nonce)), passportData: ['email' => 'ada@example.com']),
+            42,
+        );
 
         self::assertSame(42, $result->user->id);
     }

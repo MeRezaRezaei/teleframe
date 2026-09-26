@@ -19,6 +19,7 @@ use MeRezaRezaei\Teleframe\Passport\PassportKeyLoader;
 use MeRezaRezaei\Teleframe\Passport\PassportLoginException;
 use MeRezaRezaei\Teleframe\Passport\PassportLoginService;
 use MeRezaRezaei\Teleframe\Passport\PassportPayload;
+use MeRezaRezaei\Teleframe\Passport\PassportVerifiedClaims;
 use MeRezaRezaei\Teleframe\Passport\SessionIdentityResolver;
 use MeRezaRezaei\Teleframe\Tests\Schema\TestCase;
 use ReflectionClass;
@@ -116,9 +117,9 @@ final class PassportSessionBindingTest extends TestCase
         // A starts the login: the nonce belongs to A (id 42).
         $nonce = $nonces->issue(42);
         $update = $this->updateWith($this->seal([
-            'secure_data' => ['email' => ['address' => 'victim@example.test']],
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
             'nonce' => $nonce,
-        ]), fromId: 1724372757);
+        ]), fromId: 1724372757, passportData: ['email' => 'victim@example.test']);
         BoundUser::$resolved = BoundUser::forId(42);
 
         // B spends A's nonce through the PUBLIC entry point with no session id.
@@ -151,9 +152,9 @@ final class PassportSessionBindingTest extends TestCase
         $service = $this->service($nonces, $writer);
         $nonce = $nonces->issue(42);
         $update = $this->updateWith($this->seal([
-            'secure_data' => ['email' => ['address' => 'victim@example.test']],
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
             'nonce' => $nonce,
-        ]), fromId: 1724372757);
+        ]), fromId: 1724372757, passportData: ['email' => 'victim@example.test']);
         BoundUser::$resolved = BoundUser::forId(42);
 
         try {
@@ -182,9 +183,9 @@ final class PassportSessionBindingTest extends TestCase
         BoundUser::$resolved = BoundUser::forId(42);
 
         $update = $this->updateWith($this->seal([
-            'secure_data' => ['email' => ['address' => 'victim@example.test']],
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
             'nonce' => $nonce,
-        ]), fromId: 1724372757);
+        ]), fromId: 1724372757, passportData: ['email' => 'victim@example.test']);
 
         try {
             // B, with their OWN valid session id, spends A's nonce.
@@ -227,10 +228,12 @@ final class PassportSessionBindingTest extends TestCase
         BoundUser::$resolved = BoundUser::forId(42);
 
         $update = $this->updateWith($this->seal([
-            // A VETTED email claim naming account 42.
-            'secure_data' => ['email' => ['address' => 'victim@example.test']],
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
             'nonce' => $nonce,
-        ]), fromId: 1724372757);
+        ]), fromId: 1724372757, passportData: [
+            // A Telegram-VERIFIED email claim (§6 plaintext) naming account 42.
+            'email' => 'victim@example.test',
+        ]);
 
         // (a) unbound: handleUpdate refuses before the resolver is reached.
         try {
@@ -267,10 +270,10 @@ final class PassportSessionBindingTest extends TestCase
         );
 
         $resolved = $resolver->resolve(
-            new PassportPayload([
-                'secure_data' => ['email' => ['address' => 'victim@example.test']],
-                'nonce' => 'n',
-            ]),
+            new PassportPayload(
+                ['secure_data' => ['personal_details' => ['first_name' => 'Ada']], 'nonce' => 'n'],
+                PassportElementFactory::claims(['email' => 'victim@example.test']),
+            ),
             42,
         );
 
@@ -284,10 +287,10 @@ final class PassportSessionBindingTest extends TestCase
         $resolver = new FieldIdentityResolver(finder: fn (): ?Model => $user);
 
         $resolved = $resolver->resolve(
-            new PassportPayload([
-                'secure_data' => ['email' => ['address' => 'mine@example.test']],
-                'nonce' => 'n',
-            ]),
+            new PassportPayload(
+                ['secure_data' => ['personal_details' => ['first_name' => 'Ada']], 'nonce' => 'n'],
+                PassportElementFactory::claims(['email' => 'mine@example.test']),
+            ),
             42,
         );
 
@@ -306,10 +309,10 @@ final class PassportSessionBindingTest extends TestCase
         );
 
         $resolved = $resolver->resolve(
-            new PassportPayload([
-                'secure_data' => ['email' => ['address' => 'victim@example.test']],
-                'nonce' => 'n',
-            ]),
+            new PassportPayload(
+                ['secure_data' => ['personal_details' => ['first_name' => 'Ada']], 'nonce' => 'n'],
+                PassportElementFactory::claims(['email' => 'victim@example.test']),
+            ),
             null,
         );
 
@@ -324,10 +327,10 @@ final class PassportSessionBindingTest extends TestCase
         $resolver = new FieldIdentityResolver(finder: fn (): ?Model => new BoundUser); // no key
 
         self::assertNull($resolver->resolve(
-            new PassportPayload([
-                'secure_data' => ['email' => ['address' => 'a@example.test']],
-                'nonce' => 'n',
-            ]),
+            new PassportPayload(
+                ['secure_data' => ['personal_details' => ['first_name' => 'Ada']], 'nonce' => 'n'],
+                PassportElementFactory::claims(['email' => 'a@example.test']),
+            ),
             42,
         ));
     }
@@ -433,9 +436,9 @@ final class PassportSessionBindingTest extends TestCase
         $nonce = $nonces->issue(42);
         BoundUser::$resolved = BoundUser::forId(42);
         $update = $this->updateWith($this->seal([
-            'secure_data' => ['email' => ['address' => 'victim@example.test']],
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
             'nonce' => $nonce,
-        ]), fromId: 1724372757);
+        ]), fromId: 1724372757, passportData: ['email' => 'victim@example.test']);
 
         // Exactly the pre-fix attack, run dynamically so no static signature
         // can be doing the work.
@@ -518,13 +521,13 @@ final class PassportSessionBindingTest extends TestCase
      * @param  array{data: string, secret: string, hash: string}  $envelope
      * @return array<string, mixed>
      */
-    private function updateWith(array $envelope, int $fromId): array
+    private function updateWith(array $envelope, int $fromId, array $passportData = []): array
     {
         return [
             'update_id' => 1,
             'message' => [
                 'from' => ['id' => $fromId],
-                'passport_data' => ['credentials' => $envelope],
+                'passport_data' => PassportElementFactory::passportData($envelope, $passportData),
             ],
         ];
     }

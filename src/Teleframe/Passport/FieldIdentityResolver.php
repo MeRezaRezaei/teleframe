@@ -7,8 +7,8 @@ namespace MeRezaRezaei\Teleframe\Passport;
 use Illuminate\Database\Eloquent\Model;
 
 /**
- * Field-mode identity resolver: match a verified passport `email`/`phone`
- * secure_value against the host's users table.
+ * Field-mode identity resolver: cross-check a Telegram-VERIFIED passport
+ * email/phone against the host's users table.
  *
  * This is the second mode `IdentityResolver` documents (design §11 / gap Q1)
  * and the reason `teleframe.passport.user_lookup=field` used to throw
@@ -19,12 +19,29 @@ use Illuminate\Database\Eloquent\Model;
  *
  * WHY THIS IS THE DEFAULT-FREE MODE. `SessionIdentityResolver` binds a login to
  * a web session that was already authenticated. This one CROSS-CHECKS that
- * same session-bound user against a CLAIM inside a decrypted Telegram payload
+ * same session-bound user against a CLAIM inside a verified Telegram response
  * — so the host MUST have verified that claim before trusting it (an email
  * confirmation, a phone OTP). `passport.require_verified` is the switch that
  * says so, and the provider only builds this resolver when that is on. This
- * class does not re-verify anything: it is handed a decrypted,
- * Telegram-validated payload and does one lookup.
+ * class does not re-verify anything: it is handed a payload whose claim came
+ * from Telegram's OWN location and does one lookup.
+ *
+ * ══ WHERE THE CLAIM COMES FROM — §6, AND ONLY §6 ═════════════════════════
+ *
+ * The verified email and phone are read from `PassportPayload::plainEmail()` /
+ * `plainPhone()`, which is the Bot API `EncryptedPassportElement` plaintext
+ * in `PassportData.data[]` (an element typed `email` / `phone_number`)
+ * handed in by the intake. Per `docs/reference/telegram-passport-official.md` §6 that is where
+ * Telegram sends them, and they arrive already verified.
+ *
+ * The previous version read `secure_data.email.address` /
+ * `secure_data.phone.phone_number` and fell back to the decrypted blob's own
+ * top-level `email`/`phone`. Per §5 the `secure_data` keys are the document
+ * types plus `personal_details` and the `Credentials` JSON is
+ * `{secure_data, nonce}`, so NONE of those three coordinates exists in
+ * Telegram's protocol. Both are gone from this class, and a payload carrying
+ * an identity at one of them resolves null here — and is refused outright by
+ * `PassportValueValidator` when it is a `secure_data` key.
  *
  * THE RECONCILED RULE — there is ONE identity rule, not two resolvers with
  * different security properties (2026-09-26):
@@ -94,36 +111,15 @@ final class FieldIdentityResolver implements IdentityResolver
             return null;
         }
 
-        // Read BOTH surfaces, and require them to AGREE.
-        //
-        // plainValue() is Telegram's vetted secure_data list (hasType() and it
-        // mean the same thing); toArray() additionally exposes the top-level
-        // plain scalars. An earlier attempt widened plainValue() itself to fall
-        // through to those scalars — that was a security regression and is
-        // reverted at the source, because it let an identity lookup match on a
-        // field Telegram never listed. Here the decision is explicit instead:
-        // the vetted value wins when present, and when only the plain scalar
-        // exists the host has already acknowledged via require_verified that it
-        // verifies that claim itself. When the two DISAGREE, neither is
-        // trusted.
-        $vettedEmail = $payload->plainValue('email');
-        $vettedPhone = $payload->plainValue('phone');
-        $row = $payload->toArray();
-        $plainEmail = is_string($row['email'] ?? null) && $row['email'] !== '' ? $row['email'] : null;
-        $plainPhone = is_string($row['phone'] ?? null) && $row['phone'] !== '' ? $row['phone'] : null;
-
-        $email = $vettedEmail ?? $plainEmail;
-        $phone = $vettedPhone ?? $plainPhone;
-
-        // Vetted and plain present but different: the payload contradicts
-        // itself, so no value is trustworthy here.
-        if ($vettedEmail !== null && $plainEmail !== null && $vettedEmail !== $plainEmail) {
-            return null;
-        }
-
-        if ($vettedPhone !== null && $plainPhone !== null && $vettedPhone !== $plainPhone) {
-            return null;
-        }
+        // §6 — the verified claims, and NOTHING else. There is no fallback
+        // to `secure_data.email` / `secure_data.phone` (locations Telegram
+        // never writes, per §5) and none to the decrypted blob's own
+        // top-level `email`/`phone` (the `Credentials` JSON is
+        // `{secure_data, nonce}`). A payload whose only identity lives at
+        // either of those therefore resolves null here, and the service
+        // throws loud.
+        $email = $payload->plainEmail();
+        $phone = $payload->plainPhone();
 
         // A payload that carries both is self-inconsistent. Refuse it rather
         // than picking a winner: the caller throws loud, which is the correct

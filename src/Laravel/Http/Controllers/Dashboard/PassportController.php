@@ -116,6 +116,14 @@ final class PassportController extends Controller
     private const LOCK_WAIT_SECONDS = 5;
 
     /**
+     * The most `EncryptedPassportElement` entries this controller will forward
+     * from a request body. §5 lists 11 document types and §6 adds `email` and
+     * `phone_number`, so 13 is every element Telegram can legitimately send;
+     * 32 leaves headroom and still bounds the intake's walk of a hostile POST.
+     */
+    private const MAX_ELEMENTS = 32;
+
+    /**
      * The human page: status, the handoff Telegram needs, and a paste-form
      * for credentials a host received by other means. Same view namespace
      * and styling conventions as the dashboard shell.
@@ -246,10 +254,21 @@ final class PassportController extends Controller
         // The minimal Bot API envelope the engine's own intake understands.
         // Nothing here is inspected, re-verified or trusted — the service
         // owns every field decision (design §4).
+        //
+        // `passport_data` is rebuilt as a REAL `PassportData` object, and that
+        // includes the ELEMENT LIST: the verified email and phone are
+        // plaintext fields of an `EncryptedPassportElement` in `PassportData.data`
+        // (§6), not members of the `PassportData` object itself. It used to be
+        // rebuilt with `credentials` alone, which discarded them — and since
+        // those are the only coordinates the specification puts the verified
+        // values at, a callback that arrived from Telegram with a real email
+        // could not log in through this controller at all. The elements are
+        // forwarded verbatim; no value is read, logged, echoed or put in a URL
+        // by this class.
         $update = [
             'message' => [
                 'from' => ['id' => $fromId],
-                'passport_data' => ['credentials' => $data],
+                'passport_data' => $this->passportData($request, $data),
             ],
         ];
 
@@ -474,13 +493,14 @@ final class PassportController extends Controller
             );
         }
 
-        // The same minimal Bot API envelope the authenticated path builds.
+        // The same minimal Bot API envelope the authenticated path builds,
+        // with the §6 verified plaintext fields forwarded rather than dropped.
         // Nothing here is inspected, re-verified or trusted — the anonymous
         // service owns every field decision, including which claim may act.
         $update = [
             'message' => [
                 'from' => ['id' => $fromId],
-                'passport_data' => ['credentials' => $data],
+                'passport_data' => $this->passportData($request, $data),
             ],
         ];
 
@@ -603,15 +623,25 @@ final class PassportController extends Controller
     // ── internals ────────────────────────────────────────────────────
 
     /**
-     * data/hash/secret, from the flat fields or from a `credentials` object.
-     * Null when any of the three is missing/empty (the engine's own intake
-     * re-checks, including the per-field size caps).
+     * data/hash/secret, from a `credentials` object or from the three flat
+     * fields — looked for BOTH at the top level of the body and nested inside
+     * a `passport_data` object, because a real Bot API `PassportData` carries
+     * `credentials` as one of its two fields and a genuine callback therefore
+     * nests them. The flat form is what the Telegram Passport website widget
+     * POSTs. Null when any of the three is missing/empty (the engine's own
+     * intake re-checks, including the per-field size caps).
      *
      * @return array{data: string, hash: string, secret: string}|null
      */
     private function credentials(Request $request): ?array
     {
         $source = $request->input();
+
+        $passportData = $source['passport_data'] ?? null;
+        if (is_array($passportData)) {
+            $source = $passportData + $source;
+        }
+
         $nested = $source['credentials'] ?? null;
         if (is_array($nested)) {
             $source = $nested + $source;
@@ -628,6 +658,111 @@ final class PassportController extends Controller
         }
 
         return ['data' => $data, 'hash' => $hash, 'secret' => $secret];
+    }
+
+    /**
+     * The `PassportData` object the engine's intake expects: the three
+     * credential fields plus the ELEMENT LIST they belong to.
+     *
+     * A Bot API `PassportData` has exactly two fields — `data` (an
+     * `Array of EncryptedPassportElement`) and `credentials` (an
+     * `EncryptedCredentials`). The verified email and phone live on the
+     * ELEMENTS, as the plaintext `email` / `phone_number` field of an element
+     * whose `type` is `"email"` / `"phone_number"` (§6) — beside that
+     * element's own `data`/`hash`, never inside the encrypted blob. So this
+     * method rebuilds the object by FORWARDING the element list the request
+     * carried, and forwards it verbatim: it never inspects, copies, validates,
+     * normalises, logs or echoes a single claim value. The engine's intake
+     * (`PassportVerifiedClaims`) is the only thing that reads one.
+     *
+     * Rebuilding with `credentials` alone — which is what this did before the
+     * re-plumb — discarded the element list, and the verified email and phone
+     * are the ONLY coordinates this package reads an identity from, so an
+     * email/phone login could not work through this controller no matter what
+     * Telegram sent.
+     *
+     * The element list is accepted nested under `passport_data` (the real
+     * shape) or at the top level of the body (how the Telegram Passport
+     * website widget POSTs it). A host that has only the verified claims to
+     * hand may pass them as top-level `email` / `phone_number` and they are
+     * wrapped into correctly-typed elements here, so a hand-built callback
+     * still exercises the same spec coordinate; the nested list wins when both
+     * are present. Only arrays-of-arrays are accepted, and the count is
+     * bounded (see `MAX_ELEMENTS`) so a hostile POST cannot make the intake
+     * walk an unbounded list.
+     *
+     * @param  array{data: string, hash: string, secret: string}  $data
+     * @return array{data: list<array<string, mixed>>, credentials: array<string, string>}
+     */
+    private function passportData(Request $request, array $data): array
+    {
+        $nested = $request->input('passport_data');
+        $source = is_array($nested) ? $nested : [];
+
+        $elements = $this->elements($source['data'] ?? $request->input('data'));
+        if ($elements === []) {
+            $elements = $this->claimElements($request, $source);
+        }
+
+        return ['data' => $elements, 'credentials' => $data];
+    }
+
+    /**
+     * The request's own `EncryptedPassportElement` list, filtered to arrays and
+     * bounded. Zero-regex: `is_array` and `array_slice` only.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function elements(mixed $value): array
+    {
+        if (! is_array($value)) {
+            return [];
+        }
+
+        $elements = [];
+        foreach ($value as $element) {
+            if (is_array($element) && count($elements) < self::MAX_ELEMENTS) {
+                $elements[] = $element;
+            }
+        }
+
+        return $elements;
+    }
+
+    /**
+     * Hand-posted claims wrapped into the spec's own shape: one element per
+     * claim present, typed the way Telegram types it. Only the TYPE and the
+     * field NAME are constructed here — the value is passed through, never
+     * read, and `elements()` above still bounds the result.
+     *
+     * @param  array<string, mixed>  $source
+     * @return list<array<string, mixed>>
+     */
+    private function claimElements(Request $request, array $source): array
+    {
+        $elements = [];
+
+        $email = $this->plainClaim($source['email'] ?? $request->input('email'));
+        if ($email !== null) {
+            $elements[] = ['type' => 'email', 'email' => $email];
+        }
+
+        $phone = $this->plainClaim($source['phone_number'] ?? $request->input('phone_number'));
+        if ($phone !== null) {
+            $elements[] = ['type' => 'phone_number', 'phone_number' => $phone];
+        }
+
+        return $elements;
+    }
+
+    /**
+     * A verified-claim value, or null when it is absent or not a non-empty
+     * string. Type-checked and nothing more: this class never inspects,
+     * validates, normalises or logs a field value.
+     */
+    private function plainClaim(mixed $value): ?string
+    {
+        return is_string($value) && $value !== '' ? $value : null;
     }
 
     /**

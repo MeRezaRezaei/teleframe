@@ -24,6 +24,17 @@ final class PassportConfig
      */
     private const SCOPE_ELEMENTS = [
         'personal_details',
+        // §6/the Bot API `EncryptedPassportElement.type` vocabulary also
+        // contains the two IDENTITY element types, and they are the only way
+        // to ASK for the verified email/phone. The reference's §8 list covers
+        // the document types; the element-type vocabulary Telegram accepts in
+        // a `scope` is the `EncryptedPassportElement.type` list, which
+        // includes `email` and `phone_number` (see
+        // `src/Schema/schema/sources/botapi-spec.json`). A scope that never
+        // asks for them means Telegram never puts them in `PassportData`, and
+        // the §6 channel this package reads stays empty.
+        'email',
+        'phone_number',
         'passport',
         'internal_passport',
         'driver_license',
@@ -285,12 +296,24 @@ final class PassportConfig
      * NOT the same value as `scope()`: this is the wire object, and it carries
      * only the entries that are SCOPE ELEMENTS. The shipped `scope` list mixes
      * two vocabularies — the SecureValueTypes a document request can name,
-     * plus `email` and `phone`, which are NOT scope types. There is no
-     * PassportScopeElement for an email or a phone: Telegram decides whether to
-     * share those from the user’s Passport settings, and when it does they
-     * arrive as the PLAINTEXT `PassportData.email` / `.phone_number` fields
-     * (§6), outside the scope entirely. Emitting them in the scope is not
-     * merely redundant — it names an element Telegram does not define.
+     * plus the host-facing `email` and `phone` — so the wire object has to
+     * TRANSLATE the second pair into the element-type names the Bot API
+     * actually accepts.
+     *
+     * `PassportScopeElementOne.type` is documented as "One of 'personal_details',
+     * 'passport', 'driver_license', 'identity_card', 'internal_passport',
+     * 'address', 'utility_bill', 'bank_statement', 'rental_agreement',
+     * 'passport_registration', 'temporary_registration', '**phone_number**',
+     * '**email**'", and the manual's Fields table lists `phone_number` and
+     * `email` as requestable, with a plain `String` payload. So they ARE scope
+     * types, and the ONE translation needed is the spelling: the Bot API calls
+     * the phone `phone_number`, not `phone`. (An earlier revision of this
+     * docblock claimed the opposite and dropped them from the scope on that
+     * basis. It was wrong, and wrong in the dangerous direction: a scope that
+     * never asks for the email and the phone means Telegram never puts them
+     * in `PassportData.data`, so the §6 channel this package reads stays
+     * empty and email/phone login cannot work at all. "They arrive as
+     * plaintext" describes the RESPONSE, not whether they are requestable.)
      *
      * Unknown entries are DROPPED rather than forwarded, because one
      * spec-invalid element makes the whole `requestPassport` fail: a typo in a
@@ -317,8 +340,22 @@ final class PassportConfig
     }
 
     /**
-     * §8 aliases → the concrete SecureValueTypes; the non-scope types
-     * (email, phone) → nothing. Zero-regex: array lookups only.
+     * §8 aliases → the concrete element types, plus the one NAME TRANSLATION
+     * the vocabulary requires: the Bot API's element type for a phone is
+     * `phone_number`, not `phone`, so a host that configured `phone` (the
+     * shipped default spelling, and the name of the users-table column) still
+     * asks Telegram for the right thing.
+     *
+     * The previous revision dropped `email` and `phone` from the scope
+     * entirely, on the reading that they were "not scope types" because §6
+     * says they arrive as plaintext. The plaintext is the RESPONSE shape; it
+     * does not mean the field is unsolicited. The Bot API element-type
+     * vocabulary (`EncryptedPassportElement.type`, vendored at
+     * `src/Schema/schema/sources/botapi-spec.json`) ends with
+     * `"phone_number", "email"`, and `PassportData` carries them per §6. Not
+     * asking for them guarantees they never arrive.
+     *
+     * Zero-regex: array lookups and a `match`.
      *
      * @return list<string>
      */
@@ -327,7 +364,7 @@ final class PassportConfig
         return match ($type) {
             'id_document' => ['passport', 'driver_license', 'identity_card', 'internal_passport'],
             'address_document' => ['utility_bill', 'bank_statement', 'rental_agreement'],
-            'email', 'phone' => [], // not scope types — see requestScope()
+            'phone' => ['phone_number'],
             default => in_array($type, self::SCOPE_ELEMENTS, true) ? [$type] : [],
         };
     }

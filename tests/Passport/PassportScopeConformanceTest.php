@@ -12,11 +12,23 @@ use PHPUnit\Framework\TestCase;
  * `scope` of `requestPassport`.
  *
  * The shipped implementation emitted a flat list of type names —
- * `["personal_details","email","phone"]` — and two of its three entries are
- * not scope types. §8 requires the object `{"v": 1, "data": [...]}` with `v`
- * always 1, and the scope element vocabulary is the document types plus
- * `personal_details`; there is no element for an email or a phone, because
- * Telegram shares those from the user's own Passport settings (§6).
+ * `["personal_details","email","phone"]` — instead of the §8 object
+ * `{"v": 1, "data": [...]}` with `v` always 1. That much was fixed and stays
+ * fixed.
+ *
+ * WHAT CHANGED ON 2026-09-26, in the opposite direction. The same revision
+ * made `requestScope()` DROP `email` and `phone`, on the reading that "there
+ * is no element for an email or a phone, because Telegram shares those from
+ * the user's own Passport settings (§6)". §6 describes the RESPONSE shape,
+ * not the request: the Bot API element-type vocabulary Telegram accepts in a
+ * scope is `EncryptedPassportElement.type`, whose list ends with
+ * `"phone_number", "email"` (vendored in this repo at
+ * `src/Schema/schema/sources/botapi-spec.json`). So the drop meant a host
+ * that asked for an email was asking for nothing, no `email` element ever
+ * arrived, and the §6 channel this package reads was dead by configuration.
+ * Both element types are requested again — with the one NAME TRANSLATION the
+ * vocabulary requires: the element type for a phone is `phone_number`, so the
+ * host-facing `phone` spelling maps onto it.
  *
  * The flat list is deliberately KEPT as the `scope` accessor: it is what a
  * host configured and what the dashboard renders. `requestScope()` is the wire
@@ -28,17 +40,20 @@ final class PassportScopeConformanceTest extends TestCase
     {
         $scope = (new PassportConfig)->requestScope();
 
-        self::assertSame(['v' => 1, 'data' => ['personal_details']], $scope);
+        self::assertSame(['v' => 1, 'data' => ['personal_details', 'email', 'phone_number']], $scope);
         self::assertSame(1, $scope['v'], 'v must be 1');
     }
 
-    public function test_email_and_phone_are_not_scope_elements(): void
+    public function test_the_identity_element_types_are_requested_under_their_spec_names(): void
     {
         $scope = (new PassportConfig(['scope' => ['email', 'phone', 'personal_details']]))->requestScope();
 
-        self::assertSame(['v' => 1, 'data' => ['personal_details']], $scope);
-        self::assertNotContains('email', $scope['data']);
-        self::assertNotContains('phone', $scope['data']);
+        // `email` is spelled the same in the request and the response; the
+        // phone is `phone_number` in the SCOPE vocabulary, which is why the
+        // host-facing `phone` is translated rather than forwarded verbatim.
+        self::assertSame(['v' => 1, 'data' => ['email', 'phone_number', 'personal_details']], $scope);
+        self::assertContains('email', $scope['data']);
+        self::assertContains('phone_number', $scope['data']);
     }
 
     public function test_every_documented_document_type_survives(): void

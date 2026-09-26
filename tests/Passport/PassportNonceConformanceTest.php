@@ -139,9 +139,9 @@ final class PassportNonceConformanceTest extends TestCase
         $ticket = $pending->issue(SessionFingerprint::of('session-a'));
         // A vetted email, so the chain gets all the way to the user lookup.
         $update = $this->updateWith($ticket->nonce(), [
-            'secure_data' => ['email' => ['address' => 'nobody@example.test']],
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
             'nonce' => $ticket->nonce(),
-        ]);
+        ], ['email' => 'nobody@example.test']);
 
         // No user matches (the lookup is disabled), so the chain refuses at
         // identity — which is the LAST step, so everything before it passed.
@@ -233,7 +233,14 @@ final class PassportNonceConformanceTest extends TestCase
      * @param  array<string, mixed>|null  $overridePayload  a payload to seal instead
      * @return array<string, mixed>
      */
-    private function updateWith(string $nonce, ?array $overridePayload = null): array
+    /**
+     * @param  array<string, mixed>|null  $overridePayload
+     * @param  array<string, string>  $passportData  the §6 verified plaintext
+     *                                               fields, which live beside
+     *                                               the credentials
+     * @return array<string, mixed>
+     */
+    private function updateWith(string $nonce, ?array $overridePayload = null, array $passportData = []): array
     {
         $payload = $overridePayload ?? [
             'secure_data' => ['personal_details' => ['first_name' => 'Ada', 'last_name' => 'Lovelace']],
@@ -244,7 +251,7 @@ final class PassportNonceConformanceTest extends TestCase
             'update_id' => 1,
             'message' => [
                 'from' => ['id' => 4242],
-                'passport_data' => ['credentials' => $this->factory->seal($payload)],
+                'passport_data' => PassportElementFactory::passportData($this->factory->seal($payload), $passportData),
             ],
         ];
     }

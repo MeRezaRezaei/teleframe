@@ -140,14 +140,14 @@ final class PassportLoginFlowTest extends TestCase
         // Telegram handshake carries it out of the package.
         self::assertSame((int) $user->getKey(), $this->nonces()->consume($nonce));
         // The `scope` Telegram is actually asked for: the spec's
-        // `{"v":1,"data":[…]}` object, with `v` = 1. `email` and `phone` are
-        // NOT scope types — Telegram shares those (or not) from the user's
-        // Passport settings and delivers them as the plaintext
-        // `PassportData.email` / `.phone_number` — so the previous assertion
-        // of a flat ['personal_details','email','phone'] was asserting a
-        // request Telegram does not define.
+        // `{"v":1,"data":[…]}` object, with `v` = 1. The two IDENTITY element
+        // types ARE requested, under the Bot API's element-type names — the
+        // phone is `phone_number`, which is why the host-facing `phone`
+        // spelling is translated rather than forwarded. Not asking for them
+        // means no `email` / `phone_number` ELEMENT ever arrives in
+        // `PassportData.data`, so the §6 claim channel stays empty.
         self::assertSame(
-            ['v' => 1, 'data' => ['personal_details']],
+            ['v' => 1, 'data' => ['personal_details', 'email', 'phone_number']],
             $res->json('request.scope'),
         );
         // The flat list is still offered, for the host's own display.
@@ -188,7 +188,6 @@ final class PassportLoginFlowTest extends TestCase
         $credentials = $this->seal([
             'secure_data' => [
                 'personal_details' => ['first_name' => 'Ada', 'last_name' => 'Lovelace'],
-                'email' => ['address' => 'ada@example.test'],
             ],
             'nonce' => $nonce,
         ]);
@@ -197,6 +196,7 @@ final class PassportLoginFlowTest extends TestCase
             'data' => $credentials['data'],
             'hash' => $credentials['hash'],
             'secret' => $credentials['secret'],
+            'email' => 'ada@example.test',
             'from_id' => 1724372757,
         ]);
 
@@ -216,6 +216,101 @@ final class PassportLoginFlowTest extends TestCase
 
         // The nonce is gone — a second consume finds nothing.
         self::assertNull($this->nonces()->consume($nonce));
+    }
+
+    /**
+     * THE SHAPE THE CONTROLLER ACTUALLY HAS TO REBUILD, through HTTP.
+     *
+     * The callbacks above post a bare `email` beside the credentials, which
+     * this controller wraps into a correctly-typed element. Real Telegram
+     * does not post that: it POSTs a `PassportData` object whose `data` array
+     * holds `EncryptedPassportElement` entries, and the verified email is the
+     * plaintext `email` field of the one typed `email` (§6). This is that
+     * request, end to end, and it is the one that would have caught the
+     * controller dropping the element list — which it did, and which made
+     * email/phone login impossible through this seam no matter what Telegram
+     * sent.
+     */
+    public function test_callback_accepts_a_real_nested_passport_data_object(): void
+    {
+        $this->passportConfig(['account_id' => 9]);
+        DashboardRoutes::register();
+
+        $user = $this->makeUser('carol@example.test');
+        $nonce = (string) $this->actingAs($user)->postJson('/teleframe/passport/start')->json('nonce');
+
+        $credentials = $this->seal([
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
+            'nonce' => $nonce,
+        ]);
+
+        $res = $this->actingAs($user)->postJson('/teleframe/passport/callback', [
+            'passport_data' => [
+                'credentials' => $credentials,
+                'data' => [
+                    [
+                        'type' => 'personal_details',
+                        'data' => 'ZW5jcnlwdGVkLWVsZW1lbnQtZGF0YQ==',
+                        'hash' => 'ZWxlbWVudC1oYXNo',
+                    ],
+                    ['type' => 'email', 'email' => 'ada@example.test', 'hash' => 'ZW1haWwtaGFzaA=='],
+                ],
+            ],
+            'from_id' => 1724372757,
+        ]);
+
+        if ($res->status() !== 200) {
+            self::fail('callback: '.(string) $res->json('message'));
+        }
+        $res->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('tg_user_id', 1724372757)
+            ->assertJsonPath('fields_verified', ['personal_details', 'email']);
+
+        self::assertCount(1, $this->writer->writes);
+        self::assertSame((int) $user->getKey(), (int) $this->writer->writes[0]['model']->getKey());
+    }
+
+    /**
+     * The same request with the verified email on an element of the WRONG
+     * type. The element's `type` is what selects the field, so this yields no
+     * claim and the field-mode cross-check refuses — loudly, naming the TYPE
+     * and never the value. Otherwise anyone able to influence an element's
+     * contents could get a claim read from a coordinate Telegram does not
+     * vouch for.
+     */
+    public function test_callback_refuses_a_claim_on_an_element_of_another_type(): void
+    {
+        $this->passportConfig(['account_id' => 9, 'user_lookup' => 'field', 'require_verified' => true]);
+        DashboardRoutes::register();
+
+        $user = $this->makeUser('carol@example.test');
+        $nonce = (string) $this->actingAs($user)->postJson('/teleframe/passport/start')->json('nonce');
+
+        $credentials = $this->seal([
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
+            'nonce' => $nonce,
+        ]);
+
+        $res = $this->actingAs($user)->postJson('/teleframe/passport/callback', [
+            'passport_data' => [
+                'credentials' => $credentials,
+                'data' => [
+                    [
+                        'type' => 'personal_details',
+                        'data' => 'ZW5jcnlwdGVkLWVsZW1lbnQtZGF0YQ==',
+                        'hash' => 'ZWxlbWVudC1oYXNo',
+                        'email' => 'attacker@example.test',
+                    ],
+                ],
+            ],
+            'from_id' => 1724372757,
+        ]);
+
+        $res->assertStatus(422)->assertJsonPath('ok', false);
+        $message = (string) $res->json('message');
+        self::assertStringNotContainsString('attacker@example.test', $message, 'never echo a value');
+        self::assertCount(0, $this->writer->writes, 'and nothing is bound');
     }
 
     /**
@@ -250,7 +345,7 @@ final class PassportLoginFlowTest extends TestCase
         self::assertNotSame('', $nonce);
 
         $credentials = $this->seal([
-            'secure_data' => ['email' => ['address' => 'victim@example.test']],
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
             'nonce' => $nonce,
         ]);
 
@@ -259,6 +354,7 @@ final class PassportLoginFlowTest extends TestCase
             'data' => $credentials['data'],
             'hash' => $credentials['hash'],
             'secret' => $credentials['secret'],
+            'email' => 'victim@example.test',
             'from_id' => 1724372757,
         ]);
 
@@ -297,7 +393,7 @@ final class PassportLoginFlowTest extends TestCase
         $nonce = $this->nonces()->issue((int) $user->getKey());
 
         $credentials = $this->seal([
-            'secure_data' => ['email' => ['address' => 'victim2@example.test']],
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
             'nonce' => $nonce,
         ]);
 
@@ -308,6 +404,7 @@ final class PassportLoginFlowTest extends TestCase
             'data' => $credentials['data'],
             'hash' => $credentials['hash'],
             'secret' => $credentials['secret'],
+            'email' => 'victim2@example.test',
             'from_id' => 1724372757,
         ]);
 
@@ -354,8 +451,7 @@ final class PassportLoginFlowTest extends TestCase
             ->json('nonce');
 
         $credentials = $this->seal([
-            // A Telegram-VETTED email claim naming the victim.
-            'secure_data' => ['email' => ['address' => 'victim3@example.test']],
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
             'nonce' => $nonce,
         ]);
 
@@ -363,6 +459,7 @@ final class PassportLoginFlowTest extends TestCase
             'data' => $credentials['data'],
             'hash' => $credentials['hash'],
             'secret' => $credentials['secret'],
+            'email' => 'victim3@example.test',
             'from_id' => 1724372757,
         ]);
 
@@ -379,7 +476,7 @@ final class PassportLoginFlowTest extends TestCase
             ->postJson('/teleframe/passport/start')
             ->json('nonce');
         $freshCredentials = $this->seal([
-            'secure_data' => ['email' => ['address' => 'victim3@example.test']],
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
             'nonce' => $fresh,
         ]);
 
@@ -387,6 +484,7 @@ final class PassportLoginFlowTest extends TestCase
             'data' => $freshCredentials['data'],
             'hash' => $freshCredentials['hash'],
             'secret' => $freshCredentials['secret'],
+            'email' => 'victim3@example.test',
             'from_id' => 1724372757,
         ])->assertOk();
 
@@ -411,7 +509,7 @@ final class PassportLoginFlowTest extends TestCase
             ->json('nonce');
 
         $credentials = $this->seal([
-            'secure_data' => ['email' => ['address' => 'zoe@example.test']],
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
             'nonce' => $nonce,
         ]);
 
@@ -419,6 +517,7 @@ final class PassportLoginFlowTest extends TestCase
             'data' => $credentials['data'],
             'hash' => $credentials['hash'],
             'secret' => $credentials['secret'],
+            'email' => 'zoe@example.test',
             'from_id' => 4242,
         ])->assertOk();
 
@@ -435,13 +534,14 @@ final class PassportLoginFlowTest extends TestCase
         $nonce = (string) $this->actingAs($user)->postJson('/teleframe/passport/start')->json('nonce');
 
         $credentials = $this->seal([
-            'secure_data' => ['email' => ['address' => 'ada@example.test']],
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
             'nonce' => $nonce,
         ]);
         $payload = [
             'data' => $credentials['data'],
             'hash' => $credentials['hash'],
             'secret' => $credentials['secret'],
+            'email' => 'ada@example.test',
             'from_id' => 1724372757,
         ];
 
@@ -466,13 +566,14 @@ final class PassportLoginFlowTest extends TestCase
         $nonce = (string) $this->actingAs($user)->postJson('/teleframe/passport/start')->json('nonce');
 
         $credentials = $this->seal([
-            'secure_data' => ['email' => ['address' => 'ada@example.test']],
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
             'nonce' => $nonce,
         ]);
         $body = [
             'data' => $credentials['data'],
             'hash' => $credentials['hash'],
             'secret' => $credentials['secret'],
+            'email' => 'ada@example.test',
             'from_id' => 4242,
         ];
 
@@ -513,7 +614,7 @@ final class PassportLoginFlowTest extends TestCase
         $nonce = (string) $this->actingAs($user)->postJson('/teleframe/passport/start')->json('nonce');
 
         $credentials = $this->seal([
-            'secure_data' => ['email' => ['address' => 'ada@example.test']],
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
             'nonce' => $nonce,
         ]);
 
@@ -521,6 +622,7 @@ final class PassportLoginFlowTest extends TestCase
             'data' => $credentials['data'],
             'hash' => $credentials['hash'],
             'secret' => $credentials['secret'],
+            'email' => 'ada@example.test',
             'from_id' => 4242,
         ])->assertOk();
 
@@ -543,11 +645,7 @@ final class PassportLoginFlowTest extends TestCase
         // A vetted email AND a phone: the resolver refuses rather than
         // picking a winner (FieldIdentityResolver, ambiguity rule intact).
         $credentials = $this->seal([
-            'secure_data' => [
-                'email' => ['address' => 'ada@example.test'],
-                'phone' => ['phone_number' => '+15551234567'],
-            ],
-            'phone' => '+15551234567',
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
             'nonce' => $nonce,
         ]);
 
@@ -556,6 +654,8 @@ final class PassportLoginFlowTest extends TestCase
                 'data' => $credentials['data'],
                 'hash' => $credentials['hash'],
                 'secret' => $credentials['secret'],
+                'email' => 'ada@example.test',
+                'phone_number' => '+15551234567',
                 'from_id' => 4242,
             ])
             ->assertStatus(422)
@@ -590,7 +690,7 @@ final class PassportLoginFlowTest extends TestCase
         $nonce = (string) $this->actingAs($user)->postJson('/teleframe/passport/start')->json('nonce');
 
         $credentials = $this->seal([
-            'secure_data' => ['email' => ['address' => 'ada@example.test']],
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
             'nonce' => $nonce,
         ]);
 
@@ -599,6 +699,7 @@ final class PassportLoginFlowTest extends TestCase
             'data' => $credentials['data'],
             'hash' => $credentials['hash'],
             'secret' => $credentials['secret'],
+            'email' => 'ada@example.test',
             'from_id' => 0,
         ])->assertStatus(422);
 
@@ -614,7 +715,7 @@ final class PassportLoginFlowTest extends TestCase
         $nonce = (string) $this->actingAs($user)->postJson('/teleframe/passport/start')->json('nonce');
 
         $credentials = $this->seal([
-            'secure_data' => ['email' => ['address' => 'ada@example.test']],
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
             'nonce' => $nonce,
         ]);
 
@@ -622,6 +723,7 @@ final class PassportLoginFlowTest extends TestCase
             'data' => $credentials['data'],
             'hash' => $credentials['hash'],
             'secret' => $credentials['secret'],
+            'email' => 'ada@example.test',
             'from_id' => 4242,
         ])->assertRedirect('https://host.test/dashboard');
     }

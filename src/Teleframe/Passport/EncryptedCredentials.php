@@ -15,6 +15,26 @@ namespace MeRezaRezaei\Teleframe\Passport;
  *  - MTProto `SecureCredentialsEncrypted` array {data, hash, secret}
  *    (optionally under the '_' wire constructor name).
  *
+ * AND THE VERIFIED CLAIMS BESIDE THEM. This is the intake half of the
+ * re-plumb: a Bot API `PassportData` object carries the Telegram-verified
+ * email and phone as PLAINTEXT on the `EncryptedPassportElement` entries in
+ * `PassportData.data[]` (an element typed `email` / `phone_number`; see
+ * `docs/reference/telegram-passport-official.md` §6), and the previous
+ * intake threw them away — it read only `credentials` and the services then
+ * went looking for those values INSIDE the encrypted blob, at three
+ * coordinates the specification does not define. They are captured here, in
+ * the one class whose job is "what did this update actually carry", and handed
+ * on as a `PassportVerifiedClaims` so no downstream class has to re-derive
+ * where a verified value lives.
+ *
+ * The MTProto shape has no claims here by design: those arrive on a
+ * `values: Vector<SecureValue>` sibling as `plain_data`
+ * (`securePlainEmail`/`securePlainPhone`, §6), which is part of the
+ * `SecureValue` surface this package documents as absent. An MTProto-shaped
+ * response therefore yields `PassportVerifiedClaims::none()` and any identity
+ * claim is refused rather than sourced from a location Telegram did not use.
+ * See `PassportVerifiedClaims` for the full statement of that decision.
+ *
  * `fromUpdate()` is quiet on malformed input (missing/empty required field
  * → null): the webhook intake must not throw on non-passport updates, and
  * an update whose well-formed fields EXCEED the per-field size caps is
@@ -31,6 +51,9 @@ final class EncryptedCredentials
 
     /** @var non-empty-string */
     public readonly string $secret;
+
+    /** §6 — the verified email/phone the update carried in plaintext. */
+    public readonly PassportVerifiedClaims $claims;
 
     /**
      * Per-field intake size caps on the base64 string lengths. Telegram's
@@ -50,11 +73,16 @@ final class EncryptedCredentials
      * @param  non-empty-string  $hash  base64 SHA-256 integrity hash
      * @param  non-empty-string  $secret  base64 secret (encrypted with bot RSA key)
      */
-    private function __construct(string $data, string $hash, string $secret)
-    {
+    private function __construct(
+        string $data,
+        string $hash,
+        string $secret,
+        PassportVerifiedClaims $claims,
+    ) {
         $this->data = $data;
         $this->hash = $hash;
         $this->secret = $secret;
+        $this->claims = $claims;
     }
 
     /**
@@ -67,13 +95,20 @@ final class EncryptedCredentials
      */
     public static function fromUpdate(array $update): ?self
     {
-        $credentials = $update['message']['passport_data']['credentials'] ?? null;
-        if (is_array($credentials)) {
-            return self::fromIntake($credentials);
+        // Bot API. The claims are read from the SAME `PassportData` object the
+        // credentials came out of (§6), never from inside the blob.
+        $passportData = $update['message']['passport_data'] ?? null;
+        if (is_array($passportData)) {
+            $credentials = $passportData['credentials'] ?? null;
+            if (is_array($credentials)) {
+                return self::fromIntake($credentials, PassportVerifiedClaims::fromPassportData($passportData));
+            }
         }
 
+        // MTProto `SecureCredentialsEncrypted` — no plaintext claims on this
+        // surface (see the class docblock).
         if (self::arrayHasCredentialsKeys($update)) {
-            return self::fromIntake($update);
+            return self::fromIntake($update, PassportVerifiedClaims::none());
         }
 
         return null;
@@ -100,10 +135,14 @@ final class EncryptedCredentials
 
         self::assertWithinSizeLimits($data, $hash, $secret);
 
-        return new self($data, $hash, $secret);
+        return new self($data, $hash, $secret, PassportVerifiedClaims::none());
     }
 
     /**
+     * The three encrypted fields ONLY. The verified claims are deliberately
+     * absent: they are plaintext, they are personal data, and a round-trip
+     * that reintroduced them would be a second place they are copied around.
+     *
      * @return array{data: string, hash: string, secret: string}
      */
     public function toArray(): array
@@ -134,7 +173,7 @@ final class EncryptedCredentials
      *
      * @param  array<string, mixed>  $credentials
      */
-    private static function fromIntake(array $credentials): ?self
+    private static function fromIntake(array $credentials, PassportVerifiedClaims $claims): ?self
     {
         $data = $credentials['data'] ?? null;
         $hash = $credentials['hash'] ?? null;
@@ -148,7 +187,7 @@ final class EncryptedCredentials
 
         self::assertWithinSizeLimits($data, $hash, $secret);
 
-        return new self($data, $hash, $secret);
+        return new self($data, $hash, $secret, $claims);
     }
 
     /**

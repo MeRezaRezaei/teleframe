@@ -7,6 +7,7 @@ namespace MeRezaRezaei\Teleframe\Tests\Passport;
 use Illuminate\Database\Eloquent\Model;
 use MeRezaRezaei\Teleframe\Passport\FieldIdentityResolver;
 use MeRezaRezaei\Teleframe\Passport\PassportPayload;
+use MeRezaRezaei\Teleframe\Passport\PassportVerifiedClaims;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -23,20 +24,37 @@ use PHPUnit\Framework\TestCase;
  * The rule the refusals serve is one rule (2026-09-26): a CLAIM MAY CONFIRM
  * THE BOUND USER, NEVER SELECT ONE. So the resolver refuses a null session
  * outright and refuses a match whose row is not the session's user — including
- * when the claim is Telegram-vetted and the row is real.
+ * when the claim is Telegram-verified and the row is real.
+ *
+ * THE FIXTURES CHANGED SHAPE ON 2026-09-26, and the reason is the point of
+ * this suite after the audit. The claim is now built the way §6 says Telegram
+ * builds it — as the `EncryptedPassportElement` plaintext in
+ * `PassportData.data[]`, handed to
+ * `PassportPayload` as a `PassportVerifiedClaims`. The `payload()` helper used
+ * to write `['email' => ...]` into the DECRYPTED blob and
+ * `secure_data.email.address` into `secure_data`; per §5 the `Credentials`
+ * JSON is `{secure_data, nonce}` and `email` is not a §5 `secure_data` key at
+ * all, so those fixtures described a protocol that does not exist and the
+ * tests passed by agreeing with the implementation about it. The old shapes
+ * are kept below as NEGATIVE fixtures: they must now resolve null.
  */
 final class FieldIdentityResolverTest extends TestCase
 {
     /**
      * A payload as Telegram actually sends it: a host-issued nonce is always
-     * present (PassportPayload refuses the payload without one), and email /
-     * phone arrive as top-level readable scalars.
+     * present (PassportPayload refuses a payload without one), and the
+     * verified email / phone are the §6 element PLAINTEXT — an element in
+     * `PassportData.data[]` typed `email` / `phone_number` — beside that
+     * element's own encrypted `data`, and not inside `secure_data`.
      *
-     * @param  array<string, mixed>  $fields
+     * @param  array<string, string>  $claims  verified claims, wrapped into elements
      */
-    private static function payload(array $fields): PassportPayload
+    private static function payload(array $claims = []): PassportPayload
     {
-        return new PassportPayload(['nonce' => 'nonce-abc', ...$fields]);
+        return new PassportPayload(
+            ['nonce' => 'nonce-abc', 'secure_data' => ['personal_details' => ['first_name' => 'Ada']]],
+            PassportElementFactory::claims($claims),
+        );
     }
 
     /**
@@ -83,17 +101,20 @@ final class FieldIdentityResolverTest extends TestCase
             },
         );
 
-        $resolver->resolve(self::payload(['phone' => '+15551234567']), 42);
+        $resolver->resolve(self::payload(['phone_number' => '+15551234567']), 42);
 
         self::assertSame([['phone', '+15551234567']], $seen);
     }
 
-    public function test_a_payload_whose_vetted_and_plain_values_disagree_is_refused(): void
+    /**
+     * THE DEFECT, AS A FIXTURE. A payload whose only identity is a bare
+     * top-level `email` inside the DECRYPTED blob — a shape the previous
+     * implementation read and this one must not. Per §5 the `Credentials` JSON
+     * is `{secure_data, nonce}`, so there is no such field. The lookup must
+     * never be issued and nothing may resolve.
+     */
+    public function test_a_claim_inside_the_encrypted_blob_is_not_read(): void
     {
-        // The two surfaces are separate on purpose: plainValue() is Telegram's
-        // vetted secure_data list, toArray() is the raw decrypted shape. When
-        // they disagree the payload contradicts itself, so neither value is
-        // trustworthy and nothing is looked up.
         $calls = 0;
         $resolver = new FieldIdentityResolver(
             finder: function () use (&$calls): ?Model {
@@ -105,31 +126,57 @@ final class FieldIdentityResolverTest extends TestCase
 
         $resolved = $resolver->resolve(new PassportPayload([
             'nonce' => 'nonce-abc',
-            'secure_data' => ['email' => ['address' => 'vetted@example.com']],
-            'email' => 'different@example.com',
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
+            'email' => 'attacker@example.com',
         ]), 42);
 
-        self::assertNull($resolved, 'self-contradicting evidence must not resolve');
-        self::assertSame(0, $calls, 'and must not reach the lookup');
+        self::assertNull($resolved, 'a non-spec location is not an identity');
+        self::assertSame(0, $calls, 'and it must not even reach the lookup');
     }
 
-    public function test_a_vetted_value_is_used_even_when_no_plain_scalar_is_sent(): void
+    /**
+     * The same, for the OTHER non-spec location: `secure_data.email`. Per §5
+     * `email` is not a `secure_data` key at all, so an entry under it is not
+     * an identity this package may read — whatever the host's allow-list says.
+     */
+    public function test_a_secure_data_email_entry_is_not_read_as_an_identity(): void
     {
         $seen = [];
         $resolver = new FieldIdentityResolver(
             finder: function (string $column, string $value) use (&$seen): ?Model {
                 $seen[] = [$column, $value];
 
-                return null;
+                return self::user();
             },
         );
 
-        $resolver->resolve(new PassportPayload([
+        $resolved = $resolver->resolve(new PassportPayload([
             'nonce' => 'nonce-abc',
-            'secure_data' => ['email' => ['address' => 'vetted@example.com']],
-        ]), 42);
+            'secure_data' => ['email' => ['address' => 'attacker@example.com']],
+        ], PassportElementFactory::claims(['email' => 'real@example.com'])), 42);
 
-        self::assertSame([['email', 'vetted@example.com']], $seen);
+        // Only the §6 value is ever looked up: the secure_data entry is
+        // ignored entirely, not preferred, not compared.
+        self::assertInstanceOf(Model::class, $resolved);
+        self::assertSame([['email', 'real@example.com']], $seen);
+    }
+
+    public function test_a_secure_data_email_entry_alone_resolves_nothing(): void
+    {
+        $calls = 0;
+        $resolver = new FieldIdentityResolver(
+            finder: function () use (&$calls): ?Model {
+                $calls++;
+
+                return self::user();
+            },
+        );
+
+        self::assertNull($resolver->resolve(new PassportPayload([
+            'nonce' => 'nonce-abc',
+            'secure_data' => ['email' => ['address' => 'attacker@example.com']],
+        ]), 42));
+        self::assertSame(0, $calls);
     }
 
     public function test_a_payload_carrying_both_email_and_phone_is_refused(): void
@@ -147,7 +194,7 @@ final class FieldIdentityResolverTest extends TestCase
         );
 
         $resolved = $resolver->resolve(
-            self::payload(['email' => 'a@example.com', 'phone' => '+15551234567']),
+            self::payload(['email' => 'a@example.com', 'phone_number' => '+15551234567']),
             42,
         );
 
@@ -159,7 +206,7 @@ final class FieldIdentityResolverTest extends TestCase
     {
         $resolver = new FieldIdentityResolver(finder: fn (): ?Model => self::user());
 
-        self::assertNull($resolver->resolve(self::payload(['first_name' => 'ada']), 42));
+        self::assertNull($resolver->resolve(self::payload(), 42));
     }
 
     public function test_no_match_resolves_null_so_the_service_throws_loud(): void

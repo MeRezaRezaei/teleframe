@@ -202,15 +202,20 @@ final class PassportAnonymousLoginServiceTest extends TestCase
 
         $fingerprint = SessionFingerprint::of('session-a');
         $ticket = $pending->issue($fingerprint);
+        // §5: the blob holds the document types. §6: the verified email is the
+        // `PassportData` plaintext, beside the credentials.
         $credentials = $this->seal([
-            'secure_data' => ['email' => ['address' => 'x@y.test']],
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
             'nonce' => $ticket->nonce(),
         ], $pem['private'], $pem['public']);
 
         $update = [
             'message' => [
                 'from' => ['id' => 4242],
-                'passport_data' => ['credentials' => $credentials],
+                'passport_data' => PassportElementFactory::passportData(
+                    $credentials,
+                    ['email' => 'x@y.test'],
+                ),
             ],
         ];
 
@@ -240,15 +245,20 @@ final class PassportAnonymousLoginServiceTest extends TestCase
 
         $fingerprint = SessionFingerprint::of('session-a');
         $ticket = $pending->issue($fingerprint);
+        // §5: the blob holds the document types. §6: the verified email is the
+        // `PassportData` plaintext, beside the credentials.
         $credentials = $this->seal([
-            'secure_data' => ['email' => ['address' => 'x@y.test']],
+            'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
             'nonce' => $ticket->nonce(),
         ], $pem['private'], $pem['public']);
 
         $update = [
             'message' => [
                 'from' => ['id' => 4242],
-                'passport_data' => ['credentials' => $credentials],
+                'passport_data' => PassportElementFactory::passportData(
+                    $credentials,
+                    ['email' => 'x@y.test'],
+                ),
             ],
         ];
 

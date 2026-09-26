@@ -63,16 +63,20 @@ return [
 
        READ THIS BEFORE TRUSTING 'email'/'phone' HERE. They are not
        SecureValueTypes: per the normative reference §5, the `secure_data`
-       keys are the document types plus `personal_details`, and per §6 a
-       verified email/phone arrives as the PLAINTEXT `PassportData.email` /
-       `.phone_number` (Bot API) or `secureValue.plain_data` (MTProto) —
-       outside the encrypted blob. This package reads them from
-       `secure_data.email.address` / `secure_data.phone.phone_number`, which
-       real Telegram data does not populate, so email/phone login is
-       UNPROVEN against the live API (see docs/usage/passport.md §0). The
-       default is kept as-is so nothing that depends on it breaks; treat the
-       two entries as a placeholder for a location that still has to be
-       plumbed. */
+       keys are the 11 document types plus `personal_details` and nothing
+       else, and a payload carrying a `secure_data.email` / `secure_data.phone`
+       is REFUSED outright by the validator, whatever this list says.
+
+       They are kept here anyway, and deliberately so: `email` / `phone` are
+       this package's HOST-FACING names for the two verified identity claims —
+       they are the users-table column names the field resolver looks the value
+       up under, and they are the type names recorded in
+       `LoginResult::fieldsVerified` and the provenance rows. Dropping them
+       from the shipped default would silently change what a host's login
+       records say. The claim VALUE comes from the Telegram-verified §6
+       location — the plaintext `email` / `phone_number` field of the matching
+       `EncryptedPassportElement` in `PassportData.data` (Bot API) — never
+       from a `secure_data` key. */
     'allowed_types' => ['personal_details', 'email', 'phone'],
 
     /* Identity resolution: 'session' (default — the nonce-issued userId) |
