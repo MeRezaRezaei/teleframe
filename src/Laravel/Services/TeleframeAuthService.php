@@ -6,8 +6,11 @@ namespace MeRezaRezaei\Teleframe\Laravel\Services;
 
 use MeRezaRezaei\Teleframe\Bot\Services\BotAccountScope;
 use MeRezaRezaei\Teleframe\Core\Exceptions\DcMigrationException;
+use MeRezaRezaei\Teleframe\Core\Exceptions\Rpc\FloodWaitException;
+use MeRezaRezaei\Teleframe\Core\Exceptions\Rpc\PhoneCodeException;
 use MeRezaRezaei\Teleframe\Core\MTProto\SessionData;
 use MeRezaRezaei\Teleframe\Core\Services\UserAccountScope;
+use MeRezaRezaei\Teleframe\Laravel\Exceptions\ResendLimitExceededException;
 use RuntimeException;
 
 /**
@@ -16,9 +19,25 @@ use RuntimeException;
  */
 class TeleframeAuthService
 {
+    /**
+     * Resends allowed per login attempt (per service instance).
+     *
+     * Three is the point where resending is still worth trying: a code that
+     * expired while the operator was away, a code delivered to the wrong
+     * medium (call instead of SMS), and one misread expiry. Every further
+     * resend costs a real account rate budget (PHONE_NUMBER_FLOOD /
+     * FLOOD_WAIT_x) and Telegram burns the phone_code_hash after a couple of
+     * resends anyway, so the honest move past the cap is a fresh
+     * auth.sendCode — a full restart, not a loop.
+     */
+    public const MAX_RESENDS_PER_LOGIN = 3;
+
     protected TeleframeClient $client;
 
     protected bool $live;
+
+    /** Resends spent by resendCode() since this service was constructed. */
+    protected int $resendsUsed = 0;
 
     public function __construct(?TeleframeClient $client = null, bool $live = true)
     {
@@ -118,6 +137,64 @@ class TeleframeAuthService
     }
 
     /**
+     * Step 2, outcome-shaped: submit the code and report WHAT to do next
+     * instead of letting a PHONE_CODE_* / FLOOD_WAIT_x escape raw and strand
+     * the operator.
+     *
+     * Returns, never throws, for the two auth outcomes a human can act on:
+     *
+     *  - status=signed_in      → authorization + resends_remaining
+     *  - status=code_expired   → hash spent; resend_code()/resendCode() is the
+     *                            only move (and it is operator-consented)
+     *  - status=code_rejected  → PHONE_CODE_INVALID / PHONE_CODE_EMPTY:
+     *                            re-ask for the digits, do NOT resend
+     *  - status=flood_wait     → seconds; Telegram told us to stop asking
+     *
+     * Everything else (SESSION_PASSWORD_NEEDED → the 2FA step, DC migration,
+     * transport failures) still propagates, so the existing 2FA flow is
+     * untouched.
+     *
+     * @return array{status: string, authorization?: array<string, mixed>, resends_remaining: int, seconds?: int, error?: string}
+     */
+    public function attemptCodeSignIn(
+        UserAccountScope $user,
+        string $phone,
+        string $phoneCodeHash,
+        string $code
+    ): array {
+        try {
+            $res = $this->signInWithCode($user, $phone, $phoneCodeHash, $code);
+        } catch (PhoneCodeException $e) {
+            if ($e->isExpired()) {
+                return [
+                    'status' => 'code_expired',
+                    'resends_remaining' => $this->resendsRemaining(),
+                    'error' => $e->getMessage(),
+                ];
+            }
+
+            return [
+                'status' => 'code_rejected',
+                'resends_remaining' => $this->resendsRemaining(),
+                'error' => $e->getMessage(),
+            ];
+        } catch (FloodWaitException $e) {
+            return [
+                'status' => 'flood_wait',
+                'resends_remaining' => $this->resendsRemaining(),
+                'seconds' => $e->seconds,
+                'error' => $e->getMessage(),
+            ];
+        }
+
+        return [
+            'status' => 'signed_in',
+            'authorization' => $res,
+            'resends_remaining' => $this->resendsRemaining(),
+        ];
+    }
+
+    /**
      * Step 2: Submit phone verification code.
      *
      * @return array<string, mixed> auth.Authorization
@@ -140,6 +217,68 @@ class TeleframeAuthService
         }
 
         return $res;
+    }
+
+    /** Resends already spent in this login attempt. */
+    public function resendsUsed(): int
+    {
+        return $this->resendsUsed;
+    }
+
+    /** Resends still allowed before the cap refuses. */
+    public function resendsRemaining(): int
+    {
+        return max(0, self::MAX_RESENDS_PER_LOGIN - $this->resendsUsed);
+    }
+
+    /**
+     * The ONE resend path (auth.resendCode), and the only one.
+     *
+     * Deliberately never called from inside a retry loop by the package: the
+     * caller (CLI prompt, controller, Livewire action) must obtain explicit
+     * operator consent first. The cap is enforced HERE, not by the caller, so
+     * no caller can turn this into a loop.
+     *
+     * @return array{status: 'sent'|'restart_required', phone_code_hash?: string, resends_remaining: int, error?: string}
+     *
+     * @throws ResendLimitExceededException when the cap is spent
+     * @throws FloodWaitException when Telegram flood-protects the resend itself
+     */
+    public function resendCode(
+        UserAccountScope $user,
+        string $phone,
+        string $phoneCodeHash
+    ): array {
+        if ($this->resendsRemaining() <= 0) {
+            throw new ResendLimitExceededException($this->resendsUsed, self::MAX_RESENDS_PER_LOGIN);
+        }
+
+        try {
+            $res = $user->call('auth.resendCode', [
+                'phone_number' => $phone,
+                'phone_code_hash' => $phoneCodeHash,
+            ]);
+        } catch (PhoneCodeException $e) {
+            // Telegram itself refused the hash (PHONE_CODE_EXPIRED /
+            // PHONE_CODE_HASH_EMPTY — both are documented errors of
+            // auth.resendCode): no amount of resending will help, the login
+            // restarts from auth.sendCode.
+            return [
+                'status' => 'restart_required',
+                'resends_remaining' => $this->resendsRemaining(),
+                'error' => $e->getMessage(),
+            ];
+        }
+
+        $this->resendsUsed++;
+        $newHash = (string) ($res['phone_code_hash'] ?? $phoneCodeHash);
+
+        return [
+            'status' => 'sent',
+            'phone_code_hash' => $newHash,
+            'resends_remaining' => $this->resendsRemaining(),
+            'raw' => $res,
+        ];
     }
 
     /**

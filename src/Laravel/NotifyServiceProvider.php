@@ -8,6 +8,8 @@ use Illuminate\Contracts\Config\Repository;
 use Illuminate\Support\ServiceProvider;
 use MeRezaRezaei\Teleframe\Bot\Services\BotClient;
 use MeRezaRezaei\Teleframe\Laravel\Notify\ExceptionReporter;
+use MeRezaRezaei\Teleframe\Laravel\Notify\LaravelQueueNotificationQueue;
+use MeRezaRezaei\Teleframe\Notify\AmqpNotificationQueue;
 use MeRezaRezaei\Teleframe\Notify\CapabilityCheck;
 use MeRezaRezaei\Teleframe\Notify\CapabilityTable;
 use MeRezaRezaei\Teleframe\Notify\FacadeSupport;
@@ -23,21 +25,47 @@ use MeRezaRezaei\Teleframe\Notify\SyncNotificationQueue;
 use MeRezaRezaei\Teleframe\Notify\Topic;
 use MeRezaRezaei\Teleframe\Store\Schedules\NullSchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\Schedules\SchedulePublisher;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 use RuntimeException;
 
 /**
  * NotifyServiceProvider — self-contained wiring for the notification core
  * (design §2/§9/G9): config merge (teleframe.notify.*), facade accessor
- * binding (FacadeSupport::SERVICE_KEY), queue seam (sync default), null
- * schedule seam, and the CLI command. Registered via composer.json
- * extra.laravel.providers — deliberately NOT hooked into
- * TeleframeServiceProvider (parallel-session ownership, never-commit).
+ * binding (FacadeSupport::SERVICE_KEY), queue seam, null schedule seam, and
+ * the CLI command. Registered via composer.json extra.laravel.providers —
+ * deliberately NOT hooked into TeleframeServiceProvider (parallel-session
+ * ownership, never-commit).
+ *
+ * QUEUE POSTURE (this provider's default is the async one): the notification
+ * core is a queue — the owner asked for exactly that — so teleframe.notify.queue
+ * ships as 'auto', which resolves the best ASYNC transport the host actually
+ * has (its own Laravel queue; ext-amqp only when the operator named a broker)
+ * and never silently falls back to blocking the caller's request on a Telegram
+ * round-trip. 'sync' stays available as an explicit, documented opt-in, and
+ * the no-async-transport case degrades to it WITH a one-shot warning (or
+ * throws, under queue_fallback=throw).
  *
  * All container seams mirror the fixed teleclient.* convention; hosts
- * rebind any key (e.g. a real queue via the async driver, wave 2).
+ * rebind any key.
  */
 final class NotifyServiceProvider extends ServiceProvider
 {
+    /**
+     * Container seam: the RESOLVED notify-queue description as a plain array
+     * (not a driver) — ['configured' => …, 'resolved' => …, 'async' => bool,
+     * 'reason' => …, 'connection' => …, 'queue' => …, 'dead_letter' => …].
+     * Bound on the same resolve that builds the driver, so it always answers
+     * with the answer the container actually used. This is the discovery
+     * surface: `teleframe:notify work` prints the driver, and a health/doctor
+     * command can read this key (the Console module is owned elsewhere, so
+     * the seam — not a console edit — is what ships here).
+     */
+    public const QUEUE_REPORT_KEY = 'teleclient.notify.queue.report';
+
+    /** One inline-fallback warning per process, not one per resolve. */
+    private bool $warned = false;
+
     public function register(): void
     {
         $this->mergeConfigFrom(__DIR__.'/config/notify.php', 'teleframe.notify');
@@ -136,27 +164,347 @@ final class NotifyServiceProvider extends ServiceProvider
 
     private function registerQueue(Repository $config): void
     {
-        $this->app->bind(NotifyCommand::QUEUE_KEY, static function ($app) use ($config): NotificationQueueContract {
-            $driver = (string) ($config->get('teleframe.notify.queue') ?? 'sync');
+        $this->app->bind(NotifyCommand::QUEUE_KEY, function ($app) use ($config): NotificationQueueContract {
+            $configured = strtolower(trim((string) ($config->get('teleframe.notify.queue') ?? 'auto')));
+            $resolved = $this->resolveDriver($app, $config, $configured);
 
-            if ($driver === 'sync') {
-                // Inline default: enqueue runs the shared handle() path in
-                // the caller's process — correct ordering, zero infra. The
-                // lazy container resolve breaks the service↔queue cycle.
-                // (Statement body: `fn (): void => $expr` is a PHP fatal —
-                // an arrow function always returns its body expression.)
-                return new SyncNotificationQueue(
-                    static function (NotificationJob $job) use ($app): void {
-                        $app->make(NotifyCommand::SERVICE_KEY)->handle($job);
-                    },
-                );
-            }
+            // A value, not a driver: bound on the same resolve that built the
+            // driver, so the report always states what the container used.
+            $this->app->instance(self::QUEUE_REPORT_KEY, $resolved['report']);
 
-            if ($driver === 'amqp') {
-                throw new RuntimeException('teleframe.notify.queue=amqp needs the wave-2 AmqpNotificationQueue (durable tframe.notify) — sync is the shipped default.');
-            }
-
-            throw new RuntimeException("unknown notify queue driver \"{$driver}\" — expected sync|amqp.");
+            return $resolved['driver'];
         });
+    }
+
+    /**
+     * Driver selection — the fix. The shipped default (`auto`) is the ASYNC
+     * posture, not inline. `auto` takes the best async transport the host
+     * actually has and never silently degrades:
+     *
+     *   1. the host's own queue connection is async (anything but `sync`, on
+     *      teleframe.notify.queue_connection or falling back to the host's
+     *      `queue.default`) → LaravelQueueNotificationQueue.
+     *      illuminate/queue ships with laravel/framework and its `database`
+     *      driver needs a TABLE, not a broker, so a stock install that set
+     *      QUEUE_CONNECTION=database (what the Laravel installer writes) is
+     *      queue-shaped with zero new infrastructure.
+     *   2. ext-amqp loaded AND the operator named a broker (TELEFRAME_NOTIFY_AMQP_HOST
+     *      set) → AmqpNotificationQueue (durable tframe.notify + tframe.notify.dl).
+     *      Both halves matter: a machine that merely HAS ext-amqp must not
+     *      start publishing to a broker nobody runs.
+     *   3. nothing async configured → teleframe.notify.queue_fallback:
+     *      'sync' (default) keeps notifications working inline, ONCE, with a
+     *      loud warning; 'throw' is the strict opt-in for a host that must not
+     *      block. Never a silent inline block.
+     *
+     * `laravel` and `amqp` force a driver (loud when unusable); `sync` remains
+     * the explicit, documented opt-in inline path.
+     *
+     * @return array{driver: NotificationQueueContract, report: array<string, mixed>}
+     */
+    private function resolveDriver(mixed $app, Repository $config, string $configured): array
+    {
+        if ($configured === '' || $configured === 'auto') {
+            $laravel = $this->laravelDriver($app, $config);
+            if ($laravel['driver'] instanceof NotificationQueueContract) {
+                return [
+                    'driver' => $laravel['driver'],
+                    'report' => $this->report('auto', 'laravel', $laravel['driver'], $laravel['connection'], $laravel['reason']),
+                ];
+            }
+
+            if ($this->amqpUsable($config)) {
+                return $this->amqp($app, $config, 'auto', 'auto selected ext-amqp (extension loaded, a broker host is configured)');
+            }
+
+            return $this->fallback($app, $config, $laravel['reason']);
+        }
+
+        if ($configured === 'laravel') {
+            $laravel = $this->laravelDriver($app, $config, required: true);
+
+            /** @var NotificationQueueContract $driver */
+            $driver = $laravel['driver'];
+
+            return [
+                'driver' => $driver,
+                'report' => $this->report('laravel', 'laravel', $driver, $laravel['connection'], $laravel['reason']),
+            ];
+        }
+
+        if ($configured === 'amqp') {
+            return $this->amqp($app, $config, 'amqp', 'amqp requested explicitly');
+        }
+
+        if ($configured === 'sync') {
+            return [
+                'driver' => $this->sync($app),
+                'report' => $this->report('sync', 'sync', null, null, 'inline opt-in: teleframe.notify.queue=sync'),
+            ];
+        }
+
+        throw new RuntimeException("unknown notify queue driver \"{$configured}\" — expected auto|laravel|amqp|sync.");
+    }
+
+    /**
+     * Inline delivery: enqueue runs the shared handle() path in the caller's
+     * process. Still a legitimate choice (CLI probes, ordering-sensitive
+     * scripts) — it is simply no longer what a host gets by accident. The lazy
+     * container resolve breaks the service↔queue cycle.
+     * (Statement body: `fn (): void => $expr` is a PHP fatal — an arrow
+     * function always returns its body expression.)
+     */
+    private function sync(mixed $app): SyncNotificationQueue
+    {
+        return new SyncNotificationQueue(
+            static function (NotificationJob $job) use ($app): void {
+                $app->make(NotifyCommand::SERVICE_KEY)->handle($job);
+            },
+        );
+    }
+
+    /**
+     * The host's own Laravel queue, when it is async. `required: true` is the
+     * `queue=laravel` opt-in: unusable is a loud RuntimeException, never a
+     * silent slide back to inline.
+     *
+     * @return array{driver: ?NotificationQueueContract, connection: ?string, reason: string}
+     */
+    private function laravelDriver(mixed $app, Repository $config, bool $required = false): array
+    {
+        $named = trim((string) ($config->get('teleframe.notify.queue_connection') ?? ''));
+        $connection = $named !== '' ? $named : (string) ($config->get('queue.default') ?? 'sync');
+        $driver = (string) ($config->get("queue.connections.{$connection}.driver") ?? 'sync');
+        $queue = (string) ($config->get('teleframe.notify.queue_name') ?? LaravelQueueNotificationQueue::QUEUE);
+
+        if (! $app->bound('queue')) {
+            return $this->laravelUnavailable($required, 'the host app has no queue service (illuminate/queue is not registered)');
+        }
+
+        if ($driver === '' || $driver === 'sync') {
+            return $this->laravelUnavailable(
+                $required,
+                "queue connection \"{$connection}\" is sync (set QUEUE_CONNECTION=database/redis/sqs, or teleframe.notify.queue_connection)"
+            );
+        }
+
+        return [
+            'driver' => new LaravelQueueNotificationQueue($app->make('queue'), $connection, $queue),
+            'connection' => $connection,
+            'reason' => "the host queue connection \"{$connection}\" is async ({$driver}), queue \"{$queue}\"",
+        ];
+    }
+
+    /**
+     * @return array{driver: null, connection: null, reason: string}
+     */
+    private function laravelUnavailable(bool $required, string $reason): array
+    {
+        if ($required) {
+            throw new RuntimeException(
+                'teleframe.notify.queue=laravel selected but '.$reason
+                .' — point teleframe.notify.queue_connection at an async connection, or use queue=auto.'
+            );
+        }
+
+        return ['driver' => null, 'connection' => null, 'reason' => $reason];
+    }
+
+    /**
+     * AMQP over a lazily-built ext-amqp adapter. The adapter is anonymous on
+     * purpose: AmqpNotificationQueue is broker-agnostic by design and this
+     * package must not grow a hard ext-amqp dependency, so the only place the
+     * ext-amqp classes are named is inside a factory that runs on first
+     * enqueue/consume — never at register, never at construction.
+     *
+     * @return array{driver: NotificationQueueContract, report: array<string, mixed>}
+     */
+    private function amqp(mixed $app, Repository $config, string $configured, string $reason): array
+    {
+        if (! class_exists('AMQPConnection')) {
+            throw new RuntimeException(
+                'teleframe.notify.queue=amqp selected but ext-amqp is not loaded — install ext-amqp, '
+                .'or use queue=laravel (the host queue) / queue=auto.'
+            );
+        }
+
+        $options = [
+            'host' => (string) ($config->get('teleframe.notify.amqp.host') ?? '127.0.0.1'),
+            'port' => (int) ($config->get('teleframe.notify.amqp.port') ?? 5672),
+            'vhost' => (string) ($config->get('teleframe.notify.amqp.vhost') ?? '/'),
+            'user' => (string) ($config->get('teleframe.notify.amqp.user') ?? 'guest'),
+            'pass' => (string) ($config->get('teleframe.notify.amqp.password') ?? 'guest'),
+        ];
+
+        $driver = new AmqpNotificationQueue(function () use ($options): object {
+            $connection = new \AMQPConnection($options);
+            $connection->connect();
+
+            $channel = new \AMQPChannel($connection);
+            $exchange = new \AMQPExchange($channel);
+            $exchange->setName(AmqpNotificationQueue::EXCHANGE);
+            $exchange->setType(AMQP_EX_TYPE_TOPIC);
+            $exchange->declareExchange();
+
+            $queue = new \AMQPQueue($channel);
+            $queue->setName(AmqpNotificationQueue::QUEUE);
+            $queue->setFlags(AMQP_DURABLE);
+            $queue->declareQueue();
+            $queue->bind(AmqpNotificationQueue::EXCHANGE, AmqpNotificationQueue::ROUTING_KEY);
+
+            $dead = new \AMQPQueue($channel);
+            $dead->setName(AmqpNotificationQueue::DEAD_LETTER);
+            $dead->setFlags(AMQP_DURABLE);
+            $dead->declareQueue();
+
+            return new class($queue, $dead)
+            {
+                public function __construct(
+                    private readonly \AMQPQueue $queue,
+                    private readonly \AMQPQueue $dead,
+                ) {}
+
+                public function publish(string $message): void
+                {
+                    // Durable queue + persistent delivery (delivery_mode 2),
+                    // the AmqpUploadQueue wire convention. ext-amqp's
+                    // AMQPQueue::publish() takes the body as a STRING plus
+                    // properties — AMQPMessage is a php-amqplib class, and
+                    // php-amqplib is not a dependency of this package, so the
+                    // message object is never constructed here.
+                    $this->queue->publish($message, AmqpNotificationQueue::ROUTING_KEY, \AMQP_NOPARAM, [
+                        'content_type' => 'application/json',
+                        'delivery_mode' => 2,
+                    ]);
+                }
+
+                public function publishDead(string $message): void
+                {
+                    // Dead-letter the raw body: the dead queue is declared
+                    // but not bound, so it takes a direct publish.
+                    $this->dead->publish($message, '', \AMQP_NOPARAM, [
+                        'content_type' => 'application/json',
+                        'delivery_mode' => 2,
+                    ]);
+                }
+
+                public function get(): ?array
+                {
+                    $envelope = $this->queue->get();
+
+                    // ext-amqp AMQPQueue::get() returns ?AMQPEnvelope (null on
+                    // an empty queue) — the php-amqplib `false` sentinel does
+                    // not exist on this transport.
+                    if ($envelope === null) {
+                        return null;
+                    }
+
+                    return ['body' => $envelope->getBody(), 'delivery_tag' => $envelope->getDeliveryTag()];
+                }
+
+                public function ack(int|string $deliveryTag): void
+                {
+                    // Manual ack AFTER the handler ran (finally-ack in the
+                    // driver): the broker must not redeliver the same envelope.
+                    $this->queue->ack((int) $deliveryTag);
+                }
+            };
+        });
+
+        return [
+            'driver' => $driver,
+            'report' => $this->report($configured, 'amqp', $driver, null, $reason),
+        ];
+    }
+
+    /**
+     * No async transport anywhere: the queue_fallback decision. 'sync' keeps
+     * notifications WORKING and says so once, loudly — an inline logger with
+     * no warning is the defect this change exists to remove. 'throw' is the
+     * strict opt-in for a host that must never block a request.
+     *
+     * @return array{driver: NotificationQueueContract, report: array<string, mixed>}
+     */
+    private function fallback(mixed $app, Repository $config, string $why): array
+    {
+        $fallback = strtolower(trim((string) ($config->get('teleframe.notify.queue_fallback') ?? 'sync')));
+
+        if ($fallback === 'throw') {
+            throw new RuntimeException(
+                'teleframe.notify.queue=auto found no async transport ('.$why
+                .') and teleframe.notify.queue_fallback=throw forbids the inline fallback — '
+                .'configure a queue (QUEUE_CONNECTION=database) or set the fallback to sync.'
+            );
+        }
+
+        if ($fallback !== 'sync') {
+            throw new RuntimeException("unknown notify queue fallback \"{$fallback}\" — expected sync|throw.");
+        }
+
+        $this->warnOnce(
+            $app,
+            'teleframe notify: no async queue transport found, so notifications are being sent INLINE in the caller\'s process '
+            ."({$why}). Every log line now costs a blocking Telegram round-trip on the host's request. "
+            .'Fix: set QUEUE_CONNECTION=database (a table, not a broker) or point teleframe.notify.queue_connection at an async '
+            .'connection; teleframe.notify.queue_fallback=throw turns this into a hard error instead.'
+        );
+
+        return [
+            'driver' => $this->sync($app),
+            'report' => $this->report('auto', 'sync', null, null, 'no async transport ('.$why.') — inline fallback, warned once'),
+        ];
+    }
+
+    /**
+     * ext-amqp BOTH loaded and aimed: an extension that merely exists on the
+     * box is not a broker somebody runs. Naming a host is the operator saying
+     * "this one is mine" (the shipped 127.0.0.1/guest is a local-dev default
+     * and does not count as naming).
+     */
+    private function amqpUsable(Repository $config): bool
+    {
+        if (! class_exists('AMQPConnection') || ! class_exists('AMQPChannel') || ! class_exists('AMQPQueue')) {
+            return false;
+        }
+
+        $host = trim((string) ($config->get('teleframe.notify.amqp.host') ?? ''));
+
+        return $host !== '' && $host !== '127.0.0.1' && $host !== 'localhost';
+    }
+
+    /**
+     * The discovery surface: what was asked for, what was built, whether it is
+     * async, and why. `teleframe:notify work` prints the driver; a doctor
+     * command can read self::QUEUE_REPORT_KEY and print this array verbatim.
+     *
+     * @return array<string, mixed>
+     */
+    private function report(string $configured, string $resolved, ?NotificationQueueContract $driver, ?string $connection, string $reason): array
+    {
+        return [
+            'configured' => $configured,
+            'resolved' => $resolved,
+            'async' => $driver?->isAsync() ?? false,
+            'reason' => $reason,
+            'connection' => $connection,
+            'queue' => $resolved === 'laravel' ? LaravelQueueNotificationQueue::QUEUE : null,
+            'dead_letter' => $driver?->deadLetterName() ?? SyncNotificationQueue::DEAD_LETTER,
+        ];
+    }
+
+    /**
+     * One warning per process, through the host's PSR-3 logger when there is
+     * one (a bare install without a logger binding still gets its driver — the
+     * warning is best-effort, the behaviour is not).
+     */
+    private function warnOnce(mixed $app, string $message): void
+    {
+        if ($this->warned) {
+            return;
+        }
+        $this->warned = true;
+
+        $logger = $app->bound(LoggerInterface::class) ? $app->make(LoggerInterface::class) : new NullLogger;
+        $logger->warning($message);
     }
 }

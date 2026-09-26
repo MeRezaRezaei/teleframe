@@ -192,7 +192,6 @@ final class PassportLoginService
         //     comes from the nonce, so the session that presents it has to
         //     be the session the nonce was issued to.
         if ($sessionUserId !== null
-            && $consumedUserId !== null
             && $sessionUserId !== $consumedUserId
         ) {
             throw new PassportLoginException(

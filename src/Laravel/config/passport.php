@@ -66,4 +66,24 @@ return [
 
     /* Optional SRP/2FA re-confirm via the callable chain (G5). Off = skip. */
     'require_password_confirmation' => (bool) env('TELEFRAME_PASSPORT_REQUIRE_PASSWORD', false),
+
+    /*
+    | The Telegram-side handshake the HTTP login surface hands back from
+    | `GET/POST /teleframe/passport/start` (see PassportController): the
+    | bot that asks, the scope it asks for, and the public key it signs
+    | with. NONE of these is a credential — the bot identity and the RSA
+    | PUBLIC key are public; the private half never leaves PassportKeyLoader.
+    |
+    | With bot_username set, `start` also returns a ready-to-open
+    | https://t.me/<bot>?start=<nonce> deep link the host can drop on a
+    | login page, so no glue code is needed to start the journey.
+    */
+    'bot_id' => (int) env('TELEFRAME_PASSPORT_BOT_ID', 0),
+    'bot_username' => (string) env('TELEFRAME_PASSPORT_BOT_USERNAME', ''),
+    'scope' => ['personal_details', 'email', 'phone'],
+    'public_key' => (string) env('TELEFRAME_PASSPORT_PUBLIC_KEY', ''),
+
+    /* Where the callback sends the user after a successful login. '' = the
+       callback answers JSON/HTML and the host decides. */
+    'success_redirect' => (string) env('TELEFRAME_PASSPORT_SUCCESS_REDIRECT', ''),
 ];

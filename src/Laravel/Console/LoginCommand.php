@@ -5,12 +5,17 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Laravel\Console;
 
 use Illuminate\Console\Command;
+use Illuminate\Support\Str;
+use MeRezaRezaei\Teleframe\Core\Exceptions\Rpc\FloodWaitException;
 use MeRezaRezaei\Teleframe\Core\Exceptions\TelegramException;
 use MeRezaRezaei\Teleframe\Core\MTProto\SessionData;
-use MeRezaRezaei\Teleframe\Laravel\Services\TeleframeAuthService;
+use MeRezaRezaei\Teleframe\Core\Support\EnvFile;
 use MeRezaRezaei\Teleframe\Core\Support\TerminalQr;
+use MeRezaRezaei\Teleframe\Laravel\Exceptions\ResendLimitExceededException;
+use MeRezaRezaei\Teleframe\Laravel\Services\TeleframeAuthService;
 use MeRezaRezaei\Teleframe\Vault\TelegramAccount;
 use MeRezaRezaei\Teleframe\Vault\TelegramApp;
+
 use function Laravel\Prompts\password;
 use function Laravel\Prompts\select;
 use function Laravel\Prompts\text;
@@ -53,6 +58,7 @@ class LoginCommand extends Command
 
         if (empty($apiId) || empty($apiHash)) {
             $this->components->error('API ID and API Hash are required to establish an MTProto session.');
+
             return self::FAILURE;
         }
 
@@ -70,16 +76,16 @@ class LoginCommand extends Command
             'Select Authentication Method',
             [
                 'phone' => '📱 User Account: Phone Number & Verification Code',
-                'qr'    => '📷 User Account: Scan QR Code with Telegram App',
-                'bot'   => '🤖 Bot Account: High-Speed MTProto Bot Token',
+                'qr' => '📷 User Account: Scan QR Code with Telegram App',
+                'bot' => '🤖 Bot Account: High-Speed MTProto Bot Token',
             ],
             default: 'phone'
         );
 
         return match ($choice) {
             'phone' => $this->handlePhoneLogin($authService, $apiId, $apiHash, $dcId),
-            'qr'    => $this->handleQrLogin($authService, $apiId, $apiHash, $dcId),
-            'bot'   => $this->handleBotLogin($authService, $apiId, $apiHash, $dcId),
+            'qr' => $this->handleQrLogin($authService, $apiId, $apiHash, $dcId),
+            'bot' => $this->handleBotLogin($authService, $apiId, $apiHash, $dcId),
             default => self::FAILURE,
         };
     }
@@ -89,14 +95,15 @@ class LoginCommand extends Command
         $phone = (string) ($this->option('phone') ?: text(
             'Phone number (international)',
             placeholder: '+989123456789',
-            validate: fn (string $v) => (\Illuminate\Support\Str::startsWith($v, '+') && strlen($v) > 8 && strspn(substr($v, 1), '0123456789') === strlen($v) - 1) ? null : 'Use full international format, e.g. +989123456789.'
+            validate: fn (string $v) => (Str::startsWith($v, '+') && strlen($v) > 8 && strspn(substr($v, 1), '0123456789') === strlen($v) - 1) ? null : 'Use full international format, e.g. +989123456789.'
         ));
         if (empty($phone)) {
             $this->components->error('Phone number cannot be empty.');
+
             return self::FAILURE;
         }
 
-        $this->components->task('Connecting to Telegram DC ' . $dcId . ' and requesting login code...', function () {
+        $this->components->task('Connecting to Telegram DC '.$dcId.' and requesting login code...', function () {
             return true;
         });
 
@@ -105,23 +112,108 @@ class LoginCommand extends Command
             $user = $result['user'];
             $session = $result['session'];
             $phoneCodeHash = $result['phone_code_hash'];
+        } catch (FloodWaitException $e) {
+            return $this->floodWaitFailure($e);
+        } catch (TelegramException $e) {
+            $this->components->error('Login failed: '.$e->getMessage());
 
-            $this->components->info('Verification code sent to your Telegram app or SMS.');
+            return self::FAILURE;
+        }
+
+        $this->components->info('Verification code sent to your Telegram app or SMS.');
+
+        // Bounded by the service resend cap: each extra attempt costs one
+        // consented auth.resendCode, never an automatic retry. A stale code
+        // ends the loop instead of looping for a fresh one.
+        for ($attempt = 0; $attempt <= TeleframeAuthService::MAX_RESENDS_PER_LOGIN; $attempt++) {
             $code = text('Login code', required: true);
 
             try {
-                $authService->signInWithCode($user, $phone, $phoneCodeHash, $code);
-                return $this->finalizeLogin($session, 'TELEGRAM_USER_SESSION', 'User Account');
+                $outcome = $authService->attemptCodeSignIn($user, $phone, $phoneCodeHash, $code);
             } catch (TelegramException $e) {
                 if (str_contains($e->getMessage(), 'SESSION_PASSWORD_NEEDED')) {
                     return $this->handle2faStep($authService, $user, $session, 'TELEGRAM_USER_SESSION', 'User Account');
                 }
+                if ($e instanceof FloodWaitException) {
+                    return $this->floodWaitFailure($e);
+                }
                 throw $e;
             }
-        } catch (TelegramException $e) {
-            $this->components->error('Login failed: ' . $e->getMessage());
-            return self::FAILURE;
+
+            if ($outcome['status'] === 'signed_in') {
+                return $this->finalizeLogin($session, 'TELEGRAM_USER_SESSION', 'User Account');
+            }
+
+            if ($outcome['status'] === 'flood_wait') {
+                $this->components->error('Telegram flood protection: wait '.$outcome['seconds'].' second(s) before signing in again.');
+                $this->components->warn('No code was resent. Re-run teleframe:login when the wait is over.');
+
+                return self::FAILURE;
+            }
+
+            if ($outcome['status'] === 'code_rejected') {
+                $this->components->error((string) $outcome['error']);
+
+                return self::FAILURE;
+            }
+
+            // status = code_expired: the code Telegram sent is spent.
+            $this->components->warn((string) $outcome['error']);
+
+            if ($authService->resendsRemaining() <= 0) {
+                $this->components->error(
+                    'Refusing to resend: '.$authService->resendsUsed().' of '.TeleframeAuthService::MAX_RESENDS_PER_LOGIN
+                    .' resends already used in this login attempt. A new code needs a fresh teleframe:login run (auth.sendCode).'
+                );
+
+                return self::FAILURE;
+            }
+
+            if (! $this->confirm(
+                'Send a new code now? (resend '.($authService->resendsUsed() + 1).' of '.TeleframeAuthService::MAX_RESENDS_PER_LOGIN.')',
+                false
+            )) {
+                $this->components->error('Login aborted at your request; no further codes were sent.');
+
+                return self::FAILURE;
+            }
+
+            try {
+                $resend = $authService->resendCode($user, $phone, $phoneCodeHash);
+            } catch (ResendLimitExceededException $e) {
+                $this->components->error($e->getMessage());
+
+                return self::FAILURE;
+            } catch (FloodWaitException $e) {
+                return $this->floodWaitFailure($e);
+            }
+
+            if ($resend['status'] !== 'sent') {
+                $this->components->error('Telegram refused the resend: '.(string) $resend['error']);
+                $this->components->warn('Re-run teleframe:login to request a brand new code (auth.sendCode).');
+
+                return self::FAILURE;
+            }
+
+            $phoneCodeHash = (string) $resend['phone_code_hash'];
+            $this->components->info('New code sent. Enter it below.');
         }
+
+        $this->components->error('Login gave up after '.TeleframeAuthService::MAX_RESENDS_PER_LOGIN.' resends. Re-run teleframe:login for a fresh code.');
+
+        return self::FAILURE;
+    }
+
+    /**
+     * Flood waits are reported with the seconds Telegram demanded and nothing
+     * is retried or resent — the wait is the operator's to observe.
+     */
+    protected function floodWaitFailure(FloodWaitException $e): int
+    {
+        $this->components->error('Telegram flood protection: wait '.$e->seconds.' second(s) before trying again.');
+        $this->components->warn('No code was resent. Re-run teleframe:login once the wait is over.');
+
+        return self::FAILURE;
     }
 
     protected function handleQrLogin(TeleframeAuthService $authService, int $apiId, string $apiHash, int $dcId): int
@@ -134,8 +226,8 @@ class LoginCommand extends Command
             $loginUrl = $qrRes['url'];
 
             $this->line(TerminalQr::renderOrUrl($loginUrl));
-            $this->components->info("1. Open Telegram on your phone -> Settings -> Devices -> Link Desktop Device.");
-            $this->components->info("2. Scan the QR code above or open link: " . $loginUrl);
+            $this->components->info('1. Open Telegram on your phone -> Settings -> Devices -> Link Desktop Device.');
+            $this->components->info('2. Scan the QR code above or open link: '.$loginUrl);
 
             $this->components->task('Waiting for QR code confirmation in Telegram...', function () {
                 return true;
@@ -143,16 +235,18 @@ class LoginCommand extends Command
 
             return $this->finalizeLogin($session, 'TELEGRAM_USER_SESSION', 'User Account (QR)');
         } catch (TelegramException $e) {
-            $this->components->error('QR Login failed: ' . $e->getMessage());
+            $this->components->error('QR Login failed: '.$e->getMessage());
+
             return self::FAILURE;
         }
     }
 
     protected function handleBotLogin(TeleframeAuthService $authService, int $apiId, string $apiHash, int $dcId): int
     {
-        $botToken = (string)(config('teleframe.bot_token') ?: text('Bot token (from @BotFather)', placeholder: '123456:ABC-DEF...', required: true));
+        $botToken = (string) (config('teleframe.bot_token') ?: text('Bot token (from @BotFather)', placeholder: '123456:ABC-DEF...', required: true));
         if (empty($botToken)) {
             $this->components->error('Bot token is required.');
+
             return self::FAILURE;
         }
 
@@ -160,6 +254,7 @@ class LoginCommand extends Command
         $this->components->task('Authenticating Bot on MTProto core Data Center...', function () use ($authService, $botToken, $apiId, $apiHash, $dcId, &$session) {
             $loginRes = $authService->loginBot($botToken, $apiId, $apiHash, $dcId);
             $session = $loginRes['session'];
+
             return true;
         });
 
@@ -175,7 +270,7 @@ class LoginCommand extends Command
         $this->components->warn('🔒 Two-Step Verification (2FA Cloud Password) is enabled on this account.');
         $password = password('2FA Cloud Password');
 
-        $authService->check2faPassword($userScope, (string)$password);
+        $authService->check2faPassword($userScope, (string) $password);
 
         return $this->finalizeLogin($session, $envKey, $label);
     }
@@ -193,9 +288,9 @@ class LoginCommand extends Command
             ['Property', 'Value'],
             [
                 ['Account Type', $accountType],
-                ['Data Center', 'DC ' . $session->dcId],
-                ['AuthKey Length', strlen($session->authKey) . ' bytes'],
-                ['Session String', substr($sessionString, 0, 24) . '...' . substr($sessionString, -12)],
+                ['Data Center', 'DC '.$session->dcId],
+                ['AuthKey Length', strlen($session->authKey).' bytes'],
+                ['Session String', substr($sessionString, 0, 24).'...'.substr($sessionString, -12)],
             ]
         );
 
@@ -205,7 +300,7 @@ class LoginCommand extends Command
         $this->newLine();
 
         if ($this->confirm("Would you like to save this session to your .env file as {$envKey}?", true)) {
-            \MeRezaRezaei\Teleframe\Core\Support\EnvFile::upsert(base_path('.env'), $envKey, $sessionString);
+            EnvFile::upsert(base_path('.env'), $envKey, $sessionString);
             $this->components->info("Saved to .env as {$envKey}.");
         }
 
@@ -232,7 +327,7 @@ class LoginCommand extends Command
         try {
             $app = TelegramApp::query()->where('label', $label)->first();
         } catch (\Throwable $e) {
-            $this->components->error('Vault unreachable (run migrations first): ' . $e->getMessage());
+            $this->components->error('Vault unreachable (run migrations first): '.$e->getMessage());
 
             return false;
         }
@@ -280,7 +375,7 @@ class LoginCommand extends Command
             $account->save();
             $this->components->info("Session stored in vault account '{$label}' (encrypted).");
         } catch (\Throwable $e) {
-            $this->components->warn('Vault store skipped (migrations not run?): ' . $e->getMessage());
+            $this->components->warn('Vault store skipped (migrations not run?): '.$e->getMessage());
         }
     }
 }

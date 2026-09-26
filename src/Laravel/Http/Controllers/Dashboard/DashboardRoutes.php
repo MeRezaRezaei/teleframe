@@ -93,6 +93,16 @@ final class DashboardRoutes
             $router->post('telegram/start', [TelegramLoginController::class, 'start'])->name('teleframe.telegram.start');
             $router->post('telegram/verify', [TelegramLoginController::class, 'verify'])->name('teleframe.telegram.verify');
             $router->post('telegram/password', [TelegramLoginController::class, 'password'])->name('teleframe.telegram.password');
+
+            // Telegram Passport login (the HTTP half of the passport engine).
+            // Same group middleware as everything else, so the host's own
+            // `auth` guard applies: a passport login can only be STARTED from
+            // an authenticated Laravel session, which is what the one-time
+            // nonce is bound to. The callback stays in the group on purpose —
+            // the credentials are tied to the session that started the trip.
+            $router->get('passport', [PassportController::class, 'show'])->name('teleframe.passport.show');
+            $router->match(['get', 'post'], 'passport/start', [PassportController::class, 'start'])->name('teleframe.passport.start');
+            $router->match(['get', 'post'], 'passport/callback', [PassportController::class, 'callback'])->name('teleframe.passport.callback');
         });
 
         // Fluent ->name() mutates the route AFTER it lands in the collection,

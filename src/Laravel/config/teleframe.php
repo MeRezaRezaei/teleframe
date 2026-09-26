@@ -38,7 +38,9 @@ use MeRezaRezaei\Teleframe\Schema\Generator\SchemaRegenerator;
  *   for teleframe:backup — 'memory' (default; offline) or 'telegram'
  *   (real private-channel vault via daemon.accounts). 'account' is the
  *   daemon.accounts account_id the telegram driver resolves its session
- *   through. 'chunk_size' is the content-addressed chunk split (4 MiB).
+ *   through. 'chunk_size' is the content-addressed chunk split, in BYTES
+ *   (4194304 = 4 MiB; a dedup granularity, NOT a Telegram document cap —
+ *   the 2/4 GiB document cap belongs to teleframe.tstore / ChunkPlanner).
  *   Each set in 'sets' lists 'paths' (files/directories, walked
  *   recursively) and substring 'excludes'.
  */
@@ -328,11 +330,29 @@ return [
     |--------------------------------------------------------------------------
     | Backup (encrypted channel vaults)
     |--------------------------------------------------------------------------
+    | 'chunk_size' is in BYTES and is the content-addressed dedup chunk for
+    | teleframe:backup. The default 4194304 is 4 MiB (4 * 1024 * 1024) — the
+    | nearest round number to a quarter of 16 MiB — and it is a DEDUP
+    | GRANULARITY, not a Telegram document cap: a one-line edit re-uploads
+    | one chunk rather than a whole file.
+    |
+    | It is deliberately NOT the owner's "4 gig chunks" figure
+    | (verbatim 2026-09-24:40). That capability is TStore's
+    | teleframe.tstore path, which chunks into real 4 GiB documents via
+    | Store\ChunkPlanner (PREMIUM_CAP = 512 KiB * 8000; 2 GiB free /
+    | 4 GiB premium). It cannot apply here: each backup chunk is uploaded as
+    | ONE whole Telegram message, so message count equals chunk count no
+    | matter what this is set to, and this path buffers each file whole
+    | rather than streaming it. See BackupRunner::DEFAULT_CHUNK_SIZE.
+    |
+    | The only hard ceiling is Telegram's document cap, read from
+    | Store\ChunkPlanner::PREMIUM_CAP (4 GiB) at run time — never restated
+    | as a literal here, so the two modules cannot drift apart.
     */
     'backup' => [
         'driver' => env('TELEFRAME_BACKUP_DRIVER', 'memory'),
         'account' => env('TELEFRAME_BACKUP_ACCOUNT'),
-        'chunk_size' => env('TELEFRAME_BACKUP_CHUNK_SIZE', 4194304),
+        'chunk_size' => env('TELEFRAME_BACKUP_CHUNK_SIZE', 4194304), // bytes; 4 MiB — see the section note above
         'sets' => [
             'default' => [
                 'paths' => [

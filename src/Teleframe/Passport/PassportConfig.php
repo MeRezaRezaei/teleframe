@@ -104,6 +104,103 @@ final class PassportConfig
     }
 
     /**
+     * Whether the host DEMANDS that a claim-based identity be verified before
+     * it is trusted (default false).
+     *
+     * This is the switch that was a promise rather than a check: the provider
+     * only ever read it to refuse building a FieldIdentityResolver without it,
+     * and nothing on the login path read it at all. It is now consulted by
+     * `PassportLoginService` — see `identityRestsOnUnverifiedField()` for the
+     * exact refusal condition.
+     *
+     * Two distinct meanings, deliberately kept apart:
+     *  - TRUE  = "I require proof" → a login whose identity rests on a field
+     *    Telegram did NOT put in its vetted `secure_data` list is REFUSED.
+     *    The host has demanded verification, so an unverified claim is not
+     *    good enough to log anyone in.
+     *  - FALSE = the shipped default: field-mode stays the host's own
+     *    responsibility, and session mode (the default lookup) is untouched
+     *    because it binds to an already-authenticated session, not a claim.
+     */
+    public function requireVerified(): bool
+    {
+        return (bool) ($this->config['require_verified'] ?? false);
+    }
+
+    /** users-table column field mode compares a payload `email` against. */
+    public function emailColumn(): string
+    {
+        $column = (string) ($this->config['email_column'] ?? '');
+
+        return $column === '' ? 'email' : $column;
+    }
+
+    /** users-table column field mode compares a payload `phone` against. */
+    public function phoneColumn(): string
+    {
+        $column = (string) ($this->config['phone_column'] ?? '');
+
+        return $column === '' ? 'phone' : $column;
+    }
+
+    /**
+     * The bot's own Telegram user id (0 = unconfigured) — the `bot_id`
+     * `requestPassport` needs. Public identity, never a credential.
+     */
+    public function botId(): int
+    {
+        return (int) ($this->config['bot_id'] ?? 0);
+    }
+
+    /** The bot's @username WITHOUT the leading '@' ('' = unconfigured). */
+    public function botUsername(): string
+    {
+        return ltrim((string) ($this->config['bot_username'] ?? ''), '@');
+    }
+
+    /**
+     * The scope `requestPassport` asks for. Defaults to the same three
+     * types as the allow-list; an empty configured list is honoured as
+     * empty (Telegram accepts a bare personal-details request).
+     *
+     * @return list<string>
+     */
+    public function scope(): array
+    {
+        $scope = $this->config['scope'] ?? null;
+        if (! is_array($scope)) {
+            return self::defaults()['scope'];
+        }
+
+        $types = [];
+        foreach ($scope as $type) {
+            if (is_string($type) && $type !== '') {
+                $types[] = $type;
+            }
+        }
+
+        return $types;
+    }
+
+    /**
+     * The bot RSA PUBLIC key (PEM) `requestPassport` carries. Public by
+     * definition — the private half never leaves PassportKeyLoader.
+     */
+    public function publicKey(): string
+    {
+        return (string) ($this->config['public_key'] ?? '');
+    }
+
+    /**
+     * Where the HTTP login surface sends the user after a successful
+     * passport login ('' = stay on the response; the host decides).
+     */
+    public function successRedirect(): string
+    {
+        return (string) ($this->config['success_redirect'] ?? '');
+    }
+
+    /**
      * Design §7 defaults: inert, no key path, no tenant, 900s nonce TTL,
      * default nonce store key, the three passport identity types allowed,
      * session-based user lookup on email.
@@ -122,6 +219,24 @@ final class PassportConfig
             'user_lookup' => 'session',
             'user_lookup_field' => 'email',
             'require_password_confirmation' => false,
+            // The three keys the Laravel provider reads but this class never
+            // exposed: a plain-PHP host building `new PassportConfig([...])`
+            // used to be unable to set or even see them, so the two
+            // configuration paths could silently disagree. Defaults mirror
+            // the provider's own fallbacks exactly (PassportServiceProvider
+            // registerIdentity): require_verified=false, email, phone.
+            'require_verified' => false,
+            'email_column' => 'email',
+            'phone_column' => 'phone',
+            // The Telegram-side handshake the HTTP login surface hands to
+            // the host: which bot asks, for what, and where the user lands
+            // afterwards. All public values (bot identity + a public key) —
+            // never a credential.
+            'bot_id' => 0,
+            'bot_username' => '',
+            'scope' => ['personal_details', 'email', 'phone'],
+            'public_key' => '',
+            'success_redirect' => '',
         ];
     }
 }

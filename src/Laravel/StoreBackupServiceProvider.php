@@ -26,6 +26,8 @@ use MeRezaRezaei\Teleframe\Store\Backup\MysqlDumper;
 use MeRezaRezaei\Teleframe\Store\Backup\PostgresDumper;
 use MeRezaRezaei\Teleframe\Store\Backup\TemporalBackupScheduler;
 use MeRezaRezaei\Teleframe\Store\ChannelRegistry;
+use MeRezaRezaei\Teleframe\Store\Queue\AmqpUploadQueue;
+use MeRezaRezaei\Teleframe\Store\Queue\UploadQueueContract;
 use MeRezaRezaei\Teleframe\Store\Schedules\NullSchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\Schedules\SchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\Schedules\TemporalSchedulePublisher;
@@ -85,6 +87,7 @@ final class StoreBackupServiceProvider extends ServiceProvider
         $this->registerDumper($config);
         $this->registerRunIndex();
         $this->registerWatchdog();
+        $this->registerUploadQueue($config);
         $this->registerSchedules($config);
         $this->registerTargets($config);
         $this->registerScheduler($config);
@@ -182,6 +185,56 @@ final class StoreBackupServiceProvider extends ServiceProvider
             } catch (Throwable) {
                 return null;
             }
+        });
+    }
+
+    /**
+     * teleframe.store.backup.queue — the upload-queue driver the BACKUP runs
+     * on, wiring the key that shipped declared-and-unread (Cycle 19: "the
+     * queue driver is dead config too").
+     *
+     * THE UPLOAD QUEUE IS ONE SEAM, NOT TWO. A backup dump is uploaded by the
+     * very StoreService the tstore seam builds (registerService() makes
+     * TstoreCommand::SERVICE_KEY), and StoreService takes the
+     * UploadQueueContract in its constructor — so the backup module cannot
+     * own a private queue: there is exactly one queue, and the key decides
+     * which driver builds it.
+     *
+     * PRECEDENCE (so a host's existing tstore config never changes by
+     * accident):
+     *   - '' | 'sync' — the shipped default: DEFER. teleframe.tstore.queue
+     *     keeps deciding the driver, exactly as before this key was read.
+     *   - 'amqp' — the backup module names a driver: rebind
+     *     teleclient.tstore.queue so this driver builds the shared queue
+     *     (broker options stay the tstore ones — teleframe.tstore.amqp.*).
+     *   - anything else — LOUD RuntimeException, at RESOLVE time (never at
+     *     register: the binding is deferred, so a boot without the seam ever
+     *     being made is unaffected). Silently degrading to sync would leave
+     *     the host believing backups are async while a dump uploads inline
+     *     on the web request that triggered it.
+     */
+    private function registerUploadQueue(Repository $config): void
+    {
+        $driver = strtolower(trim((string) ($config->get('teleframe.store.backup.queue') ?? 'sync')));
+
+        if ($driver === '' || $driver === 'sync') {
+            return;
+        }
+
+        $this->app->bind(TstoreCommand::QUEUE_KEY, static function () use ($config, $driver): UploadQueueContract {
+            if ($driver === 'amqp') {
+                return new AmqpUploadQueue([
+                    'host' => (string) ($config->get('teleframe.tstore.amqp.host') ?? '127.0.0.1'),
+                    'port' => (int) ($config->get('teleframe.tstore.amqp.port') ?? 5672),
+                    'vhost' => (string) ($config->get('teleframe.tstore.amqp.vhost') ?? '/'),
+                    'user' => (string) ($config->get('teleframe.tstore.amqp.user') ?? 'guest'),
+                    'pass' => (string) ($config->get('teleframe.tstore.amqp.password') ?? 'guest'),
+                ]);
+            }
+
+            throw new RuntimeException(
+                "unknown teleframe.store.backup.queue driver \"{$driver}\" - expected sync|amqp."
+            );
         });
     }
 

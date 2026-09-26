@@ -13,13 +13,13 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\ServiceProvider;
 use MeRezaRezaei\Teleframe\Core\Services\UserAccountScope;
 use MeRezaRezaei\Teleframe\Laravel\Console\PassportCommand;
-use MeRezaRezaei\Teleframe\Passport\FieldIdentityResolver;
 use MeRezaRezaei\Teleframe\Passport\AuthorizationExporter;
 use MeRezaRezaei\Teleframe\Passport\AuthorizationFormService;
 use MeRezaRezaei\Teleframe\Passport\AuthorizationImporter;
 use MeRezaRezaei\Teleframe\Passport\BindingWriter;
 use MeRezaRezaei\Teleframe\Passport\CacheNonceRegistry;
 use MeRezaRezaei\Teleframe\Passport\EloquentBindingWriter;
+use MeRezaRezaei\Teleframe\Passport\FieldIdentityResolver;
 use MeRezaRezaei\Teleframe\Passport\IdentityResolver;
 use MeRezaRezaei\Teleframe\Passport\MemoryNonceRegistry;
 use MeRezaRezaei\Teleframe\Passport\NonceRegistry;
@@ -75,6 +75,11 @@ final class PassportServiceProvider extends ServiceProvider
         $this->app->singleton(PassportSupport::CONFIRMER_KEY, static fn (): PasswordConfirmer => new PasswordConfirmer);
         $this->registerWire();
         $this->registerService($config);
+
+        // Method injection for the HTTP surface: PassportController asks the
+        // container for PassportLoginService by class name, and the composed
+        // service lives under the fixed teleclient.passport.service key.
+        $this->app->alias(PassportSupport::SERVICE_KEY, PassportLoginService::class);
     }
 
     public function boot(): void
@@ -312,6 +317,18 @@ final class PassportServiceProvider extends ServiceProvider
                 $session = $app->make('session');
                 if (is_object($session) && method_exists($session, 'regenerate')) {
                     $session->regenerate();
+                }
+            }
+
+            // The host's OPTIONAL success hook (teleclient.passport.on-login)
+            // rides last: the session is already the passport user's when it
+            // runs, so a host closure can fire an event, sync an avatar or set
+            // a remember-me cookie without racing the auth ride. Never
+            // required — unbound is the default.
+            if ($app->bound(PassportSupport::ON_LOGIN_KEY)) {
+                $hook = $app->make(PassportSupport::ON_LOGIN_KEY);
+                if ($hook instanceof \Closure) {
+                    $hook($user);
                 }
             }
         };

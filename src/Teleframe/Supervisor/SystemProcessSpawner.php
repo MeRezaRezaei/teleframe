@@ -33,7 +33,12 @@ final class SystemProcessSpawner implements ProcessSpawnerContract
      * first time the child is seen down (proc_get_status() reports exitcode
      * -1 after the first call, so a single capture is deliberate).
      *
-     * @var array<int, array{resource: mixed, running: bool, exitCode: int|null}>
+     * The five keys are written together by spawn() and are the whole entry:
+     * `name`/`pid` are the ProcessHandle identity the destructor needs to
+     * rebuild a handle at teardown, so they are part of the declared shape,
+     * not optional extras.
+     *
+     * @var array<int, array{resource: mixed, running: bool, exitCode: int|null, name: string, pid: int}>
      */
     private array $processes = [];
 

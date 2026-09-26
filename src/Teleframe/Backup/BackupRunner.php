@@ -11,6 +11,7 @@ use Illuminate\Redis\Connections\PhpRedisConnection;
 use Illuminate\Redis\Connections\PredisConnection;
 use Illuminate\Support\Facades\Cache;
 use InvalidArgumentException;
+use MeRezaRezaei\Teleframe\Store\ChunkPlanner;
 use Psr\Log\LoggerInterface;
 use RuntimeException;
 use Throwable;
@@ -56,7 +57,44 @@ LUA;
     /** PSR-3 target for lock degradation warnings; null = the engine's silent (NullLogger) default. */
     private static ?LoggerInterface $lockLogger = null;
 
-    private const DEFAULT_CHUNK_SIZE = 4 * 1024 * 1024;
+    /**
+     * Default content-addressed chunk size, in BYTES: 4 MiB
+     * (4 * 1024 * 1024 = 4194304).
+     *
+     * NOT 4 GiB, and deliberately not. The owner's "it make files into 4 gig
+     * chunks" (verbatim 2026-09-24, docs/verbatim/2026-09-24-notification-
+     * logger-backup-and-bot-framework.md:40) is capability S8, and S8 is
+     * TStore: `Store\ChunkPlanner`, where a 4 GiB chunk is a real
+     * *document* uploaded as 512 KiB parts and streamed part-by-part off a
+     * seekable handle — `ChunkPlanner::planChunks`/`planParts`/`readPart`
+     * (PREMIUM_CAP = 512 KiB * 8000 = 4 GiB, FREE_CAP = 2 GiB). That
+     * capability is already honoured there; it was never this constant's job.
+     *
+     * This module is a different capability with different mechanics, so the
+     * two sizes are legitimately different numbers:
+     *
+     *  1. A chunk here is NOT a document inside a larger document — it IS
+     *     one whole Telegram message (TelegramVault::putChunk ->
+     *     sendDocument). Message count == chunk count by construction, so
+     *     raising this to 4 GiB would not "produce one message instead of
+     *     a thousand"; it would produce a thousand messages either way, just
+     *     1000x more RAM per message.
+     *  2. This path is NOT streaming. BackupRunner::run() slurps each file
+     *     whole (file_get_contents), Chunker::split materialises every
+     *     chunk of it simultaneously, and each chunk is then encrypted
+     *     before upload. A 4 GiB chunk size means several live 4 GiB
+     *     buffers per file — an OOM, not a saving.
+     *  3. The chunk is the dedup key. A small chunk dedups finer: a
+     *     one-line edit re-uploads one chunk, not a whole 4 GiB blob.
+     *
+     * So the number that Telegram actually constrains is the *document*
+     * cap, and the single source of truth for it is
+     * `Store\ChunkPlanner::PREMIUM_CAP` (the largest document any account
+     * can send; 2 GiB for a free account). That cap is validated against in
+     * assertChunkSize() below rather than restated here, so the two
+     * modules cannot drift apart into a second, divergent constant.
+     */
+    public const DEFAULT_CHUNK_SIZE = 4 * 1024 * 1024; // 4 MiB — dedup granularity, not a document cap
 
     /**
      * @param  array<string, mixed>  $setConfig  {paths: list<string>, excludes?: list<string>, chunk_size?: int, set?: string}
@@ -87,7 +125,7 @@ LUA;
             if (! is_int($setConfig['chunk_size']) || $setConfig['chunk_size'] < 1) {
                 throw new InvalidArgumentException('setConfig chunk_size must be a positive integer');
             }
-            $chunkSize = $setConfig['chunk_size'];
+            $chunkSize = self::assertChunkSize($setConfig['chunk_size']);
         }
 
         $setId = is_string($setConfig['set'] ?? null) ? $setConfig['set'] : '';
@@ -168,6 +206,39 @@ LUA;
                 self::releaseSetLock($setId, (string) $lock['token']);
             }
         }
+    }
+
+    // ------------------------------------------------------------------
+    // Chunk size — bounded by the Telegram document cap, defined once
+    // ------------------------------------------------------------------
+
+    /**
+     * Reject a chunk_size that no account could ever upload. The cap is read
+     * from `Store\ChunkPlanner` — the single source of truth for Telegram's
+     * document limits (PART_SIZE 512 KiB, FREE_MAX_PARTS 4000, PREMIUM_MAX_PARTS
+     * 8000) — rather than duplicated as a literal here, so a future change to
+     * the part math moves both modules at once.
+     *
+     * PREMIUM_CAP is the ceiling that holds for EVERY account; a free account
+     * is bounded lower (FREE_CAP, 2 GiB), but this module has no account
+     * context to check that against, so it validates the universal ceiling and
+     * leaves the free-account check to the TStore path, which does know
+     * whether the account is premium.
+     *
+     * @return int the validated size
+     */
+    private static function assertChunkSize(int $size): int
+    {
+        if ($size > ChunkPlanner::PREMIUM_CAP) {
+            throw new InvalidArgumentException(sprintf(
+                'setConfig chunk_size %d exceeds the Telegram document cap of %d bytes (4 GiB, 512 KiB parts * %d) — a backup chunk is uploaded as one whole document, so it cannot exceed it',
+                $size,
+                ChunkPlanner::PREMIUM_CAP,
+                ChunkPlanner::PREMIUM_MAX_PARTS,
+            ));
+        }
+
+        return $size;
     }
 
     // ------------------------------------------------------------------

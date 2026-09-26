@@ -119,6 +119,16 @@ return [
        DumpWorkspace creates it 0700). */
     'spool_dir' => env('TELEFRAME_STORE_BACKUP_SPOOL_DIR', ''),
 
-    /* sync|amqp — reuses the tstore upload queue seams. */
+    /* sync|amqp — the upload queue driver the BACKUP runs on; reuses the
+       tstore upload queue seams (there is ONE queue: the backup dump is
+       uploaded by the same StoreService the tstore seam builds, so this key
+       decides which driver builds the shared teleclient.tstore.queue).
+       Read by StoreBackupServiceProvider::registerUploadQueue().
+
+       '' | 'sync' (the default) DEFER to teleframe.tstore.queue — a host's
+       existing tstore config is untouched. 'amqp' names a driver and
+       overrides it (broker options stay teleframe.tstore.amqp.*). Any other
+       value throws LOUD at resolve time — a backup that quietly degrades to
+       an inline upload is the failure this key exists to prevent. */
     'queue' => env('TELEFRAME_STORE_BACKUP_QUEUE', 'sync'),
 ];

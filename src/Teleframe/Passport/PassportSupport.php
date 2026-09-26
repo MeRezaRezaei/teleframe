@@ -84,6 +84,19 @@ final class PassportSupport
     public const WIRE_LOGIN_KEY = 'teleclient.passport.wire-login';
 
     /**
+     * OPTIONAL container seam: a host success hook — a `\Closure(Model):
+     * void` that runs AFTER a completed login (binding written) and after
+     * the provider's own host-auth ride. This is the "what does my app do
+     * when someone logs in with Telegram" seam: fire an event, set a
+     * remember-me cookie, sync the avatar. The package still never calls
+     * Auth::login itself — that stays the ride's job.
+     *
+     * Unbound = no extra behaviour (the default). Not listed in seams():
+     * an unbound OPTIONAL seam is not a missing seam.
+     */
+    public const ON_LOGIN_KEY = 'teleclient.passport.on-login';
+
+    /**
      * Every seam this module binds, in registration order — the CLI's `status`
      * table and the standalone-smoke pin both walk this list, so a new seam
      * cannot be added without appearing in the operator's view of the module.

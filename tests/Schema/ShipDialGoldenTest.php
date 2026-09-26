@@ -52,10 +52,14 @@ final class ShipDialGoldenTest extends TestCase
         // Bound raised 26 -> 27 by Cycle 17 (2026-09-25): the durable backfill
         // cursor ledger, tf_backfill_cursors (2026_09_25_000300), is what makes
         // the "full account history" crawl reach message id 1 across restarts.
+        // Raised 27 -> 28 by Version One (2026-09-26): Telegram Passport
+        // authentication provenance on tl_user_bindings (passport_fields,
+        // passport_verified_at) — the recorded evidence that a host user
+        // authenticated via Telegram, and with which verified field TYPES.
         // The bound is a ratchet against unbounded migration growth, not a
         // freeze — a new durable truth table legitimately moves it, and the
         // value must be raised WITH the migration, never by dropping it.
-        self::assertLessThanOrEqual(27, $files, 'curated dial must stay under 27 migrations total');
+        self::assertLessThanOrEqual(28, $files, 'curated dial must stay under 28 migrations total');
     }
 
     public function test_shipped_subset_contains_curated_domains(): void

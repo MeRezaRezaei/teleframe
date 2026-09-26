@@ -18,6 +18,14 @@ use MeRezaRezaei\Teleframe\Schema\SchemaArtifacts;
  *  - resPQ's fingerprint list is `Vector long` (no angle brackets) in the canonical string.
  *  - Generic type declarations `{X:Type}` appear brace-less (`X:Type`) in the CRC string.
  *  - rpc_error yields RpcError; the dh_gen_* constructors answer Set_client_DH_params_answer.
+ *
+ * LAYERS ARE TWO DIFFERENT NUMBERS, ON PURPOSE. The wire advertises layer 227
+ * (EncryptedConnection::LAYER). The vendored mirror (schema/sources/*.tl) and
+ * the packaged schema catalogue (methods-mtproto.json, stamped in
+ * schema-manifest.json) are layer 229. The gap is deliberate; do not reconcile
+ * it by editing either number. What must stay true is that nothing calls the
+ * 229 content "227" — see mirrorIdDivergences() for the check that keeps that
+ * honest.
  */
 class TLRegistry
 {
@@ -36,6 +44,9 @@ class TLRegistry
     protected static array $parsed = [];
 
     protected static bool $booted = false;
+
+    /** @var int|null layer stamped in schema-manifest.json; 0 = unknown, never a guess */
+    protected static ?int $catalogueLayer = null;
 
     public const SCHEMA = [
         'req_pq_multi nonce:int128 = ResPQ',
@@ -175,45 +186,317 @@ class TLRegistry
         foreach (self::SCHEMA as $line) {
             self::register($line);
         }
-        // Full constructor closure for the documented scope methods (layer 227)
+        // Curated constructor closure for the documented scope methods. These
+        // lines are hand-written against the 227 wire, so they are the only
+        // place in this class where "227" is a claim about the right content.
         foreach (UserScopeSchema::LINES as $line) {
             self::register($line);
         }
 
-        // Full v227 mirror (types + functions, explicit ids) — loaded AFTER the
-        // curated SCHEMA so hand-listed lines win on id conflicts; kills
-        // layer-drift decode misalignment wholesale (found live: stale
+        // The vendored mirror (types + functions, explicit ids) — loaded AFTER
+        // the curated SCHEMA so hand-listed lines win on id conflicts; kills
+        // stale-field decode misalignment wholesale (found live: stale
         // documentAttributeVideo fields overrunning into string bytes).
-        foreach (['api_full.tl', 'mtproto_full.tl'] as $file) {
+        //
+        // LAYER TRUTH, stated plainly because it used to be mislabelled here:
+        // this mirror is LAYER-229 content. `api_full.tl` declares
+        // `messages.sendMessage#fef48f62` with `suggested_post:flags.22?` and
+        // `rich_message:flags.23?`, and that id is the layer-229 id the schema
+        // catalogue carries. The wire, meanwhile, advertises layer 227
+        // (EncryptedConnection::LAYER). Those two numbers differ and that gap
+        // is DELIBERATE — never "reconciled" by editing either one. What was
+        // wrong, and was the actual defect, is the LABEL: 229 bytes were
+        // described as a "Full v227 mirror", so every downstream claim derived
+        // from this file inherited a layer it never had. Constructor ids are
+        // stable across these layers, so the mismatch is tolerated rather than
+        // fatal — but a field that exists only in 229 (noforwards,
+        // suggested_post, rich_message) is exactly how silent data becomes
+        // lost or un-decodable, so nothing here may imply otherwise.
+        //
+        // `mirrorIdDivergences()` is the guard that makes the claim checkable:
+        // it compares every mirror id against the schema catalogue's id for
+        // the same constructor, so a future re-snapshot that really does move
+        // layers, or a mislabelled mirror, shows up as a failing test instead
+        // of a comment nobody re-reads.
+        foreach (self::mirrorLines() as $line) {
+            $mirrorName = substr($line, 0, (int) strpos($line, '#'));
+            if (isset(static::$ids[$mirrorName])) {
+                continue; // curated SCHEMA / UserScopeSchema win; mirror only fills gaps
+            }
             try {
-                $path = SchemaArtifacts::source($file);
-            } catch (\Throwable) {
-                $path = __DIR__.'/../../../schema/sources/'.$file;
-            }
-            if (! is_file($path)) {
-                continue;
-            }
-            foreach (file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $raw) {
-                $line = trim($raw, " \t;");
-                if ($line === '' || $line[0] === '/' || str_starts_with($line, '---')) {
-                    continue;
-                }
-                if (! str_contains($line, '#') || str_contains($line, '{')) {
-                    // id-less cosmetic lines: curated SCHEMA owns them;
-                    // brace `{X:Type}` generic wrappers are hand-built at call sites.
-                    continue;
-                }
-                $mirrorName = substr($line, 0, (int) strpos($line, '#'));
-                if (isset(static::$ids[$mirrorName])) {
-                    continue; // curated SCHEMA / UserScopeSchema win; mirror only fills gaps
-                }
-                try {
-                    self::register($line);
-                } catch (\Throwable $e) {
-                    continue; // generic wrapper lines ({X:Type}) are hand-built at call sites
-                }
+                self::register($line);
+            } catch (\Throwable $e) {
+                continue; // generic wrapper lines ({X:Type}) are hand-built at call sites
             }
         }
+    }
+
+    /**
+     * The vendored TL mirror files, in load order.
+     *
+     * @var list<string>
+     */
+    public const MIRROR_FILES = ['api_full.tl', 'mtproto_full.tl'];
+
+    /**
+     * Every id-bearing line of the vendored mirror, in file order.
+     *
+     * Shared by boot() and mirrorIdDivergences() so the loader and the guard
+     * can never disagree about what "a mirror line" means.
+     *
+     * @return list<string>
+     */
+    public static function mirrorLines(): array
+    {
+        $lines = [];
+        foreach (self::MIRROR_FILES as $file) {
+            foreach (self::mirrorFileLines($file) as $line) {
+                $lines[] = $line;
+            }
+        }
+
+        return $lines;
+    }
+
+    /**
+     * Id-bearing lines of one mirror file, in file order.
+     *
+     * @return list<string>
+     */
+    private static function mirrorFileLines(string $file): array
+    {
+        try {
+            $path = SchemaArtifacts::source($file);
+        } catch (\Throwable) {
+            $path = __DIR__.'/../../../schema/sources/'.$file;
+        }
+        if (! is_file($path)) {
+            return [];
+        }
+
+        $out = [];
+        foreach (file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $raw) {
+            $line = trim($raw, " \t;");
+            if ($line === '' || $line[0] === '/' || str_starts_with($line, '---')) {
+                continue;
+            }
+            if (! str_contains($line, '#') || str_contains($line, '{')) {
+                // id-less cosmetic lines: curated SCHEMA owns them;
+                // brace `{X:Type}` generic wrappers are hand-built at call sites.
+                continue;
+            }
+            $out[] = $line;
+        }
+
+        return $out;
+    }
+
+    /**
+     * The layer the packaged schema catalogue was generated for, read from
+     * schema/schema-manifest.json (stamped by `teleframe:schema-update`).
+     *
+     * This is the layer the vendored mirror and methods-mtproto.json actually
+     * contain. It is NOT the layer the wire advertises — see
+     * EncryptedConnection::LAYER — and the two are expected to differ.
+     * Returns 0 when the manifest is missing or unreadable, which callers
+     * must treat as "unknown", never as "same as the wire".
+     */
+    public static function catalogueLayer(): int
+    {
+        if (static::$catalogueLayer !== null) {
+            return static::$catalogueLayer;
+        }
+
+        static::$catalogueLayer = 0;
+        try {
+            $raw = @file_get_contents(SchemaArtifacts::path('schema-manifest.json'));
+            if (is_string($raw) && $raw !== '') {
+                $decoded = json_decode($raw, true);
+                if (is_array($decoded) && isset($decoded['layer']) && is_int($decoded['layer'])) {
+                    static::$catalogueLayer = $decoded['layer'];
+                }
+            }
+        } catch (\Throwable) {
+            // absent manifest = unknown layer, not a guessed one
+        }
+
+        return static::$catalogueLayer;
+    }
+
+    /**
+     * Divergences that are known, named, and not yet fixed.
+     *
+     * The guard above is a HARD failure on any divergence NOT listed here, so
+     * new drift cannot land quietly. Each entry carries its reason so the
+     * exemption is a decision on the record rather than a silent allow-list.
+     * An entry that stops diverging is equally a failure (the exemption has
+     * gone stale and should be deleted), so this table cannot rot either way.
+     *
+     * Currently: `api_full.tl` is an older snapshot than `api.tl` /
+     * methods-mtproto.json for exactly one constructor. api_full.tl declares
+     * `messages.searchGlobal#4bc6589a` (no `community:flags.4?InputChannel`
+     * field); the catalogue declares `messages.searchGlobal#6126a43c` WITH
+     * that field. Both ids are real, from different layers, so this is a
+     * vendored-artefact skew — not reconcilable by editing a layer number, and
+     * not fixable by hand here because `api_full.tl` is a generated artefact
+     * (`teleframe:schema-update` owns it). The consequence is real and worth
+     * stating: the registry serves #4bc6589a for this method, so a call to
+     * messages.searchGlobal encodes the older constructor. The fix is a mirror
+     * re-snapshot, not a comment.
+     *
+     * @var array<string, string> constructor name => why the divergence is tolerated
+     */
+    public const KNOWN_MIRROR_DIVERGENCES = [
+        'messages.searchGlobal' => 'api_full.tl predates the catalogue here (#4bc6589a vs #6126a43c, `community` field); generated artefact, fix by re-snapshotting the mirror',
+    ];
+
+    /**
+     * Do two hex constructor ids (as written in a .tl file or the JSON
+     * catalogue) name the same constructor?
+     *
+     * Public and pure so the guard's own comparison can be falsified by a
+     * test: a guard that cannot be shown to return a difference might just be
+     * a guard that never looks. Case and `0x`/`0` padding are ignored; anything
+     * else is a real difference.
+     */
+    public static function idsAgree(string $mirrorId, string $catalogueId): bool
+    {
+        return strtolower(ltrim($mirrorId, '0x')) === strtolower(ltrim($catalogueId, '0x'));
+    }
+
+    /**
+     * Report every id disagreement between the vendored mirror and the schema
+     * catalogue, bucketed by whether it is expected.
+     *
+     * A constructor id is a CRC32 of the canonical signature, so if the mirror
+     * and the catalogue disagree on it, one of the two is from a different
+     * Telegram layer than the other — exactly the fact that must never be
+     * papered over with a comment. This is the check that would have caught
+     * `api_full.tl` being called a "v227 mirror" when it carries layer-229
+     * fields (`suggested_post`, `rich_message`): the ids are the evidence.
+     *
+     * Three buckets, so nothing rots in either direction:
+     *  - expected:   named in KNOWN_MIRROR_DIVERGENCES (a recorded decision)
+     *  - unexpected: NOT named — this is the hard-fail set
+     *  - stale:      named but no longer diverging — delete the exemption
+     *
+     * It proves the two ARTEFACTS agree with each other. It does not, and
+     * cannot, reconcile the wire's 227 with the catalogue's 229.
+     *
+     * Only functions present in methods-mtproto.json are compared; the mirror
+     * also carries types and MTProto service constructors, which the catalogue
+     * does not list and which are therefore not evidence of drift.
+     *
+     * @return array{expected: list<array{name: string, mirror: string, catalogue: string}>, unexpected: list<array{name: string, mirror: string, catalogue: string}>, stale: list<string>}
+     */
+    public static function mirrorIdDivergenceReport(): array
+    {
+        $expected = [];
+        $unexpected = [];
+        foreach (self::mirrorIdDivergences() as $divergence) {
+            if (array_key_exists($divergence['name'], self::KNOWN_MIRROR_DIVERGENCES)) {
+                $expected[] = $divergence;
+
+                continue;
+            }
+            $unexpected[] = $divergence;
+        }
+
+        $stillDiverging = [];
+        foreach ($expected as $divergence) {
+            $stillDiverging[$divergence['name']] = true;
+        }
+        $stale = [];
+        foreach (self::KNOWN_MIRROR_DIVERGENCES as $name => $reason) {
+            if (! isset($stillDiverging[$name])) {
+                $stale[] = (string) $name;
+            }
+        }
+
+        return [
+            'expected' => $expected,
+            'unexpected' => $unexpected,
+            'stale' => $stale,
+        ];
+    }
+
+    /**
+     * Raw id disagreements, named or not.
+     *
+     * @return list<array{name: string, mirror: string, catalogue: string}> empty when the two agree
+     */
+    public static function mirrorIdDivergences(): array
+    {
+        static $cache;
+        if ($cache !== null) {
+            return $cache;
+        }
+
+        $catalogue = self::catalogueIds();
+        $cache = [];
+        if ($catalogue === []) {
+            return $cache;
+        }
+
+        foreach (self::mirrorLines() as $line) {
+            $hash = strpos($line, '#');
+            if ($hash === false) {
+                continue;
+            }
+            $name = substr($line, 0, $hash);
+            $rest = substr($line, $hash + 1);
+            $space = strpos($rest, ' ');
+            $mirrorId = $space === false ? $rest : substr($rest, 0, $space);
+            if ($mirrorId === '' || ! isset($catalogue[$name])) {
+                continue;
+            }
+            if (self::idsAgree($mirrorId, $catalogue[$name])) {
+                continue;
+            }
+            $cache[] = [
+                'name' => $name,
+                'mirror' => $mirrorId,
+                'catalogue' => $catalogue[$name],
+            ];
+        }
+
+        return $cache;
+    }
+
+    /**
+     * constructor name => lower-case hex id, from the packaged method catalogue.
+     *
+     * @return array<string, string>
+     */
+    private static function catalogueIds(): array
+    {
+        static $cache;
+        if ($cache !== null) {
+            return $cache;
+        }
+
+        $cache = [];
+        try {
+            $raw = @file_get_contents(SchemaArtifacts::path('methods-mtproto.json'));
+        } catch (\Throwable) {
+            $raw = false;
+        }
+        if (! is_string($raw) || $raw === '') {
+            return $cache;
+        }
+
+        $decoded = json_decode($raw, true);
+        if (! is_array($decoded) || ! isset($decoded['methods']) || ! is_array($decoded['methods'])) {
+            return $cache;
+        }
+
+        foreach ($decoded['methods'] as $name => $entry) {
+            if (is_array($entry) && isset($entry['id']) && is_string($entry['id'])) {
+                $cache[(string) $name] = strtolower(ltrim($entry['id'], '0x'));
+            }
+        }
+
+        return $cache;
     }
 
     public static function register(string $canonicalLine): void

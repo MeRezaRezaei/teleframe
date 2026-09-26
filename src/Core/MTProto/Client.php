@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Core\MTProto;
 
+use InvalidArgumentException;
 use MeRezaRezaei\Teleframe\Core\Exceptions\TelegramException;
 use MeRezaRezaei\Teleframe\Core\MTProto\Connection\EncryptedConnection;
 use MeRezaRezaei\Teleframe\Core\MTProto\Connection\PlainConnection;
 use MeRezaRezaei\Teleframe\Core\MTProto\Crypto\AuthKeyFactory;
 use MeRezaRezaei\Teleframe\Core\MTProto\Crypto\PasswordCalculator;
 use MeRezaRezaei\Teleframe\Core\MTProto\TL\TLEncoder;
+use MeRezaRezaei\Teleframe\Core\MTProto\TL\TLRegistry;
 use MeRezaRezaei\Teleframe\Core\MTProto\Transport\FrameCodec;
 use MeRezaRezaei\Teleframe\Core\MTProto\Transport\StreamSocket;
 use Psr\Log\LoggerInterface;
@@ -154,25 +156,69 @@ class Client
     }
 
     /**
+     * Encodability gate: a method that carries no TL schema signature can
+     * never be serialized onto the wire, in ANY mode. Offline mode must not
+     * be allowed to fabricate success for one, and live mode must say plainly
+     * why the call is impossible instead of leaking the raw registry wording.
+     *
+     * Reuses TLRegistry — the same closure TLEncoder itself encodes through,
+     * so this is a name check, NOT a second encoding mechanism: a
+     * catalogued-but-unencodable method (the 34 mtproto entries with no
+     * signature, e.g. all `communities.*` and all `ephemeral.*`) is rejected
+     * here before params are even looked at.
+     *
+     * @throws InvalidArgumentException naming the method, in both modes
+     */
+    protected function assertEncodable(string $method): void
+    {
+        try {
+            TLRegistry::signatureOf($method);
+        } catch (InvalidArgumentException $e) {
+            throw new InvalidArgumentException(
+                "MTProto: method '{$method}' is not encodable — no TL schema signature is "
+                .'registered for it, so it can never reach Telegram (live or offline).',
+                0,
+                $e
+            );
+        }
+    }
+
+    /**
      * Executes a raw MTProto RPC method.
+     *
+     * OFFLINE CONTRACT: when live mode is off (the default outside a Laravel
+     * app, and whatever config('teleframe.live_mode') says), nothing is sent.
+     * The returned array is an OFFLINE MARKER, not a Telegram answer: it
+     * carries `'_' => 'rpc_result'` plus `'_offline' => true` (a real wire
+     * answer is the decoded server constructor, e.g. `'_' => 'nearestDc'`, and
+     * never carries `_offline`). It is emitted only for a method that HAS a
+     * TL signature and is otherwise well-formed; anything that could not have
+     * reached Telegram throws instead of returning this shape.
      *
      * @param  string  $method  MTProto method name (e.g. 'messages.sendMessage', 'users.getFullUser')
      * @param  array<string, mixed>  $params
      * @return array<string, mixed>
      *
-     * @throws \InvalidArgumentException when the method name is unknown to TLRegistry
+     * @throws InvalidArgumentException when the method is not encodable (unknown to TLRegistry) — in BOTH modes
      * @throws RuntimeException on malformed params (pre-I/O; connection kept) or transport/protocol failures (connection evicted)
      */
     public function call(string $method, array $params = []): array
     {
+        // Before the mode branch: an unencodable method fails loudly in both
+        // modes, so offline mode can never fabricate a result for a call that
+        // could not possibly have worked.
+        $this->assertEncodable($method);
+
         if (! $this->isLive()) {
             if ($this->session === null || empty($this->session->authKey)) {
                 throw new RuntimeException('Session AuthKey is required to make authenticated MTProto calls.');
             }
 
-            // Mock result for unit test & execution pipeline
+            // Offline marker for unit tests & dry-run tooling. `_offline`
+            // is the contract: nothing was sent, this is not a server answer.
             return [
                 '_' => 'rpc_result',
+                '_offline' => true,
                 'method' => $method,
                 'params' => $params,
                 'dc_id' => $this->session->dcId,
@@ -214,7 +260,7 @@ class Client
     /**
      * Executes N independent MTProto RPC methods in ONE round-trip via
      * EncryptedConnection::callBatch() (single msg_container). Offline mode
-     * returns call()'s stub shape per key, keys and order preserved.
+     * returns call()'s offline marker per key, keys and order preserved.
      *
      * Lazy handshake/first-call semantics match call(): a fresh connection
      * routes its FIRST request through call() — which wraps it in
@@ -224,7 +270,7 @@ class Client
      * @param  array<string, array{method: string, params: array<string, mixed>}>  $requests
      * @return array<string, array<string, mixed>> key => decoded result, input order preserved
      *
-     * @throws \InvalidArgumentException when a method name is unknown to TLRegistry
+     * @throws InvalidArgumentException when a method is not encodable (unknown to TLRegistry) — in BOTH modes
      * @throws TelegramException on rpc_error
      * @throws RuntimeException on bounds violations/malformed params (pre-I/O; connection kept) or transport/protocol failures (connection evicted)
      */
@@ -234,16 +280,23 @@ class Client
             return [];
         }
 
+        // Same pre-branch gate as call(): an unencodable method is rejected in
+        // both modes, before a single offline marker is fabricated for it.
+        foreach ($requests as $request) {
+            $this->assertEncodable($request['method']);
+        }
+
         if (! $this->isLive()) {
             if ($this->session === null || empty($this->session->authKey)) {
                 throw new RuntimeException('Session AuthKey is required to make authenticated MTProto calls.');
             }
 
-            // Mock result for unit test & execution pipeline (same shape as call())
+            // Offline marker for unit tests & dry-run tooling (call()'s shape)
             $stub = [];
             foreach ($requests as $key => $request) {
                 $stub[$key] = [
                     '_' => 'rpc_result',
+                    '_offline' => true,
                     'method' => $request['method'],
                     'params' => $request['params'],
                     'dc_id' => $this->session->dcId,

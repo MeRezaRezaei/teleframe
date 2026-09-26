@@ -49,12 +49,57 @@ return [
     ],
 
     /*
-    | Queue choice: 'sync' (inline — the shipped default, zero infra,
-    | correct ordering) or 'amqp' (durable tframe.notify, wave 2 — loud
-    | without ext-amqp). The sync driver runs the one shared send process
-    | in the caller's process.
+    |--------------------------------------------------------------------------
+    | Queue choice — the notification core is a QUEUE, so the shipped default
+    | is queue-shaped (design §5; the owner: "it's just like using a queue to
+    | queue sending that message into that channel with the way it should get
+    | there"). `auto` is NOT "whatever is easiest" — it is the async posture
+    | with a resolvable fallback, so a logger never silently blocks the host's
+    | request on a Telegram round-trip.
+    |
+    |   'auto'    (DEFAULT) — pick the best async transport the host actually
+    |             has, in order: (1) ext-amqp loaded → the durable AMQP driver
+    |             (tframe.notify, tframe.notify.dl); (2) the host's own queue
+    |             connection is async (database/redis/sqs/… — the `database`
+    |             driver needs a table, not a broker) → the Laravel-queue
+    |             driver; (3) nothing async is configured → the `queue_fallback`
+    |             below, WITH a loud one-shot warning. Never a silent inline
+    |             block: the warning is the point.
+    |   'laravel' — force the host-queue driver (loud if unavailable).
+    |   'amqp'    — force the AMQP driver (loud without ext-amqp).
+    |   'sync'    — OPT-IN inline delivery: the handler runs in the caller's
+    |             process, on the caller's thread. Correct for a CLI probe,
+    |             a script, or a host that genuinely wants ordered inline
+    |             sends; wrong for a web request's logger, because one slow
+    |             Telegram call becomes the request's latency. Existing hosts
+    |             pinned to 'sync' are untouched.
+    |
+    | What the resolved driver IS: `teleframe:notify work` prints it, and the
+    | resolved description is bound as `teleclient.notify.queue.report`
+    | (['configured' => …, 'resolved' => …, 'async' => bool, 'reason' => …,
+    | 'connection' => …, 'queue' => …, 'dead_letter' => …]) so a health/doctor
+    | command can show the operator the same answer the container resolved.
     */
-    'queue' => env('TELEFRAME_NOTIFY_QUEUE', 'sync'),
+    'queue' => env('TELEFRAME_NOTIFY_QUEUE', 'auto'),
+
+    /*
+    | Queue connection + queue name for the 'laravel' driver. '' connection =
+    | follow the host's `queue.default` (the package never picks an infra the
+    | host did not choose). The name is the Laravel queue the host's own
+    | `queue:work` (or `teleframe:notify work`) drains; tframe.notify is an
+    | opaque wire key, never renamed.
+    */
+    'queue_connection' => env('TELEFRAME_NOTIFY_QUEUE_CONNECTION', ''),
+    'queue_name' => env('TELEFRAME_NOTIFY_QUEUE_NAME', 'tframe.notify'),
+
+    /*
+    | What 'auto' does when the host has NO async transport. 'sync' (default)
+    | keeps notifications working — inline, plus a loud one-shot warning naming
+    | this key — so a fresh install still notifies. 'throw' is the strict
+    | opt-in: a host that believes it is queue-shaped gets a RuntimeException
+    | at resolve time instead of a silent inline block.
+    */
+    'queue_fallback' => env('TELEFRAME_NOTIFY_QUEUE_FALLBACK', 'sync'),
 
     /* AMQP creds for the wave-2 driver (mirrors teleframe.tstore.amqp —
        guest/guest is a local-dev default; production hosts MUST set these). */

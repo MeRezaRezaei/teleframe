@@ -83,6 +83,59 @@ final class Bindings
     }
 
     /**
+     * Passport authentication-provenance write-hook: stamp the binding row of
+     * a completed Telegram Passport login with WHEN it happened and WHICH
+     * field TYPES were verified.
+     *
+     * WHY THE BINDING ROW AND NOT A NEW TABLE. The audit question — "which of
+     * my users authenticated via Telegram, and with what proof?" — is already
+     * a question about this row: it is the one record that ties a Laravel user
+     * to a telegram identity per tenant, and `BindingWriter`/`EloquentBindingWriter`
+     * already ship the explicit ruling that the binding row IS the passport
+     * identity and no new table is ever added for it. A separate provenance
+     * table would duplicate that tenancy (its own account_id, its own unique
+     * key, its own join) to answer a question the binding row can answer.
+     *
+     * The binding row also has the property an AUDIT trail needs most: it
+     * deliberately outlives the instance and carries no foreign key, so
+     * deleting a Laravel User does not erase the record that the account once
+     * authenticated through Telegram. Provenance on the host's own `users`
+     * table was rejected outright — that table is host-owned, and the package
+     * never writes to it.
+     *
+     * TYPES ONLY. `$fieldsVerified` is a list of SecureValueType names; the
+     * decrypted values are never passed in, never stored, and never logged.
+     *
+     * Idempotent, like every other write-hook here: re-stamping an existing
+     * row overwrites the provenance rather than appending a second record, so
+     * the columns always describe the MOST RECENT passport login.
+     *
+     * Throws if the bindings table is unreachable (a plain-PHP host that never
+     * ran the identity migration); the login has already succeeded by this
+     * point, so `EloquentBindingWriter::recordProvenance()` catches and
+     * discards that rather than turning completed authentication into a
+     * logout. Provenance is never allowed to break a login.
+     *
+     * @param  list<string>  $fieldsVerified  SecureValueType NAMES, never values
+     */
+    public static function recordPassportLogin(
+        int $tgId,
+        ?int $accountId = null,
+        array $fieldsVerified = [],
+    ): TlUserBinding {
+        // Look the binding up first, and ensure one if the login reached this
+        // point before the row existed: provenance always has a row to land
+        // on, whether or not a prior write created it.
+        $binding = TlUserBinding::bindingFor($tgId, $accountId);
+
+        if ($binding === null) {
+            $binding = TlUserBinding::ensureBinding($tgId, $accountId);
+        }
+
+        return $binding->recordPassportProvenance($fieldsVerified);
+    }
+
+    /**
      * Exact-typed extraction rule for the UpdateStored write-hook: the
      * telegram identity of the event's root instance model, or null when the
      * mirror does not expose it directly. String-table/heuristic-free on

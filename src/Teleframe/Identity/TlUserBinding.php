@@ -6,6 +6,7 @@ namespace MeRezaRezaei\Teleframe\Identity;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
+use Illuminate\Support\Carbon;
 
 /**
  * Q8 ruling: package-owned binding between a Laravel User (nullable morph —
@@ -26,12 +27,14 @@ use Illuminate\Database\Eloquent\Relations\MorphTo;
  * global lookups by tg id are the tenancy contract's banned shape, so this
  * class never performs them.
  *
- * @property int|null $user_id      Bound Laravel User id, or null in plain-PHP mode.
+ * @property int|null $user_id Bound Laravel User id, or null in plain-PHP mode.
  * @property string|null $user_type Bound Laravel User class, or null in plain-PHP mode.
- * @property int $tl_user_id        Stable telegram bigint identity.
- * @property int|null $account_id   Tenant account id, or null for no-tenant hosts.
- * @property bool $contact_lost     Upstream deleted/blocked flag (row survives).
- * @property \Illuminate\Database\Eloquent\Model|null $user  Loaded morph target.
+ * @property int $tl_user_id Stable telegram bigint identity.
+ * @property int|null $account_id Tenant account id, or null for no-tenant hosts.
+ * @property bool $contact_lost Upstream deleted/blocked flag (row survives).
+ * @property string|null $passport_fields Verified SecureValueType NAMES, comma-joined — never their values.
+ * @property Carbon|null $passport_verified_at When a Telegram Passport login last completed.
+ * @property Model|null $user Loaded morph target.
  */
 final class TlUserBinding extends Model
 {
@@ -44,6 +47,8 @@ final class TlUserBinding extends Model
         'tl_user_id',
         'account_id',
         'contact_lost',
+        'passport_fields',
+        'passport_verified_at',
     ];
 
     /** @var array<string, string> */
@@ -52,6 +57,7 @@ final class TlUserBinding extends Model
         'tl_user_id' => 'int',
         'account_id' => 'int',
         'contact_lost' => 'bool',
+        'passport_verified_at' => 'datetime',
     ];
 
     /**
@@ -86,6 +92,65 @@ final class TlUserBinding extends Model
     }
 
     /**
+     * Authentication provenance: stamp WHEN a Telegram Passport login last
+     * completed on this binding and WHICH SecureValueType NAMES were verified.
+     * A null `passport_verified_at` is the "never authenticated via Telegram"
+     * answer, which is what makes a binding auditable without a second table.
+     *
+     * TYPES ONLY, enforced HERE rather than trusted from the caller: this is
+     * the one place the string reaches a column, so it is where an accidental
+     * value cannot survive. Only the three known SecureValueType names are
+     * accepted (the same three `PassportPayload`/`PassportValueValidator`
+     * speak), joined with a comma. Anything else — a decrypted address, a
+     * phone number, an injected key — is DROPPED, so a caller that wrongly
+     * passes values records a shorter list, never personal data. Nothing here
+     * is ever logged.
+     *
+     * @param  list<string>  $fieldsVerified  SecureValueType names; anything
+     *                                        not recognised is discarded
+     */
+    public function recordPassportProvenance(array $fieldsVerified = []): self
+    {
+        $types = [];
+        foreach (['personal_details', 'email', 'phone'] as $type) {
+            if (in_array($type, $fieldsVerified, true)) {
+                $types[] = $type;
+            }
+        }
+
+        $this->forceFill([
+            'passport_fields' => $types === [] ? null : implode(',', $types),
+            'passport_verified_at' => now(),
+        ])->save();
+
+        return $this;
+    }
+
+    /**
+     * The verified SecureValueType NAMES of the last passport login as a list
+     * (never their values). Empty when the binding has no passport history.
+     *
+     * @return list<string>
+     */
+    public function passportFieldsVerified(): array
+    {
+        $stored = $this->getAttribute('passport_fields');
+        if (! is_string($stored) || $stored === '') {
+            return [];
+        }
+
+        $types = [];
+        foreach (explode(',', $stored) as $type) {
+            $type = trim($type);
+            if ($type !== '') {
+                $types[] = $type;
+            }
+        }
+
+        return $types;
+    }
+
+    /**
      * Q7 find helper: binding for (telegram id, tenant). accountId omitted =>
      * PRIMARY account default (config `teleframe.primary_account_id`,
      * env `TELEFRAME_PRIMARY_ACCOUNT_ID`, else the FIRST known account for
@@ -99,10 +164,10 @@ final class TlUserBinding extends Model
         $accountId ??= self::resolveAccountId($tgId);
 
         if ($accountId === null) {
-            return static::query()->where('tl_user_id', $tgId)->where('account_id', null)->first();
+            return self::query()->where('tl_user_id', $tgId)->where('account_id', null)->first();
         }
 
-        return static::query()
+        return self::query()
             ->where('tl_user_id', $tgId)
             ->where('account_id', $accountId)
             ->first();
@@ -119,7 +184,7 @@ final class TlUserBinding extends Model
             return $configured;
         }
 
-        $first = static::query()
+        $first = self::query()
             ->where('tl_user_id', $tgId)
             ->where('account_id', '!=', null)
             ->orderBy('account_id')
@@ -138,7 +203,7 @@ final class TlUserBinding extends Model
         $binding = self::bindingFor($tgId, $accountId);
 
         if ($binding === null) {
-            return static::query()->create([
+            return self::query()->create([
                 'user_type' => $user !== null ? $user::class : null,
                 'user_id' => $user?->getKey(),
                 'tl_user_id' => $tgId,
