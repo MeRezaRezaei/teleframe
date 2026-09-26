@@ -352,27 +352,38 @@ final class NotifyServiceProvider extends ServiceProvider
             $queue->declareQueue();
             $queue->bind(AmqpNotificationQueue::EXCHANGE, AmqpNotificationQueue::ROUTING_KEY);
 
+            // The dead queue is bound to the SAME exchange under its own
+            // routing key. AMQP has no "publish straight to this queue" path:
+            // every publish is an exchange publish, and the broker drops a
+            // message whose routing key matches no bound queue. An unbound
+            // dead queue therefore loses every dead-lettered body.
             $dead = new \AMQPQueue($channel);
             $dead->setName(AmqpNotificationQueue::DEAD_LETTER);
             $dead->setFlags(AMQP_DURABLE);
             $dead->declareQueue();
+            $dead->bind(AmqpNotificationQueue::EXCHANGE, AmqpNotificationQueue::DEAD_LETTER);
 
-            return new class($queue, $dead)
+            return new class($queue, $exchange)
             {
                 public function __construct(
                     private readonly \AMQPQueue $queue,
-                    private readonly \AMQPQueue $dead,
+                    private readonly \AMQPExchange $exchange,
                 ) {}
 
                 public function publish(string $message): void
                 {
                     // Durable queue + persistent delivery (delivery_mode 2),
-                    // the AmqpUploadQueue wire convention. ext-amqp's
-                    // AMQPQueue::publish() takes the body as a STRING plus
-                    // properties — AMQPMessage is a php-amqplib class, and
-                    // php-amqplib is not a dependency of this package, so the
-                    // message object is never constructed here.
-                    $this->queue->publish($message, AmqpNotificationQueue::ROUTING_KEY, \AMQP_NOPARAM, [
+                    // the AmqpUploadQueue wire convention.
+                    //
+                    // Publishing is AMQPExchange::publish(string, routingKey,
+                    // flags, headers). AMQPQueue has NO publish() method at
+                    // all — it only declares/binds/gets/consumes — so the
+                    // exchange does the publish and the queue is what the
+                    // routing key lands on. AMQPMessage is a php-amqplib
+                    // class; ext-amqp takes the body as a STRING plus a
+                    // headers array, and php-amqplib is not a dependency of
+                    // this package, so no message object is ever built here.
+                    $this->exchange->publish($message, AmqpNotificationQueue::ROUTING_KEY, \AMQP_NOPARAM, [
                         'content_type' => 'application/json',
                         'delivery_mode' => 2,
                     ]);
@@ -380,9 +391,9 @@ final class NotifyServiceProvider extends ServiceProvider
 
                 public function publishDead(string $message): void
                 {
-                    // Dead-letter the raw body: the dead queue is declared
-                    // but not bound, so it takes a direct publish.
-                    $this->dead->publish($message, '', \AMQP_NOPARAM, [
+                    // Dead-letter the raw body: same exchange, the dead
+                    // queue's own routing key.
+                    $this->exchange->publish($message, AmqpNotificationQueue::DEAD_LETTER, \AMQP_NOPARAM, [
                         'content_type' => 'application/json',
                         'delivery_mode' => 2,
                     ]);

@@ -195,17 +195,21 @@ final class SystemProcessSpawner implements ProcessSpawnerContract
      */
     public function __destruct()
     {
-        foreach (array_keys($this->processes) as $id) {
-            $entry = $this->processes[$id] ?? null;
-            if ($entry === null || $entry['running'] !== true) {
+        // Iterate the entries themselves: every key written by spawn() is
+        // declared, so the id, the name and the pid are all present and
+        // non-null by construction — no defensive fallback can ever be
+        // reached here. kill() (and its reap()) writes through the property,
+        // never through this foreach, so the copy being walked is stable.
+        foreach ($this->processes as $id => $entry) {
+            if ($entry['running'] !== true) {
                 continue;
             }
 
             try {
                 $this->kill(new ProcessHandle(
                     $id,
-                    (string) ($entry['name'] ?? ''),
-                    (int) ($entry['pid'] ?? 0),
+                    $entry['name'],
+                    $entry['pid'],
                 ));
             } catch (\Throwable) {
                 // Teardown is best-effort by definition. A child we could not
