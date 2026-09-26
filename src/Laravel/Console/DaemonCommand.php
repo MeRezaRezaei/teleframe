@@ -21,6 +21,8 @@ use MeRezaRezaei\Teleframe\Core\MTProto\SessionData;
 use MeRezaRezaei\Teleframe\Daemon\AccountWorker;
 use MeRezaRezaei\Teleframe\Daemon\Daemon;
 use MeRezaRezaei\Teleframe\Daemon\WorkerInterface;
+use MeRezaRezaei\Teleframe\Handler\HandlerSink;
+use MeRezaRezaei\Teleframe\Handler\UpdateDispatcher;
 use MeRezaRezaei\Teleframe\Ingest\AccountRouteSeeder;
 use MeRezaRezaei\Teleframe\Laravel\Models\TfAccount;
 use MeRezaRezaei\Teleframe\Teleclient;
@@ -719,7 +721,27 @@ class DaemonCommand extends Command
         $adapter = new LaravelRedisAdapter(Redis::connection());
         $client = app(Teleclient::class);
         $mirror = app()->bound(self::MIRROR_INGESTER_KEY) ? app(self::MIRROR_INGESTER_KEY) : null;
-        $consumer = new IngestConsumer($adapter, $client, null, null, $mirror);
+        $routed = $this->handlerSink();
+        // THE ROUTED BRANCH DELIVERS (2026-09-26 audit fix, BREAK 2). The
+        // daemon passed `onRouted: null`, so a host that configured a bus
+        // route (tg:bus:routes) had its entries re-published to the target
+        // stream and then dropped: they never reached the handler pipeline,
+        // so no declarative app could ever answer a routed update. With the
+        // sink wired, a routed entry fans into the SAME pipeline as an
+        // un-routed one — one payload shape, one pipeline.
+        //
+        // A host with no app framework booted (or a container that cannot
+        // build the dispatcher) still ingests: null means "no pipeline
+        // here", never a fatal.
+        $consumer = new IngestConsumer(
+            $adapter,
+            $client,
+            null,
+            $routed === null
+                ? null
+                : static fn (array $update, int $accountId): bool => $routed->handle($update, (string) $accountId),
+            $mirror,
+        );
 
         if ($once) {
             $result = $consumer->consumeOnce();
@@ -747,6 +769,23 @@ class DaemonCommand extends Command
         $this->components->info(sprintf('Ingest stopped after %d iterations.', $iterations));
 
         return self::SUCCESS;
+    }
+
+    /**
+     * The handler-pipeline sink the routed bus branch fans into (BREAK 2
+     * fix), or null when this process has no pipeline to fan into. Built
+     * from the container's UpdateDispatcher, so it carries the SAME
+     * registry, onion, echo elimination and dedup as every other intake
+     * row. Never throws: a host that has not booted the app framework
+     * simply has no sink.
+     */
+    private function handlerSink(): ?HandlerSink
+    {
+        try {
+            return new HandlerSink(app(UpdateDispatcher::class));
+        } catch (Throwable) {
+            return null;
+        }
     }
 
     private function installSignalHandlers(): void

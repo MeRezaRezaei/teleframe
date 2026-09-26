@@ -85,12 +85,28 @@ final class Update
     }
 
     /**
-     * Build the uprate from a stored root model (the event path). The raw
-     * constructor name is not recoverable from the mirror (type and
-     * constructor both studly-capitalize in the class name — ambiguous), so
-     * the constructor key is empty: this path matches the `*` catch-all
-     * (`onMessage`) and prefix `''` patterns. Precise constructor routing
-     * belongs to the bus path where the raw array is in hand.
+     * Build the uprate from a stored root model (the event path).
+     *
+     * THE CONSTRUCTOR IS RECOVERABLE (2026-09-26 audit fix, BREAK 2). The old
+     * docblock claimed it was not — "type and constructor both studly-
+     * capitalize in the class name, ambiguous" — and shipped
+     * `new self([], …)`, so `constructor()` was always '' and only the `*`
+     * catch-all matcher could fire. An `AppTrigger::on('updateNewMessage', …)`
+     * was structurally unreachable on this path: the app framework could be
+     * declared, registered, listed, and never run once.
+     *
+     * The ambiguity was never in the class name: the NF5 mirror writes the
+     * raw TL constructor into a `constructor` column on BOTH mirror roots
+     * (tf_updates.constructor, tf_messages.constructor — see
+     * UpdateIngestor::writeUpdate/writeMessage). That column is the same
+     * string the bus path carries in `['_']`, so the two intake rows now
+     * route identically.
+     *
+     * The array stays a MINIMAL identity row, never the raw payload: the
+     * event path is a stored-truth projection and the mirrored model is the
+     * payload. A row with no `constructor` attribute at all (the legacy Tl*
+     * models) degrades to '' and keeps matching the `*` catch-all — nothing
+     * regresses for the old shape.
      */
     public static function fromMirror(Model $model, int $accountId, ?int $ts = null): self
     {
@@ -101,6 +117,15 @@ final class Update
             }
         }
 
-        return new self([], $accountId, 'event', $ts, false, $model);
+        $constructor = (string) ($model->getAttribute('constructor') ?? '');
+
+        return new self(
+            $constructor === '' ? [] : ['_' => $constructor],
+            $accountId,
+            'event',
+            $ts,
+            false,
+            $model,
+        );
     }
 }

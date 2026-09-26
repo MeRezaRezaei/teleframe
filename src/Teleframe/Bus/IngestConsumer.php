@@ -82,7 +82,13 @@ final class IngestConsumer
     /** @var ?Closure(Model, int): void fired only for a stored root — same gate as UpdateStored. */
     private readonly ?Closure $onStored;
 
-    /** @var ?Closure(array<string, mixed>, int): void */
+    /** @var ?Closure(array<string, mixed>, int): void
+     *  Fires for a ROUTED entry (one that matched the bus route table) and
+     *  not for the default ingest path. The 2026-09-26 shipped daemon used
+     *  to pass null here, which silently dropped every routed update before
+     *  the handler pipeline could see it: a declarative app could never
+     *  answer a routed update even though the route table said the host
+     *  wanted it. Host apps point this at a HandlerSink. */
     private readonly ?Closure $onRouted;
 
     /** @var ?Closure(array<string, mixed>, int): void */

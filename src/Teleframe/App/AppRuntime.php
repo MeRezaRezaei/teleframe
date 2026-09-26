@@ -6,8 +6,12 @@ namespace MeRezaRezaei\Teleframe\App;
 
 use InvalidArgumentException;
 use MeRezaRezaei\Teleframe\Core\Schema\MethodRegistry;
+use MeRezaRezaei\Teleframe\Handler\HandlerMatcher;
+use MeRezaRezaei\Teleframe\Handler\HandlerRegistry;
+use MeRezaRezaei\Teleframe\Handler\Middleware\EchoEliminator;
 use MeRezaRezaei\Teleframe\Store\Schedules\SchedulePublisher;
 use Psr\Log\LoggerInterface;
+use Psr\SimpleCache\CacheInterface;
 use Throwable;
 
 /**
@@ -49,10 +53,147 @@ final class AppRuntime
         ?callable $transport = null,
         private readonly ?LoggerInterface $logger = null,
         private readonly ?\Closure $now = null,
+        private readonly ?CacheInterface $sends = null,
     ) {
         $this->transports = new AppTransportResolver($transport);
 
         $this->responder = new AppResponder;
+    }
+
+    /**
+     * The one-call sugar the facade's own examples use (2026-09-26 reachability
+     * fix, BREAK 3): declare a declarative app in the shipped grammar AND
+     * install its triggers in the same breath.
+     *
+     * This is what the facade docblock USED to advertise as `define()` and
+     * did not have — `TelegramApp::define(...)` raised
+     * "Call to undefined method AppRuntime::define()", so the documented
+     * first step of every example was fatal. The docblock also told readers
+     * to pipe `TelegramApp::list()`'s array into register(), whose parameter
+     * is an AppDefinition.
+     *
+     * @param  list<AppTrigger>  $triggers
+     * @param  list<AppCall>  $calls
+     * @return string the app name (for chaining / listing)
+     */
+    public function define(string $name, AppMode $mode, array $triggers = [], array $calls = []): string
+    {
+        return $this->register(AppDefinition::define($name, $mode, $triggers, $calls));
+    }
+
+    /**
+     * The registry rows for listing: name ⇒ {name, mode, triggers, calls,
+     * callable}. NEVER a bare definition row the caller is meant to feed
+     * somewhere — `list()` is a VIEW, `resolve()` is the lookup.
+     *
+     * @return array<string, array{name: string, mode: string, triggers: int, calls: int}>
+     */
+    public function list(): array
+    {
+        return $this->apps();
+    }
+
+    /**
+     * The installSpec preview for every registered app — what
+     * SchedulePublisher::install() WOULD be handed, per call, WITHOUT
+     * installing (the read side of `calls`; `installCalls()` is the write).
+     *
+     * @return array<string, array{interval_seconds: int, activity: string, app: string, call: string}>
+     */
+    public function calls(): array
+    {
+        $spec = [];
+
+        foreach ($this->registeredApps() as $app) {
+            $spec += (new AppCallSpec)->installSpec($app);
+        }
+
+        return $spec;
+    }
+
+    /**
+     * Resolve one app's transport scope at call time — the read/send seam
+     * under read()/answer() and the escape hatch for a host that wants the
+     * raw scope (getDialogs, getHistory, sendMedia, …) without the catalog
+     * round trip. Credentials are resolved HERE, never at declare time, and
+     * an unconfigured host throws loud through the resolver.
+     */
+    public function transport(?AppMode $mode = null): mixed
+    {
+        $resolved = $mode ?? AppMode::User;
+
+        return $this->transports->resolve($resolved);
+    }
+
+    /**
+     * READ the conversation — the owner's "connect my ai to read my telegram
+     * messages". Goes through the app's own mode transport: the user mode's
+     * UserAccountScope::getHistory(), which normalizes the peer for MTProto.
+     *
+     * Bot mode refuses LOUD: the Bot API has no history-read method, so
+     * there is nothing honest to call. A host that wants bot reads uses
+     * transport()->call('messages.getHistory', …) against a user scope.
+     *
+     * @param  int|string|array  $peer  chat id, username or a normalized peer array
+     * @return list<array<string, mixed>> the `messages` rows, newest last
+     *
+     * @throws AppException when the resolved transport cannot read history
+     */
+    public function read(int|string|array $peer, int $limit = 50, ?AppMode $mode = null, int $offsetId = 0): array
+    {
+        $scope = $this->transport($mode);
+
+        if (! is_object($scope) || ! method_exists($scope, 'getHistory')) {
+            throw new AppException(
+                'app read: the resolved '.($mode?->transportName() ?? 'user')
+                .' transport has no getHistory() surface — the Bot API cannot read message history;'
+                .' use mode user, or transport()->call(\'messages.getHistory\', …).',
+            );
+        }
+
+        $result = $scope->getHistory($peer, $limit, $offsetId);
+        $messages = is_array($result) ? ($result['messages'] ?? []) : [];
+
+        return is_array($messages) ? array_values($messages) : [];
+    }
+
+    /**
+     * ANSWER the conversation — the owner's "… and answer them".
+     *
+     * Sends through the same transport seam as read(), and records the
+     * result in the Q2d send-time elimination registry so the reply's own
+     * echo does not re-enter the pipeline and start a loop (the EchoEliminator
+     * is on by default; an app opts out per trigger with onOwn: true).
+     *
+     * The registry write is BEST EFFORT and never fails the send: the reply
+     * reached Telegram, and losing the echo bookkeeping degrades one
+     * middleware, not the answer. Nothing about a message's CONTENT is ever
+     * logged — only the peer reference and the returned ids.
+     *
+     * @return array<string, mixed> the transport's send result
+     */
+    public function answer(
+        int $accountId,
+        int|string|array $peer,
+        string $text,
+        ?AppMode $mode = null,
+        array $options = [],
+    ): array {
+        $scope = $this->transport($mode);
+
+        if (! is_object($scope) || ! method_exists($scope, 'sendMessage')) {
+            throw new AppException(
+                'app answer: the resolved '.($mode?->transportName() ?? 'user')
+                .' transport has no sendMessage() surface — a send path is required to answer.',
+            );
+        }
+
+        $result = $scope->sendMessage($peer, $text, $options);
+        $result = is_array($result) ? $result : [];
+
+        $this->rememberSend($accountId, $result);
+
+        return $result;
     }
 
     /**
@@ -141,6 +282,14 @@ final class AppRuntime
     public function registry(): AppRegistry
     {
         return $this->registry;
+    }
+
+    /**
+     * One app by name (BotMap::for() posture): unknown → loud AppException.
+     */
+    public function resolve(string $name): AppDefinition
+    {
+        return $this->registry->resolve($name);
     }
 
     /** The app→pipeline registration bridge (SHIPPED HandlerRegistry). */
@@ -235,5 +384,44 @@ final class AppRuntime
     private function now(): int
     {
         return ($this->now ?? static fn (): int => time())();
+    }
+
+    /**
+     * Record a framework send in the Q2d elimination registry (best effort —
+     * the same PSR-16 seam UpdateDispatcher holds). A host with no cache
+     * binding, or a send whose result carries no id, simply has nothing to
+     * record; the reply itself already went out.
+     *
+     * @param  array<string, mixed>  $result
+     */
+    private function rememberSend(int $accountId, array $result): void
+    {
+        if ($this->sends === null) {
+            return;
+        }
+
+        $row = ['sent_at' => $this->now()];
+        foreach (['random_id', 'msg_id', 'id'] as $field) {
+            $value = (string) ($result[$field] ?? '');
+            if ($value !== '') {
+                $row[$field === 'id' ? 'msg_id' : $field] = $value;
+            }
+        }
+
+        if (! isset($row['msg_id']) && ! isset($row['random_id'])) {
+            return;
+        }
+
+        try {
+            (new EchoEliminator($this->sends, new HandlerMatcher(HandlerRegistry::instance())))
+                ->remember($accountId, $row);
+        } catch (Throwable $e) {
+            // Echo bookkeeping is never worth losing the answer over; it is
+            // still never silent.
+            $this->logger?->warning('telegram.app.answer.echo-registry-failed', [
+                'account_id' => $accountId,
+                'exception' => $e,
+            ]);
+        }
     }
 }

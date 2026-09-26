@@ -32,9 +32,17 @@ use RuntimeException;
  * never-commit).
  *
  * Seeding is lazy inside the registry singleton closure (resolve-time, never
- * register-phase — a boot without any resolve of teleclient.app.registry
- * costs nothing). Config rows map 1:1 onto AppDefinition::define(); an
+ * register-phase). Config rows map 1:1 onto AppDefinition::define(); an
  * invalid row throws loud at resolve time, never a silent drop (G6 posture).
+ *
+ * REACHABILITY (2026-09-26): boot() ALSO installs every seeded app's
+ * triggers onto the SHIPPED shared HandlerRegistry. The triggers used to be
+ * installed only by `teleframe:app register`, whose process exits and takes
+ * the static registry with it — so the long-lived daemon that consumes
+ * updates never had them and a declarative app never fired. boot() is the one
+ * hook every process passes through; it reads config only (no DB, no Redis,
+ * no credentials) and is a no-op for an unconfigured host. See
+ * installTriggers().
  *
  * The transport seam binds a callable(AppMode): mixed — the default derives
  * from the TeleframeClient container singleton (bot() -> BotClient,
@@ -73,6 +81,8 @@ final class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        $this->installTriggers();
+
         if (! $this->app->runningInConsole()) {
             return;
         }
@@ -84,6 +94,52 @@ final class AppServiceProvider extends ServiceProvider
         $this->commands([
             AppCommand::class,
         ]);
+    }
+
+    /**
+     * THE reachability step (2026-09-26 audit fix, BREAK 1).
+     *
+     * install() used to be reachable ONLY from `teleframe:app register` —
+     * a short-lived artisan process whose HandlerRegistry::$instance static
+     * dies on exit. The long-lived process that actually consumes updates
+     * (teleframe:daemon, the standalone ingest loop) therefore never had the
+     * handlers: a declarative app defined the way the docs say was
+     * registered, listed, and never fired. A library, not a framework.
+     *
+     * Provider boot() is the one place EVERY process passes through, so the
+     * triggers land on the shared hot table in the daemon, in a queue
+     * worker, in a web request and in artisan alike.
+     *
+     * Cost posture — it must not break a process that has no bus and no
+     * credentials:
+     *  - the registry is seeded from `teleframe.app.apps` config only: a
+     *    pure config read, no DB, no Redis, no dial, no credentials;
+     *  - an unconfigured host has an empty app list and the loop body never
+     *    runs — the registry is not even resolved;
+     *  - registration touches nothing but the in-memory handler table, and
+     *    the transport/schedule seams are never resolved here.
+     *
+     * A malformed config row is a CONFIG ERROR and stays loud: the registry
+     * closure already throws, and the refusal is wrapped in the module's own
+     * AppException naming the app — never a silent drop.
+     */
+    private function installTriggers(): void
+    {
+        $rows = $this->app->make('config')->get('teleframe.app.apps');
+        if (! is_array($rows) || $rows === []) {
+            return;
+        }
+
+        $runtime = $this->app->make(AppSupport::SERVICE_KEY);
+        if (! $runtime instanceof AppRuntime) {
+            return;
+        }
+
+        foreach ($runtime->registry()->all() as $app) {
+            // Idempotent per name: `teleframe:app register` re-installs the
+            // same apps in this same process and must not double-register.
+            $runtime->responder()->install($app);
+        }
     }
 
     /**

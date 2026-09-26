@@ -35,12 +35,20 @@ final class ReplayDedup
      */
     public function __invoke(Update $update, callable $next): mixed
     {
-        // Event-path updates (fromMirror) carry no payload array: their
-        // updateId degrades to a per-account constant, so deduping them
-        // would mass-drop every event dispatch after the first inside the
-        // TTL window. That path rides stored-truth PK idempotency instead.
-        // Only dedupe updates that carry a payload (bus path).
-        if ($update->array === []) {
+        // The event path (Update::fromMirror, source 'event') is NOT deduped.
+        // Its array is a stored-truth projection, not a transport payload:
+        // it carries only the constructor key, so its updateId degenerates to
+        // a per-account+constructor constant and deduping it would mass-drop
+        // every event dispatch after the first inside the TTL window (the
+        // CRITICAL mass-drop the 2026-09-25 fix closed). That path rides
+        // stored-truth PK idempotency instead.
+        //
+        // The guard is the SOURCE, not `$array === []` — since the
+        // 2026-09-26 reachability fix the event path carries a non-empty
+        // `['_'] => ctor` row so AppTrigger matches on real constructor
+        // names, and the old emptiness test would have silently re-armed the
+        // mass-drop.
+        if ($update->source === 'event') {
             return $next($update);
         }
 

@@ -45,10 +45,24 @@ final class AppResponder
      * shipped first-match grammar and the shipped $tag pass-through
      * (HandlerRegistry::on()).
      *
-     * @return int count of triggers installed
+     * IDEMPOTENT PER APP NAME (reachability fix). install() runs in EVERY
+     * update-consuming process — the provider boots it, and
+     * `teleframe:app register` runs it again in that same process. The
+     * shared table is append-only, so a second install of the same app
+     * would register every trigger twice and a first-match-wins table
+     * would then run the same closure once per copy. A name is
+     * first-exact-match in the registry (a definition can never change
+     * under a name), so an already-installed app is a no-op: the tag is the
+     * proof that this process already has it.
+     *
+     * @return int count of triggers installed (0 when already installed)
      */
     public function install(AppDefinition $app): int
     {
+        if ($this->isInstalled($app->name)) {
+            return 0;
+        }
+
         $installed = 0;
 
         foreach ($app->triggers() as $trigger) {
@@ -78,6 +92,23 @@ final class AppResponder
      * @return int count of `app:{name}`-tagged registrations in the live table
      */
     public function uninstall(string $name): int
+    {
+        return $this->taggedCount($name);
+    }
+
+    /**
+     * Is this app's trigger set already live on the shared table in THIS
+     * process? The `app:{name}` tag is the proof (identity hook §11).
+     */
+    public function isInstalled(string $name): bool
+    {
+        return $this->taggedCount($name) > 0;
+    }
+
+    /**
+     * @return int registrations in the live table carrying `app:{name}`
+     */
+    private function taggedCount(string $name): int
     {
         $removed = 0;
 
