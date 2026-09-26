@@ -30,6 +30,7 @@ use MeRezaRezaei\Teleframe\Store\Queue\AmqpUploadQueue;
 use MeRezaRezaei\Teleframe\Store\Queue\UploadQueueContract;
 use MeRezaRezaei\Teleframe\Store\Schedules\NullSchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\Schedules\SchedulePublisher;
+use MeRezaRezaei\Teleframe\Store\Schedules\TemporalScheduleClient;
 use MeRezaRezaei\Teleframe\Store\Schedules\TemporalSchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\StoreService;
 use Psr\SimpleCache\CacheInterface;
@@ -240,12 +241,17 @@ final class StoreBackupServiceProvider extends ServiceProvider
 
     /**
      * teleclient.store.backup.schedules — SchedulePublisher seam, null by
-     * default (design §5): the one-line cron posture. Hosts rebind a real
-     * publisher (Temporal adapter is wave 2).
+     * default (design §5): the one-line cron posture. 'temporal' uses the
+     * host's bound TemporalScheduleClient.
+     *
+     * HONESTY (Cycle 19 audit): the package ships no Temporal client and takes
+     * no runtime temporal/sdk dependency, so 'temporal' REFUSES at resolve time
+     * naming the class to bind. It never silently reports success. Binding
+     * stays deferred: no container, no dial at boot (standalone-smoke gate).
      */
     private function registerSchedules(Repository $config): void
     {
-        $this->app->singleton(BackupSupport::SCHEDULES_KEY, static function () use ($config): SchedulePublisher {
+        $this->app->singleton(BackupSupport::SCHEDULES_KEY, static function ($app) use ($config): SchedulePublisher {
             // Cycle 19: this key was declared in config since it shipped
             // ('null' (off) or 'temporal') and read by NOTHING, while the
             // binding hardcoded NullSchedulePublisher. So install() could only
@@ -261,13 +267,31 @@ final class StoreBackupServiceProvider extends ServiceProvider
             }
 
             if ($driver === 'temporal') {
-                // The client is injected and built lazily by the publisher
-                // itself, so binding this must not dial Temporal: the
-                // standalone-smoke gate constructs every module with no
-                // container booted, and a boot-time dial would also mean the
-                // package connects to a queue during a Laravel boot.
+                // REFUSE AT CONFIG TIME, NOT DEEP INSIDE install(). The Cycle 19
+                // claim — "client injected and lazy so the smoke gate still
+                // constructs it" — described the class, never this wiring: this
+                // branch built a publisher with NO client, the publisher never
+                // builds one either, and the only TemporalScheduleClient
+                // implementor in the tree was an anonymous class in a test. So
+                // driver 'temporal' had exactly one reachable outcome: the
+                // no-client throw, and the recurring dump never fired itself.
+                //
+                // The refusal happens here — at RESOLVE time, the earliest point
+                // where the host's bindings are visible — and names the class to
+                // bind, so a host learns the truth in one line. The binding stays
+                // deferred and nothing dials: the standalone-smoke gate
+                // constructs every module with no container booted.
+                $client = $app->bound(TemporalScheduleClient::class)
+                    ? $app->make(TemporalScheduleClient::class)
+                    : null;
+
+                if ($client === null) {
+                    throw new RuntimeException(TemporalSchedulePublisher::missingClientMessage());
+                }
+
                 return new TemporalSchedulePublisher(
                     dsn: (string) ($config->get('teleframe.store.backup.schedule.dsn') ?? '127.0.0.1:7233'),
+                    client: $client,
                     taskQueue: (string) ($config->get('teleframe.store.backup.schedule.task_queue') ?? 'default'),
                 );
             }

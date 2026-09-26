@@ -35,14 +35,27 @@ return [
         'enabled' => (bool) env('TELEFRAME_STORE_BACKUP_SCHEDULE_ENABLED', true),
         /* Daily default (verbatim: "backup ... in schedules"). */
         'interval_seconds' => (int) env('TELEFRAME_STORE_BACKUP_INTERVAL', 86400),
-        /* SchedulePublisher seam: 'null' (off — probe only) or 'temporal'
-           (wave 2). Null default = the one-line cron posture:
-           `0 0 * * * cd $APP && php artisan teleframe:tstore backup`. */
+        /* SchedulePublisher seam: 'null' (off — probe only) or 'temporal'.
+           NULL DEFAULT = the one-line cron posture:
+           `0 0 * * * cd $APP && php artisan teleframe:tstore backup`.
+
+           READ THIS BEFORE SETTING IT TO 'temporal'. 'temporal' does NOT work
+           out of the box and this package does not ship a Temporal client: it
+           takes no runtime dependency on temporal/sdk (require-dev only). If you
+           set it, the package REFUSES AT BOOT with a message naming the class
+           to bind, unless your app binds
+           MeRezaRezaei\Teleframe\Store\Schedules\TemporalScheduleClient in the
+           container. Bind the RECURRING variant
+           (...\Schedules\RecurringScheduleClient) to get a real cadence; a
+           plain TemporalScheduleClient can only start a single run per install.
+           Without both, this key cannot arm anything — keep 'null' + cron. */
         'publisher' => env('TELEFRAME_STORE_BACKUP_SCHEDULES', 'null'),
+        /* Frontend address handed to your bound Temporal client. Nothing in
+           this package dials it — your TemporalScheduleClient does. */
         'dsn' => env('TELEFRAME_STORE_BACKUP_TEMPORAL_DSN', '127.0.0.1:7233'),
-        /* Task queue the schedules land on. Read by the provider; it was
-           previously read from a key no config file defined, so it could only
-           ever have been the default. */
+        /* Task queue your bound client posts the schedules to. Read by the
+           provider; it was previously read from a key no config file defined,
+           so it could only ever have been the default. */
         'task_queue' => env('TELEFRAME_STORE_BACKUP_TEMPORAL_TASK_QUEUE', 'default'),
         /* Watchdog grace: expect-every = interval × this (default one
            missed cycle + grace); floor 3600 s enforced in the provider. */

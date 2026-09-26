@@ -2,28 +2,39 @@
 
 declare(strict_types=1);
 
-namespace MeRezaRezaei\Teleframe\Tests\Laravel;
+namespace MeRezaRezaei\Teleframe\Laravel\Tests;
 
 use MeRezaRezaei\Teleframe\Laravel\StoreBackupServiceProvider;
+use MeRezaRezaei\Teleframe\Store\Backup\BackupScheduleSpec;
 use MeRezaRezaei\Teleframe\Store\Backup\BackupSupport;
+use MeRezaRezaei\Teleframe\Store\Backup\TemporalBackupScheduler;
 use MeRezaRezaei\Teleframe\Store\Schedules\NullSchedulePublisher;
+use MeRezaRezaei\Teleframe\Store\Schedules\RecurringScheduleClient;
 use MeRezaRezaei\Teleframe\Store\Schedules\SchedulePublisher;
+use MeRezaRezaei\Teleframe\Store\Schedules\TemporalScheduleClient;
 use MeRezaRezaei\Teleframe\Store\Schedules\TemporalSchedulePublisher;
 use Orchestra\Testbench\TestCase;
 use RuntimeException;
 
 /**
- * Cycle 19: the backup schedule publisher is actually built from config.
+ * Cycle 19 audit: the backup schedule driver could not work under ANY
+ * configuration, and the goal claiming otherwise was marked `[x]`.
  *
- * The config key shipped from the beginning — documented as "'null' (off) or
- * 'temporal'" — and was read by NOTHING, while the provider hardcoded
- * NullSchedulePublisher. So install() could only ever answer "skipped (null
- * schedule driver)" and the recurring database dump never fired itself, no
- * matter what the host configured. The user asked, verbatim, for a Laravel
- * install that "can simply dump the laravel database and make a backup from it
- * in schedules" (2026-09-24:45-48).
+ * What shipped: the config key was read, `temporal` built
+ * `new TemporalSchedulePublisher(dsn:…, taskQueue:…)` with NO CLIENT, the
+ * publisher never builds one either, and the only TemporalScheduleClient
+ * implementor in the tree was an anonymous class in a test. So `temporal` had
+ * exactly one reachable outcome — the no-client throw — and `null` reported
+ * 'skipped'. The recurring database dump NEVER FIRED ITSELF, which is the
+ * entire sentence the goal exists to satisfy ("make a backup from it in
+ * schedules", 2026-09-24).
  *
- * These tests are the difference between a documented key and a working one.
+ * What these tests pin, so it cannot silently regress into a green lie:
+ *   1. 'temporal' does not silently report success — it refuses, at CONFIG
+ *      time, naming the class the host must bind;
+ *   2. 'null' (the shipped default) reports 'skipped' HONESTLY;
+ *   3. with a host-bound RECURRING client, interval_seconds arms a real
+ *      recurring schedule.
  */
 final class BackupSchedulePublisherTest extends TestCase
 {
@@ -43,10 +54,53 @@ final class BackupSchedulePublisherTest extends TestCase
         self::assertInstanceOf(NullSchedulePublisher::class, $this->resolve());
     }
 
-    public function test_temporal_now_actually_builds_the_temporal_publisher(): void
+    public function test_an_unconfigured_driver_reports_skipped_honestly(): void
+    {
+        // 'skipped' is only honest because the host was never told a schedule
+        // was armed. It must name the driver, so nobody reads it as "backed up".
+        $status = (new TemporalBackupScheduler($this->resolve(), new BackupScheduleSpec(86400)))->install();
+
+        self::assertSame('skipped (null schedule driver)', $status['backup-dump']);
+        self::assertSame('skipped (null schedule driver)', $status['backup-watchdog-check']);
+        self::assertStringContainsString('Schedule driver: null', $this->resolve()->describe());
+    }
+
+    public function test_the_temporal_driver_refuse_s_at_config_time_and_names_what_is_missing(): void
     {
         $this->app['config']->set('teleframe.store.backup.schedule.publisher', 'temporal');
+        $this->app->forgetInstance(BackupSupport::SCHEDULES_KEY);
+
+        // Previously this RESOLVED to a clientless publisher, so the throw came
+        // from deep inside install() with the false claim "temporal/sdk is a
+        // dependency" (it is require-dev only). It must now refuse HERE.
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage(TemporalScheduleClient::class);
+
+        $this->resolve();
+    }
+
+    public function test_the_refusal_does_not_claim_the_sdk_is_a_runtime_dependency(): void
+    {
+        $this->app['config']->set('teleframe.store.backup.schedule.publisher', 'temporal');
+        $this->app->forgetInstance(BackupSupport::SCHEDULES_KEY);
+
+        try {
+            $this->resolve();
+            self::fail('expected a loud refusal');
+        } catch (RuntimeException $e) {
+            self::assertStringNotContainsString('sdk is a dependency', $e->getMessage());
+            self::assertStringContainsString('require-dev', $e->getMessage());
+            self::assertStringContainsString(RecurringScheduleClient::class, $e->getMessage());
+        }
+    }
+
+    public function test_a_host_bound_client_is_injected_and_the_publisher_is_built_from_config(): void
+    {
+        $client = $this->fakeRecurringClient();
+        $this->app->instance(TemporalScheduleClient::class, $client);
+        $this->app['config']->set('teleframe.store.backup.schedule.publisher', 'temporal');
         $this->app['config']->set('teleframe.store.backup.schedule.dsn', '10.0.0.5:7233');
+        $this->app['config']->set('teleframe.store.backup.schedule.task_queue', 'backups');
         $this->app->forgetInstance(BackupSupport::SCHEDULES_KEY);
 
         $publisher = $this->resolve();
@@ -55,8 +109,27 @@ final class BackupSchedulePublisherTest extends TestCase
         self::assertSame(
             '10.0.0.5:7233',
             $publisher->dsn(),
-            'the configured DSN must be the one the publisher uses - this is the key that was read by nothing',
+            'the configured DSN must be the one the publisher uses',
         );
+    }
+
+    public function test_with_a_host_bound_client_the_daily_dump_actually_recurs(): void
+    {
+        $client = $this->fakeRecurringClient();
+        $this->app->instance(TemporalScheduleClient::class, $client);
+        $this->app['config']->set('teleframe.store.backup.schedule.publisher', 'temporal');
+        $this->app['config']->set('teleframe.store.backup.schedule.interval_seconds', 43200);
+        $this->app->forgetInstance(BackupSupport::SCHEDULES_KEY);
+
+        $status = (new TemporalBackupScheduler($this->resolve(), new BackupScheduleSpec(43200)))->install();
+
+        // This is criterion (1)+(2) of the false goal, in a form that is true:
+        // a registered RECURRING schedule id, on the daily cadence, naming the
+        // real activity — not 'skipped' and not a one-shot startWorkflow.
+        self::assertStringContainsString('recurring every 43200s', $status['backup-dump']);
+        self::assertStringContainsString('sched-backup-dump', $status['backup-dump']);
+        self::assertSame('teleframe:tstore backup', $client->armed[0]['activity']);
+        self::assertSame(43200, $client->armed[0]['interval']);
     }
 
     public function test_an_unknown_driver_fails_loudly_instead_of_disabling_the_backup(): void
@@ -73,13 +146,44 @@ final class BackupSchedulePublisherTest extends TestCase
         $this->resolve();
     }
 
-    public function test_constructing_the_publisher_never_dials_temporal(): void
+    public function test_binding_the_publisher_never_dials_temporal(): void
     {
-        // Binding must not connect: the standalone-smoke gate constructs every
-        // module with no container booted, and a boot-time dial would also
-        // mean this package opens a queue connection during a Laravel boot.
+        // The binding is deferred and nothing dials: the standalone-smoke gate
+        // constructs every module with no container booted, and a boot-time dial
+        // would open a queue connection during a Laravel boot.
         $publisher = new TemporalSchedulePublisher('127.0.0.1:7233');
 
         self::assertSame('127.0.0.1:7233', $publisher->dsn());
+    }
+
+    private function fakeRecurringClient(): RecurringScheduleClient
+    {
+        return new class implements RecurringScheduleClient
+        {
+            /** @var list<array{scheduleId: string, activity: string, interval: int, queue: string}> */
+            public array $armed = [];
+
+            public function createOrUpdateSchedule(
+                string $scheduleId,
+                string $activity,
+                int $intervalSeconds,
+                string $taskQueue,
+                array $args = [],
+            ): string {
+                $this->armed[] = [
+                    'scheduleId' => $scheduleId,
+                    'activity' => $activity,
+                    'interval' => $intervalSeconds,
+                    'queue' => $taskQueue,
+                ];
+
+                return 'sched-'.$scheduleId;
+            }
+
+            public function startWorkflow(string $workflow, string $taskQueue, array $args): string
+            {
+                return 'wf-should-not-be-used';
+            }
+        };
     }
 }

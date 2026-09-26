@@ -107,9 +107,13 @@ final class TemporalSchedulePublisher implements SchedulePublisher
             }
 
             // One-shot fallback. Named honestly: a started workflow runs once
-            // and never again, and `interval_seconds` is passed along in the
-            // payload so the receiver can decide, rather than being dropped.
-            $args['interval_seconds'] = $interval ?? 0;
+            // and never again. A stated interval_seconds is passed along in the
+            // payload rather than dropped; an ABSENT one is not fabricated as 0
+            // (a zero cadence is not "no cadence" - it would mean fire forever).
+            if ($interval !== null) {
+                $args['interval_seconds'] = $interval;
+            }
+
             $workflowId = $this->client->startWorkflow($activity, $queue, $args);
 
             $status[$id] = $interval === null
