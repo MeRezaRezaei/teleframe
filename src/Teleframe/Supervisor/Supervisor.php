@@ -224,9 +224,17 @@ final class Supervisor
         }
     }
 
-    /** Test/diagnostic seam: forget every adopted process without killing it. */
+    /**
+     * Diagnostic seam: return to the pre-adoption state.
+     *
+     * Kills before it forgets. An earlier revision dropped the handles without
+     * killing, which is a trap: a single reset() from a host shutdown handler
+     * would orphan every child by design, with nothing left to reap them.
+     */
     public function reset(): void
     {
+        $this->stop();
+
         $this->specs = [];
         $this->handles = [];
         $this->restarts = [];
@@ -234,6 +242,24 @@ final class Supervisor
         $this->lastExitCode = [];
         $this->backoff = [];
         $this->stopped = false;
+    }
+
+    /**
+     * Backstop so a normal script end, an uncaught throw or a fatal error still
+     * terminates the children instead of leaking a duplicate set.
+     *
+     * This cannot cover SIGKILL of the supervisor itself — no userland code runs
+     * in that case — which is why SystemProcessSpawner also destructs: whichever
+     * object the engine tears down first gets the chance to reap. A destructor
+     * must never throw, so failures are swallowed.
+     */
+    public function __destruct()
+    {
+        try {
+            $this->stop();
+        } catch (\Throwable) {
+            // Teardown is best-effort; there is no caller left to report to.
+        }
     }
 
     private function start(string $name): void

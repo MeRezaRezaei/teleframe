@@ -236,6 +236,71 @@ final class SupervisorTest extends TestCase
         self::assertInstanceOf(LoggerInterface::class, $reflection->getValue(new Supervisor(new FakeProcessSpawner)));
     }
 
+    public function test_a_dropped_supervisor_kills_its_children_instead_of_orphaning_them(): void
+    {
+        $spawner = new FakeProcessSpawner;
+        $supervisor = $this->supervisor($spawner);
+
+        $supervisor->adopt($this->spec());
+        self::assertSame(1, $spawner->spawns, 'precondition: the child is running');
+        self::assertSame(0, $spawner->kills, 'precondition: nothing is killed while running');
+
+        // No stop(), no signal — just let the object go out of scope, which is
+        // exactly what an uncaught throw or a fatal error looks like from here.
+        unset($supervisor);
+
+        self::assertSame(
+            1,
+            $spawner->kills,
+            'a supervisor that goes out of scope must terminate its children, not leak them',
+        );
+    }
+
+    public function test_reset_kills_before_forgetting_so_it_cannot_orphan_by_design(): void
+    {
+        $spawner = new FakeProcessSpawner;
+        $supervisor = $this->supervisor($spawner);
+
+        $supervisor->adopt($this->spec());
+        $supervisor->reset();
+
+        self::assertSame(1, $spawner->kills, 'reset() must reap, not merely forget');
+        self::assertSame([], $supervisor->report());
+    }
+
+    public function test_the_real_spawner_terminates_an_actual_child_process_on_destruction(): void
+    {
+        $spawner = new SystemProcessSpawner;
+
+        $handle = $spawner->spawn(new ProcessSpec(
+            name: 'sleeper',
+            command: [PHP_BINARY, '-r', 'sleep(30);'],
+        ));
+
+        $pid = $handle->pid;
+        self::assertGreaterThan(0, $pid);
+        self::assertTrue($spawner->isAlive($handle), 'precondition: the child is really running');
+        self::assertTrue($this->processIsAlive($pid));
+
+        // Drop the only reference to the spawner. If __destruct() did not reap,
+        // a real `sleep 30` would survive this line and linger for 30s.
+        unset($spawner);
+
+        self::assertFalse(
+            $this->processIsAlive($pid),
+            'the real spawner must terminate its children when it is torn down',
+        );
+    }
+
+    private function processIsAlive(int $pid): bool
+    {
+        if (! function_exists('posix_kill')) {
+            self::markTestSkipped('ext-posix is required to observe a real child process.');
+        }
+
+        return @posix_kill($pid, 0);
+    }
+
     private function supervisor(FakeProcessSpawner $spawner): Supervisor
     {
         return new Supervisor(

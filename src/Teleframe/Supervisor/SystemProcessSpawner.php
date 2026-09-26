@@ -67,6 +67,8 @@ final class SystemProcessSpawner implements ProcessSpawnerContract
             'resource' => $resource,
             'running' => true,
             'exitCode' => null,
+            'name' => $spec->name,
+            'pid' => $handle->pid,
         ];
 
         return $handle;
@@ -169,6 +171,43 @@ final class SystemProcessSpawner implements ProcessSpawnerContract
     private function exitCodeFrom(int $code): ?int
     {
         return $code >= 0 ? $code : null;
+    }
+
+    /**
+     * Last-resort backstop: this object owns the proc_open resources, so
+     * whoever holds the handle must release them.
+     *
+     * Without this, any exit path that never reaches Supervisor::stop() —
+     * an uncaught throw, a fatal error, an OOM kill, a normal script end,
+     * or a host without ext-pcntl — leaves every supervised child running
+     * and unreaped. A supervisor that leaks its children on abnormal exit
+     * is worse than the config it replaced: the next start adopts nothing
+     * and spawns a SECOND set, and two consumers then fight over the same
+     * Redis stream.
+     *
+     * A destructor must never throw, so every failure is swallowed here:
+     * the process is being torn down and there is no caller left to tell.
+     */
+    public function __destruct()
+    {
+        foreach (array_keys($this->processes) as $id) {
+            $entry = $this->processes[$id] ?? null;
+            if ($entry === null || $entry['running'] !== true) {
+                continue;
+            }
+
+            try {
+                $this->kill(new ProcessHandle(
+                    $id,
+                    (string) ($entry['name'] ?? ''),
+                    (int) ($entry['pid'] ?? 0),
+                ));
+            } catch (\Throwable) {
+                // Teardown is best-effort by definition. A child we could not
+                // terminate cleanly is still reaped below if its status ever
+                // reports exited; nothing further is safe to do from here.
+            }
+        }
     }
 
     /**
