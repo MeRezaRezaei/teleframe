@@ -61,7 +61,8 @@ final class TstoreCommand extends Command
         {name? : Object name (put/get/verify)}
         {source? : Source path for put}
         {--mode=raw : raw|sealed}
-        {--passphrase= : Object passphrase (sealed put/get/verify) — or env TELEGRAM_TSTORE_PASSPHRASE}
+        {--passphrase-file= : Read the object passphrase from a file (0600) — or env TELEGRAM_TSTORE_PASSPHRASE}
+        {--ask-passphrase : Prompt for the object passphrase on a hidden TTY prompt}
         {--mime=application/octet-stream : MIME for put}
         {--queued : Dispatch through the async queue instead of inline}
         {--buckets= : Comma-separated buckets for sync}
@@ -500,10 +501,35 @@ final class TstoreCommand extends Command
         return $service;
     }
 
+    /**
+     * The object passphrase, WITHOUT a --passphrase= option.
+     *
+     * argv is world-readable in /proc and lands in shell history, CI logs and
+     * process listings, so a secret passed there is a leaked secret. The
+     * sibling BackupCommand had the same defect and now uses
+     * env -> --passphrase-file -> hidden prompt; this is the same ladder.
+     * The prompt only fires on a real TTY, so cron never blocks on it.
+     */
     private function passphrase(): ?string
     {
-        $passphrase = (string) $this->option('passphrase');
+        $fromEnv = (string) env('TELEGRAM_TSTORE_PASSPHRASE', '');
+        if ($fromEnv !== '') {
+            return $fromEnv;
+        }
 
-        return $passphrase !== '' ? $passphrase : null;
+        $file = (string) $this->option('passphrase-file');
+        if ($file !== '') {
+            if (! is_readable($file)) {
+                throw new \RuntimeException('passphrase file is not readable: '.$file);
+            }
+
+            return trim((string) file_get_contents($file));
+        }
+
+        if ($this->option('ask-passphrase') && \function_exists('stream_isatty') && @stream_isatty(\STDIN)) {
+            return trim((string) $this->secret('Object passphrase'));
+        }
+
+        return null;
     }
 }

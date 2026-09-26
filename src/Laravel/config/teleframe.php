@@ -435,8 +435,14 @@ return [
             'host' => env('TELEFRAME_TSTORE_AMQP_HOST', '127.0.0.1'),
             'port' => (int) env('TELEFRAME_TSTORE_AMQP_PORT', 5672),
             'vhost' => env('TELEFRAME_TSTORE_AMQP_VHOST', '/'),
-            'user' => env('TELEFRAME_TSTORE_AMQP_USER', 'guest'),
-            'password' => env('TELEFRAME_TSTORE_AMQP_PASSWORD', 'guest'),
+            // Empty by default, NOT 'guest'. An empty value used to silently
+            // MEAN guest/guest, so a host that configured nothing got default
+            // broker credentials — and RabbitMQ's default guest account is
+            // refused on any non-loopback host anyway. AmqpUploadQueue now
+            // fails loudly if guest/guest is used against a remote broker.
+            // For a local broker, set both explicitly.
+            'user' => env('TELEFRAME_TSTORE_AMQP_USER', ''),
+            'password' => env('TELEFRAME_TSTORE_AMQP_PASSWORD', ''),
         ],
         'schedules' => env('TELEFRAME_TSTORE_SCHEDULES', 'null'),
         'schedules_dsn' => env('TELEFRAME_TSTORE_TEMPORAL_DSN', '127.0.0.1:7233'),
