@@ -31,7 +31,7 @@ class DoctorCommand extends Command
         if ($apiId === 0 || $apiHash === '') {
             if (! $this->input->isInteractive()) {
                 $this->components->error(
-                    'teleframe:doctor needs TELEFRAME_API_ID and TELEFRAME_API_HASH '
+                    'teleframe:doctor needs TELEGRAM_API_ID and TELEGRAM_API_HASH '
                     .'(see config/teleframe.php, or publish it with '
                     .'`php artisan vendor:publish --tag=teleframe-config`). Not set.'
                 );
@@ -52,7 +52,7 @@ class DoctorCommand extends Command
             $token = (string) (config('teleframe.bot_token') ?: '');
             if ($token === '') {
                 if (! $this->input->isInteractive()) {
-                    $this->components->error('teleframe:doctor --bot needs TELEFRAME_BOT_TOKEN. Not set.');
+                    $this->components->error('teleframe:doctor --bot needs TELEGRAM_BOT_TOKEN. Not set.');
 
                     return self::FAILURE;
                 }
