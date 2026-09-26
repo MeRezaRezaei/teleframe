@@ -1,0 +1,20 @@
+# Subagent report `ses_f317a31b8ffeH95Hp2rWo6VZAJ`
+
+- agent: `general`
+- model: `{"id":"oc/big-pickle","providerID":"opencode-omniroute","variant":"default"}`
+- parent session: `ses_f31c28bd1ffeZf5zKiOzZv0qtc`
+- title: Extract G4 from verbatim (@general subagent)
+- started: 2026-09-23T13:47:50Z
+- messages: 6
+- tokens in/out/reasoning: 32380/1789/5879
+
+---
+
+(A)
+
+- [ ] **G4 — Mock run path: fixture-driven prices + fills, and the `mock_exchange`/`mock` slug fix**
+  - Verbatim slice: "continue until you can run a full martingale as a demo"
+  - Reality: G3 math is green and isolated — `app/Trading/Martingale/{MartingaleConfig,MartingaleProgression,MartingaleCappedException}.php` + `tests/Unit/Trading/MartingaleProgressionTest.php`, 18 tests/57 assertions exit 0 (`.opencode/wave-output/wave-3/g3-verification.md`, G3-PASS), zero other money-path files touched. Mock is PARTIAL: `placeOrder`/`cancelOrder`/`getOrderStatus`/`getOpenOrders` work offline (`MockExchangeAdapter.php:44-100`) but `getMarketData` (`:29-32`), `getExchangeSymbolDetails` (`:24-27`), `getTradeHistory` (`:39-42`) throw; `placeOrder` leaves status `ACCEPTED`/`executedAmount 0` (`:66-85`) and `getOrderStatus` marks any unseen order `CANCELLED` (`:56-61`) — no price source, no fill, so no cycle can advance on Mock. Slug mismatch still live: resolver matches only `'mock'` (`ExchangeManager.php:22`, else "Unsupported exchange" `:23`), while `TestCycleCommand.php:47`, `tests/Feature/Trading/CycleExecutionTest.php:32`, `CycleCreationTest.php:27`, `CycleUpdateTest.php:27` use `mock_exchange`. `MartingaleBot` still missing (`RunMartingaleForUserJob.php:9,43`, `AppServiceProvider.php:7-9,17-25`) and scheduled `martingale:dispatch` (`routes/console.php:11`) still errors when the job runs — real, but gated behind a working run path. Production gaps unchanged and out of scope this wave: fill-loop commented (`ProcessFilledOrderJob.php:40`), buy-only trigger (`RunPriceEngine.php:167-171`), `TRADING_LIVE_ENABLED` zero refs in `app/` (only `.env.example:126`).
+  - Objective: Make the Mock adapter a complete offline run surface so a demo cycle can actually execute: `getMarketData` serves fixture prices from a settable in-memory price series per pair; placed orders gain deterministic, test-controllable fill semantics (fill reaches `FILLED` with `executedAmount` instead of dead-ending at `ACCEPTED`/`CANCELLED`); `getExchangeSymbolDetails`/`getTradeHistory` stop throwing for loop needs — all driven purely from in-memory fixtures, zero HTTP/Redis. Fix the slug mismatch by accepting `mock_exchange` as an alias of `mock` in `ExchangeManager::resolve` (one-line, so `TestCycleCommand.php:47` and the three cycle feature tests stop hitting "Unsupported exchange" without editing them). Prove the whole path with one new offline test (fixture price → place → fill → status → both slugs resolve) and a captured `php artisan cycle:test` run. Explicitly NOT this wave: `MartingaleBot`, `martingale:demo`, `ProcessFilledOrderJob`/`RunPriceEngine` repairs, live-gate enforcement — deferred to G5+ per enhanced-verbatim §9 dependency order (the bot/demo cannot be verified until prices and fills exist on Mock). ≤4 deliverable files, mock-only, no live funds, no Redis.
+  - Success criteria: `./vendor/bin/phpunit tests/Unit/Trading --filter=Martingale` still exits 0 (18 tests, 57 assertions unchanged green); new offline test exits 0 proving the Mock loop — fixture price from `getMarketData` → `placeOrder` → fill → `getOrderStatus` shows execution, and `ExchangeManager::resolve` returns `MockExchangeAdapter` for both `mock` and `mock_exchange` (grep of the test: no http/curl/guzzle/redis/socket refs); `php artisan cycle:test` no longer fails with "Unsupported exchange" (output captured); no test regresses past the G2 baseline (fail/pass/skip counts no worse than 10/7/5, no new failure names); ≤4 files changed/added and `git status` shows zero edits under `app/Trading/Martingale/`; `TRADING_LIVE_ENABLED` untouched, no API keys read/stored, zero live exchange HTTP calls; all evidence captured under `.opencode/wave-output/wave-4/`.
+  - Status: pending. Evidence: —
