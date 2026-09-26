@@ -61,6 +61,7 @@ use MeRezaRezaei\Teleframe\Laravel\Realtime\UpdateStoredTstoreListener;
 use MeRezaRezaei\Teleframe\Laravel\Services\ReadOnlyScope;
 use MeRezaRezaei\Teleframe\Laravel\Services\RelayActiveAccount;
 use MeRezaRezaei\Teleframe\Laravel\Services\RelayFactory;
+use MeRezaRezaei\Teleframe\Laravel\Services\RelayReadOnlyGrants;
 use MeRezaRezaei\Teleframe\Laravel\Services\RelayVaultTerminalFactory;
 use MeRezaRezaei\Teleframe\Laravel\Services\RoutingPeerResolver;
 use MeRezaRezaei\Teleframe\Laravel\Services\TeleframeAuthService;
@@ -383,7 +384,18 @@ class TeleframeServiceProvider extends ServiceProvider
             };
         });
 
-        $this->app->singleton(TeleframeAuthService::class);
+        // The resend budget is PSR-16 backed, so a web caller (controller,
+        // Livewire action) cannot reset the cap to MAX_RESENDS_PER_LOGIN on
+        // every request: the budget follows the login, not the process. A host
+        // without a PSR-16 binding gets the process-local default (one process
+        // = one login — the CLI case).
+        $this->app->singleton(TeleframeAuthService::class, static function ($app): TeleframeAuthService {
+            $budget = $app->bound(CacheInterface::class)
+                ? $app->make(CacheInterface::class)
+                : new InMemoryCache;
+
+            return new TeleframeAuthService(resendBudget: $budget);
+        });
 
         // Cycle-6 read-only scope carrier (Laravel-user session → read-only
         // access to the managed telegram/bot accounts). A process singleton:
@@ -394,6 +406,20 @@ class TeleframeServiceProvider extends ServiceProvider
         // user session (and no operator-pinned resolver) isReadOnly() stays
         // false and the standalone client behaves unchanged.
         $this->app->singleton(ReadOnlyScope::class, static fn (): ReadOnlyScope => new ReadOnlyScope);
+
+        // C5: the per-CONNECTION read-only registry the relay daemon arms its
+        // guard from. A process singleton so the mint side (the ticket payload)
+        // and the daemon's ticket validator (which records the redeemed grant)
+        // and the vault terminal's dispatch (which consults it per RPC) all
+        // share ONE registry — and a process singleton is exactly the right
+        // lifetime here, because the state it holds is keyed by granted
+        // identity, not by a request: two connections never share an entry.
+        // Fails closed by default (an unknown grant is read-only).
+        $this->app->singleton(RelayReadOnlyGrants::class, static function ($app): RelayReadOnlyGrants {
+            $undetermined = (string) $app['config']->get('teleframe.relay.read_only.undetermined_grant', 'readonly');
+
+            return new RelayReadOnlyGrants($undetermined !== 'allow');
+        });
 
         // Relay vault /apiws terminal: builds the dispatch callable
         // VaultMtprotoAnswerer consumes (ACTIVE vault account scope, re-seated
@@ -419,12 +445,24 @@ class TeleframeServiceProvider extends ServiceProvider
                 $middlewares = [];
             }
 
+            // C5 read-only arming. The console daemon has no HTTP request
+            // frame, so the ReadOnlyScope above is never armed there — the
+            // guard used to be a permanent pass-through in the one process
+            // that dispatches RPCs. The per-CONNECTION ticket grant is the
+            // source instead, resolved through the shared registry the
+            // daemon's ticket validator records into. All three knobs default
+            // to enforcing / deny-by-default.
+            $undetermined = $app['config']->get('teleframe.relay.read_only.undetermined_grant', 'readonly');
+
             return new RelayVaultTerminalFactory(
                 $app->make(RelayFactory::class),
                 $app->make(RelayActiveAccount::class),
                 $app->make(LoggerInterface::class),
                 readOnlyScope: $app->make(ReadOnlyScope::class),
                 dispatchMiddlewares: $middlewares,
+                readOnlyGrants: $app->make(RelayReadOnlyGrants::class),
+                enforceReadOnlyGrant: (bool) $app['config']->get('teleframe.relay.read_only.enforce', true),
+                undeterminedGrantIsReadOnly: $undetermined !== 'allow',
             );
         });
 

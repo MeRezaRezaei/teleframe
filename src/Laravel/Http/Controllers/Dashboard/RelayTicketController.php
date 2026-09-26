@@ -9,6 +9,7 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Auth;
 use MeRezaRezaei\Teleframe\Laravel\Http\Controllers\Dashboard\Concerns\ConcernsScopesVault;
+use MeRezaRezaei\Teleframe\Laravel\Services\ReadOnlyScope;
 use MeRezaRezaei\Teleframe\Laravel\Services\RelayTicketBroker;
 use MeRezaRezaei\Teleframe\Vault\TelegramAccount;
 
@@ -30,12 +31,21 @@ use MeRezaRezaei\Teleframe\Vault\TelegramAccount;
  * resolvable, the ticket binds their id (Auth::id()) into the payload so
  * relay policy middlewares can key the per-connection dispatch on the real
  * user. An unauthenticated mint still works and binds no user.
+ *
+ * C5: the ticket also carries the minting request's READ-ONLY intent, read
+ * from the shared ReadOnlyScope the `tg.readonly` middleware arms for a
+ * session-backed request. This is the only read-only SOURCE that exists in
+ * the `teleframe:relay` console daemon (a per-request HTTP frame never
+ * reaches it), so binding it here is what makes the vault terminal's
+ * read-only guard enforceable in the process that actually dispatches RPCs.
+ * The flag is on the ticket, never on the response: the JSON contract is
+ * unchanged.
  */
 final class RelayTicketController extends Controller
 {
     use ConcernsScopesVault;
 
-    public function store(Request $request, int $id, RelayTicketBroker $broker): JsonResponse
+    public function store(Request $request, int $id, RelayTicketBroker $broker, ReadOnlyScope $scope): JsonResponse
     {
         $account = $this->scopedAccounts($request)->whereKey($id)->first();
 
@@ -47,7 +57,7 @@ final class RelayTicketController extends Controller
             return response()->json(['message' => 'Account has no session to relay.'], 422);
         }
 
-        $ticket = $broker->mint((int) $account->getKey(), $this->mintingUser());
+        $ticket = $broker->mint((int) $account->getKey(), $this->mintingUser(), $this->mintingReadOnly($scope));
 
         return response()->json([
             'ticket' => $ticket['ticket'],
@@ -94,5 +104,27 @@ final class RelayTicketController extends Controller
     private function mintingUser(): int|string|null
     {
         return Auth::id();
+    }
+
+    /**
+     * The read-only intent bound into the minted ticket: true when the
+     * minting request ran inside a read-only scope (a Laravel user session —
+     * the `tg.readonly` middleware the dashboard group carries), false when
+     * the host has no session-backed restriction in force.
+     *
+     * Configurable via teleframe.relay.read_only.session_minted_tickets, whose
+     * DEFAULT is the enforcing value (true): a ticket minted from a read-only
+     * session IS a read-only ticket, so the daemon refuses writes on that
+     * connection. A host that genuinely wants a session-backed user to drive
+     * the account must opt out explicitly — the flag defaults to safe because
+     * a guard that fails open is worse than no guard, because it is trusted.
+     */
+    private function mintingReadOnly(ReadOnlyScope $scope): bool
+    {
+        if (! $scope->isReadOnly()) {
+            return false;
+        }
+
+        return (bool) config('teleframe.relay.read_only.session_minted_tickets', true);
     }
 }

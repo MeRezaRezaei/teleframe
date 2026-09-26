@@ -27,9 +27,22 @@ use Symfony\Component\HttpFoundation\Response;
  * DashboardRoutes). The auth check is an injected callable so hosts/tests can
  * drive it without a real login guard; the default resolves Laravel's
  * Auth::check().
+ *
+ * PER-REQUEST OWNERSHIP: the frame is opened ONLY when this request found a
+ * user session, and closed only when this request opened one. The ownership
+ * flag rides on the Request's own attributes rather than on the middleware
+ * instance, because a long-lived worker (Octane/Swoole/RoadRunner) may resolve
+ * a FRESH middleware instance for terminate() than for handle() — an instance
+ * flag would be lost, and an unconditional end() would decrement the shared
+ * ReadOnlyScope counter that ANOTHER in-flight request legitimately opened,
+ * closing its read-only frame early. A session-less request now touches
+ * nothing.
  */
 final class ScopeTelegramReadOnly
 {
+    /** Request attribute marking "this request opened the read-only frame". */
+    public const FRAME_ATTRIBUTE = 'teleframe.read_only.frame';
+
     /** @var (Closure(): bool)|null */
     private readonly ?Closure $authResolver;
 
@@ -44,6 +57,7 @@ final class ScopeTelegramReadOnly
     {
         if ($this->hasUserSession()) {
             $this->scope->begin();
+            $request->attributes->set(self::FRAME_ATTRIBUTE, true);
         }
 
         return $next($request);
@@ -51,6 +65,13 @@ final class ScopeTelegramReadOnly
 
     public function terminate(Request $request, Response $response): void
     {
+        // Close ONLY a frame THIS request opened — never the shared
+        // singleton's, which may belong to a concurrent request.
+        if ($request->attributes->get(self::FRAME_ATTRIBUTE) !== true) {
+            return;
+        }
+
+        $request->attributes->remove(self::FRAME_ATTRIBUTE);
         $this->scope->end();
     }
 

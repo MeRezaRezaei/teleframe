@@ -248,6 +248,41 @@ return [
             // default) keeps the historical ReadOnlyVaultDispatch terminal
             // byte-for-byte.
         ],
+
+        /*
+         * Read-only enforcement for the vault terminal (finding C5).
+         *
+         * The vault terminal refuses every state-changing MTProto RPC that is
+         * not on the READ-ONLY allow-list (ReadOnlyVaultDispatch) when the
+         * connection serving it holds a READ-ONLY grant. The grant is bound
+         * into the one-shot relay TICKET at mint time and recorded per
+         * connection when the socket redeems it — NOT by a per-request HTTP
+         * scope frame, which never runs inside the `teleframe:relay` console
+         * daemon. Every value below defaults to the ENFORCING, deny-by-default
+         * answer: a grant that cannot be determined is read-only, so the guard
+         * never decides "allow" by accident.
+         */
+        'read_only' => [
+            // Arm the grant-derived guard at all. true = a read-only ticket is
+            // enforced; false = the terminal stops consulting the per-connection
+            // grant (UNSAFE — the guard becomes a pass-through, which is the
+            // state this finding was written about).
+            'enforce' => (bool) env('TELEFRAME_RELAY_READ_ONLY_ENFORCE', true),
+
+            // A ticket minted from a read-only session (a Laravel user session
+            // on the dashboard stack, which the tg.readonly middleware arms) is
+            // a READ-ONLY ticket. true = the session-backed dashboard client
+            // may read the account but never write to it. false = let a
+            // session-backed user drive the account in full (UNSAFE unless the
+            // host has its own authorization floor in front of the mint route).
+            'session_minted_tickets' => (bool) env('TELEFRAME_RELAY_READ_ONLY_SESSION_TICKETS', true),
+
+            // What a grant the daemon cannot determine (no recorded grant, a
+            // grant older than its retention window, a malformed identity)
+            // answers. 'readonly' = deny by default; 'allow' = fail OPEN and
+            // lose the guard for that RPC (UNSAFE).
+            'undetermined_grant' => (string) env('TELEFRAME_RELAY_READ_ONLY_UNDETERMINED', 'readonly'),
+        ],
     ],
 
     /*

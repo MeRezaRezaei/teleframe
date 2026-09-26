@@ -65,10 +65,33 @@ final class ReadOnlyVaultDispatchTest extends TestCase
         $dispatch = new ReadOnlyVaultDispatch($this->recorder($calls), $scope);
         $scope->begin();
 
-        foreach (['updates.getState', 'channels.getChannels', 'photos.getUserPhotos', 'auth.exportLoginToken', 'contacts.getContacts'] as $method) {
+        foreach (['updates.getState', 'channels.getChannels', 'photos.getUserPhotos', 'contacts.getContacts'] as $method) {
             $result = $dispatch($method, []);
             self::assertSame(['_' => $method, 'ok' => true], $result, $method.' rides the allow-list prefix contract');
         }
+    }
+
+    /**
+     * C5 follow-up: the `auth.export` PREFIX admitted auth.exportLoginToken
+     * and auth.exportAuthorization — both mint TRANSFERABLE account tokens, a
+     * latent account-takeover primitive. They are not reachable through the
+     * shipped answerer (it answers them locally), but any other consumer of
+     * this guard would have inherited them. The prefix is gone; the two names
+     * are classified as writes explicitly.
+     */
+    public function test_auth_export_token_minting_is_classified_as_a_write(): void
+    {
+        $calls = [];
+        $scope = new ReadOnlyScope;
+        $dispatch = new ReadOnlyVaultDispatch($this->recorder($calls), $scope);
+        $scope->begin();
+
+        foreach (['auth.exportLoginToken', 'auth.exportAuthorization'] as $method) {
+            $result = $dispatch($method, []);
+            self::assertSame('rpc_error', $result['_'], $method.' mints a transferable token and must be refused');
+            self::assertSame('READONLY_SCOPE_FORBIDDEN', $result['error_message']);
+        }
+        self::assertSame([], $calls, 'no transferable-token mint reaches the underlying dispatch');
     }
 
     public function test_help_namespace_read_shapes_pass_and_writes_are_refused(): void
@@ -151,14 +174,61 @@ final class ReadOnlyVaultDispatchTest extends TestCase
     {
         $scope = new ReadOnlyScope;
         $middleware = new ScopeTelegramReadOnly($scope, static fn (): bool => true);
+        // Laravel hands terminate() the SAME Request instance handle() was
+        // given — the frame ownership flag rides on it.
+        $request = Request::create('http://localhost/tg');
 
-        $response = $middleware->handle(Request::create('http://localhost/tg'), static fn (Request $request): Response => new Response('ok'));
+        $response = $middleware->handle($request, static fn (Request $request): Response => new Response('ok'));
 
         self::assertTrue($scope->isReadOnly(), 'a Laravel-user session opens the read-only frame for the request');
 
-        $middleware->terminate(Request::create('http://localhost/tg'), $response);
+        $middleware->terminate($request, $response);
 
         self::assertFalse($scope->isReadOnly(), 'the frame closes when the request terminates');
+    }
+
+    /**
+     * MEDIUM (adjacent to C5): begin() was conditional on a session but the
+     * terminating end() was UNCONDITIONAL. Under a long-lived worker
+     * (Octane/Swoole/RoadRunner) a session-less request decremented the shared
+     * ReadOnlyScope counter, prematurely closing ANOTHER in-flight request's
+     * read-only frame — i.e. widening that request's authority mid-flight.
+     */
+    public function test_a_session_less_request_never_closes_another_requests_frame(): void
+    {
+        $scope = new ReadOnlyScope;
+
+        // Request A: a session-backed request opens the frame.
+        $requestA = Request::create('http://localhost/tg');
+        $middlewareA = new ScopeTelegramReadOnly($scope, static fn (): bool => true);
+        $responseA = $middlewareA->handle($requestA, static fn (Request $request): Response => new Response('a'));
+
+        // Request B: a session-LESS request, interleaved on the same worker.
+        $requestB = Request::create('http://localhost/tf');
+        $middlewareB = new ScopeTelegramReadOnly($scope, static fn (): bool => false);
+        $responseB = $middlewareB->handle($requestB, static fn (Request $request): Response => new Response('b'));
+        $middlewareB->terminate($requestB, $responseB);
+
+        self::assertTrue($scope->isReadOnly(), 'request B closing must not close request A read-only frame');
+        self::assertTrue(
+            $scope->isReadOnly(),
+            'a worker keeps the frame armed until its OWN owner terminates',
+        );
+
+        $middlewareA->terminate($requestA, $responseA);
+
+        self::assertFalse($scope->isReadOnly(), 'and the owner still closes exactly its own frame');
+    }
+
+    public function test_terminate_without_a_handle_opened_nothing_leaves_the_scope_alone(): void
+    {
+        $scope = new ReadOnlyScope;
+        $scope->begin();
+        $middleware = new ScopeTelegramReadOnly($scope, static fn (): bool => false);
+
+        $middleware->terminate(Request::create('http://localhost/tf'), new Response('b'));
+
+        self::assertTrue($scope->isReadOnly(), 'a terminate() for a request that opened no frame is a no-op');
     }
 
     public function test_middleware_leaves_the_scope_full_without_a_user_session(): void

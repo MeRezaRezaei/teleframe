@@ -187,10 +187,32 @@ class RelayCommand extends Command
                 // terminal demands a one-shot relay ticket at the socket —
                 // redeemed once, then the socket is bound to the granted
                 // account (and the minting Laravel user) for its lifetime.
-                // redeemIdentity returns the identity array {account_id,
-                // user_id}; the relay passes it through to the answerer,
-                // which hands it to the dispatch as the policy context.
-                $ticketValidator = static fn (string $ticket): ?array => app(RelayTicketBroker::class)->redeemIdentity($ticket);
+                //
+                // C5: the ticket is ALSO the read-only source. The console
+                // daemon has no HTTP request frame, so the vault terminal's
+                // ReadOnlyScope is never armed here — without this the guard
+                // was a permanent pass-through in the one process that
+                // enforces it. redeemGrant returns the identity PLUS the
+                // ticket's read-only intent; the intent is recorded against
+                // the per-connection identity in the terminal's
+                // RelayReadOnlyGrants registry, and the relay then receives
+                // the historical {account_id, user_id} grant. A ticket whose
+                // intent cannot be determined registers as READ-ONLY.
+                $grants = $vaultFactory->readOnlyGrants();
+                $ticketValidator = static function (string $ticket) use ($grants): ?array {
+                    $grant = app(RelayTicketBroker::class)->redeemGrant($ticket);
+                    if ($grant === null) {
+                        return null;
+                    }
+
+                    $grants->remember(
+                        $grant['account_id'],
+                        $grant['user_id'],
+                        $grant['read_only'] ?? true,
+                    );
+
+                    return ['account_id' => $grant['account_id'], 'user_id' => $grant['user_id']];
+                };
             } catch (Throwable $e) {
                 $this->components->error("Vault terminal failed to start: {$e->getMessage()}");
 

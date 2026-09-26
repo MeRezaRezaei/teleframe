@@ -68,6 +68,9 @@ final class RelayVaultTerminalFactory
 
     private ?int $seatedGeneration = null;
 
+    /** @var RelayReadOnlyGrants|null lazily built when the host injected none */
+    private ?RelayReadOnlyGrants $readOnlyGrants;
+
     /**
      * @param  callable(string $key, mixed $default): mixed|null  $config  teleframe config reader (default: config())
      * @param  ReadOnlyScope|null  $readOnlyScope  when injected, dispatch() is wrapped in
@@ -82,6 +85,16 @@ final class RelayVaultTerminalFactory
      *                                                                                                                                                                   sees the per-connection RelayDispatchContext (ticket-granted account +
      *                                                                                                                                                                   Laravel user + read-only scope) and delegates through $next. Empty
      *                                                                                                                                                                   (default) keeps the historical dispatch byte-for-byte.
+     * @param  RelayReadOnlyGrants|null  $readOnlyGrants  the per-CONNECTION read-only registry the
+     *                                                    terminal arms its guard from (the ticket a socket
+     *                                                    redeemed). Null = the factory builds a private
+     *                                                    one, so the guard is live by default and fails
+     *                                                    closed on an undeterminable grant.
+     * @param  bool  $enforceReadOnlyGrant  teleframe.relay.read_only.enforce — false opts out of the
+     *                                      grant-derived guard entirely (unsafe)
+     * @param  bool  $undeterminedGrantIsReadOnly  teleframe.relay.read_only.undetermined_grant —
+     *                                             false makes an undeterminable grant fail OPEN
+     *                                             (unsafe); the default keeps the guard fail-closed
      */
     public function __construct(
         private readonly RelayFactory $factory,
@@ -91,9 +104,24 @@ final class RelayVaultTerminalFactory
         private readonly ?ReadOnlyScope $readOnlyScope = null,
         private readonly ?string $scope = null,
         ?array $dispatchMiddlewares = null,
+        ?RelayReadOnlyGrants $readOnlyGrants = null,
+        private readonly bool $enforceReadOnlyGrant = true,
+        private readonly bool $undeterminedGrantIsReadOnly = true,
     ) {
         $this->config = Closure::fromCallable($config ?? static fn (string $key, mixed $default = null): mixed => config($key, $default));
         $this->dispatchMiddlewares = $dispatchMiddlewares ?? [];
+        $this->readOnlyGrants = $readOnlyGrants;
+    }
+
+    /**
+     * The per-connection read-only registry this terminal arms its guard
+     * from, building a private (already fail-closed) one when the host
+     * injected none — the guard is therefore live by DEFAULT rather than
+     * depending on an opt-in binding.
+     */
+    public function readOnlyGrants(): RelayReadOnlyGrants
+    {
+        return $this->readOnlyGrants ??= new RelayReadOnlyGrants($this->undeterminedGrantIsReadOnly);
     }
 
     /**
@@ -124,9 +152,13 @@ final class RelayVaultTerminalFactory
      * change within THIS factory's scope), then runs the outbound
      * RelayMessage through the onion into the RelayTerminal and hands back
      * the decoded result array. When a ReadOnlyScope was injected, the
-     * closure is wrapped in ReadOnlyVaultDispatch — a read-only scope
-     * (Laravel-user session) is enforced against the READ-ONLY allow-list,
-     * while an unmarked scope passes every RPC through unchanged.
+     * closure is wrapped in ReadOnlyVaultDispatch — a read-only HOST scope
+     * (Laravel-user request frame) is enforced against the READ-ONLY
+     * allow-list, AND the per-CONNECTION ticket grant the answerer threads in
+     * as the third argument is enforced against the same allow-list through
+     * the per-connection RelayReadOnlyGrants registry (finding C5: the
+     * console daemon has no request frame, so the grant is what arms the
+     * guard there). A grant the registry cannot determine is read-only.
      *
      * With NO middlewares the returned callable IS the historical one: the
      * raw closure (or its ReadOnlyVaultDispatch wrapper) — byte-for-byte
@@ -183,7 +215,12 @@ final class RelayVaultTerminalFactory
 
         $terminal = $inner;
         if ($this->readOnlyScope !== null) {
-            $terminal = new ReadOnlyVaultDispatch($inner, $this->readOnlyScope);
+            $terminal = new ReadOnlyVaultDispatch(
+                $inner,
+                $this->readOnlyScope,
+                $this->readOnlyGrants(),
+                $this->enforceReadOnlyGrant,
+            );
         }
 
         if ($this->dispatchMiddlewares === []) {

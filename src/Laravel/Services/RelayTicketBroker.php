@@ -61,9 +61,19 @@ LUA;
      * string. Legacy callers that only care about the account may omit the
      * user id entirely; nothing about the ticket shape changes.
      *
-     * @return array{ticket: string, account_id: int, user_id: int|string|null, expires_at: string}
+     * The READ-ONLY INTENT is bound the same way (`read_only`), because the
+     * relay terminal enforces the read-only allow-list from the ticket a
+     * connection redeemed — a per-request HTTP scope frame never reaches the
+     * console daemon, so the ticket is the only source that exists in the
+     * process which actually enforces (finding C5). Omitting the flag stores
+     * an UNDETERMINED intent, which the daemon reads as read-only: deny by
+     * default.
+     *
+     * @param  bool|null  $readOnly  the minting request's read-only intent; null
+     *                               stores an undetermined (⇒ read-only) grant
+     * @return array{ticket: string, account_id: int, user_id: int|string|null, read_only: bool|null, expires_at: string}
      */
-    public function mint(int $accountId, int|string|null $userId = null): array
+    public function mint(int $accountId, int|string|null $userId = null, ?bool $readOnly = null): array
     {
         $ticket = (string) Str::uuid().'.'.bin2hex(random_bytes(32));
         $ttlSeconds = max(60, (int) config('teleframe.telegram_web.ticket_ttl_minutes', 10) * 60);
@@ -71,7 +81,12 @@ LUA;
 
         $this->cache->put(
             self::CACHE_PREFIX.$ticket,
-            json_encode(['account_id' => $accountId, 'user_id' => $userId, 'consumed' => false], JSON_THROW_ON_ERROR),
+            json_encode([
+                'account_id' => $accountId,
+                'user_id' => $userId,
+                'read_only' => $readOnly,
+                'consumed' => false,
+            ], JSON_THROW_ON_ERROR),
             $expiresAt,
         );
 
@@ -79,6 +94,7 @@ LUA;
             'ticket' => $ticket,
             'account_id' => $accountId,
             'user_id' => $userId,
+            'read_only' => $readOnly,
             'expires_at' => $expiresAt->toIso8601String(),
         ];
     }
@@ -126,6 +142,41 @@ LUA;
     }
 
     /**
+     * Redeem a ticket exactly once and return the FULL grant: the identity
+     * plus the read-only intent the minting request carried. This is the
+     * shape the relay daemon's ticket validator records into
+     * RelayReadOnlyGrants so the vault terminal can arm its read-only guard
+     * from the ticket the socket redeemed (finding C5).
+     *
+     * `read_only` is tri-state on purpose: true = a read-only grant, false =
+     * an explicit read-write grant, null = the ticket carries no intent
+     * (a ticket minted before the flag existed, or by a caller that declined
+     * to state one). The registry reads null as READ-ONLY — deny by default.
+     *
+     * @return array{account_id: int, user_id: int|string|null, read_only: bool|null}|null
+     *                                                                                     null when the ticket is unknown,
+     *                                                                                     expired, or already consumed.
+     */
+    public function redeemGrant(string $ticket): ?array
+    {
+        $payload = $this->consumePayload($ticket);
+        if ($payload === null) {
+            return null;
+        }
+
+        $readOnly = $payload['read_only'] ?? null;
+        if (! is_bool($readOnly)) {
+            $readOnly = null;
+        }
+
+        return [
+            'account_id' => $payload['account_id'],
+            'user_id' => $payload['user_id'] ?? null,
+            'read_only' => $readOnly,
+        ];
+    }
+
+    /**
      * Atomically read-and-destroy the ticket's stored JSON. Returns the
      * normalized payload, or null when the ticket is vacant.
      *
@@ -136,7 +187,7 @@ LUA;
      * ticket die with its first consumption, but two racing redeemers on a
      * non-atomic store could both observe the payload.
      *
-     * @return array{account_id: int, user_id: int|string|null}|null
+     * @return array{account_id: int, user_id: int|string|null, read_only: bool|null}|null
      */
     private function consumePayload(string $ticket): ?array
     {
@@ -194,6 +245,11 @@ LUA;
             $userId = null;
         }
 
-        return ['account_id' => $accountId, 'user_id' => $userId];
+        $readOnly = $payload['read_only'] ?? null;
+        if (! is_bool($readOnly)) {
+            $readOnly = null;
+        }
+
+        return ['account_id' => $accountId, 'user_id' => $userId, 'read_only' => $readOnly];
     }
 }
