@@ -45,17 +45,58 @@ errors Telegram returns in an authorization form. A host therefore cannot tell
 Telegram that a field was rejected, and a user cannot be asked to correct and
 resend.
 
-**Not implemented correctly: the verified email/phone channel.** §6 of the
-normative reference (`docs/reference/telegram-passport-official.md`) is
-explicit that a verified email/phone is *not* inside the encrypted blob. This
-package reads it from `secure_data.email.address` /
-`secure_data.phone.phone_number` and from the decrypted JSON's top-level
-`email`/`phone` — locations Telegram never populates. The dashboard
-controller also rebuilds `passport_data` with `credentials` only, discarding
-the `email`/`phone_number` a real Bot API update carries. Consequence, stated
-plainly: **session-mode attach works; email/phone-based login (field mode and
-the anonymous flow) does not work against real Telegram data.** Treat those two
-as unproven, not as shipped features.
+**The verified email/phone channel — this was broken, and is now fixed;
+read the remaining limits, not the old ones.** *(Corrected 2026-09-26. The
+paragraph this replaces said the channel was "not implemented correctly" and
+that email/phone-based login did not work against real Telegram data. That
+was true until `af227af7` and `8dd68fa7`, and leaving it here would have been
+a false record in the safe direction — a doc that under-promises a shipped
+thing is still a doc that cannot be trusted.)*
+
+§6 of the normative reference (`docs/reference/telegram-passport-official.md`)
+is explicit that a verified email/phone is **not** inside the encrypted blob.
+The code read it from three coordinates Telegram never writes —
+`secure_data.email.address`, `secure_data.phone.phone_number`, and the
+decrypted JSON's own top-level `email`/`phone` — and the dashboard controller
+rebuilt `passport_data` with `credentials` only, discarding the values a real
+Bot API update carries. Email/phone-based login could not work against real
+Telegram data at all.
+
+**Where the values actually are, and where they are read now:** per §5 the
+`secure_data` keys are the 11 document types plus `personal_details`, and the
+`Credentials` JSON is `{secure_data, nonce}`, so none of those three
+coordinates exists. The verified values are **plaintext on the
+`EncryptedPassportElement` entries in `PassportData.data[]`** — an element
+typed `email` carries `email`, one typed `phone_number` carries
+`phone_number`, beside that element's own encrypted `data`. `PassportData` has
+exactly two fields (`data`, `credentials`) and NO top-level
+`email`/`phone_number`. `PassportVerifiedClaims` now reads that coordinate, and
+the controller rebuilds a real `PassportData` with both fields. The test
+fixtures are built as real `PassportData` objects, `data` array and all,
+pinned from the vendored Bot API type (`src/Schema/schema/sources/botapi-spec.json`).
+
+**What is still true, and is the honest limit of this module:**
+- **Every Passport fixture is spec-derived.** Telegram is not reachable from
+  the test environment, so the suites build their inputs from the vendored
+  type. That defends against our own misreading — an earlier revision was
+  green only because its fixtures were built in an invented shape, and the
+  code and the suite agreed while both were unreachable from real Telegram —
+  but it is not evidence against Telegram's.
+- **Nothing has been run against the live Telegram API.** There is no live
+  Passport gate, opt-in or otherwise. The 133-test suite and the
+  spec-derivation are the whole of the evidence.
+- **MTProto claim-based login still does not work.** The verified values on an
+  MTProto-shaped update live on a `values: Vector<SecureValue>` sibling — part
+  of the full `SecureValue` traversal that this module documents as ABSENT
+  above. Rather than half-parse `values` into a code path no fixture would
+  exercise (the exact shape that shipped the previous defect green), the
+  MTProto shape yields **no claim** and a field-mode login on it is REFUSED
+  loudly. **Session-mode attach works, because it never reads a claim.**
+
+So: session-mode attach and Bot-API-shape email/phone login are implemented
+and spec-conformant; none of it is proven against live Telegram; MTProto
+claim-based login is refused, on purpose, and is not a bug report waiting to
+be filed.
 
 `teleframe.passport.scope` mixes two vocabularies (document types plus
 `email`/`phone`); the `requestPassport` argument this package hands you
