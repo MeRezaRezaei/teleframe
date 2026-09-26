@@ -48,7 +48,14 @@ Carry `@generated` markers; overwritten by the schema pipeline:
   strictly zero-regex (`sscanf`, string funcs, TL tokenizer).
 - **Session strings are credentials**: `.env` (with session values) must never
   be committed; tests never require real credentials; live gates are opt-in.
-  Enforced by `php bin/scan-credentials.php` (first step of `composer verify`).
+  Enforced by `php bin/scan-credentials.php` (first step of `composer verify`),
+  which scans the working tree TRACKED **AND UNTRACKED**, binary files (to a
+  prefix), fragmented runs, and git history from every ref. Its summary line
+  states on every run what it did NOT reach. History hits whose blob SHA is in
+  the committed `.credential-guard-baseline` print as `ACCEPTED … still
+  reachable` and do not fail the gate — that file is a receipt for this repo's
+  own un-purged SEC-1 exposure (SEC-3, user-gated), not a suppression list;
+  never add a line to silence a NEW finding.
 - **The verbatim archive is byte-for-byte**: `docs/verbatim.md` +
   `docs/verbatim/*.md` store the user's raw words unmodified, so
   `.gitattributes` marks them `-whitespace` — never "fix" trailing spaces or
@@ -68,7 +75,7 @@ Run before declaring work done (from repo root):
 
 ```bash
 composer verify        # credential guard + phpunit + phpstan (level 5, src only); regeneration idempotence is a separate regen gate
-php bin/scan-credentials.php   # exit 0 = no committed session strings / .env files (also the first step of composer verify)
+php bin/scan-credentials.php   # exit 0 = no session string in the tree or history, no committed .env (first step of composer verify; 1 = findings, 2 = usage, 3 = scan incomplete)
 php bin/standalone-smoke.php   # exit 0 = every module plain-PHP-constructible
 TELEFRAME_PG=1 vendor/bin/phpunit tests/Pg   # Postgres truth track (unix-socket peer auth)
 ```

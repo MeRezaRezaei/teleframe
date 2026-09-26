@@ -22,6 +22,9 @@
         <testsuite name="Standalone">
             <directory>tests/Standalone</directory>
         </testsuite>
+        <testsuite name="Credentials">
+            <directory>tests/Credentials</directory>
+        </testsuite>
         <testsuite name="Pg">
             <directory>tests/Pg</directory>
         </testsuite>
