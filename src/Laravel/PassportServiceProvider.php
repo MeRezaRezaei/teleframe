@@ -13,6 +13,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\ServiceProvider;
 use MeRezaRezaei\Teleframe\Core\Services\UserAccountScope;
 use MeRezaRezaei\Teleframe\Laravel\Console\PassportCommand;
+use MeRezaRezaei\Teleframe\Passport\FieldIdentityResolver;
 use MeRezaRezaei\Teleframe\Passport\AuthorizationExporter;
 use MeRezaRezaei\Teleframe\Passport\AuthorizationFormService;
 use MeRezaRezaei\Teleframe\Passport\AuthorizationImporter;
@@ -152,8 +153,26 @@ final class PassportServiceProvider extends ServiceProvider
             }
 
             if ($lookup === 'field') {
-                throw new RuntimeException(
-                    'teleframe.passport.user_lookup=field needs FieldIdentityResolver (wave 2) — session is the shipped default.'
+                // Field mode binds the login to a CLAIM inside the decrypted
+                // payload, so the host must have verified it first. Gating on
+                // an explicit acknowledgement keeps 'user_lookup=field' from
+                // silently becoming "trust any email Telegram hands us".
+                if (! (bool) $config->get('teleframe.passport.require_verified', false)) {
+                    throw new RuntimeException(
+                        'teleframe.passport.user_lookup=field binds a login to a claim inside the payload, '
+                        .'so it requires teleframe.passport.require_verified=true — the host must have '
+                        .'verified that email/phone itself (confirmation mail, phone OTP) before trusting it. '
+                        .'Set it deliberately, or keep user_lookup=session (the shipped default).'
+                    );
+                }
+
+                $userClass = (string) ($config->get('auth.providers.users.model') ?? '');
+                $field = (string) ($config->get('teleframe.passport.user_lookup_field') ?? 'email');
+
+                return new FieldIdentityResolver(
+                    userClass: $userClass,
+                    emailColumn: (string) ($config->get('teleframe.passport.email_column') ?? 'email'),
+                    phoneColumn: (string) ($config->get('teleframe.passport.phone_column') ?? 'phone'),
                 );
             }
 

@@ -52,6 +52,18 @@ return [
     'user_lookup' => (string) env('TELEFRAME_PASSPORT_USER_LOOKUP', 'session'),
     'user_lookup_field' => (string) env('TELEFRAME_PASSPORT_USER_LOOKUP_FIELD', 'email'),
 
+    /*
+    | Field mode binds a login to a CLAIM inside the decrypted payload (an
+    | email or phone), not to a web session. That is only safe if the HOST
+    | verified that claim itself. This flag is the acknowledgement, and
+    | user_lookup=field refuses to resolve without it.
+    */
+    'require_verified' => (bool) env('TELEFRAME_PASSPORT_REQUIRE_VERIFIED', false),
+
+    /* Users-table columns compared against the payload's plain values. */
+    'email_column' => (string) env('TELEFRAME_PASSPORT_EMAIL_COLUMN', 'email'),
+    'phone_column' => (string) env('TELEFRAME_PASSPORT_PHONE_COLUMN', 'phone'),
+
     /* Optional SRP/2FA re-confirm via the callable chain (G5). Off = skip. */
     'require_password_confirmation' => (bool) env('TELEFRAME_PASSPORT_REQUIRE_PASSWORD', false),
 ];

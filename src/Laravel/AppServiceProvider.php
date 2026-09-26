@@ -154,9 +154,19 @@ final class AppServiceProvider extends ServiceProvider
             }
 
             if ($driver === 'temporal') {
+                // Read the DSN and task queue from the SAME config block as the
+                // driver. They were being read from teleframe.tstore.* while the
+                // driver itself comes from teleframe.app.*, so a host that set
+                // TELEFRAME_APP_SCHEDULES=temporal got a publisher silently
+                // pointed at a DSN it never configured - and
+                // teleframe.tstore.schedules_task_queue was read but defined
+                // nowhere, so it could only ever be the default. A schedule
+                // driver that silently ignores its own configuration is worse
+                // than one that refuses: the jobs would go somewhere the
+                // operator never chose.
                 return new TemporalSchedulePublisher(
-                    dsn: (string) ($config->get('teleframe.tstore.schedules_dsn') ?? '127.0.0.1:7233'),
-                    taskQueue: (string) ($config->get('teleframe.tstore.schedules_task_queue') ?? 'default'),
+                    dsn: (string) ($config->get('teleframe.app.schedules_dsn') ?? '127.0.0.1:7233'),
+                    taskQueue: (string) ($config->get('teleframe.app.schedules_task_queue') ?? 'default'),
                 );
             }
 

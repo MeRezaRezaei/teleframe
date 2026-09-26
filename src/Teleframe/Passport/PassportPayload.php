@@ -78,6 +78,14 @@ final class PassportPayload
      */
     public function plainValue(string $type): ?string
     {
+        // Only the secure_data entries. NOT the top-level plain scalars:
+        // hasType()/plainValue() mean "Telegram listed this in the payload's
+        // vetted secure_data", and the two are deliberately different surfaces
+        // (toArray() is the raw decrypted shape, scalars included). Letting
+        // plainValue() fall through to the scalars would let an identity
+        // lookup match on a field that was never in the vetted list - an
+        // earlier attempt at exactly that was reverted as a security
+        // regression. A resolver that wants the plain form must say so.
         $entry = $this->secureData[$type] ?? null;
         if ($entry === null) {
             return null;

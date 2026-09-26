@@ -54,6 +54,10 @@ return [
        The app-call schedules land on this seam, like backup/tstore. */
     'schedules' => env('TELEFRAME_APP_SCHEDULES', 'null'),
     'schedules_dsn' => env('TELEFRAME_APP_TEMPORAL_DSN', '127.0.0.1:7233'),
+    /* Task queue the temporal schedules land on. Read by the provider; it was
+       previously read from a key that no config file defined, so it could only
+       ever have been the default. */
+    'schedules_task_queue' => env('TELEFRAME_APP_TEMPORAL_TASK_QUEUE', 'default'),
 
     /* Optional transport resolver override — a callable(AppMode): mixed.
        Absent: the provider builds the default from TeleframeClient
