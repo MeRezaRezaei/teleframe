@@ -8,21 +8,39 @@ use InvalidArgumentException;
 use LogicException;
 
 /**
- * 4 GiB chunk manager (verbatim S8): exact-cap math for Telegram uploads.
+ * Chunk manager (verbatim S8): exact-cap math for Telegram uploads.
  *
  * Telegram documents are uploaded in 512 KiB parts (saveFilePart /
  * saveBigFilePart). The part count is limited (4000 free / 8000 premium
- * per TDLib's reference math), which caps one document at 2 GiB (free)
- * or 4GiB (premium) — 512 KiB * 8000 = 4GiB exactly. Objects larger
- * than the account cap split into multiple chunk-documents of exactly
- * the cap size (the last one short); each chunk-document is its own
- * Telegram document uploaded via the always-big path (total_parts is
- * known up front, so saveBigFilePart + inputFileBig is always correct
- * and avoids the 10 MB small-file threshold guesswork).
+ * per TDLib's reference math), which caps one document at:
+ *
+ *   FREE_CAP    = 524288 * 4000 = 2097152000 bytes = 1.953125 GiB
+ *   PREMIUM_CAP = 524288 * 8000 = 4194304000 bytes = 3.90625 GiB
+ *
+ * NEITHER is a round number of GiB — 512 KiB does not divide 1 GiB, so
+ * the usual round-GiB phrasing for these caps is false by ~2.3% and must
+ * not reappear. tests/Store/ChunkArithmeticTest.php pins these byte
+ * values against this file, the shipped config, and CHANGELOG.md.
+ *
+ * THE DEFAULT IS FREE_CAP. `planChunks()`'s $premium parameter defaults
+ * to false and the shipped `teleframe.tstore.premium` config key
+ * defaults to false, so a default install chunks at 2097152000 bytes,
+ * NOT at the premium cap. A host that wants PREMIUM_CAP must set
+ * TELEFRAME_TSTORE_PREMIUM=1 (or bind premium: true), because the
+ * account behind that config is a premium one — a free account is
+ * rejected by Telegram at the part-count limit, so the default is
+ * deliberately the cap that always works.
+ *
+ * Objects larger than the account cap split into multiple
+ * chunk-documents of exactly the cap size (the last one short); each
+ * chunk-document is its own Telegram document uploaded via the
+ * always-big path (total_parts is known up front, so saveBigFilePart +
+ * inputFileBig is always correct and avoids the 10 MB small-file
+ * threshold guesswork).
  *
  * The planner is pure: it computes offsets/sizes and reads nothing. A
- * 4GiB chunk is NEVER buffered — callers iterate the plan and stream
- * part-sized slices from a seekable source (see readPart).
+ * full-cap chunk is NEVER buffered — callers iterate the plan and
+ * stream part-sized slices from a seekable source (see readPart).
  */
 final class ChunkPlanner
 {
@@ -32,9 +50,9 @@ final class ChunkPlanner
 
     public const PREMIUM_MAX_PARTS = 8000;
 
-    public const FREE_CAP = self::PART_SIZE * self::FREE_MAX_PARTS; // 2GiB
+    public const FREE_CAP = self::PART_SIZE * self::FREE_MAX_PARTS; // 2097152000 bytes = 1.953125 GiB (the default)
 
-    public const PREMIUM_CAP = self::PART_SIZE * self::PREMIUM_MAX_PARTS; // 4GiB
+    public const PREMIUM_CAP = self::PART_SIZE * self::PREMIUM_MAX_PARTS; // 4194304000 bytes = 3.90625 GiB (opt-in)
 
     /**
      * Plan how a $size-byte object splits into chunk-documents under the
@@ -84,7 +102,8 @@ final class ChunkPlanner
 
         if ($chunkSize > self::PREMIUM_CAP) {
             throw new InvalidArgumentException(
-                'chunkSize '.$chunkSize.' exceeds the 4GiB document cap — split first via planChunks',
+                'chunkSize '.$chunkSize.' exceeds the document cap of '.self::PREMIUM_CAP
+                .' bytes (3.90625 GiB) — split first via planChunks',
             );
         }
 

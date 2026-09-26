@@ -74,6 +74,7 @@ use MeRezaRezaei\Teleframe\Realtime\HttpCentrifugoBridge;
 use MeRezaRezaei\Teleframe\Realtime\PresenceFeed;
 use MeRezaRezaei\Teleframe\Schema\Eloquent\AccountContext;
 use MeRezaRezaei\Teleframe\Schema\Generator\SchemaRegenerator;
+use MeRezaRezaei\Teleframe\Store\Backup\PeerTarget;
 use MeRezaRezaei\Teleframe\Store\Cache\HotCacheContract;
 use MeRezaRezaei\Teleframe\Store\Cache\MemoryHotCache;
 use MeRezaRezaei\Teleframe\Store\Index\EloquentStoreIndex;
@@ -536,6 +537,25 @@ class TeleframeServiceProvider extends ServiceProvider
 
                 $scope = $resolver($accountId);
 
+                // A configured peer target is REFUSED, never silently
+                // ignored: TelegramStoreChannel is bucket-scoped, so a
+                // group/channel destination is not honoured yet and
+                // passing it through would upload to the bucket channel
+                // anyway. Refuse at bind time with the bucket + peer named.
+                $peerTarget = $config->get('teleframe.tstore.peer_target');
+                if (is_array($peerTarget) && $peerTarget !== []) {
+                    return TelegramStoreChannel::forScope(
+                        $scope,
+                        $bucket,
+                        peerTarget: new PeerTarget(
+                            bucket: (string) ($peerTarget['bucket'] ?? $bucket),
+                            peerId: $peerTarget['peer_id'] ?? $peerTarget['peerId'] ?? 0,
+                            accessHash: $peerTarget['access_hash'] ?? $peerTarget['accessHash'] ?? null,
+                            peerType: (string) ($peerTarget['peer_type'] ?? $peerTarget['peerType'] ?? 'channel'),
+                        ),
+                    );
+                }
+
                 return TelegramStoreChannel::forScope($scope, $bucket);
             };
         });
@@ -608,6 +628,9 @@ class TeleframeServiceProvider extends ServiceProvider
                 cache: $app->make(TstoreCommand::HOT_CACHE_KEY),
                 queue: $app->make(TstoreCommand::QUEUE_KEY),
                 allowCachedPlaintext: false,
+                // premium: false (the shipped default) => FREE_CAP =
+                // 2097152000 bytes (1.953125 GiB); true => PREMIUM_CAP =
+                // 4194304000 bytes (3.90625 GiB). Not a 4 GiB cap.
                 premium: (bool) ($config->get('teleframe.tstore.premium') ?? false),
             );
         });

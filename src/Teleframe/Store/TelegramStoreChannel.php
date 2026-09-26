@@ -7,6 +7,7 @@ namespace MeRezaRezaei\Teleframe\Store;
 use InvalidArgumentException;
 use LogicException;
 use MeRezaRezaei\Teleframe\Core\Services\UserAccountScope;
+use MeRezaRezaei\Teleframe\Store\Backup\PeerTarget;
 use RuntimeException;
 
 /**
@@ -17,6 +18,10 @@ use RuntimeException;
  * every call lives behind an injectable call map so tests run offline;
  * scopeApi() builds that map from a real UserAccountScope (a BotAccount-
  * Scope passes as-is — subclass) using teleframe's actual surfaces.
+ *
+ * PEER TARGETS: this channel is bucket-scoped by design. A configured
+ * PeerTarget (channel/group destination) is REFUSED at construction —
+ * see the RULING in the constructor. It is never silently ignored.
  *
  * The channel wraps the two long part loops — uploadPart (saveBigFilePart)
  * and getFile (upload.getFile) — in a ResilientCall built from the
@@ -60,8 +65,11 @@ final class TelegramStoreChannel
      * @param  array<string, callable>  $api  injectable teleframe call map; see scopeApi()
      * @param  callable(int): callable|null  $rebuild  DC-migration rebuild for the resilient wrapper
      * @param  callable(int): void|null  $sleep  injectable flood sleeper (tests)
+     * @param  PeerTarget|null  $peerTarget  a CONFIGURED channel/group destination — currently
+     *                                       REFUSED (see the throw below), never ignored
      *
      * @throws InvalidArgumentException when a required callable is missing
+     * @throws LogicException when a peer target is configured (not yet wired — see below)
      */
     public function __construct(
         private readonly string $bucket,
@@ -69,7 +77,32 @@ final class TelegramStoreChannel
         ?callable $rebuild = null,
         private readonly int $maxFloodWaitSeconds = 120,
         ?callable $sleep = null,
+        ?PeerTarget $peerTarget = null,
     ) {
+        // RULING (peer target — REFUSED, never silently redirected):
+        // inputPeer() below ALWAYS resolves the bucket's own channel, so
+        // accepting a configured peer target would upload every object to
+        // the private bucket channel while the host believed it was
+        // writing to their group — a silent wrong-destination bug, worse
+        // than an error. Routing is NOT yet wired: put/get/search/history
+        // all key off the bucket channel, the account's ability to post in
+        // a foreign peer is unproven (PeerMembership's join/invite seams
+        // are not called from anywhere in src/), and an access_hash of 0
+        // would be rejected server-side. So a configured target is refused
+        // here, at bind time, with a message that names what was asked
+        // for. Never log a passphrase, access hash or peer secret here.
+        if ($peerTarget !== null) {
+            throw new LogicException(sprintf(
+                'store bucket "%s": a peer target (peer_id %s, peer_type %s) is configured but '
+                .'channel/group targets are NOT supported yet — this channel always uploads to '
+                .'its own bucket channel ("%s"). Unset the peer target to store to the bucket channel.',
+                $this->bucket,
+                (string) $peerTarget->peerId,
+                $peerTarget->peerType,
+                self::channelTitle($this->bucket),
+            ));
+        }
+
         $missing = [];
         foreach (self::API_KEYS as $key) {
             if (! array_key_exists($key, $this->api)) {
@@ -100,7 +133,8 @@ final class TelegramStoreChannel
      * Channel over a real scope with the default call map. $rebuild lets
      * the owner rebind the underlying call after a DC migration (see
      * ResilientCall); pass null when the scope cannot rebuild (migrations
-     * then rethrow).
+     * then rethrow). $peerTarget is refused, never ignored — see the
+     * constructor's PEER TARGET RULING.
      */
     public static function forScope(
         UserAccountScope $scope,
@@ -108,6 +142,7 @@ final class TelegramStoreChannel
         ?callable $rebuild = null,
         int $maxFloodWaitSeconds = 120,
         ?callable $sleep = null,
+        ?PeerTarget $peerTarget = null,
     ): self {
         return new self(
             $bucket,
@@ -115,6 +150,7 @@ final class TelegramStoreChannel
             $rebuild,
             $maxFloodWaitSeconds,
             $sleep,
+            $peerTarget,
         );
     }
 

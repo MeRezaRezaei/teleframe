@@ -40,7 +40,8 @@ use MeRezaRezaei\Teleframe\Schema\Generator\SchemaRegenerator;
  *   daemon.accounts account_id the telegram driver resolves its session
  *   through. 'chunk_size' is the content-addressed chunk split, in BYTES
  *   (4194304 = 4 MiB; a dedup granularity, NOT a Telegram document cap —
- *   the 2/4 GiB document cap belongs to teleframe.tstore / ChunkPlanner).
+ *   the document cap belongs to teleframe.tstore / ChunkPlanner: 1.953125
+ *   GiB free / 3.90625 GiB premium).
  *   Each set in 'sets' lists 'paths' (files/directories, walked
  *   recursively) and substring 'excludes'.
  */
@@ -373,15 +374,18 @@ return [
     |
     | It is deliberately NOT the owner's "4 gig chunks" figure
     | (verbatim 2026-09-24:40). That capability is TStore's
-    | teleframe.tstore path, which chunks into real 4 GiB documents via
-    | Store\ChunkPlanner (PREMIUM_CAP = 512 KiB * 8000; 2 GiB free /
-    | 4 GiB premium). It cannot apply here: each backup chunk is uploaded as
+    | teleframe.tstore path, which chunks into real Telegram documents via
+    | Store\ChunkPlanner: FREE_CAP = 512 KiB * 4000 = 2097152000 bytes =
+    | 1.953125 GiB (the DEFAULT) and PREMIUM_CAP = 512 KiB * 8000 =
+    | 4194304000 bytes = 3.90625 GiB (opt-in, premium: true). Neither is a
+    | round GiB figure, because 512 KiB does not divide 1 GiB. It cannot
+    | apply here: each backup chunk is uploaded as
     | ONE whole Telegram message, so message count equals chunk count no
     | matter what this is set to, and this path buffers each file whole
     | rather than streaming it. See BackupRunner::DEFAULT_CHUNK_SIZE.
     |
     | The only hard ceiling is Telegram's document cap, read from
-    | Store\ChunkPlanner::PREMIUM_CAP (4 GiB) at run time — never restated
+    | Store\ChunkPlanner::PREMIUM_CAP (4194304000 bytes = 3.90625 GiB) at run time — never restated
     | as a literal here, so the two modules cannot drift apart.
     */
     'backup' => [
@@ -411,7 +415,15 @@ return [
     | - cache: 'memory' (default; in-heap TTL+LRU) or 'minio' (path-style
     |   127.0.0.1:9010, graceful when down — reads fall through to the wire).
     | - bucket_prefix: channel title prefix used for classification.
-    | - max_parts / premium: 4 GiB manager switches (premium raises the cap).
+    | - premium: chunk-cap switch. FALSE by default, so a default install
+    |   chunks at FREE_CAP = 2097152000 bytes (1.953125 GiB); set
+    |   TELEFRAME_TSTORE_PREMIUM=1 only when the account_id's account really
+    |   is premium, which raises the cap to PREMIUM_CAP = 4194304000 bytes
+    |   (3.90625 GiB). See ChunkPlanner for the exact byte math.
+    | - peer_target: reserved for routing a bucket to a configured
+    |   channel/group instead of the bucket's own channel. NOT SUPPORTED
+    |   YET: any non-null value is REFUSED loudly at channel construction
+    |   rather than silently uploading to the bucket channel. Leave null.
     | - queue: 'sync' (inline) or 'amqp' (ext-amqp, durable tstore.upload);
     |   enqueue defers uploads to `teleframe:tstore work`.
     | - schedules: 'null' (off) or 'temporal' (127.0.0.1:7233 default ns).
@@ -424,6 +436,7 @@ return [
         'cache_max_bytes' => (int) env('TELEFRAME_TSTORE_CACHE_MAX_BYTES', 67108864),
         'bucket_prefix' => env('TELEFRAME_TSTORE_BUCKET_PREFIX', 'teleframe-store:'),
         'premium' => (bool) env('TELEFRAME_TSTORE_PREMIUM', false),
+        'peer_target' => env('TELEFRAME_TSTORE_PEER_TARGET'),
         'queue' => env('TELEFRAME_TSTORE_QUEUE', 'sync'),
         // AMQP creds default to RabbitMQ's stock guest/guest for local dev.
         // W-27: in non-dev environments the host app MUST validate these and

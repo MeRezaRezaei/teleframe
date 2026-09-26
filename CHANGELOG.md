@@ -7,6 +7,77 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+> The `[Unreleased]` block is kept **above** the last release, per the
+> Keep-a-Changelog order this file's own header claims to follow. It used to
+> sit *below* `[1.3.0]`, which meant the newest work in the repository —
+> including the supervisor — was invisible to anyone reading top-down.
+
+### Added
+- **Package-owned process supervision — `php artisan teleframe:supervise`
+  (2026-09-26).** The host now writes nothing: no `config/horizon.php`, no
+  polling job, no per-process unit file. One command supervises the shipped
+  long-running commands out of a closed catalog — `daemon`, `ingest`,
+  `tstore-work`, `relay` — from `teleframe.supervisor.processes` (default
+  `daemon,ingest`), restarting with an exponential backoff ladder
+  (5 s base, 300 s ceiling, `max_restarts=0` = unlimited) and **reaping its
+  children on teardown** rather than orphaning them. `SuperviseCommand`
+  (`src/Laravel/Console/SuperviseCommand.php`), the catalog
+  (`src/Teleframe/Supervisor/ProcessCatalog.php`) and the loop
+  (`src/Teleframe/Supervisor/Supervisor.php`); wired by
+  `SupervisorServiceProvider`, a sixth auto-discovered provider. Three
+  optional seams, none resolving a process at boot:
+  `teleclient.supervisor.spawner`, `teleclient.supervisor.redis`,
+  `teleclient.supervisor.specs`. An unknown `--process` name is a **loud**
+  failure, never a silent skip.
+  **Known limit, stated up front:** a supervisor's rows live in the memory
+  of the supervising process, so `teleframe:supervise --status` and the
+  dashboard ops snapshot report `supervised: []` from any *other* process
+  while your supervisor is running perfectly well.
+  `teleclient.supervisor.state` is **unbound by default** — binding a shared
+  cross-process reader is the host's decision. Everything else (spawning,
+  liveness, backoff, teardown) is real and exercised.
+- **Live-test ready (2026-09-09):** `examples/.env.example` + quickstart live ladder (`doctor → login → me → walkthrough → test-e2e`); Pg collation ops note; credential-gated dry-run matrix in `docs/superpowers/plans/2026-09-09-live-readiness.md`. Offline gates green (999 tests); live gates remain opt-in, never CI.
+- **PSR-3 logging seam (`psr/log` ^3, silent by default):** `LoggerInterface` is
+  now resolved by the provider (host binding → `teleframe.logging.logger` FQCN →
+  `NullLogger`). `UpdateDispatcher` logs handler failures and `TeleframeClient`
+  logs MTProto RPC/batch failures at `error` level with structured context
+  (method, constructor, account, exception); failures are ALWAYS rethrown —
+  logging never swallows. Unconfigured, engine behavior is byte-for-byte
+  unchanged (NullLogger no-ops).
+- **`msg_container` batching — N independent RPCs in ONE round-trip.**
+  `EncryptedConnection::callBatch()` packs up to 1020 prebuilt request bodies
+  (32 KB container limit) into a single naked `msg_container` — one encrypted
+  packet, one TCP write — and demultiplexes the per-request `rpc_result`s by
+  inner msg_id: gzip-aware result unwrap, typed `rpc_error` resolution carrying
+  the failing request's method context, one whole-batch resend after
+  `bad_server_salt`, poison-frame cap. The container envelope uses the
+  protocol-correct even (non-content-related) seq_no — live DC4 rejects an odd
+  one with `bad_msg_notification` code 34. `Client::callMany()` validates and
+  builds every body up front and returns key => result with input order
+  preserved (fresh connections still pay the `invokeWithLayer` init once; warm
+  connections send all N in one container); `TeleframeClient::callMany()`
+  passes it through on the default user scope. Live-measured on production DC4:
+  3 requests in one 21–33 ms container vs 58–81 ms sequential (**2.3–2.7×**,
+  `php examples/batch-bench.php`).
+
+### Fixed
+- **Generic TL method support — 823 methods parsed (was 812):** `TLSignatureParser`
+  now understands schema type-variable declarations (`{X:Type}`) and generic
+  bound-variable uses (`!X`/`%X`). All 11 previously-skipped methods are parsed,
+  including `invokeWithLayer`, `initConnection`, `invokeWithBusinessConnection`,
+  and `invokeWithReCaptcha` — zero regex added.
+- **Test autoloading:** `composer dump-autoload` no longer warns; dev PSR-4 now
+  maps the `Core/Bot/Laravel/Schema\Tests` sub-namespaces to their `tests/` dirs.
+- **Docs + branding polish:** `AGENTS.md`, user-facing docs (`quickstart`,
+  `bot-client`, `user-client`, `scaling`, `bus`, `telegram-passport`) and the
+  changelog now carry the shipped `Teleframe` API (`TeleframeClient`,
+  `TF`/`Teleframe` facades, `TELEFRAME_LIVE`, `teleframe:*` commands) —
+  the legacy `Teleproto` identifiers are gone from user-facing material.
+
+---
+
 ## [1.3.0] - 2026-09-25
 
 First release assembled to answer one question honestly: **what does version one
@@ -86,8 +157,10 @@ index (`src/Teleframe/Store/StoreService.php:310`), integrity verification
 (`src/Teleframe/Store/StoreService.php:589`). Content is sealed with a
 passphrase before it leaves (`src/Teleframe/Store/StoreService.php:190`,
 `src/Teleframe/Store/Queue/UploadJob.php`), and chunking is planned against
-TDLib's real limits: 512 KiB parts, a **2 GiB cap on free accounts and a 4 GiB cap
-on premium accounts** (`src/Teleframe/Store/ChunkPlanner.php:29-37`).
+TDLib's real limits: 512 KiB parts, a **FREE_CAP of 2097152000 bytes
+(1.953125 GiB) and a PREMIUM_CAP of 4194304000 bytes (3.90625 GiB)** — the free cap
+is the default (`premium: false`), and neither is a round GiB figure
+(`src/Teleframe/Store/ChunkPlanner.php`).
 
 **The boundary:** the verbatim asked for "ftp or rsync or s3 api" and settled on
 "the s3 is good" as the *external* large-object tier. That external tier is
@@ -122,7 +195,7 @@ The DB dump is shipped: `MysqlDumper` / `PostgresDumper` behind a driver seam
 (`src/Laravel/StoreBackupServiceProvider.php:117-141`), orchestrated by
 `DatabaseBackupService` with a run ledger, a restore path
 (`src/Teleframe/Store/Backup/DatabaseRestorer.php`), a gap watchdog, and a
-Temporal schedule adapter (`src/Teleframe/StoreBackupServiceProvider.php:275-286`).
+Temporal schedule adapter (`src/Laravel/StoreBackupServiceProvider.php:275-286`).
 
 **The boundary:** the dump is **driver-gated and schedule-gated**. With no
 driver configured the bound dumper throws `BackupException` at `dump()` time
@@ -159,13 +232,31 @@ speaks **Layer 227** (`src/Core/MTProto/Connection/EncryptedConnection.php`).
 The real ceiling — there are **two** different numbers here and conflating them
 is the trap:
 
-- **All 1,113 method signatures in the registry are callable by string** through
-  `call($method, $params)`, which validates against the registry
-  (`src/Core/MTProto/Client.php:187`) before touching the wire. The registry
-  holds 2,452 signatures in total — 1,113 methods plus 1,339 type constructors.
-  Verified live: `messages.sendMessage`, `messages.getHistory`,
-  `channels.getChannels`, `contacts.resolveUsername`, `upload.saveFilePart` and
-  others all resolve ids from outside the curated set.
+- **All 1,008 method names in the registry are callable by string** through
+  `call($method, $params)`. That is **823 MTProto + 185 Bot API** methods
+  (`src/Schema/schema/methods-mtproto.json`,
+  `src/Schema/schema/methods-botapi.json`, the two files
+  `MethodRegistry::load()` merges; the merged map has 1,008 distinct names, so
+  there are no cross-API collisions). Verified live: `messages.sendMessage`,
+  `messages.getHistory`, `channels.getChannels`, `contacts.resolveUsername`,
+  `upload.saveFilePart` and others all resolve ids from outside the curated
+  set.
+  **An earlier draft of this entry said "1,113 methods … 2,452 signatures
+  total — 1,113 methods plus 1,339 type constructors", and claimed the
+  823 figure was superseded. That was wrong on both counts, and it is
+  retracted here.** The artifacts carry a `methods` map and **no `types`
+  map at all** (`count($json['types']) === 0` for both files), so there is
+  no constructor population to add to a method count, and the registry
+  resolves 1,008. Anyone who sized a migration or a QA matrix off the
+  1,113/2,452 numbers was working from a figure the package never had.
+  **One related correction:** `call()` does **not** validate against
+  `MethodRegistry`. It validates by encoding the body —
+  `TLEncoder::encodeObject($method, $params)`
+  (`src/Core/MTProto/Client.php:187`) — which resolves the constructor
+  against **TLRegistry**, the loaded `.tl` scheme mirror, *not* the JSON
+  method artefacts. Both cover the full catalogue, but they are different
+  sources, and the honest statement is "any constructor the packaged TL layer
+  knows", not "any name the JSON artefacts list".
 - **Only 20 curated MTProto method groups and 10 curated bot-HTTP groups have
   fluent typed builders** (`src/Schema/config/curated-methods.json`). Asking
   `Methods::whatever()` for an uncurated group throws with instructions to
@@ -196,18 +287,29 @@ refuses loudly instead of dispatching
 when a Laravel auth factory is actually bound
 (`src/Laravel/PassportServiceProvider.php:269-278`).
 
-**The boundaries, all three real:**
+**The boundaries, all three real — but one of them has since closed:**
 1. **Off by default.** `teleframe.passport.enabled` defaults to `false`
    (`src/Laravel/config/passport.php:27`).
-2. **Session lookup only.** `teleframe.passport.user_lookup=field` (email/phone
-   lookup) throws — it needs `FieldIdentityResolver`, which is **not in the
-   release** (`src/Laravel/PassportServiceProvider.php:154-158`;
-   `src/Teleframe/Passport/` contains no such class). `session` is the shipped
-   default (`src/Laravel/PassportServiceProvider.php:148`).
+2. ~~**Session lookup only.** `user_lookup=field` throws because
+   `FieldIdentityResolver` is not in the release.~~ **RETRACTED — this is no
+   longer true.** `src/Teleframe/Passport/FieldIdentityResolver.php` **is
+   shipped**, and `PassportServiceProvider::registerIdentity()`
+   (`src/Laravel/PassportServiceProvider.php:154-178`) builds it. The real
+   boundary is narrower and more interesting: `field` mode binds a login to a
+   claim *inside* the decrypted payload, so the provider **refuses to build
+   the resolver at all** unless `teleframe.passport.require_verified=true`
+   (`src/Laravel/config/passport.php:61`) — the host must assert it has
+   already verified that email/phone itself. Without the flag you get a
+   `RuntimeException` naming `require_verified`, not a missing class. The
+   resolver matches only `email` and `phone` and **refuses** a payload
+   carrying both. `session` remains the shipped default
+   (`src/Laravel/config/passport.php:52`). Anyone who read the old boundary
+   and wrote a `FieldIdentityResolver` implementation, or deferred a feature
+   because "the class does not exist", should re-read this entry.
 3. **No HTTP route ships.** The package registers no Passport controller or
    route — the ingest webhook carries the update, but the host must wire the
    login entry point itself. There is no `passport` dashboard controller under
-   `src/Laravel/Http/Controllers/Dashboard/`.
+   `src/Laravel/Http/Controllers/Dashboard/`. Still true.
 
 ### 6. Bot and user apps that respond to updates — SHIPPED
 
@@ -236,24 +338,30 @@ cannot be validated without the maintainer in the loop (below).
   validate it without me it needs interaction". Those paths are covered only by
   unit/integration tests and the plain-PHP smoke gate, never by an automated
   browser run. `bin/test-e2e.php` is a manual, credential-gated script.
-- **GitLab CI IS RUNNING, and it is the only place some of this was ever
-  verified.** `.gitlab-ci.yml` (guard / verify:8.3 / verify:8.4 / regen /
-  pg) is live on a self-hosted runner and the full five-job pipeline is green
-  on PHP 8.3, PHP 8.4, the Postgres track and regeneration idempotence. That
-  matters because **it found seven real defects that 2105 locally-green tests
-  could not**: the committed config had never been valid (an unquoted brace
+- **GitLab CI is committed and complete; "it is running and green" is a claim
+  about a runner this repository cannot see.** `.gitlab-ci.yml` ships four
+  stages (`guard` / `verify` / `regen` / `pg`) and five jobs
+  (`credential-guard`, `verify:8.3`, `verify:8.4`, `regen-idempotence`,
+  `pg-tests` on a `postgres:17` service). The file is real and complete.
+  Whether a self-hosted runner executes it is **not verifiable from the repo**,
+  so this entry no longer asserts that the pipeline "IS RUNNING" and "is
+  green" — a reader must point at an actual pipeline for that, exactly as the
+  root README says. What the CI run *did* find, on the run that did go green,
+  is durable and worth keeping: **seven real defects that locally-green runs
+  could not** — the committed config had never been valid (an unquoted brace
   group parsed as a YAML flow mapping), `ext-sockets` was missing for
-  `temporal/sdk`, the container's 128M `memory_limit` was fatal where local PHP
-  runs `-1`, one test allocated 2 GiB to assert a chunk boundary, and — worst —
-  three `catch (RuntimeException)` guards around the redis bus could not catch
-  `Error`, so **any consumer without `ext-redis` would have failed to boot this
-  package**. Local green was evidence about a different environment, not about
-  the gate.
+  `temporal/sdk`, the container's 128M `memory_limit` was fatal where local
+  PHP runs `-1`, one test allocated 2 GiB to assert a chunk boundary, and —
+  worst — three `catch (RuntimeException)` guards around the redis bus could
+  not catch `Error`, so **any consumer without `ext-redis` would have failed
+  to boot this package**. A local green run is evidence about a different
+  environment, not about the gate.
 - **The curated-method ceiling** is described in full under capability 4 above:
-  1,113 method signatures callable by string (out of 2,452 total signatures),
-  20 + 10 curated fluent builder groups. The 823-method figure quoted in the
-  older changelog entry counted parsed signatures from one schema file; the
-  registry now resolves 1,113 methods.
+  **1,008 method names** callable by string (823 MTProto + 185 Bot API, no
+  type-constructor population in the artefacts), against 20 + 10 curated
+  fluent builder groups. A previous revision of this bullet claimed 1,113
+  methods out of 2,452 total signatures and said the 823-method figure "the
+  registry now resolves 1,113" superseded; both numbers were wrong.
 - **Live gates are opt-in and never CI.** `composer verify` runs offline only.
   Postgres truth-track tests need `TELEFRAME_PG=1`.
 
@@ -287,23 +395,43 @@ cannot be validated without the maintainer in the loop (below).
   no changelog entry ever described;
   a minor bump is the honest next number in the 1.x line. It is not a
   marketing "2.0" and not a re-used `1.0.0` — that tag already exists.
+  **Where the tip actually is:** this package has **no version field**, by the
+  decision recorded above, so the only authority on what you installed is the
+  git tag (`git describe --tags`) and Packagist's resolution of it. At the
+  time of this correction the newest tag is **`v1.3.2`**, and the supervisor
+  work above is **after** it — i.e. untagged, and therefore not in any
+  `composer require` resolution yet. `v1.3.1` and `v1.3.2` have no sections of
+  their own in this file; the `[1.3.0]` section below is the last one with
+  prose. Do not read `[1.3.0]` as "the current version".
 - **Zero-config boot proof** as a permanent gate:
-  `tests/Laravel/Support/ZeroConfigBootTest.php` mounts all five auto-discovered
-  providers together and asserts that every `teleclient.*` seam resolves with an
-  empty config, that no teleframe singleton is eagerly resolved at boot, and
-  that the mirror schema artifacts resolve inside the package.
+  `tests/Laravel/Support/ZeroConfigBootTest.php` mounts all **six**
+  auto-discovered providers together and asserts that every `teleclient.*`
+  seam resolves with an empty config, that no teleframe singleton is eagerly
+  resolved at boot, and that the mirror schema artifacts resolve inside the
+  package.
 
 ### Zero-config boot — what a fresh install actually does
 
-Proven against a real host Laravel 13 app that installed the package from a path
-repository (so the providers came from `vendor/composer/installed.json` via
-`Illuminate\Foundation\PackageManifest`, with no manual registration anywhere):
+Measured against a real host Laravel 13 app that installed the package from a
+path repository (so the providers came from
+`vendor/composer/installed.json` via
+`Illuminate\Foundation\PackageManifest`, with no manual registration
+anywhere). The provider list has since grown from five to six —
+`SupervisorServiceProvider` joined it in `[Unreleased]` — so the measurement
+below is a point-in-time reading, and the **permanent** proof is the test
+named `test_all_six_declared_providers_are_mounted_and_boot_unconfigured`,
+which passes today:
 
-- **All 5 providers auto-discover** and all 5 register + boot with an empty
+- **All 6 providers auto-discover** and all 6 register + boot with an empty
   config, along with the 7 facades (`TF`, `Teleframe`, `TStore`, `Notify`,
   `StoreBackup`, `TelegramApp`, `Passport`).
-- **56 of 58 resolved container bindings build with nothing configured.** The
-  two that do not are documented host contracts, and both fail **loudly**:
+- **"56 of 58 resolved container bindings build with nothing configured" was
+  an ad-hoc census of that one host app, and it cannot be re-derived from this
+  repository** — there is no such count in the test, and the denominator
+  moved when the sixth provider and the supervisor seams were added. Treat the
+  *shape* of the finding as the durable claim, not the arithmetic: exactly two
+  documented host contracts do not build unconfigured, and both fail
+  **loudly**, never silently.
   - `teleclient.notify.service` needs the host's bot transport and template
     compiler. `NotifyServiceProvider` resolves `NotificationSender` from the
     container (`src/Laravel/NotifyServiceProvider.php:102`), and
@@ -318,7 +446,12 @@ repository (so the providers came from `vendor/composer/installed.json` via
     loudly on a misconfigured Redis; it is **not** a boot-time effect.
 - **Nothing dials Telegram, connects to Redis, or writes to the filesystem at
   boot.** Zero network dials and zero files written were measured across
-  `register()` + `boot()` for all five providers.
+  `register()` + `boot()` for every provider present at the time of that
+  measurement. `SupervisorServiceProvider` is deliberately lazy in the same
+  way: it binds the spawner as a singleton whose default is inert, so
+  resolving it opens no process (`proc_open` lives in `spawn()`, which only
+  the supervision loop reaches), and its Redis binding degrades to `null`
+  rather than throwing.
 
 **One honest exception — a single eager resolve at boot.**
 `teleclient.store.backup.watchdog` is resolved during `boot()`, not lazily, via
@@ -336,37 +469,6 @@ knowing: the watchdog is built over the host's PSR-16 cache
 (`src/Laravel/StoreBackupServiceProvider.php:174-180`), so a host whose *cache
 driver* is Redis will reach Redis while booting Artisan. Set
 `TELEFRAME_STORE_BACKUP_SCHEDULE_ENABLED=false` to make the boot fully lazy.
-
----
-
-## [Unreleased]
-
-### Added
-- **Live-test ready (2026-09-09):** `.env.example` + quickstart live ladder (`doctor → login → me → walkthrough → test-e2e`); Pg collation ops note; credential-gated dry-run matrix in `docs/superpowers/plans/2026-09-09-live-readiness.md`. Offline gates green (999 tests); live gates remain opt-in, never CI.
-- **PSR-3 logging seam (`psr/log` ^3, silent by default):** `LoggerInterface` is
-  now resolved by the provider (host binding → `teleframe.logging.logger` FQCN →
-  `NullLogger`). `UpdateDispatcher` logs handler failures and `TeleframeClient`
-  logs MTProto RPC/batch failures at `error` level with structured context
-  (method, constructor, account, exception); failures are ALWAYS rethrown —
-  logging never swallows. Unconfigured, engine behavior is byte-for-byte
-  unchanged (NullLogger no-ops).
-
-### Fixed
-- **Generic TL method support — 823 methods parsed (was 812):** `TLSignatureParser`
-  now understands schema type-variable declarations (`{X:Type}`) and generic
-  bound-variable uses (`!X`/`%X`). All 11 previously-skipped methods are parsed,
-  including `invokeWithLayer`, `initConnection`, `invokeWithBusinessConnection`,
-  and `invokeWithReCaptcha` — zero regex added.
-- **Test autoloading:** `composer dump-autoload` no longer warns; dev PSR-4 now
-  maps the `Core/Bot/Laravel/Schema\Tests` sub-namespaces to their `tests/` dirs.
-- **Docs + branding polish:** `AGENTS.md`, user-facing docs (`quickstart`,
-  `bot-client`, `user-client`, `scaling`, `bus`, `telegram-passport`) and the
-  changelog now carry the shipped `Teleframe` API (`TeleframeClient`,
-  `TF`/`Teleframe` facades, `TELEFRAME_LIVE`, `teleframe:*` commands) —
-  the legacy `Teleproto` identifiers are gone from user-facing material.
-
-### Added
-- **`msg_container` batching — N independent RPCs in ONE round-trip.** `EncryptedConnection::callBatch()` packs up to 1020 prebuilt request bodies (32 KB container limit) into a single naked `msg_container` — one encrypted packet, one TCP write — and demultiplexes the per-request `rpc_result`s by inner msg_id: gzip-aware result unwrap, typed `rpc_error` resolution carrying the failing request's method context, one whole-batch resend after `bad_server_salt`, poison-frame cap. The container envelope uses the protocol-correct even (non-content-related) seq_no — live DC4 rejects an odd one with `bad_msg_notification` code 34. `Client::callMany()` validates and builds every body up front and returns key => result with input order preserved (fresh connections still pay the `invokeWithLayer` init once; warm connections send all N in one container); `TeleframeClient::callMany()` passes it through on the default user scope. Live-measured on production DC4: 3 requests in one 21–33 ms container vs 58–81 ms sequential (**2.3–2.7×**, `php examples/batch-bench.php`).
 
 ## [v1.0.0] - 2026-08-28
 
@@ -415,9 +517,17 @@ driver* is Redis will reach Redis while booting Artisan. Set
 - Standalone `TeleframeAuthService` for programmatic login flows in web controllers, Livewire components, or background jobs.
 
 #### 6. Developer Infrastructure & CI
-- GitHub Actions CI matrix testing PHP 8.2, 8.3, and 8.4.
+- ~~GitHub Actions CI matrix testing PHP 8.2, 8.3, and 8.4.~~ **Retracted.**
+  There is no GitHub Actions workflow in this package: `.github/` holds only
+  `ISSUE_TEMPLATE/`, `pull_request_template.md` and `SUPPORT.md`, and
+  `/.github` is on `composer.json`'s `archive.exclude`. CI is GitLab
+  (`.gitlab-ci.yml`, PHP 8.3/8.4). A "GitHub Actions matrix" in the v1.0.0
+  notes was never a shipped artifact. Note also that PHP 8.2 is now below the
+  package floor — `require` is `^8.3`, and the matrix that does exist tests
+  8.3 and 8.4 only.
 - GitHub Issue & Pull Request templates.
-- Open Source `CONTRIBUTING.md`, `SECURITY.md`, and `LICENSE` (MIT).
+- Open Source `CONTRIBUTING.md`, `SECURITY.md`, and `LICENSE` (MIT). All three
+  files are present.
 
 ### Changed
 - `ext-zlib` now required; inert proxy context removed from `StreamSocket` (direct connections only until tunneling ships).
@@ -427,7 +537,7 @@ driver* is Redis will reach Redis while booting Artisan. Set
 - **BC break (pre-release)**: `UpdateSinkInterface::handle()` now returns `bool` (true = processed, false = skip/not-now backpressure) instead of `void`; `EventDispatcherSink` returns true after dispatching. Custom sinks written against earlier pre-release builds must be updated.
 - `TelegramUpdateReceived` is enriched with `?int $accountId` and `string $source` (`'mtproto-user'|'bot-http'`); `EventDispatcherSink` derives both automatically from the sink source string (numeric account id → mtproto-user, bot token → bot-http) or takes them explicitly via constructor.
 - `pollUser()` now implements the full `updates.getDifference` state machine: `differenceSlice` adopts `intermediate_state` and keeps fetching without ever re-requesting the same window (fixes an infinite-refetch loop), `differenceTooLong` hard-resets pts to the server's, `new_encrypted_messages` (qts items) are wrapped as `updateNewEncryptedMessage` and streamed to the sink instead of being dropped, and sequence state is exposed via `getSequenceState()`/`setSequenceState()` plus a per-channel pts map via `getChannelPts()`.
-- Presentation pass for the 1.0 release: Packagist metadata (description, keywords, support links), `bin/teleframe` exposed via `vendor/bin`, `SUPPORT.md`, and this changelog finalized in Keep-a-Changelog format.
+- Presentation pass for the 1.0 release: Packagist metadata (description, keywords, support links), ~~`bin/teleframe` exposed via `vendor/bin`~~ **retracted: `composer.json` declares no `bin` key**, so nothing in `bin/` is exposed to a consuming app — every `bin/` path in this changelog and in the docs is a repo-working-copy path, and `archive.exclude` drops `/bin` from the dist; `SUPPORT.md`, and this changelog finalized in Keep-a-Changelog format.
 
 ### Removed
 - Deprecated BC alias `MeRezaRezaei\Teleframe\Core\Exceptions\FloodWaitException` — use `MeRezaRezaei\Teleframe\Core\Exceptions\Rpc\FloodWaitException` (pre-release internal BC break; the alias never shipped in a tagged release).
