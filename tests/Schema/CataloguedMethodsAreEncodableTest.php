@@ -204,10 +204,35 @@ final class CataloguedMethodsAreEncodableTest extends TestCase
         // 1. Generic request envelopes: never endpoints. `invokeWithLayer` and
         //    `initConnection` are the two the client itself builds, so they are
         //    named explicitly — they are the most likely to be "fixed" by
-        //    someone who reads "unsigned" as a bug.
-        $this->assertContains('invokeWithLayer', $families[WireSchemaCoverage::ENVELOPE] ?? []);
-        $this->assertContains('initConnection', $families[WireSchemaCoverage::ENVELOPE] ?? []);
-        $this->assertContains('invokeWithTakeout', $families[WireSchemaCoverage::ENVELOPE] ?? []);
+        //    someone who reads "unsigned" as a bug. Envelopes are a SHAPE, not
+        //    a blocked verdict: the ones the client hand-builds encode, so they
+        //    are asserted through the envelope seam rather than through the
+        //    unsupported set (which by definition holds only what cannot be
+        //    sent). Same classifier, same names, no weakening.
+        $envelopes = array_keys(WireSchemaCoverage::envelopes($this->mtprotoNames()));
+        $this->assertContains('invokeWithLayer', $envelopes);
+        $this->assertContains('initConnection', $envelopes);
+        $this->assertContains('invokeWithTakeout', $envelopes);
+
+        // An envelope that the client hand-builds is a real constructor on the
+        // wire, and still not something a host can dial: binding `query:!X`
+        // needs the wrapped request. Both halves are asserted, so neither can
+        // quietly replace the other — and a *toy* signature leaking from
+        // another test cannot make one of these look host-dialable again.
+        foreach (['invokeWithLayer', 'initConnection'] as $wrapper) {
+            $this->assertSame(
+                WireSchemaCoverage::ENVELOPE,
+                WireSchemaCoverage::classify($wrapper),
+                "[{$wrapper}] is no longer classified as a generic request wrapper.",
+            );
+            $this->assertTrue(WireSchemaCoverage::isEncodable($wrapper), "[{$wrapper}] left the wire mirror.");
+            $this->assertTrue(WireSchemaCoverage::clientBuilt($wrapper), "[{$wrapper}] is no longer client-built.");
+            $this->assertNull(
+                EncodableArgs::forConstructor($wrapper),
+                "[{$wrapper}] became synthesisable by name; its generic binding is what a host cannot supply.",
+            );
+            $this->assertNotEmpty((string) MethodRegistry::unsupportedReason($wrapper));
+        }
 
         // 2. Service requests the connection layer owns.
         $this->assertContains('req_pq', $families[WireSchemaCoverage::SERVICE] ?? []);

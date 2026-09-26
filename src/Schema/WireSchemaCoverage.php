@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Schema;
 
+use MeRezaRezaei\Teleframe\Core\MTProto\TL\TLRegistry;
+
 /**
  * Which catalogued methods this client can actually put on the wire, and —
  * for the ones it cannot — WHY, in words a host can act on.
@@ -34,6 +36,29 @@ namespace MeRezaRezaei\Teleframe\Schema;
  * not the schema layer an RPC address resolves to. None of these are things a
  * host dials by name; the client applies them for you.
  *
+ * TWO QUESTIONS, NOT ONE
+ * ======================
+ * "Can a HOST encode and send this by name" and "is this meant to be DIALED by
+ * name" are different questions, and one stamp cannot honestly answer both.
+ * A `{X:Type}` wrapper is the case that proves it: the constructor is real and
+ * the client hand-builds it (`TLRegistry::SCHEMA` carries `invokeWithLayer` and
+ * `initConnection`), so it is genuinely on the wire — but no host can call it,
+ * because binding `query:!X` requires the wrapped request, which is exactly the
+ * thing the client supplies for you. So the two facts are separate here:
+ *
+ *   - `classify()` / `reason()` answer the DIAL-BY-NAME question. An envelope
+ *     keeps its reason: it is real, and it is still not something a host dials.
+ *   - `isEnvelope()` / `envelopeReason()` / `envelopes()` carry the shape.
+ *   - `isEncodable()` asks the OTHER question, of the closure the encoder
+ *     actually encodes through: does the registry hold a real signature for this
+ *     name? The answer is yes for every mirror method AND for the two wrappers
+ *     the client builds. `clientBuilt()` is that wrapper subset, and it is why
+ *     an envelope can be on the wire and uncallable at the same time.
+ *
+ * A method is only ever reported unsupported when a host genuinely cannot send
+ * it. `tests/Schema/CataloguedMethodsAreEncodableTest` pins both directions of
+ * that against the real encoder.
+ *
  * So: classify, do not guess. Every verdict below is read out of the committed
  * sources, never from memory of what these methods "should" do, and the
  * reasons name the file the evidence came from.
@@ -52,7 +77,13 @@ final class WireSchemaCoverage
     /** A catalogued function the wire mirror can encode. */
     public const CALLABLE = 'callable';
 
-    /** A generic request WRAPPER (`{X:Type} ... query:!X = X`): not an endpoint. */
+    /**
+     * A generic request WRAPPER (`{X:Type} ... query:!X = X`): not an endpoint.
+     *
+     * A shape, not a verdict about the wire: the client hand-builds the two
+     * wrappers it needs, so an envelope may well be ENCODABLE (see
+     * `isEncodable()`). Being one says "not dialed by name", not "broken".
+     */
     public const ENVELOPE = 'envelope';
 
     /** An `mtproto.tl` service request: the connection layer owns it, not the RPC path. */
@@ -94,7 +125,9 @@ final class WireSchemaCoverage
 
     /**
      * Classification buckets, with a human-readable reason for each
-     * non-callable verdict. Reasons are written to be shown to a host as-is.
+     * non-callable verdict. The ENVELOPE entry is NOT a "cannot call" reason:
+     * it is served by `envelopeReason()`, and `reason()` withholds it from any
+     * method that genuinely encodes.
      *
      * @return array<string, callable(string): string>
      */
@@ -169,7 +202,14 @@ final class WireSchemaCoverage
     }
 
     /**
-     * Why a method cannot be called, or null when it can.
+     * Why a HOST cannot dial this method by name, or null when it can.
+     *
+     * This is the dial-by-name half of the contract, and it is not the same
+     * question as `isEncodable()`. An envelope keeps its reason here: the
+     * constructor is real and the client puts it on the wire, but binding
+     * `query:!X` needs the wrapped request, so no host can send it. Demoting it
+     * is therefore the truth, not a lie — but it is ALSO an envelope, and that
+     * separate fact is available through `envelopeReason()`.
      */
     public static function reason(string $name): ?string
     {
@@ -181,6 +221,89 @@ final class WireSchemaCoverage
         }
 
         return $reasons[$verdict]($name);
+    }
+
+    /**
+     * Is this a generic request WRAPPER rather than an endpoint?
+     *
+     * Read out of the catalogue's own .tl line, so it is a fact about the
+     * schema, not an opinion about the client.
+     */
+    public static function isEnvelope(string $name): bool
+    {
+        $entry = self::catalogueIndex()[$name] ?? null;
+
+        return $entry !== null && str_contains($entry['line'], '{X:Type}');
+    }
+
+    /**
+     * Why a host should not dial this method by name — or null when it is not
+     * an envelope. The same sentence `reason()` gives an envelope, exposed under
+     * its own name so a caller can ask the SHAPE question without inferring it
+     * from an unsupported verdict.
+     */
+    public static function envelopeReason(string $name): ?string
+    {
+        if (! self::isEnvelope($name)) {
+            return null;
+        }
+
+        return self::reasons()[self::ENVELOPE]($name);
+    }
+
+    /**
+     * Is this an envelope THE CLIENT BUILDS ITSELF?
+     *
+     * True for exactly the wrappers the client needs on every call and hands to
+     * the encoder at a call site: `invokeWithLayer`, `initConnection`. They are
+     * real constructors that really are on the wire, which is the whole reason
+     * "is it on the wire" and "can a host dial it" are separate questions. Asked
+     * of the registry, so the answer cannot drift from what the encoder holds.
+     */
+    public static function clientBuilt(string $name): bool
+    {
+        return self::isEnvelope($name) && TLRegistry::isRegistered($name);
+    }
+
+    /**
+     * Does the closure the encoder encodes through hold a real signature for
+     * this name?
+     *
+     * True for every method in the wire mirror, and for the two wrappers the
+     * client hand-builds (the mirror index cannot see those: the loader treats
+     * brace-bearing lines as declarations, not constructors). A name in neither
+     * source — a TYPE, say — has nothing to prove.
+     */
+    public static function isEncodable(string $name): bool
+    {
+        if (isset(self::wireMirrorIndex()[$name])) {
+            return true;
+        }
+
+        if (! isset(self::catalogueIndex()[$name])) {
+            return true;
+        }
+
+        return TLRegistry::isRegistered($name);
+    }
+
+    /**
+     * Every catalogued ENVELOPE, name => why it is not dialed by name.
+     *
+     * @param  list<string>  $names
+     * @return array<string, string>
+     */
+    public static function envelopes(array $names): array
+    {
+        $out = [];
+        foreach ($names as $name) {
+            $reason = self::envelopeReason($name);
+            if ($reason !== null) {
+                $out[$name] = $reason;
+            }
+        }
+
+        return $out;
     }
 
     /**

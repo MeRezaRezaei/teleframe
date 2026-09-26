@@ -582,6 +582,23 @@ class TLRegistry
     }
 
     /**
+     * Can the encoder build this constructor AT ALL?
+     *
+     * The honest oracle for "is this method on the wire", and the one place
+     * that knows the answer: the loaded mirror files PLUS the hand-built
+     * generic wrappers in {@see self::SCHEMA} (`invokeWithLayer`,
+     * `initConnection`), which the mirror index cannot see because the loader
+     * skips brace-bearing lines. `Schema\WireSchemaCoverage` asks this rather
+     * than re-deriving it, so the two can never tell different stories.
+     */
+    public static function isRegistered(string $constructorName): bool
+    {
+        self::boot();
+
+        return isset(static::$signatures[$constructorName]);
+    }
+
+    /**
      * crc32 of the canonical string, interpreted as little-endian 32-bit.
      * Reference canonicalization is "single spaces, nothing trimmed";
      * callers must pass already-canonical lines.

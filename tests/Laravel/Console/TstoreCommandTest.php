@@ -92,10 +92,17 @@ final class TstoreCommandTest extends TestCase
         }
     }
 
-    public function test_sealed_put_get_via_passphrase_option(): void
+    public function test_sealed_put_get_via_passphrase_file_option(): void
     {
         $tmp = tempnam(sys_get_temp_dir(), 'tfstore-');
         file_put_contents($tmp, 'sealed cli payload');
+
+        // There is deliberately NO --passphrase option: argv is world-readable
+        // in /proc and lands in shell history, CI logs and process listings, so
+        // the ladder is env -> --passphrase-file -> hidden prompt
+        // (TstoreCommand::passphrase()). This test drives the middle rung.
+        $passFile = tempnam(sys_get_temp_dir(), 'tfpass-');
+        file_put_contents($passFile, "cli-pass\n");
 
         try {
             $exit = Artisan::call('teleframe:tstore', [
@@ -104,7 +111,7 @@ final class TstoreCommandTest extends TestCase
                 'name' => 'secret.txt',
                 'source' => $tmp,
                 '--mode' => 'sealed',
-                '--passphrase' => 'cli-pass',
+                '--passphrase-file' => $passFile,
             ]);
             self::assertSame(TstoreCommand::SUCCESS, $exit);
 
@@ -112,11 +119,12 @@ final class TstoreCommandTest extends TestCase
                 'action' => 'get',
                 'bucket' => 'vault',
                 'name' => 'secret.txt',
-                '--passphrase' => 'cli-pass',
+                '--passphrase-file' => $passFile,
             ]);
             self::assertSame('sealed cli payload', rtrim(Artisan::output(), "\n"));
         } finally {
             @unlink($tmp);
+            @unlink($passFile);
         }
     }
 

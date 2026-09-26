@@ -142,17 +142,27 @@ final class StoreVaultDaemonCoverageTest extends TestCase
     public function test_sync_queue_enqueue_returns_job_id(): void
     {
         $queue = new SyncUploadQueue;
-        $id = $queue->enqueue([
-            'account_id' => 1,
-            'bucket' => 'main',
-            'name' => 'dir/file.bin',
-            'mode' => 'sealed',
-            'source_path' => '/tmp/file.bin',
-            'size' => 3,
-            'chunk_shas' => [],
-        ]);
 
-        self::assertSame('1', $id); // sync job id = account_id
+        // confine() refuses a path that resolves nowhere, before any open or
+        // unlink — so the job must name a real file. The bytes never matter.
+        $source = tempnam(sys_get_temp_dir(), 'vault-');
+        self::assertIsString($source);
+
+        try {
+            $id = $queue->enqueue([
+                'account_id' => 1,
+                'bucket' => 'main',
+                'name' => 'dir/file.bin',
+                'mode' => 'sealed',
+                'source_path' => $source,
+                'size' => 3,
+                'chunk_shas' => [],
+            ]);
+
+            self::assertSame('1', $id); // sync job id = account_id
+        } finally {
+            @unlink($source);
+        }
     }
 
     public function test_sync_queue_consume_is_noop_drain(): void

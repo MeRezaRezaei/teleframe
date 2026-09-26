@@ -31,10 +31,10 @@ use MeRezaRezaei\Teleframe\Schema\Generator\TeleframeSchemeLoader;
 use MeRezaRezaei\Teleframe\Store\Cache\MemoryHotCache;
 use MeRezaRezaei\Teleframe\Store\Index\MemoryStoreIndex;
 use MeRezaRezaei\Teleframe\Store\MediaReference;
-use MeRezaRezaei\Teleframe\Store\ReclaimOutcome;
-use MeRezaRezaei\Teleframe\Store\ReferencePolicy;
 use MeRezaRezaei\Teleframe\Store\ObjectManifest;
 use MeRezaRezaei\Teleframe\Store\Queue\SyncUploadQueue;
+use MeRezaRezaei\Teleframe\Store\ReclaimOutcome;
+use MeRezaRezaei\Teleframe\Store\ReferencePolicy;
 use MeRezaRezaei\Teleframe\Store\Schedules\NullSchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\StoreService;
 use MeRezaRezaei\Teleframe\Supervisor\OpsReadModel;
@@ -164,15 +164,26 @@ final class PlainPhpLoadTest extends TestCase
         self::assertSame('bytes', $cache->get('smoke', str_repeat('a', 64), 0));
 
         $queue = new SyncUploadQueue;
-        $queue->enqueue([
-            'account_id' => 1,
-            'bucket' => 'b',
-            'name' => 'n',
-            'mode' => 'raw',
-            'source_path' => '/tmp/smoke.bin',
-            'size' => 3,
-        ]);
-        self::assertFalse($queue->isAsync());
+
+        // confine() refuses a source that does not resolve to a real file, so
+        // the fixture is a real file. Contents are irrelevant; existence is
+        // the whole contract, and it is removed again below.
+        $source = tempnam(sys_get_temp_dir(), 'smoke-');
+        self::assertIsString($source);
+
+        try {
+            $queue->enqueue([
+                'account_id' => 1,
+                'bucket' => 'b',
+                'name' => 'n',
+                'mode' => 'raw',
+                'source_path' => $source,
+                'size' => 3,
+            ]);
+            self::assertFalse($queue->isAsync());
+        } finally {
+            @unlink($source);
+        }
 
         self::assertStringContainsString('Schedule driver: null', (new NullSchedulePublisher)->describe());
 

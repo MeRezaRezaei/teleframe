@@ -142,17 +142,35 @@ unset($m);
 // same classifier the runtime query seam uses, so the file and the code cannot
 // tell two different stories — and `tests/Schema/CataloguedMethodsAreEncodableTest`
 // asserts the stamped flags still agree with what genuinely encodes.
+//
+// TWO QUESTIONS, STAMPED SEPARATELY. `callable`/`blocked_by`/`reason` answer
+// "can a HOST dial this by name" — and nothing is reported unsupported unless
+// the host genuinely cannot send it. `envelope` is the separate shape fact:
+// these are `{X:Type}` request WRAPPERS, real constructors that are really on
+// the wire, but never things a host dials by name, because binding `query:!X`
+// needs the wrapped request. `client_built` says which of them the client
+// hand-builds itself. Collapsing those into one field is what once stamped
+// `initConnection` "unsupported" while listing its concrete args in the very
+// same record, with no way to say which of the two was actually true.
 $callableCount = 0;
+$envelopeCount = 0;
 foreach ($methods as $name => &$m) {
     $verdict = WireSchemaCoverage::classify($name);
     $callable = $verdict === WireSchemaCoverage::CALLABLE;
     if ($callable) {
         $callableCount++;
     }
+    $envelope = WireSchemaCoverage::isEnvelope($name);
+    if ($envelope) {
+        $envelopeCount++;
+    }
     $m['wire'] = [
         'callable' => $callable,
         'blocked_by' => $callable ? null : $verdict,
         'reason' => WireSchemaCoverage::reason($name),
+        'envelope' => $envelope,
+        'envelope_reason' => WireSchemaCoverage::envelopeReason($name),
+        'client_built' => WireSchemaCoverage::clientBuilt($name),
     ];
 }
 unset($m);
@@ -174,12 +192,16 @@ file_put_contents(
         'wire' => [
             'callable_count' => $callableCount,
             'unsupported_count' => count($methods) - $callableCount,
+            'envelope_count' => $envelopeCount,
             'mirror_files' => ['api_full.tl', 'mtproto_full.tl'],
             'mirror_layer' => WireSchemaCoverage::layerOf('api_full.tl'),
             'note' => 'A method\'s presence here records what Telegram\'s schema DECLARES. Whether THIS client can put '
                 .'it on the wire is answered per method by its `wire` block; the two differ because the catalogue is '
                 .'generated from a newer .tl layer than the wire mirror TLRegistry encodes against. Ask '
-                .'MethodRegistry::isCallable()/unsupportedReason() for the authoritative answer.',
+                .'MethodRegistry::isCallable()/unsupportedReason() for the authoritative answer. A per-method '
+                .'`wire.envelope` is a SEPARATE fact, not an extra blocked verdict: it marks a {X:Type} request '
+                .'wrapper that is a real constructor on the wire but is never dialed by name (`wire.client_built` '
+                .'says whether the client hand-builds it itself).',
         ],
         'methods' => $methods,
     ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)."\n"
