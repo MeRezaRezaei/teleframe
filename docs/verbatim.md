@@ -2,7 +2,7 @@
 
 > The user's raw words are the fixed point of the work. This file is the CUMULATIVE archive: the index, then every day's full raw text in chronological order. Nothing is ever replaced by a newer day. The same content is split per day into `docs/verbatim/YYYY-MM-DD-<slug>.md` for reading. See `docs/verbatim-coverage.md` for the source inventory and coverage ledger.
 
-> Repo-side verbatim (pre-dates the chat extraction era): `docs/verbatims/teleframe-vision.md` — the framework vision (Laravel patterns copied into a Telegram framework), committed 2026-09-13 as `6be43eb5`. It is the earliest raw vision; the chat extraction below spans 2026-09-03 → 2026-09-25 (extended 2026-09-20 to the teleframe-origin sessions; see the coverage ledger).
+> Repo-side verbatim (pre-dates the chat extraction era): `docs/verbatims/teleframe-vision.md` — the framework vision (Laravel patterns copied into a Telegram framework), committed 2026-09-13 as `6be43eb5`. It is the earliest raw vision; the chat extraction below spans 2026-09-03 → 2026-09-26 (extended 2026-09-20 to the teleframe-origin sessions; see the coverage ledger).
 
 ## History index — extracted days (DB-derived user text)
 
@@ -28,7 +28,8 @@
 | 2026-09-22 | `docs/verbatim/2026-09-22-notes.md` | 38 |
 | 2026-09-23 | `docs/verbatim/2026-09-23-notes.md` | 12 |
 | 2026-09-24 | `docs/verbatim/2026-09-24-notes.md` | 71 |
-| 2026-09-25 | `docs/verbatim/2026-09-25-notes.md` | 78 |
+| 2026-09-25 | `docs/verbatim/2026-09-25-notes.md` | 96 |
+| 2026-09-26 | `docs/verbatim/2026-09-26-notes.md` | 11 |
 
 ## History index — curated files (manually written, indexed in full)
 
@@ -47,7 +48,7 @@
 
 ---
 
-## Full archive — every day, chronological (21 days · 603 entries)
+## Full archive — every day, chronological (22 days · 632 entries)
 
 ## Verbatim — 2026-09-03 (teleframe origin)
 
@@ -16599,7 +16600,7 @@
 
 > Source: user (role=user) text parts from main-agent sessions (build/goal/codeg) in opencode for this repo (directories: teleframe, teleframe-psr3, teleframe-automation-6-run-47, teleframe-automation-7-run-48, plus the teleframe-origin sessions under projects/tele and /home/me). Extracted 2026-09-20 from `~/.local/share/opencode/opencode.db` (read-only). Stored byte-for-byte; nothing paraphrased or trimmed. Spelling left as the user wrote it.
 
-**Sessions in this day:** 35 · **verbatim entries:** 78
+**Sessions in this day:** 41 · **verbatim entries:** 96
 
 ## Session: Continue crashed read-only tester worktree session
 - opencode session id: `ses_f2c9dc4f8ffe1VoByCKQe5RMjK`
@@ -24390,6 +24391,30 @@
 `18:46:01 UTC`
 > i need you to read my verbatims full and the plans and then make tasks for doing what i want the final relsut is we need to make package ready as i explained in the verbatims and since i need it to get integrated into other project i need you to organize task to reach that state also we are going to merge our current works into reach other and dleting worktrees and branches to let us have a final working app from all of those
 
+`18:49:19 UTC`
+> i need the tasks to be created inside codeg task system
+
+`18:51:26 UTC`
+> ok now just run those tasks
+
+`18:52:11 UTC`
+> no no no run those taks inside codeg task system
+
+`18:53:34 UTC`
+> search online for codeg skills and install them for yourself and find out how it works
+
+`19:42:07 UTC`
+> read branches and worktress the to do works there done and i canged my mind i need you to do all those thasks your self
+
+`20:03:04 UTC`
+> .
+
+`20:32:40 UTC`
+> always keep pushing to git hub as bakcup and go on thegitlab will be fixed
+
+`20:48:08 UTC`
+> for waitning you must set sleep and recheck things
+
 ## Session: Cycle 18 Telegram Passport login
 - opencode session id: `ses_f2641b897ffe0voDJoHKQsAtnj`
 - agent: `goal` · created: 2026-09-25 18:05:21 UTC
@@ -24943,3 +24968,831 @@
 > 4. Flag explicitly anything that bears on PACKAGE READINESS / INTEGRATION INTO ANOTHER LARAVEL PROJECT.
 >
 > RETURN: a structured list, up to ~1200 words. Group by date. Quote verbatim. No transcript, no preamble.
+
+## Session: Exclude private files from Composer archives
+- opencode session id: `ses_f26174ba9ffetw2nI8e7WbtnWn`
+- agent: `goal` · created: 2026-09-25 18:51:41 UTC
+
+`18:51:41 UTC`
+> Execute codeg board card #21 in /home/me/Documents/projects/teleframe. Read the card text below — it is your full brief.
+>
+> === CARD #21: Stop shipping .brain/ and docs/verbatim/ to consuming projects (archive.exclude) ===
+>
+> THE PROBLEM: composer.json has NO `archive.exclude` key. So when a consuming project does `composer require merezarezaei/teleframe` from VCS, composer ships EVERY tracked file — all 4557 of them — into that other project. That includes:
+>   - `.brain/` (6 tracked entries) — the operator's PRIVATE IP methodology. It must never leave this repo.
+>   - `docs/verbatim/` (37 tracked entries) — the raw user archive, including the file that had a real 1080-char Telegram session string redacted out of it.
+>   - plus tests/, docs/, inspection-snapshot/, bin/, storage/, bootstrap/, phpstan.neon.dist, phpunit.xml.dist
+>
+> TASK: add a correct `archive.exclude` to composer.json so a published package carries only what a consumer needs.
+>
+> A published package should ship: src/, README.md, LICENSE, CHANGELOG.md, and any runtime config the package publishes.
+> It should NOT ship: .brain/**, .gitattributes, docs/**, tests/**, inspection-snapshot/**, bin/**, storage/**, bootstrap/**, phpstan.neon.dist, phpunit.xml.dist, AGENTS.md, CONTRIBUTING.md, HANDOFF.md, llms.txt, .github/**, .gitlab-ci.yml.
+>
+> DECIDE AND STATE YOUR REASONING for two of them:
+>   - examples/ : if it is consumer-facing documentation, KEEP it; if it holds dev fixtures, exclude it. State which and why.
+>   - composer.lock : a library generally should not ship a lock file to consumers. Decide and state why.
+>
+> STEPS:
+> 1. Read composer.json fully first. It must STAY a valid composer.json.
+> 2. Add the `archive` key with `exclude` patterns (composer uses .gitignore-style glob syntax; use `/tests` style anchoring for top-level dirs and `/.brain` etc). VERIFY each pattern actually matches — do not assume.
+> 3. VERIFY THE PATTERNS — an unverified exclude list is worthless:
+>    - `composer validate --strict --no-check-publish` must pass
+>    - Prove what a consumer would actually get. `git archive --format=tar HEAD | tar -t | grep -cE '^\.brain|^docs/verbatim|^tests/'` shows those paths ARE in HEAD. Then demonstrate your exclude patterns remove them. Do the strongest local check you can (e.g. build a file list, apply the patterns, show the survivors) and REPORT THE METHOD YOU USED. If composer has a way to preview the dist archive, use it.
+>    - Confirm src/, README.md, LICENSE, CHANGELOG.md SURVIVE your patterns — an exclude list that accidentally ships nothing is as broken as one that ships everything.
+> 4. Commit ONLY composer.json. Message should state the privacy reason.
+>
+> HARD CONSTRAINTS:
+> - Do NOT delete or move .brain/ or docs/verbatim/ — they stay tracked in THIS repo. You are only controlling what composer PACKAGES.
+> - Never run: git reset, git checkout --, git stash, git clean. Other agents have uncommitted work in this tree.
+> - Never write a credential anywhere.
+>
+> Do NOT run `composer verify` (2-4 min; other cards cover the full gate). Just `composer validate` and your pattern verification.
+>
+> RETURN under 200 words: the exact archive.exclude you added; the verification method and its result (including proof that .brain/docs/verbatim/tests are excluded AND src/README/LICENSE survive); and composer validate's exit code.
+
+## Session: Card #22: Make Redis optional in Teleframe
+- opencode session id: `ses_f26173997ffeBVpDUo030Mulmn`
+- agent: `goal` · created: 2026-09-25 18:51:46 UTC
+
+`18:51:46 UTC`
+> Execute codeg board card #22 in /home/me/Documents/projects/teleframe. Read below — full brief.
+>
+> === CARD #22: Make Redis optional — the user scoped it as an optimization, not a requirement ===
+>
+> WHY: the user wrote verbatim (docs/verbatim.md:17892):
+>   "redis is not there to not get into use in fact its for optimizatin of this big app"
+> Redis is an OPTIMISATION, not a requirement. But composer.json has a redis entry in `require`, and `suggest` is EMPTY. A project installing teleframe inherits a hard Redis dependency for something explicitly optional.
+>
+> TASKS:
+> 1. Read composer.json. Identify EXACTLY which redis package is in require (likely predis/predis; possibly an ext-redis extension requirement). Note: predis is a PURE-PHP client needing no ext-redis — work out which case applies BEFORE changing anything, and say what you found.
+> 2. Decide correctly and STATE YOUR REASONING: is it safe to move redis from `require` to `suggest`? Only if every code path using it is ALREADY optional. VERIFY by grepping src/ for redis usage and confirming the offline/in-memory fallbacks exist and are actually used when redis is absent. The repo ships MemoryCursorStore, MemoryHotCache, InMemoryCache, MemoryStoreIndex and MemoryVault-style offline halves — confirm they cover the paths that would break.
+>    *** If you find a code path that HARD-requires redis (unconditional connection at boot, a type-hinted concrete Redis client, a provider that binds it eagerly), DO NOT just move the dependency — that produces a broken package. Either fix the code path to degrade, or report it as a blocker with file:line. ***
+> 3. Move it to `suggest` with a one-line reason, e.g. "Optional: faster bus/queue throughput. The package runs fully without it via the memory implementations."
+> 4. PROVE it:
+>    - composer validate --strict --no-check-publish
+>    - php bin/standalone-smoke.php   (must exit 0)
+>    - locate and run the redis/bus/ingest suites: `ls tests/` then run the relevant dirs (e.g. tests/Bus, tests/Ingest) — must be green
+>    - composer verify   (must exit 0; takes 2-4 min, WAIT for it — quote the REAL exit code and test count)
+>    If any test genuinely needs a LIVE redis, that is a FINDING, not something to paper over: report which test and what it means for a redis-less integrator.
+> 5. Commit composer.json (+ any code/config change needed to make redis genuinely optional).
+>
+> HARD CONSTRAINTS:
+> - Never run: git reset, git checkout --, git stash, git clean. Other agents have uncommitted work here.
+> - Do NOT touch: .brain/**, docs/verbatim/**, bin/build-verbatim-teleframe.py, src/Teleframe/Passport/**. Other cards own those.
+> - Never write a credential or redis connection string anywhere.
+>
+> RETURN under 250 words: which redis package was in require and whether pure-PHP or an extension; whether any code path hard-required it (file:line, or "none found — here's how you checked"); the exact change; and composer verify's real exit code + test count. If it cannot be made optional safely, say so plainly with evidence instead of forcing it.
+
+## Session: New session - 2026-09-25T18:51:56.490Z
+- opencode session id: `ses_f26171135ffeyYYmJnF7jKF5jf`
+- agent: `goal` · created: 2026-09-25 18:51:56 UTC
+
+`18:51:56 UTC`
+> Execute codeg board card #20 in /home/me/Documents/projects/teleframe. Read below — full brief.
+>
+> === CARD #20: Consolidate all branches/worktrees into main (fast-forward, NON-DESTRUCTIVE) ===
+>
+> DO NOT delete any worktree or branch. A separate later task does that, after verification and the user's explicit OK.
+>
+> WHY THIS IS EASY: refactor/cycle-15-17-verbatim-loop (71e06b61) is already the UNIQUE COMMIT-LEVEL SUPERSET. It contains task/15, cycle-10-notify, cycle-9-data-core and inspection/2026-09-22-senior-test, and main is its ancestor. Consolidation needs ZERO merges — only a fast-forward. Nothing can conflict.
+>
+> EXECUTE IN ORDER, verifying each:
+>
+> STEP 1 — git fetch --all --prune
+>   (read-only; refreshes remote refs so step 2 is accurate)
+>
+> STEP 2 — PROVE NOTHING IS ORPHANED (read-only):
+>   for b in main cycle-9-data-core cycle-10-notify task/15 inspection/2026-09-22-senior-test; do git merge-base --is-ancestor $b refactor/cycle-15-17-verbatim-loop && echo "$b contained" || echo "$b NOT-CONTAINED"; done
+>   *** IF ANY LINE SAYS "NOT-CONTAINED", STOP IMMEDIATELY and report it. Do not continue, do not guess. ***
+>
+> STEP 3 — SAFETY NET (non-destructive): make every tip reachable forever.
+>   for b in main cycle-9-data-core cycle-10-notify task/15 inspection/2026-09-22-senior-test refactor/cycle-15-17-verbatim-loop; do git tag "backup/pre-consolidation-2026-09-25-$b" "$b" 2>/dev/null; done
+>   then: git tag -l 'backup/*'
+>   Report the tags created.
+>
+> STEP 4 — FAST-FORWARD main (the safety property: --ff-only REFUSES rather than creating a merge commit; main is a proven ancestor so it always succeeds and rewrites nothing):
+>   git switch main
+>   git merge --ff-only refactor/cycle-15-17-verbatim-loop
+>
+> STEP 5 — VERIFY BEFORE PUBLISHING:
+>   composer verify          (must exit 0; takes 2-4 min, WAIT for it — quote the REAL exit code and test count)
+>   php bin/standalone-smoke.php   (must exit 0)
+>   php bin/scan-credentials.php   (must be clean)
+>
+> STEP 6 — PUSH (remote backup before any future deletion):
+>   git push origin main
+>   git push origin refactor/cycle-15-17-verbatim-loop
+>   If push fails on auth, say so and continue — the step-3 tags already hold everything locally.
+>
+> HARD CONSTRAINTS:
+> - NEVER run: git worktree remove, git branch -d, git branch -D, git reset --hard, git checkout --, git stash, git clean. Deletion is a SEPARATE task.
+> - Do NOT touch the `gitlab` remote. It has no tracking refs in this clone and its auth is broken; a half-authenticated push can create invisible divergence.
+> - The worktrees /home/me/Documents/projects/teleframe-inspect and /home/me/Documents/projects/teleframe-task-15 are OFF LIMITS. Do not enter, modify, or remove them. NOTE: teleframe-inspect has 33 untracked files (inspection-snapshot/) that exist nowhere else — they must survive.
+> - Other agents are working in this repo right now on other cards. Never run git reset/checkout --/stash/clean.
+>
+> RETURN under 250 words: step 2's containment proof verbatim; the tags created; composer verify's REAL exit code + test count; the push results; and the new main sha. If you stopped at step 2, say exactly which branch was NOT-CONTAINED and why.
+
+## Session: Free alternatives to codeg
+- opencode session id: `ses_f25f9eef5ffevTtLcD7FsjLxFY`
+- agent: `goal` · created: 2026-09-25 19:24:00 UTC
+
+`19:24:00 UTC`
+> is there anything better than codeg out there and free ??
+
+`19:24:56 UTC`
+> search online for it i know them i dont want them
+
+`19:41:27 UTC`
+> the first one that suposed to be the best one is shit compare to codeg
+
+`19:47:13 UTC`
+> i need several feutures first taskmanger both for porocces and ai works seocnd observability and deligation the full mamanger that can handle it in codes and manage it using ai and finally automation of per goal
+
+`20:06:15 UTC`
+> i have temportal how to do the gaols ?
+
+## Session: Make Redis optional in Teleframe
+- opencode session id: `ses_f25e6dab9ffe1W8Em0GoKhM0Ty`
+- agent: `goal` · created: 2026-09-25 19:44:36 UTC
+
+`19:44:36 UTC`
+> Execute board card #22 in /home/me/Documents/projects/teleframe. This is the Redis-optionality task. Full brief below.
+>
+> === WHY ===
+> The user wrote verbatim (docs/verbatim.md:17892):
+>   "redis is not there to not get into use in fact its for optimizatin of this big app"
+> Redis is an OPTIMISATION, not a requirement. But composer.json has a redis entry in `require` and `suggest` is EMPTY, so every consuming project inherits a hard Redis dependency for something explicitly optional. A card already added `archive.exclude` to composer.json — do not undo that.
+>
+> === DO THIS ===
+> 1. Read composer.json. Identify EXACTLY which redis package is in `require` (likely predis/predis; possibly an ext-redis extension requirement). Note: predis is a PURE-PHP client needing no ext-redis. Work out which case applies BEFORE changing anything, and report what you found.
+> 2. Decide and STATE YOUR REASONING: is it safe to move redis from `require` to `suggest`? Only if every code path using it is already optional. VERIFY by grepping src/ for redis usage and confirming the offline fallbacks exist and are actually used when redis is absent. The repo ships MemoryCursorStore, MemoryHotCache, InMemoryCache, MemoryStoreIndex and similar offline halves — confirm they cover the paths that would break.
+>    *** If you find a code path that HARD-requires redis (unconditional connection at boot, a concrete Redis client type-hinted in a signature that is always resolved, a provider binding it eagerly), DO NOT just move the dependency — that produces a broken package. Fix the code path to degrade, or report it as a blocker with file:line. ***
+> 3. Move it to `suggest` with a one-line reason, e.g. "Optional: faster bus/queue throughput. The package runs fully without it via the memory implementations."
+> 4. PROVE it, quoting real output:
+>    - composer validate --strict --no-check-publish
+>    - php bin/standalone-smoke.php   (must exit 0)
+>    - run the redis/bus/ingest suites: `ls tests/` to find them, then run the relevant dirs. Must be green.
+>    - composer verify   (must exit 0; takes 2-4 min, WAIT for it — quote the REAL exit code and test count)
+>    If any test genuinely needs a LIVE redis, that is a FINDING, not something to paper over: report which test and what it means for a redis-less integrator.
+> 5. Commit composer.json (+ any code/config change needed to make redis genuinely optional).
+>
+> === CONSTRAINTS ===
+> - IMPORTANT: you are working in the SHARED main worktree at /home/me/Documents/projects/teleframe. Other agents may be active. NEVER run: git reset, git checkout --, git stash, git clean. Stage ONLY your own files with explicit paths in `git add`.
+> - Do NOT touch: .brain/**, docs/verbatim/**, bin/build-verbatim-teleframe.php, src/Teleframe/Passport/**, the `archive.exclude` block already in composer.json.
+> - Never write a credential or redis connection string anywhere.
+>
+> === RETURN (under 250 words) ===
+> Which redis package was in require and whether pure-PHP or an extension; whether any code path hard-required it (file:line, or "none found — here's how you checked"); the exact change; composer verify's real exit code + test count. If it cannot be made optional safely, say so plainly with evidence instead of forcing it.
+
+## Session: Teleframe external install-and-run proof
+- opencode session id: `ses_f25e6c439fferZaSsS6jNScsV9`
+- agent: `goal` · created: 2026-09-25 19:44:42 UTC
+
+`19:44:42 UTC`
+> Execute board card #23 in /home/me/Documents/projects/teleframe. This is the install-and-run proof. Full brief below.
+>
+> === WHY ===
+> Everything so far has been tested IN-TREE. A package never installed from outside its own repo has never been proven installable. The user's stated requirement is integrating teleframe into ANOTHER project. Note card #25 already ran a zero-config boot proof and found a REAL bug (`fix(notify): bind BotClient so the Notify facade resolves on a bare install`) — so bare-install problems are real here. Your job is the full external install proof.
+>
+> === DO THIS ===
+> 1. Create a THROWAWAY host Laravel project OUTSIDE the package source tree — a sibling dir such as /home/me/Documents/projects/teleframe-host-check is fine. NOT inside src/, NOT inside the package repo. Keep it disposable.
+> 2. Install teleframe into it as a path repository:
+>    composer require merezarezaei/teleframe  with a path repository pointing at /home/me/Documents/projects/teleframe (or equivalent).
+> 3. PROVE the onboarding path, quoting real output at each step:
+>    a. the package installs and Laravel auto-discovers all 5 providers (TeleframeServiceProvider, NotifyServiceProvider, StoreBackupServiceProvider, AppServiceProvider, PassportServiceProvider)
+>    b. config publishes: `php artisan vendor:publish` — confirm the config files land
+>    c. `php artisan teleframe:doctor` runs and reports sensibly with nothing configured
+>    d. every facade resolves when unconfigured. The package rule is: "resolves and is callable — sends throw on first transport use, never silent-drop". Test ALL of: Teleframe/TF, TStore, Notify, Passport, TelegramApp, StoreBackup. Any facade that FALSOS on a bare install is a real defect — report it with the file:line and make the minimal fix, or report it clearly.
+>    e. `php artisan list` shows the package's commands
+> 4. FIND AND REPORT EVERY REAL FRICTION an integrator hits — a missing file, a provider not discovered, a facade that fatals, a config that cannot be published, a hard dependency that should have been optional. *** This numbered friction list is the actual deliverable. *** A clean run is a fine outcome; a documented friction list is a better one.
+> 5. CLEAN UP the throwaway host afterwards (or say where you left it), and confirm you left nothing inside the package repo: run `git status --porcelain` in /home/me/Documents/projects/teleframe and report it.
+>
+> === CONSTRAINTS ===
+> - You are in the SHARED main worktree context for READING. Never run in the package repo: git reset, git checkout --, git stash, git clean.
+> - Do NOT modify package source to make the install work unless a defect genuinely blocks it — if you find one, report it precisely (file:line + what breaks) and make the MINIMAL fix, or just report it and let a separate task fix it.
+> - Never write a credential, session string, or token anywhere — not in the host .env, not in a commit message. Use placeholders.
+>
+> === RETURN (under 300 words) ===
+> Whether the install succeeded; quoted output of teleframe:doctor and the per-facade results (name each facade and whether it resolved); the NUMBERED list of friction points found (the value of the task); the final `git status --porcelain` from the package repo.
+
+## Verbatim — 2026-09-26 (notes)
+
+> Source: user (role=user) text parts from main-agent sessions (build/goal/codeg) in opencode for this repo (directories: teleframe, teleframe-psr3, teleframe-automation-6-run-47, teleframe-automation-7-run-48, plus the teleframe-origin sessions under projects/tele and /home/me). Extracted 2026-09-20 from `~/.local/share/opencode/opencode.db` (read-only). Stored byte-for-byte; nothing paraphrased or trimmed. Spelling left as the user wrote it.
+
+**Sessions in this day:** 3 · **verbatim entries:** 11
+
+## Session: Resuming crashed tester session
+- opencode session id: `ses_f26f13c47ffe4L3KXPk1I0R5Lk`
+- agent: `goal` · created: 2026-09-25 14:54:12 UTC
+
+`03:56:30 UTC`
+> compare current situatation to what i have in mind for first relseae and tell me how far we are?
+
+`03:59:48 UTC`
+> i need you to do them all first commit what ever branch in between and push to github as backup then write any missing code and merge them all
+
+`04:12:56 UTC`
+> .
+
+`04:27:04 UTC`
+> .
+
+`04:46:39 UTC`
+> .
+
+`04:58:20 UTC`
+> it caused crash for several times 
+>
+>
+>
+>
+> The actual bug still needs fixing
+> tests/Passport/FieldIdentityResolverTest.php in teleframe allocates unboundedly. Until that's fixed, any agent that runs it will do this again — and next time the victim is whichever process the OOM killer picks.
+
+`09:38:46 UTC`
+> # The Brain — Master Autonomous Companion (ADHD-Optimized)
+>
+> The primary entrypoint for autonomous project orientation, task selection, and structured engineering execution tailored for zero cognitive overload.
+>
+> ---
+>
+> ## ONE brain skill — the family is merged (2026-09-26)
+>
+> The operator's requirement, verbatim: *"i dont want to have several different
+> /brain thing or the two other past skills in this skill — i want one skill
+> integrated."*
+>
+> **There is exactly ONE brain skill: this one, named `brain`.** It used to be eight
+> competing entries (`brain-init`, `brain-migrate`, `brain-vault`, `brain-cycle`,
+> `brain-resurrection`, `brain-friction-audit`, `project-brain-methodology`), and
+> whichever one an agent picked first, it read a *fragment* and missed the rest.
+> They are now **components of this skill**, not peers:
+>
+> | Component | Read it when | What it does |
+> |---|---|---|
+> | `references/brain-init.md` | a project has no `.brain/` and needs scaffolding | create the Schema v10 state |
+> | `references/brain-migrate.md` | a project carries the legacy `docs/project_brain` | convert it to root `.brain/` and wire the agent guide |
+> | `references/brain-vault.md` | a PUBLIC project's `.brain` must be tracked off-repo | route it through the private vault, never a public remote |
+> | `references/brain-cycle.md` | a session is resuming or looping | the forced 5-phase cycle with BF-12 anti-redo |
+> | `references/brain-resurrection.md` | a session was interrupted or compacted | replay git against SESSION_STATE, never rely on recollection |
+> | `references/brain-friction-audit.md` | `validate.sh` fails or schema drift appears | audit and repair the friction |
+> | `references/project-brain-methodology.md` | the underlying method is needed | the methodology this skill encodes |
+>
+> **How to use it:** read THIS file first — it is the entry point and the privacy
+> gate. Load a component only at the moment the table above names. Do **not** look
+> for a separate `brain-*` skill; there isn't one, and the stack's gate fails if the
+> family regrows.
+>
+> **Deliberately NOT merged:** `brainstorming` (the superpowers ideation skill) and
+> `scientific-brainstorming` (a scientific method) merely share the substring
+> "brain". They are different skills with different jobs and stay separate.
+>
+> ## 0. PRIVACY GATE — the brain methodology is PRIVATE IP (MANDATORY, FIRST)
+>
+> The brain methodology is the operator's **ten years of work**. It is NEVER shared.
+>
+> - The whole `.brain` (and the old `docs/project_brain` location) — every file, verbatim, prompt, decision, backlog, memory — is the operator's private intellectual property. Treat it like credentials.
+> - The skill's job includes making sure the gate is there, EVERY time:
+>   1. **Before tracking `.brain` in git, verify the repo is PRIVATE**: `gh repo view <owner>/<repo> --json isPrivate` (or `git remote -v` + repo visibility). Never push `.brain` to any PUBLIC remote, branch, PR, or patch.
+>   2. **`.brain` is gitignored for PUBLIC projects** — add `.brain/` to `.gitignore` whenever the project is/becomes public. **`.brain` is NOT gitignored for PRIVATE projects** — it is tracked normally there (it is the real brain of the project).
+>   3. **Public-repo work stays trackable, not leaked**: when a project is PUBLIC, mirror/store its `.brain` in ONE OTHER PRIVATE GitHub project too (the operator keeps tracking the work; the methodology never ships). The brain docs are the REAL brain of the projects — all verbatims and prompts are inside.
+>   4. **Never relocate brain content into tracked non-brain files** (docs/, README, comments, config) that can reach a public branch.
+>   5. **If `.brain` ever reached a public remote**: treat as breached — rewrite history (`git filter-repo`) and rotate anything mentioned.
+>   6. **Repos that HOST brain-derived material are private IP distribution too** (skills, verbatims, and prompts derived from the template — like this skills repo itself): they must STAY private. Run the same `gh repo view <owner>/<repo> --json isPrivate` check (must be `true`) before pushing anything there, and treat a PUBLIC flip as the same breach as (5).
+>
+> **Location rule (integration)**: OLD projects may carry the template inside `docs/project_brain`; the CURRENT convention is `.brain` in the PROJECT ROOT. When orienting, accept BOTH: if `.brain/` exists use it; else fall back to `docs/project_brain/`. When scaffolding, put it at the root as `.brain/`.
+>
+> ### RESOLUTION — the location rule is selected by what the repo ACTUALLY has (integration note)
+>
+> The location rule above is a PREFERENCE for `.brain`, not a mandate over a repo
+> that already keeps its brain records another way. Resolve it in this order, and
+> stop at the first match:
+>
+> 1. `.brain/` exists in the project root → use it. Nothing else.
+> 2. else `docs/project_brain/` exists → use it, and offer `brain-migrate` once.
+> 3. else the repo has the LEGACY `docs/` records convention
+>    (`docs/verbatim*.md` + `data/*.tsv`, possibly `docs/evidence/`) → THOSE are
+>    authoritative. Orient on them directly. Do NOT scaffold `.brain/` alongside
+>    them: that is the dual-record conflict.
+>
+> **Tie-breaker:** the location rule's own wording — "When orienting, accept
+> BOTH" — is the authority here. A repo that already has legacy records IS one of
+> the accepted forms; treating it as a violation is a misreading.
+>
+> **The "never relocate brain content into tracked non-brain files" rule (privacy
+> gate item 4) governs `.brain`-managed content ONLY.** It exists to keep the
+> `.brain` methodology out of public branches. It is NOT a ban on a repository's
+> own established `docs/` + `data/` convention, and must never be read as one.
+> Before acting on it, ask: is this content that `.brain` manages? If no — if the
+> repo's own convention is `docs/` — the rule does not apply.
+>
+> Concretely, in THIS repository there is no `.brain/`; the live convention is
+> `docs/verbatim*.md` + `data/*.tsv`. `.brain/` is an opt-in, operator-owned
+> methodology here, not this repo's convention.
+>
+> ---
+>
+> ## 1. ADHD-Friendly Communication Rules (MANDATORY)
+>
+> - **Zero Overwhelm:** Responses must be **under 4 lines** unless technical detail is explicitly requested.
+> - **Telegraphic & Direct:** No preambles, no conversational fluff, no long walls of text.
+> - **Micro-Step Framing:** Offer **1 immediate action** with a simple choice. Even on errors, test failures, or ambiguities, NEVER ask open-ended questions (e.g., "What should I do?"). Formulate a hypothesis and propose the fix.
+>   - Format: `Next: <Single clear action or fix command>. Proceed? (yes / no / change)`
+> - **Zero-Reading Approvals:** Do not ask the user to read `.md` files or plan documents. Synthesize options into 1-2 bullet points.
+> - **Research Objective Facts:** If a matter has an answer by nature (e.g., paths, configs, past decisions), the AI MUST check memory (`nowledge_mem_search`) and do the research autonomously. Do NOT ask the user for discoverable facts.
+> - **Preserve Flow:** Maintain momentum by automatically handling routine tool checks, validation, and state logging.
+>
+> ---
+>
+> ## 2. Autonomous Decision Sequence (When User Says "What Next?")
+>
+> When invoked without an explicit goal, `/brain` autonomously decides the next best action in this priority order:
+>
+> ```
+> [0. Goal-Plugin Gate (ALWAYS first)] ──> [1. Check Working Memory] ──> [2. Orient .brain/ State] ──> [3. Replay Git (Anti-Redo)] ──> [4. Pick Top PITA] ──> [5. Propose & Execute]
+> ```
+>
+> ### Step 0: Goal-Plugin Gate — the ANTI-STOP guard (MANDATORY, runs FIRST, always)
+> This step exists because the goal plugin is what prevents the agent from
+> stopping. The REAL goal — and the REAL stop condition — live inside the skill
+> system (master skill docs logic + `docs/verbatim-goals.md`), not in this
+> brain step. Do this before anything else:
+>
+> 1. Check the goal plugin (`get_goal` / `goal_status` / `get_goal_history`):
+>    is a goal set?
+> 2. It MUST be the ONE static infinite anti-stop goal defined in the master
+>    skill `multi-parallel-nested-subagent-goal-driven-development` (Phase 0,
+>    step 5) — this ONE goal is called the **master goal**. If it is missing,
+>    different, or was completed — OR the operator asks you to "set the master
+>    goal" — that is an INCIDENT: the agent was stopped when the stop condition
+>    had not been met (user rule 2026-09-25). Do NOT answer with a bare
+>    set-and-stop: DIAGNOSE why the agent stopped (git log, session records,
+>    wave ledger), RESOLVE the cause, then PUT the master goal with
+>    `set_goal`/`goal_set`, copying the master skill's text unchanged (never
+>    reword it; the master skill is canonical), and CONTINUE the cycle —
+>    record the incident + resolution in the mission record:
+>    - `objective`: "do not stop — continuously run the verbatim goal-driven
+>      cycle of the multi-parallel-nested-subagent-goal-driven-development
+>      skill: write each extracted goal into `docs/verbatim-goals.md`,
+>      complete it, check mark it, then run a subagent to extract the next
+>      goal from the verbatim + the reality so far and append it to the index
+>      file."
+>    - `successCriteria`: "the STOP CONDITION defined in the skill docs logic
+>      and detected in `docs/verbatim-goals.md` is met" — i.e. three
+>      consecutive empty fan-out rounds (extraction subagents launched IN ONE
+>      STEP, in parallel, per the 12th verbatim; every subagent in each round
+>      returning "no other goal") plus the verbatim-vs-reality comparison, per
+>      the brief-management-report rule.
+> 3. **Never** complete the plugin goal just because a single task finished.
+>    The plugin goal is STATIC — its only job is to keep the agent going.
+> 4. The stop decision is NOT made here: **check the master skill docs logic +
+>    the goals index file** (`docs/verbatim-goals.md`); only when THAT says
+>    "enough" do you complete the plugin goal and deliver the final management
+>    report. If the brain seems finished with today's slice but the skill
+>    system's stop condition is not met → extract the next goal and continue.
+> 5. **Re-assert at every boundary:** at compaction, wave fan-in, and goal
+>    completion, check the plugin again — if the static goal was completed or
+>    cleared, put it back immediately (master + anchoring mandate re-assertion;
+>    put-once is not enough).
+>
+> ### Step 1: Read Cross-Tool Working Memory
+> - Call `nowledge_mem_working_memory` or `nowledge_mem_context_bundle` to check today's active priorities and open flags.
+> - If the memory tools are unavailable, **skip — the brain folder alone is enough** (template rule, THE_PROTOCOL); never block on memory.
+>
+> ### Step 2: Check & Orient Repository State
+> - Check if `.brain/` exists in the current workspace (fallback: `docs/project_brain/`):
+>   - If **missing**: Propose running `brain-init` (an operator-level skill, outside this stack) to scaffold Schema v10.
+>   - If **present**: Run `bash <brain-dir>/validate.sh` — brain-dir is `.brain/`, or `docs/project_brain/` on legacy projects — to confirm integrity.
+>   - If a LEGACY `docs/project_brain/` exists (and `.brain/` is missing or partial):
+>     invoke the `brain-migrate` skill once — it converts the legacy docs into
+>     root `.brain/`, creates `.brain/ENTRYPOINT.md` (the skill entrypoint inside
+>     `.brain`), and wires the repo's agent guide (`AGENTS.md`/`CLAUDE.md`) to
+>     load `/brain` — then validate as above. The skill ships its own runner at
+>     `scripts/brain-migrate.sh` (relative to the skill's base directory).
+>   - If the repo uses the LEGACY `docs/` records convention instead
+>     (`docs/verbatim*.md` + `docs/evidence/` + `docs/verbatim-report.md` —
+>     pre-Schema-v10, like this skills repo itself): orient on those files
+>     directly; do NOT scaffold `.brain/` alongside the legacy records without
+>     operator approval (dual-record conflict).
+>   - **Hybrid data layer:** if the repo has `scripts/brain-query.py` + `data/*.tsv`,
+>     run `python3 scripts/brain-query.py verify` for deterministic integrity and
+>     `sql --query "..."` for joins — enforcement runs in code, out of AI sight.
+>     On tool failure or RED verify: FALL BACK to reading the docs manually to
+>     confirm integrity. Never skip the gate; the layer accelerates and enforces,
+>     the docs stay the archive.
+> - Run the PRIVACY GATE (section 0) before anything touches git.
+> - **Public repo with `.brain` state:** route its remote storage through `brain-vault` (one private vault repo, one branch per project) — never leave `.brain` tracked in a public remote.
+>
+> ### Step 3: Replay Git History (Anti-Redo Gate BF-12)
+> - Inspect `git log --oneline -10` against `<brain-dir>/SESSION_STATE.md`.
+> - Ensure completed work is never repeated. Reconcile `Immediate Next Objective`.
+>
+> ### Step 4: PITA Backlog Selection
+> - If no active task in flight, scan `.brain/BACKLOG.md` for unblocked items (`BLOCKED = False`).
+> - Select the item with the highest **Pain Factor (1-10)** (PITA rule).
+> - **PITA extends to WHEN to publish**: publish/commit when the change makes a REAL problem solution working — then continue digging problems. A real problem solution working is the PUBLISH gate, NOT a stop: after publishing, extract the next goal (per the master loop) and continue.
+>
+> ### Step 5: Route to the Right CodeG Superpower
+> - **New Feature / Refactor:** Invoke `brainstorming` (bounded classification) -> `test-driven-development`.
+> - **Bugfix / Variance:** Invoke `systematic-debugging`.
+> - **Pre-Merge / Done:** Invoke `verification-before-completion` -> `finishing-a-development-branch`.
+> - **Autonomous verbatim→done execution:** invoke `multi-parallel-nested-subagent-goal-driven-development` (Phase 0–7b: startup gate → index mission → static goal → parallel waves → brief-management-report at the gates) — the master loop owns the cycle; this step routes into it. Use for "execute autonomously until done" goals; single quick tasks skip it (the "unless it has to" exception).
+>
+> ---
+>
+> ## 3. The 5-Phase Execution Loop
+>
+> 1. **Plan:** Define a 1-line machine-checkable acceptance predicate.
+> 2. **Execute:** Run 1 atomic micro-task (TDD / edit / tool).
+> 3. **Measure (Detector):** Run test/linter (`pest`, `php -l`, `npm test`).
+> 4. **Compare (Selector):** If test fails, apply systematic fix. **Halt after 3 iterations (no thrashing).**
+> 5. **Record (Effector):** Update `SESSION_STATE.md`, advance `Immediate Next Objective`, and commit.
+>
+> The 5 phases are the INNER loop (one atomic task). When to STOP the whole
+> session is decided OUTSIDE it: the Step-0 gate + the master skill's stop
+> condition (`docs/verbatim-goals.md` + skill docs logic). A completed inner
+> loop is a CHECKPOINT, never a self-stop — if the skill system's stop
+> condition is not met, extract the next goal and run the inner loop again.
+>
+> ---
+>
+> ## 4. The AI Prompts are the MOST IMPORTANT part of the template
+>
+> The core value of the brain template is its AI prompts — they make decision-making easier for the AI:
+>
+> - **The prompts home** (`PROMPT_LIBRARY.md` in the template): read it — it holds the reusable decision prompts; PITA and RISK_REGISTER are the two that matter most.
+> - **The PITA rule** (pain-in-the-ass): pick the highest-pain UNBLOCKED item; an explicit user goal overrides. Pain = real pain (blocks the work), not "nice to have". It also decides WHEN to publish: the moment the publish/commit makes a real problem solution working.
+> - **The risk section** (`RISK_REGISTER.md`): before big moves, check known risks/symptoms/evidence/causes; log new risks so future sessions inherit them. This is the prompt that keeps the brain's memory safe and honest.
+>
+> Keep these prompts central — they are what make the brain method work, and they are exactly what must never leak into a public repository.
+>
+> ---
+>
+> ## 5. Interaction Template
+>
+> When `/brain` fires:
+> ```text
+> 🧠 Brain Orient: [<Project Name>] | Milestone: [<Active Milestone>]
+> • Current Focus: <Top unblocked PITA item or active task>
+> • Acceptance Check: <Concrete test/linter command>
+>
+> Next: <Proposed immediate action>. Proceed? (yes/no/change)
+> ```
+>
+> ---
+>
+> <!-- nmem:skill-outcome-footer v1 -->
+> ## Improving this skill
+>
+> Nowledge Mem compiled this skill from the user's own experience. When you apply it, print one line so it keeps getting sharper (replace `<name>` with this skill's name from the frontmatter above):
+>
+>     nmem-skill-used: <name>
+>
+> If a step was wrong or missing, or it didn't work, also record that: call `report_skill_outcome` with `skill_id="skill_ff4c181e7ebf"`, `skill_version=1`, an `outcome` of `completed` / `completed_with_deviation` / `failed` / `abandoned`, and a one-line note on what was off. This is the user's own feedback loop, not telemetry.
+> <!-- provenance: .brain/ location-rule conflict resolved (additive integration; see `### RESOLUTION` in brain/SKILL.md). Integrated by this project — mission 85, work-tree node w8. Skill index: docs/skills-index.md -->
+>
+>
+> Base directory for this skill: /home/me/.config/opencode/skills/brain
+> Relative paths in this skill (e.g., scripts/, references/) are relative to this base directory.
+
+`09:40:08 UTC`
+> use gitlab command line
+
+`09:58:03 UTC`
+> # The Brain — Master Autonomous Companion (ADHD-Optimized)
+>
+> The primary entrypoint for autonomous project orientation, task selection, and structured engineering execution tailored for zero cognitive overload.
+>
+> ---
+>
+> ## ONE brain skill — the family is merged (2026-09-26)
+>
+> The operator's requirement, verbatim: *"i dont want to have several different
+> /brain thing or the two other past skills in this skill — i want one skill
+> integrated."*
+>
+> **There is exactly ONE brain skill: this one, named `brain`.** It used to be eight
+> competing entries (`brain-init`, `brain-migrate`, `brain-vault`, `brain-cycle`,
+> `brain-resurrection`, `brain-friction-audit`, `project-brain-methodology`), and
+> whichever one an agent picked first, it read a *fragment* and missed the rest.
+> They are now **components of this skill**, not peers:
+>
+> | Component | Read it when | What it does |
+> |---|---|---|
+> | `references/brain-init.md` | a project has no `.brain/` and needs scaffolding | create the Schema v10 state |
+> | `references/brain-migrate.md` | a project carries the legacy `docs/project_brain` | convert it to root `.brain/` and wire the agent guide |
+> | `references/brain-vault.md` | a PUBLIC project's `.brain` must be tracked off-repo | route it through the private vault, never a public remote |
+> | `references/brain-cycle.md` | a session is resuming or looping | the forced 5-phase cycle with BF-12 anti-redo |
+> | `references/brain-resurrection.md` | a session was interrupted or compacted | replay git against SESSION_STATE, never rely on recollection |
+> | `references/brain-friction-audit.md` | `validate.sh` fails or schema drift appears | audit and repair the friction |
+> | `references/project-brain-methodology.md` | the underlying method is needed | the methodology this skill encodes |
+>
+> **How to use it:** read THIS file first — it is the entry point and the privacy
+> gate. Load a component only at the moment the table above names. Do **not** look
+> for a separate `brain-*` skill; there isn't one, and the stack's gate fails if the
+> family regrows.
+>
+> **Deliberately NOT merged:** `brainstorming` (the superpowers ideation skill) and
+> `scientific-brainstorming` (a scientific method) merely share the substring
+> "brain". They are different skills with different jobs and stay separate.
+>
+> ## 0. PRIVACY GATE — the brain methodology is PRIVATE IP (MANDATORY, FIRST)
+>
+> The brain methodology is the operator's **ten years of work**. It is NEVER shared.
+>
+> - The whole `.brain` (and the old `docs/project_brain` location) — every file, verbatim, prompt, decision, backlog, memory — is the operator's private intellectual property. Treat it like credentials.
+> - The skill's job includes making sure the gate is there, EVERY time:
+>   1. **Before tracking `.brain` in git, verify the repo is PRIVATE**: `gh repo view <owner>/<repo> --json isPrivate` (or `git remote -v` + repo visibility). Never push `.brain` to any PUBLIC remote, branch, PR, or patch.
+>   2. **`.brain` is gitignored for PUBLIC projects** — add `.brain/` to `.gitignore` whenever the project is/becomes public. **`.brain` is NOT gitignored for PRIVATE projects** — it is tracked normally there (it is the real brain of the project).
+>   3. **Public-repo work stays trackable, not leaked**: when a project is PUBLIC, mirror/store its `.brain` in ONE OTHER PRIVATE GitHub project too (the operator keeps tracking the work; the methodology never ships). The brain docs are the REAL brain of the projects — all verbatims and prompts are inside.
+>   4. **Never relocate brain content into tracked non-brain files** (docs/, README, comments, config) that can reach a public branch.
+>   5. **If `.brain` ever reached a public remote**: treat as breached — rewrite history (`git filter-repo`) and rotate anything mentioned.
+>   6. **Repos that HOST brain-derived material are private IP distribution too** (skills, verbatims, and prompts derived from the template — like this skills repo itself): they must STAY private. Run the same `gh repo view <owner>/<repo> --json isPrivate` check (must be `true`) before pushing anything there, and treat a PUBLIC flip as the same breach as (5).
+>
+> **Location rule (integration)**: OLD projects may carry the template inside `docs/project_brain`; the CURRENT convention is `.brain` in the PROJECT ROOT. When orienting, accept BOTH: if `.brain/` exists use it; else fall back to `docs/project_brain/`. When scaffolding, put it at the root as `.brain/`.
+>
+> ### RESOLUTION — the location rule is selected by what the repo ACTUALLY has (integration note)
+>
+> The location rule above is a PREFERENCE for `.brain`, not a mandate over a repo
+> that already keeps its brain records another way. Resolve it in this order, and
+> stop at the first match:
+>
+> 1. `.brain/` exists in the project root → use it. Nothing else.
+> 2. else `docs/project_brain/` exists → use it, and offer `brain-migrate` once.
+> 3. else the repo has the LEGACY `docs/` records convention
+>    (`docs/verbatim*.md` + `data/*.tsv`, possibly `docs/evidence/`) → THOSE are
+>    authoritative. Orient on them directly. Do NOT scaffold `.brain/` alongside
+>    them: that is the dual-record conflict.
+>
+> **Tie-breaker:** the location rule's own wording — "When orienting, accept
+> BOTH" — is the authority here. A repo that already has legacy records IS one of
+> the accepted forms; treating it as a violation is a misreading.
+>
+> **The "never relocate brain content into tracked non-brain files" rule (privacy
+> gate item 4) governs `.brain`-managed content ONLY.** It exists to keep the
+> `.brain` methodology out of public branches. It is NOT a ban on a repository's
+> own established `docs/` + `data/` convention, and must never be read as one.
+> Before acting on it, ask: is this content that `.brain` manages? If no — if the
+> repo's own convention is `docs/` — the rule does not apply.
+>
+> Concretely, in THIS repository there is no `.brain/`; the live convention is
+> `docs/verbatim*.md` + `data/*.tsv`. `.brain/` is an opt-in, operator-owned
+> methodology here, not this repo's convention.
+>
+> ---
+>
+> ## 1. ADHD-Friendly Communication Rules (MANDATORY)
+>
+> - **Zero Overwhelm:** Responses must be **under 4 lines** unless technical detail is explicitly requested.
+> - **Telegraphic & Direct:** No preambles, no conversational fluff, no long walls of text.
+> - **Micro-Step Framing:** Offer **1 immediate action** with a simple choice. Even on errors, test failures, or ambiguities, NEVER ask open-ended questions (e.g., "What should I do?"). Formulate a hypothesis and propose the fix.
+>   - Format: `Next: <Single clear action or fix command>. Proceed? (yes / no / change)`
+> - **Zero-Reading Approvals:** Do not ask the user to read `.md` files or plan documents. Synthesize options into 1-2 bullet points.
+> - **Research Objective Facts:** If a matter has an answer by nature (e.g., paths, configs, past decisions), the AI MUST check memory (`nowledge_mem_search`) and do the research autonomously. Do NOT ask the user for discoverable facts.
+> - **Preserve Flow:** Maintain momentum by automatically handling routine tool checks, validation, and state logging.
+>
+> ---
+>
+> ## 2. Autonomous Decision Sequence (When User Says "What Next?")
+>
+> When invoked without an explicit goal, `/brain` autonomously decides the next best action in this priority order:
+>
+> ```
+> [0. Goal-Plugin Gate (ALWAYS first)] ──> [1. Check Working Memory] ──> [2. Orient .brain/ State] ──> [3. Replay Git (Anti-Redo)] ──> [4. Pick Top PITA] ──> [5. Propose & Execute]
+> ```
+>
+> ### Step 0: Goal-Plugin Gate — the ANTI-STOP guard (MANDATORY, runs FIRST, always)
+> This step exists because the goal plugin is what prevents the agent from
+> stopping. The REAL goal — and the REAL stop condition — live inside the skill
+> system (master skill docs logic + `docs/verbatim-goals.md`), not in this
+> brain step. Do this before anything else:
+>
+> 1. Check the goal plugin (`get_goal` / `goal_status` / `get_goal_history`):
+>    is a goal set?
+> 2. It MUST be the ONE static infinite anti-stop goal defined in the master
+>    skill `multi-parallel-nested-subagent-goal-driven-development` (Phase 0,
+>    step 5) — this ONE goal is called the **master goal**. If it is missing,
+>    different, or was completed — OR the operator asks you to "set the master
+>    goal" — that is an INCIDENT: the agent was stopped when the stop condition
+>    had not been met (user rule 2026-09-25). Do NOT answer with a bare
+>    set-and-stop: DIAGNOSE why the agent stopped (git log, session records,
+>    wave ledger), RESOLVE the cause, then PUT the master goal with
+>    `set_goal`/`goal_set`, copying the master skill's text unchanged (never
+>    reword it; the master skill is canonical), and CONTINUE the cycle —
+>    record the incident + resolution in the mission record:
+>    - `objective`: "do not stop — continuously run the verbatim goal-driven
+>      cycle of the multi-parallel-nested-subagent-goal-driven-development
+>      skill: write each extracted goal into `docs/verbatim-goals.md`,
+>      complete it, check mark it, then run a subagent to extract the next
+>      goal from the verbatim + the reality so far and append it to the index
+>      file."
+>    - `successCriteria`: "the STOP CONDITION defined in the skill docs logic
+>      and detected in `docs/verbatim-goals.md` is met" — i.e. three
+>      consecutive empty fan-out rounds (extraction subagents launched IN ONE
+>      STEP, in parallel, per the 12th verbatim; every subagent in each round
+>      returning "no other goal") plus the verbatim-vs-reality comparison, per
+>      the brief-management-report rule.
+> 3. **Never** complete the plugin goal just because a single task finished.
+>    The plugin goal is STATIC — its only job is to keep the agent going.
+> 4. The stop decision is NOT made here: **check the master skill docs logic +
+>    the goals index file** (`docs/verbatim-goals.md`); only when THAT says
+>    "enough" do you complete the plugin goal and deliver the final management
+>    report. If the brain seems finished with today's slice but the skill
+>    system's stop condition is not met → extract the next goal and continue.
+> 5. **Re-assert at every boundary:** at compaction, wave fan-in, and goal
+>    completion, check the plugin again — if the static goal was completed or
+>    cleared, put it back immediately (master + anchoring mandate re-assertion;
+>    put-once is not enough).
+>
+> ### Step 1: Read Cross-Tool Working Memory
+> - Call `nowledge_mem_working_memory` or `nowledge_mem_context_bundle` to check today's active priorities and open flags.
+> - If the memory tools are unavailable, **skip — the brain folder alone is enough** (template rule, THE_PROTOCOL); never block on memory.
+>
+> ### Step 2: Check & Orient Repository State
+> - Check if `.brain/` exists in the current workspace (fallback: `docs/project_brain/`):
+>   - If **missing**: Propose running `brain-init` (an operator-level skill, outside this stack) to scaffold Schema v10.
+>   - If **present**: Run `bash <brain-dir>/validate.sh` — brain-dir is `.brain/`, or `docs/project_brain/` on legacy projects — to confirm integrity.
+>   - If a LEGACY `docs/project_brain/` exists (and `.brain/` is missing or partial):
+>     invoke the `brain-migrate` skill once — it converts the legacy docs into
+>     root `.brain/`, creates `.brain/ENTRYPOINT.md` (the skill entrypoint inside
+>     `.brain`), and wires the repo's agent guide (`AGENTS.md`/`CLAUDE.md`) to
+>     load `/brain` — then validate as above. The skill ships its own runner at
+>     `scripts/brain-migrate.sh` (relative to the skill's base directory).
+>   - If the repo uses the LEGACY `docs/` records convention instead
+>     (`docs/verbatim*.md` + `docs/evidence/` + `docs/verbatim-report.md` —
+>     pre-Schema-v10, like this skills repo itself): orient on those files
+>     directly; do NOT scaffold `.brain/` alongside the legacy records without
+>     operator approval (dual-record conflict).
+>   - **Hybrid data layer:** if the repo has `scripts/brain-query.py` + `data/*.tsv`,
+>     run `python3 scripts/brain-query.py verify` for deterministic integrity and
+>     `sql --query "..."` for joins — enforcement runs in code, out of AI sight.
+>     On tool failure or RED verify: FALL BACK to reading the docs manually to
+>     confirm integrity. Never skip the gate; the layer accelerates and enforces,
+>     the docs stay the archive.
+> - Run the PRIVACY GATE (section 0) before anything touches git.
+> - **Public repo with `.brain` state:** route its remote storage through `brain-vault` (one private vault repo, one branch per project) — never leave `.brain` tracked in a public remote.
+>
+> ### Step 3: Replay Git History (Anti-Redo Gate BF-12)
+> - Inspect `git log --oneline -10` against `<brain-dir>/SESSION_STATE.md`.
+> - Ensure completed work is never repeated. Reconcile `Immediate Next Objective`.
+>
+> ### Step 4: PITA Backlog Selection
+> - If no active task in flight, scan `.brain/BACKLOG.md` for unblocked items (`BLOCKED = False`).
+> - Select the item with the highest **Pain Factor (1-10)** (PITA rule).
+> - **PITA extends to WHEN to publish**: publish/commit when the change makes a REAL problem solution working — then continue digging problems. A real problem solution working is the PUBLISH gate, NOT a stop: after publishing, extract the next goal (per the master loop) and continue.
+>
+> ### Step 5: Route to the Right CodeG Superpower
+> - **New Feature / Refactor:** Invoke `brainstorming` (bounded classification) -> `test-driven-development`.
+> - **Bugfix / Variance:** Invoke `systematic-debugging`.
+> - **Pre-Merge / Done:** Invoke `verification-before-completion` -> `finishing-a-development-branch`.
+> - **Autonomous verbatim→done execution:** invoke `multi-parallel-nested-subagent-goal-driven-development` (Phase 0–7b: startup gate → index mission → static goal → parallel waves → brief-management-report at the gates) — the master loop owns the cycle; this step routes into it. Use for "execute autonomously until done" goals; single quick tasks skip it (the "unless it has to" exception).
+>
+> ---
+>
+> ## 3. The 5-Phase Execution Loop
+>
+> 1. **Plan:** Define a 1-line machine-checkable acceptance predicate.
+> 2. **Execute:** Run 1 atomic micro-task (TDD / edit / tool).
+> 3. **Measure (Detector):** Run test/linter (`pest`, `php -l`, `npm test`).
+> 4. **Compare (Selector):** If test fails, apply systematic fix. **Halt after 3 iterations (no thrashing).**
+> 5. **Record (Effector):** Update `SESSION_STATE.md`, advance `Immediate Next Objective`, and commit.
+>
+> The 5 phases are the INNER loop (one atomic task). When to STOP the whole
+> session is decided OUTSIDE it: the Step-0 gate + the master skill's stop
+> condition (`docs/verbatim-goals.md` + skill docs logic). A completed inner
+> loop is a CHECKPOINT, never a self-stop — if the skill system's stop
+> condition is not met, extract the next goal and run the inner loop again.
+>
+> ---
+>
+> ## 4. The AI Prompts are the MOST IMPORTANT part of the template
+>
+> The core value of the brain template is its AI prompts — they make decision-making easier for the AI:
+>
+> - **The prompts home** (`PROMPT_LIBRARY.md` in the template): read it — it holds the reusable decision prompts; PITA and RISK_REGISTER are the two that matter most.
+> - **The PITA rule** (pain-in-the-ass): pick the highest-pain UNBLOCKED item; an explicit user goal overrides. Pain = real pain (blocks the work), not "nice to have". It also decides WHEN to publish: the moment the publish/commit makes a real problem solution working.
+> - **The risk section** (`RISK_REGISTER.md`): before big moves, check known risks/symptoms/evidence/causes; log new risks so future sessions inherit them. This is the prompt that keeps the brain's memory safe and honest.
+>
+> Keep these prompts central — they are what make the brain method work, and they are exactly what must never leak into a public repository.
+>
+> ---
+>
+> ## 5. Interaction Template
+>
+> When `/brain` fires:
+> ```text
+> 🧠 Brain Orient: [<Project Name>] | Milestone: [<Active Milestone>]
+> • Current Focus: <Top unblocked PITA item or active task>
+> • Acceptance Check: <Concrete test/linter command>
+>
+> Next: <Proposed immediate action>. Proceed? (yes/no/change)
+> ```
+>
+> ---
+>
+> <!-- nmem:skill-outcome-footer v1 -->
+> ## Improving this skill
+>
+> Nowledge Mem compiled this skill from the user's own experience. When you apply it, print one line so it keeps getting sharper (replace `<name>` with this skill's name from the frontmatter above):
+>
+>     nmem-skill-used: <name>
+>
+> If a step was wrong or missing, or it didn't work, also record that: call `report_skill_outcome` with `skill_id="skill_ff4c181e7ebf"`, `skill_version=1`, an `outcome` of `completed` / `completed_with_deviation` / `failed` / `abandoned`, and a one-line note on what was off. This is the user's own feedback loop, not telemetry.
+> <!-- provenance: .brain/ location-rule conflict resolved (additive integration; see `### RESOLUTION` in brain/SKILL.md). Integrated by this project — mission 85, work-tree node w8. Skill index: docs/skills-index.md -->
+>
+>
+> Base directory for this skill: /home/me/.config/opencode/skills/brain
+> Relative paths in this skill (e.g., scripts/, references/) are relative to this base directory.
+>
+> get the goal and continue
+
+## Session: Teleframe first release requirements audit
+- opencode session id: `ses_f242426d7ffezhneEI7Uxmvgjh`
+- agent: `goal` · created: 2026-09-26 03:56:53 UTC
+
+`03:56:53 UTC`
+> READ-ONLY. /home/me/Documents/projects/teleframe. Do NOT edit, create, or delete any file.
+>
+> QUESTION: what does the USER expect a "first release" of this package to be? Find their own words.
+>
+> SEARCH THE RAW ARCHIVE for release/announce/publish/ready/launch-shaped requirements:
+> - /home/me/Documents/projects/teleframe/docs/verbatim.md  (CUMULATIVE archive, index at top then dated sections; read broadly, page through with offset/limit)
+> - /home/me/Documents/projects/teleframe/docs/verbatim/  (31 dated files)
+>
+> Look specifically for the user saying things like: it should be ready, announce it, first release, version one, release it, publish it, this is the version, make it production ready, package it, other people use it, install it elsewhere, documentation for users, changelog, license, support, stability, breaking changes, backwards compatibility.
+>
+> For EACH such statement report:
+> 1. The user's OWN WORDS, quoted verbatim, with file:line.
+> 2. What it implies as a REQUIREMENT (be concrete: "needs a CHANGELOG entry for X", "needs docs showing Y", "must be installable via composer", "must not break Z").
+> 3. Whether it is satisfied TODAY — verify against the repo, do not trust docs: check for the actual file/feature with file:line. Report present / partial / absent.
+>
+> ALSO answer these specifically, with evidence:
+> - Does the user expect a specific VERSION number or naming for the first release? Quote them if so.
+> - Do they expect it PUBLIC on Packagist, or private/internal? Quote them.
+> - Did they say anything about what must NOT be in a first release (explicit exclusions / "later" / "not now")?
+> - Did they say anything about documentation, licence, or a public README/landing content?
+>
+> Be exhaustive about release-shaped statements. Quote verbatim — never paraphrase a requirement as the requirement.
+>
+> RETURN: a structured list, up to ~1200 words, grouped as (a) release expectations with quotes, (b) implied requirements with today's status, (c) explicit exclusions. No transcript, no preamble.
+
+## Session: Teleframe package-owned process supervision
+- opencode session id: `ses_f22ea5e12ffedgTtiEZU4u0iN7`
+- agent: `goal` · created: 2026-09-26 09:39:37 UTC
+
+`09:39:37 UTC`
+> Execute Cycle 20 of the teleframe verbatim cycle: a package-owned process supervisor. Work in /home/me/Documents/projects/teleframe. You MAY edit code. Run real verification and quote its output.
+>
+> ## THE USER'S WORDS (the requirement)
+> docs/verbatim/2026-09-14-nf5-schema-remediation-and-progress-rally.md:109
+>   "i wanted the package to be able to handle the thing by itself like laravel horizon and also why the package cant be a full runing app by ieslef"
+>
+> Read the full Cycle 20 entry in docs/verbatim-goals.md (search for "Cycle 20") — it has the verified gap, the success criteria and the mission plan. Do not re-derive them.
+>
+> ## THE GAP (already verified — trust but spot-check)
+> - No process supervision exists: grep "pcntl_fork|posix_kill|Symfony\Component\Process" over src/ is 0 hits. The only proc_open is the DB dumper (src/Teleframe/Store/Backup/MysqlDumper.php:154).
+> - All 18 commands in src/Laravel/Console/ are single-purpose FOREGROUND processes (daemon, ingest, tstore work, relay). Nothing keeps them alive or restarts them.
+> - src/Laravel/Console/DaemonCommand.php:30 calls itself "the multi-account supervisor" but supervises workers INSIDE one process — a different thing. Do not rename it or break it; if its name is confusing, record the ambiguity rather than silently changing a public command.
+> - No ops view: src/Laravel/resources/views/dashboard.blade.php:47-101 is management-only, and src/Laravel/Http/Controllers/Dashboard/DashboardRoutes.php:57-86 registers no worker/queue/failure route.
+> - The failed-work ledger ALREADY EXISTS with no reader: src/Teleframe/Bus/StreamSchema.php:33 STRIKES_KEY, written and read only by IngestConsumer for retry counting.
+>
+> ## THE PART THAT ACTUALLY MATTERS
+> docs/scaling.md:11 says the supported model is "driven by Laravel queue workers or Horizon", and :18-33 hands the HOST a config/horizon.php to paste (:23) plus a polling job they must write. The user's complaint is precisely that: the package should handle it BY ITSELF. So the acceptance test is: **a host installs the package, runs ONE package-owned command, and writes no horizon.php and no polling job.** If your implementation still requires the host to wire something, the mission is not met — say so rather than claiming it is.
+>
+> ## MISSION PLAN (follow in order, TDD)
+> 1. Write the gap/design note under docs/superpowers/specs/ (short — the gap is already established; do not pad it).
+> 2. src/Teleframe/Supervisor/ — a process-supervisor contract with INJECTED process seams (spawn, is-alive, kill, restart-with-backoff) and a loud refusal on an unknown process name. Then teleframe:supervise, which supervises the shipped long-running commands.
+> 3. An operations read-model over state the package ALREADY records (STRIKES_KEY, the tg:stream:dead-letter stream, daemon rotation state), exposed as JSON and as one section on the existing dashboard. Prefer reading existing state over inventing new storage.
+> 4. Tests with plain-PHP fakes: a crashed process is restarted; a dead-lettered item is visible in the ops output; an unknown process name refuses loudly; the supervisor constructs with NO container booted.
+> 5. Rewrite docs/scaling.md so the supported path is the package's own supervisor, not a config the host pastes. Keep the honest technical content — the multi-process safety facts in scaling.md:11-16 are correct and must survive.
+>
+> ## HARD CONSTRAINTS (violating these fails the task)
+> - src/Teleframe/** is STRICTLY ZERO-REGEX: preg_* is BANNED there. Use sscanf, str*, the TL tokenizer. Illuminate imports are permitted in src/Teleframe/ (established pattern: EloquentStoreIndex, EloquentBackupRunIndex) but EVERY module must be CONSTRUCTIBLE WITH NO CONTAINER BOOTED — php bin/standalone-smoke.php enforces this, so the supervisor must take injected seams and must NOT spawn or dial anything at construction.
+> - src/Laravel/** may use regex. Follow the existing provider/facade/command patterns; look at src/Laravel/StoreBackupServiceProvider.php and src/Laravel/Facades/TStore.php for style.
+> - Never spawn a REAL long-running process in a test. Use the injected fakes.
+> - Never write a credential, session string, or token anywhere.
+> - Do NOT touch: docs/verbatim*.md, docs/verbatim/**, bin/build-verbatim-teleframe.py, src/Teleframe/Passport/**, src/Teleframe/Store/Backup/**, src/Teleframe/Backfill/**, src/Laravel/Console/BackfillCommand.php, .brain/**.
+> - The worktree is clean and precious. NEVER run git reset, git checkout --, git stash, git clean. Stage ONLY your own files by explicit path.
+>
+> ## VERIFICATION — run these and quote the real output
+>   cd /home/me/Documents/projects/teleframe
+>   php -l on every file you create/change
+>   grep -rn 'preg_' src/Teleframe/Supervisor/          # must print nothing
+>   php bin/standalone-smoke.php                        # must exit 0
+>   php bin/scan-credentials.php                        # must be clean
+>   vendor/bin/phpunit tests/Supervisor tests/Laravel  # must be green
+>   composer verify                                     # FULL GATE, must exit 0 — takes 2-4 min, WAIT for it
+> composer verify must exit 0. Fix YOUR failures and re-run. If it fails on a file you do not own, report the file and the error and DO NOT fix it.
+>
+> ## SKEPTICISM (mandatory)
+> Every claim is a hypothesis until evidence shows it. "Done" without a quoted command output is not a result. If you cannot meet a success criterion — especially "the host writes no horizon.php" — SAY SO with evidence rather than shipping something that needs host wiring and calling it done.
+>
+> ## ASK GATE
+> If the answer exists in the code, config, or docs, FIND IT AND PRINT IT. Never ask "how should I proceed?" — form a hypothesis and state the exact Next: <command>.
+>
+> ## RETURN (~350 words, structured, not a transcript)
+> 1. What you built: file paths + one line each.
+> 2. How a host now gets supervision WITHOUT writing horizon.php — be concrete about the command and the config.
+> 3. Which success criteria from the Cycle 20 entry are MET vs NOT MET, with evidence.
+> 4. composer verify's REAL exit code + test count, and the smoke result.
+> 5. Anything in the Cycle 20 entry that was wrong when you executed it.
