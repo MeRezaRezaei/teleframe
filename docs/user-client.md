@@ -171,7 +171,7 @@ engine encodes against — so the answer cannot drift from the call:
 use MeRezaRezaei\Teleframe\Core\Methods\Methods;
 
 Methods::isCallable('account.getWallPapers');   // true — catalogued AND encodable
-Methods::isCallable('communities.getPeerLinkRequests'); // false — catalogued, but no signature
+Methods::isCallable('communities.getPeerLinkRequests'); // false — not-in-wire-mirror (layer 229, absent at 227)
 Methods::isCallable('userProfilePhoto');       // false — that is a TYPE, not a method
 
 $info = Methods::describe('account.getWallPapers');
@@ -186,17 +186,79 @@ $info['errors'];       // the RPC error codes this method can raise
 `describe()` returns `null` for anything not callable, so a null check *is* the
 reachability check.
 
-### Two honest limits
+**Two questions, and which one you are asking.** There is a subtlety worth
+knowing before the list below, because it is easy to trip over:
 
-- **A catalogued method is not always a callable one.** 34 entries (all
-  `communities.*`, all `ephemeral.*`) are in the schema catalogue but the
-  vendored mirror holds no signature for them, so they can never be serialized
-  onto the wire. `isCallable()` says `false` and `Client::call()` throws — the
-  two agree, in live mode and offline.
-- **A constructor is not a method.** `TLRegistry` indexes constructors, so it
-  also holds types (`userProfilePhoto`, `auth.sentCode`). Sending a type name
-  would be a wire error, so the resolver requires the name to be catalogued *as
-  a function* and reports `false` for a type.
+| You ask | Entry point | `invokeWithLayer` |
+| --- | --- | --- |
+| *Is there a signature the encoder can use?* | `Methods::isCallable()`, `Methods::describe()` | **`true`** |
+| *Can a host dial this by name?* | `MethodRegistry::isCallable()`, `MethodRegistry::unsupportedMethods()` | **`false`** |
+
+Both are honest; they answer different questions. `Methods::describe()` is the
+*encodable* question, and `invokeWithLayer` really is encodable — the client
+hand-builds it and hands it to the encoder on every call. `MethodRegistry` is
+the *dial-by-name* question, and you still cannot dial it yourself, because
+binding its `query:!X` needs the request it is supposed to be wrapping. So when
+you are deciding **"can my code call this?"** use `MethodRegistry`; when you are
+deciding **"will this serialize if something calls it?"** use `Methods`.
+`WireSchemaCoverage` carries both facts separately (`isEncodable()` versus
+`classify()`), and the unsupported list below is the dial-by-name one.
+
+### What the catalogue advertises but this client cannot call
+
+**36 of the 823 catalogued mtproto methods are not callable by a host, and they
+are not 36 of the same thing.** They fall into three families with three
+different causes, because "is in the catalogue" and "is reachable" are two
+different questions. `Methods::isCallable()` says `false` for all of them and
+`Client::call()` throws — the two agree, live and offline — so you never have to
+discover this by hitting it.
+
+**1. `not-in-wire-mirror` — 23 methods. A layer gap.**
+All nine `communities.*`, all eight `ephemeral.*`, plus
+`auth.initFirebasePnvLogin`, `auth.firebasePnvSignUp`,
+`auth.finishFirebasePnvLogin`, `messages.composeRichMessageWithAI`,
+`messages.translateRichMessage` and `messages.requestChatJoinWebView`. The
+catalogue is generated from `sources/api.tl` (**layer 229**) while the encoder
+is seeded from `sources/api_full.tl` (**layer 227**). Those namespaces **do not
+exist at layer 227 at all** — not a renamed signature, an absent one — so they
+can never be serialized onto the wire. This is the same deliberate 227/229 gap
+described under [Layers](#layers); it is not a bug and the wire is not moving.
+
+**2. `envelope` — 11 methods. Wrappers, not endpoints.**
+`invokeWithLayer`, `initConnection`, `invokeAfterMsg`, `invokeAfterMsgs`,
+`invokeWithoutUpdates`, `invokeWithTakeout`, `invokeWithMessagesRange`,
+`invokeWithReCaptcha`, `invokeWithApnsSecret`, `invokeWithGooglePlayIntegrity`
+and `invokeWithBusinessConnection`. Each declares a generic
+`{X:Type} ... query:!X = X`, so it exists to **wrap** some other request. You
+never dial one by name: binding `query:!X` needs the wrapped request, which is
+exactly what the client supplies for you. The two the client hand-builds
+(`invokeWithLayer`, `initConnection`) really are on the wire, which is why
+"is it on the wire" and "can I dial it" are genuinely separate questions — an
+envelope can be both real and uncallable.
+
+**3. `service` — 2 methods. Not RPCs.**
+`req_pq` and `destroy_auth_key` come from `sources/mtproto.tl`, the service
+layer the connection speaks during the auth handshake. They are not
+addressable through the method-call API at all.
+
+**You do not have to take any of this on trust.** The same classification, with
+these counts computed live from the classifier, is printed by the tool:
+
+```bash
+php artisan teleframe:schema-audit
+```
+
+That is the difference between a documented limit and a discoverable one — the
+command names every method in all three families and the file each verdict came
+from, so for any method you care about you can ask the tool whether it is
+callable and, if not, exactly which of the three families refuses it and why.
+
+**A constructor is not a method.** Separately from those 36: `TLRegistry`
+indexes constructors, so it also holds types (`userProfilePhoto`,
+`auth.sentCode`). Sending a type name would be a wire error, so the resolver
+requires the name to be catalogued *as a function* and reports `false` for a
+type. A type is not counted among the 36, because it was never advertised as a
+callable method in the first place.
 
 ### Layers
 

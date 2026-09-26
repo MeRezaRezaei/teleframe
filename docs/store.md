@@ -99,11 +99,32 @@ extraction are the shared readers for both the walk and the helper.
 | `prune` | Evict cold cache entries past their TTL/LRU budget. |
 | `work` | Drain queued uploads (`tstore.upload`). |
 | `schedules` | Ask the schedule publisher what's installed. |
+| `publish <bucket> <msgId> <peer-json>` | Repost an indexed file to another peer **by its Telegram hash** — no download, no re-upload (`--caption=…`, or `--peer=…` instead of the third argument). |
 
 The command is the container seam in one file: the six public bind keys
 are resolved from the container and swapped offline in tests
 (`TstoreCommandTest` uses fakes). The `TStore` facade and
 `Teleframe::store()` hand you the same `StoreService` instance.
+
+### Publishing by hash (`publish`)
+
+For "posting them in our public channel we just pass the hash": the source
+message must already be **indexed** (`teleframe:tstore index`), because the
+`tf_store_media` row is what holds Telegram's `file_reference`. That row plus
+the existing Telegram copy *is* the reference:
+
+```bash
+php teleframe:tstore publish data:pics 101 '{"_":"inputPeerChannel","channel_id":900,"access_hash":4242}' --caption="repost"
+```
+
+The file is never downloaded and never re-uploaded; the hash goes straight to
+the wire as an `inputMediaDocument`, and Telegram serves it from the copy it
+already has. The destination peer is validated first (it must be an
+`inputPeer*`), and a source message with no stored reference **fails loudly
+with a non-zero exit** — silently re-uploading would be exactly the cost this
+feature exists to remove, so the CLI does not paper over it. In PHP the same
+thing is `TStore::publishByReference($bucket, $msgId, $peer, $caption)`, a real
+method on the facade rather than an `@method` docblock.
 
 ## Config (`config/teleframe.php` → `teleframe.tstore`)
 

@@ -53,13 +53,13 @@ final class TstoreCommand extends Command
     /** Container seam: StoreService (built from the four seams above) */
     public const SERVICE_KEY = 'teleclient.tstore.service';
 
-    private const ACTIONS = ['buckets', 'sync', 'put', 'get', 'ls', 'index', 'verify', 'prune', 'work', 'schedules', 'backup', 'schedule'];
+    private const ACTIONS = ['buckets', 'sync', 'put', 'get', 'ls', 'index', 'verify', 'prune', 'work', 'schedules', 'backup', 'schedule', 'publish'];
 
     protected $signature = 'teleframe:tstore
-        {action : buckets|sync|put|get|ls|index|verify|prune|work|schedules|backup|schedule}
-        {bucket? : Bucket name (put/get/ls/index/verify)}
-        {name? : Object name (put/get/verify)}
-        {source? : Source path for put}
+        {action : buckets|sync|put|get|ls|index|verify|prune|work|schedules|backup|schedule|publish}
+        {bucket? : Bucket name (put/get/ls/index/verify/publish)}
+        {name? : Object name (put/get/verify) — for publish, the SOURCE message id}
+        {source? : Source path for put — for publish, the destination inputPeer as JSON}
         {--mode=raw : raw|sealed}
         {--passphrase-file= : Read the object passphrase from a file (0600) — or env TELEGRAM_TSTORE_PASSPHRASE}
         {--ask-passphrase : Prompt for the object passphrase on a hidden TTY prompt}
@@ -68,9 +68,11 @@ final class TstoreCommand extends Command
         {--buckets= : Comma-separated buckets for sync}
         {--max=1 : Job count for work}
         {--out= : Write get output to a file instead of stdout}
+        {--caption= : Caption for publish}
+        {--peer= : Destination inputPeer as JSON — an alternative to the source argument}
         {--prune= : backup — keep the newest N runs in the bucket, delete the rest (0 = delete all)}';
 
-    protected $description = 'Telegram-backed encrypted archive: buckets, sync, put, get, ls, index, verify, prune, work, schedules; store backup: dump the host DB to a channel (backup [--prune=N]) and inspect the schedule/watchdog (schedule)';
+    protected $description = 'Telegram-backed encrypted archive: buckets, sync, put, get, ls, index, verify, prune, work, schedules; store backup: dump the host DB to a channel (backup [--prune=N]) and inspect the schedule/watchdog (schedule); publish: repost an indexed file to another peer by its Telegram hash (publish <bucket> <msgId> <inputPeer-json> [--caption=…])';
 
     protected $aliases = [];
 
@@ -97,6 +99,7 @@ final class TstoreCommand extends Command
                 'schedules' => $this->schedules(),
                 'backup' => $this->backup(),
                 'schedule' => $this->schedule(),
+                'publish' => $this->publish(),
             };
         } catch (RuntimeException $e) {
             $this->error($e->getMessage());
@@ -162,6 +165,97 @@ final class TstoreCommand extends Command
             .$result['manifest']['mode'].', '.count($result['manifest']['chunks']).' chunks).');
 
         return self::SUCCESS;
+    }
+
+    /**
+     * Repost an already-stored file to another peer by its Telegram hash.
+     *
+     * The CLI face of `StoreService::publishByReference()`: Telegram's own
+     * `file_reference` goes straight to the wire as an inputMediaDocument —
+     * no download, no re-upload, no temp file. That capability was correct and
+     * completely unreachable without writing PHP (the `TStore` entry was an
+     * `@method` docblock), so the owner sentence "for posting them in our
+     * public channel we just pass the hash" was not usable from a terminal.
+     *
+     * A row that is not indexed fails LOUDLY, and that is preserved here: a
+     * silent re-upload is exactly the cost this feature exists to remove, so
+     * the CLI must not paper over it into a success. The `handle()` catch turns
+     * that RuntimeException into a non-zero exit and prints the reason.
+     *
+     * The destination peer is host input, so it is VALIDATED before any wire
+     * call rather than trusted: malformed JSON, a non-array, or anything that
+     * is not an `inputPeer*` is refused with the reason.
+     */
+    private function publish(): int
+    {
+        $bucket = trim((string) $this->argument('bucket'));
+        $msgId = trim((string) $this->argument('name'));
+        $peerJson = trim((string) $this->argument('source'));
+        if ($peerJson === '') {
+            $peerJson = trim((string) $this->option('peer'));
+        }
+
+        if ($bucket === '') {
+            $this->error('publish needs a bucket.');
+
+            return self::FAILURE;
+        }
+
+        if ($msgId === '' || ! ctype_digit($msgId) || (int) $msgId <= 0) {
+            $this->error('publish needs a positive integer message id (the SOURCE message whose hash Telegram gave you).');
+
+            return self::FAILURE;
+        }
+
+        if ($peerJson === '') {
+            $this->error('publish needs a destination peer as JSON (e.g. {"_":"inputPeerChannel","channel_id":900,"access_hash":4242}) — pass it as the third argument or via --peer.');
+
+            return self::FAILURE;
+        }
+
+        $peer = $this->decodePeer($peerJson);
+        if ($peer === null) {
+            return self::FAILURE;
+        }
+
+        $posted = $this->storeService()->publishByReference(
+            $bucket,
+            (int) $msgId,
+            $peer,
+            (string) $this->option('caption'),
+        );
+
+        $this->info("Published {$bucket} message {$msgId} to the peer as message {$posted} (by reference — no download, no re-upload).");
+
+        return self::SUCCESS;
+    }
+
+    /**
+     * A destination inputPeer, or null after printing why the input is not one.
+     *
+     * Zero regex by repo spec: the `_` discriminator is checked with a string
+     * prefix test, which is exactly the shape the wire itself uses.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function decodePeer(string $json): ?array
+    {
+        $decoded = json_decode($json, true);
+        if (! is_array($decoded)) {
+            $this->error('publish could not read the destination peer: it must be a JSON object describing an inputPeer.');
+
+            return null;
+        }
+
+        $type = $decoded['_'] ?? null;
+        if (! is_string($type) || ! str_starts_with($type, 'inputPeer')) {
+            $this->error('publish refused the destination peer: "_" must be an inputPeer* type, got '
+                .(is_string($type) ? $type : 'nothing').'.');
+
+            return null;
+        }
+
+        return $decoded;
     }
 
     private function get(): int
@@ -520,7 +614,7 @@ final class TstoreCommand extends Command
         $file = (string) $this->option('passphrase-file');
         if ($file !== '') {
             if (! is_readable($file)) {
-                throw new \RuntimeException('passphrase file is not readable: '.$file);
+                throw new RuntimeException('passphrase file is not readable: '.$file);
             }
 
             return trim((string) file_get_contents($file));

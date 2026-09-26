@@ -173,9 +173,16 @@ final class Methods
         //    - 'bot-http'  — the Bot API is a JSON/HTTP endpoint. Nothing is
         //      TL-encoded, so a catalogued entry is callable as it stands.
         //    - 'mtproto'   — the call IS TL-encoded, so the mirror must hold
-        //      an encodable signature. The 34 catalogued-but-unsigned entries
-        //      (all `communities.*`, all `ephemeral.*`) fail here, on the same
-        //      gate Client::assertEncodable() applies before it dials.
+        //      an encodable signature. 36 catalogued methods have none, in
+        //      three families with three different causes — 23 that do not
+        //      exist at the wire's layer 227 at all (9 `communities.*`,
+        //      8 `ephemeral.*`, 3 `auth.*FirebasePnv*`, 3 `messages.*`), 11
+        //      generic request envelopes the client hand-builds and a host
+        //      cannot dial, and 2 handshake service requests. All 36 fail
+        //      here, on the same gate Client::assertEncodable() applies
+        //      before it dials. Ask WireSchemaCoverage::unsupported() for the
+        //      live list, or run `teleframe:schema-audit`; do not transcribe
+        //      these numbers, they have been wrong in four places.
         $signature = '';
         $crc32 = 0;
         if ($entry->api === 'mtproto') {

@@ -1,10 +1,18 @@
-# Usage — PASSPORT: end-to-end KYC and login
+# Usage — PASSPORT: end-to-end KYC and identity verification
 
 > **Release area 5 of 5.** Telegram Passport is end-to-end encrypted: the user
 > submits identity documents to Telegram, your bot receives the encrypted
-> envelope, you decrypt with your RSA private key, validate, and (optionally)
-> drive a Laravel login. Crypto lives in `MeRezaRezaei\Teleframe\Core\Passport`
-> (pure PHP); the login orchestrator in `MeRezaRezaei\Teleframe\Passport`.
+> envelope, you decrypt with your RSA private key, validate, and attach the
+> verified Telegram identity to a Laravel user. Crypto lives in
+> `MeRezaRezaei\Teleframe\Core\Passport` (pure PHP); the orchestrator in
+> `MeRezaRezaei\Teleframe\Passport`.
+>
+> **It does not log an anonymous visitor in.** `login()` takes a non-nullable
+> `sessionUserId` and the engine refuses unless the consumed nonce's user id
+> matches the presenting session, so the user is ALWAYS already authenticated
+> by your own guard. This is a property of the code. Building an
+> unauthenticated Telegram-login flow is a host-side decision — see
+> [telegram-passport.md §3.3](../telegram-passport.md).
 
 ---
 
@@ -89,7 +97,7 @@ RSA-OAEP failure, AES-padding failure and hash mismatch are **indistinguishable
 on purpose** (padding-oracle hardening) — an attacker probing the endpoint
 never learns which step failed.
 
-## 4. Login orchestrator — `PassportLoginService`
+## 4. Identity orchestrator — `PassportLoginService`
 
 Facade `MeRezaRezaei\Teleframe\Laravel\Facades\Passport` (accessor
 `teleclient.passport.service`; compose facade `Teleframe::passport()` resolves

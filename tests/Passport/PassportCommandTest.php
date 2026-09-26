@@ -309,6 +309,58 @@ final class PassportCommandTest extends TestCase
         self::assertStringContainsString('consumed once, replay refused', $out);
     }
 
+    /**
+     * The probe must never print the nonce it issued.
+     *
+     * It is a one-time 128-bit secret whose leak this module's own threat
+     * model calls account takeover — and the probe has already consumed it, so
+     * nothing observable depends on seeing it. The report keeps the length,
+     * which is what proves a full-width nonce was issued.
+     */
+    public function test_nonce_probe_never_prints_the_nonce_value(): void
+    {
+        $issued = null;
+        $registry = new class($issued) implements \MeRezaRezaei\Teleframe\Passport\NonceRegistry {
+            public ?string $issued = null;
+
+            public function __construct(?string &$issued)
+            {
+                $this->issued = &$issued;
+            }
+
+            public function isAtomic(): bool
+            {
+                return true;
+            }
+
+            public function issue(int $userId): string
+            {
+                return $this->issued = str_repeat('n', 64);
+            }
+
+            public function consume(string $nonce): ?int
+            {
+                if ($this->issued !== $nonce) {
+                    return null;
+                }
+                $this->issued = null; // one-time
+
+                return 7;
+            }
+
+            public function clear(string $nonce): void {}
+        };
+
+        $this->app->instance(\MeRezaRezaei\Teleframe\Passport\PassportSupport::NONCES_KEY, $registry);
+
+        $exit = Artisan::call('teleframe:passport', ['action' => 'nonce', '--user' => '7']);
+        $out = Artisan::output();
+
+        self::assertSame(PassportCommand::SUCCESS, $exit);
+        self::assertStringNotContainsString(str_repeat('n', 64), $out, 'the nonce value must never reach stdout');
+        self::assertStringContainsString('64-char nonce', $out);
+    }
+
     public function test_nonce_probe_without_user_returns_failure(): void
     {
         $exit = Artisan::call('teleframe:passport', ['action' => 'nonce']);

@@ -29,7 +29,6 @@ use MeRezaRezaei\Teleframe\Store\StoreService;
  * @method static array objects(string $bucket)
  * @method static array syncRegistry(array $buckets)
  * @method static int indexDataChannel(string $bucket)
- * @method static int publishByReference(string $bucket, int $msgId, array $targetPeer, string $caption = '')
  * @method static \MeRezaRezaei\Teleframe\Store\ReclaimOutcome reclaimLocal(string $disk, string $path, array $expect = [], ?\MeRezaRezaei\Teleframe\Store\ReferencePolicy $policy = null, ?callable $unlink = null, bool $dryRun = false)
  * @method static array verify(string $bucket, string $name, ?string $passphrase = null)
  * @method static int prune()
@@ -41,5 +40,31 @@ class TStore extends Facade
     protected static function getFacadeAccessor(): string
     {
         return TstoreCommand::SERVICE_KEY;
+    }
+
+    /**
+     * Repost an already-stored file to another peer by its Telegram hash.
+     *
+     * A REAL forwarding method, not an `@method` docblock. It used to be only
+     * the latter, which meant a host who wanted the owner-sentence capability
+     * ("for posting them in our public channel we just pass the hash") had no
+     * callable entry point and had to write PHP against the container seam.
+     * The signature is declared here as a real method so the IDE, the static
+     * analyser and `TStore::publishByReference(...)` all agree.
+     *
+     * Telegram's own `file_reference` reaches the wire as an
+     * inputMediaDocument with no download and no re-upload. A message that is
+     * not indexed throws \RuntimeException rather than quietly re-uploading —
+     * a silent re-upload is exactly the cost this path removes — and the
+     * `teleframe:tstore publish` action surfaces that as a non-zero exit.
+     *
+     * @param  array<string, mixed>  $targetPeer  an inputPeer of the destination channel/group
+     *
+     * @throws \InvalidArgumentException when $msgId is not positive
+     * @throws \RuntimeException when the message has no stored reference for this account
+     */
+    public static function publishByReference(string $bucket, int $msgId, array $targetPeer, string $caption = ''): int
+    {
+        return self::getFacadeRoot()->publishByReference($bucket, $msgId, $targetPeer, $caption);
     }
 }

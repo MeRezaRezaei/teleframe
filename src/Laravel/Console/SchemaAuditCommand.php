@@ -6,6 +6,8 @@ namespace MeRezaRezaei\Teleframe\Laravel\Console;
 
 use Illuminate\Console\Command;
 use MeRezaRezaei\Teleframe\Core\Schema\SchemaDiffer;
+use MeRezaRezaei\Teleframe\Schema\SchemaArtifacts;
+use MeRezaRezaei\Teleframe\Schema\WireSchemaCoverage;
 use RuntimeException;
 
 /**
@@ -16,13 +18,21 @@ use RuntimeException;
  * (added/removed/changed methods or a layer bump). Logic lives in
  * SchemaDiffer (tested) and the generators (tested); this class only
  * orchestrates processes and I/O. Zero regex by repo spec.
+ *
+ * It ALSO prints the UNSUPPORTED half of the catalogue: which catalogued
+ * methods a host cannot dial, in three named families with their real counts.
+ * `WireSchemaCoverage` is a rich, honest classifier that used to be reachable
+ * only from PHP — `grep -rn WireSchemaCoverage src/Laravel/Console/` was empty
+ * — so a limit that existed but could not be discovered was a trap. A host can
+ * now ask the tool what it cannot do. The counts here are COMPUTED from the
+ * classifier, never transcribed, so the report cannot drift from the code.
  */
 class SchemaAuditCommand extends Command
 {
     protected $signature = 'teleframe:schema-audit
                             {--write : Save the markdown report to schema/audit-report.md}';
 
-    protected $description = 'Diff committed method schemas against a fresh regeneration from the committed sources';
+    protected $description = 'Diff committed method schemas against a fresh regeneration from the committed sources, and list the catalogued methods this client cannot call';
 
     public function handle(): int
     {
@@ -156,6 +166,128 @@ class SchemaAuditCommand extends Command
     }
 
     /**
+     * The reason each non-callable family exists, in the order they are
+     * reported. Keyed by the classifier's own constants so a new family cannot
+     * be added to `WireSchemaCoverage` without showing up here as a gap.
+     *
+     * @return array<string, string>
+     */
+    private static function familyCauses(): array
+    {
+        return [
+            WireSchemaCoverage::NOT_IN_WIRE_MIRROR => 'declared by the schema catalogue (sources/api.tl, layer '.WireSchemaCoverage::layerOf('api.tl').') '
+                .'but ABSENT from the wire mirror the encoder uses (sources/api_full.tl, layer '
+                .WireSchemaCoverage::layerOf('api_full.tl').'). Encoding goes through the mirror, so these namespaces '
+                .'do not exist at the wire layer at all and can never reach Telegram. Deliberate: the wire advertises '
+                .'layer '.WireSchemaCoverage::layerOf('api_full.tl').' and is not being moved.',
+            WireSchemaCoverage::ENVELOPE => 'generic {X:Type} request ENVELOPES. Their .tl line declares a bound query (!X = X), so each exists to '
+                .'WRAP some other request. The client hand-builds the two it needs (invokeWithLayer, initConnection), '
+                .'which is why one can be on the wire and still uncallable by a host: binding query:!X needs the '
+                .'wrapped request, which is the thing the client supplies for you. Call the method you actually want.',
+            WireSchemaCoverage::SERVICE => 'MTProto SERVICE requests from sources/mtproto.tl, not schema-layer RPCs. The connection layer speaks '
+                .'them directly during the auth handshake; they are not addressable through the method-call API, so '
+                .'there is nothing for a host to call.',
+        ];
+    }
+
+    /**
+     * The unsupported half of the catalogue, rendered for a host.
+     *
+     * Computed live from `WireSchemaCoverage::unsupported()` over every
+     * catalogued mtproto name — never transcribed — so a host reading only
+     * this output learns, for any method they care about, whether it is
+     * callable and, if not, which of the three families refuses it and why.
+     *
+     * Reads the catalogued name list from the committed artifact rather than
+     * from the mirror: a method absent from the mirror is exactly the case
+     * that must still be REPORTED, so enumerating the mirror would silently
+     * hide the largest family.
+     */
+    public static function renderCoverageSection(): string
+    {
+        $names = self::cataloguedMtprotoNames();
+        if ($names === []) {
+            return "# Unsupported catalogued methods\n\n(methods-mtproto.json could not be read — no coverage report.)\n";
+        }
+
+        $unsupported = WireSchemaCoverage::unsupported($names);
+
+        // Group by family, preserving the classifier's own order within a
+        // family and reporting families in the declared order above.
+        $byFamily = [];
+        foreach ($unsupported as $name => $_reason) {
+            $byFamily[WireSchemaCoverage::classify($name)][] = $name;
+        }
+
+        $out = [];
+        $out[] = '# Unsupported catalogued methods — '.count($unsupported).' of '.count($names);
+        $out[] = '';
+        $out[] = 'Every name below is in the schema catalogue but CANNOT be called by a host.';
+        $out[] = 'This section exists so the limit is discoverable: it is computed from';
+        $out[] = 'WireSchemaCoverage, not transcribed.';
+        $out[] = '';
+
+        if ($unsupported === []) {
+            $out[] = 'None — every catalogued method is callable.';
+
+            return implode("\n", $out)."\n";
+        }
+
+        foreach (self::familyCauses() as $family => $cause) {
+            $members = $byFamily[$family] ?? [];
+            if ($members === []) {
+                continue;
+            }
+            $out[] = '## '.$family.' — '.count($members);
+            $out[] = '';
+            $out[] = 'Cause: '.$cause;
+            $out[] = '';
+            sort($members);
+            foreach ($members as $name) {
+                $out[] = '  - '.$name;
+            }
+            $out[] = '';
+        }
+
+        // A family the classifier can emit but this renderer does not know is
+        // a reporting bug, not a silent omission: say so rather than hide it.
+        foreach (array_keys($byFamily) as $family) {
+            if (! isset(self::familyCauses()[$family])) {
+                $out[] = '## '.$family.' — '.count($byFamily[$family]);
+                $out[] = '';
+                $out[] = 'Cause: UNREPORTED FAMILY — WireSchemaCoverage emitted a verdict this command has no';
+                $out[] = 'wording for. Name it in SchemaAuditCommand::familyCauses().';
+                $out[] = '';
+            }
+        }
+
+        return implode("\n", $out)."\n";
+    }
+
+    /**
+     * Every function name in the committed mtproto catalogue, in file order.
+     *
+     * @return list<string>
+     */
+    public static function cataloguedMtprotoNames(): array
+    {
+        try {
+            $artifact = self::loadArtifact(SchemaArtifacts::path('methods-mtproto.json'));
+        } catch (RuntimeException) {
+            return [];
+        }
+
+        $methods = $artifact['methods'] ?? null;
+        if (! is_array($methods)) {
+            return [];
+        }
+
+        // array_keys() on this shape is already a list, so array_values() would
+        // be a no-op; strval() guards against a non-string key ever appearing.
+        return array_map('strval', array_keys($methods));
+    }
+
+    /**
      * @param  array<string, mixed>  $oldMtproto
      * @param  array<string, mixed>  $newMtproto
      * @param  array<string, mixed>  $oldBotapi
@@ -167,6 +299,7 @@ class SchemaAuditCommand extends Command
             '# Schema audit report — '.date('Y-m-d H:i:s T'),
             SchemaDiffer::reportSection('mtproto', $oldMtproto, $newMtproto),
             SchemaDiffer::reportSection('bot-http', $oldBotapi, $newBotapi),
+            self::renderCoverageSection(),
         ])."\n";
     }
 
