@@ -15,14 +15,23 @@ use Illuminate\Database\Eloquent\Model;
  * constructible (the standalone-smoke gate). Null = unresolved → the service
  * throws `PassportLoginException` loud, never silent-drop.
  *
- * TWO modes (design §11 / gap Q1):
- * - session (default): the nonce was issued for a known userId at request
- *   time, so the payload is tied to that web session — `SessionIdentityResolver`
- *   resolves the user by that id with a plain class/key lookup. No PII
- *   matching, fully offline-testable.
- * - field (wave 2): a verified `email`/`phone` secure_value is matched
- *   against the users table via an injectable query seam —
- *   `FieldIdentityResolver`. NOT written in this wave.
+ * ONE RULE, TWO IMPLEMENTATIONS (reconciled 2026-09-26 — see
+ * `FieldIdentityResolver` for the incident). The identity of a passport login
+ * is the web session the consumed nonce was issued to, and NOTHING ELSE may
+ * decide it:
+ * - session (the shipped default): `SessionIdentityResolver` resolves the user
+ *   by that id with a plain class/key lookup. No PII matching, fully
+ *   offline-testable. This is the strong property and it is the default.
+ * - field: `FieldIdentityResolver` looks a payload email/phone up in the users
+ *   table, but ONLY as a cross-check: it refuses outright when the id it was
+ *   handed is null, and refuses a match whose row is not that same user. It
+ *   adds evidence, never authority.
+ *
+ * So `$sessionUserId` is not an optional hint: an implementation that returns a
+ * user for a null id, or for a session it was not given, is reintroducing an
+ * account takeover — the nonce travels through Telegram and can appear in a
+ * URL, a referrer log or a proxy log, so it proves the payload is intact and
+ * never who is presenting it.
  *
  * Plain-PHP contract: no container, facade, or config() calls in
  * implementations (the session default is a bare Eloquent static lookup);
@@ -36,8 +45,10 @@ interface IdentityResolver
      *
      * @param  PassportPayload  $payload  Decrypted, nonce-presence-enforced payload.
      * @param  int|null  $sessionUserId  The userId the consumed nonce was issued
-     *                                   for — null in the session mode when the
-     *                                   nonce registry returns no owner.
+     *                                   for. Null means the caller could not
+     *                                   prove who is presenting the login; an
+     *                                   implementation MUST return null rather
+     *                                   than fall back to a payload claim.
      */
     public function resolve(PassportPayload $payload, ?int $sessionUserId): ?Model;
 }

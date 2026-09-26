@@ -98,16 +98,21 @@ the same instance):
 ```php
 use MeRezaRezaei\Teleframe\Laravel\Facades\Passport;
 
-// In your passport webhook controller:
-$login = Passport::login($update, sessionUserId: null);   // LoginResult — throws on failure
+// In your passport webhook controller. The session id is REQUIRED and
+// non-nullable: the nonce round-trips through Telegram (URLs, referrer logs,
+// proxy logs), so it proves the payload is intact and not who is presenting
+// it, and the check that binds the two cannot be skipped. A host with no
+// authenticated session must not call this.
+$login = Passport::login($update, sessionUserId: Auth::id());  // LoginResult — throws on failure
 $login->tgUserId;         // int — the Telegram user who submitted
 $login->accountId;        // ?int — the tenant account
 $login->user;             // Model — the resolved Laravel user
 $login->binding;          // mixed — the identity binding row
 $login->fieldsVerified;   // array — which SecureValueTypes verified
 
-// Pipe-safe variant: null when the update carries no passport data
-$maybe = Passport::handleUpdate($update);   // ?LoginResult
+// Pipe-safe variant: null when the update carries no passport data. With
+// credentials in it and no session id, it is REFUSED LOUD, never routed.
+$maybe = Passport::handleUpdate($update, Auth::id());   // ?LoginResult
 
 // Issue a one-time nonce for a web session (must be present in the update):
 $nonce = Passport::issueNonce($userId);     // string

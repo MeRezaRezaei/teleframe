@@ -165,12 +165,12 @@ final class PassportRequireVerifiedTest extends TestCase
         $nonces = new MemoryNonceRegistry(900);
         $service = $this->service(['require_verified' => true], $nonces, fieldMode: true);
         $nonce = $nonces->issue(42);
-        VerificationUser::$resolved = new VerificationUser;
+        VerificationUser::$resolved = VerificationUser::forId(42);
 
         $this->expectException(PassportLoginException::class);
         $this->expectExceptionMessage('require_verified is enabled');
 
-        $service->login($this->updateWith($this->seal($this->unverifiedEmailPayload($nonce))));
+        $service->login($this->updateWith($this->seal($this->unverifiedEmailPayload($nonce))), 42);
     }
 
     public function test_the_refusal_names_the_offending_field_type_and_never_its_value(): void
@@ -178,10 +178,10 @@ final class PassportRequireVerifiedTest extends TestCase
         $nonces = new MemoryNonceRegistry(900);
         $service = $this->service(['require_verified' => true], $nonces, fieldMode: true);
         $nonce = $nonces->issue(42);
-        VerificationUser::$resolved = new VerificationUser;
+        VerificationUser::$resolved = VerificationUser::forId(42);
 
         try {
-            $service->login($this->updateWith($this->seal($this->unverifiedEmailPayload($nonce))));
+            $service->login($this->updateWith($this->seal($this->unverifiedEmailPayload($nonce))), 42);
             self::fail('an unverified claim must be refused when the host demands proof');
         } catch (PassportLoginException $e) {
             self::assertStringContainsString('email', $e->getMessage());
@@ -196,10 +196,10 @@ final class PassportRequireVerifiedTest extends TestCase
         $nonces = new MemoryNonceRegistry(900);
         $service = $this->service(['require_verified' => true], $nonces, fieldMode: true);
         $nonce = $nonces->issue(42);
-        VerificationUser::$resolved = new VerificationUser;
+        VerificationUser::$resolved = VerificationUser::forId(42);
 
         try {
-            $service->login($this->updateWith($this->seal($this->unverifiedEmailPayload($nonce))));
+            $service->login($this->updateWith($this->seal($this->unverifiedEmailPayload($nonce))), 42);
         } catch (PassportLoginException) {
             // expected
         }
@@ -230,10 +230,10 @@ final class PassportRequireVerifiedTest extends TestCase
             },
         );
         $nonce = $nonces->issue(42);
-        VerificationUser::$resolved = new VerificationUser;
+        VerificationUser::$resolved = VerificationUser::forId(42);
 
         try {
-            $service->login($this->updateWith($this->seal($this->unverifiedEmailPayload($nonce))));
+            $service->login($this->updateWith($this->seal($this->unverifiedEmailPayload($nonce))), 42);
             self::fail('must be refused');
         } catch (PassportLoginException) {
             // expected
@@ -249,7 +249,7 @@ final class PassportRequireVerifiedTest extends TestCase
         $nonces = new MemoryNonceRegistry(900);
         $service = $this->service(['require_verified' => true], $nonces, fieldMode: true);
         $nonce = $nonces->issue(42);
-        VerificationUser::$resolved = new VerificationUser;
+        VerificationUser::$resolved = VerificationUser::forId(42);
 
         // The type IS in the vetted secure_data list, so Telegram vouched for
         // it and the host's demand for proof is satisfied.
@@ -259,7 +259,7 @@ final class PassportRequireVerifiedTest extends TestCase
                 'email' => ['address' => 'verified@example.com'],
             ],
             'nonce' => $nonce,
-        ])));
+        ])), 42);
 
         self::assertInstanceOf(LoginResult::class, $result);
         self::assertSame(['personal_details', 'email'], $result->fieldsVerified);
@@ -275,12 +275,12 @@ final class PassportRequireVerifiedTest extends TestCase
             $nonces = new MemoryNonceRegistry(900);
             $service = $this->service(['require_verified' => $requireVerified], $nonces);
             $nonce = $nonces->issue(42);
-            VerificationUser::$resolved = new VerificationUser;
+            VerificationUser::$resolved = VerificationUser::forId(42);
 
             $result = $service->login($this->updateWith($this->seal([
                 'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
                 'nonce' => $nonce,
-            ])));
+            ])), 42);
 
             self::assertInstanceOf(LoginResult::class, $result);
             self::assertSame(42, $result->user->id);
@@ -295,9 +295,9 @@ final class PassportRequireVerifiedTest extends TestCase
         $nonces = new MemoryNonceRegistry(900);
         $service = $this->service([], $nonces, fieldMode: true);
         $nonce = $nonces->issue(42);
-        VerificationUser::$resolved = new VerificationUser;
+        VerificationUser::$resolved = VerificationUser::forId(42);
 
-        $result = $service->login($this->updateWith($this->seal($this->unverifiedEmailPayload($nonce))));
+        $result = $service->login($this->updateWith($this->seal($this->unverifiedEmailPayload($nonce))), 42);
 
         self::assertInstanceOf(LoginResult::class, $result);
     }
@@ -307,7 +307,7 @@ final class PassportRequireVerifiedTest extends TestCase
         $nonces = new MemoryNonceRegistry(900);
         $service = $this->service(['require_verified' => true], $nonces, fieldMode: true);
         $nonce = $nonces->issue(42);
-        VerificationUser::$resolved = new VerificationUser;
+        VerificationUser::$resolved = VerificationUser::forId(42);
 
         $this->expectException(PassportLoginException::class);
         $this->expectExceptionMessage('phone');
@@ -316,7 +316,7 @@ final class PassportRequireVerifiedTest extends TestCase
             'secure_data' => ['personal_details' => ['first_name' => 'Ada']],
             'nonce' => $nonce,
             'phone' => '+15551234567',
-        ])));
+        ])), 42);
     }
 
     public function test_the_ambiguity_refusal_survives_the_verification_gate(): void
@@ -329,7 +329,7 @@ final class PassportRequireVerifiedTest extends TestCase
         $nonces = new MemoryNonceRegistry(900);
         $service = $this->service(['require_verified' => false], $nonces, fieldMode: true);
         $nonce = $nonces->issue(42);
-        VerificationUser::$resolved = new VerificationUser;
+        VerificationUser::$resolved = VerificationUser::forId(42);
 
         $this->expectException(PassportLoginException::class);
         $this->expectExceptionMessage('unresolved');
@@ -339,7 +339,7 @@ final class PassportRequireVerifiedTest extends TestCase
             'nonce' => $nonce,
             'email' => 'a@example.com',
             'phone' => '+15551234567',
-        ])));
+        ])), 42);
     }
 }
 
@@ -354,6 +354,16 @@ final class VerificationUser extends Model
     public ?int $id = 42;
 
     public static ?self $resolved = null;
+
+    /** A resolved row as a real users table hands one back: keyed AND identified. */
+    public static function forId(int $id): self
+    {
+        $user = new self;
+        $user->id = $id;
+        $user->setAttribute('id', $id);
+
+        return $user;
+    }
 
     /** @var list<array{key: string, value: mixed}> */
     public static array $lookups = [];

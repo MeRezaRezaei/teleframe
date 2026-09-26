@@ -57,15 +57,26 @@ final class PassportLoginService
      * @param  array<string, mixed>  $update  the webhook payload (Bot API
      *                                        message.passport_data.credentials
      *                                        or MTProto SecureCredentialsEncrypted)
+     * @param  int  $sessionUserId  the id of the session PRESENTING this
+     *                              update. REQUIRED and non-nullable on
+     *                              purpose: it is the one half of the binding
+     *                              check that makes a spent nonce worthless to
+     *                              anyone else, and a nullable parameter whose
+     *                              null silently skips that check is exactly
+     *                              the account-takeover hole this signature
+     *                              exists to close (see chain() step (g)).
+     *                              A host with no proven session must NOT call
+     *                              this method at all.
      *
      * @throws PassportLoginException on every refusal in the chain —
      *                                not enabled, malformed credentials,
      *                                decryption/hash failure, refused type,
-     *                                unknown/expired nonce (replay), unresolved
-     *                                identity, missing 2FA password, missing
-     *                                sender id, or a failing binding.
+     *                                unknown/expired nonce (replay), unbound
+     *                                session, unresolved identity, missing 2FA
+     *                                password, missing sender id, or a
+     *                                failing binding.
      */
-    public function login(array $update, ?int $sessionUserId = null): LoginResult
+    public function login(array $update, int $sessionUserId): LoginResult
     {
         $start = hrtime(true);
 
@@ -87,9 +98,20 @@ final class PassportLoginService
      * updates. An update that DOES carry credentials is routed to login()
      * and stays loud (malformed payloads are never silently dropped; G1).
      *
+     * The second parameter is nullable ONLY so the bus/router convenience
+     * above stays usable: an update with no credentials in it returns null
+     * without ever asking who is presenting it. An update that DOES carry
+     * credentials and arrives with no bound session is REFUSED LOUD — it is
+     * never handed to login(), which cannot be reached unbound at all.
+     *
      * @param  array<string, mixed>  $update
+     * @param  int|null  $sessionUserId  the session presenting the update, as
+     *                                   in login(); null is allowed here and
+     *                                   refused there.
+     *
+     * @throws PassportLoginException
      */
-    public function handleUpdate(array $update): ?LoginResult
+    public function handleUpdate(array $update, ?int $sessionUserId = null): ?LoginResult
     {
         $messageHasCredentials = isset($update['message']['passport_data']['credentials'])
             && is_array($update['message']['passport_data']['credentials']);
@@ -101,7 +123,15 @@ final class PassportLoginService
             return null;
         }
 
-        return $this->login($update);
+        if ($sessionUserId === null) {
+            throw new PassportLoginException(
+                'passport login refused: the update carries credentials but no session is bound to it, '
+                .'so the login cannot prove the presenter is the session the nonce was issued to. '
+                .'Call handleUpdate($update, $sessionUserId) with the authenticated user id.'
+            );
+        }
+
+        return $this->login($update, $sessionUserId);
     }
 
     /**
@@ -126,10 +156,14 @@ final class PassportLoginService
      * silent except handleUpdate()'s no-credentials gate.
      *
      * @param  array<string, mixed>  $update
+     * @param  int  $sessionUserId  the session presenting the update — always
+     *                              an int here, never null (login() is
+     *                              non-nullable and handleUpdate() refuses a
+     *                              null before it gets this far).
      *
      * @throws PassportLoginException
      */
-    private function chain(array $update, ?int $sessionUserId): LoginResult
+    private function chain(array $update, int $sessionUserId): LoginResult
     {
         // (a) opt-in gate — inert by default, loud on first real use.
         if (! $this->config->enabled()) {
@@ -191,9 +225,17 @@ final class PassportLoginService
         //     THAT user into THEIR browser — full account takeover. Identity
         //     comes from the nonce, so the session that presents it has to
         //     be the session the nonce was issued to.
-        if ($sessionUserId !== null
-            && $sessionUserId !== $consumedUserId
-        ) {
+        //
+        //     UNCONDITIONAL. There is no "both sides known" escape hatch: the
+        //     previous version of this check was
+        //     `if ($sessionUserId !== null && $sessionUserId !== ...)` behind
+        //     a `?int $sessionUserId = null` parameter, and the public entry
+        //     point defaulted it to null — so the ONE call a host could copy
+        //     from the facade docblock (`Passport::login($update)`) skipped
+        //     the check entirely and was the attack, not a bypass of it.
+        //     login() is now non-nullable and handleUpdate() refuses a null
+        //     before reaching here, so an unbound login cannot be expressed.
+        if ($sessionUserId !== $consumedUserId) {
             throw new PassportLoginException(
                 'passport nonce was issued to a different session than the one presenting it'
             );
@@ -272,16 +314,20 @@ final class PassportLoginService
      *   1. `teleframe.passport.require_verified` is true (the host demands
      *      proof; the shipped default is false, so this is inert by default);
      *   2. the identity seam is a CLAIM-MATCHING one, i.e. a
-     *      `FieldIdentityResolver`, which resolves a login by matching a
-     *      payload field against the users table; and
+     *      `FieldIdentityResolver`, which cross-checks the login by matching
+     *      a payload field against the users table; and
      *   3. the payload carries an identity field (email/phone) that is NOT in
      *      Telegram's vetted `secure_data` list — i.e. only as a bare
      *      top-level plain scalar.
      *
      * Why (2) matters and is not paranoia: session mode, the default, derives
      * the identity from the consumed nonce's userId — an already
-     * authenticated web session — and never looks at a claim. Refusing it for
-     * carrying an unvetted field would break a flow that never depended on one.
+     * authenticated web session — and never looks at a claim. Field mode is
+     * now a CROSS-CHECK on that same session-bound user (it may confirm the
+     * bound user, never select one), so a host that set require_verified is
+     * saying it will not accept even that cross-check on a field Telegram
+     * never vouched for. Refusing session mode for carrying an unvetted field
+     * would break a flow that never depended on one.
      * Why (3) is the honest test of "unverified": `PassportPayload::plainValue`
      * reads ONLY the vetted `secure_data` entries by design (widening it to
      * fall through to the top-level scalars was reverted upstream as a
@@ -317,7 +363,7 @@ final class PassportLoginService
 
         throw new PassportLoginException(
             'passport login refused: teleframe.passport.require_verified is enabled and the '
-            .'login resolves on an unverified field ('.implode(', ', $unverified).'). Telegram did not '
+            .'login carries an unverified field ('.implode(', ', $unverified).'). Telegram did not '
             .'list it in the payload secure_data, so it is a bare claim; verify it out of band or keep '
             .'teleframe.passport.user_lookup=session.'
         );

@@ -175,7 +175,7 @@ final class PassportLoginServiceTest extends TestCase
         FakePassportUser::$resolved = new FakePassportUser;
         $update = $this->updateWith($this->seal($this->payloadFor($nonce)), fromId: 987654321);
 
-        $result = $service->login($update);
+        $result = $service->login($update, 42);
 
         self::assertInstanceOf(LoginResult::class, $result);
         self::assertSame(987654321, $result->tgUserId);
@@ -192,7 +192,7 @@ final class PassportLoginServiceTest extends TestCase
         // ONE-TIME: a replayed webhook with the same nonce is refused.
         $this->expectException(PassportLoginException::class);
         $this->expectExceptionMessage('unknown or expired passport nonce');
-        $service->login($update);
+        $service->login($update, 42);
     }
 
     public function test_full_chain_with_phone_and_digit_string_sender_id(): void
@@ -206,7 +206,7 @@ final class PassportLoginServiceTest extends TestCase
         $payload = $this->payloadFor($nonce);
         // phone + every allowed type present
         $payload['secure_data']['phone'] = ['phone_number' => '+15551234567'];
-        $result = $service->login($this->updateWith($this->seal($payload), fromId: '4242424242'));
+        $result = $service->login($this->updateWith($this->seal($payload), fromId: '4242424242'), 42);
 
         self::assertSame(4242424242, $result->tgUserId);
         self::assertSame(['personal_details', 'email', 'phone'], $result->fieldsVerified);
@@ -220,9 +220,9 @@ final class PassportLoginServiceTest extends TestCase
         $nonce = $nonces->issue(42);
         FakePassportUser::$resolved = new FakePassportUser;
 
-        // login($update) with no explicit sessionUserId — the consumed nonce
+        // login($update, 42) — the consuming session
         // userId (42) is what resolves the identity.
-        $result = $service->login($this->updateWith($this->seal($this->payloadFor($nonce))));
+        $result = $service->login($this->updateWith($this->seal($this->payloadFor($nonce))), 42);
 
         self::assertSame(42, $result->user->id);
     }
@@ -242,7 +242,7 @@ final class PassportLoginServiceTest extends TestCase
         $update = $this->updateWith($this->seal($this->payloadFor('a-nonce-that-was-never-issued')));
 
         try {
-            $service->login($update);
+            $service->login($update, 42);
             self::fail('an unknown nonce must throw loud');
         } catch (PassportLoginException $e) {
             self::assertStringContainsString('unknown or expired passport nonce', $e->getMessage());
@@ -263,7 +263,7 @@ final class PassportLoginServiceTest extends TestCase
         $update = $this->updateWith($this->seal($this->payloadFor('never-issued-nonce')));
 
         try {
-            $service->login($update);
+            $service->login($update, 42);
             self::fail('must throw');
         } catch (PassportLoginException $e) {
             self::assertStringContainsString('unknown or expired passport nonce', $e->getMessage());
@@ -284,7 +284,7 @@ final class PassportLoginServiceTest extends TestCase
         $service = $this->service(config: ['enabled' => false], logger: $logger);
 
         try {
-            $service->login([]);
+            $service->login([], 42);
             self::fail('a disabled module must refuse loud on first use');
         } catch (PassportLoginException $e) {
             self::assertStringContainsString('passport login not enabled', $e->getMessage());
@@ -306,7 +306,7 @@ final class PassportLoginServiceTest extends TestCase
         $envelope['hash'] = $tamperedHash;
 
         try {
-            $service->login($this->updateWith($envelope));
+            $service->login($this->updateWith($envelope), 42);
             self::fail('a hash mismatch must throw loud');
         } catch (PassportLoginException $e) {
             // which decryptor RuntimeException fired is padding-dependent
@@ -328,7 +328,7 @@ final class PassportLoginServiceTest extends TestCase
         $update = $this->updateWith($this->seal($this->payloadFor($nonce)), fromId: 0);
 
         try {
-            $service->login($update);
+            $service->login($update, 42);
             self::fail('a missing sender id must throw loud');
         } catch (PassportLoginException $e) {
             self::assertStringContainsString('requires the sender telegram user id', $e->getMessage());
@@ -355,7 +355,7 @@ final class PassportLoginServiceTest extends TestCase
         $this->expectException(PassportLoginException::class);
         $this->expectExceptionMessage('sender_chat is refused; passport is user-only');
 
-        $service->login($update);
+        $service->login($update, 42);
     }
 
     public function test_unresolved_identity_throws_loud(): void
@@ -368,7 +368,7 @@ final class PassportLoginServiceTest extends TestCase
         $this->expectException(PassportLoginException::class);
         $this->expectExceptionMessage('unresolved');
 
-        $service->login($this->updateWith($this->seal($this->payloadFor($nonce))));
+        $service->login($this->updateWith($this->seal($this->payloadFor($nonce))), 42);
     }
 
     public function test_unconfigured_user_class_resolves_to_null_and_is_refused(): void
@@ -383,7 +383,7 @@ final class PassportLoginServiceTest extends TestCase
         $this->expectException(PassportLoginException::class);
         $this->expectExceptionMessage('unresolved');
 
-        $service->login($this->updateWith($this->seal($this->payloadFor($nonce))));
+        $service->login($this->updateWith($this->seal($this->payloadFor($nonce))), 42);
     }
 
     public function test_require_password_confirmation_missing_password_is_loud(): void
@@ -397,7 +397,7 @@ final class PassportLoginServiceTest extends TestCase
         $this->expectException(PassportLoginException::class);
         $this->expectExceptionMessage('requires the 2FA password');
 
-        $service->login($this->updateWith($this->seal($this->payloadFor($nonce))));
+        $service->login($this->updateWith($this->seal($this->payloadFor($nonce))), 42);
     }
 
     public function test_require_password_confirmation_without_a_confirmer_seam_is_loud(): void
@@ -413,7 +413,7 @@ final class PassportLoginServiceTest extends TestCase
         $this->expectException(PassportLoginException::class);
         $this->expectExceptionMessage('requires a MeRezaRezaei\\Teleframe\\Passport\\PasswordConfirmer seam');
 
-        $service->login($update);
+        $service->login($update, 42);
     }
 
     public function test_require_password_confirmation_null_scope_confirmer_is_loud(): void
@@ -433,7 +433,7 @@ final class PassportLoginServiceTest extends TestCase
         $this->expectException(PassportLoginException::class);
         $this->expectExceptionMessage('live scope required');
 
-        $service->login($update);
+        $service->login($update, 42);
     }
 
     public function test_handle_update_returns_null_without_any_credentials(): void
@@ -453,7 +453,7 @@ final class PassportLoginServiceTest extends TestCase
         $update = ['message' => ['passport_data' => ['credentials' => ['data' => 'x', 'hash' => 'y', 'secret' => 'z']]]];
 
         try {
-            $service->handleUpdate($update);
+            $service->handleUpdate($update, 42);
             self::fail('an update carrying credentials must route to login() and stay loud');
         } catch (PassportLoginException $e) {
             self::assertStringContainsString('passport login not enabled', $e->getMessage());

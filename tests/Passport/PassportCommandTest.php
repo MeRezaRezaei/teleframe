@@ -343,7 +343,7 @@ final class PassportCommandTest extends TestCase
         self::assertInstanceOf(PassportLoginService::class, $service);
 
         try {
-            $service->login(['update_id' => 1]);
+            $service->login(['update_id' => 1], 42);
             self::fail('an unconfigured module must refuse loud on login — never silent-drop');
         } catch (PassportLoginException $e) {
             self::assertStringContainsString('passport login not enabled', $e->getMessage());

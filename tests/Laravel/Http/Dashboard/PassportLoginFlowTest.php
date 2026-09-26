@@ -8,10 +8,13 @@ use Illuminate\Cache\ArrayStore;
 use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Http\Request;
 use MeRezaRezaei\Teleframe\Laravel\Http\Controllers\Dashboard\DashboardRoutes;
+use MeRezaRezaei\Teleframe\Laravel\Http\Controllers\Dashboard\PassportController;
 use MeRezaRezaei\Teleframe\Laravel\PassportServiceProvider;
 use MeRezaRezaei\Teleframe\Passport\BindingWriter;
 use MeRezaRezaei\Teleframe\Passport\NonceRegistry;
+use MeRezaRezaei\Teleframe\Passport\PassportLoginService;
 use MeRezaRezaei\Teleframe\Passport\PassportSupport;
 use MeRezaRezaei\Teleframe\Tests\Laravel\Http\Dashboard\Support\TestUser;
 
@@ -255,6 +258,159 @@ final class PassportLoginFlowTest extends TestCase
         // The decisive assertion: nothing was ever written. A takeover that
         // "succeeds quietly" is still a takeover.
         self::assertSame([], $this->writer->writes);
+    }
+
+    /**
+     * THE SECOND TAKEOVER, over HTTP.
+     *
+     * The fix that shipped before this one was skippable: `login()` took an
+     * OPTIONAL, NULLABLE session id, so the bound value could simply be left
+     * out — and this endpoint's own docblock claimed that was not a bypass
+     * because "a callback with no session is refused by the route's own auth
+     * middleware". That is true here and irrelevant: the attack is a callback
+     * WITH a session, just not the one the nonce belongs to, or none at all.
+     *
+     * The session is the only thing a nonce can be bound to, so a request
+     * that cannot produce one is refused before the chain runs.
+     */
+    public function test_a_callback_with_no_session_is_refused_before_the_chain_runs(): void
+    {
+        $this->passportConfig();
+        DashboardRoutes::register();
+
+        $user = $this->makeUser('victim2@example.test');
+        // Issued straight from the registry, so no actingAs() has run in this
+        // test and the request below really is sessionless.
+        $nonce = $this->nonces()->issue((int) $user->getKey());
+
+        $credentials = $this->seal([
+            'secure_data' => ['email' => ['address' => 'victim2@example.test']],
+            'nonce' => $nonce,
+        ]);
+
+        // No actingAs: no authenticated session to bind the login to. The
+        // route group's auth middleware answers this before the controller,
+        // which is exactly the point — the controller does not rely on that.
+        $res = $this->postJson('/teleframe/passport/callback', [
+            'data' => $credentials['data'],
+            'hash' => $credentials['hash'],
+            'secret' => $credentials['secret'],
+            'from_id' => 1724372757,
+        ]);
+
+        $res->assertStatus(401);
+        self::assertSame([], $this->writer->writes);
+
+        // The controller's OWN guard, independent of the route middleware —
+        // because a host may mount the callback on its own route group, and
+        // the docblock's "the auth middleware will catch it" reasoning is
+        // exactly what left the previous hole open.
+        $direct = app(PassportController::class)->callback(
+            Request::create('/teleframe/passport/callback', 'POST'),
+            $this->app->make(PassportLoginService::class),
+        );
+        self::assertSame(401, $direct->getStatusCode());
+        self::assertSame([], $this->writer->writes);
+
+        // And the victim's nonce survives: an unauthenticated request must not
+        // be able to burn it either.
+        self::assertSame((int) $user->getKey(), $this->nonces()->consume($nonce));
+    }
+
+    /**
+     * The same attack through the SHIPPED claim-matching configuration, where
+     * the resolver used to ignore the session it was handed and return the row
+     * the email claim named. The claim here names the VICTIM's account while
+     * the session presenting it belongs to the ATTACKER, so the claim and the
+     * bound session disagree and the login is refused.
+     */
+    public function test_the_claim_matching_config_refuses_a_claim_naming_another_account(): void
+    {
+        $this->passportConfig([
+            'user_lookup' => 'field',
+            'require_verified' => true,
+            'user_lookup_field' => 'email',
+        ]);
+        DashboardRoutes::register();
+
+        $victim = $this->makeUser('victim3@example.test');
+        $attacker = $this->makeUser('attacker3@example.test');
+
+        $nonce = (string) $this->actingAs($victim)
+            ->postJson('/teleframe/passport/start')
+            ->json('nonce');
+
+        $credentials = $this->seal([
+            // A Telegram-VETTED email claim naming the victim.
+            'secure_data' => ['email' => ['address' => 'victim3@example.test']],
+            'nonce' => $nonce,
+        ]);
+
+        $res = $this->actingAs($attacker)->postJson('/teleframe/passport/callback', [
+            'data' => $credentials['data'],
+            'hash' => $credentials['hash'],
+            'secret' => $credentials['secret'],
+            'from_id' => 1724372757,
+        ]);
+
+        $res->assertStatus(422)->assertJsonPath('ok', false);
+        self::assertSame([], $this->writer->writes, 'a claim that names another account must bind nothing');
+
+        // The refused attempt still consumed the one-time nonce, so the
+        // credentials cannot be re-presented by anyone afterwards either.
+        self::assertNull($this->nonces()->consume($nonce));
+
+        // And the legitimate field-mode flow is untouched: the victim starts a
+        // FRESH login and the same claim confirms THEIR session.
+        $fresh = (string) $this->actingAs($victim)
+            ->postJson('/teleframe/passport/start')
+            ->json('nonce');
+        $freshCredentials = $this->seal([
+            'secure_data' => ['email' => ['address' => 'victim3@example.test']],
+            'nonce' => $fresh,
+        ]);
+
+        $this->actingAs($victim)->postJson('/teleframe/passport/callback', [
+            'data' => $freshCredentials['data'],
+            'hash' => $freshCredentials['hash'],
+            'secret' => $freshCredentials['secret'],
+            'from_id' => 1724372757,
+        ])->assertOk();
+
+        self::assertCount(1, $this->writer->writes);
+        self::assertSame((int) $victim->getKey(), (int) $this->writer->writes[0]['model']->getKey());
+        self::assertNotSame((int) $attacker->getKey(), (int) $this->writer->writes[0]['model']->getKey());
+    }
+
+    /** The same configuration, used the way it is meant to be: claim agrees. */
+    public function test_the_claim_matching_config_still_admits_a_claim_that_agrees_with_the_session(): void
+    {
+        $this->passportConfig([
+            'user_lookup' => 'field',
+            'require_verified' => true,
+            'user_lookup_field' => 'email',
+        ]);
+        DashboardRoutes::register();
+
+        $user = $this->makeUser('zoe@example.test');
+        $nonce = (string) $this->actingAs($user)
+            ->postJson('/teleframe/passport/start')
+            ->json('nonce');
+
+        $credentials = $this->seal([
+            'secure_data' => ['email' => ['address' => 'zoe@example.test']],
+            'nonce' => $nonce,
+        ]);
+
+        $this->actingAs($user)->postJson('/teleframe/passport/callback', [
+            'data' => $credentials['data'],
+            'hash' => $credentials['hash'],
+            'secret' => $credentials['secret'],
+            'from_id' => 4242,
+        ])->assertOk();
+
+        self::assertCount(1, $this->writer->writes);
+        self::assertSame((int) $user->getKey(), (int) $this->writer->writes[0]['model']->getKey());
     }
 
     public function test_replayed_callback_is_refused(): void

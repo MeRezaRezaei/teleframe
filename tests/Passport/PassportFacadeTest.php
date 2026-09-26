@@ -58,7 +58,7 @@ final class PassportFacadeTest extends TestCase
         $service = Passport::getFacadeRoot();
 
         try {
-            $service->login(['update_id' => 1]);
+            $service->login(['update_id' => 1], 42);
             self::fail('an unconfigured module must refuse loud on login');
         } catch (PassportLoginException $e) {
             self::assertStringContainsString('passport login not enabled', $e->getMessage());
@@ -76,13 +76,25 @@ final class PassportFacadeTest extends TestCase
     {
         $service = Passport::getFacadeRoot();
 
+        $update = [
+            'message' => ['passport_data' => ['credentials' => ['data' => 'x', 'hash' => 'y', 'secret' => 'z']]],
+        ];
+
         try {
-            $service->handleUpdate([
-                'message' => ['passport_data' => ['credentials' => ['data' => 'x', 'hash' => 'y', 'secret' => 'z']]],
-            ]);
+            $service->handleUpdate($update, 42);
             self::fail('an update carrying credentials routes to login() and stays loud');
         } catch (PassportLoginException $e) {
             self::assertStringContainsString('passport login not enabled', $e->getMessage());
+        }
+
+        // With no session to present it, the update is refused BEFORE the
+        // chain — a credential with an unknown presenter is never "just
+        // logged in" (2026-09-26 account takeover).
+        try {
+            $service->handleUpdate($update);
+            self::fail('an unbound update carrying credentials must be refused');
+        } catch (PassportLoginException $e) {
+            self::assertStringContainsString('no session is bound', $e->getMessage());
         }
     }
 

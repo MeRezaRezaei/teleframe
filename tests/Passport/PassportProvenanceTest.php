@@ -155,7 +155,7 @@ final class PassportProvenanceTest extends TestCase
         $nonce = $nonces->issue(42);
         ProvenanceUser::$resolved = new ProvenanceUser;
 
-        $result = $service->login($this->updateWith($this->seal($this->richPayload($nonce))));
+        $result = $service->login($this->updateWith($this->seal($this->richPayload($nonce))), 42);
 
         self::assertInstanceOf(LoginResult::class, $result);
 
@@ -173,7 +173,7 @@ final class PassportProvenanceTest extends TestCase
         $nonce = $nonces->issue(42);
         ProvenanceUser::$resolved = new ProvenanceUser;
 
-        $result = $service->login($this->updateWith($this->seal($this->richPayload($nonce))));
+        $result = $service->login($this->updateWith($this->seal($this->richPayload($nonce))), 42);
 
         $serialized = (string) json_encode($writer->provenance($result->tgUserId, $result->accountId));
 
@@ -223,7 +223,7 @@ final class PassportProvenanceTest extends TestCase
         $nonce = $nonces->issue(42);
         ProvenanceUser::$resolved = new ProvenanceUser;
 
-        $result = $service->login($this->updateWith($this->seal($this->richPayload($nonce))));
+        $result = $service->login($this->updateWith($this->seal($this->richPayload($nonce))), 42);
 
         self::assertCount(1, $seen);
         self::assertSame($result->tgUserId, $seen[0]['tg_id']);
@@ -259,7 +259,7 @@ final class PassportProvenanceTest extends TestCase
         $nonce = $nonces->issue(42);
         ProvenanceUser::$resolved = new ProvenanceUser;
 
-        $result = $service->login($this->updateWith($this->seal($this->richPayload($nonce))));
+        $result = $service->login($this->updateWith($this->seal($this->richPayload($nonce))), 42);
 
         self::assertInstanceOf(LoginResult::class, $result);
         self::assertSame(['legacy' => true], $result->binding);
@@ -296,7 +296,7 @@ final class PassportProvenanceTest extends TestCase
 
         $nonce = $nonces->issue(42);
         ProvenanceUser::$resolved = new ProvenanceUser;
-        $service->login($this->updateWith($this->seal($this->richPayload($nonce))));
+        $service->login($this->updateWith($this->seal($this->richPayload($nonce))), 42);
 
         self::assertSame(['provenance', 'onLogin'], $order);
     }

@@ -155,10 +155,26 @@ final class PassportController extends Controller
      * Accepts either the Bot API envelope (`data`/`hash`/`secret` + `from_id`
      * for the sender's telegram user id) or the same three fields sent
      * under `credentials` — the shapes a host's bot handler or the Telegram
-     * Passport website widget produces.
+     * Passport website widget produces. A request with no authenticated
+     * session is refused 401 before the chain runs, because the session is
+     * the only thing the consumed nonce can be bound to.
      */
     public function callback(Request $request, PassportLoginService $passport): JsonResponse|RedirectResponse
     {
+        // WHO IS PRESENTING — before anything else, and before the chain can
+        // touch the nonce. Without a bound session this endpoint has nothing
+        // to compare the consumed nonce against, so it refuses instead of
+        // calling login() with a value it does not have. (login() is
+        // non-nullable precisely so this cannot be forgotten downstream; see
+        // PassportLoginService::chain() step (g).)
+        $sessionUserId = $this->sessionUserId($request);
+        if ($sessionUserId === null) {
+            return $this->refused(
+                'Unauthenticated: a passport login must be presented by the session its nonce was issued to.',
+                401,
+            );
+        }
+
         $data = $this->credentials($request);
         if ($data === null) {
             return $this->refused(
@@ -190,7 +206,7 @@ final class PassportController extends Controller
             $update['password'] = $password;
         }
 
-        $run = fn (): LoginResult => $passport->login($update, $this->sessionUserId($request));
+        $run = fn (): LoginResult => $passport->login($update, $sessionUserId);
 
         try {
             // Serialize concurrent consumes of the SAME credentials so the
@@ -265,9 +281,10 @@ final class PassportController extends Controller
      * The Laravel session user id, or null when there is no authenticated user.
      *
      * Passed to the login service so the consumed nonce can be checked against
-     * the session presenting it. A null here is not a bypass: the service only
-     * enforces the binding when both sides are known, and a callback with no
-     * session is refused by the route's own auth middleware.
+     * the session presenting it. A null here is NOT a bypass and NOT a
+     * tolerable unknown: callback() refuses the request outright, above, and
+     * the service's parameter is non-nullable, so an unbound login cannot be
+     * expressed at any layer.
      */
     private function sessionUserId(Request $request): ?int
     {

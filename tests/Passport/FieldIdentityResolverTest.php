@@ -19,6 +19,11 @@ use PHPUnit\Framework\TestCase;
  * These tests are mostly about REFUSAL, because that is where a field-mode
  * identity lookup does damage: a payload matching on the wrong key, or on two
  * keys that disagree, would let the wrong human into the wrong account.
+ *
+ * The rule the refusals serve is one rule (2026-09-26): a CLAIM MAY CONFIRM
+ * THE BOUND USER, NEVER SELECT ONE. So the resolver refuses a null session
+ * outright and refuses a match whose row is not the session's user — including
+ * when the claim is Telegram-vetted and the row is real.
  */
 final class FieldIdentityResolverTest extends TestCase
 {
@@ -34,10 +39,24 @@ final class FieldIdentityResolverTest extends TestCase
         return new PassportPayload(['nonce' => 'nonce-abc', ...$fields]);
     }
 
+    /**
+     * The row a lookup hands back: an Eloquent Model carrying the key the
+     * BOUND session is id 42 under. Field mode is a cross-check on the bound
+     * user, so a resolved row has to be identifiable and has to BE that user.
+     */
+    private static function user(int $id = 42): Model
+    {
+        $user = new class extends Model {};
+        $user->id = $id;
+        $user->setAttribute('id', $id);
+
+        return $user;
+    }
+
     public function test_it_matches_a_verified_email_through_the_injected_seam(): void
     {
         $seen = [];
-        $user = new class extends Model {};
+        $user = self::user();
 
         $resolver = new FieldIdentityResolver(
             finder: function (string $column, string $value) use (&$seen, $user): ?Model {
@@ -47,7 +66,7 @@ final class FieldIdentityResolverTest extends TestCase
             },
         );
 
-        $resolved = $resolver->resolve(self::payload(['email' => 'a@example.com']), null);
+        $resolved = $resolver->resolve(self::payload(['email' => 'a@example.com']), 42);
 
         self::assertSame($user, $resolved);
         self::assertSame([['email', 'a@example.com']], $seen, 'the payload email must be the value looked up');
@@ -64,7 +83,7 @@ final class FieldIdentityResolverTest extends TestCase
             },
         );
 
-        $resolver->resolve(self::payload(['phone' => '+15551234567']), null);
+        $resolver->resolve(self::payload(['phone' => '+15551234567']), 42);
 
         self::assertSame([['phone', '+15551234567']], $seen);
     }
@@ -88,7 +107,7 @@ final class FieldIdentityResolverTest extends TestCase
             'nonce' => 'nonce-abc',
             'secure_data' => ['email' => ['address' => 'vetted@example.com']],
             'email' => 'different@example.com',
-        ]), null);
+        ]), 42);
 
         self::assertNull($resolved, 'self-contradicting evidence must not resolve');
         self::assertSame(0, $calls, 'and must not reach the lookup');
@@ -108,7 +127,7 @@ final class FieldIdentityResolverTest extends TestCase
         $resolver->resolve(new PassportPayload([
             'nonce' => 'nonce-abc',
             'secure_data' => ['email' => ['address' => 'vetted@example.com']],
-        ]), null);
+        ]), 42);
 
         self::assertSame([['email', 'vetted@example.com']], $seen);
     }
@@ -129,7 +148,7 @@ final class FieldIdentityResolverTest extends TestCase
 
         $resolved = $resolver->resolve(
             self::payload(['email' => 'a@example.com', 'phone' => '+15551234567']),
-            null,
+            42,
         );
 
         self::assertNull($resolved, 'a payload with both fields must not resolve');
@@ -138,16 +157,16 @@ final class FieldIdentityResolverTest extends TestCase
 
     public function test_a_payload_with_neither_field_resolves_null(): void
     {
-        $resolver = new FieldIdentityResolver(finder: fn (): ?Model => new class extends Model {});
+        $resolver = new FieldIdentityResolver(finder: fn (): ?Model => self::user());
 
-        self::assertNull($resolver->resolve(self::payload(['first_name' => 'ada']), null));
+        self::assertNull($resolver->resolve(self::payload(['first_name' => 'ada']), 42));
     }
 
     public function test_no_match_resolves_null_so_the_service_throws_loud(): void
     {
         $resolver = new FieldIdentityResolver(finder: fn (): ?Model => null);
 
-        self::assertNull($resolver->resolve(self::payload(['email' => 'nobody@example.com']), null));
+        self::assertNull($resolver->resolve(self::payload(['email' => 'nobody@example.com']), 42));
     }
 
     public function test_an_unknown_user_class_resolves_null_instead_of_fatalling(): void
@@ -157,7 +176,7 @@ final class FieldIdentityResolverTest extends TestCase
         // throws loud) and never fatal on an unknown symbol.
         $resolver = new FieldIdentityResolver(userClass: 'App\\Models\\DefinitelyNotAClass');
 
-        self::assertNull($resolver->resolve(self::payload(['email' => 'a@example.com']), null));
+        self::assertNull($resolver->resolve(self::payload(['email' => 'a@example.com']), 42));
     }
 
     public function test_a_seam_returning_a_non_model_is_treated_as_no_match(): void
@@ -167,8 +186,64 @@ final class FieldIdentityResolverTest extends TestCase
         );
 
         self::assertNull(
-            $resolver->resolve(self::payload(['email' => 'a@example.com']), null),
+            $resolver->resolve(self::payload(['email' => 'a@example.com']), 42),
             'a seam that returns the wrong type must not leak through as a user',
         );
+    }
+
+    // ── the reconciled rule: a claim CONFIRMS the bound user, never SELECTS one
+
+    public function test_it_refuses_a_null_session_without_reaching_the_lookup(): void
+    {
+        // THE TAKEOVER. Handed no session at all, the previous version ignored
+        // the id it was given and returned the row the email claim named — so
+        // the shipped `user_lookup=field` configuration let anyone holding a
+        // stolen nonce be logged in as the account that nonce was issued to.
+        $calls = 0;
+        $resolver = new FieldIdentityResolver(
+            finder: function () use (&$calls): ?Model {
+                $calls++;
+
+                return self::user();
+            },
+        );
+
+        $resolved = $resolver->resolve(self::payload(['email' => 'victim@example.com']), null);
+
+        self::assertNull($resolved, 'no bound session means no user, whatever the claim says');
+        self::assertSame(0, $calls, 'and the lookup must never be issued');
+    }
+
+    public function test_it_refuses_a_claim_that_names_another_account(): void
+    {
+        // The lookup succeeds and the row is real — it is simply not the
+        // session the nonce was issued to. Refused: this is the attack shape
+        // with a matching email, not a login.
+        $resolver = new FieldIdentityResolver(finder: fn (): ?Model => self::user(99));
+
+        self::assertNull(
+            $resolver->resolve(self::payload(['email' => 'victim@example.com']), 42),
+            'a claim may confirm the bound user, never select a different one',
+        );
+    }
+
+    public function test_it_refuses_a_row_it_cannot_identify(): void
+    {
+        // No key at all: an unidentifiable row cannot be shown to BE the bound
+        // user, so it is not accepted as one.
+        $resolver = new FieldIdentityResolver(finder: fn (): ?Model => new class extends Model {});
+
+        self::assertNull($resolver->resolve(self::payload(['email' => 'a@example.com']), 42));
+    }
+
+    public function test_a_digit_string_key_matching_the_bound_session_is_accepted(): void
+    {
+        // Hosts key their users table by a uuid or a string id; a digit string
+        // is compared without a regex (src/Teleframe is zero-regex).
+        $user = new class extends Model {};
+        $user->setAttribute('id', '42');
+        $resolver = new FieldIdentityResolver(finder: fn (): ?Model => $user);
+
+        self::assertSame($user, $resolver->resolve(self::payload(['email' => 'a@example.com']), 42));
     }
 }
