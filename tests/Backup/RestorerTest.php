@@ -67,6 +67,34 @@ final class RestorerTest extends TestCase
         Restorer::restore($vault, 'wrong passphrase', sys_get_temp_dir() . '/p4-restore-wrong-' . uniqid());
     }
 
+    public function test_the_corrupter_always_actually_corrupts(): void
+    {
+        // The tamper test above is only evidence if the tampering HAPPENED, and
+        // its corrupter used to be a no-op 1 time in 256. A test that cannot
+        // fail because its own fixture was never broken is not a test, so this
+        // pins the corrupter directly, on the exact input that used to slip
+        // through: a chunk whose first byte is ALREADY 0xff.
+        $inner = new InMemoryVault;
+        $vault = new CorruptingVault($inner);
+
+        foreach ([ "\xff", "\xff\x00\x01\x02", "\x00", "\x7f", "\xfe" ] as $index => $bytes) {
+            // putChunk() returns a REFERENCE, not the bytes, so the assertion
+            // has to read the bytes back — comparing against its return value
+            // would pass unconditionally, which is how this guard shipped
+            // vacuous the first time.
+            $hash = 'probe-'.$index;
+            $vault->putChunk($hash, $bytes);
+            $stored = $inner->getChunk($hash);
+
+            self::assertNotSame(
+                $bytes,
+                $stored,
+                'the corrupter stored its input unchanged for '.bin2hex($bytes)
+                .' — a tamper test over an uncorrupted fixture proves nothing',
+            );
+        }
+    }
+
     public function test_tampered_chunk_fails_decryption(): void
     {
         $root = self::singleFileSet('secret payload');
@@ -132,7 +160,20 @@ final class CorruptingVault implements VaultInterface
 
     public function putChunk(string $hash, string $bytes): string
     {
-        return $this->inner->putChunk($hash, "\xff" . substr($bytes, 1));
+        // CORRUPT BY FLIPPING A BIT, NOT BY ASSIGNING A CONSTANT.
+        //
+        // This read `return $this->inner->putChunk($hash, "\xff" . substr($bytes, 1));`
+        // which is a NO-OP whenever the first ciphertext byte already IS 0xff —
+        // a 1-in-256 event per chunk. Nothing was then corrupted, decryption
+        // correctly succeeded, and the tamper test failed. GitLab pipeline #216
+        // hit it on verify:8.4: 73 occurrences in 20,000 trials, so a green run
+        // of this test proved less than it appeared to about half the time per
+        // run it happened to be exercised.
+        //
+        // XOR with 0xff is guaranteed to change the byte, whatever it was.
+        $bytes[0] = $bytes[0] ^ chr(0xff);
+
+        return $this->inner->putChunk($hash, $bytes);
     }
 
     public function getChunk(string $hash): string
