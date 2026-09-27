@@ -10,21 +10,28 @@ use Illuminate\Support\ServiceProvider;
 use MeRezaRezaei\Teleframe\Bot\Services\BotClient;
 use MeRezaRezaei\Teleframe\Laravel\Notify\ExceptionReporter;
 use MeRezaRezaei\Teleframe\Laravel\Notify\LaravelQueueNotificationQueue;
+use MeRezaRezaei\Teleframe\Laravel\Services\TeleframeClient;
 use MeRezaRezaei\Teleframe\Notify\AmqpNotificationQueue;
+use MeRezaRezaei\Teleframe\Notify\BotApiTransport;
 use MeRezaRezaei\Teleframe\Notify\CapabilityCheck;
 use MeRezaRezaei\Teleframe\Notify\CapabilityTable;
+use MeRezaRezaei\Teleframe\Notify\DialogPeerResolver;
 use MeRezaRezaei\Teleframe\Notify\FacadeSupport;
 use MeRezaRezaei\Teleframe\Notify\HtmlAttachment;
+use MeRezaRezaei\Teleframe\Notify\LazyUserScope;
 use MeRezaRezaei\Teleframe\Notify\Level;
 use MeRezaRezaei\Teleframe\Notify\MessageSegmenter;
+use MeRezaRezaei\Teleframe\Notify\MtProtoDocumentUploader;
 use MeRezaRezaei\Teleframe\Notify\NotificationJob;
 use MeRezaRezaei\Teleframe\Notify\NotificationQueueContract;
 use MeRezaRezaei\Teleframe\Notify\NotificationSender;
+use MeRezaRezaei\Teleframe\Notify\NotificationTransportContract;
 use MeRezaRezaei\Teleframe\Notify\NotifyCommand;
 use MeRezaRezaei\Teleframe\Notify\NotifyService;
 use MeRezaRezaei\Teleframe\Notify\PremiumProbe;
 use MeRezaRezaei\Teleframe\Notify\SyncNotificationQueue;
 use MeRezaRezaei\Teleframe\Notify\Topic;
+use MeRezaRezaei\Teleframe\Notify\UserScopeTransport;
 use MeRezaRezaei\Teleframe\Store\Schedules\NullSchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\Schedules\SchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\Schedules\TemporalClientResolver;
@@ -90,6 +97,46 @@ final class NotifyServiceProvider extends ServiceProvider
      */
     public const PREMIUM_TRANSPORT_KEY = 'teleclient.notify.premium.transport';
 
+    /**
+     * Container seam: the MTProto USER-account scope for the notify
+     * transport — `callable(): object` returning something with
+     * `call(string, array): array` (a `UserAccountScope`).
+     *
+     * A host that keeps its accounts in the vault, or multiplexes several,
+     * binds the one it wants. It is LAZY by contract: the transport resolves
+     * it on the first send and never at register/boot, so binding it cannot
+     * dial Telegram from a container factory for a notifier that may never
+     * send. With nothing bound the provider falls back to the host's own
+     * `TeleframeClient` (which the core provider registers), and with
+     * neither the transport is built UNCONFIGURED and the first send throws
+     * — never a silent no-op, because a watchdog alert that quietly vanished
+     * is the failure this module exists to prevent.
+     *
+     *   $this->app->bind(NotifyServiceProvider::USER_SCOPE_KEY, fn () =>
+     *       fn (): UserAccountScope => app(TeleframeClient::class)->userFromVault('ops'));
+     */
+    public const USER_SCOPE_KEY = 'teleclient.notify.user_scope';
+
+    /**
+     * Container seam: a host's own `peerResolver` —
+     * `callable(mixed): array` mapping a chat id / `@username` to an
+     * `InputPeer`. Wins verbatim over the shipped `DialogPeerResolver`, which
+     * can only resolve a chat the account already has in its dialog list.
+     * Bind it when a host can resolve a username the account has never
+     * opened.
+     */
+    public const USER_PEER_RESOLVER_KEY = 'teleclient.notify.user_scope.peer';
+
+    /**
+     * Container seam: a host's own `uploader` —
+     * `callable(string $path, string $mime, string $name): array` returning
+     * an `InputMedia`. Wins verbatim over the shipped
+     * `MtProtoDocumentUploader`, which is a plain `upload.saveFilePart` loop
+     * over the resolved scope. Bind it when the host keeps its own file-id
+     * bookkeeping.
+     */
+    public const USER_UPLOADER_KEY = 'teleclient.notify.user_scope.uploader';
+
     /** One inline-fallback warning per process, not one per resolve. */
     private bool $warned = false;
 
@@ -100,6 +147,8 @@ final class NotifyServiceProvider extends ServiceProvider
         $config = $this->app->make('config');
 
         $this->registerQueue($config);
+
+        $this->registerTransport($config);
 
         // Exception reporting seam. The renderer (HtmlAttachment) shipped
         // earlier but nothing fed it, so a Laravel exception only reached
@@ -403,6 +452,114 @@ final class NotifyServiceProvider extends ServiceProvider
             // a host that turns it on and cannot be wired finds out from
             // the missing notifications, not from a fatal.
         }
+    }
+
+    /**
+     * THE TRANSPORT SWITCH — `teleframe.notify.transport`.
+     *
+     * It used to be that `UserScopeTransport` existed as a first-class
+     * MTProto user sender with NO config key, NO import and NO binding
+     * anywhere in the package: `grep -rn UserScopeTransport src/` returned
+     * exactly one hit, its own `class` line. A class, a contract and a test
+     * against a fake, and a capability no shipped install could reach.
+     *
+     *   'bot'        (DEFAULT) — `BotApiTransport` over the container's
+     *                 `BotClient`. Byte-identical to the posture before this
+     *                 binding existed: the sender already built exactly this
+     *                 transport from its own `$bot` argument.
+     *   'user_scope' — `UserScopeTransport` over an MTProto USER account,
+     *                 with BOTH MTProto-forced seams supplied by real
+     *                 shipped implementors instead of null:
+     *                   - peerResolver → `DialogPeerResolver`, which reads
+     *                     the account's own `messages.getDialogs` for the
+     *                     `access_hash` a bare topic-row chat id cannot
+     *                     carry;
+     *                   - uploader     → `MtProtoDocumentUploader`, the
+     *                     `upload.saveFilePart` loop, because the long half
+     *                     of an alert is a rendered HTML attachment and a
+     *                     caption alone is a silent loss.
+     *                 Either is replaceable verbatim from the container, and
+     *                 a scope the host cannot produce leaves the transport
+     *                 UNCONFIGURED so the FIRST SEND THROWS. There is no
+     *                 configuration of this key that produces a no-op.
+     *
+     * An unknown driver is a `RuntimeException` at resolve time, the same
+     * posture the queue driver takes: a typo must not read as a fallback.
+     */
+    private function registerTransport(Repository $config): void
+    {
+        $this->app->singleton(NotificationTransportContract::class, function ($app) use ($config): NotificationTransportContract {
+            $driver = strtolower(trim((string) ($config->get('teleframe.notify.transport') ?? 'bot')));
+
+            if ($driver === '' || $driver === 'bot') {
+                return new BotApiTransport($app->make(BotClient::class));
+            }
+
+            if ($driver !== 'user_scope') {
+                throw new RuntimeException("unknown notify transport \"{$driver}\" — expected bot|user_scope.");
+            }
+
+            $logger = $app->bound(LoggerInterface::class) ? $app->make(LoggerInterface::class) : null;
+            $scopeResolver = $this->userScopeResolver($app);
+
+            // No scope can be produced → build the transport UNCONFIGURED.
+            // Its first send throws "no MTProto user scope bound" naming the
+            // fix, instead of the notifier pretending a user account is
+            // there. Every other seam is withheld for the same reason: a
+            // half-wired user sender that resolves a peer against no account
+            // is a path that cannot fail loudly at the right moment.
+            if ($scopeResolver === null) {
+                return new UserScopeTransport(logger: $logger);
+            }
+
+            $scope = new LazyUserScope($scopeResolver, $logger);
+
+            return new UserScopeTransport(
+                scopeResolver: static fn (): object => $scope->scope(),
+                peerResolver: $app->bound(self::USER_PEER_RESOLVER_KEY)
+                    ? $app->make(self::USER_PEER_RESOLVER_KEY)
+                    : new DialogPeerResolver(
+                        $scope,
+                        dialogLimit: (int) ($config->get('teleframe.notify.user_scope.dialog_limit') ?? 200),
+                        logger: $logger,
+                    ),
+                uploader: $app->bound(self::USER_UPLOADER_KEY)
+                    ? $app->make(self::USER_UPLOADER_KEY)
+                    : new MtProtoDocumentUploader($scope, logger: $logger),
+                logger: $logger,
+            );
+        });
+    }
+
+    /**
+     * The scope the user-scope transport sends through, chosen WITHOUT
+     * resolving anything: a host-bound seam wins verbatim, else the host's
+     * own `TeleframeClient` if the core provider registered one, else null
+     * (unconfigured, and the first send says so). The `$app->make()` calls
+     * live INSIDE the returned closure, which is what keeps "never dial at
+     * register" true for a scope that is session-backed MTProto.
+     *
+     * @return (callable(): object)|null
+     */
+    private function userScopeResolver(mixed $app): ?callable
+    {
+        if ($app->bound(self::USER_SCOPE_KEY)) {
+            $seam = $app->make(self::USER_SCOPE_KEY);
+
+            if (! is_callable($seam)) {
+                throw new RuntimeException(
+                    self::USER_SCOPE_KEY.' must bind a callable(): object returning an MTProto user scope.'
+                );
+            }
+
+            return $seam;
+        }
+
+        if ($app->bound(TeleframeClient::class)) {
+            return static fn (): object => $app->make(TeleframeClient::class)->user();
+        }
+
+        return null;
     }
 
     private function registerQueue(Repository $config): void

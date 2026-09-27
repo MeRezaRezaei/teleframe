@@ -25,6 +25,56 @@ return [
     */
     'default_chat' => env('TELEFRAME_NOTIFY_CHAT', ''),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Transport — WHICH Telegram account the notifier sends as. This is the
+    | key that made `UserScopeTransport` reachable; before it existed the
+    | class shipped with no config key, no import and no binding anywhere in
+    | the package, so a capability, a contract and a test existed and no
+    | install could reach it.
+    |
+    |   'bot'         (DEFAULT) — Bot API over `teleframe.bot_token`. A bot
+    |                  cannot reach a chat it was not added to, cannot post
+    |                  into a supergroup it is not in, and spends a bot's
+    |                  rate budget.
+    |   'user_scope'  — MTProto as a signed-in USER account. Needs an api_id
+    |                  / api_hash plus a session (teleframe config, or a
+    |                  `USER_SCOPE_KEY` binding). It reaches every chat the
+    |                  account is in and spends that account's budget.
+    |
+    | MTProto forces two seams a topic row cannot carry, and BOTH now have
+    | shipped implementors, so this key alone is enough — no host code:
+    |   - the chat id / @username on a topic row → `DialogPeerResolver`,
+    |     which reads the account's own `messages.getDialogs` for the
+    |     `access_hash` MTProto requires. A chat the account has never
+    |     opened cannot be resolved this way and the send THROWS naming the
+    |     chat; open it once with the account, or bind
+    |     `USER_PEER_RESOLVER_KEY` with a host resolver.
+    |   - the rendered HTML attachment → `MtProtoDocumentUploader`, the
+    |     `upload.saveFilePart` loop. Without it the long half of an alert
+    |     cannot ship, so that send throws too rather than going out as a
+    |     caption with the report missing.
+    |
+    | Selecting 'user_scope' with NO session available builds the transport
+    | unconfigured: the first send throws and names the fix. There is no
+    | value of this key, and no host setup, that produces a silent no-op —
+    | a watchdog alert that quietly vanished is the failure this module
+    | exists to prevent.
+    |
+    | NOT PROVEN AGAINST LIVE TELEGRAM: nothing in this repo has ever run a
+    | user-scope notify send against a real account. What is proven is that
+    | a config value alone reaches a real `messages.sendMessage` on the user
+    | path, and that the refusals are loud.
+    */
+    'transport' => env('TELEFRAME_NOTIFY_TRANSPORT', 'bot'),
+
+    'user_scope' => [
+        /* How many dialogs the peer resolver reads when it needs an
+           access_hash. A topic row's chat must be inside this window; raise
+           it for an account with a long dialog list. */
+        'dialog_limit' => (int) env('TELEFRAME_NOTIFY_USER_SCOPE_DIALOG_LIMIT', 200),
+    ],
+
     /* Inline budget (chars) for the brief + metadata block in the message;
        the long body goes to the HTML file attachment instead (§7). */
     'inline_budget' => (int) env('TELEFRAME_NOTIFY_INLINE_BUDGET', 800),
