@@ -158,7 +158,9 @@ final class UserScopeTransportReachabilityTest extends TestbenchTestCase
         self::assertSame(4242, $sent['peer']['user_id']);
         self::assertSame('987654321', $sent['peer']['access_hash']);
         self::assertStringContainsString('[ALERT] backup did not come in time', $sent['message']);
-        self::assertSame(3, $sent['reply_to_msg_id'], 'the topic id rides as the MTProto reply target');
+        self::assertArrayNotHasKey('reply_to_msg_id', $sent, 'undeclared field: it would be dropped by the encoder and the topic would land in General');
+        self::assertSame('inputReplyToMessage', $sent['reply_to']['_']);
+        self::assertSame(3, $sent['reply_to']['reply_to_msg_id'], 'the topic id rides as the MTProto reply target');
     }
 
     public function test_the_whole_notify_pipeline_sends_as_the_user_account_from_config_alone(): void

@@ -61,11 +61,15 @@ use Throwable;
  * The payload translation itself:
  *  - `chat_id`           → `peer` (through the peer seam above)
  *  - `text`              → `message`
- *  - `message_thread_id` → `reply_to_msg_id`. MTProto has no forum-topic
- *    parameter: a topic is addressed by replying to its root service
- *    message, so the Bot API's thread id is carried across as the reply
- *    target. A host that wants true topic routing resolves the topic's
- *    root message id into the topic row's thread slot.
+ *  - `message_thread_id` → `reply_to` (an `InputReplyTo`). MTProto has no
+ *    forum-topic parameter: a topic is addressed by replying to its root
+ *    service message, so the Bot API's thread id is carried across as an
+ *    `inputReplyToMessage{reply_to_msg_id}`. A host that wants true topic
+ *    routing resolves the topic's root message id into the topic row's
+ *    thread slot. The NESTED field is `reply_to_msg_id`, but the field on
+ *    `messages.sendMessage` itself is `reply_to:flags.0?InputReplyTo` —
+ *    see `replyTo()` for why sending the bare `reply_to_msg_id` was a
+ *    SILENT no-op, not a loud one.
  *  - `entities`          → `entities`, passed through verbatim. The shared
  *    message pipeline already emits MTProto constructor names
  *    (`messageEntityBold`, …) with UTF-16 offsets, so the plan needs no
@@ -236,8 +240,9 @@ final class UserScopeTransport implements NotificationTransportContract
         ];
 
         $thread = $params['message_thread_id'] ?? null;
-        if (is_int($thread) && $thread > 0) {
-            $wire['reply_to_msg_id'] = $thread;
+        $replyTo = $this->replyTo($thread);
+        if ($replyTo !== null) {
+            $wire['reply_to'] = $replyTo;
         }
 
         $entities = $params['entities'] ?? null;
@@ -279,10 +284,55 @@ final class UserScopeTransport implements NotificationTransportContract
 
         return $this->dial($scope, 'messages.sendMedia', [
             'peer' => $this->peer($params['chat_id'] ?? null),
+            'reply_to' => $this->replyTo($params['message_thread_id'] ?? null),
             'media' => $media,
             'message' => (string) ($params['caption'] ?? ''),
             'random_id' => random_int(1, PHP_INT_MAX),
         ]);
+    }
+
+    /**
+     * The `reply_to` value for one send, or null for "no reply target".
+     *
+     * WHY IT IS A NESTED OBJECT AND NOT A BARE `reply_to_msg_id`.
+     * The declared constructor — `messages.sendMessage#fef48f62` in
+     * `schema/sources/api.tl:2495` — has NO `reply_to_msg_id` field. It has
+     * `reply_to:flags.0?InputReplyTo`. `reply_to_msg_id` is a field of
+     * `inputReplyToMessage#3bd4b7c2`, one level DOWN. So the old shape
+     * (a top-level `reply_to_msg_id`) was not wrong-typed, it was
+     * undeclared — and that is the SILENT kind of wrong, because
+     * `TLEncoder::encodeObject` walks the DECLARED fields: it finds no
+     * field named `reply_to_msg_id`, never sets `flags.0` for it, and drops
+     * the key without a word. `flags = 0`, `reply_to` absent, no exception,
+     * no log. A notification aimed at forum topic 3 arrived in General and
+     * every layer above reported success.
+     *
+     * WHY `inputReplyToMessage` AND NOT A SIBLING VARIANT. `InputReplyTo`
+     * has four variants in the shipped schema:
+     *  - `inputReplyToMessage#3bd4b7c2 flags:# reply_to_msg_id:int …` — the
+     *    ONLY one whose required field is a bare message id, which is what a
+     *    Bot-API `message_thread_id` is. For a forum supergroup the topic id
+     *    IS the id of the topic's root service message, so replying to that
+     *    id is what puts the message in the topic.
+     *  - `inputReplyToMonoForum#69d66c45 monoforum_peer_id:InputPeer` — a
+     *    monoforum, addressed by peer; no thread id can populate it.
+     *  - `inputReplyToStory#5881323a peer:InputPeer story_id:int` — a story
+     *    reply; a thread id is not a story id.
+     *  - `inputReplyToEphemeralMessage#4119b95e id:int` — an ephemeral-chat
+     *    service id, not a topic.
+     * `top_msg_id` is deliberately left unset: it names a specific comment
+     * inside a topic, and the contract here is "post in the topic", which is
+     * the root reply.
+     *
+     * @return array{_: string, reply_to_msg_id: int}|null
+     */
+    private function replyTo(mixed $thread): ?array
+    {
+        if (! is_int($thread) || $thread <= 0) {
+            return null;
+        }
+
+        return ['_' => 'inputReplyToMessage', 'reply_to_msg_id' => $thread];
     }
 
     /**

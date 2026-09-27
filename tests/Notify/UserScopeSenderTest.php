@@ -88,7 +88,10 @@ final class UserScopeSenderTest extends TestCase
         self::assertSame('messages.sendMessage', $scope->methods()[0]);
         self::assertSame(7, $params['peer']['chat_id']);
         self::assertSame('[ALERT] app.alert', $params['message']);
-        self::assertSame(5, $params['reply_to_msg_id'], 'the topic id rides as the MTProto reply target');
+        self::assertArrayNotHasKey('reply_to_msg_id', $params, 'the declared constructor has NO such field — sending it is the silent no-op this test used to bless');
+        self::assertArrayHasKey('reply_to', $params, 'the topic rides the declared reply_to:flags.0?InputReplyTo field');
+        self::assertSame('inputReplyToMessage', $params['reply_to']['_']);
+        self::assertSame(5, $params['reply_to']['reply_to_msg_id'], 'the topic id is the reply target, one level down inside the InputReplyTo');
         self::assertSame(0, $params['entities'][0]['offset']);
         self::assertGreaterThan(0, $params['random_id']);
         self::assertArrayNotHasKey('message_thread_id', $params, 'bot-api params never leak onto the wire');
@@ -276,7 +279,8 @@ final class UserScopeSenderTest extends TestCase
         self::assertFalse($receipt->rateLimited());
         self::assertSame(['messages.sendMessage'], $scope->methods());
         self::assertStringContainsString('[ALERT] boom', $scope->onlyParams()['message']);
-        self::assertSame(4, $scope->onlyParams()['reply_to_msg_id']);
+        self::assertSame(4, $scope->onlyParams()['reply_to']['reply_to_msg_id']);
+        self::assertSame('inputReplyToMessage', $scope->onlyParams()['reply_to']['_']);
         self::assertSame(1, $scope->resolutions);
     }
 
