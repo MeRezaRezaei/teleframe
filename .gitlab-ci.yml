@@ -37,6 +37,19 @@ workflow:
 variables:
   GIT_DEPTH: "0"
 
+  # Composer's process-timeout is 300s by default, and `composer verify` runs
+  # the whole suite as ONE child process. The suite reached 3439 tests this cycle
+  # and pipeline #275 died at 74% with
+  #   The process "phpunit" exceeded the timeout of 300 seconds
+  # — not a test failure, a runner measuring the gate and calling it red.
+  #
+  # #271 was green minutes earlier on essentially the same suite, which is the
+  # real tell: the suite was sitting ON the limit and the runner's speed decided
+  # the outcome. A gate that flips on machine speed is not a gate, it is a coin.
+  # The GitLab job timeout still bounds the run; this only stops composer from
+  # killing its own child first.
+  COMPOSER_PROCESS_TIMEOUT: "1800"
+
 # Shared setup: apt tooling + the extensions the image does not bundle
 # (gmp/bcmath/zip/pdo_pgsql; dom/curl/libxml/mbstring/openssl/hash/json/
 # pdo/pdo_sqlite/sqlite3/sodium ship in the official php:*-cli images).
