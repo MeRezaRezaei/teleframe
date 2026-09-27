@@ -15,6 +15,60 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > including the supervisor — was invisible to anyone reading top-down.
 
 ### Added
+- **A Temporal worker, so an armed schedule is a job that runs and not a green
+  line.** `SdkTemporalScheduleClient` arms a real server-side Temporal schedule
+  whose action is `StartWorkflowAction::new($type)` — the **workflow type is a
+  raw string** — and until now NOTHING in this package implemented any of those
+  strings. `grep -rln "WorkerFactory|registerWorkflowTypes|@WorkflowInterface|
+  @ActivityInterface" src/` returned **zero files**: no worker bootstrap, no
+  `#[WorkflowInterface]`, no `#[ActivityInterface]`, no entry point. So a host
+  that set `TELEFRAME_STORE_BACKUP_SCHEDULES=temporal` (or the app / notify
+  equivalents) and installed `temporal/sdk` got
+  `armed %s recurring every %ds` for a schedule whose **every tick started a
+  workflow type nothing implemented**, and `describe()` counted it as armed.
+  - **This is the same shape as the false greens this cycle has been removing,
+    one level up** — a class that exists, a config key that is read, a test that
+    constructs the object, a capability that is unreachable. It is specifically
+    a **regression**: before `729452d1` the `temporal` driver could only throw a
+    LOUD, NAMED `RuntimeException` telling the operator to bind a client.
+    Replacing that honest failure with a silent success made it worse.
+  - **`TemporalWorker`** (`src/Teleframe/Store/Schedules/Worker/TemporalWorker.php`)
+    registers the workflow types the three spec producers emit —
+    `teleframe:tstore backup` and `teleclient.notify.check-no-show` (both fixed)
+    and one `telegram.app.run-call {app} {call}` type **per declared (app, call)
+    pair**, since the type embeds both names and Temporal dispatches on the name
+    the server sends. Activities: `teleframe.store.backup-dump`,
+    `teleframe.notify.check-no-show`, `teleframe.app.run-call`, each delegating
+    to work the package already had (`DatabaseBackupService::backup()`,
+    `NoShowWatchdog::check()`, `AppRuntime::runCall()`) — so a scheduled dump and
+    a manual `php artisan teleframe:tstore backup` share one code path.
+  - **Entry point: `php bin/teleframe-worker`** (`--describe` prints the served
+    types with no server; `--app=… --call=…` declares the app-call pairs;
+    `--task-queue=` must match the queue the schedules were armed on).
+  - **`temporal/sdk` stays require-DEV, so the SDK's absence is LOUD and BY
+    NAME.** No SDK class appears in a signature or property, so the whole
+    `Worker/` tree loads and constructs with the SDK absent; `register()`/`run()`
+    then throw naming `composer require temporal/sdk` and the entry point, and
+    never return an empty worker. A `ContainerResolver` seam (the same shape as
+    `TemporalClientResolver`'s `$sdkFactory`) lets a test exercise that guard in
+    a checkout where the SDK *is* installed.
+  - **DISCLOSURE — the part that makes it honest rather than merely present.**
+    `TemporalSchedulePublisher` now states, per armed schedule, whether a worker
+    in **this package** serves that type. An uncovered type reads
+    `worker: NOT SERVED by any worker in this package … every tick of this
+    schedule will fail to start a workflow` instead of a green `armed` line, and
+    `describe()` repeats it plus the standing "the driver is only the SCHEDULE
+    side" sentence naming the entry point and the task queue.
+    `ScheduleWorkerCoverageTest` is the honesty-property test: arm a schedule for
+    a workflow type the package does not serve and the status MUST say so. It is
+    the test that would have caught this defect.
+  - **Honest limits: there is no live Telegram run and no live Temporal server
+    in this repository.** Registration is proved against the real SDK's own
+    `WorkflowReader`/`ActivityReader` on a real `Worker`
+    (`TemporalWorkerRegistrationTest`), and the SDK-absent path is proved
+    refusing; "a server dispatches a tick to the handler and the activity runs"
+    is **unverified**, and both `TemporalWorker::describe()` and the publisher
+    say so in their own output.
 - **Telegram Passport reads the MTProto claim channel too, so Passport login
   is no longer Bot-API-only (2026-09-27, `068a8829`).** §6 of
   `docs/reference/telegram-passport-official.md` puts a Telegram-**verified**

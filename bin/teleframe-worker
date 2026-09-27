@@ -1,0 +1,147 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/*
+ * Teleframe Temporal worker — the process that makes an armed schedule mean
+ * something.
+ *
+ * Usage:
+ *   php bin/teleframe-worker                       # poll the 'default' task queue
+ *   php bin/teleframe-worker --task-queue=tstore   # the queue the schedules were armed on
+ *   php bin/teleframe-worker --describe            # what this worker would serve, and exit
+ *   php bin/teleframe-worker --app=echo --call=health   # serve one app-call workflow type
+ *   php bin/teleframe-worker --help
+ *
+ * WHY THIS EXISTS. SdkTemporalScheduleClient arms a real server-side Temporal
+ * schedule whose action is StartWorkflowAction::new($type) — a RAW STRING. A
+ * schedule whose workflow type nothing implements still reports
+ * "armed %s recurring every %ds" from TemporalSchedulePublisher, so before this
+ * entry point a host that set TELEFRAME_STORE_BACKUP_SCHEDULES=temporal and
+ * installed temporal/sdk got a green line for a job that could never run.
+ * This process registers the workflow and activity types those three spec
+ * producers emit, so the armed string names a real handler.
+ *
+ * THE TASK QUEUE MUST MATCH THE ONE THE SCHEDULES WERE ARMED ON. The publisher
+ * arms with the spec's `task_queue` (or its own default); a worker polling a
+ * different queue is a worker that never sees a tick. --describe prints the
+ * queue it would poll for exactly this reason.
+ *
+ * WHAT THIS DOES NOT PROVE. It has never been run against a live Temporal
+ * server. The registration is proven against the real SDK's own readers in
+ * tests/Store/TemporalWorkerRegistrationTest.php; server-side dispatch is not.
+ *
+ * The worker is a LONG-RUNNING process: it needs a Temporal server reachable
+ * over gRPC and a RoadRunner (or compatible) host to poll through. Run it the
+ * way you run any long-running process (systemd, supervisord, the package's own
+ * `php artisan teleframe:supervise --process=…` if you catalogued it).
+ */
+
+use MeRezaRezaei\Teleframe\Store\Schedules\Worker\TemporalWorker;
+
+$loaded = false;
+foreach ([__DIR__.'/../vendor/autoload.php', __DIR__.'/../../../autoload.php'] as $autoload) {
+    if (file_exists($autoload)) {
+        require $autoload;
+        $loaded = true;
+
+        break;
+    }
+}
+
+if (! $loaded) {
+    fwrite(STDERR, "Teleframe worker: cannot find composer autoload.php. Run 'composer install' in the teleframe repo, or install the package via composer.\n");
+
+    exit(1);
+}
+
+$options = getopt('', [
+    'task-queue::',
+    'app::',
+    'call::',
+    'describe',
+    'help',
+]);
+
+$help = <<<'HELP'
+Teleframe Temporal worker
+
+  --task-queue=NAME   The task queue the schedules were armed on (default: default)
+  --app=NAME          Serve the telegram.app.run-call workflow type for this app
+  --call=NAME         ... and this call. Repeat via repeated --app/--call pairs.
+  --describe          Print what this worker would register, then exit. No server needed.
+  --help              This text.
+
+A schedule armed for a workflow type this worker does not serve will fail on
+every tick. --describe tells you which types are served; TemporalSchedulePublisher
+prints the same per-schedule answer when it arms one.
+
+HELP;
+
+if (isset($options['help'])) {
+    echo $help;
+
+    exit(0);
+}
+
+$taskQueue = (string) ($options['task-queue'] ?? 'default');
+
+// The declared (app, call) pairs this worker serves. getopt returns false for
+// an option given without a value, and collapses repeats to the LAST one, so
+// this reads the argv tail too — an app-call worker with a single pair is the
+// common case and must not silently serve only the last of several.
+$pairs = [];
+$args = array_slice($argv, 1);
+for ($i = 0; $i < count($args) - 1; $i++) {
+    if ($args[$i] === '--app' && $args[$i + 1] !== '--describe') {
+        $app = $args[$i + 1];
+        for ($j = $i + 2; $j < count($args); $j++) {
+            if ($args[$j] === '--call') {
+                $pairs[] = [$app, $args[$j + 1] ?? ''];
+
+                break;
+            }
+
+            if ($args[$j] === '--app') {
+                break;
+            }
+        }
+    }
+}
+
+if ($pairs === [] && isset($options['app'], $options['call'])) {
+    $pairs[] = [(string) $options['app'], (string) $options['call']];
+}
+
+$worker = new TemporalWorker($taskQueue, $pairs);
+
+if (isset($options['describe'])) {
+    echo $worker->describe(), "\n";
+
+    exit(0);
+}
+
+if (! TemporalWorker::sdkInstalled()) {
+    // LOUD and BY NAME. Not a deprecation, not a warning, not a silent exit 0:
+    // a host that reaches this has armed schedules whose workflow type nothing
+    // implements, and must be told so in the loudest available way.
+    fwrite(STDERR, 'Teleframe worker: '.TemporalWorker::sdkMissingMessage()."\n");
+
+    exit(1);
+}
+
+fwrite(STDERR, sprintf(
+    "Teleframe worker: polling task queue '%s' for %d workflow type(s) and %d activity type(s). Ctrl+C to stop.\n",
+    $taskQueue,
+    count($worker->servedTypes()),
+    count(TemporalWorker::servedActivities()),
+));
+
+try {
+    exit($worker->run());
+} catch (Throwable $e) {
+    fwrite(STDERR, 'Teleframe worker failed: '.$e::class.': '.$e->getMessage()."\n");
+
+    exit(1);
+}

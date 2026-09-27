@@ -54,6 +54,10 @@ use MeRezaRezaei\Teleframe\Store\Schedules\SdkTemporalScheduleClient;
 use MeRezaRezaei\Teleframe\Store\Schedules\StoreMaintenanceScheduleSpec;
 use MeRezaRezaei\Teleframe\Store\Schedules\TemporalClientResolver;
 use MeRezaRezaei\Teleframe\Store\Schedules\TemporalSchedulePublisher;
+use MeRezaRezaei\Teleframe\Store\Schedules\Worker\ContainerResolver;
+use MeRezaRezaei\Teleframe\Store\Schedules\Worker\StoreBackupDumpActivity;
+use MeRezaRezaei\Teleframe\Store\Schedules\Worker\TemporalWorker;
+use MeRezaRezaei\Teleframe\Store\Schedules\Worker\WorkflowTypeCatalog;
 use MeRezaRezaei\Teleframe\Store\StoreService;
 use MeRezaRezaei\Teleframe\Supervisor\OpsReadModel;
 use MeRezaRezaei\Teleframe\Supervisor\ProcessCatalog;
@@ -318,6 +322,71 @@ final class PlainPhpLoadTest extends TestCase
      * cross-app distinctness assertion is the regression pin, and the literal
      * below is the exact string the fix changed.
      */
+    /**
+     * Mirror of the smoke gate's TemporalWorker check — the WORKER half of the
+     * temporal seam, which did not exist until this slice.
+     *
+     * The property the gate exists for: `SdkTemporalScheduleClient` arms a real
+     * server-side schedule whose action is `StartWorkflowAction::new($type)`
+     * with a raw string type. Before TemporalWorker shipped, no file in src/
+     * implemented any of those strings, so an "armed … recurring every …" line
+     * described a job whose every tick started nothing. A worker is a
+     * long-running process, so the construction half matters as much as the
+     * registration: a constructor that dialled Temporal or resolved a container
+     * seam would open a connection on `php artisan list`.
+     */
+    public function test_the_temporal_worker_constructs_serves_the_shipped_types_and_refuses_by_name(): void
+    {
+        $worker = new TemporalWorker('tstore', [['echo', 'health']]);
+
+        self::assertSame([], $worker->resolver()->seams(), 'constructing must resolve no container seam');
+        self::assertSame('tstore', $worker->taskQueue());
+        self::assertSame(
+            [
+                'teleclient.notify.check-no-show',
+                'teleframe.notify.check-no-show',
+                'teleframe:tstore backup',
+                'telegram.app.run-call echo health',
+            ],
+            $worker->servedTypes(),
+            'both no-show spellings must be served: the notify seam and the backup seam '
+            .'emit different strings for the same work (NotifyCommand.php:230 vs BackupScheduleSpec.php:62)',
+        );
+        self::assertCount(3, TemporalWorker::servedActivities());
+
+        $described = $worker->describe();
+        self::assertStringContainsString('no live Temporal server', $described,
+            'a worker describe() that reads as proof of firing is the false green in the worker itself');
+
+        // SDK-absent, via the availability probe: temporal/sdk IS installed in
+        // this checkout (require-DEV), so without the probe the guard could
+        // never be exercised and would rot.
+        $absent = new TemporalWorker('tstore', [], new ContainerResolver, new WorkflowTypeCatalog, static fn (): bool => false);
+
+        $refused = null;
+        try {
+            $absent->register(new \stdClass);
+        } catch (\RuntimeException $e) {
+            $refused = $e->getMessage();
+        }
+
+        self::assertNotNull($refused);
+        self::assertStringContainsString('composer require temporal/sdk', $refused);
+        self::assertStringContainsString('php bin/teleframe-worker', $refused);
+
+        // A container-free activity must refuse BY SEAM NAME, never return an
+        // empty result that reads as a clean run.
+        $activityRefused = null;
+        try {
+            (new StoreBackupDumpActivity(ContainerResolver::refusing()))->dump([]);
+        } catch (\RuntimeException $e) {
+            $activityRefused = $e->getMessage();
+        }
+
+        self::assertNotNull($activityRefused);
+        self::assertStringContainsString(StoreBackupDumpActivity::SERVICE_SEAM, $activityRefused);
+    }
+
     public function test_the_app_call_install_payload_id_is_app_namespaced_and_digest_disambiguated(): void
     {
         $app = AppDefinition::define('echo-bot', AppMode::Bot, calls: [

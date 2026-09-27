@@ -136,6 +136,10 @@ use MeRezaRezaei\Teleframe\Store\Schedules\SdkTemporalScheduleClient;
 use MeRezaRezaei\Teleframe\Store\Schedules\StoreMaintenanceScheduleSpec;
 use MeRezaRezaei\Teleframe\Store\Schedules\TemporalClientResolver;
 use MeRezaRezaei\Teleframe\Store\Schedules\TemporalSchedulePublisher;
+use MeRezaRezaei\Teleframe\Store\Schedules\Worker\ContainerResolver;
+use MeRezaRezaei\Teleframe\Store\Schedules\Worker\StoreBackupDumpActivity;
+use MeRezaRezaei\Teleframe\Store\Schedules\Worker\TemporalWorker;
+use MeRezaRezaei\Teleframe\Store\Schedules\Worker\WorkflowTypeCatalog;
 use MeRezaRezaei\Teleframe\Store\StoreService;
 use MeRezaRezaei\Teleframe\Supervisor\OpsReadModel;
 use MeRezaRezaei\Teleframe\Supervisor\ProcessCatalog;
@@ -660,6 +664,79 @@ $checks = [
             && str_contains($described, 'No Temporal client is bound')
             // describe() must not claim a schedule is armed before install() ran.
             && ! str_contains(strtolower($described), 'enabled');
+    },
+    'Store\Schedules\Worker\TemporalWorker constructs plain-PHP, serves the shipped types, and refuses by name without the SDK' => static function (): bool {
+        // THE WORKER SIDE OF THE TEMPORAL SEAM. Before this class the package
+        // armed real server-side schedules whose workflow type — a raw string
+        // handed to StartWorkflowAction::new() — NOTHING implemented, and the
+        // publisher said "armed … recurring every …" about it. The gate for that
+        // is construction with no container and no server, plus the refusal
+        // being LOUD and NAMED when the optional SDK is absent.
+        $worker = new TemporalWorker('tstore', [['echo', 'health']]);
+        $described = $worker->describe();
+
+        // The two fixed types the backup/notify specs emit, plus one app-call
+        // type per declared pair.
+        $types = $worker->servedTypes();
+
+        // SDK-absent: the probe stands in for `class_exists`, because in this
+        // checkout temporal/sdk IS installed (require-DEV) and the guard could
+        // otherwise never be exercised. The refusal must name the install AND
+        // the entry point, and must fire before anything is registered.
+        $absent = new TemporalWorker('tstore', [], new ContainerResolver, new WorkflowTypeCatalog, static fn (): bool => false);
+
+        $refused = null;
+        try {
+            $absent->register(new stdClass);
+        } catch (RuntimeException $e) {
+            $refused = $e->getMessage();
+        }
+
+        $runRefused = null;
+        try {
+            $absent->run(new class
+            {
+                public function newWorker(string $queue = 'default'): object
+                {
+                    throw new RuntimeException('the SDK factory was reached, which it must not be');
+                }
+            });
+        } catch (RuntimeException $e) {
+            $runRefused = $e->getMessage();
+        }
+
+        return count($types) === 4
+            && in_array('teleframe:tstore backup', $types, true)
+            // BOTH no-show spellings: the notify seam and the backup seam
+            // disagree on the string for the same work, so the worker serves
+            // both. Serving one would leave the other seam's schedule dead.
+            && in_array('teleclient.notify.check-no-show', $types, true)
+            && in_array('teleframe.notify.check-no-show', $types, true)
+            && in_array('telegram.app.run-call echo health', $types, true)
+            && count(TemporalWorker::servedActivities()) === 3
+            // No container, no server, no seam resolved.
+            && $worker->resolver()->seams() === []
+            // describe() must never read as proof that a tick fires.
+            && str_contains($described, 'no live Temporal server')
+            && $refused !== null
+            && str_contains($refused, 'composer require temporal/sdk')
+            && str_contains($refused, 'php bin/teleframe-worker')
+            && $runRefused !== null
+            && str_contains($runRefused, 'composer require temporal/sdk');
+    },
+    'Store\Schedules\Worker\ContainerResolver refuses a container-free activity by seam name' => static function (): bool {
+        // The activity half of the same honesty: with nothing bound, a tick must
+        // FAIL naming the seam. Returning an empty result would make an unarmed
+        // backup look like a clean one — the false green, one layer down.
+        $refused = null;
+        try {
+            (new StoreBackupDumpActivity(ContainerResolver::refusing()))->dump([]);
+        } catch (RuntimeException $e) {
+            $refused = $e->getMessage();
+        }
+
+        return $refused !== null
+            && str_contains($refused, StoreBackupDumpActivity::SERVICE_SEAM);
     },
     'Store\StoreService constructs with offline ports only' => static function (): bool {
         $service = new StoreService(

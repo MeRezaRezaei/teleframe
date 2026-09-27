@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Store\Schedules;
 
+use MeRezaRezaei\Teleframe\Store\Schedules\Worker\WorkflowTypeCatalog;
 use RuntimeException;
 
 /**
@@ -52,11 +53,35 @@ final class TemporalSchedulePublisher implements SchedulePublisher
      */
     private array $armed = [];
 
+    /**
+     * The workflow TYPES this process armed, deduplicated.
+     *
+     * Recorded in install() alongside the status strings, because the status
+     * string alone is prose: describe() has to be able to answer "does a worker
+     * in this package serve what I just armed?" per type, and that answer is
+     * only meaningful for types this process actually armed. @see self::workerCoverage()
+     *
+     * @var list<string>
+     */
+    private array $armedTypes = [];
+
+    /**
+     * The one registry of served workflow types. NOT a constructor parameter:
+     * the providers that build this publisher (and the third-party hosts that
+     * do the same) pass dsn/client/taskQueue and nothing else, and every one of
+     * those call sites is owned by another slice. Defaulting here keeps the
+     * signature untouched while still routing the disclosure text through the
+     * same catalog TemporalWorker registers from.
+     */
+    private readonly WorkflowTypeCatalog $types;
+
     public function __construct(
         private readonly string $dsn,
         private readonly ?TemporalScheduleClient $client = null,
         private readonly string $taskQueue = 'default',
-    ) {}
+    ) {
+        $this->types = new WorkflowTypeCatalog;
+    }
 
     public function dsn(): string
     {
@@ -83,6 +108,7 @@ final class TemporalSchedulePublisher implements SchedulePublisher
         }
 
         $status = [];
+        $types = [];
 
         foreach ($schedules as $id => $spec) {
             $id = (string) $id;
@@ -95,6 +121,12 @@ final class TemporalSchedulePublisher implements SchedulePublisher
             // `workflow`. Accept both, prefer what the producers emit.
             $activity = (string) ($spec['activity'] ?? $spec['workflow'] ?? $id);
 
+            // The workflow type the server will dispatch on — the very string
+            // createOrUpdateSchedule()/startWorkflow() forwards. Recorded so
+            // describe() can state per type whether a worker in this package
+            // serves it. @see self::workerCoverage()
+            $types[$activity] = true;
+
             if ($this->client instanceof RecurringScheduleClient && $interval !== null) {
                 $scheduleId = $this->client->createOrUpdateSchedule(
                     $id,
@@ -105,12 +137,13 @@ final class TemporalSchedulePublisher implements SchedulePublisher
                 );
 
                 $status[$id] = sprintf(
-                    'armed %s recurring every %ds (schedule %s, %s@%s)',
+                    'armed %s recurring every %ds (schedule %s, %s@%s); %s',
                     $activity,
                     $interval,
                     $scheduleId,
                     $queue,
                     $this->dsn,
+                    $this->disclosure($activity),
                 );
 
                 continue;
@@ -127,14 +160,15 @@ final class TemporalSchedulePublisher implements SchedulePublisher
             $workflowId = $this->client->startWorkflow($activity, $queue, $args);
 
             $status[$id] = $interval === null
-                ? sprintf('started ONCE, not recurring (no interval_seconds in spec) %s (%s@%s)', $activity, $workflowId, $this->dsn)
-                : sprintf('started ONCE, not recurring — client cannot arm a cadence; interval_seconds=%d was passed in the payload (%s@%s)', $interval, $activity, $this->dsn);
+                ? sprintf('started ONCE, not recurring (no interval_seconds in spec) %s (%s@%s); %s', $activity, $workflowId, $this->dsn, $this->disclosure($activity))
+                : sprintf('started ONCE, not recurring — client cannot arm a cadence; interval_seconds=%d was passed in the payload (%s@%s); %s', $interval, $activity, $this->dsn, $this->disclosure($activity));
         }
 
         // Recorded only once every entry has succeeded: install() throws before
         // the loop body on a missing client, and a throw from the client aborts
         // it, so reaching this line means the whole payload was handled.
         $this->armed = $status;
+        $this->armedTypes = array_keys($types);
 
         return $status;
     }
@@ -154,7 +188,30 @@ final class TemporalSchedulePublisher implements SchedulePublisher
         }
 
         return $line.'Recurring schedules are armed through '.RecurringScheduleClient::class.'.'
-            .self::armedStatus();
+            .self::armedStatus()
+            .$this->workerFooter();
+    }
+
+    /**
+     * The standing worker sentence, printed whether or not anything is armed.
+     *
+     * The per-type half (workerCoverage) can only speak about types THIS
+     * process armed — describe() dials nothing and cannot enumerate a server.
+     * This footer covers the other half of the same truth: the driver is only
+     * the schedule side. A schedule whose workflow type no worker implements
+     * ticks into nothing, and a reader of this text must be told that the
+     * package ships the worker and what starting it looks like, or the absence
+     * of that fact is itself the false green.
+     */
+    private function workerFooter(): string
+    {
+        return "\nWorker: the driver is only the SCHEDULE side. This package ships a worker too ("
+            .count(WorkflowTypeCatalog::fixedTypes()).' fixed workflow types plus one per declared app call); '
+            .'run `'.Worker\TemporalWorker::ENTRY_POINT.' --describe` to list them, and start it on task queue '
+            .'`'.$this->taskQueue.'`. A workflow type no worker implements fails on EVERY tick — arm one only if '
+            .'a worker you run yourself serves it, and read the per-type verdict this publisher prints for each '
+            .'schedule it arms. No live Temporal server has been exercised by this package, so arming is not '
+            .'proof of firing.';
     }
 
     /**
@@ -190,7 +247,58 @@ final class TemporalSchedulePublisher implements SchedulePublisher
             .'server — a schedule armed by an earlier process is not counted here.',
             count($ids),
             implode(', ', $ids),
-        );
+        ).$this->workerCoverage();
+    }
+
+    /**
+     * The per-armed-type worker answer, as one block.
+     *
+     * THE FALSE SUCCESS THIS EXISTS TO KILL. `SdkTemporalScheduleClient` arms a
+     * REAL server-side schedule whose action is `StartWorkflowAction::new($type)`
+     * — a raw string. Before `TemporalWorker` shipped there was no worker in this
+     * package at all, so every tick of an "armed" schedule started a workflow type
+     * nothing implemented, and the status line said `armed %s recurring every
+     * %ds` as though that were a working job. Before commit 729452d1 the driver
+     * could only throw a NAMED RuntimeException; that loud honest failure was
+     * replaced by a silent green one, which is the same defect one level up.
+     *
+     * So for every type THIS PROCESS armed, the text now says whether a worker in
+     * this package serves it. `describe()` cannot answer for the whole server — it
+     * holds no connection and dials nothing — so it answers only for what this
+     * process armed, and says that much.
+     *
+     * A type with no answer at all (a third party's workflow string) is reported
+     * as NOT served rather than omitted: silence there is the original defect.
+     */
+    private function workerCoverage(): string
+    {
+        if ($this->armedTypes === []) {
+            return '';
+        }
+
+        $types = $this->armedTypes;
+        sort($types);
+
+        $lines = ["\nWorker coverage for the type(s) THIS process armed:"];
+
+        foreach ($types as $type) {
+            $lines[] = '  - '.$type.': '.$this->types->verdict($type);
+        }
+
+        return implode("\n", $lines);
+    }
+
+    /**
+     * Whether a worker in this package serves a workflow type, and what to do
+     * about it when it does not.
+     *
+     * Delegates to WorkflowTypeCatalog so the publisher's answer and the
+     * worker's actual registration read from ONE registry — a second list here
+     * would drift, and the drift is invisible until a tick fails.
+     */
+    private function disclosure(string $type): string
+    {
+        return $this->types->disclosure($type);
     }
 
     /**
