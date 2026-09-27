@@ -132,7 +132,15 @@ final class HostInstallGateTest extends TestCase
     {
         $root = dirname(__DIR__, 2);
         $sources = '';
+        // Not every command lives under src/Laravel/Console: teleframe:notify
+        // is declared by MeRezaRezaei\Teleframe\Notify\NotifyCommand, in the
+        // core-ish tree beside the queue drivers it drives. Globbing only the
+        // Laravel directory reported that real, registered command as missing,
+        // which is the gate lying rather than the command being absent.
         foreach (glob($root.'/src/Laravel/Console/*.php') ?: [] as $file) {
+            $sources .= (string) file_get_contents($file);
+        }
+        foreach (glob($root.'/src/Teleframe/Notify/NotifyCommand.php') ?: [] as $file) {
             $sources .= (string) file_get_contents($file);
         }
         self::assertStringContainsString('$signature', $sources, 'no command classes found — the glob is stale');

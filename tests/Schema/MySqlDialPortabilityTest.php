@@ -62,7 +62,13 @@ final class MySqlDialPortabilityTest extends TestCase
      * the golden test's bound left this one red on 28 files. Two pins guarding
      * one number is the correct redundancy: neither is a silent single point.
      */
-    private const CURATED_DIAL_COUNT = 28;
+    // Raised 28 -> 29 by the first-release session-revocation work
+    // (2026-09-27): revoked_at on telegram_accounts is the marker that
+    // distinguishes "this account needs re-login" from "this account is fine",
+    // which nothing could tell before. A durable truth a first-release host
+    // needs, so the bound moves WITH the migration rather than the migration
+    // being dropped.
+    private const CURATED_DIAL_COUNT = 29;
 
     public function test_curated_dial_count_is_pinned(): void
     {

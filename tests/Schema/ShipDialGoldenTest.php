@@ -56,10 +56,13 @@ final class ShipDialGoldenTest extends TestCase
         // authentication provenance on tl_user_bindings (passport_fields,
         // passport_verified_at) — the recorded evidence that a host user
         // authenticated via Telegram, and with which verified field TYPES.
+        // Raised 28 -> 29 by the first-release session-revocation work
+        // (2026-09-27): revoked_at on telegram_accounts, the marker that tells
+        // a host which accounts need re-login.
         // The bound is a ratchet against unbounded migration growth, not a
         // freeze — a new durable truth table legitimately moves it, and the
         // value must be raised WITH the migration, never by dropping it.
-        self::assertLessThanOrEqual(28, $files, 'curated dial must stay under 28 migrations total');
+        self::assertLessThanOrEqual(29, $files, 'curated dial must stay under 29 migrations total');
     }
 
     public function test_shipped_subset_contains_curated_domains(): void
