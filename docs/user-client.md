@@ -124,8 +124,11 @@ never from a list someone has to remember to update:
 | `src/Schema/schema/methods-mtproto.json` + `methods-botapi.json` | which names are API **functions**, and which transport owns each | `TeleframeClient::dispatch()` routing |
 | `src/Core/MTProto/TL/TLRegistry.php` (loads the vendored `schema/sources/*.tl` mirror) | each mtproto method's **encodable signature** and real `crc32` | `EncryptedConnection` / `TLEncoder` |
 
-Measured on the shipped package: **1008 catalogued methods, 974 of them
-callable** (789 mtproto + 185 bot-http), against **20 curated fluent builders**.
+Measured on the shipped package: **1008 catalogued methods, 972 of them
+dialable by a host** (787 mtproto + 185 bot-http), against **20 curated fluent
+builders**. A third figure circulates and should not: **789 mtproto** is
+`823 − 34`, the *encodable* question, not the *dialable* one. See
+`docs/user-client.md:208` for why those two differ.
 
 ### The four routes, all taking a raw name
 
@@ -212,6 +215,14 @@ different causes, because "is in the catalogue" and "is reachable" are two
 different questions. `Methods::isCallable()` says `false` for all of them and
 `Client::call()` throws — the two agree, live and offline — so you never have to
 discover this by hitting it.
+
+**One correction, because "they agree" was itself wrong for two of the 36.**
+`invokeWithLayer` and `initConnection` are in the not-dialable set, and
+`Methods::isCallable()` returns **`true`** for both: they are real constructors
+the client hand-builds on every call, so they serialise fine. A host cannot dial
+them by name, and the wire encoding is not the problem. So there are two
+questions with two answers — **36 cannot be dialled by name**, **34 cannot be
+serialised at all** — and the sentence above only held for the 34.
 
 **1. `not-in-wire-mirror` — 23 methods. A layer gap.**
 All nine `communities.*`, all eight `ephemeral.*`, plus

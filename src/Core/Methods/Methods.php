@@ -120,9 +120,24 @@ final class Methods
      *     route at all;
      *   - the mtproto branch of it, and UserAccountScope::call(), additionally
      *     need an encodable TL signature (Client::assertEncodable) — 34
-     *     catalogued entries (`communities.*`, `ephemeral.*`) do not have one
-     *     and can never be serialized in any mode;
+     *     catalogued entries have none and can never be serialized in any mode.
+     *     Those 34 are the 23 layer-gap methods (9 `communities.*`, 8
+     *     `ephemeral.*`, 3 `auth.*FirebasePnv*`, 3 `messages.*`) PLUS the 9
+     *     generic request envelopes the client does not hand-build. Note the
+     *     count: it is NOT `communities.* + ephemeral.*`, which is 17 of the
+     *     23, and it is NOT the 36 below;
      *   - the bot-http branch needs no signature: the Bot API is HTTP, not TL.
+     *
+     * 34 AND 36 ARE BOTH TRUE, AND THIS IS THE ONLY PLACE THEY ARE TOLD APART.
+     * `describe()` below states the 36; this method states the 34. They are
+     * different questions and the difference is exactly `initConnection` and
+     * `invokeWithLayer`, the two envelopes the client hand-builds: real
+     * constructors that serialize on every call, so this method answers TRUE
+     * for them, while `MethodRegistry::isCallable()` answers FALSE because a
+     * host still cannot dial them. Never quote one where the other belongs —
+     * that conflation is what made "34" read as the whole boundary.
+     * `tests/Schema/CatalogueBoundaryIsEnforcedTest` pins the relationship,
+     * so a schema update cannot quietly move either figure.
      *
      * A constructor TYPE (`userProfilePhoto`, `auth.sentCode`) is catalogued as
      * a type, not a function, and answers false — you cannot call a type.
@@ -173,16 +188,34 @@ final class Methods
         //    - 'bot-http'  — the Bot API is a JSON/HTTP endpoint. Nothing is
         //      TL-encoded, so a catalogued entry is callable as it stands.
         //    - 'mtproto'   — the call IS TL-encoded, so the mirror must hold
-        //      an encodable signature. 36 catalogued methods have none, in
-        //      three families with three different causes — 23 that do not
-        //      exist at the wire's layer 227 at all (9 `communities.*`,
-        //      8 `ephemeral.*`, 3 `auth.*FirebasePnv*`, 3 `messages.*`), 11
-        //      generic request envelopes the client hand-builds and a host
-        //      cannot dial, and 2 handshake service requests. All 36 fail
+        //      an encodable signature.
+        //
+        //      TWO HONEST COUNTS, and conflating them is how this comment once
+        //      said "36 catalogued methods have none" — which is false, because
+        //      36 is the DIAL count and this is the ENCODE count:
+        //        * 36 methods a host cannot DIAL BY NAME, in three families with
+        //          three different causes — 23 absent from the wire's layer 227
+        //          entirely (9 `communities.*`, 8 `ephemeral.*`, 3
+        //          `auth.*FirebasePnv*`, 3 `messages.*`), 11 generic request
+        //          envelopes the client hand-builds, 2 handshake service
+        //          requests.
+        //        * 34 methods that cannot be SERIALISED at all.
+        //      The delta is exactly `invokeWithLayer` and `initConnection`: real
+        //      constructors the client hand-builds on every call, so they DO
+        //      serialise, while a host still cannot dial them by name. Both
+        //      numbers are now asserted against each other by
+        //      tests/Schema/CatalogueBoundaryIsEnforcedTest.php, so a schema
+        //      change that moves either one fails here rather than in prose.
+        //      The families below describe the DIAL set; of those 36, all 34
+        //      unserialisable ones fail
         //      here, on the same gate Client::assertEncodable() applies
         //      before it dials. Ask WireSchemaCoverage::unsupported() for the
         //      live list, or run `teleframe:schema-audit`; do not transcribe
         //      these numbers, they have been wrong in four places.
+        //      tests/Schema/CatalogueBoundaryIsEnforcedTest re-derives all
+        //      three families from the committed sources, pins every name, and
+        //      checks the boundary numbers quoted in prose — so a schema update
+        //      that moves any of these fails instead of rotting.
         $signature = '';
         $crc32 = 0;
         if ($entry->api === 'mtproto') {
