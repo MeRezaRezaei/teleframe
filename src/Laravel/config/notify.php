@@ -178,35 +178,42 @@ return [
     ],
 
     /*
-    | DEAD (dead-config audit 2026-09-27: BOTH keys read by NOTHING).
+    | WIRED (dead-config audit 2026-09-27; both keys were DEAD until then).
     |
-    | This comment used to read "Schedule seam: 'null' (off — probe only) or
+    | These two used to read "Schedule seam: 'null' (off — probe only) or
     | 'temporal' (wave 2). The gap watchdog (backup heartbeat no-show) lands
-    | on this seam." The seam exists; these keys do not reach it.
-    | src/Laravel/NotifyServiceProvider.php:126 binds
-    | teleclient.notify.schedules to `new NullSchedulePublisher` in a closure
-    | that reads no config, so TELEFRAME_NOTIFY_SCHEDULES=temporal changes
-    | nothing and nothing reads schedules_dsn.
+    | on this seam" — and the seam existed, but these keys did not reach it:
+    | src/Laravel/NotifyServiceProvider.php bound teleclient.notify.schedules
+    | to `new NullSchedulePublisher` in a closure that read no config, so
+    | TELEFRAME_NOTIFY_SCHEDULES=temporal changed nothing and nothing read
+    | schedules_dsn.
     |
-    | The watchdog is NOT stranded by this — StoreBackupServiceProvider
-    | schedules `teleframe:notify watch --check` on Laravel's scheduler
-    | (StoreBackupServiceProvider.php:620, hourly), which is why the no-show
-    | check works today. It simply does not go through Temporal.
+    | Both are now read by NotifyServiceProvider, at RESOLVE time, with the
+    | same posture as the two wirings Cycle 19 already fixed
+    | (teleframe.app.schedules, teleframe.store.backup.schedule.publisher):
+    |   'null'      the shipped default → NullSchedulePublisher, and install()
+    |               honestly reports 'skipped'. Unchanged: a package that arms
+    |               a recurring no-show check on install is a surprise, and
+    |               that ruling is in the ledger.
+    |   'temporal'  a host-bound TemporalScheduleClient WINS verbatim; else
+    |               TemporalClientResolver builds the package's own SDK-backed
+    |               client from the DSN below; with neither it REFUSES HERE by
+    |               name, naming temporal/sdk. It never degrades to 'null'.
+    |   else        LOUD RuntimeException at resolve time.
     |
-    | Same defect, same fix site as teleframe.tstore.schedules: Cycle 19
-    | wired teleframe.app.schedules and teleframe.store.backup.schedule.
-    | publisher; these two rows and the three tstore ones were left behind.
+    | This seam only decides whether the no-show check goes through TEMPORAL.
+    | The check is NOT stranded either way: StoreBackupServiceProvider
+    | registers `teleframe:notify watch --check` on Laravel's own scheduler,
+    | hourly, which is why the no-show check works with this key at 'null'.
     |
-    | TO WIRE (outstanding, provider-side):
-    |   src/Laravel/NotifyServiceProvider.php:126 — read
-    |   teleframe.notify.schedules, return TemporalSchedulePublisher for
-    |   'temporal' (dsn below) and refuse loudly outside null|temporal,
-    |   mirroring StoreBackupServiceProvider::registerSchedules().
-    |   src/Teleframe/Store/Schedules/NullSchedulePublisher.php:29 — until
-    |   wired, its refusal must not name a key that does nothing.
+    | The task queue is the publisher's literal 'default' and is NOT a key
+    | here: reading an undeclared one is the defect the app wiring had to undo.
+    | Bind your own client for a different queue.
     */
     'schedules' => env('TELEFRAME_NOTIFY_SCHEDULES', 'null'),
-    // DEAD — read by nothing (the seam is hardcoded off; see above).
+    /* WIRED — read by the 'temporal' branch above and handed to the Temporal
+       client as the FRONTEND address. Nothing in this package dials it; the
+       resolved client does. */
     'schedules_dsn' => env('TELEFRAME_NOTIFY_TEMPORAL_DSN', '127.0.0.1:7233'),
 
     /*

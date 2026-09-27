@@ -273,8 +273,29 @@ final class StoreBackupServiceProvider extends ServiceProvider
     }
 
     /**
+     * THE MASTER SWITCH, READ ONCE, HONESTLY.
+     *
+     * teleframe.store.backup.enabled used to be read at two sites and folded
+     * into `enabled = master || schedule.enabled`; the callers then gated on
+     * `! enabled || ! schedule.enabled` (backupWatchSource) and on
+     * `! enabled` (scheduleBackupWatchdogCheck). `!(A||B) || !B` is `!B`, so
+     * the master term was ABSORBED: with the shipped schedule.enabled=true,
+     * TELEFRAME_STORE_BACKUP_ENABLED=false skipped nothing. The key WAS read,
+     * which is why grep called it healthy — the class a grep cannot see.
+     *
+     * There is now ONE reader of this key, it returns the key's own value, and
+     * both call sites gate on it. It stays AND, never OR: `false` must be able
+     * to turn the module's watchdog OFF, and `A || B` is the shape that cannot
+     * do that.
+     */
+    private static function masterEnabled(ConfigRepository $config): bool
+    {
+        return (bool) ($config->get('teleframe.store.backup.enabled') ?? false);
+    }
+
+    /**
      * The DERIVED 'backup' registration: topic ⇒ expect-every, read fresh on
-     * every check() (design §5). Gated by the master switch + the schedule
+     * every check() (design §5). Gated by the master switch AND the schedule
      * switch, and the expect window is interval ×
      * watchdog_expect_multiplier with a 3600 s floor (fresh-install grace) —
      * at the shipped multiplier of 2 this is exactly
@@ -286,11 +307,9 @@ final class StoreBackupServiceProvider extends ServiceProvider
     private static function backupWatchSource(ConfigRepository $config): \Closure
     {
         return static function () use ($config): array {
-            $enabled = (bool) ($config->get('teleframe.store.backup.enabled') ?? false)
-                || (bool) ($config->get('teleframe.store.backup.schedule.enabled') ?? false);
             $scheduled = (bool) ($config->get('teleframe.store.backup.schedule.enabled') ?? false);
 
-            if (! $enabled || ! $scheduled) {
+            if (! self::masterEnabled($config) || ! $scheduled) {
                 return [];
             }
 
@@ -573,6 +592,7 @@ final class StoreBackupServiceProvider extends ServiceProvider
                 watchdog: $app->make(BackupSupport::WATCHDOG_KEY),
                 passphrase: (string) ($targetConfig['passphrase'] ?? ''),
                 bucket: $bucket,
+                spoolDir: (string) ($config->get('teleframe.store.backup.spool_dir') ?? ''),
             );
         });
     }
@@ -591,9 +611,13 @@ final class StoreBackupServiceProvider extends ServiceProvider
      * least hourly) so an overdue heartbeat is caught inside its own window
      * for a daily dump, and never polled faster than hourly.
      *
-     * Deliberately NOT gated on the schedule publisher driver: Temporal is
-     * off by default and the owner's example must not depend on a Temporal
-     * install. A host WITH Temporal maps the
+     * Deliberately gated on the MASTER switch alone, not on
+     * `master || schedule.enabled`: the check is what notices a MISSING dump,
+     * and a host whose publisher is 'null' dumps from cron (the shipped
+     * one-line-cron posture) while still wanting the no-show alert — so
+     * schedule.enabled must not decide this. The master switch does, and
+     * `false` now genuinely silences it (it did not before: see
+     * masterEnabled()). A host WITH Temporal maps the
      * `teleclient.notify.check-no-show` activity onto the same command; a
      * host without any scheduler runs `php artisan teleframe:notify watch
      * --check` from cron. Registered as the command STRING (not a closure),
@@ -605,9 +629,7 @@ final class StoreBackupServiceProvider extends ServiceProvider
         /** @var ConfigRepository $config */
         $config = $this->app->make('config');
 
-        $enabled = (bool) ($config->get('teleframe.store.backup.enabled') ?? false)
-            || (bool) ($config->get('teleframe.store.backup.schedule.enabled') ?? false);
-        if (! $enabled) {
+        if (! self::masterEnabled($config)) {
             return;
         }
 

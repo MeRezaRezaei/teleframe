@@ -9,8 +9,10 @@ namespace MeRezaRezaei\Teleframe\App;
  * owns: a name (call id, unique within the app), an interval in seconds,
  * a catalog method (e.g. `messages.sendMessage`, or a Bot API method for
  * bot mode) and the params to invoke it with. Pure immutable data row;
- * AppCallSpec later composes it into the `app-call-{name}`
- * SchedulePublisher payload (design §5).
+ * AppCallSpec later composes it into the
+ * `app-call-{app}-{call}-{12-hex sha256(app . NUL . call)}` SchedulePublisher
+ * payload (design §5) — the key is a function of the (app, call) PAIR, not of
+ * this name alone, so two apps may both declare `status-ping`.
  *
  * Credentials ruling (AGENTS.md hard rule, design §5/§6): params carry
  * ids/usernames/peer refs ONLY — never session strings, auth keys or
@@ -21,7 +23,8 @@ final class AppCall
 {
     /**
      * @param  string  $name  call id, unique within the app
-     *                        (becomes the 'app-call-{name}' payload key)
+     *                        (one half of the
+     *                        'app-call-{app}-{call}-{digest}' payload key)
      * @param  int  $intervalSeconds  how often the call fires, seconds
      * @param  string  $method  catalog method name, e.g. 'messages.sendMessage'
      * @param  array<string, mixed>  $params  ids/usernames/peer refs ONLY —

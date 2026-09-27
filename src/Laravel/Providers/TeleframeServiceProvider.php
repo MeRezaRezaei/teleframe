@@ -84,7 +84,12 @@ use MeRezaRezaei\Teleframe\Store\ObjectManifest;
 use MeRezaRezaei\Teleframe\Store\Queue\AmqpUploadQueue;
 use MeRezaRezaei\Teleframe\Store\Queue\SyncUploadQueue;
 use MeRezaRezaei\Teleframe\Store\Queue\UploadQueueContract;
+use MeRezaRezaei\Teleframe\Store\ReferencePolicy;
 use MeRezaRezaei\Teleframe\Store\Schedules\NullSchedulePublisher;
+use MeRezaRezaei\Teleframe\Store\Schedules\SchedulePublisher;
+use MeRezaRezaei\Teleframe\Store\Schedules\TemporalClientResolver;
+use MeRezaRezaei\Teleframe\Store\Schedules\TemporalScheduleClient;
+use MeRezaRezaei\Teleframe\Store\Schedules\TemporalSchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\StoreService;
 use MeRezaRezaei\Teleframe\Store\TelegramStoreChannel;
 use MeRezaRezaei\Teleframe\Teleclient;
@@ -662,11 +667,87 @@ class TeleframeServiceProvider extends ServiceProvider
             throw new RuntimeException("unknown tstore queue driver \"{$driver}\" — expected sync|amqp.");
         });
 
-        // Schedules seam (W8): null by default — probe-only until a host
-        // rebinds a real SchedulePublisher (Temporal default in config).
-        $this->app->singleton(TstoreCommand::SCHEDULES_KEY, static fn () => new NullSchedulePublisher);
+        // Schedules seam: 'null' (the shipped default — probe-only) or
+        // 'temporal', READ FROM teleframe.tstore.schedules. This used to be a
+        // zero-arg `static fn () => new NullSchedulePublisher`, so the key (and
+        // schedules_dsn / schedules_namespace beside it) was declared,
+        // documented and read by nothing. Same defect Cycle 19 already fixed
+        // for teleframe.app.schedules and
+        // teleframe.store.backup.schedule.publisher; tstore and notify were the
+        // rows left behind. Posture is identical to those two wirings: a
+        // host-bound client WINS verbatim, else TemporalClientResolver hands
+        // back the package's own SDK-backed client, and with neither the
+        // resolver refuses HERE at resolve time by name — never a silent
+        // degrade to NullSchedulePublisher, which would report 'skipped'
+        // while the host believes its tstore jobs recurred.
+        //
+        // (Cycle 19 also removed these keys from NullSchedulePublisher's
+        // refusal text rather than wiring them, which was right at the time.
+        // The text is in Store\Schedules\ and is not this slice's to edit; what
+        // is enforced from here is that it never names a key nothing reads.)
+        //
+        // DEFAULT STAYS 'null': arming recurring jobs the moment a package is
+        // installed is a surprise, and that ruling is already in the ledger.
+        $this->app->singleton(TstoreCommand::SCHEDULES_KEY, static function ($app) use ($config): SchedulePublisher {
+            $driver = (string) ($config->get('teleframe.tstore.schedules') ?? 'null');
+
+            if ($driver === 'null') {
+                return new NullSchedulePublisher;
+            }
+
+            if ($driver === 'temporal') {
+                $dsn = (string) ($config->get('teleframe.tstore.schedules_dsn') ?? '127.0.0.1:7233');
+                $namespace = (string) ($config->get('teleframe.tstore.schedules_namespace') ?? 'default');
+
+                // The RESOLVER is container-resolved when the host binds one, so
+                // a host (or a test) controls SDK availability deterministically;
+                // the default instance builds the SDK-backed client when
+                // temporal/sdk is installed and refuses by name when it is not.
+                // Environment-shaped behaviour must never decide what a test
+                // asserts (CI has no ext-grpc).
+                $resolver = $app->bound(TemporalClientResolver::class)
+                    ? $app->make(TemporalClientResolver::class)
+                    : new TemporalClientResolver;
+
+                // The namespace is the resolver's OWN second argument — it
+                // becomes the Temporal accounting namespace the SDK client is
+                // built with. Handing it over here is what makes this key live;
+                // passing the DSN alone is what left it dead.
+                $client = $app->bound(TemporalScheduleClient::class)
+                    ? $app->make(TemporalScheduleClient::class)
+                    : $resolver->resolve($dsn, $namespace);
+
+                return new TemporalSchedulePublisher(
+                    dsn: $dsn,
+                    client: $client,
+                    // The task queue is the LITERAL 'default', not a config
+                    // read: teleframe.tstore.schedules_task_queue is not a
+                    // declared key, and reading an undeclared one is the exact
+                    // defect the app wiring had to undo (AppServiceProvider
+                    // :229). A host that needs a different queue binds its own
+                    // TemporalScheduleClient, which wins verbatim above.
+                    taskQueue: 'default',
+                );
+            }
+
+            throw new RuntimeException(
+                "unknown tstore schedule driver \"{$driver}\" — expected null|temporal."
+            );
+        });
 
         $this->app->singleton(TstoreCommand::SERVICE_KEY, static function ($app) use ($config): StoreService {
+            // The RECLAIM POSTURE, read once here and handed to the ctor so
+            // every reclaimLocal() and every read path inherits it.
+            // ReferencePolicy::fromString() is the single place the three
+            // postures are named, and it refuses an unrecognised value LOUDLY
+            // (InvalidArgumentException naming the valid three) — never a
+            // silent fall back to retain-local, which would hide a typo from an
+            // operator who believes it is reclaiming disk. Unset/blank means
+            // retain-local, so the shipped default is the inert one.
+            $referencePolicy = ReferencePolicy::fromString(
+                $config->get('teleframe.tstore.reference_policy')
+            );
+
             return new StoreService(
                 accountId: (int) ($config->get('teleframe.tstore.account_id') ?? 0),
                 channelFactory: $app->make(TstoreCommand::CHANNEL_FACTORY_KEY),
@@ -678,6 +759,7 @@ class TeleframeServiceProvider extends ServiceProvider
                 // 2097152000 bytes (1.953125 GiB); true => PREMIUM_CAP =
                 // 4194304000 bytes (3.90625 GiB). Not a 4 GiB cap.
                 premium: (bool) ($config->get('teleframe.tstore.premium') ?? false),
+                referencePolicy: $referencePolicy,
             );
         });
     }

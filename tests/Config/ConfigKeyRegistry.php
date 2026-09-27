@@ -21,6 +21,9 @@ namespace MeRezaRezaei\Teleframe\Tests\Config;
  *   READ_BUT_IGNORED  — read, then absorbed by boolean algebra or discarded,
  *                       so it is still a promise the code does not keep.
  *                       Grep finds the reader and calls it healthy.
+ *                       NOW EMPTY: the audit's one instance
+ *                       (store.backup.enabled) was fixed. The class is kept
+ *                       because the class itself is the finding.
  *   DEAD              — declared, documented, read by nothing.
  *   READ_CONDITIONAL  — read only on a posture the config file cannot itself
  *                       select (a row the reader only reaches when a sibling
@@ -31,6 +34,13 @@ namespace MeRezaRezaei\Teleframe\Tests\Config;
  * here fails DeclaredKeyCoverageTest — that is the rot guard for the AUDIT.
  * A key here that has since gained a reader fails DeadKeyRegressionTest —
  * that is the rot guard for the CLASSIFICATION.
+ *
+ * WHAT CHANGED 2026-09-27 (the audit's own follow-up pass): 11 DEAD -> 5,
+ * 1 READ-BUT-IGNORED -> 0, 131 READ -> 139, declared surface 148 -> 149.
+ * Eight keys were wired (six schedules, spool_dir, backup.enabled) and one
+ * was ADDED (tstore.reference_policy) — the cold-copy posture shipped by
+ * f5628079 was unreachable from config until this pass. The five that remain
+ * DEAD are the Redis wire keys, kept dead ON PURPOSE: see DEAD's docblock.
  */
 final class ConfigKeyRegistry
 {
@@ -52,7 +62,7 @@ final class ConfigKeyRegistry
     public const CLASS_READ_CONDITIONAL = 'READ-CONDITIONAL';
 
     /**
-     * READ — 131 keys, each with a proven reader.
+     * READ — 139 keys, each with a proven reader.
      *
      * @var list<string>
      */
@@ -105,6 +115,8 @@ final class ConfigKeyRegistry
         'teleframe.notify.queue_connection',
         'teleframe.notify.queue_fallback',
         'teleframe.notify.queue_name',
+        'teleframe.notify.schedules',
+        'teleframe.notify.schedules_dsn',
         'teleframe.notify.topics',
         'teleframe.passport.account_id',
         'teleframe.passport.allowed_types',
@@ -151,6 +163,7 @@ final class ConfigKeyRegistry
         'teleframe.store.backup.database.socket',
         'teleframe.store.backup.database.tables',
         'teleframe.store.backup.database.user',
+        'teleframe.store.backup.enabled',
         'teleframe.store.backup.queue',
         'teleframe.store.backup.schedule.dsn',
         'teleframe.store.backup.schedule.enabled',
@@ -158,6 +171,7 @@ final class ConfigKeyRegistry
         'teleframe.store.backup.schedule.publisher',
         'teleframe.store.backup.schedule.task_queue',
         'teleframe.store.backup.schedule.watchdog_expect_multiplier',
+        'teleframe.store.backup.spool_dir',
         'teleframe.store.backup.target.account_id',
         'teleframe.store.backup.target.bucket',
         'teleframe.store.backup.target.passphrase',
@@ -185,13 +199,37 @@ final class ConfigKeyRegistry
         'teleframe.tstore.peer_target',
         'teleframe.tstore.premium',
         'teleframe.tstore.queue',
+        'teleframe.tstore.reference_policy',
+        'teleframe.tstore.schedules',
+        'teleframe.tstore.schedules_dsn',
+        'teleframe.tstore.schedules_namespace',
         'teleframe.user_session',
         'teleframe.vault.default_account',
         'teleframe.webhook_secret',
     ];
 
     /**
-     * DEAD — 11 keys. Read by nothing, anywhere in src/ or bin/.
+     * DEAD — 5 keys. Read by nothing, anywhere in src/ or bin/.
+     *
+     * THE FIVE THAT REMAIN ARE A DELIBERATE RULING, NOT AN OVERSIGHT. They
+     * name the core layer's Redis wire keys, and AGENTS.md declares those
+     * opaque state: "do not rename tg:stream:updates / group teleclient /
+     * tg:bus:routes / DL / reload channel (forward compat with the archived
+     * teleclient)". The code reads StreamSchema::* and
+     * ChannelRegistry::PREFIX_STORE as class constants, so the values are
+     * owned by the class that defines them, NOT by a config row that a host
+     * may repoint at its own Redis.
+     *
+     * That distinction is the point. A config key here is not a tuning knob,
+     * it is a way to make this package speak a DIFFERENT wire protocol to a
+     * DIFFERENT broker than every other teleframe process in the same host
+     * speaks — including the archived teleclient, whose state is still in
+     * that Redis and must stay readable. So "just wire it" would be a
+     * compatibility break dressed as a feature: the honest states are
+     * (a) leave the keys declared and honestly labelled inert (today), or
+     * (b) remove them, which is a breaking config change.
+     * Wiring them is the one option that is not on the table without an
+     * explicit decision, and it is left for whoever owns the wire layer.
      *
      * @var list<string>
      */
@@ -200,30 +238,30 @@ final class ConfigKeyRegistry
         'teleframe.bus.redis_client',
         'teleframe.bus.reload_channel',
         'teleframe.bus.stream',
-        'teleframe.notify.schedules',
-        'teleframe.notify.schedules_dsn',
-        'teleframe.store.backup.spool_dir',
         'teleframe.tstore.bucket_prefix',
-        'teleframe.tstore.schedules',
-        'teleframe.tstore.schedules_dsn',
-        'teleframe.tstore.schedules_namespace',
     ];
 
     /**
-     * READ-BUT-IGNORED — 1 key. The class a grep cannot see.
+     * READ-BUT-IGNORED — 0 keys.
      *
-     * teleframe.store.backup.enabled is read at two sites, and both fold it
-     * into `master || schedule.enabled` and then gate on
-     * `! enabled || ! scheduled`. That expression simplifies to
-     * `! schedule.enabled`: the master term is ABSORBED. With the shipped
-     * default schedule.enabled=true, the master switch can never turn
-     * anything off. Read, then discarded — a promise the code does not keep.
+     * WAS ONE: teleframe.store.backup.enabled. It was read at two sites and
+     * both folded it into `master || schedule.enabled` and then gated on
+     * `! enabled || ! scheduled`, which simplifies to `! schedule.enabled` —
+     * the master term was ABSORBED, so with the shipped schedule.enabled=true
+     * the key could never turn anything off. The class a grep cannot see.
+     *
+     * FIXED 2026-09-27: the provider now has one reader
+     * (StoreBackupServiceProvider::masterEnabled()) and both call sites gate on
+     * its value with AND. It is READ, and
+     * tests/Config/BackupMasterSwitchTest.php now FAILS if the `||` ever comes
+     * back — the guard was inverted along with the code, deliberately.
+     *
+     * Kept as a named class (not deleted) because the class itself is the
+     * finding, and a future key can join it. The empty list is the signal.
      *
      * @var list<string>
      */
-    public const READ_BUT_IGNORED = [
-        'teleframe.store.backup.enabled',
-    ];
+    public const READ_BUT_IGNORED = [];
 
     /**
      * READ-CONDITIONAL — 5 keys, reachable only on a posture the reader

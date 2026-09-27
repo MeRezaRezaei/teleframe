@@ -24,9 +24,18 @@ namespace MeRezaRezaei\Teleframe\Store\Backup;
  *    and just drops the ledger. Idempotent.
  *
  * Default dir: '' resolves to sys_get_temp_dir()/teleframe-dumps — the
- * config-free fallback; the Laravel provider passes the host
- * storage/framework/teleframe-dumps dir when configured (design §3:
- * "DumpWorkspace default dir = teleframe.store.backup.spool_dir").
+ * config-free fallback. A non-empty $dir is used verbatim (trailing
+ * separators trimmed), and that is where teleframe.store.backup.spool_dir
+ * arrives: the provider passes it to DatabaseBackupService, which hands it
+ * here, so a host can spool its dumps on its own volume instead of system temp
+ * (design §3: "DumpWorkspace default dir = teleframe.store.backup.spool_dir"
+ * — the DEFAULT, not the only source).
+ *
+ * The directory is NEVER resolved or created at construction: dir() is pure
+ * string work and only spool() calls mkdir. A workspace is therefore
+ * constructible with no container, no config and no filesystem touched
+ * (standalone-smoke gate), and a spool_dir that cannot be made 0700 fails
+ * loud at the first dump, not at wiring.
  *
  * Vault-scope: tempnam already creates 0600 files; the directory is
  * created 0700; the config-free path contains nothing secret, and

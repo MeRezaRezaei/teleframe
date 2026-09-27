@@ -122,14 +122,19 @@ final class DeclaredKeyCoverageTest extends TestCase
     /**
      * The counts are asserted so a mass deletion from the registry cannot pass
      * as "the audit shrank to fit". 2026-09-27: 148 declared keys =
-     * 131 READ + 11 DEAD + 1 READ-BUT-IGNORED + 5 READ-CONDITIONAL.
+     * 131 READ + 11 DEAD + 1 READ-BUT-IGNORED + 5 READ_CONDITIONAL.
+     *
+     * 2026-09-27 (follow-up pass): the eight dead/ignored keys were wired and
+     * one was added, so 149 declared keys = 139 READ + 5 DEAD +
+     * 0 READ-BUT-IGNORED + 5 READ_CONDITIONAL. The five that stay DEAD are the
+     * Redis wire keys, a deliberate ruling recorded in ConfigKeyRegistry::DEAD.
      */
     public function test_the_registry_still_covers_the_whole_declared_surface(): void
     {
-        self::assertCount(148, ConfigKeyRegistry::declaredKeys());
-        self::assertCount(131, ConfigKeyRegistry::READ);
-        self::assertCount(11, ConfigKeyRegistry::DEAD);
-        self::assertCount(1, ConfigKeyRegistry::READ_BUT_IGNORED);
+        self::assertCount(149, ConfigKeyRegistry::declaredKeys());
+        self::assertCount(139, ConfigKeyRegistry::READ);
+        self::assertCount(5, ConfigKeyRegistry::DEAD);
+        self::assertCount(0, ConfigKeyRegistry::READ_BUT_IGNORED);
         self::assertCount(5, ConfigKeyRegistry::READ_CONDITIONAL);
     }
 

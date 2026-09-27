@@ -87,12 +87,16 @@ final class DeadKeyRegressionTest extends TestCase
             ."\nor remove it deliberately and update this test — do not leave it dead."
         );
 
-        self::assertContains(
-            'src/Laravel/StoreBackupServiceProvider.php:331',
-            $readers,
-            'teleframe.store.backup.queue is read somewhere other than the documented'
-            ."\nsite (StoreBackupServiceProvider.php:331). Re-verify that the binding still"
-            ."\nwins by provider order before trusting the ledger ruling."
+        // The reader must sit INSIDE registerUploadQueue(). This used to be
+        // pinned to a hardcoded ':331', which is the third time an unrelated
+        // edit to this provider would have broken a test about a DIFFERENT
+        // key's wiring — a line number is not an invariant, the method is.
+        self::assertNotSame(
+            [],
+            array_values(array_intersect($readers, self::readersInside('StoreBackupServiceProvider', 'registerUploadQueue'))),
+            'teleframe.store.backup.queue is read somewhere other than'
+            ."\nStoreBackupServiceProvider::registerUploadQueue(). Re-verify that the"
+            ."\nbinding still wins by provider order before trusting the ledger ruling."
         );
 
         self::assertNotContains(
@@ -100,6 +104,50 @@ final class DeadKeyRegressionTest extends TestCase
             ConfigKeyRegistry::DEAD,
             'teleframe.store.backup.queue is wired; it must not be classified DEAD.'
         );
+    }
+
+    /**
+     * Reader sites that fall inside one named method of one provider file.
+     *
+     * @return list<string>
+     */
+    private static function readersInside(string $file, string $method): array
+    {
+        $path = ConfigKeyRegistry::repoRoot().'/src/Laravel/'.$file.'.php';
+        $lines = file($path);
+        if ($lines === false) {
+            return [];
+        }
+
+        $start = null;
+        $end = null;
+        foreach ($lines as $i => $line) {
+            if ($start === null && str_contains($line, 'function '.$method.'(')) {
+                $start = $i;
+
+                continue;
+            }
+            // The method body ends at the next line that closes it: the first
+            // `    }` at the method's own indentation. String work, no regex.
+            if ($start !== null
+                && $i > $start
+                && str_starts_with($line, '    }')) {
+                $end = $i;
+
+                break;
+            }
+        }
+
+        if ($start === null || $end === null) {
+            return [];
+        }
+
+        $sites = [];
+        for ($i = $start; $i <= $end; $i++) {
+            $sites[] = 'src/Laravel/'.$file.'.php:'.($i + 1);
+        }
+
+        return $sites;
     }
 
     /**

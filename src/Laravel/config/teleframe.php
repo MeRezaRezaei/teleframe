@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use MeRezaRezaei\Teleframe\Bus\StreamSchema;
 use MeRezaRezaei\Teleframe\Schema\Generator\SchemaRegenerator;
+use MeRezaRezaei\Teleframe\Store\ReferencePolicy;
 
 /*
  * teleframe configuration.
@@ -491,9 +492,10 @@ return [
     |   TELEFRAME_TSTORE_PEER_TARGET to a JSON object for this.
     | - queue: 'sync' (inline) or 'amqp' (ext-amqp, durable tstore.upload);
     |   enqueue defers uploads to `teleframe:tstore work`.
-    | - schedules: 'null' (off) or 'temporal' (127.0.0.1:7233 default ns).
-    |   DEAD TODAY — see the comment on the key itself: the seam is
-    |   hardcoded to NullSchedulePublisher.
+    | - schedules: 'null' (the shipped default — probe only) or 'temporal'
+    |   (127.0.0.1:7233, default namespace). READ as of the dead-config audit
+    |   2026-09-27; it was declared, documented and read by nothing until then.
+    |   See the comment on the key itself for the refusal posture.
     */
     'tstore' => [
         'account_id' => (int) env('TELEFRAME_TSTORE_ACCOUNT', 0),
@@ -534,50 +536,95 @@ return [
             'user' => env('TELEFRAME_TSTORE_AMQP_USER', ''),
             'password' => env('TELEFRAME_TSTORE_AMQP_PASSWORD', ''),
         ],
-        /* DEAD (dead-config audit 2026-09-27: all three read by NOTHING).
-           The tstore schedule seam is hardcoded off:
-           TeleframeServiceProvider.php:667 binds
-           teleclient.tstore.schedules to `new NullSchedulePublisher` with a
-           closure that takes no config at all. So
-           TELEFRAME_TSTORE_SCHEDULES=temporal changes nothing, and there is
-           no reader for the DSN or the namespace.
+        /* WIRED (dead-config audit 2026-09-27; these three keys were DEAD
+           until then). The tstore schedule seam used to be hardcoded off:
+           TeleframeServiceProvider.php bound teleclient.tstore.schedules to
+           `new NullSchedulePublisher` in a closure that took no config at all,
+           so TELEFRAME_TSTORE_SCHEDULES=temporal changed nothing and nothing
+           read the DSN or the namespace.
 
-           WORSE, the module tells the user to set it: the NullSchedulePublisher
-           refusal message names `teleframe.tstore.schedules=temporal` and
-           `teleframe.tstore.schedules_dsn`
-           (src/Teleframe/Store/Schedules/NullSchedulePublisher.php:29) — an
-           instruction that cannot work. That is the dead-config class at its
-           worst: the promise reaches the operator's terminal.
+           (This block used to add that NullSchedulePublisher's refusal message
+           told the operator to set this key. It no longer does — Cycle 19
+           removed that mention rather than wiring the key, which was the right
+           call then. The message is in Store\Schedules\, not this slice, and
+           it is left as Cycle 19 left it; what is enforced from here is the
+           invariant that it never names a key nothing reads —
+           tests/Config/SchedulesDriverWiringTest.php.)
 
-           This is the SAME defect Cycle 19 already fixed twice, for
-           teleframe.app.schedules (AppServiceProvider.php:217) and
-           teleframe.store.backup.schedule.publisher
-           (StoreBackupServiceProvider.php:379). tstore and notify were the
-           two rows left behind.
+           All three are now read by TeleframeServiceProvider, at RESOLVE time
+           (deferred — nothing dials at boot, the smoke gate boots no
+           container). Posture, identical to the two wirings Cycle 19 already
+           fixed (teleframe.app.schedules and
+           teleframe.store.backup.schedule.publisher):
+             'null'      the shipped default → NullSchedulePublisher, and
+                         install() honestly reports 'skipped'. UNCHANGED: a
+                         package that starts arming recurring jobs the moment
+                         it is installed is a surprise, and that ruling is in
+                         the ledger.
+             'temporal'  a host-bound TemporalScheduleClient WINS verbatim;
+                         else TemporalClientResolver builds the package's own
+                         SDK-backed client from schedules_dsn +
+                         schedules_namespace; with neither it REFUSES HERE, by
+                         name, naming temporal/sdk. It never degrades to
+                         'null', because a host that believes its jobs recur
+                         while the publisher says 'skipped' is the worst
+                         available failure available.
+             anything    LOUD RuntimeException at resolve time.
+             else
 
-           TO WIRE (outstanding, provider-side):
-             src/Laravel/Providers/TeleframeServiceProvider.php:667 — read
-               teleframe.tstore.schedules, return TemporalSchedulePublisher for
-               'temporal' (dsn + namespace) and refuse loudly for anything
-               outside null|temporal, mirroring StoreBackupServiceProvider::
-               registerSchedules() and its TemporalClientResolver.
-             src/Laravel/Providers/TeleframeServiceProvider.php:126 in
-               NotifyServiceProvider — same for teleframe.notify.schedules.
-             src/Teleframe/Store/Schedules/NullSchedulePublisher.php:29 — until
-               wired, the message must not instruct the user to set a key that
-               does nothing.
-           Removed rather than left dead? No: these are a documented design
-           capability, not an accidental leftover, so the honest state is
-           "declared, not yet wired, with the wiring site named". */
+           The task queue is the publisher's literal 'default' and is NOT a
+           key here: reading an undeclared one is the defect this file's
+           sibling wiring had to undo (AppServiceProvider::registerSchedules()).
+           Bind your own client for a different queue. */
         'schedules' => env('TELEFRAME_TSTORE_SCHEDULES', 'null'),
-        // DEAD — read by nothing (the seam is hardcoded off; see above).
+        /* WIRED — read by the 'temporal' branch above and handed to the
+           Temporal client as the FRONTEND address. Nothing in this package
+           dials it; the resolved client does. */
         'schedules_dsn' => env('TELEFRAME_TSTORE_TEMPORAL_DSN', '127.0.0.1:7233'),
-        // DEAD — read by nothing (see above).
+        /* WIRED — the Temporal ACCOUNTING NAMESPACE, and the resolver's own
+           second argument: it becomes the namespace the SDK client is built
+           with (ClientOptions::withNamespace). Default 'default', which is
+           what the resolver assumes anyway; set it when your Temporal cluster
+           namespaces accounts. Ignored when a host binds its own client, since
+           that client already carries its namespace. */
         'schedules_namespace' => env('TELEFRAME_TSTORE_TEMPORAL_NAMESPACE', 'default'),
         // W9: optional live indexing — index media from data-channel updates
         // as they land (S3/S11). Off by default: reconciliation via the
         // `teleframe:tstore index` one-shot is always available and exact;
         // the listener is a promptness optimization for busy data channels.
         'listen' => (bool) env('TELEFRAME_TSTORE_LISTEN', false),
+
+        /* THE RECLAIM POSTURE — what the store is allowed to do to your local
+           disk. Read by TeleframeServiceProvider and handed to the
+           StoreService ctor, so every reclaimLocal() call and every read path
+           inherits it. Values (ReferencePolicy::fromString, which refuses
+           anything else LOUDLY by name):
+             retain-local               THE DEFAULT, and the point of shipping
+                                        it as the default: the store never
+                                        touches your filesystem. Byte-for-byte
+                                        the pre-cold-copy behaviour.
+             drop-local-after-index     frees a local file ONLY once a local
+                                        index row is proven durable. Never
+                                        before — that ordering is the class.
+             cold-remote-authoritative  the COLD posture: the remote (Telegram)
+                                        tier is the authority, the local index
+                                        is a rebuildable cache, and a local file
+                                        may be freed once the REMOTE document is
+                                        proven addressable with no local row
+                                        involved.
+
+           WHY THE DEFAULT IS NOT THE COLD ONE, and this is not a bug: a
+           package that starts unlinking a host's local files on install, on a
+           path reachable from a facade, a command and a reclaim loop, is a
+           decision no operator made. So the cold behaviour is NAMED and
+           opt-in. The honest cost: out of the box the store still retains
+           local files, so "delete it locally, it's still in Telegram" is not
+           true until you turn it on here.
+
+           'trust the remote' and 'delete the local copy' are SEPARATE
+           predicates (ReferencePolicy::trustsRemote() / reclaims()), and this
+           key sets BOTH at once only by naming one posture that means both.
+           Neither is ever inferred from the other. */
+        'reference_policy' => env('TELEFRAME_REFERENCE_POLICY', ReferencePolicy::RETAIN_LOCAL),
     ],
 ];

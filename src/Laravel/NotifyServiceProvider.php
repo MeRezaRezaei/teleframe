@@ -27,6 +27,9 @@ use MeRezaRezaei\Teleframe\Notify\SyncNotificationQueue;
 use MeRezaRezaei\Teleframe\Notify\Topic;
 use MeRezaRezaei\Teleframe\Store\Schedules\NullSchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\Schedules\SchedulePublisher;
+use MeRezaRezaei\Teleframe\Store\Schedules\TemporalClientResolver;
+use MeRezaRezaei\Teleframe\Store\Schedules\TemporalScheduleClient;
+use MeRezaRezaei\Teleframe\Store\Schedules\TemporalSchedulePublisher;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Psr\SimpleCache\CacheInterface;
@@ -121,9 +124,60 @@ final class NotifyServiceProvider extends ServiceProvider
             logger: $app->bound(LoggerInterface::class) ? $app->make(LoggerInterface::class) : new NullLogger,
         ));
 
-        // Schedule seam: null by default — probe-only until a host rebinds
-        // a real SchedulePublisher (Temporal adapter is wave 2).
-        $this->app->singleton(NotifyCommand::SCHEDULES_KEY, static fn (): SchedulePublisher => new NullSchedulePublisher);
+        // Schedule seam: 'null' (the shipped default — probe-only) or
+        // 'temporal', READ FROM teleframe.notify.schedules. This used to be a
+        // zero-arg `static fn (): SchedulePublisher => new NullSchedulePublisher`,
+        // so both keys beside it were declared, documented and read by nothing.
+        // Same posture, same reasoning and same refusal point as
+        // StoreBackupServiceProvider::registerSchedules() and the
+        // teleframe.app.schedules wiring: a host-bound client WINS verbatim,
+        // else TemporalClientResolver hands back the package's own SDK-backed
+        // client, and with neither the resolver refuses HERE, at resolve time,
+        // naming the package to install. Never a silent degrade to
+        // NullSchedulePublisher — that reports 'skipped' while the host
+        // believes its no-show watchdog recurs.
+        //
+        // Note the watchdog is NOT stranded either way: this provider's seam
+        // only decides whether the no-show check goes through TEMPORAL.
+        // StoreBackupServiceProvider separately registers
+        // `teleframe:notify watch --check` on Laravel's own scheduler, hourly.
+        $this->app->singleton(NotifyCommand::SCHEDULES_KEY, static function ($app) use ($config): SchedulePublisher {
+            $driver = (string) ($config->get('teleframe.notify.schedules') ?? 'null');
+
+            if ($driver === 'null') {
+                return new NullSchedulePublisher;
+            }
+
+            if ($driver === 'temporal') {
+                $dsn = (string) ($config->get('teleframe.notify.schedules_dsn') ?? '127.0.0.1:7233');
+
+                // Container-resolved when the host binds one, so a host or a
+                // test decides SDK availability deterministically rather than
+                // the environment (CI has no ext-grpc).
+                $resolver = $app->bound(TemporalClientResolver::class)
+                    ? $app->make(TemporalClientResolver::class)
+                    : new TemporalClientResolver;
+
+                $client = $app->bound(TemporalScheduleClient::class)
+                    ? $app->make(TemporalScheduleClient::class)
+                    : $resolver->resolve($dsn);
+
+                return new TemporalSchedulePublisher(
+                    dsn: $dsn,
+                    client: $client,
+                    // The literal 'default', not a config read:
+                    // teleframe.notify.schedules_task_queue is not a declared
+                    // key, and reading an undeclared one is the defect the app
+                    // wiring had to undo. A host needing another queue binds
+                    // its own TemporalScheduleClient, which wins verbatim.
+                    taskQueue: 'default',
+                );
+            }
+
+            throw new RuntimeException(
+                "unknown notify schedule driver \"{$driver}\" — expected null|temporal."
+            );
+        });
 
         // BotClient is NOT autowirable: its ctor takes a required `string
         // $botToken`, so without this binding `$app->make(NotificationSender

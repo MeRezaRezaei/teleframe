@@ -50,7 +50,7 @@ use MeRezaRezaei\Teleframe\Store\Schedules\SchedulePublisher;
  *     ]);
  *
  *     TelegramApp::list();                             // registry rows (a VIEW)
- *     TelegramApp::calls();                            // installSpec preview: app-call-status-ping
+ *     TelegramApp::calls();                            // installSpec preview: app-call-assistant-status-ping-ed8d7e00665c
  *     TelegramApp::installCalls();                     // hand it to the schedule seam
  *     TelegramApp::runCall('assistant', 'status-ping'); // invoke one call now (offline probe)
  *     TelegramApp::transport();                        // the raw resolved scope

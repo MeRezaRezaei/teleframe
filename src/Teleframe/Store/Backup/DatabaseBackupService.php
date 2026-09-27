@@ -39,7 +39,11 @@ use Throwable;
  * teleframe.store.backup.database.* and hands it in, and an explicit
  * target overrides it. Same for the bucket: the ctor's $bucket defaults to
  * '' → the config-free constant 'teleframe-backup:default' (design §7
- * bucket name); the provider passes the config-built name to override.
+ * bucket name); the provider passes the config-built name to override. And
+ * same again for the spool dir: the ctor's $spoolDir defaults to '' →
+ * DumpWorkspace's own sys_get_temp_dir()/teleframe-dumps fallback, while the
+ * provider passes teleframe.store.backup.spool_dir to override. The core
+ * still creates nothing until the first dump.
  *
  * RULING (mode + passphrase): sealed is the ONLY mode in the slice
  * (design §11 — config-merge refuses raw for non-owned peers; owned
@@ -79,6 +83,7 @@ final class DatabaseBackupService
         private readonly ?LoggerInterface $logger = null,
         private readonly ?string $passphrase = null,
         private readonly string $bucket = '',
+        private readonly string $spoolDir = '',
     ) {}
 
     /**
@@ -101,9 +106,16 @@ final class DatabaseBackupService
             );
         }
 
-        // Wave-1 vault-scope spool: default-constructed workspace; the
+        // Wave-1 vault-scope spool: the ctor-injected dir when the host
+        // configured one, else DumpWorkspace's own config-free fallback. The
         // dumpers spool into it and release() owns the file lifecycle.
-        $workspace = new DumpWorkspace;
+        //
+        // NOTHING IS RESOLVED OR CREATED HERE beyond the string handoff: the
+        // workspace only touches the filesystem on spool(), so an
+        // unconfigured install still constructs, and a configured path that
+        // cannot be made 0700 fails loud at the first dump rather than at
+        // construction.
+        $workspace = new DumpWorkspace($this->spoolDir);
 
         try {
             // 1. dump → seekable spool file (design §3: tempfile, never a pipe).
