@@ -705,15 +705,20 @@ $checks = [
             $runRefused = $e->getMessage();
         }
 
-        return count($types) === 4
+        return count($types) === 6
             && in_array('teleframe:tstore backup', $types, true)
             // BOTH no-show spellings: the notify seam and the backup seam
             // disagree on the string for the same work, so the worker serves
             // both. Serving one would leave the other seam's schedule dead.
             && in_array('teleclient.notify.check-no-show', $types, true)
             && in_array('teleframe.notify.check-no-show', $types, true)
+            // The two tstore maintenance types, which were KNOWN GAPs until a
+            // worker served them. A count that let them back out would make
+            // this gate pass over a schedule that ticks into nothing.
+            && in_array('teleframe:tstore prune', $types, true)
+            && in_array('teleframe:tstore sync', $types, true)
             && in_array('telegram.app.run-call echo health', $types, true)
-            && count(TemporalWorker::servedActivities()) === 3
+            && count(TemporalWorker::servedActivities()) === 5
             // No container, no server, no seam resolved.
             && $worker->resolver()->seams() === []
             // describe() must never read as proof that a tick fires.

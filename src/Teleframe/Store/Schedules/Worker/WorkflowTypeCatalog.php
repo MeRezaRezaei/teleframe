@@ -33,10 +33,15 @@ namespace MeRezaRezaei\Teleframe\Store\Schedules\Worker;
  *          'teleframe.notify.check-no-show' → SERVED (a SECOND spelling of the same
  *          work; the two producers disagree — @see self::CHECK_NO_SHOW_ALIAS)
  *        - src/Teleframe/Store/Schedules/StoreMaintenanceScheduleSpec.php:129,133
- *          'teleframe:tstore prune' / 'teleframe:tstore sync'  → DELIBERATELY UNSERVED, see
- *          self::ACKNOWLEDGED_UNSERVED. A test enumerates the producers from source and
- *          fails on any type that is neither served nor acknowledged, so a fifth
- *          producer cannot arm a type nothing implements and ship unnoticed.
+ *          'teleframe:tstore prune' / 'teleframe:tstore sync'  → SERVED. These two were
+ *          the whole content of self::ACKNOWLEDGED_UNSERVED — a KNOWN GAP, honestly
+ *          reported, and still a hole: `teleframe:tstore prune` is a local
+ *          argument-free `$cache->evict()` and `teleframe:tstore sync` is the dialog
+ *          walk the command already runs, so a worker had no reason to serve
+ *          neither. They are registered now (@see StorePruneWorkflow, StoreSyncWorkflow)
+ *          and the list is EMPTY — which is a stronger position than a populated
+ *          one, because a producer that arms an unserved type now has nothing to
+ *          hide behind. @see self::ACKNOWLEDGED_UNSERVED for why the mechanism stays.
  *
  *   2. TemporalWorker::register() registers a workflow handler for every type
  *      this catalog says is served — and only those.
@@ -66,6 +71,29 @@ final class WorkflowTypeCatalog
 
     /** The no-show watchdog check's workflow type (BackupScheduleSpec). */
     public const CHECK_NO_SHOW = 'teleclient.notify.check-no-show';
+
+    /**
+     * The hot-cache prune schedule's workflow type (StoreMaintenanceScheduleSpec).
+     *
+     * WAS A KNOWN GAP, NOW SERVED. This type and TSTORE_SYNC were the two
+     * entries ACKNOWLEDGED_UNSERVED carried, so arming them produced an honest
+     * "every tick will fail to start a workflow" — honest, and still a hole:
+     * `php artisan teleframe:tstore prune` is a real, local, argument-free
+     * `$cache->evict()`, and there was no reason a worker could not call it.
+     *
+     * @see StorePruneWorkflow
+     */
+    public const TSTORE_PRUNE = 'teleframe:tstore prune';
+
+    /**
+     * The registry sweep schedule's workflow type (StoreMaintenanceScheduleSpec).
+     *
+     * WAS A KNOWN GAP, NOW SERVED — the registry walk the spec describes
+     * (`StoreService::syncRegistry()`) is the same call the command makes.
+     *
+     * @see StoreSyncWorkflow
+     */
+    public const TSTORE_SYNC = 'teleframe:tstore sync';
 
     /**
      * The SECOND no-show workflow type — same work, different string.
@@ -121,16 +149,39 @@ final class WorkflowTypeCatalog
      * arm a schedule nothing implements and the only trace would be a status
      * line nobody reads.
      *
+     * IT IS EMPTY, AND THAT IS THE POINT. It held `teleframe:tstore prune` and
+     * `teleframe:tstore sync` until those two workflows were served; both are
+     * now fixed types. The MECHANISM stays, because an empty list is not the
+     * same property as a removed list:
+     *
+     *   - while it is empty, a producer that arms an unserved type fails
+     *     `every_schedule_type_the_tree_produces_is_served_or_acknowledged_as_a_known_gap`
+     *     on the commit that added it, with nothing acknowledged to hide behind;
+     *   - the branch that renders a KNOWN GAP reason is still reachable, through
+     *     the constructor's `$unserved` map, so the disclosure cannot rot into
+     *     untested code the next time a gap is recorded.
+     *
+     * Do NOT delete this constant because it is empty, and do not record a gap
+     * here to silence the producer test. Both turn the guard off.
+     *
      * @var array<string, string>
      */
-    private const ACKNOWLEDGED_UNSERVED = [
-        'teleframe:tstore prune' => 'tstore registry prune belongs to the store-maintenance seam '
-            .'(StoreMaintenanceScheduleSpec); that work is not reimplemented by this worker. '
-            .'Until a worker serves it, arm it only alongside your own.',
-        'teleframe:tstore sync' => 'tstore hot-cache sync belongs to the store-maintenance seam '
-            .'(StoreMaintenanceScheduleSpec); that work is not reimplemented by this worker. '
-            .'Until a worker serves it, arm it only alongside your own.',
-    ];
+    private const ACKNOWLEDGED_UNSERVED = [];
+
+    /**
+     * @param  array<string, string>  $unserved  extra KNOWN-unserved types, keyed by workflow
+     *                                           type, each with the reason to print. Merged over
+     *                                           self::ACKNOWLEDGED_UNSERVED, and it can only make the
+     *                                           disclosure LOUDER: an entry here keeps a type
+     *                                           unserved (see serves()) and attaches a reason. It
+     *                                           can never turn an unserved type into a served one, so
+     *                                           this seam cannot be used to lie about coverage — it
+     *                                           exists so the KNOWN-GAP branch stays exercisable
+     *                                           while the shipped list is empty.
+     */
+    public function __construct(
+        private readonly array $unserved = [],
+    ) {}
 
     /**
      * Is this type a KNOWN-uncovered producer rather than a stranger?
@@ -139,15 +190,27 @@ final class WorkflowTypeCatalog
      * the REASON differs, and saying "this seam is deliberately not served yet"
      * is more useful to an operator than a bare "not served", which reads like a
      * typo in the spec.
+     *
+     * Both maps are consulted, the instance's first: a recorded gap in either
+     * one makes the type a gap. Lookup walks the maps rather than indexing one,
+     * so an EMPTY shipped list is a first-class state here rather than something
+     * the code has to pretend is not empty.
      */
     public function acknowledgedUnservedReason(string $type): ?string
     {
-        return self::ACKNOWLEDGED_UNSERVED[$type] ?? null;
+        foreach ([$this->unserved, self::ACKNOWLEDGED_UNSERVED] as $gaps) {
+            if (array_key_exists($type, $gaps)) {
+                return $gaps[$type];
+            }
+        }
+
+        return null;
     }
 
     /**
-     * The types that are fixed strings: the two backup/notify ones. The
-     * app-call family is NOT listed here because it has no fixed members —
+     * The types that are fixed strings: the backup/notify ones and the two
+     * tstore maintenance ones. The app-call family is NOT listed here because it
+     * has no fixed members —
      *
      * @see self::appCallType()
      *
@@ -155,7 +218,12 @@ final class WorkflowTypeCatalog
      */
     public static function fixedTypes(): array
     {
-        return [self::STORE_BACKUP, self::CHECK_NO_SHOW];
+        return [
+            self::STORE_BACKUP,
+            self::CHECK_NO_SHOW,
+            self::TSTORE_PRUNE,
+            self::TSTORE_SYNC,
+        ];
     }
 
     /**
@@ -193,20 +261,29 @@ final class WorkflowTypeCatalog
     /**
      * Does a worker in THIS package serve `$type`?
      *
-     * THE HONESTY PROPERTY. True for the two fixed types, and for a
+     * THE HONESTY PROPERTY. True for the fixed types, and for a
      * well-formed app-call type (the worker serves the family; which concrete
      * members exist is the host's declared (app, call) set, which the worker
      * registers — see TemporalWorker::appCallTypes()). False for everything
      * else, INCLUDING a well-formed-looking string from a third party: this
      * package does not implement another package's workflow.
+     *
+     * NOTE THE ORDER. An acknowledged reason is checked FIRST, so recording a
+     * gap is the stronger statement: it keeps a type unserved even if that type
+     * is also a fixed type or an alias, and it can never promote a stranger to
+     * served. A gap can therefore only ever make the disclosure louder.
      */
     public function serves(string $type): bool
     {
+        if ($this->acknowledgedUnservedReason($type) !== null) {
+            return false;
+        }
+
         if (in_array($type, self::fixedTypes(), true)) {
             return true;
         }
 
-        if ($this->acknowledgedUnservedReason($type) === null && array_key_exists($type, self::typeAliases())) {
+        if (array_key_exists($type, self::typeAliases())) {
             return true;
         }
 
@@ -263,6 +340,8 @@ final class WorkflowTypeCatalog
         return [
             self::STORE_BACKUP,
             self::CHECK_NO_SHOW,
+            self::TSTORE_PRUNE,
+            self::TSTORE_SYNC,
             self::APP_CALL_PREFIX.self::SEPARATOR.'{app}'.self::SEPARATOR.'{call}',
         ];
     }

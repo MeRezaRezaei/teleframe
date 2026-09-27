@@ -34,11 +34,18 @@ use Temporal\WorkerFactory;
  *     the notify seam and the backup seam spell the same work differently
  *     (@see WorkflowTypeCatalog::CHECK_NO_SHOW_ALIAS), and serving only one
  *     would leave the other seam's schedule ticking into nothing.
+ *   - workflow type `teleframe:tstore prune`         → StorePruneWorkflow, and
+ *     `teleframe:tstore sync` → StoreSyncWorkflow. Both were KNOWN GAPs on
+ *
+ *     @see WorkflowTypeCatalog::ACKNOWLEDGED_UNSERVED until they were served;
+ *     they are the two halves of StoreMaintenanceScheduleSpec's payload, so
+ *     leaving them out made the whole tstore maintenance seam arming-only.
  *   - workflow type `telegram.app.run-call {app} {call}` → AppRunCallWorkflow,
  *     registered ONCE PER DECLARED (app, call) PAIR, because the type embeds
  *     both names and Temporal resolves a workflow by the name the server sends.
  *   - activities `teleframe.store.backup-dump`, `teleframe.notify.check-no-show`,
- *     `teleframe.app.run-call`.
+ *     `teleframe.app.run-call`, `teleframe.store.hot-cache-prune`,
+ *     `teleframe.store.registry-sweep`.
  *
  * THE SDK IS OPTIONAL AND ITS ABSENCE IS LOUD. `temporal/sdk` is require-DEV in
  * this package, on purpose — the engine must install and run without Temporal.
@@ -135,6 +142,8 @@ final class TemporalWorker
             StoreBackupDumpActivity::TYPE,
             CheckNoShowActivity::TYPE,
             RunAppCallActivity::TYPE,
+            StorePruneActivity::TYPE,
+            StoreSyncActivity::TYPE,
         ];
 
         sort($types);
@@ -242,6 +251,8 @@ final class TemporalWorker
         $worker->registerWorkflowTypes(
             StoreBackupWorkflow::class,
             CheckNoShowWorkflow::class,
+            StorePruneWorkflow::class,
+            StoreSyncWorkflow::class,
         );
 
         // The app-call family CANNOT go through registerWorkflowTypes(): the
@@ -270,6 +281,14 @@ final class TemporalWorker
         $worker->registerActivity(
             RunAppCallActivity::class,
             fn (): object => new RunAppCallActivity($this->resolver),
+        );
+        $worker->registerActivity(
+            StorePruneActivity::class,
+            fn (): object => new StorePruneActivity($this->resolver),
+        );
+        $worker->registerActivity(
+            StoreSyncActivity::class,
+            fn (): object => new StoreSyncActivity($this->resolver),
         );
 
         return $worker;
