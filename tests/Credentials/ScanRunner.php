@@ -96,6 +96,12 @@ final class ScanRunner
         return $abs;
     }
 
+    /** Set a config value in this checkout. */
+    public function config(string $key, string $value): void
+    {
+        $this->git(['config', $key, $value]);
+    }
+
     public function read(string $rel): string
     {
         return (string) file_get_contents($this->sandbox.'/'.$rel);
@@ -133,6 +139,156 @@ final class ScanRunner
         }
 
         return new self($this->script, $dir);
+    }
+
+    /**
+     * A `--filter=blob:none` CLONE of this repository — a PARTIAL (promisor)
+     * clone: every commit and tree is fetched, blobs are not, and `git
+     * rev-parse --is-shallow-repository` answers "false" over it. `file://` is
+     * mandatory for the same reason as in shallowClone(): git ignores --filter
+     * for a plain local path, so a silently-ignored flag would build a FULL
+     * clone while claiming to be a partial one.
+     *
+     * The server must allow filtering first (`uploadpack.allowFilter`, git
+     * 2.19+); without it git prints "filtering not recognized by server,
+     * ignoring" and produces a complete clone that still carries a promisor
+     * config. So this sets the flag on the SOURCE and then VERIFIES the result
+     * by measuring absent objects with the same command the guard uses. A
+     * helper that could return a non-partial clone would make every test below
+     * it a test of nothing.
+     *
+     * @param  bool  $checkout  check the working tree out. A checkout lazily
+     *                          fetches the blobs it needs, which REPAIRS the
+     *                          object set — so the default is a clone that is
+     *                          still genuinely missing its history blobs.
+     */
+    public function partialClone(string $filter = 'blob:none', bool $checkout = false): self
+    {
+        return $this->buildPartialClone($filter, $checkout, []);
+    }
+
+    /**
+     * A partial clone in which exactly $restore is checked out and the rest of
+     * the history stays absent.
+     *
+     * A full `git checkout` on a small repository lazily fetches EVERY blob
+     * (there is nothing else worth having), which silently repairs the object
+     * set and leaves a clone that is not partial at all — partialClone() then
+     * throws, correctly. Restoring a single path is how you get the shape that
+     * actually matters for the exit-code ordering: a working tree that HOLDS a
+     * credential, next to a history the scan could not read.
+     *
+     * @param  list<string>  $restore
+     */
+    public function partialCloneWith(string $filter, array $restore): self
+    {
+        return $this->buildPartialClone($filter, false, $restore);
+    }
+
+    /**
+     * @param  list<string>  $restore
+     */
+    private function buildPartialClone(string $filter, bool $checkout, array $restore): self
+    {
+        $this->git(['config', 'uploadpack.allowFilter', 'true']);
+        $dir = dirname($this->sandbox).'/'.basename($this->sandbox).'-'.str_replace(':', '', $filter).'-'.bin2hex(random_bytes(4));
+        $args = ['clone', '--quiet', '--filter', $filter, '--no-tags'];
+        if (! $checkout) {
+            $args[] = '--no-checkout';
+        }
+        $this->git([...$args, 'file://'.$this->sandbox, $dir]);
+
+        $clone = new self($this->script, $dir);
+        foreach ($restore as $path) {
+            $clone->git(['checkout', 'HEAD', '--', $path]);
+        }
+
+        // Two independent ways the clone could have failed to be partial, both
+        // silent, both fatal to a test built on top of this. The clone is
+        // destroyed on the way out: a throw here means the fixture is broken,
+        // and a broken fixture must not leave a promisor clone behind on disk
+        // for the next run (or the next agent) to trip over.
+        try {
+            if (trim($clone->git(['config', '--get', 'remote.origin.promisor'])) !== 'true') {
+                throw new \RuntimeException("the --filter={$filter} clone is not a promisor clone: remote.origin.promisor is unset — the server refused the filter (set uploadpack.allowFilter on the source)");
+            }
+            $absent = $clone->missingObjects();
+            if ($absent < 1) {
+                throw new \RuntimeException("the --filter={$filter} clone has {$absent} absent object(s): it is not missing anything, so it is not a partial clone — the filter was ignored, or the checkout fetched everything back");
+            }
+        } catch (\RuntimeException $e) {
+            $clone->destroy();
+
+            throw $e;
+        }
+
+        return $clone;
+    }
+
+    /**
+     * How many objects `rev-list --all --objects` reaches that this clone does
+     * not hold. The same measurement the guard makes, with lazy fetching
+     * switched off — without that, merely ASKING the question repairs the
+     * object set and the answer is always zero.
+     */
+    public function missingObjects(): int
+    {
+        return $this->countObjects(true);
+    }
+
+    /** How many objects `rev-list --all --objects` reaches in total. */
+    public function enumeratedObjects(): int
+    {
+        return $this->countObjects(false);
+    }
+
+    private function countObjects(bool $onlyMissing): int
+    {
+        $env = [
+            'PATH' => getenv('PATH') ?: '/usr/bin:/bin',
+            'HOME' => $this->sandbox,
+            'GIT_CONFIG_GLOBAL' => '/dev/null',
+            'GIT_CONFIG_SYSTEM' => '/dev/null',
+            'GIT_NO_LAZY_FETCH' => '1',
+        ];
+        $proc = proc_open(
+            ['git', '-C', $this->sandbox, 'rev-list', '--all', '--objects', '--missing=print'],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+            $this->sandbox,
+            $env,
+        );
+        if (! is_resource($proc)) {
+            throw new \RuntimeException('git could not be started');
+        }
+        $out = (string) stream_get_contents($pipes[1]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        proc_close($proc);
+
+        $count = 0;
+        foreach (explode("\n", $out) as $line) {
+            if ($line === '') {
+                continue;
+            }
+            if (! $onlyMissing || str_starts_with($line, '?')) {
+                $count++;
+            }
+        }
+
+        return $count;
+    }
+
+    /**
+     * Make the promisor remote unreachable, by pointing it at a path that does
+     * not exist. This is the shape that matters: with a REACHABLE promisor,
+     * `git cat-file` silently fetches the missing blob and the guard finds the
+     * credential anyway, so the dangerous case — an absent object reported as
+     * an absence of a finding — only exists when the fetch cannot happen.
+     */
+    public function breakPromisorRemote(): void
+    {
+        $this->git(['remote', 'set-url', 'origin', $this->sandbox.'/there-is-no-such-repository']);
     }
 
     /**

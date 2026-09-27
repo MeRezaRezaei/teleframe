@@ -51,6 +51,24 @@ declare(strict_types=1);
 //      treated exactly like truncated, because it is. There is no flag to
 //      switch this off: it is the guard's ability to tell a pass from a
 //      partial look.
+//   6. AND A PARTIAL (PROMISOR) OBJECT SET IS CHECKED THE SAME WAY (2026-09-27).
+//      A shallow clone is not the only way to be missing objects. A
+//      `git clone --filter=blob:none` (or tree:0, or any promisor clone) has
+//      EVERY COMMIT and only fetches blobs on demand, so
+//      `rev-parse --is-shallow-repository` answers "false" and the check
+//      above passes it. It is a harder case than shallow, because the
+//      enumeration still SUCCEEDS: `git rev-list --objects` returns a full
+//      list, the missing entries are silently omitted by the lazy fetcher,
+//      and the guard would read what it could and conclude there was nothing
+//      there. A missing object reported as an absence of a finding is the
+//      exact failure the guard exists to prevent. So the object set is
+//      MEASURED, not inferred: `rev-list --objects --missing=print` is run
+//      with GIT_NO_LAZY_FETCH=1 and every `?`-prefixed object it reports is
+//      an object this clone does not have. Any non-zero count is TRUNCATED,
+//      and the coverage lines carry the number that was measured — not a
+//      reassurance. `extensions.partialClone` and `remote.*.promisor` are
+//      read too, because a promisor clone can be made complete again and the
+//      operator needs to know which of the two they are looking at.
 //
 // WHAT IT STILL DOES NOT COVER — every one of these is printed in the summary
 // line, so a "clean" result is never read as more than it is:
@@ -63,6 +81,8 @@ declare(strict_types=1);
 //   * history older than --history commits;
 //   * commits before a SHALLOW clone's boundary — they were never fetched, so
 //     the count is a lower bound, printed with the boundary sha, exit 3;
+//   * objects a PARTIAL/promisor clone does not hold — the count is printed
+//     with the number measured, and it is a lower bound on the unseen, exit 3;
 //   * dangling objects reachable from no ref.
 //
 //   HISTORY BASELINE. A history finding whose blob SHA is listed in
@@ -81,11 +101,12 @@ declare(strict_types=1);
 //
 // EXIT CODES. 0 = clean · 1 = findings · 2 = usage error · 3 = scan INCOMPLETE.
 // "Incomplete" is not a soft pass: a byte cap, a shallow (truncated) object
-// set, or an object set whose completeness could not be determined all exit 3,
-// never 0, because none of them can rule out a credential outside what was
-// reached. A FINDING still exits 1 even on an incomplete run — a caller is
-// never handed "incomplete" in place of "there is a problem", and a shallow
-// clone with a real hit is a real hit, not a partial one.
+// set, a PARTIAL/promisor object set, or an object set whose completeness
+// could not be determined all exit 3, never 0, because none of them can rule
+// out a credential outside what was reached. A FINDING still exits 1 even on
+// an incomplete run — a caller is never handed "incomplete" in place of "there
+// is a problem", and a truncated clone with a real hit is a real hit, not a
+// partial one.
 //
 // Usage: php bin/scan-credentials.php [options]
 //   --min=N              minimum credential run length (default 200, >= 32)
@@ -246,9 +267,23 @@ if (! is_dir($root)) {
     $usage("root not a directory: {$root}");
 }
 
-/** Run a git subcommand, returning stdout ('' on any failure). */
-$git = static function (string $root, array $parts): string {
-    $proc = proc_open(['git', '-C', $root, ...$parts], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+/**
+ * Run a git subcommand, returning stdout ('' on any failure).
+ *
+ * $env is merged over the inherited environment, and exists for one reason:
+ * GIT_NO_LAZY_FETCH=1. On a promisor/partial clone git will otherwise FETCH a
+ * missing object from the network the moment anything reads it — so a scan
+ * would silently repair the very object set it is trying to measure, and the
+ * guard's coverage would depend on whether the network happened to be up. The
+ * measurement in section 1a therefore runs with lazy fetching switched off,
+ * which makes "this object is absent" a fact about the OBJECT SET instead of a
+ * fact about connectivity.
+ *
+ * @param  array<string, string>  $env
+ */
+$git = static function (string $root, array $parts, array $env = []): string {
+    $child = $env === [] ? null : array_merge(getenv(), $env);
+    $proc = proc_open(['git', '-C', $root, ...$parts], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $child);
     if (! is_resource($proc)) {
         return '';
     }
@@ -348,6 +383,98 @@ $trackedLookup = array_flip($trackedFiles);
 // is deliberately not implemented. Detection is not suppressible by a flag: a
 // gate that can be told to stop asking is not a gate.
 $truncation = ['state' => 'n/a', 'boundary' => 0, 'oldest' => ''];
+
+// ---------------------------------------------------------------------------
+// 1a-ii. PARTIAL (PROMISOR) OBJECTS — the truncation a shallow check cannot see.
+//
+// A `--filter=blob:none` clone is NOT shallow. `rev-parse
+// --is-shallow-repository` answers "false" over it, so the check above passes
+// it, and it is a WORSE case than shallow rather than a milder one. On a
+// shallow clone `git rev-list --objects` fails loudly (exit 128) when an
+// object is absent. On a partial clone the enumeration SUCCEEDS: the missing
+// entries are quietly left out by the lazy fetcher, and a read of one of them
+// is not an error either — with a reachable promisor remote git silently
+// FETCHES it, and with an unreachable one it prints "missing" and the guard's
+// loop moves on. Both outcomes are reported as the same thing: nothing found.
+// That is the dangerous shape named in the brief: a missing object reported as
+// an ABSENCE OF A FINDING.
+//
+// So the object set is MEASURED rather than inferred from config. The one
+// command that answers the question without changing the answer is
+// `rev-list --objects --missing=print` under GIT_NO_LAZY_FETCH=1: it lists
+// every reachable object and prefixes the absent ones with '?'. The count of
+// '?' lines is therefore a real, checkable measurement of how much of the
+// history this clone does not hold.
+//
+//   absent  = 0 → the objects the scan reached are the objects that exist.
+//              A promisor CONFIG alone is still disclosed (a partial clone
+//              whose blobs happen to be fetched looks identical to a full one
+//              today, and the next `git gc` or a network failure can take the
+//              objects away again), but it is not a truncation finding.
+//   absent > 0 → TRUNCATED, the same verdict and the same exit 3 a shallow
+//              clone gets, with the measured number in the coverage line.
+//
+// A promisor remote whose objects are all present is NOT over-triggered: the
+// verdict keys on the measurement, not on the config. The config is read too,
+// because the operator needs to know WHY a clone is partial in order to fix
+// it (`git fetch --refetch` or dropping the filter), and because it is the
+// cross-check when the measurement itself cannot run on an old git.
+$partialObjects = ['absent' => null, 'total' => null, 'promisor' => [], 'filter' => ''];
+
+if ($isCheckout && $history !== 0) {
+    // Which remotes are promisors, and with what filter. Read with --list
+    // rather than a --get-regexp so a name with odd characters cannot break
+    // the query, and so an old git that lacks the flag still yields the rest.
+    foreach (explode("\n", $git($root, ['config', '--local', '--list'])) as $line) {
+        $eq = strpos($line, '=');
+        if ($eq === false) {
+            continue;
+        }
+        $key = strtolower(substr($line, 0, $eq));
+        $value = trim(substr($line, $eq + 1));
+        if ($key === 'extensions.partialclone' && $value !== '') {
+            $partialObjects['promisor'][$value] = true;
+        } elseif (str_ends_with($key, '.promisor') && $value !== 'false') {
+            // 'remote.origin.promisor' names the remote 'origin', not
+            // 'remote.origin' — the section prefix is part of the key, not of
+            // the name, and printing the whole key back at the operator would
+            // send them looking for a remote called "remote.origin".
+            $remote = substr($key, 0, -strlen('.promisor'));
+            $partialObjects['promisor'][str_starts_with($remote, 'remote.') ? substr($remote, 7) : $remote] = true;
+        } elseif (str_ends_with($key, '.partialclonefilter') && $value !== '') {
+            $partialObjects['filter'] = $value;
+        }
+    }
+
+    // The measurement. GIT_NO_LAZY_FETCH=1 is the whole point: without it git
+    // repairs the object set while being measured and reports zero absent.
+    // --missing=print landed in git 2.19 (2018); an older git rejects the flag
+    // with a usage error and an empty stdout, which is indistinguishable from
+    // an empty repository — so an empty result on a repository that HAS
+    // commits is UNKNOWN, never "nothing is missing".
+    $revScope = $historyRefs === 'all' ? ['--all'] : [$historyRefs];
+    $enumerated = $git($root, ['rev-list', '--objects', '--missing=print', ...$revScope], ['GIT_NO_LAZY_FETCH' => '1']);
+    $commitCount = trim($git($root, ['rev-list', '--count', ...$revScope]));
+    $hasCommits = $commitCount !== '' && (int) $commitCount > 0;
+
+    if ($enumerated === '' && $hasCommits) {
+        $partialObjects['absent'] = null; // the measurement could not run
+    } else {
+        $absent = 0;
+        $total = 0;
+        foreach (explode("\n", $enumerated) as $line) {
+            if ($line === '') {
+                continue;
+            }
+            $total++;
+            if (str_starts_with($line, '?')) {
+                $absent++;
+            }
+        }
+        $partialObjects['absent'] = $absent;
+        $partialObjects['total'] = $total;
+    }
+}
 
 if ($isCheckout && $history !== 0) {
     // git's own answer, when the installed git has it (2.15+, 2017).
@@ -671,17 +798,89 @@ if (! $isCheckout || $history === 0) {
         ? "every ref ({$historyRefs})"
         : "up to {$history} per ref from {$historyRefs}";
 
+    // The PARTIAL verdict, computed once and folded into whichever branch the
+    // shallow axis lands in. A clone can be BOTH (`git clone --depth 20
+    // --filter=blob:none` is an ordinary thing to write in CI), and reporting
+    // only one of the two truncations would be a third false claim: the one
+    // that is left out is exactly the one the operator would not know to fix.
+    $partialNote = '';
+    $partialDepth = '';
+    $partialIncomplete = '';
+    $partialPrimary = false; // the not-shallow path, where this IS the verdict
+
+    if ($partialObjects['absent'] !== null && $partialObjects['absent'] > 0) {
+        $absent = $partialObjects['absent'];
+        $objectsTotal = $partialObjects['total'];
+        $via = $partialObjects['promisor'] === [] ? '' : ' (promisor remote '.implode(', ', array_keys($partialObjects['promisor'])).($partialObjects['filter'] === '' ? '' : ', filter '.$partialObjects['filter']).')';
+        $partialPrimary = $truncation['state'] !== 'shallow';
+        // On the not-shallow path this is not a footnote appended to a verdict,
+        // it IS the verdict — so it is phrased as one, rather than as "PARTIAL
+        // as well" next to a summary line that has already ruled on the object
+        // set. A hedge is read as a maybe.
+        $partialNote = $partialPrimary
+            ? sprintf(
+                ' — TRUNCATED: this is a PARTIAL (promisor) clone%s: %d of %d reachable object(s) are ABSENT from this clone and were NOT read, so a credential committed into any of them is NOT covered. Git does not report an absent object as an error, it reports it as nothing, which is indistinguishable from an object with nothing in it',
+                $via,
+                $absent,
+                $objectsTotal
+            )
+            : sprintf(
+                '; PARTIAL as well: %d of %d reachable object(s) are ABSENT from this clone%s and were NOT read, so a credential in any of them is NOT covered — git reports an absent object as no output, which is indistinguishable from an object with nothing in it',
+                $absent,
+                $objectsTotal,
+                $via
+            );
+        $partialDepth = sprintf(
+            'TRUNCATED (PARTIAL object set: %d of %d reachable object(s) ABSENT and NOT read%s)',
+            $absent,
+            $objectsTotal,
+            $via
+        );
+        $partialIncomplete = sprintf(
+            'the object set is PARTIAL — this is a promisor/partial clone: %d of %d reachable object(s) are ABSENT from this clone and were not read%s. Git does not report an absent object as an error, it reports it as nothing, so a credential committed into one of them is silently NOT covered. Re-clone without --filter (or run git fetch --refetch / git config --unset remote.origin.promisor) and re-run',
+            $absent,
+            $objectsTotal,
+            $via
+        );
+    } elseif ($partialObjects['absent'] === null && $partialObjects['promisor'] !== []) {
+        // The measurement could not run (a git without --missing=print) on a
+        // repository that says it is a promisor. Silence here is not an
+        // all-clear: the config is positive evidence that this object set is
+        // allowed to be incomplete, and the one command that could have
+        // measured it cannot be run.
+        $partialNote = '; object-set completeness UNMEASURABLE: this is a promisor clone and this git could not run rev-list --missing=print, so how many objects are absent is UNKNOWN';
+        $partialDepth = 'UNKNOWN (promisor clone; absent-object count could not be measured on this git)';
+        $partialIncomplete = 'the object set\'s completeness is UNKNOWN — this is a promisor clone (remote '.implode(', ', array_keys($partialObjects['promisor'])).') and this git could not run `rev-list --missing=print` to measure how many objects are absent. Make git >= 2.19 available, or re-clone without --filter, then re-run';
+    } elseif ($partialObjects['promisor'] !== []) {
+        // A promisor clone whose objects are ALL present. Not truncated, and
+        // NOT reported as truncated — a guard that cried wolf on a
+        // fully-fetched partial clone would be switched off within a day. It
+        // is still disclosed, because the completeness is a property of the
+        // network right now and not of the clone: the next gc, or a network
+        // failure, takes it away.
+        $partialNote = sprintf(
+            '; this is a promisor/partial clone (remote %s) but all %d reachable object(s) are present, so nothing is missing from it right now — that completeness is a property of the current network, not of the clone',
+            implode(', ', array_keys($partialObjects['promisor'])),
+            $partialObjects['total'] ?? 0
+        );
+    }
+
+    if ($partialIncomplete !== '') {
+        $markIncomplete($partialIncomplete);
+    }
+
     if ($truncation['state'] === 'shallow') {
         $boundaryWord = $truncation['boundary'] === 1 ? 'boundary' : 'boundaries';
         $at = $truncation['oldest'] === '' ? '' : " (oldest reachable {$truncation['oldest']})";
         $historyNote = sprintf(
-            'scanned (%d of %d commits present under %s) — TRUNCATED: this is a SHALLOW clone, the true total is UNKNOWN, and ancestry is cut at %d shallow %s%s; every commit before that boundary was never fetched, so a credential committed there is NOT covered',
+            'scanned (%d of %d commits present under %s) — TRUNCATED: this is a SHALLOW clone, the true total is UNKNOWN, and ancestry is cut at %d shallow %s%s; every commit before that boundary was never fetched, so a credential committed there is NOT covered%s',
             $scannedCommits,
             $presentCommits,
             $selected,
             $truncation['boundary'],
             $boundaryWord,
-            $at
+            $at,
+            $partialNote
         );
         $historyDepth = sprintf(
             'TRUNCATED (SHALLOW object set: %d of %d commits present under %s, true total UNKNOWN, ancestry cut at %d %s%s)',
@@ -695,22 +894,56 @@ if (! $isCheckout || $history === 0) {
         $markIncomplete(
             "the object set is TRUNCATED — this is a SHALLOW clone: {$presentCommits} commit(s) are present, the repository's true total is UNKNOWN to this clone, and ancestry is cut at {$truncation['boundary']} shallow {$boundaryWord}{$at}. A credential committed before that boundary is NOT covered. Fetch the full history (git fetch --unshallow, or GIT_DEPTH: \"0\" in CI) and re-run"
         );
-    } elseif ($truncation['state'] === 'unknown') {
+    } elseif ($truncation['state'] === 'unknown' || $partialObjects['absent'] === null) {
+        // Two different reasons to refuse a claim, one verdict. Either git could
+        // not be asked whether the clone is shallow (and no marker could be
+        // read), or the absent-object measurement could not run at all — a git
+        // without `rev-list --missing=print` (2.19, 2018). The second is
+        // checked here rather than left to fall through to the complete branch
+        // because an UNMEASURED object set is not a complete one, and printing
+        // "COMPLETE" over it would be the original defect wearing a new hat.
+        $why = $truncation['state'] === 'unknown'
+            ? 'git could not report whether this clone is shallow and no .git/shallow marker could be located'
+            : 'this git could not run `rev-list --missing=print`, so how many reachable objects are absent from this clone could not be measured';
         $historyNote = sprintf(
-            'scanned (%d commit(s)) — object-set completeness UNKNOWN: git could not report whether this clone is shallow and no %s marker could be located, so this count is a LOWER BOUND, not a claim of full coverage',
+            'scanned (%d commit(s)) — object-set completeness UNKNOWN: %s, so this count is a LOWER BOUND, not a claim of full coverage%s',
             $scannedCommits,
-            '.git/shallow'
+            $why,
+            $partialNote
         );
         $historyDepth = 'UNKNOWN (object-set completeness could not be determined; the count above is a lower bound)';
         $markIncomplete(
-            'the object set\'s completeness is UNKNOWN — git could not be asked whether this clone is shallow and no .git/shallow marker could be located, so no unbounded-coverage claim is made. Make git >= 2.15 available (and run in an ordinary clone rather than a linked worktree on a pre-2.5 git), then re-run'
+            "the object set's completeness is UNKNOWN — {$why}, so no unbounded-coverage claim is made. Make git >= 2.19 available (and >= 2.15 for --is-shallow-repository), or run in an ordinary clone rather than a linked worktree on a pre-2.5 git, then re-run"
         );
     } else {
-        // Complete object set: the unbounded claim is TRUE here, and it is
-        // stated with the number that makes it checkable.
+        // The object set is not SHALLOW. It may still be PARTIAL, and when it
+        // is, "COMPLETE" must not be printed anywhere in the same breath as the
+        // admission — a line that says "object set COMPLETE … ; PARTIAL as
+        // well: 7 of 11 objects are ABSENT" is a sentence that contradicts
+        // itself, and whichever half the reader skims is the wrong half. So
+        // the word is chosen by the measurement, not by the absence of a
+        // shallow marker.
+        $objectWord = $partialPrimary
+            ? 'object set PARTIAL — not shallow'
+            : 'object set COMPLETE — not shallow, no object absent';
         $historyNote = $history < 0
-            ? sprintf('scanned (every commit reachable from %s; %d of %d commits present, object set COMPLETE — not shallow)', $historyRefs, $scannedCommits, $presentCommits)
-            : sprintf('scanned (%d commits, up to %d per ref, from %s; object set COMPLETE — not shallow)', $scannedCommits, $history, $historyRefs);
+            ? sprintf('scanned (every commit reachable from %s; %d of %d commits present, %s%s', $historyRefs, $scannedCommits, $presentCommits, $objectWord, $partialNote)
+            : sprintf('scanned (%d commits, up to %d per ref, from %s; %s%s', $scannedCommits, $history, $historyRefs, $objectWord, $partialNote);
+        $historyNote .= $partialPrimary ? ')' : '';
+    }
+
+    // The PARTIAL verdict is applied to the depth line AFTER every branch
+    // above, because each branch assigns $historyDepth itself and an override
+    // placed before them would be silently overwritten. The depth line is what
+    // a reader skims: "history depth all reachable from all" printed under a
+    // run that could not read 7 of its 11 objects is exactly the false claim
+    // this check exists to remove, and a shallow+partial clone that reported
+    // only its shallow boundary would be naming one truncation and hiding the
+    // other — the hidden one being the one the operator would not know to fix.
+    if ($partialDepth !== '') {
+        $historyDepth = str_starts_with($historyDepth, 'TRUNCATED (SHALLOW')
+            ? $historyDepth.'; '.$partialDepth
+            : $partialDepth;
     }
 
     if ($commits === []) {
