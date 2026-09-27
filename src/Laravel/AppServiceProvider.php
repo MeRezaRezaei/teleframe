@@ -17,6 +17,7 @@ use MeRezaRezaei\Teleframe\Laravel\Console\AppCommand;
 use MeRezaRezaei\Teleframe\Laravel\Services\TeleframeClient;
 use MeRezaRezaei\Teleframe\Store\Schedules\NullSchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\Schedules\SchedulePublisher;
+use MeRezaRezaei\Teleframe\Store\Schedules\TemporalClientResolver;
 use MeRezaRezaei\Teleframe\Store\Schedules\TemporalScheduleClient;
 use MeRezaRezaei\Teleframe\Store\Schedules\TemporalSchedulePublisher;
 use RuntimeException;
@@ -199,13 +200,16 @@ final class AppServiceProvider extends ServiceProvider
      * teleclient.app.schedules — the SchedulePublisher seam (design §5/§7):
      * 'null' (the shipped default, probe-only — install() reports
      * 'skipped (null schedule driver)') or 'temporal' (TemporalSchedulePublisher
-     * over the app schedules DSN, using the host's bound client).
+     * over the app schedules DSN).
      *
-     * HONESTY (Cycle 19 audit): 'temporal' needs a host-bound
-     * TemporalScheduleClient — this package ships none and has no runtime
-     * temporal/sdk dependency. It refuses at resolve time rather than throwing
-     * from install(), and the binding stays deferred so no container/dial
-     * happens at boot (standalone-smoke gate).
+     * HONESTY (Cycle 19 audit, kept): 'temporal' prefers a host-bound client
+     * verbatim, else the package's own optional SDK-backed client when
+     * temporal/sdk is installed. With NEITHER it still refuses at resolve time
+     * (naming the class to bind or the package to install) rather than throwing
+     * from install() and rather than degrading to a null publisher that would
+     * report 'skipped' while the host believes its calls recurred. The binding
+     * stays deferred so no container/dial happens at boot (standalone-smoke
+     * gate).
      */
     private function registerSchedules(Repository $config): void
     {
@@ -228,22 +232,20 @@ final class AppServiceProvider extends ServiceProvider
                 // than one that refuses: the jobs would go somewhere the
                 // operator never chose.
                 //
-                // Same honest refusal as StoreBackupServiceProvider (Cycle 19
-                // audit): this branch used to build a publisher with NO client
-                // and the publisher never built one either, so 'temporal' could
-                // only ever throw and no app call ever recurred. Refuse here, at
-                // resolve time, naming the class the host must bind. Deferred
-                // binding, no dial: the smoke gate boots no container.
+                // Same posture as StoreBackupServiceProvider: a host-bound
+                // client WINS verbatim (third-party implementors untouched),
+                // else TemporalClientResolver supplies the package's own
+                // SDK-backed client, and with neither the resolver refuses here
+                // at resolve time by name. Deferred binding, no dial: the smoke
+                // gate boots no container.
+                $dsn = (string) ($config->get('teleframe.app.schedules_dsn') ?? '127.0.0.1:7233');
+
                 $client = $app->bound(TemporalScheduleClient::class)
                     ? $app->make(TemporalScheduleClient::class)
-                    : null;
-
-                if ($client === null) {
-                    throw new RuntimeException(TemporalSchedulePublisher::missingClientMessage());
-                }
+                    : (new TemporalClientResolver)->resolve($dsn);
 
                 return new TemporalSchedulePublisher(
-                    dsn: (string) ($config->get('teleframe.app.schedules_dsn') ?? '127.0.0.1:7233'),
+                    dsn: $dsn,
                     client: $client,
                     taskQueue: (string) ($config->get('teleframe.app.schedules_task_queue') ?? 'default'),
                 );

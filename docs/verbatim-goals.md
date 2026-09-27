@@ -1449,3 +1449,80 @@ The newest directives are archived and indexed: `you seem to not extract index a
 
   **Definition of done:** each of V1.1-V1.6 is scored against the code by evidence, not by intent; anything partial says so; and the package installs and boots in a fresh Laravel app. The stop condition for the whole cycle is three consecutive empty extraction rounds — NOT "the six are declared". Scoring V1.1-V1.6 is itself a source of further goals, which is the point.
 
+
+## Cycle 21 — Ship a REAL Temporal client, so `temporal` is a door and not a wall (extraction round, 2026-09-27)
+
+- [ ] **"i prefer rabit mq to be used as queue and **temporral for shcduls** we have
+  them both installed baremetal in this os so the handler and single shot ofor telgram
+  should be usabel"** — `docs/verbatim/2026-09-20-verbatim-history-rebuild-and-control-layer.md:298`
+  (repeated at `docs/verbatim/2026-09-25-notes.md:7973`). **This goal is what the
+  Version One scoring BLOCKED on, and it is CODE, not a decision.**
+
+  **Why it is extracted now.** The V1 scoring left V1.3 at 91 and V1.6 at 90 with the
+  same root cause, and filed it as a *decision the owner must make*. That framing
+  offered a false binary — "bind a Temporal client" or "depend on `temporal/sdk`" —
+  and omitted the third option: **write the client, in the package, over the SDK the
+  user already runs baremetal.** The user has already made this decision in the
+  archive, twice: they PREFER Temporal, and they say it is INSTALLED. The thing that
+  is missing is not a decision and not a server. It is ~one class of code that nobody
+  wrote.
+
+  **Gap, verified against the code at extraction time (2026-09-27, HEAD `32f2690f`):**
+  - `src/Teleframe/Store/Schedules/RecurringScheduleClient.php:36` is the contract
+    that can actually arm a cadence (`createOrUpdateSchedule`). **The only
+    implementors in the entire tree are two anonymous classes inside tests**
+    (`tests/Laravel/BackupSchedulePublisherTest.php:161` and
+    `tests/Store/RecurringSchedulePublisherTest.php:138`). `grep -rn 'implements
+    RecurringScheduleClient\|extends TemporalScheduleClient' src/` → **0 hits**.
+  - Therefore `TemporalSchedulePublisher` can only ever reach its no-client throw,
+    and `TELEFRAME_STORE_BACKUP_SCHEDULES=temporal` (`config/store-backup.php:52`)
+    and `TELEFRAME_APP_SCHEDULES=temporal` (`config/app.php:64`) BOTH refuse. The
+    recurring backup dump and the recurring app call — the two things the user asked
+    for by name — have no reachable path that is not host-written PHP.
+  - `TemporalScheduleClient.php:24` states the boundary plainly: *"This package ships
+    no implementor, and takes no runtime dependency on temporal/sdk; the host binds
+    one."* The boundary is HONEST, which is why V1.3/V1.6 are scored 91/90 rather
+    than lower. But an honestly-documented missing capability is still a missing
+    capability, and the verbatim names it.
+  - **The SDK is available here, which is what makes this a fix and not a project:**
+    `composer.json` puts `temporal/sdk ^2.19` in **require-dev** and
+    `vendor/temporal/sdk` IS installed. A real client can therefore be written and
+    tested in this repo today. The only question `require-dev` answers is how it
+    ships at runtime — and the answer (optional runtime dep + named loud refusal
+    when absent) is the same posture the package already uses everywhere else.
+
+  **Success criteria, in the user's words — *"we have them both installed baremetal
+  in this os so the handler and single shot for telgram should be usable"*:
+  (1) the package ships a PRODUCTION `RecurringScheduleClient` implementation over
+  `temporal/sdk`, so the host writes **zero** PHP to arm a recurring schedule —
+  the same posture Cycle 20 established for supervision (`teleframe:supervise`,
+  "the package handles it by itself like laravel horizon"); (2) `temporal/sdk`
+  becomes an OPTIONAL runtime dependency: when the SDK is absent the driver refuses
+  LOUDLY naming the package to install (the existing `missingClientMessage()`
+  discipline, narrowed), and NEVER silently degrades to "off" — a backup schedule
+  that silently stops is the worst available failure;
+  (3) `createOrUpdateSchedule` is genuinely IDEMPOTENT by schedule id — two installs
+  refresh ONE schedule, proven against the real SDK's schedule handle, not against a
+  hand-rolled double of our own interface (a double of our own interface proves
+  nothing about the SDK, which is the exact false-green shape CR-19 recorded);
+  (4) `interval_seconds` is HONOURED as a real interval spec and never discarded;
+  (5) BOTH drivers (`teleframe.store.backup.schedule` and `teleframe.app`) resolve
+  this client with **no host binding** — the `temporal` value finally means
+  something in both config files;
+  (6) the SDK is reached ONLY behind `class_exists` guards, so every module stays
+  plain-PHP constructible and `php bin/standalone-smoke.php` still exits 0 with the
+  SDK absent from the autoloader;
+  (7) `CHANGELOG.md:274-283` — the KNOWN-STALE narrowing Cycle 19 deferred — is
+  corrected, so no reader is told to arm a driver that used to be a wall;
+  (8) `composer verify` + `php bin/standalone-smoke.php` + `php
+  bin/scan-credentials.php` all green, and zero `preg_` in new code.
+
+  **Mission plan:** 1. design ruling in `docs/superpowers/specs/` — the optional-SDK
+  resolution order (host-bound client WINS, then the package's own SDK-backed client,
+  then a named refusal; never a silent `null`); 2. `src/Teleframe/Store/Schedules/`
+  — the SDK-backed client behind `class_exists` guards, a schedule-id/interval
+  mapper, and a factory that resolves the driver for both config keys; 3. wire both
+  providers to it (one line each; the current throw becomes the fallback arm);
+  4. tests: idempotent re-install against the real SDK handle, interval honoured,
+  absent-SDK refusal names the package, unknown driver still throws, smoke stays
+  containerless; 5. the CHANGELOG narrowing; 6. gates.

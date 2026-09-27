@@ -65,33 +65,59 @@ final class BackupSchedulePublisherTest extends TestCase
         self::assertStringContainsString('Schedule driver: null', $this->resolve()->describe());
     }
 
-    public function test_the_temporal_driver_refuse_s_at_config_time_and_names_what_is_missing(): void
+    public function test_the_temporal_driver_now_arms_with_n_o_host_code_because_the_sdk_is_optional_and_installed(): void
     {
         $this->app['config']->set('teleframe.store.backup.schedule.publisher', 'temporal');
         $this->app->forgetInstance(BackupSupport::SCHEDULES_KEY);
 
-        // Previously this RESOLVED to a clientless publisher, so the throw came
-        // from deep inside install() with the false claim "temporal/sdk is a
-        // dependency" (it is require-dev only). It must now refuse HERE.
-        $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage(TemporalScheduleClient::class);
+        // Cycle 21. This test USED to assert a refusal, and it was green only
+        // because the package had no client at all. temporal/sdk is require-DEV
+        // here and installed, so driver 'temporal' now resolves to a REAL
+        // recurring client with zero host code — which is the whole point of the
+        // goal. The SDK-absent refusal is not gone, only moved: it is the
+        // fallback arm and it is pinned in SdkTemporalScheduleClientTest.
+        $publisher = $this->resolve();
 
-        $this->resolve();
+        self::assertInstanceOf(TemporalSchedulePublisher::class, $publisher);
+        self::assertTrue(
+            $publisher->armsRecurring(),
+            'a cadence must be armable, not merely startable — a one-shot client would silently drop interval_seconds',
+        );
     }
 
-    public function test_the_refusal_does_not_claim_the_sdk_is_a_runtime_dependency(): void
+    public function test_the_temporal_driver_never_degrades_to_the_null_publisher(): void
     {
         $this->app['config']->set('teleframe.store.backup.schedule.publisher', 'temporal');
         $this->app->forgetInstance(BackupSupport::SCHEDULES_KEY);
 
-        try {
-            $this->resolve();
-            self::fail('expected a loud refusal');
-        } catch (RuntimeException $e) {
-            self::assertStringNotContainsString('sdk is a dependency', $e->getMessage());
-            self::assertStringContainsString('require-dev', $e->getMessage());
-            self::assertStringContainsString(RecurringScheduleClient::class, $e->getMessage());
-        }
+        // The failure this pins is the worst one available for a backup: a host
+        // that believes its dump is armed while the publisher reports 'skipped'.
+        // With the SDK present the answer is a real publisher; with neither a
+        // host binding nor the SDK it is a NAMED refusal (pinned in
+        // SdkTemporalScheduleClientTest). It is never a silent null.
+        $publisher = $this->resolve();
+
+        self::assertInstanceOf(TemporalSchedulePublisher::class, $publisher);
+        self::assertNotInstanceOf(NullSchedulePublisher::class, $publisher);
+        self::assertStringNotContainsString('skipped', $publisher->describe());
+    }
+
+    public function test_a_host_bound_recurring_client_still_wins_over_the_packaged_sdk_client(): void
+    {
+        // Backward compatibility is the point: a host that binds its own client
+        // must keep it even though the package can now build one itself, or
+        // every third-party implementor would be silently swapped out.
+        $client = $this->fakeRecurringClient();
+        $this->app->instance(TemporalScheduleClient::class, $client);
+        $this->app['config']->set('teleframe.store.backup.schedule.publisher', 'temporal');
+        $this->app['config']->set('teleframe.store.backup.schedule.interval_seconds', 3600);
+        $this->app->forgetInstance(BackupSupport::SCHEDULES_KEY);
+
+        $status = (new TemporalBackupScheduler($this->resolve(), new BackupScheduleSpec(3600)))->install();
+
+        self::assertNotEmpty($client->armed, 'the HOST client must be the one used');
+        self::assertSame('backup-dump', $client->armed[0]['scheduleId']);
+        self::assertStringContainsString('recurring every 3600s', $status['backup-dump']);
     }
 
     public function test_a_host_bound_client_is_injected_and_the_publisher_is_built_from_config(): void

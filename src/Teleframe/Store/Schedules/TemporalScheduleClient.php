@@ -16,8 +16,11 @@ namespace MeRezaRezaei\Teleframe\Store\Schedules;
  * schedule" — the seam is only the former until a client that can recur is
  * bound.
  *
- * This package ships no implementor, and takes no runtime dependency on
- * temporal/sdk; the host binds one.
+ * The package ships ONE implementor of the recurring half,
+ * SdkTemporalScheduleClient, over temporal/sdk as an OPTIONAL runtime
+ * dependency; a host that prefers its own connection strategy binds one and it
+ * wins. temporal/sdk itself stays require-DEV here on purpose, so the
+ * production dependency surface is not widened for a convenience.
  */
 interface TemporalScheduleClient
 {

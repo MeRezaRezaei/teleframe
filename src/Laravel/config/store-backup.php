@@ -39,16 +39,17 @@ return [
            NULL DEFAULT = the one-line cron posture:
            `0 0 * * * cd $APP && php artisan teleframe:tstore backup`.
 
-           READ THIS BEFORE SETTING IT TO 'temporal'. 'temporal' does NOT work
-           out of the box and this package does not ship a Temporal client: it
-           takes no runtime dependency on temporal/sdk (require-dev only). If you
-           set it, the package REFUSES AT BOOT with a message naming the class
-           to bind, unless your app binds
-           MeRezaRezaei\Teleframe\Store\Schedules\TemporalScheduleClient in the
-           container. Bind the RECURRING variant
-           (...\Schedules\RecurringScheduleClient) to get a real cadence; a
-           plain TemporalScheduleClient can only start a single run per install.
-           Without both, this key cannot arm anything — keep 'null' + cron. */
+           READ THIS BEFORE SETTING IT TO 'temporal'. 'temporal' needs the
+           Temporal PHP SDK, an OPTIONAL runtime dependency of this package
+           (require-dev here, on purpose). With `composer require
+           temporal/sdk` present the package builds its own SDK-backed
+           recurring client and arms interval_seconds with no code of yours. An
+           app that binds
+           MeRezaRezaei\Teleframe\Store\Schedules\RecurringScheduleClient in the
+           container WINS over that, verbatim; bind the one-shot
+           ...\Schedules\TemporalScheduleClient instead and it can only start a
+           single run per install. With neither, the key REFUSES AT BOOT by
+           name and never degrades to 'off' — keep 'null' + cron until then. */
         'publisher' => env('TELEFRAME_STORE_BACKUP_SCHEDULES', 'null'),
         /* Frontend address handed to your bound Temporal client. Nothing in
            this package dials it — your TemporalScheduleClient does. */

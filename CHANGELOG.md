@@ -280,14 +280,24 @@ itself no matter how it was configured. Out of the box you now get the dump
 engine, the ledger, the restore and the missed-dump alert; the schedule itself
 is still **off by default** (a package that silently starts dumping a
 production database on install would be a surprise). Setting
-`TELEFRAME_STORE_BACKUP_SCHEDULES=temporal` now **refuses at config time naming
-the client class to bind** — the package ships no client and takes no runtime
-temporal/sdk dependency, and a recurring schedule is armed only when a host binds
-the additive `RecurringScheduleClient`. With only the one-shot client it says so
-out loud rather than implying otherwise. On a stock install nothing is armed, and
-the driver reports that instead of throwing. An unknown driver value now fails
-loudly instead of degrading to `null` — for a backup, silently disabling the
-schedule while the host believes it is armed is the worst available failure. There is also no multi-peer
+`TELEFRAME_STORE_BACKUP_SCHEDULES=temporal` arms the recurring dump through
+`TemporalClientResolver` (`src/Teleframe/Store/Schedules/TemporalClientResolver.php`):
+a **host-bound** `RecurringScheduleClient`/`TemporalScheduleClient` wins verbatim
+(existing third-party implementors keep working untouched), and with no host
+binding the package's own **optional** `temporal/sdk`-backed client is used when
+that package is installed. `temporal/sdk` is **not** a production dependency of
+this package (require-dev only) and the SDK-backed client is constructed
+lazily — nothing dials at boot. With **neither** a host binding nor
+`temporal/sdk` installed, `temporal` **refuses at config time by name**, stating
+what to bind or install; it never degrades to the `null` publisher, and an
+unknown driver value also fails loudly instead of degrading to `null` — for a
+backup, silently disabling the schedule while the host believes it is armed is
+the worst available failure. On a stock install nothing is armed, and the driver
+reports that instead of throwing. The same resolver backs the app-call schedule
+driver (`TELEFRAME_APP_SCHEDULES`, `AppServiceProvider::registerSchedules()`).
+**No live-Temporal-server verification exists in this repo**: the schedule path
+is pinned by tests with an injected client and by the lazy/no-dial construction
+gate, never by a run against a real Temporal server. There is also no multi-peer
 target registry by default: `teleclient.store.backup.targets` binds `null`
 unless `PeerTargetRegistry` and configured rows are present
 (`src/Laravel/StoreBackupServiceProvider.php:247-263`), so the default posture is

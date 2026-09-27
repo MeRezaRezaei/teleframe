@@ -34,6 +34,7 @@ use MeRezaRezaei\Teleframe\Store\Queue\AmqpUploadQueue;
 use MeRezaRezaei\Teleframe\Store\Queue\UploadQueueContract;
 use MeRezaRezaei\Teleframe\Store\Schedules\NullSchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\Schedules\SchedulePublisher;
+use MeRezaRezaei\Teleframe\Store\Schedules\TemporalClientResolver;
 use MeRezaRezaei\Teleframe\Store\Schedules\TemporalScheduleClient;
 use MeRezaRezaei\Teleframe\Store\Schedules\TemporalSchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\StoreService;
@@ -352,13 +353,17 @@ final class StoreBackupServiceProvider extends ServiceProvider
 
     /**
      * teleclient.store.backup.schedules — SchedulePublisher seam, null by
-     * default (design §5): the one-line cron posture. 'temporal' uses the
-     * host's bound TemporalScheduleClient.
+     * default (design §5): the one-line cron posture. 'temporal' uses a
+     * host-bound client when there is one, else the package's own optional
+     * SDK-backed client.
      *
-     * HONESTY (Cycle 19 audit): the package ships no Temporal client and takes
-     * no runtime temporal/sdk dependency, so 'temporal' REFUSES at resolve time
-     * naming the class to bind. It never silently reports success. Binding
-     * stays deferred: no container, no dial at boot (standalone-smoke gate).
+     * HONESTY (Cycle 19 audit, kept): with NO host binding and NO temporal/sdk
+     * installed, 'temporal' REFUSES at resolve time naming the class to bind or
+     * the package to install. It never silently reports success, and it never
+     * degrades to NullSchedulePublisher — a silently disabled backup schedule
+     * while the host believes it is armed is the worst available failure.
+     * Binding stays deferred: no container, no dial at boot (standalone-smoke
+     * gate).
      */
     private function registerSchedules(ConfigRepository $config): void
     {
@@ -387,21 +392,24 @@ final class StoreBackupServiceProvider extends ServiceProvider
                 // driver 'temporal' had exactly one reachable outcome: the
                 // no-client throw, and the recurring dump never fired itself.
                 //
-                // The refusal happens here — at RESOLVE time, the earliest point
-                // where the host's bindings are visible — and names the class to
-                // bind, so a host learns the truth in one line. The binding stays
-                // deferred and nothing dials: the standalone-smoke gate
-                // constructs every module with no container booted.
+                // NOW: the client comes from TemporalClientResolver — a
+                // host-bound client WINS verbatim (every existing third-party
+                // implementor keeps working untouched), and with no host
+                // binding the resolver hands back the package's own
+                // SDK-backed client when temporal/sdk is installed. With
+                // neither, the resolver throws naming both — the refusal
+                // STAYS at resolve time, the earliest point where the host's
+                // bindings are visible. Nothing dials: the binding remains
+                // deferred and the standalone-smoke gate constructs every
+                // module with no container booted.
+                $dsn = (string) ($config->get('teleframe.store.backup.schedule.dsn') ?? '127.0.0.1:7233');
+
                 $client = $app->bound(TemporalScheduleClient::class)
                     ? $app->make(TemporalScheduleClient::class)
-                    : null;
-
-                if ($client === null) {
-                    throw new RuntimeException(TemporalSchedulePublisher::missingClientMessage());
-                }
+                    : (new TemporalClientResolver)->resolve($dsn);
 
                 return new TemporalSchedulePublisher(
-                    dsn: (string) ($config->get('teleframe.store.backup.schedule.dsn') ?? '127.0.0.1:7233'),
+                    dsn: $dsn,
                     client: $client,
                     taskQueue: (string) ($config->get('teleframe.store.backup.schedule.task_queue') ?? 'default'),
                 );

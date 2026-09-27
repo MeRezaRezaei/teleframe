@@ -164,20 +164,22 @@ final class TemporalSchedulePublisher implements SchedulePublisher
     /**
      * The refusal a host actually needs to read: what is missing, and the one
      * thing it must bind. It does NOT claim temporal/sdk is a dependency of
-     * this package — it is require-DEV only, and the runtime dependency
-     * surface is kept tiny on purpose.
+     * this package — it is an OPTIONAL one (require-dev here), and the package
+     * now supplies its own SDK-backed client, so reaching this message means
+     * the client really is absent, not merely unset.
      */
     public static function missingClientMessage(int $scheduleCount = 0): string
     {
         return sprintf(
-            'Schedule driver "temporal" is configured but no Temporal client is bound, '
-            .'refusing to silently drop %d scheduled job(s). '
-            .'This package ships NO Temporal client and does NOT depend on temporal/sdk at runtime '
-            .'(it is require-dev only). The host must bind %s in the container — implement it against '
-            .'your own temporal/sdk install, and implement %s instead to arm RECURRING schedules '
+            'Schedule driver "temporal" is configured but no Temporal client is available, '
+            .'refusing to silently drop %s. '
+            .'Install the optional runtime dependency (composer require temporal/sdk; it is '
+            .'require-dev here, on purpose) so the package can build its own SDK-backed '
+            .'recurring client, or bind %s in the container yourself — '
+            .'implement %s instead to arm RECURRING schedules '
             .'(a plain TemporalScheduleClient can only start a single run). '
             .'Until then use driver "null" with the documented cron line, or your own scheduler.',
-            $scheduleCount,
+            $scheduleCount === 1 ? '1 scheduled job' : $scheduleCount.' scheduled jobs',
             TemporalScheduleClient::class,
             RecurringScheduleClient::class,
         );

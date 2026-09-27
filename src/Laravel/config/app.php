@@ -53,14 +53,16 @@ return [
     /* Schedule seam: 'null' (off — probe only) or 'temporal'.
        The app-call schedules land on this seam, like backup/tstore.
 
-       'temporal' does NOT work out of the box: this package ships no Temporal
-       client and takes no runtime dependency on temporal/sdk (require-dev
-       only). Setting it makes the package REFUSE AT BOOT naming the class to
-       bind, unless your app binds
-       MeRezaRezaei\Teleframe\Store\Schedules\TemporalScheduleClient. Bind
-       the RECURRING variant (...\Schedules\RecurringScheduleClient) to honour
-       each call's interval_seconds; a plain TemporalScheduleClient starts one
-       run per install and cannot recur. */
+       'temporal' needs the Temporal PHP SDK, which is an OPTIONAL runtime
+       dependency of this package (require-dev here, on purpose). With
+       `composer require temporal/sdk` present, the package builds its own
+       SDK-backed recurring client and arms each call's interval_seconds with
+       no code of yours. An app that binds
+       MeRezaRezaei\Teleframe\Store\Schedules\RecurringScheduleClient WINS
+       over that, verbatim; bind the one-shot
+       ...\Schedules\TemporalScheduleClient instead and only a single run per
+       install happens. With neither the SDK nor a binding, the package REFUSES
+       AT BOOT by name and never degrades to 'off'. */
     'schedules' => env('TELEFRAME_APP_SCHEDULES', 'null'),
     /* Frontend address handed to your bound client. Nothing in this package
        dials it. */
