@@ -66,7 +66,12 @@ with the final Telegram hash, size, and mime.
   `src/Laravel/Providers/TeleframeServiceProvider.php:687`. This page used to
   claim it drove Temporal; that was false, and the corrected statement is
   narrower than it looks:
-  - **It builds a describable publisher, not an armed job.** Nothing calls
+  - **It is armed by an explicit operator action, not by boot.**
+    `teleframe:tstore schedules --install` arms the tstore maintenance jobs
+    (`tstore-hot-cache-prune`, `tstore-registry-sweep`); the backup seam is
+    armed by `teleframe:tstore schedule --install`; notify by
+    `teleframe:notify schedules --install`. Arming is never implicit, so a
+    package install cannot start firing jobs. Nothing else calls
     `install()` on this seam, so no tstore maintenance schedule fires by
     setting the key. Under `temporal` the publisher prefers a host-bound
     `RecurringScheduleClient` verbatim, else the package's own SDK-backed

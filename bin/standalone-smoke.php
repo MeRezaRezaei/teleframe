@@ -133,6 +133,7 @@ use MeRezaRezaei\Teleframe\Store\ReferencePolicy;
 use MeRezaRezaei\Teleframe\Store\Schedules\NullSchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\Schedules\RecurringScheduleClient;
 use MeRezaRezaei\Teleframe\Store\Schedules\SdkTemporalScheduleClient;
+use MeRezaRezaei\Teleframe\Store\Schedules\StoreMaintenanceScheduleSpec;
 use MeRezaRezaei\Teleframe\Store\Schedules\TemporalClientResolver;
 use MeRezaRezaei\Teleframe\Store\Schedules\TemporalSchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\StoreService;
@@ -621,6 +622,25 @@ $checks = [
             && $client->namespace() === 'default'
             && $refused !== null
             && str_contains($refused, 'createSchedule()+getHandle()');
+    },
+    'Store\StoreMaintenanceScheduleSpec constructs plain-PHP and emits DETERMINISTIC ids' => static function (): bool {
+        // The tstore maintenance spec is what `teleframe:tstore schedules
+        // --install` arms. Two properties matter here and neither is visible
+        // without the smoke gate: it constructs with NO arguments and NO
+        // container, and its schedule ids are deterministic — a non-deterministic
+        // id would make a second arming STACK a second schedule instead of
+        // refreshing the one, which is the failure mode the upsert's idempotence
+        // exists to prevent.
+        $spec = new StoreMaintenanceScheduleSpec(3600, 900);
+
+        $first = $spec->installSpec();
+        $second = $spec->installSpec();
+
+        return array_keys($first) === array_keys($second)
+            && $first === $second
+            && $first !== []
+            && array_key_exists('tstore-hot-cache-prune', $first)
+            && array_key_exists('tstore-registry-sweep', $first);
     },
     'Store\TemporalSchedulePublisher constructs, refuses without a client, and describes honestly' => static function (): bool {
         // The temporal driver's no-client arm, which is the one a host with

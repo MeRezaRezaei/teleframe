@@ -51,6 +51,7 @@ use MeRezaRezaei\Teleframe\Store\ReferencePolicy;
 use MeRezaRezaei\Teleframe\Store\Schedules\NullSchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\Schedules\RecurringScheduleClient;
 use MeRezaRezaei\Teleframe\Store\Schedules\SdkTemporalScheduleClient;
+use MeRezaRezaei\Teleframe\Store\Schedules\StoreMaintenanceScheduleSpec;
 use MeRezaRezaei\Teleframe\Store\Schedules\TemporalClientResolver;
 use MeRezaRezaei\Teleframe\Store\Schedules\TemporalSchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\StoreService;
@@ -262,6 +263,28 @@ final class PlainPhpLoadTest extends TestCase
         self::assertSame('default', $client->namespace());
         self::assertNotNull($refused);
         self::assertStringContainsString('createSchedule()+getHandle()', $refused);
+    }
+
+    public function test_the_store_maintenance_schedule_spec_constructs_and_is_deterministic(): void
+    {
+        // The phpunit mirror of the bin/standalone-smoke.php check of the same
+        // name — the smoke file's header requires this file to stay in lockstep
+        // with it. `teleframe:tstore schedules --install` arms what this builds,
+        // so two properties matter and neither is visible without a container:
+        // it constructs with no arguments, and its schedule ids are
+        // DETERMINISTIC. A non-deterministic id makes a second arming stack a
+        // second schedule instead of refreshing the one, which is exactly what
+        // the SDK client's upsert idempotence exists to prevent.
+        $spec = new StoreMaintenanceScheduleSpec(3600, 900);
+
+        $first = $spec->installSpec();
+        $second = $spec->installSpec();
+
+        self::assertNotSame([], $first);
+        self::assertArrayHasKey('tstore-hot-cache-prune', $first);
+        self::assertArrayHasKey('tstore-registry-sweep', $first);
+        self::assertSame($first, $second, 'a second arming must refresh, not stack');
+        self::assertSame(array_keys($first), array_keys($second));
     }
 
     public function test_the_temporal_publisher_refuses_without_a_client_and_describes_honestly(): void
