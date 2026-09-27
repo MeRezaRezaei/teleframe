@@ -66,7 +66,7 @@ final class BackupSchedulePublisherTest extends TestCase
         self::assertStringContainsString('Schedule driver: null', $this->resolve()->describe());
     }
 
-    public function test_the_temporal_driver_arms_a_recurring_client_with_NO_host_written_code(): void
+    public function test_the_temporal_driver_arms_a_recurring_client_with_n_o_host_written_code(): void
     {
         $this->bindResolverBuilding($this->fakeRecurringClient());
         $this->app['config']->set('teleframe.store.backup.schedule.publisher', 'temporal');
@@ -123,7 +123,18 @@ final class BackupSchedulePublisherTest extends TestCase
 
         self::assertInstanceOf(TemporalSchedulePublisher::class, $publisher);
         self::assertNotInstanceOf(NullSchedulePublisher::class, $publisher);
-        self::assertStringNotContainsString('skipped', $publisher->describe());
+
+        // THE HONESTY PIN, and the reason this test existed. It used to assert
+        // only `assertStringNotContainsString('skipped', …)`, which passed
+        // trivially: the OLD describe() opened with "tstore maintenance
+        // schedules are enabled" — a string that never contained the word
+        // 'skipped', so the assertion could not fail for the reason it named.
+        // 'enabled' is the claim that is actually false, and 'Nothing is armed'
+        // is the truth that replaces it, so those are what is pinned now.
+        $describe = $publisher->describe();
+
+        self::assertStringNotContainsString('enabled', strtolower($describe));
+        self::assertStringContainsString('Nothing is armed', $describe);
     }
 
     /**

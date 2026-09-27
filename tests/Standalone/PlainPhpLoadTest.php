@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Tests\Standalone;
 
+use MeRezaRezaei\Teleframe\App\AppCall;
+use MeRezaRezaei\Teleframe\App\AppCallSpec;
+use MeRezaRezaei\Teleframe\App\AppDefinition;
+use MeRezaRezaei\Teleframe\App\AppMode;
 use MeRezaRezaei\Teleframe\Backfill\BackfillWorker;
 use MeRezaRezaei\Teleframe\Backup\InMemoryVault;
 use MeRezaRezaei\Teleframe\Bus\RedisStreamSink;
@@ -23,17 +27,17 @@ use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
 use MeRezaRezaei\Teleframe\Laravel\Http\Middleware\ScopeTelegramReadOnly;
 use MeRezaRezaei\Teleframe\Laravel\Services\ReadOnlyScope;
 use MeRezaRezaei\Teleframe\Laravel\Services\ReadOnlyVaultDispatch;
-use MeRezaRezaei\Teleframe\Realtime\CentrifugoBridge;
-use MeRezaRezaei\Teleframe\Realtime\ChannelNames;
 use MeRezaRezaei\Teleframe\Passport\CachePendingLoginRegistry;
+use MeRezaRezaei\Teleframe\Passport\MemoryBindingWriter;
 use MeRezaRezaei\Teleframe\Passport\MemoryPendingLoginRegistry;
 use MeRezaRezaei\Teleframe\Passport\PassportAnonymousLoginService;
 use MeRezaRezaei\Teleframe\Passport\PassportConfig;
 use MeRezaRezaei\Teleframe\Passport\PassportKeyLoader;
-use MeRezaRezaei\Teleframe\Passport\MemoryBindingWriter;
 use MeRezaRezaei\Teleframe\Passport\PassportLoginException;
 use MeRezaRezaei\Teleframe\Passport\PendingLoginBinding;
 use MeRezaRezaei\Teleframe\Passport\SessionFingerprint;
+use MeRezaRezaei\Teleframe\Realtime\CentrifugoBridge;
+use MeRezaRezaei\Teleframe\Realtime\ChannelNames;
 use MeRezaRezaei\Teleframe\Realtime\HttpCentrifugoBridge;
 use MeRezaRezaei\Teleframe\Schema\Generator\SchemaRegenerator;
 use MeRezaRezaei\Teleframe\Schema\Generator\TeleframeSchemeLoader;
@@ -45,6 +49,10 @@ use MeRezaRezaei\Teleframe\Store\Queue\SyncUploadQueue;
 use MeRezaRezaei\Teleframe\Store\ReclaimOutcome;
 use MeRezaRezaei\Teleframe\Store\ReferencePolicy;
 use MeRezaRezaei\Teleframe\Store\Schedules\NullSchedulePublisher;
+use MeRezaRezaei\Teleframe\Store\Schedules\RecurringScheduleClient;
+use MeRezaRezaei\Teleframe\Store\Schedules\SdkTemporalScheduleClient;
+use MeRezaRezaei\Teleframe\Store\Schedules\TemporalClientResolver;
+use MeRezaRezaei\Teleframe\Store\Schedules\TemporalSchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\StoreService;
 use MeRezaRezaei\Teleframe\Supervisor\OpsReadModel;
 use MeRezaRezaei\Teleframe\Supervisor\ProcessCatalog;
@@ -207,6 +215,110 @@ final class PlainPhpLoadTest extends TestCase
         );
 
         self::assertInstanceOf(StoreService::class, $service);
+    }
+
+    /**
+     * Mirror of the smoke gate's three Store\Schedules checks, added with them.
+     * temporal/sdk is an OPTIONAL runtime dependency (require-dev here), so all
+     * three must hold on a host that has no ext-grpc, no SDK and no Temporal
+     * server: a named capability that cannot even be AUTOLOADED is unreachable
+     * for every consumer that does not install the optional package.
+     */
+    public function test_the_temporal_client_resolver_constructs_and_refuses_by_name_with_the_sdk_absent(): void
+    {
+        // The factory seam models "the optional SDK is not usable here" without
+        // needing ext-grpc, a network, or a Temporal server, so this check runs
+        // identically in CI and on a bare host. The refusal must be the NAMED
+        // one — a null, a no-op or a different message would be the silent
+        // success this seam exists to kill.
+        $refused = null;
+
+        try {
+            (new TemporalClientResolver(null, static fn (): ?RecurringScheduleClient => null))
+                ->resolve('127.0.0.1:7233');
+        } catch (\RuntimeException $e) {
+            $refused = $e->getMessage();
+        }
+
+        self::assertSame(SdkTemporalScheduleClient::sdkMissingMessage(), $refused);
+    }
+
+    public function test_the_sdk_temporal_schedule_client_constructs_and_refuses_by_name_without_dialing(): void
+    {
+        // Construction must touch no socket — a client that dialled in its
+        // constructor would open a queue connection during a Laravel boot — and
+        // this file must LOAD with the SDK absent. A bare stdClass stands in for
+        // the SDK object so the check needs no Temporal server; duck typing then
+        // has to fail LOUDLY rather than pretend the schedule was armed.
+        $client = new SdkTemporalScheduleClient(new \stdClass, 'default');
+
+        $refused = null;
+        try {
+            $client->createOrUpdateSchedule('tstore-backup', 'teleframe:tstore backup', 900, 'tstore');
+        } catch (\RuntimeException $e) {
+            $refused = $e->getMessage();
+        }
+
+        self::assertSame('default', $client->namespace());
+        self::assertNotNull($refused);
+        self::assertStringContainsString('createSchedule()+getHandle()', $refused);
+    }
+
+    public function test_the_temporal_publisher_refuses_without_a_client_and_describes_honestly(): void
+    {
+        // The temporal driver's no-client arm — the one a host with neither a
+        // binding nor the SDK actually reaches. The describe() half is the
+        // honesty pin: it must not claim a schedule is armed before install()
+        // has run, which is exactly what the old "are enabled" text did.
+        $publisher = new TemporalSchedulePublisher('127.0.0.1:7233', null, 'tstore');
+        $described = $publisher->describe();
+
+        $refused = null;
+        try {
+            $publisher->install(['tstore-backup' => ['activity' => 'teleframe:tstore backup', 'interval_seconds' => 900]]);
+        } catch (\RuntimeException $e) {
+            $refused = $e->getMessage();
+        }
+
+        self::assertSame(TemporalSchedulePublisher::missingClientMessage(1), $refused);
+        self::assertStringContainsString('Schedule driver: temporal', $described);
+        self::assertStringContainsString('No Temporal client is bound', $described);
+        self::assertStringNotContainsString('enabled', strtolower($described));
+    }
+
+    /**
+     * Mirror of the smoke gate's AppCallSpec check. The schedule id is
+     * `app-call-{app}-{call}-{12-hex sha256(app . NUL . call)}` as of a8b63957;
+     * before that it was `app-call-{callName}` alone, unique only WITHIN one app,
+     * so two apps each declaring `status-ping` installed the SAME id and the
+     * SDK client's describe-then-upsert silently replaced app A's cadence. The
+     * cross-app distinctness assertion is the regression pin, and the literal
+     * below is the exact string the fix changed.
+     */
+    public function test_the_app_call_install_payload_id_is_app_namespaced_and_digest_disambiguated(): void
+    {
+        $app = AppDefinition::define('echo-bot', AppMode::Bot, calls: [
+            AppCall::every('status-ping', 3600, 'messages.sendMessage', ['peer' => '@ops']),
+        ]);
+        $spec = new AppCallSpec;
+        $id = $spec->callId($app, $app->calls()[0]);
+        $payload = $spec->installSpec($app)[$id] ?? null;
+
+        $otherApp = AppDefinition::define('other-bot', AppMode::Bot, calls: [
+            AppCall::every('status-ping', 60, 'messages.sendMessage'),
+        ]);
+
+        self::assertNotNull($payload);
+        self::assertStringStartsWith('app-call-echo-bot-status-ping-', $id);
+        self::assertNotSame(
+            $id,
+            $spec->callId($otherApp, $otherApp->calls()[0]),
+            'two apps declaring the same call name must not install the same schedule id',
+        );
+        self::assertSame(3600, $payload['interval_seconds']);
+        self::assertSame('telegram.app.run-call echo-bot status-ping', $payload['activity']);
+        self::assertSame('echo-bot', $payload['app']);
+        self::assertSame('status-ping', $payload['call']);
     }
 
     public function test_schema_loader_parses_without_config(): void

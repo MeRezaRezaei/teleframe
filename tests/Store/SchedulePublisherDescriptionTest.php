@@ -20,9 +20,11 @@ use SplFileInfo;
  *
  * 1. THE NULL TEXT NAMED CONFIG KEYS NOTHING READS. It said "Set
  *    teleframe.tstore.schedules=temporal (Temporal at
- *    teleframe.tstore.schedules_dsn…)". Both keys exist in config; neither is
- *    read by any code — the tstore seam is hardcoded to NullSchedulePublisher
- *    itself, so following the instruction to the letter changed nothing.
+ *    teleframe.tstore.schedules_dsn…)". Both keys exist in config and NEITHER
+ *    was read by any code — the tstore seam was hardcoded to
+ *    NullSchedulePublisher itself, so following the instruction to the letter
+ *    changed nothing. (Both providers were wired in ab1961bc; the assertion
+ *    below still holds, for the different and sharper reason recorded at it.)
  *    test_every_key_the_null_text_names_is_really_read() below turns "I grepped
  *    and it looked fine" into a machine-checked invariant: it extracts each
  *    `teleframe.*` token out of the text and fails unless a provider in
@@ -54,11 +56,17 @@ final class SchedulePublisherDescriptionTest extends TestCase
     {
         $text = (new NullSchedulePublisher)->describe();
 
-        // The regression, stated as the absence of the old claim. Both keys are
-        // DECLARED in src/Laravel/config/teleframe.php and READ BY NOTHING:
-        // TeleframeServiceProvider binds `teleclient.tstore.schedules` to
-        // `new NullSchedulePublisher` in a closure that takes no config, so
-        // TELEFRAME_TSTORE_SCHEDULES=temporal is inert.
+        // The regression, stated as the absence of the old claim.
+        //
+        // WHEN THIS WAS WRITTEN both keys were DECLARED and READ BY NOTHING.
+        // They are wired now (ab1961bc), so the reason they stay unnamed here
+        // has changed and this comment would otherwise become a lie of its own:
+        // nothing ever calls install() on the tstore or notify schedule seams —
+        // `teleframe:tstore schedules` only prints describe(). A reader who set
+        // `temporal` there would arm nothing. So the invariant is no longer
+        // "unwired" but "no armed seam behind the key", and the machine check
+        // that matters is the one below: every key this text DOES name must
+        // have a real reader, which is what stops it drifting back.
         self::assertStringNotContainsString('teleframe.tstore.schedules', $text);
         self::assertStringNotContainsString('tstore maintenance schedules', $text);
 

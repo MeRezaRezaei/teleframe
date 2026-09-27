@@ -50,12 +50,39 @@ with the final Telegram hash, size, and mime.
   work` drains it. `SyncUploadQueue` is the zero-dependency default;
   `AmqpUploadQueue` uses ext-amqp (RabbitMQ on `127.0.0.1:5672` by
   default) and skips loudly when the extension or broker is absent.
-- **Schedules (S10).** `teleframe:tstore schedules` asks the bound
-  schedule publisher to describe what is installed. The default
-  `NullSchedulePublisher` declares the seam and reports "skipped";
-  `TemporalSchedulePublisher` (agent D's parallel wave) drives Temporal
-  (127.0.0.1:7233, default namespace) when configured via
-  `TELEFRAME_TSTORE_SCHEDULES=temporal`.
+- **Schedules (S10) — two separate seams, two separate actions.**
+  `teleframe:tstore schedules` resolves `teleclient.tstore.schedules` and
+  prints that publisher's `describe()` (`TstoreCommand.php:380`); it never
+  calls `install()`, so it is a **probe that arms nothing**. The default
+  binding is `NullSchedulePublisher`, whose `install()` answers
+  `skipped (null schedule driver)` per schedule and whose `describe()` says
+  "Nothing is scheduled — no job will fire."
+  `teleframe:tstore schedule` (singular) is a *different* action probing the
+  **database-backup** seam: the backup spec, the bound
+  `TemporalBackupScheduler`, and the `backup` watchdog registration. Do not
+  read one as the other.
+- **`teleframe.tstore.schedules` selects a driver** — `null` (the shipped
+  default) or `temporal` — read at
+  `src/Laravel/Providers/TeleframeServiceProvider.php:687`. This page used to
+  claim it drove Temporal; that was false, and the corrected statement is
+  narrower than it looks:
+  - **It builds a describable publisher, not an armed job.** Nothing calls
+    `install()` on this seam, so no tstore maintenance schedule fires by
+    setting the key. Under `temporal` the publisher prefers a host-bound
+    `RecurringScheduleClient` verbatim, else the package's own SDK-backed
+    client via `TemporalClientResolver`, and **refuses by name at resolve
+    time** when neither exists — it never degrades to a null publisher that
+    would report `skipped` while you believe the job recurs. It needs the
+    optional `temporal/sdk` (require-dev here).
+  - **The task queue is the literal `'default'`.** The provider deliberately
+    does *not* read `teleframe.tstore.schedules_task_queue`: that key is
+    declared in no config file, and reading an undeclared key is the defect
+    the app wiring had to undo. A host needing another queue binds its own
+    `TemporalScheduleClient`, which wins verbatim.
+- **The two schedule drivers with a real armed caller** are
+  `teleframe.app.schedules` (app calls, `AppServiceProvider`) and
+  `teleframe.store.backup.schedule.publisher` (the database backup,
+  `StoreBackupServiceProvider`); both use the same posture above.
 
 ## Media indexing (S3/S11) — the "final hash from Telegram too" part
 
@@ -98,7 +125,9 @@ extraction are the shared readers for both the walk and the helper.
 | `verify` | Re-fetch every chunk + assert hashes (`--passphrase`). |
 | `prune` | Evict cold cache entries past their TTL/LRU budget. |
 | `work` | Drain queued uploads (`tstore.upload`). |
-| `schedules` | Ask the schedule publisher what's installed. |
+| `schedules` | Probe only: resolve `teleclient.tstore.schedules` and print that publisher's `describe()`. Never calls `install()`, so it arms nothing. |
+| `schedule` | Probe only: print the **backup** schedule spec, the bound `TemporalBackupScheduler` posture and the `backup` watchdog registration. A different seam from `schedules` above. |
+| `backup` | One database-dump run: dump → sealed `put` → run-ledger row → heartbeat. |
 | `publish <bucket> <msgId> <peer-json>` | Repost an indexed file to another peer **by its Telegram hash** — no download, no re-upload (`--caption=…`, or `--peer=…` instead of the third argument). |
 
 The command is the container seam in one file: the six public bind keys
@@ -132,8 +161,10 @@ method on the facade rather than an `@method` docblock.
 (`memory` default; minio requires the gateway + `S3GatewayContract`
 bind), `cache_ttl_seconds`, `cache_max_bytes`, `bucket_prefix`
 (`teleframe-store:`), `premium`, `queue` (`sync`|`amqp`), `amqp.*`,
-`schedules` (`null`|`temporal`), `schedules_dsn`,
-`schedules_namespace`, `listen` (`TELEFRAME_TSTORE_LISTEN`, default
+`schedules` (`null`|`temporal`, default `null` — read by
+`TeleframeServiceProvider`; see Schedules (S10) for what that does and does
+not buy you), `schedules_dsn`, `schedules_namespace`, `listen`
+(`TELEFRAME_TSTORE_LISTEN`, default
 off).
 
 ## Safe-by-default posture

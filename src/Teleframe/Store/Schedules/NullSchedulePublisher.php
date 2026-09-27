@@ -44,9 +44,14 @@ final class NullSchedulePublisher implements SchedulePublisher
      * cannot be checked is a key that will drift back into being a lie.
      *
      * `teleframe.tstore.schedules` and `teleframe.notify.schedules` are
-     * deliberately NOT named: they are declared-but-unwired rows, and naming
-     * them here is the claim this text is being corrected for. Until their
-     * providers are wired they have no honest instruction to give.
+     * deliberately NOT named, and the reason has CHANGED since this text was
+     * corrected: they were unwired then, and are WIRED now (commit ab1961bc
+     * gives both providers the same resolver seam and refusal posture). They
+     * are still not named, because on those two seams nothing ever calls
+     * install() — `teleframe:tstore schedules` and the notify command only
+     * print describe() — so a reader who followed this text would set a driver
+     * and still get no job. An honest instruction needs an armed seam behind
+     * it; when one exists, the two keys belong in this list.
      *
      * 'temporal' needs the optional temporal/sdk (composer require
      * temporal/sdk); without it the providers REFUSE at resolve time by name
