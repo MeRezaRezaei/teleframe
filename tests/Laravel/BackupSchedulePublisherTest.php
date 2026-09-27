@@ -66,17 +66,21 @@ final class BackupSchedulePublisherTest extends TestCase
         self::assertStringContainsString('Schedule driver: null', $this->resolve()->describe());
     }
 
-    public function test_the_temporal_driver_now_arms_with_n_o_host_code_because_the_sdk_is_optional_and_installed(): void
+    public function test_the_temporal_driver_arms_a_recurring_client_with_NO_host_written_code(): void
     {
+        $this->bindResolverBuilding($this->fakeRecurringClient());
         $this->app['config']->set('teleframe.store.backup.schedule.publisher', 'temporal');
         $this->app->forgetInstance(BackupSupport::SCHEDULES_KEY);
 
         // Cycle 21. This test USED to assert a refusal, and it was green only
-        // because the package had no client at all. temporal/sdk is require-DEV
-        // here and installed, so driver 'temporal' now resolves to a REAL
-        // recurring client with zero host code — which is the whole point of the
-        // goal. The SDK-absent refusal is not gone, only moved: it is the
-        // fallback arm and it is pinned in SdkTemporalScheduleClientTest.
+        // because the package had no client at all. The seam now supplies a
+        // client with ZERO host-written PHP — the whole point of the goal.
+        //
+        // The resolver is bound EXPLICITLY on purpose. Whether temporal/sdk and
+        // ext-grpc are installed is a property of the ENVIRONMENT (require-dev
+        // here; the CI image has no ext-grpc), and a test that lets the
+        // environment pick its branch passes and fails for reasons that have
+        // nothing to do with the code. Pipeline #203 failed exactly that way.
         $publisher = $this->resolve();
 
         self::assertInstanceOf(TemporalSchedulePublisher::class, $publisher);
@@ -84,6 +88,25 @@ final class BackupSchedulePublisherTest extends TestCase
             $publisher->armsRecurring(),
             'a cadence must be armable, not merely startable — a one-shot client would silently drop interval_seconds',
         );
+    }
+
+    public function test_the_temporal_driver_refuses_by_name_when_the_sdk_is_unavailable(): void
+    {
+        // The OTHER arm, pinned where it is actually decided. A factory that
+        // models "temporal/sdk is not installed here" must produce a refusal
+        // naming the package — never NullSchedulePublisher, because a silently
+        // disabled backup schedule while the host believes it is armed is the
+        // worst available failure.
+        $this->bindResolverBuilding(null);
+        $this->app['config']->set('teleframe.store.backup.schedule.publisher', 'temporal');
+        $this->app->forgetInstance(BackupSupport::SCHEDULES_KEY);
+
+        try {
+            $publisher = $this->resolve();
+            self::fail('expected a loud refusal, got '.get_debug_type($publisher));
+        } catch (RuntimeException $e) {
+            self::assertStringContainsString('temporal/sdk', $e->getMessage());
+        }
     }
 
     public function test_the_temporal_driver_never_degrades_to_the_null_publisher(): void
