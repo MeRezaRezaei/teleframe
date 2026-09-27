@@ -372,10 +372,13 @@ work:
   `PassportAuthorizationForm` only READ the per-field errors Telegram returns
   in an authorization form, so a host cannot tell Telegram a field was
   rejected and a user cannot be asked to correct and resend.
-- **The MTProto claim channel IS read** (§6, and the `[x]` entry above) — but
-  the login chain's edges are still Bot-API-shaped: the sender telegram id
-  comes from `message.from.id`, which a pure MTProto update does not carry, so
-  the end-to-end login on a pure MTProto update is not proven by anything here.
+- **The MTProto claim channel IS read** (§6, and the `[x]` entry above), and
+  the login chain reads the sender from `message.from_id` as a `peerUser` Peer,
+  which is the field a real `updateNewMessage` actually carries. `peerChat` /
+  `peerChannel` / an unnameable peer yield no user id, which is the MTProto
+  spelling of the existing `sender_chat` refusal, and it refuses loudly. What
+  remains unproven is the same thing it always was: **no live run exists**, so
+  this is verified against the vendored schema, not against Telegram.
 - **`secure_data` is validated for SHAPE, not content.** A present §5 type is
   checked against the host allow-list and, for `personal_details`, for the one
   required plain field. Nothing deeper is verified, because nothing deeper is

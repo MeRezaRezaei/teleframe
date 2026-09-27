@@ -103,11 +103,17 @@ pinned from the vendored Bot API type (`src/Schema/schema/sources/botapi-spec.js
   `secureValueTypePhone`, from a `securePlainEmail` / `securePlainPhone` only),
   and two leaves that disagree yield NO claim. A shape with no claim still
   yields `none()` and a field-mode login on it is still REFUSED loudly.
-  **The limits that remain:** the sender telegram id is still read from
-  `message.from.id`, which a pure MTProto update does not carry, so the
-  end-to-end chain on that shape is not exercised by anything here; and every
-  fixture in these suites is spec-derived, so none of this is evidence about
-  what Telegram actually sends.
+  The login chain reads the sender from `message.from_id` as a `peerUser`
+  Peer — the field a real `updateNewMessage` carries — and a `peerChat` /
+  `peerChannel` / unnameable peer refuses loudly rather than guessing.
+  **The limits that remain:** every fixture in these suites is spec-derived, so
+  none of this is evidence about what Telegram actually sends, and **no live
+  run exists**. Two agreement rules are worth knowing: the type gate FAILS
+  CLOSED (a constructor this class cannot name is refused, never treated as
+  permission), and email agreement compares domain case-folded with one trailing
+  dot stripped while returning the first raw value byte-for-byte — because
+  byte-exact comparison was denial-enabling, letting anyone who could append a
+  `SecureValue` unlogin a victim by respelling their domain.
 
 So: session-mode attach and email/phone login on BOTH Telegram-verified shapes
 are implemented and spec-conformant; none of it is proven against live
