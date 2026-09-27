@@ -21,6 +21,22 @@ workflow:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "push" || $CI_PIPELINE_SOURCE == "merge_request_event"'
 
+# A SHALLOW CLONE IS A DISABLED GATE, not a speed optimisation.
+#
+# bin/scan-credentials.php scans git HISTORY for committed session strings. At
+# the default depth 20 the runner's object set is truncated, so the guard could
+# not see an exposure 84 commits back — while still printing
+# "history depth all reachable from all". Pipeline #206 was GREEN on the
+# credential-guard job with a live Telegram session sitting outside the window,
+# and the only visible symptom was an unrelated test asserting a receipt that
+# the truncated clone could not reach.
+#
+# GIT_DEPTH: 0 fetches the full history, so the guard's coverage claim becomes
+# true and the receipt ratchet in tests/Credentials/RepositoryGuardTest.php can
+# pass honestly. Clone time is the cost; a gate that cannot see is not a gate.
+variables:
+  GIT_DEPTH: "0"
+
 # Shared setup: apt tooling + the extensions the image does not bundle
 # (gmp/bcmath/zip/pdo_pgsql; dom/curl/libxml/mbstring/openssl/hash/json/
 # pdo/pdo_sqlite/sqlite3/sodium ship in the official php:*-cli images).
