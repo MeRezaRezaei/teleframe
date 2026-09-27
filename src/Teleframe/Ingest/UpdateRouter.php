@@ -25,7 +25,10 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\PeerShapeTool;
  * hot-reloaded cache. This service answers from the Redis-2 cache first
  * (real-time listen/ignore control without a DB hit per update) and falls
  * back to the DB source of truth on a cache miss. The default for every
- * unmarked fact is store_only — acting is opt-in via the settings.
+ * unmarked fact is store_only — acting is opt-in via the settings, and the
+ * opt-in is writable from the host with `php artisan teleframe:routing <id>
+ * --account-wide --mode=act_on` (per-peer with --peer/--peer-id), which
+ * writes the rule row the observer hot-reloads here.
  */
 final class UpdateRouter
 {

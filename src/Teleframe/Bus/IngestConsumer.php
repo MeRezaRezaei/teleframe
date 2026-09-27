@@ -79,6 +79,15 @@ final class IngestConsumer
     /** Dead-letter replay window per xrange pass (entries deleted as replayed). */
     private const DL_REPLAY_BATCH = 100;
 
+    /**
+     * Approximate bound on the dead-letter stream. A dead-letter is an
+     * operator artifact, not a queue: it is replayed or inspected by hand.
+     * Unbounded, it is a slow leak that is invisible until Redis is under
+     * memory pressure — and the entries nobody looked at are exactly the
+     * ones a postmortem needs.
+     */
+    private const DL_MAXLEN = 10_000;
+
     /** @var ?Closure(Model, int): void fired only for a stored root — same gate as UpdateStored. */
     private readonly ?Closure $onStored;
 
@@ -108,6 +117,44 @@ final class IngestConsumer
         $this->onRouted = $onRouted === null ? null : $onRouted(...);
         $this->mirrorIngester = $mirrorIngester === null ? null : $mirrorIngester(...);
         $this->logger = $logger ?? new NullLogger;
+    }
+
+    /**
+     * Make sure the stream and its consumer group exist, tolerating a group
+     * that is already there.
+     *
+     * XREADGROUP throws NOGROUP on a stream it has never seen, so a consumer
+     * that starts before anything has published dies on its first batch. The
+     * daemon created its own group inline; `teleframe:ingest` — the
+     * separate-process deployment the docs recommend — did not, so the
+     * documented setup failed instantly against a fresh Redis. The invariant
+     * lives here so the two commands cannot drift again.
+     *
+     * MKSTREAM creates the stream too, so a first run needs no publisher.
+     */
+    public function ensureGroup(): bool
+    {
+        try {
+            $this->redis->command('xgroup', [
+                'CREATE',
+                StreamSchema::STREAM,
+                StreamSchema::GROUP,
+                '0',
+                'MKSTREAM',
+            ]);
+
+            return true;
+        } catch (\Throwable $e) {
+            // BUSYGROUP means the group is already there, which is the desired
+            // end state, not a failure.
+            if (str_contains($e->getMessage(), 'BUSYGROUP')) {
+                return true;
+            }
+
+            $this->logger->error('consumer group setup failed', ['exception' => $e]);
+
+            return false;
+        }
     }
 
     /**
@@ -179,10 +226,6 @@ final class IngestConsumer
      */
     public function reclaimStalePending(): array
     {
-        if (! method_exists($this->redis, 'xpending') || ! method_exists($this->redis, 'xautoclaim')) {
-            return [];
-        }
-
         /** @var array<mixed> $summary */
         $summary = $this->redis->xpending(StreamSchema::STREAM, StreamSchema::GROUP);
 
@@ -236,13 +279,6 @@ final class IngestConsumer
      */
     public function replayDeadLetter(): int
     {
-        if (! method_exists($this->redis, 'xrange') || ! method_exists($this->redis, 'xdel')) {
-            throw new LogicException(
-                'Dead-letter replay needs xrange()/xdel() on the Redis connection '
-                .'(the LaravelRedisAdapter does not expose them yet); nothing replayed.',
-            );
-        }
-
         $replayed = 0;
 
         do {
@@ -263,7 +299,7 @@ final class IngestConsumer
                 // Back onto the main stream: the consumer group re-routes
                 // the entry through the live route table (same route as the
                 // original failure, or the default ingest path).
-                $this->redis->xadd(StreamSchema::STREAM, '*', $payload);
+                $this->redis->xadd(StreamSchema::STREAM, '*', $payload, ['maxlen' => RedisStreamSink::DEFAULT_MAXLEN]);
 
                 $this->redis->xdel(StreamSchema::DL, [$dlId]);
                 $replayed++;
@@ -307,7 +343,7 @@ final class IngestConsumer
         $target = (new RouteTable($this->redis))->match($entry['update']);
 
         if ($target !== null) {
-            $this->redis->xadd($target, '*', $fields);
+            $this->redis->xadd($target, '*', $fields, ['maxlen' => RedisStreamSink::DEFAULT_MAXLEN]);
             if ($this->onRouted !== null) {
                 // The matched entry fans into the handler pipeline too —
                 // one payload shape, one pipeline (friction I.1).
@@ -384,10 +420,21 @@ final class IngestConsumer
         return $attempts >= self::INGEST_ATTEMPTS;
     }
 
-    /** Forget a persisted strike tally — the entry was handled. */
+    /**
+     * Forget a persisted strike tally — the entry was handled.
+     *
+     * This used to `hset(..., '0')` on EVERY success, which is what made
+     * StreamSchema::STRIKES_KEY grow without bound: the key only ever got a
+     * TTL on the FAILURE path (strike()), so a consumer that never threw
+     * created one permanent hash field per update, forever — and
+     * OpsReadModel HGETALLs the whole hash on every ops page load.
+     *
+     * A success must not create a field. Delete the field if one is there;
+     * do not write a '0' placeholder.
+     */
     private function clearStrike(string $entryId): void
     {
-        $this->redis->hset(StreamSchema::STRIKES_KEY, $entryId, '0');
+        $this->redis->hdel(StreamSchema::STRIKES_KEY, $entryId);
     }
 
     /**
@@ -421,7 +468,7 @@ final class IngestConsumer
             'error' => $error,
         ], static fn (string $value): bool => $value !== '');
 
-        $this->redis->xadd(StreamSchema::DL, '*', $fields + $tag);
+        $this->redis->xadd(StreamSchema::DL, '*', $fields + $tag, ['maxlen' => self::DL_MAXLEN]);
     }
 
     private function ack(string $entryId): void

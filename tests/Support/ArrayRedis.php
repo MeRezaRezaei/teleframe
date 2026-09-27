@@ -32,6 +32,9 @@ final class ArrayRedis implements RedisConnectionContract
     /** @var array<string, array<string, array<string, true>>> group => stream => ids ever delivered via `>`. Real XREADGROUP advances a group last-delivered-id independent of acks — acked entries must NOT reappear for `>`. */
     private array $delivered = [];
 
+    /** @var array<string, array<string, true>> group => stream => exists, as created by XGROUP CREATE ... MKSTREAM */
+    public array $groups = [];
+
     /** @var array<string, array<string, array<string, int>>> group => stream => (entry id => delivery ms) — the idle clock for xpending/xautoclaim. */
     private array $deliveredAt = [];
 
@@ -45,7 +48,7 @@ final class ArrayRedis implements RedisConnectionContract
     /** Test clock shift (ms) — warpTime() ages pending entries past the reclaim threshold. */
     private int $clockOffsetMs = 0;
 
-    public function xadd(string $stream, string $id, array $fields): string
+    public function xadd(string $stream, string $id, array $fields, array $options = []): string
     {
         if ($id === '*') {
             $id = $this->nextId();
@@ -59,7 +62,85 @@ final class ArrayRedis implements RedisConnectionContract
 
         $this->streams[$stream][$id] = $fields;
 
+        $this->trim($stream, $options);
+
         return $id;
+    }
+
+    /**
+     * The approximate (`~`) trim, modelled exactly. A real server may keep a
+     * few entries past the bound; a test double that trimmed EXACTLY would
+     * pass tests a real deployment fails, so this cuts the oldest entries and
+     * stops — the observable property under test is "the stream is bounded",
+     * not the precise entry that survives the boundary.
+     *
+     * @param  array<string, int>  $options
+     */
+    private function trim(string $stream, array $options): void
+    {
+        $maxlen = (int) ($options['maxlen'] ?? 0);
+
+        if ($maxlen <= 0 || ! isset($this->streams[$stream])) {
+            return;
+        }
+
+        $ids = array_keys($this->streams[$stream]);
+        $excess = count($ids) - $maxlen;
+
+        if ($excess <= 0) {
+            return;
+        }
+
+        foreach (array_slice($ids, 0, $excess) as $stale) {
+            unset($this->streams[$stream][$stale]);
+        }
+    }
+
+    /**
+     * Raw-command escape hatch. Only XGROUP CREATE is issued through it, and
+     * the double records the group so xreadgroup can serve it — which is what
+     * lets a test assert that a fresh consumer creates its own group.
+     *
+     * @param  list<mixed>  $arguments
+     */
+    public function command(string $command, array $arguments = []): mixed
+    {
+        if (strtolower($command) !== 'xgroup') {
+            throw new \RuntimeException('ArrayRedis double does not implement '.$command);
+        }
+
+        // XGROUP CREATE <stream> <group> <id> [MKSTREAM] — note the leading
+        // literal 'CREATE' is arguments[0]; the stream is arguments[1].
+        $stream = (string) ($arguments[1] ?? '');
+        $group = (string) ($arguments[2] ?? '');
+
+        if ($stream === '' || $group === '') {
+            throw new \RuntimeException('XGROUP CREATE needs a stream and a group');
+        }
+
+        if (isset($this->groups[$group][$stream])) {
+            throw new \RuntimeException('BUSYGROUP Consumer Group name already exists');
+        }
+
+        // MKSTREAM: the stream exists from this moment on, even with no entries.
+        $this->groups[$group][$stream] = true;
+        $this->streams[$stream] ??= [];
+
+        return 'OK';
+    }
+
+    public function hdel(string $key, string ...$fields): int
+    {
+        $removed = 0;
+
+        foreach ($fields as $field) {
+            if (array_key_exists($field, $this->hashes[$key] ?? [])) {
+                unset($this->hashes[$key][$field]);
+                $removed++;
+            }
+        }
+
+        return $removed;
     }
 
     public function xreadgroup(string $group, string $consumer, array $streams, string $minId = '>'): array
@@ -185,7 +266,7 @@ final class ArrayRedis implements RedisConnectionContract
      *
      * @return list<array<string, string|int|null>>
      */
-    public function xpending(string $stream, string $group): array
+    public function xpending(string $stream, string $group, ?string $start = null, ?string $end = null, int $count = 100): array
     {
         $byOwner = [];
 
@@ -221,7 +302,7 @@ final class ArrayRedis implements RedisConnectionContract
      *
      * @return array{next: string, entries: array<string, array<string, string>>}
      */
-    public function xautoclaim(string $stream, string $group, string $consumer, int $minIdleMs, string $start, int $count): array
+    public function xautoclaim(string $stream, string $group, string $consumer, int $minIdleMs, string $start = '0-0', int $count = 100): array
     {
         $candidates = [];
 
@@ -262,7 +343,7 @@ final class ArrayRedis implements RedisConnectionContract
      *
      * @return array<string, array<string, string>>
      */
-    public function xrange(string $stream, string $start, string $end, int $count): array
+    public function xrange(string $stream, string $start, string $end, int $count = 100): array
     {
         $ids = array_keys($this->streams[$stream] ?? []);
         usort($ids, fn (string $a, string $b): int => $this->compareIds($a, $b));

@@ -217,14 +217,26 @@ return [
     */
     'queue_fallback' => env('TELEFRAME_NOTIFY_QUEUE_FALLBACK', 'sync'),
 
-    /* AMQP creds for the wave-2 driver (mirrors teleframe.tstore.amqp —
-       guest/guest is a local-dev default; production hosts MUST set these). */
+    /* AMQP creds for the wave-2 driver (mirrors teleframe.tstore.amqp).
+
+       NOT 'guest'/'guest'. The store queue refuses the stock pair against a
+       remote broker, and the notify queue now refuses it too — this queue
+       carries message briefs, context and targets, so "default credentials
+       happen to work" is the wrong default to ship. Empty means "unset": on a
+       loopback broker that still works, and off loopback it refuses loudly
+       instead of quietly publishing to a broker nobody chose. */
     'amqp' => [
         'host' => env('TELEFRAME_NOTIFY_AMQP_HOST', '127.0.0.1'),
         'port' => (int) env('TELEFRAME_NOTIFY_AMQP_PORT', 5672),
         'vhost' => env('TELEFRAME_NOTIFY_AMQP_VHOST', '/'),
-        'user' => env('TELEFRAME_NOTIFY_AMQP_USER', 'guest'),
-        'password' => env('TELEFRAME_NOTIFY_AMQP_PASSWORD', 'guest'),
+        'user' => env('TELEFRAME_NOTIFY_AMQP_USER', ''),
+        'password' => env('TELEFRAME_NOTIFY_AMQP_PASSWORD', ''),
+        // Socket-level facts, so a half-open connection is detected by the
+        // broker instead of by the OS TCP timeout on the first write.
+        'heartbeat' => (int) env('TELEFRAME_NOTIFY_AMQP_HEARTBEAT', 30),
+        'connect_timeout' => (float) env('TELEFRAME_NOTIFY_AMQP_CONNECT_TIMEOUT', 3.0),
+        'read_timeout' => (float) env('TELEFRAME_NOTIFY_AMQP_READ_TIMEOUT', 5.0),
+        'write_timeout' => (float) env('TELEFRAME_NOTIFY_AMQP_WRITE_TIMEOUT', 5.0),
     ],
 
     /*

@@ -41,6 +41,7 @@
         "phpseclib/phpseclib": "^3.0",
         "psr/log": "^3.0",
         "spatie/laravel-data": "^4.0",
+        "temporal/sdk": "^2.19",
         "vlucas/phpdotenv": "^5.6"
     },
     "require-dev": {
@@ -55,10 +56,10 @@
         "phpunit/phpunit": "^12.0",
         "predis/predis": "^3.6",
         "spatie/laravel-ignition": "^2.4",
-        "spaze/phpstan-disallowed-calls": "^4.14",
-        "temporal/sdk": "^2.19"
+        "spaze/phpstan-disallowed-calls": "^4.14"
     },
     "suggest": {
+        "ext-amqp": "Pecl AMQP - required by the tstore and notify RabbitMQ queue drivers. Without it those two drivers refuse to arm.",
         "predis/predis": "Optional: faster bus/queue throughput. The package runs fully without it via the memory implementations."
     },
     "autoload": {
@@ -102,7 +103,24 @@
             "/docs",
             "/tests",
             "/inspection-snapshot",
-            "/bin",
+            "/bin/build-tgweb.sh",
+            "/bin/build-verbatim-teleframe.py",
+            "/bin/export-subagent-ledger.py",
+            "/bin/generate-botapi-schema.php",
+            "/bin/generate-method-builders.php",
+            "/bin/generate-method-schema.php",
+            "/bin/generate-rpc-catalog.php",
+            "/bin/generate-skill-files.php",
+            "/bin/generate-userscope-schema.php",
+            "/bin/live-hot-reload-proof.php",
+            "/bin/live-walkthrough.php",
+            "/bin/prove-host-install.php",
+            "/bin/prove-mysql-curated-dial.php",
+            "/bin/regenerate",
+            "/bin/scan-credentials.php",
+            "/bin/standalone-smoke.php",
+            "/bin/test-e2e.php",
+            "/bin/test-me.php",
             "/storage",
             "/bootstrap",
             "/examples",

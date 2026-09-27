@@ -256,7 +256,8 @@ final class AppServiceProvider extends ServiceProvider
                 return new TemporalSchedulePublisher(
                     dsn: $dsn,
                     client: $client,
-                    taskQueue: (string) ($config->get('teleframe.app.schedules_task_queue') ?? 'default'),
+                    taskQueue: (string) ($config->get('teleframe.app.schedules_task_queue')
+                        ?? TemporalSchedulePublisher::defaultTaskQueue()),
                 );
             }
 

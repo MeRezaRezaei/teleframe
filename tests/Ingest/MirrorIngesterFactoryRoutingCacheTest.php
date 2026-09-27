@@ -211,9 +211,39 @@ final class RecordingRedis implements RedisConnectionContract
         private readonly ArrayRedis $inner,
     ) {}
 
-    public function xadd(string $stream, string $id, array $fields): string
+    public function xadd(string $stream, string $id, array $fields, array $options = []): string
     {
-        return $this->inner->xadd($stream, $id, $fields);
+        return $this->inner->xadd($stream, $id, $fields, $options);
+    }
+
+    public function xpending(string $stream, string $group, ?string $start = null, ?string $end = null, int $count = 100): array
+    {
+        return $this->inner->xpending($stream, $group, $start, $end, $count);
+    }
+
+    public function xautoclaim(string $stream, string $group, string $consumer, int $minIdleMs, string $start = '0-0', int $count = 100): array
+    {
+        return $this->inner->xautoclaim($stream, $group, $consumer, $minIdleMs, $start, $count);
+    }
+
+    public function xrange(string $stream, string $start, string $end, int $count = 100): array
+    {
+        return $this->inner->xrange($stream, $start, $end, $count);
+    }
+
+    public function xdel(string $stream, array $ids): int
+    {
+        return $this->inner->xdel($stream, $ids);
+    }
+
+    public function hdel(string $key, string ...$fields): int
+    {
+        return $this->inner->hdel($key, ...$fields);
+    }
+
+    public function command(string $command, array $arguments = []): mixed
+    {
+        return $this->inner->command($command, $arguments);
     }
 
     public function xreadgroup(string $group, string $consumer, array $streams, string $minId = '>'): array

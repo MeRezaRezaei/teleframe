@@ -155,10 +155,6 @@ final class OpsReadModel
             return [];
         }
 
-        if (! method_exists($redis, 'xrange')) {
-            return [];
-        }
-
         $raw = $redis->xrange(StreamSchema::DL, '-', '+', $this->limit);
         $rows = [];
 

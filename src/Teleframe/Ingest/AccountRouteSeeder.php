@@ -21,6 +21,14 @@ use MeRezaRezaei\Teleframe\Laravel\Models\UpdateRoutingRule;
  * working bus redis) skips a step silently — a missing default row is
  * semantically identical to store_only (the UpdateRouter's own default), so
  * discovery never hard-fails on a missing settings surface.
+ *
+ * PRECEDENCE (the semantic decision): the catch-all is a DEFAULT, not an
+ * authority. seed() writes the (0,0) row ONLY when it is absent; an existing
+ * catch-all row is never rewritten, so a re-seat (or a re-seed after the
+ * operator's `teleframe:routing <id> --account-wide --mode=act_on`) can
+ * never silently revert an explicit act_on decision back to store_only. The
+ * cache is still refreshed on every call, so a host that edited the row
+ * out-of-band still converges.
  */
 final class AccountRouteSeeder
 {
@@ -33,23 +41,31 @@ final class AccountRouteSeeder
      * Write the account-level default rule row (idempotent) and refresh the
      * account's routing cache so the router answers it without a DB hit.
      *
+     * Insert-if-absent: an existing catch-all row is left exactly as it is
+     * (an explicit operator decision outranks the seeder), only a missing
+     * one is created as store_only.
+     *
      * @return int Number of routing rows printed for the account (0 = no
      *             routing surface, the store_only default still applies).
      */
     public function seed(int $accountId): int
     {
         try {
-            $this->db->table('tg_update_routing')->updateOrInsert(
-                [
+            $exists = $this->db->table('tg_update_routing')
+                ->where('account_id', $accountId)
+                ->where('peer_type', UpdateRoutingRule::DEFAULT_PEER_TYPE)
+                ->where('peer_id', UpdateRoutingRule::DEFAULT_PEER_ID)
+                ->exists();
+
+            if (! $exists) {
+                $this->db->table('tg_update_routing')->insert([
                     'account_id' => $accountId,
                     'peer_type' => UpdateRoutingRule::DEFAULT_PEER_TYPE,
                     'peer_id' => UpdateRoutingRule::DEFAULT_PEER_ID,
-                ],
-                [
                     'mode' => UpdateRoutingRule::MODE_STORE_ONLY,
                     'priority' => 0,
-                ],
-            );
+                ]);
+            }
         } catch (\Exception) {
             // routing table not migrated yet — a missing default row is
             // store_only anyway, so discovery proceeds silently

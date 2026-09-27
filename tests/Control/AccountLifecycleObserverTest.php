@@ -270,9 +270,39 @@ final class AccountLifecycleObserverTest extends TestbenchTestCase
 
         $broken = new class implements RedisConnectionContract
         {
-            public function xadd(string $stream, string $id, array $fields): string
+            public function xadd(string $stream, string $id, array $fields, array $options = []): string
             {
                 return $id;
+            }
+
+            public function xpending(string $stream, string $group, ?string $start = null, ?string $end = null, int $count = 100): array
+            {
+                return [];
+            }
+
+            public function xautoclaim(string $stream, string $group, string $consumer, int $minIdleMs, string $start = '0-0', int $count = 100): array
+            {
+                return [];
+            }
+
+            public function xrange(string $stream, string $start, string $end, int $count = 100): array
+            {
+                return [];
+            }
+
+            public function xdel(string $stream, array $ids): int
+            {
+                return 0;
+            }
+
+            public function hdel(string $key, string ...$fields): int
+            {
+                return 0;
+            }
+
+            public function command(string $command, array $arguments = []): mixed
+            {
+                return null;
             }
 
             public function xreadgroup(string $group, string $consumer, array $streams, string $minId = '>'): array

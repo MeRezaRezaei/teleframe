@@ -5,14 +5,15 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Laravel\Services;
 
 use Closure;
+use MeRezaRezaei\Teleframe\Bot\Services\BotClient;
 use MeRezaRezaei\Teleframe\Core\Contracts\SignalSink;
 use MeRezaRezaei\Teleframe\Core\Contracts\UpdateSinkInterface;
-use MeRezaRezaei\Teleframe\Laravel\Events\TelegramGapDetected;
-use MeRezaRezaei\Teleframe\Laravel\Events\TelegramResynced;
+use MeRezaRezaei\Teleframe\Core\Exceptions\Rpc\AuthKeyException;
 use MeRezaRezaei\Teleframe\Core\Exceptions\Rpc\FloodWaitException;
 use MeRezaRezaei\Teleframe\Core\Exceptions\TelegramException;
 use MeRezaRezaei\Teleframe\Core\Services\UserAccountScope;
-use MeRezaRezaei\Teleframe\Bot\Services\BotClient;
+use MeRezaRezaei\Teleframe\Laravel\Events\TelegramGapDetected;
+use MeRezaRezaei\Teleframe\Laravel\Events\TelegramResynced;
 use Throwable;
 use UnexpectedValueException;
 
@@ -46,21 +47,29 @@ class UpdatePollerService
      * Fetch kinds returned by fetchUserDifference().
      */
     protected const KIND_COMPLETE = 'complete';
+
     protected const KIND_SLICE = TelegramGapDetected::KIND_SLICE;
+
     protected const KIND_HOLE = TelegramGapDetected::KIND_HOLE;
+
     protected const KIND_TOO_LONG = TelegramGapDetected::KIND_TOO_LONG;
+
     protected const KIND_EMPTY = 'empty';
 
     /**
      * Loop error reactions returned by errorLoopAction().
      */
     protected const ACTION_RETHROW = 'rethrow';
+
     protected const ACTION_BREAK = 'break';
+
     protected const ACTION_BACKOFF = 'backoff';
 
     protected UpdateSinkInterface $sink;
+
     /** @var (Closure(array<string, mixed>): bool)|null */
     protected ?Closure $filter = null;
+
     protected bool $running = true;
 
     /**
@@ -89,7 +98,7 @@ class UpdatePollerService
 
     public function __construct(?UpdateSinkInterface $sink = null, private ?SignalSink $signalSink = null)
     {
-        $this->sink = $sink ?? new EventDispatcherSink();
+        $this->sink = $sink ?? new EventDispatcherSink;
     }
 
     /** Observe gap/resync signals without a Laravel event dispatcher (framework-free hosts). */
@@ -103,6 +112,7 @@ class UpdatePollerService
     public function setSink(UpdateSinkInterface $sink): self
     {
         $this->sink = $sink;
+
         return $this;
     }
 
@@ -114,11 +124,12 @@ class UpdatePollerService
     /**
      * Attach an optional predicate filter (e.g. only specific channel IDs or message types).
      *
-     * @param Closure(array<string, mixed>): bool $filter
+     * @param  Closure(array<string, mixed>): bool  $filter
      */
     public function filter(Closure $filter): self
     {
         $this->filter = $filter;
+
         return $this;
     }
 
@@ -190,10 +201,9 @@ class UpdatePollerService
     /**
      * Poll a Bot API client in a loop.
      *
-     * @param BotClient $bot
-     * @param int $timeout Long-polling timeout in seconds
-     * @param int $limit Max updates per fetch
-     * @param (Closure(array<string, mixed>): void)|null $onUpdate Optional inline callback
+     * @param  int  $timeout  Long-polling timeout in seconds
+     * @param  int  $limit  Max updates per fetch
+     * @param  (Closure(array<string, mixed>): void)|null  $onUpdate  Optional inline callback
      */
     public function pollBot(BotClient $bot, int $timeout = 30, int $limit = 100, ?Closure $onUpdate = null): void
     {
@@ -203,21 +213,21 @@ class UpdatePollerService
         while ($this->running) {
             try {
                 $response = $bot->call('getUpdates', [
-                    'offset'  => $offset,
-                    'limit'   => $limit,
+                    'offset' => $offset,
+                    'limit' => $limit,
                     'timeout' => $timeout,
                 ]);
 
                 $updates = $response['result'] ?? [];
 
                 foreach ($updates as $update) {
-                    $updateId = (int)($update['update_id'] ?? 0);
+                    $updateId = (int) ($update['update_id'] ?? 0);
                     $offset = max($offset, $updateId + 1);
 
                     $this->processUpdate($update, $bot->botToken, $onUpdate);
                 }
             } catch (Throwable $e) {
-                if (!$this->running) {
+                if (! $this->running) {
                     break;
                 }
                 $this->interruptibleSleep(self::secondsToWait($e));
@@ -240,11 +250,10 @@ class UpdatePollerService
      * Initial state precedence: a state previously stored via
      * setSequenceState() wins over the (defaulted) constructor arguments.
      *
-     * @param UserAccountScope $user
-     * @param int $pts Current persistent sequence number (0 = latest state)
-     * @param int $date Current persistent timestamp
-     * @param int $qts Current persistent secret chat sequence number
-     * @param (Closure(array<string, mixed>): void)|null $onUpdate Optional inline callback
+     * @param  int  $pts  Current persistent sequence number (0 = latest state)
+     * @param  int  $date  Current persistent timestamp
+     * @param  int  $qts  Current persistent secret chat sequence number
+     * @param  (Closure(array<string, mixed>): void)|null  $onUpdate  Optional inline callback
      */
     public function pollUser(
         UserAccountScope $user,
@@ -302,18 +311,16 @@ class UpdatePollerService
      * server's state before requesting the difference window. Sets
      * gapPending=true (the adopted state is the resync origin) and adopts
      * pts/date/qts/seq from the server response.
-     *
-     * @param  UserAccountScope  $user
      */
     private function bootstrapFromGetState(UserAccountScope $user): void
     {
         $state = $user->call('updates.getState');
 
         $this->sequenceState = [
-            'pts'  => (int) ($state['pts'] ?? 0),
+            'pts' => (int) ($state['pts'] ?? 0),
             'date' => (int) ($state['date'] ?? 0),
-            'qts'  => (int) ($state['qts'] ?? 0),
-            'seq'  => (int) ($state['seq'] ?? 0),
+            'qts' => (int) ($state['qts'] ?? 0),
+            'seq' => (int) ($state['seq'] ?? 0),
         ];
         $this->gapPending = true;
     }
@@ -329,7 +336,18 @@ class UpdatePollerService
             return self::ACTION_RETHROW;
         }
 
-        if (!$this->running) {
+        // A revoked or unregistered auth key is TERMINAL, not a transient
+        // condition. It used to fall through to ACTION_BACKOFF below, where
+        // secondsToWait() returns its 2-second floor — so a host calling
+        // pollUser() with a dead session spun at 2s/iteration FOREVER, with
+        // no exception, no log line and no PSR-3 logger anywhere in this
+        // class. Retrying cannot fix an auth key the server has deleted, and
+        // silence is the one thing an operator cannot act on.
+        if ($e instanceof AuthKeyException) {
+            return self::ACTION_RETHROW;
+        }
+
+        if (! $this->running) {
             return self::ACTION_BREAK;
         }
 
@@ -341,22 +359,22 @@ class UpdatePollerService
      * state machine. Returns the fetch kind; slice/too_long mean "keep
      * fetching without sleeping", everything else is terminal.
      *
-     * @param (Closure(array<string, mixed>): void)|null $onUpdate
+     * @param  (Closure(array<string, mixed>): void)|null  $onUpdate
      */
     protected function fetchUserDifference(UserAccountScope $user, ?Closure $onUpdate): string
     {
-        $source = (string)($user->session->userId ?? 'user');
+        $source = (string) ($user->session->userId ?? 'user');
         $accountId = $user->session->userId;
 
         $requestedPts = $this->sequenceState['pts'];
         $diff = $user->call('updates.getDifference', [
-            'pts'             => $requestedPts,
+            'pts' => $requestedPts,
             'pts_total_limit' => 100,
-            'date'            => $this->sequenceState['date'],
-            'qts'             => $this->sequenceState['qts'],
+            'date' => $this->sequenceState['date'],
+            'qts' => $this->sequenceState['qts'],
         ]);
 
-        $kind = (string)($diff['_'] ?? '');
+        $kind = (string) ($diff['_'] ?? '');
         if ($kind === '' && (isset($diff['state']) || isset($diff['new_messages']) || isset($diff['other_updates']))) {
             // BC: constructor-less payloads (legacy canned responses / stripped
             // transports) are full differences by shape.
@@ -379,13 +397,13 @@ class UpdatePollerService
                     $this->gapPending = true;
                     TelegramGapDetected::dispatch(TelegramGapDetected::KIND_SLICE, [
                         'account_id' => $accountId,
-                        'from_pts'   => $requestedPts,
-                        'to_pts'     => $this->sequenceState['pts'],
+                        'from_pts' => $requestedPts,
+                        'to_pts' => $this->sequenceState['pts'],
                     ]);
                     $this->signalSink?->gapDetected(TelegramGapDetected::KIND_SLICE, [
                         'account_id' => $accountId,
-                        'from_pts'   => $requestedPts,
-                        'to_pts'     => $this->sequenceState['pts'],
+                        'from_pts' => $requestedPts,
+                        'to_pts' => $this->sequenceState['pts'],
                     ]);
 
                     return self::KIND_SLICE;
@@ -397,31 +415,31 @@ class UpdatePollerService
                 $this->sequenceState['pts'] = $requestedPts + 1;
                 $this->gapPending = true;
                 TelegramGapDetected::dispatch(TelegramGapDetected::KIND_HOLE, [
-                    'account_id'       => $accountId,
-                    'requested_pts'    => $requestedPts,
+                    'account_id' => $accountId,
+                    'requested_pts' => $requestedPts,
                     'intermediate_pts' => $this->sequenceState['pts'],
                 ]);
                 $this->signalSink?->gapDetected(TelegramGapDetected::KIND_HOLE, [
-                    'account_id'       => $accountId,
-                    'requested_pts'    => $requestedPts,
+                    'account_id' => $accountId,
+                    'requested_pts' => $requestedPts,
                     'intermediate_pts' => $this->sequenceState['pts'],
                 ]);
 
                 return self::KIND_HOLE;
 
             case 'updates.differenceTooLong':
-                $serverPts = (int)($diff['pts'] ?? $this->sequenceState['pts']);
+                $serverPts = (int) ($diff['pts'] ?? $this->sequenceState['pts']);
                 TelegramGapDetected::dispatch(TelegramGapDetected::KIND_TOO_LONG, [
                     'account_id' => $accountId,
-                    'local_pts'  => $this->sequenceState['pts'],
+                    'local_pts' => $this->sequenceState['pts'],
                     'server_pts' => $serverPts,
-                    'timeout'    => isset($diff['timeout']) ? (int)$diff['timeout'] : null,
+                    'timeout' => isset($diff['timeout']) ? (int) $diff['timeout'] : null,
                 ]);
                 $this->signalSink?->gapDetected(TelegramGapDetected::KIND_TOO_LONG, [
                     'account_id' => $accountId,
-                    'local_pts'  => $this->sequenceState['pts'],
+                    'local_pts' => $this->sequenceState['pts'],
                     'server_pts' => $serverPts,
-                    'timeout'    => isset($diff['timeout']) ? (int)$diff['timeout'] : null,
+                    'timeout' => isset($diff['timeout']) ? (int) $diff['timeout'] : null,
                 ]);
 
                 // Hard reset (may move pts backwards): the server refused to
@@ -440,7 +458,7 @@ class UpdatePollerService
         }
 
         throw new UnexpectedValueException(
-            'Unrecognized updates.getDifference response: ' . (string)($diff['_'] ?? '(no constructor)')
+            'Unrecognized updates.getDifference response: '.(string) ($diff['_'] ?? '(no constructor)')
         );
     }
 
@@ -452,8 +470,8 @@ class UpdatePollerService
      * through raw — channel_id context is never stripped — and any update
      * carrying channel_id + pts advances the per-channel pts map.
      *
-     * @param array<string, mixed> $diff
-     * @param (Closure(array<string, mixed>): void)|null $onUpdate
+     * @param  array<string, mixed>  $diff
+     * @param  (Closure(array<string, mixed>): void)|null  $onUpdate
      */
     protected function streamUserPayload(array $diff, string $source, ?Closure $onUpdate): void
     {
@@ -478,7 +496,7 @@ class UpdatePollerService
     /**
      * Does this raw message belong to a channel/supergroup peer?
      *
-     * @param array<string, mixed> $msg
+     * @param  array<string, mixed>  $msg
      */
     protected static function isChannelMessage(array $msg): bool
     {
@@ -491,20 +509,20 @@ class UpdatePollerService
      * Record channel pts when an update carries both a channel id (top-level
      * or inside message.peer_id) and a pts counter. Monotonic per channel.
      *
-     * @param array<string, mixed> $update
+     * @param  array<string, mixed>  $update
      */
     protected function trackChannelPts(array $update): void
     {
-        if (!isset($update['pts'])) {
+        if (! isset($update['pts'])) {
             return;
         }
 
         $channelId = $update['channel_id'] ?? $update['message']['peer_id']['channel_id'] ?? null;
-        if (!is_int($channelId)) {
+        if (! is_int($channelId)) {
             return;
         }
 
-        $pts = (int)$update['pts'];
+        $pts = (int) $update['pts'];
         if ($pts > ($this->channelPts[$channelId] ?? 0)) {
             $this->channelPts[$channelId] = $pts;
         }
@@ -516,7 +534,7 @@ class UpdatePollerService
      * Monotonic: pts/qts/seq never move backwards; date always follows
      * the server. Null input is a no-op.
      *
-     * @param array<string, mixed>|null $state
+     * @param  array<string, mixed>|null  $state
      */
     protected function adoptState(?array $state): void
     {
@@ -526,9 +544,9 @@ class UpdatePollerService
 
         foreach (['pts', 'date', 'qts', 'seq'] as $key) {
             if (isset($state[$key])) {
-                $value = (int)$state[$key];
-                if (!isset($this->sequenceState[$key])
-                    || !in_array($key, ['pts', 'qts', 'seq'], true)
+                $value = (int) $state[$key];
+                if (! isset($this->sequenceState[$key])
+                    || ! in_array($key, ['pts', 'qts', 'seq'], true)
                     || $value > $this->sequenceState[$key]) {
                     $this->sequenceState[$key] = $value;
                 }
@@ -564,15 +582,15 @@ class UpdatePollerService
      * loaded from storage between runs). Takes precedence over pollUser()'s
      * defaulted constructor arguments.
      *
-     * @param array{pts?: int, date?: int, qts?: int, seq?: int} $state
+     * @param  array{pts?: int, date?: int, qts?: int, seq?: int}  $state
      */
     public function setSequenceState(array $state): self
     {
         $this->sequenceState = [
-            'pts'  => (int)($state['pts'] ?? 0),
-            'date' => (int)($state['date'] ?? 0),
-            'qts'  => (int)($state['qts'] ?? 0),
-            'seq'  => (int)($state['seq'] ?? 0),
+            'pts' => (int) ($state['pts'] ?? 0),
+            'date' => (int) ($state['date'] ?? 0),
+            'qts' => (int) ($state['qts'] ?? 0),
+            'seq' => (int) ($state['seq'] ?? 0),
         ];
         $this->gapPending = false;
 
@@ -589,22 +607,22 @@ class UpdatePollerService
     {
         return $this->channelPts;
     }
+
     /**
      * Process a single update through the filter, sink, and callback.
      * A sink returning false (not-now backpressure) skips the callback.
      *
-     * @param array<string, mixed> $update
-     * @param string|null $source
-     * @param (Closure(array<string, mixed>): void)|null $onUpdate
+     * @param  array<string, mixed>  $update
+     * @param  (Closure(array<string, mixed>): void)|null  $onUpdate
      */
     public function processUpdate(array $update, ?string $source = null, ?Closure $onUpdate = null): void
     {
-        if ($this->filter !== null && !($this->filter)($update)) {
+        if ($this->filter !== null && ! ($this->filter)($update)) {
             return;
         }
 
         // Send to pluggable sink (EventDispatcher, Redis, Postgres, etc.)
-        if (!$this->sink->handle($update, $source)) {
+        if (! $this->sink->handle($update, $source)) {
             return;
         }
 

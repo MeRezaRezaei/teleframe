@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Tests\Console;
 
+use Illuminate\Config\Repository;
+use Illuminate\Container\Container;
+use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Redis\RedisManager;
 use MeRezaRezaei\Teleframe\Bus\LaravelRedisAdapter;
 use MeRezaRezaei\Teleframe\Bus\RedisConnectionContract;
@@ -42,6 +45,25 @@ final class IngestCommandTest extends TestCase
         self::assertSame(getenv('TELEFRAME_REDIS') ?: 'predis', config('teleframe.bus.redis_client'));
     }
 
+    public function test_command_arms_the_consumer_group_before_its_first_batch(): void
+    {
+        // The documented separate-process deployment used to start against a
+        // fresh Redis and die immediately:
+        //   NOGROUP No such key 'tg:stream:updates' or consumer group
+        //   'teleclient' in XREADGROUP
+        // because nothing created the group. This is the regression guard.
+        self::assertArrayNotHasKey(StreamSchema::GROUP, $this->redis->groups, 'precondition: no group yet');
+
+        $this->artisan('teleframe:ingest', ['--once' => true])->assertExitCode(0);
+
+        self::assertSame(1, $this->fakeConsumer->ensureGroupCalls, 'the command must arm the group itself');
+        self::assertArrayHasKey(
+            StreamSchema::GROUP,
+            $this->redis->groups,
+            'the group must exist on the server after the command runs',
+        );
+    }
+
     public function test_once_processes_a_single_batch_and_exits_zero(): void
     {
         $this->seedEntries(2);
@@ -66,7 +88,7 @@ final class IngestCommandTest extends TestCase
 
     public function test_daemon_loop_stops_gracefully_on_sigterm_mid_run(): void
     {
-        if (!function_exists('posix_kill') || !function_exists('pcntl_signal')) {
+        if (! function_exists('posix_kill') || ! function_exists('pcntl_signal')) {
             self::markTestSkipped('pcntl/posix unavailable');
         }
 
@@ -84,9 +106,9 @@ final class IngestCommandTest extends TestCase
     {
         // Testbench binds 'redis' by default, so exercise the guard on a
         // bare container with only our provider registered.
-        $app = new \Illuminate\Container\Container();
-        $app->instance('config', new \Illuminate\Config\Repository([
-            'teleframe' => require dirname(__DIR__, 2) . '/src/Laravel/config/teleframe.php',
+        $app = new Container;
+        $app->instance('config', new Repository([
+            'teleframe' => require dirname(__DIR__, 2).'/src/Laravel/config/teleframe.php',
         ]));
         (new TeleframeServiceProvider($app))->register();
 
@@ -112,7 +134,7 @@ final class IngestCommandTest extends TestCase
 
     public function test_command_is_registered_and_consumer_key_is_the_task2_fqcn(): void
     {
-        $kernel = $this->app->make(\Illuminate\Contracts\Console\Kernel::class);
+        $kernel = $this->app->make(Kernel::class);
 
         self::assertArrayHasKey('teleframe:ingest', $kernel->all());
         self::assertSame('MeRezaRezaei\Teleframe\Bus\IngestConsumer', IngestCommand::CONSUMER_CLASS);
@@ -122,7 +144,7 @@ final class IngestCommandTest extends TestCase
     {
         parent::setUp();
 
-        $this->redis = new ArrayRedis();
+        $this->redis = new ArrayRedis;
         $this->fakeConsumer = new FakeIngestConsumer($this->redis);
         $this->app->instance(RedisConnectionContract::class, $this->redis);
         $this->app->instance(IngestCommand::CONSUMER_CLASS, $this->fakeConsumer);
@@ -149,10 +171,28 @@ final class FakeIngestConsumer
 {
     public int $calls = 0;
 
+    public int $ensureGroupCalls = 0;
+
     public ?int $signalAt = null;
 
-    public function __construct(private readonly ArrayRedis $redis)
+    public function __construct(private readonly ArrayRedis $redis) {}
+
+    /**
+     * The command now arms the group itself before the first batch: a fresh
+     * Redis has no group and XREADGROUP dies with NOGROUP without this. The
+     * fake counts the calls so a test can assert the command asked.
+     */
+    public function ensureGroup(): bool
     {
+        $this->ensureGroupCalls++;
+
+        return $this->redis->command('xgroup', [
+            'CREATE',
+            StreamSchema::STREAM,
+            StreamSchema::GROUP,
+            '0',
+            'MKSTREAM',
+        ]) === 'OK';
     }
 
     /** @return array{processed: int} */

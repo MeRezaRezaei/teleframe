@@ -19,6 +19,7 @@ use MeRezaRezaei\Teleframe\Backup\VaultInterface;
 use MeRezaRezaei\Teleframe\Bus\LaravelRedisAdapter;
 use MeRezaRezaei\Teleframe\Bus\RedisConnectionContract;
 use MeRezaRezaei\Teleframe\Control\RelaySessionRegistry;
+use MeRezaRezaei\Teleframe\Core\MTProto\SessionData;
 use MeRezaRezaei\Teleframe\Core\Services\UserAccountScope;
 use MeRezaRezaei\Teleframe\Daemon\AccountWorker;
 use MeRezaRezaei\Teleframe\Handler\HandlerRegistry;
@@ -42,6 +43,7 @@ use MeRezaRezaei\Teleframe\Laravel\Console\LoginCommand;
 use MeRezaRezaei\Teleframe\Laravel\Console\PollCommand;
 use MeRezaRezaei\Teleframe\Laravel\Console\RegenerateCommand;
 use MeRezaRezaei\Teleframe\Laravel\Console\RelayCommand;
+use MeRezaRezaei\Teleframe\Laravel\Console\RoutingModeCommand;
 use MeRezaRezaei\Teleframe\Laravel\Console\SchemaAuditCommand;
 use MeRezaRezaei\Teleframe\Laravel\Console\SchemaUpdateCommand;
 use MeRezaRezaei\Teleframe\Laravel\Console\TstoreCommand;
@@ -94,6 +96,7 @@ use MeRezaRezaei\Teleframe\Store\StoreService;
 use MeRezaRezaei\Teleframe\Store\TelegramStoreChannel;
 use MeRezaRezaei\Teleframe\Teleclient;
 use MeRezaRezaei\Teleframe\Teleframe;
+use MeRezaRezaei\Teleframe\Vault\TelegramAccount;
 use MeRezaRezaei\Teleframe\Vault\Vault;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -215,6 +218,38 @@ class TeleframeServiceProvider extends ServiceProvider
             return new AccountRouteSeeder($app->make('db')->connection(), $cache);
         });
         $this->app->bind(DaemonCommand::ROUTE_SEEDER_KEY, static fn ($app): AccountRouteSeeder => $app->make(AccountRouteSeeder::class));
+
+        $this->app->bindIf(DaemonCommand::SESSION_RESOLVER_KEY, static function (): callable {
+            return static function (string $sessionRef): ?SessionData {
+                $accountId = self::vaultAccountId($sessionRef);
+
+                if ($accountId === null) {
+                    return null;
+                }
+
+                try {
+                    $account = TelegramAccount::query()->find($accountId);
+                } catch (Throwable) {
+                    // An unmigrated vault table is an ordinary host state, not a
+                    // daemon-fatal one: the daemon treats a missing registry
+                    // table as "no accounts" (registryAccountConfigs is
+                    // best-effort), so the resolver degrades the same way.
+                    return null;
+                }
+
+                if (! $account instanceof TelegramAccount || $account->type !== TelegramAccount::TYPE_USER) {
+                    return null;
+                }
+
+                $session = $account->getAttribute('session');
+
+                if (! is_string($session) || $session === '') {
+                    return null;
+                }
+
+                return SessionData::importString($session);
+            };
+        });
 
         $this->app->singleton(Vault::class);
 
@@ -720,13 +755,13 @@ class TeleframeServiceProvider extends ServiceProvider
                 return new TemporalSchedulePublisher(
                     dsn: $dsn,
                     client: $client,
-                    // The task queue is the LITERAL 'default', not a config
-                    // read: teleframe.tstore.schedules_task_queue is not a
-                    // declared key, and reading an undeclared one is the exact
-                    // defect the app wiring had to undo (AppServiceProvider
-                    // :229). A host that needs a different queue binds its own
+                    // The fallback is the SHARED default, not a literal, so
+                    // tstore and the other three schedules cannot end up on
+                    // different queues while one worker serves them. A host
+                    // needing another queue either sets
+                    // TELEFRAME_TEMPORAL_TASK_QUEUE or binds its own
                     // TemporalScheduleClient, which wins verbatim above.
-                    taskQueue: 'default',
+                    taskQueue: TemporalSchedulePublisher::defaultTaskQueue(),
                 );
             }
 
@@ -807,6 +842,7 @@ class TeleframeServiceProvider extends ServiceProvider
                 DaemonCommand::class,
                 RelayCommand::class,
                 TstoreCommand::class,
+                RoutingModeCommand::class,
             ]);
 
             $this->loadMigrationsFrom(dirname(__DIR__).'/Migrations');
@@ -935,6 +971,27 @@ class TeleframeServiceProvider extends ServiceProvider
         }
 
         return $decoded;
+    }
+
+    /**
+     * The vault account id a tf_accounts.session_ref points at, or null when
+     * the ref is opaque to us.
+     *
+     * session_ref is a host-owned opaque string; the shipped default only
+     * understands the forms it can name a row by — a bare positive integer,
+     * or that integer behind a scheme prefix ("vault:12"). Anything else
+     * returns null rather than guessing, so a host that mints richer refs
+     * keeps full control and simply wins by binding its own resolver.
+     */
+    private static function vaultAccountId(string $sessionRef): ?int
+    {
+        $tail = $sessionRef;
+        $colon = strrpos($tail, ':');
+        if ($colon !== false) {
+            $tail = substr($tail, $colon + 1);
+        }
+
+        return ctype_digit($tail) && (int) $tail > 0 ? (int) $tail : null;
     }
 
     private static function resolveBackupPassphrase(ConfigRepository $config): ?string

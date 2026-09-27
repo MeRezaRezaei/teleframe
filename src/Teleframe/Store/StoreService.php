@@ -212,8 +212,15 @@ final class StoreService
             );
         } finally {
             fclose($handle);
-            @unlink($job->sourcePath);
         }
+
+        // The temp file is removed ONLY after the upload returned. It used to
+        // be unlinked from a `finally`, which combined with the queue's
+        // ack-in-`finally` to make a transient upload failure total: the
+        // message was acked and the only copy of the bytes was deleted, so a
+        // retry had nothing left to send. The caller now requeues on throw, and
+        // that requeue is only worth anything while the source still exists.
+        @unlink($job->sourcePath);
 
         return $result['object'];
     }
@@ -826,6 +833,33 @@ final class StoreService
             );
         }
 
+        // ORDER MATTERS, and it was wrong here. An independent verification pass
+        // found this comparison could never fire: `$contentHash ?? $declared ??
+        // $asserted` means that whenever $contentHash is non-null it IS the value
+        // the very next line compares against itself. So the "the caller/row
+        // binding contradicts the bytes Telegram actually holds" diagnosis was
+        // unreachable — dead code carrying a promise in a security-critical file.
+        //
+        // Two separate questions, checked separately:
+        //   1. does the REMOTE's own hash for these bytes match what the row (or
+        //      the caller) DECLARED? A disagreement means somebody is wrong
+        //      about which document this is.
+        //   2. is there any hash at all binding these bytes to that document?
+        //      If not, that is the no-proof refusal below.
+        if ($contentHash !== null && $declared !== null && ! hash_equals($contentHash, $declared)) {
+            return new ReclaimOutcome(
+                ReclaimOutcome::REFUSED,
+                ReclaimOutcome::REASON_CONTENT_MISMATCH,
+            );
+        }
+
+        if ($contentHash !== null && $asserted !== null && ! hash_equals($contentHash, $asserted)) {
+            return new ReclaimOutcome(
+                ReclaimOutcome::REFUSED,
+                ReclaimOutcome::REASON_BINDING_CONFLICT,
+            );
+        }
+
         $expected = $contentHash ?? $declared ?? $asserted;
         if ($expected === null) {
             // No hash binds these bytes to that document. Under the local
@@ -836,15 +870,6 @@ final class StoreService
             return new ReclaimOutcome(
                 ReclaimOutcome::REFUSED,
                 ReclaimOutcome::REASON_NO_CONTENT_PROOF,
-            );
-        }
-
-        if ($contentHash !== null && ! hash_equals($contentHash, $expected)) {
-            // The caller/row binding contradicts the bytes Telegram actually
-            // holds. Somebody is wrong about which document this is.
-            return new ReclaimOutcome(
-                ReclaimOutcome::REFUSED,
-                ReclaimOutcome::REASON_CONTENT_MISMATCH,
             );
         }
 

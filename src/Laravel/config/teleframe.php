@@ -535,6 +535,16 @@ return [
             // For a local broker, set both explicitly.
             'user' => env('TELEFRAME_TSTORE_AMQP_USER', ''),
             'password' => env('TELEFRAME_TSTORE_AMQP_PASSWORD', ''),
+            // Socket-level facts. Without them a half-open connection reports
+            // itself as connected and is only discovered on the first write, at
+            // which point the publish blocks for the OS TCP timeout — the
+            // "RabbitMQ hung, the app is stuck" first-run experience.
+            'heartbeat' => (int) env('TELEFRAME_TSTORE_AMQP_HEARTBEAT', 30),
+            'connect_timeout' => (float) env('TELEFRAME_TSTORE_AMQP_CONNECT_TIMEOUT', 3.0),
+            'read_timeout' => (float) env('TELEFRAME_TSTORE_AMQP_READ_TIMEOUT', 5.0),
+            'write_timeout' => (float) env('TELEFRAME_TSTORE_AMQP_WRITE_TIMEOUT', 5.0),
+            // Wall-clock budget for a publish to succeed or give up.
+            'publish_retry_budget_seconds' => (float) env('TELEFRAME_TSTORE_AMQP_PUBLISH_BUDGET', 5.0),
         ],
         /* WIRED (dead-config audit 2026-09-27; these three keys were DEAD
            until then). The tstore schedule seam used to be hardcoded off:

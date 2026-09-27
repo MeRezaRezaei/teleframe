@@ -14,10 +14,16 @@ use Illuminate\Database\Eloquent\Model;
  * only update that only stores the final truth".
  *
  * Each row classifies one (account_id, peer_type, peer_id) triple as:
- * - act_on (default): updates from this peer are stored AND emitted as
+ * - act_on: updates from this peer are stored AND emitted as
  *   app events (the second half of absolute truth);
  * - store_only: updates from this peer are persisted to the mirror DB but
  *   do NOT trigger events — the notify/log channel use case.
+ *
+ * Neither mode is the row default in the schema sense that matters: the
+ * COLUMN default is 'act_on', but UpdateRouter's own default for an UNMARKED
+ * peer is store_only, so a peer with no row is never acted on. Opting in is
+ * a write an operator must perform — `teleframe:routing <id> --account-wide
+ * --mode=act_on` (or per-peer with --peer/--peer-id).
  *
  * The verbatim's "two Redis" topology: DB is source of truth, Redis holds
  * the hot-reloaded cache for fast per-update lookups. On DB change, an

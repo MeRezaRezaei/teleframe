@@ -37,7 +37,22 @@ final class AmqpUploadQueue implements UploadQueueContract
 
     public const EXCHANGE = 'teleframe.tstore';
 
+    public const DEAD_QUEUE = 'tstore.upload.dl';
+
     private const ROUTING_KEY = 'tstore.upload';
+
+    private const DEAD_ROUTING_KEY = 'tstore.upload.dl';
+
+    /**
+     * How many times one payload is offered to the handler before it is moved
+     * to the dead-letter queue. Bounded on purpose: the previous behaviour was
+     * to ack in a `finally`, so a handler that threw lost the job outright, and
+     * the only alternative — never acking — turns one poison payload into an
+     * infinite redelivery loop that starves every healthy job behind it.
+     */
+    public const MAX_ATTEMPTS = 3;
+
+    private const PAYLOAD_KEY_ATTEMPTS = '_attempts';
 
     private ?\AMQPConnection $connection = null;
 
@@ -80,6 +95,12 @@ final class AmqpUploadQueue implements UploadQueueContract
             'user' => '',
             'pass' => '',
             'vhost' => '/',
+            // Socket-level facts, so a half-open connection is detected by the
+            // broker rather than by the OS TCP timeout on the first write.
+            'heartbeat' => 30,
+            'connect_timeout' => 3.0,
+            'read_timeout' => 5.0,
+            'write_timeout' => 5.0,
         ], $this->config);
     }
 
@@ -100,19 +121,60 @@ final class AmqpUploadQueue implements UploadQueueContract
             if (! $envelope) { // AMQPQueue::get() returns AMQPEnvelope|false (null on empty)
                 break;
             }
+            $payload = [];
             try {
-                $payload = json_decode((string) $envelope->getBody(), true, 512, JSON_THROW_ON_ERROR);
-                $payload = is_array($payload) ? $payload : [];
+                $decoded = json_decode((string) $envelope->getBody(), true, 512, JSON_THROW_ON_ERROR);
+                $payload = is_array($decoded) ? $decoded : [];
                 $handler($payload);
-            } finally {
-                // ack regardless: handler contract owns failures (it rethrows
-                // or stores DL); the wire must not redeliver infinitely.
-                $queue->ack($envelope->getDeliveryTag());
+            } catch (Throwable $e) {
+                // The disposition is made DURABLE (republished to the main
+                // queue, or moved to the dead-letter queue) BEFORE the ack, and
+                // the ack happens on every path. Acking first would lose the
+                // job; not acking at all would redeliver forever. Republish-
+                // then-ack is at-least-once, which is the only honest option
+                // without a transaction, and it is strictly better than the
+                // ack-in-finally this replaced.
+                $this->dispose($payload, $e);
             }
+            $queue->ack($envelope->getDeliveryTag());
             $handled++;
         }
 
         return $handled;
+    }
+
+    /**
+     * Record a handler failure durably: requeue with a stamped attempt count,
+     * or dead-letter once MAX_ATTEMPTS is reached.
+     *
+     * The failure reason travels with the payload so a dead-lettered job is
+     * diagnosable from the queue alone, without a log scrape.
+     */
+    private function dispose(array $payload, Throwable $failure): void
+    {
+        $attempts = (int) ($payload[self::PAYLOAD_KEY_ATTEMPTS] ?? 0) + 1;
+        $payload[self::PAYLOAD_KEY_ATTEMPTS] = $attempts;
+        $payload['_last_error'] = $failure->getMessage();
+        $payload['_last_error_class'] = $failure::class;
+
+        try {
+            if ($attempts >= self::MAX_ATTEMPTS) {
+                $this->publishTo(self::DEAD_QUEUE, self::DEAD_ROUTING_KEY, $payload);
+            } else {
+                $this->publishTo(self::QUEUE, self::ROUTING_KEY, $payload);
+            }
+        } catch (Throwable $e) {
+            // The requeue itself failed — the broker is gone. Acking now would
+            // lose the job; refusing to ack leaves it pending, where an operator
+            // (or the next consumer) can still find it. Loud beats silent loss.
+            throw new RuntimeException(
+                'tstore upload job failed ('.$failure->getMessage().') AND could not be requeued or '
+                .'dead-lettered ('.$e->getMessage().') — the message is left UNACKED on '.self::QUEUE
+                .'. It is not lost, but it is stalled until the broker returns.',
+                0,
+                $e,
+            );
+        }
     }
 
     public function isAsync(): bool
@@ -132,17 +194,82 @@ final class AmqpUploadQueue implements UploadQueueContract
 
     private function publish(string $message): void
     {
-        // Declare + bind BEFORE publishing: on first run the broker has
-        // neither exchange nor queue, and a message published to a
-        // not-yet-bound queue would be dropped. Declarations are
-        // idempotent; exchange must exist before the queue binds to it.
-        $this->queue();
+        $this->publishTo(self::QUEUE, self::ROUTING_KEY, $message);
+    }
 
-        $exchange = $this->exchange();
-        $exchange->publish($message, self::ROUTING_KEY, \AMQP_NOPARAM, [
-            'content_type' => 'application/json',
-            'delivery_mode' => 2, // persistent
-        ]);
+    /**
+     * Publish one message to a named durable queue on the store exchange.
+     *
+     * Declare + bind BEFORE publishing: on first run the broker has neither
+     * exchange nor queue, and a message published to a not-yet-bound queue is
+     * dropped. Declarations are idempotent; the exchange must exist before a
+     * queue binds to it.
+     *
+     * The retry is bounded by WALL TIME, not by attempt count, so a broker
+     * outage cannot hang the caller indefinitely: a half-open TCP connection
+     * otherwise blocks for the OS timeout on the first write.
+     */
+    private function publishTo(string $queueName, string $routingKey, string|array $message): void
+    {
+        if (is_array($message)) {
+            $message = json_encode($message, JSON_THROW_ON_ERROR);
+        }
+
+        $queue = $this->declareQueue($queueName, $routingKey);
+        $this->exchange();
+
+        $deadline = microtime(true) + (float) ($this->config['publish_retry_budget_seconds'] ?? 5.0);
+        $delayUs = 100_000; // 100ms, doubling, capped below
+        $last = null;
+
+        do {
+            try {
+                $this->exchange()->publish($message, $routingKey, \AMQP_NOPARAM, [
+                    'content_type' => 'application/json',
+                    'delivery_mode' => 2, // persistent
+                ]);
+
+                return;
+            } catch (Throwable $e) {
+                $last = $e;
+                // A dead connection must not be reused: drop the cached objects
+                // so channel() rebuilds them off a fresh connection.
+                $this->reset();
+                if (microtime(true) >= $deadline) {
+                    break;
+                }
+                usleep($delayUs);
+                $delayUs = min($delayUs * 2, 1_000_000);
+            }
+        } while (true);
+
+        throw new RuntimeException(
+            'amqp upload queue could not publish to '.$queueName.' within the retry budget: '
+            .$last->getMessage(),
+            0,
+            $last,
+        );
+    }
+
+    private function declareQueue(string $name, string $routingKey): \AMQPQueue
+    {
+        $queue = new \AMQPQueue($this->channel());
+        $queue->setName($name);
+        $queue->setFlags(\AMQP_DURABLE);
+        $queue->declareQueue();
+        // exchange() declares the exchange (idempotent) before the bind.
+        $this->exchange();
+        $queue->bind(self::EXCHANGE, $routingKey);
+
+        return $queue;
+    }
+
+    private function reset(): void
+    {
+        $this->queue = null;
+        $this->exchange = null;
+        $this->channel = null;
+        $this->connection = null;
     }
 
     private function queue(): \AMQPQueue
@@ -150,17 +277,17 @@ final class AmqpUploadQueue implements UploadQueueContract
         if ($this->queue !== null) {
             return $this->queue;
         }
-        $channel = $this->channel();
-        $queue = new \AMQPQueue($channel);
-        $queue->setName(self::QUEUE);
-        $queue->setFlags(\AMQP_DURABLE);
-        $queue->declareQueue();
-        // exchange() declares the exchange (idempotent) before the bind.
         $this->exchange();
-        $queue->bind(self::EXCHANGE, self::ROUTING_KEY);
-        $this->queue = $queue;
+        // The dead-letter queue is declared UP FRONT, not lazily on first
+        // failure. An operator must be able to see that tstore.upload has a
+        // dead-letter destination before anything has gone wrong; declaring it
+        // only when it is first needed means the first failure also has to
+        // create infrastructure, and that create is another thing that can
+        // fail while the job is already in trouble.
+        $this->declareQueue(self::DEAD_QUEUE, self::DEAD_ROUTING_KEY);
+        $this->queue = $this->declareQueue(self::QUEUE, self::ROUTING_KEY);
 
-        return $queue;
+        return $this->queue;
     }
 
     private function exchange(): \AMQPExchange

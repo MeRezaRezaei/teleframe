@@ -75,6 +75,34 @@ final class TemporalSchedulePublisher implements SchedulePublisher
      */
     private readonly WorkflowTypeCatalog $types;
 
+    /**
+     * The ONE task queue every arm site falls back to.
+     *
+     * The queue used to be configured in two places and hardcoded in two, and
+     * nothing reconciled them: `app` and `backup` read a config key, `tstore`
+     * and `notify` passed the literal 'default'. One worker then served at most
+     * half of what the host believed it had armed, and the failure was total
+     * silence — schedules report `armed ... recurring every ...`, the worker
+     * reports `polling task queue 'default'`, and neither line is compared
+     * against the other. bin/teleframe-worker resolves the same variable on the
+     * serve side, so one setting moves both.
+     *
+     * Deliberately NOT a config() read: this class is plain-PHP constructible
+     * with no container, which is what keeps the standalone-smoke gate honest.
+     */
+    public static function defaultTaskQueue(): string
+    {
+        $env = getenv('TELEFRAME_TEMPORAL_TASK_QUEUE');
+
+        if ($env === false) {
+            return 'default';
+        }
+
+        $trimmed = trim($env);
+
+        return $trimmed === '' ? 'default' : $trimmed;
+    }
+
     public function __construct(
         private readonly string $dsn,
         private readonly ?TemporalScheduleClient $client = null,

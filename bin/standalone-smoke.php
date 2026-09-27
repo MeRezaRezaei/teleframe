@@ -165,14 +165,96 @@ final class SmokeRedis implements RedisConnectionContract
     /** @var array<string, array<string, string>> */
     private array $hashes = [];
 
+    /** @var array<string, array<string, true>> */
+    private array $groups = [];
+
+    /** @var array<string, array<string, array<string, string>>> */
+    private array $pending = [];
+
     public int $received = 0;
 
-    public function xadd(string $stream, string $id, array $fields): string
+    public function xadd(string $stream, string $id, array $fields, array $options = []): string
     {
         $entryId = ($id === '*') ? (string) (count($this->streams[$stream] ?? []) + 1) : $id;
         $this->streams[$stream][$entryId] = $fields;
 
+        $maxlen = (int) ($options['maxlen'] ?? 0);
+        if ($maxlen > 0 && isset($this->streams[$stream]) && count($this->streams[$stream]) > $maxlen) {
+            $ids = array_keys($this->streams[$stream]);
+            foreach (array_slice($ids, 0, count($ids) - $maxlen) as $stale) {
+                unset($this->streams[$stream][$stale]);
+            }
+        }
+
         return $entryId;
+    }
+
+    /** Minimal XGROUP CREATE support: the drain path must be able to arm itself. */
+    public function command(string $command, array $arguments = []): mixed
+    {
+        if (strtolower($command) !== 'xgroup') {
+            throw new \RuntimeException('SmokeRedis does not implement '.$command);
+        }
+
+        // XGROUP CREATE <stream> <group> <id> [MKSTREAM] — arguments[0] is
+        // the literal 'CREATE', the stream is arguments[1].
+        $stream = (string) ($arguments[1] ?? '');
+        $group = (string) ($arguments[2] ?? '');
+
+        if (isset($this->groups[$group][$stream])) {
+            throw new \RuntimeException('BUSYGROUP Consumer Group name already exists');
+        }
+
+        $this->groups[$group][$stream] = true;
+        $this->streams[$stream] ??= [];
+
+        return 'OK';
+    }
+
+    public function xpending(string $stream, string $group, ?string $start = null, ?string $end = null, int $count = 100): array
+    {
+        $out = [];
+        foreach ($this->pending[$group][$stream] ?? [] as $id => $owner) {
+            $out[] = ['name' => $owner, 'pending' => 1, 'min' => $id, 'max' => $id];
+        }
+
+        return $out;
+    }
+
+    public function xautoclaim(string $stream, string $group, string $consumer, int $minIdleMs, string $start = '0-0', int $count = 100): array
+    {
+        return ['0-0', [], []];
+    }
+
+    public function xrange(string $stream, string $start, string $end, int $count = 100): array
+    {
+        return $this->streams[$stream] ?? [];
+    }
+
+    public function xdel(string $stream, array $ids): int
+    {
+        $removed = 0;
+        foreach ($ids as $id) {
+            if (isset($this->streams[$stream][$id])) {
+                unset($this->streams[$stream][$id]);
+                $removed++;
+            }
+        }
+
+        return $removed;
+    }
+
+    public function hdel(string $key, string ...$fields): int
+    {
+        $removed = 0;
+        foreach ($fields as $field) {
+            if (array_key_exists($field, $this->hashes[$key] ?? [])) {
+                unset($this->hashes[$key][$field]);
+                $removed++;
+            }
+        }
+
+        return $removed;
     }
 
     public function xreadgroup(string $group, string $consumer, array $streams, string $minId = '>'): array

@@ -33,6 +33,21 @@ final class IngestCommand extends Command
     {
         $consumer = $this->getLaravel()->make(self::CONSUMER_CLASS);
 
+        // XREADGROUP throws NOGROUP on a stream it has never seen. This
+        // command is the separate-process deployment the docs recommend, and
+        // it created no group, so against a fresh Redis it died on its very
+        // first batch with
+        //   NOGROUP No such key 'tg:stream:updates' or consumer group
+        //   'teleclient' in XREADGROUP
+        // and the loop never started. The invariant lives on the consumer so
+        // it cannot drift from the daemon's copy again.
+        //
+        // A host that rebinds CONSUMER_CLASS to its own consumer is taking on
+        // the same contract: it must ensure its own group.
+        if (! $consumer->ensureGroup()) {
+            $this->components->error('Could not create the Redis consumer group — check the Redis connection.');
+        }
+
         if ((bool) $this->option('once')) {
             $this->info(sprintf('processed %d entries', $consumer->consumeOnce()['processed']));
 
@@ -45,12 +60,12 @@ final class IngestCommand extends Command
         // --max is then the only stop, so warn when the loop is unbounded.
         $max = max(0, (int) $this->option('max'));
 
-        if (!$this->installSignalHandlers() && $max === 0) {
+        if (! $this->installSignalHandlers() && $max === 0) {
             $this->warn('pcntl unavailable (Windows?) — no signal handling; use --max to bound the loop');
         }
 
         $iterations = 0;
-        while (!$this->shouldStop) {
+        while (! $this->shouldStop) {
             $batch = $consumer->consumeOnce();
             $iterations++;
 
@@ -73,7 +88,7 @@ final class IngestCommand extends Command
      */
     private function installSignalHandlers(): bool
     {
-        if (!function_exists('pcntl_signal') || !function_exists('pcntl_async_signals')) {
+        if (! function_exists('pcntl_signal') || ! function_exists('pcntl_async_signals')) {
             return false;
         }
 

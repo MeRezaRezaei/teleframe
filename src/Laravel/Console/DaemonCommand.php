@@ -39,7 +39,7 @@ use Throwable;
  * by the Daemon with backoff ladder and time-slice rotation.
  *
  * A single IngestConsumer runs alongside the poller in the same process:
- * after each account tick, a consumeOnce() pass drains the Redis stream
+ * on each rotation, a consumeOnce() pass drains the Redis stream
  * into Postgres. This avoids requiring a separate queue worker for
  * development/single-server deployments.
  *
@@ -57,10 +57,15 @@ use Throwable;
  * set (Daemon::seat()) and seats/stop workers for added/removed accounts,
  * leaving unchanged accounts running (no reconnect). A tg:bus:reload
  * 'accounts' payload (AccountLifecycleObserver publishes {kind:'accounts',
- * account_id, change} on StreamSchema::RELOAD_CHANNEL) is consumed best-
- * effort when the bus honors the loopback subscribe semantic (in-memory
- * double); the per-rotation registry re-read is the reliable no-restart
- * path when no such watcher can run.
+ * account_id, change} on StreamSchema::RELOAD_CHANNEL) is consumed by the
+ * watcher armed in armReloadWatch(): it first tries the non-blocking
+ * psubscribe() contract and falls back to the loopback subscribe() the
+ * in-memory ArrayRedis double honors. With the production adapter BOTH
+ * refuse — a real SUBSCRIBE blocks, and the installed predis has no
+ * non-blocking read — and the refusal is now reported as a warning
+ * instead of being swallowed, so the dead watcher can no longer read as
+ * a live one. The per-rotation tf_accounts registry re-read is therefore
+ * the real hot-reload path; it needs no pub/sub at all.
  *
  * Auto-registration on discovery (Cycle-5 item 2): when a NEW account is
  * seated, the daemon (1) dispatches AccountAdded / BotAdded on the event
@@ -95,8 +100,14 @@ class DaemonCommand extends Command
      * Container seam: callable(string): ?SessionData — turns an OPAQUE
      * tf_accounts.session_ref into dialable SessionData for registry rows
      * that have no config-seed credentials (Cycle-5 item 2 discovery). Never
-     * a session string in or out. Unbound by default: registry-only
-     * accounts are dialed only when the host binds one.
+     * a session string in or out.
+     *
+     * BOUND BY DEFAULT since 2026-09-27, via bindIf in
+     * TeleframeServiceProvider: it loads the session from the encrypted
+     * telegram_accounts column. It was previously unbound, so a host whose
+     * only accounts lived in the database had every row skipped with
+     * "no session resolver — skipped" and a daemon that looked healthy while
+     * dialing nothing. bindIf means a host binding its own still wins.
      */
     public const SESSION_RESOLVER_KEY = 'teleclient.daemon.session-resolver';
 
@@ -205,6 +216,25 @@ class DaemonCommand extends Command
 
         $exitCode = $daemon->run();
 
+        // Why did it stop? Daemon::run() stores per-account failures in
+        // lastErrors(), and handle() never read them. A revoked session
+        // therefore produced: a start line, ~82s of nothing, then an
+        // UNCONDITIONAL "Daemon stopped." and exit 1. Under the systemd
+        // `Restart=always` / docker `restart: always` that every long-running
+        // daemon uses, that is an unbounded restart loop re-dialling a
+        // permanently dead session every ~82 seconds, printing the same two
+        // lines forever.
+        $lastErrors = $daemon->lastErrors();
+        if ($lastErrors !== []) {
+            $this->newLine();
+            $this->components->error(sprintf('Daemon stopped with %d account error(s):', count($lastErrors)));
+            foreach ($lastErrors as $accountId => $reason) {
+                $this->line(sprintf('  account %s: %s', (string) $accountId, $reason));
+            }
+            $this->newLine();
+            $this->line('A revoked or expired auth key cannot recover by retrying — re-run `php artisan teleframe:login` for that account.');
+        }
+
         // Persist last sequence states after shutdown
         foreach ($this->workerEntries as $entry) {
             if (! $entry['worker'] instanceof AccountWorker) {
@@ -223,9 +253,63 @@ class DaemonCommand extends Command
             }
         }
 
-        $this->components->info('Daemon stopped.');
+        // Only a clean exit gets the reassuring line. Printing it after a
+        // failure made a revoked session look like a graceful shutdown.
+        if ($exitCode === self::SUCCESS) {
+            $this->components->info('Daemon stopped.');
+        }
 
         return $exitCode;
+    }
+
+    /**
+     * The bus drain, built once and reused. Building it per rotation would
+     * re-resolve the client and the handler sink every tick.
+     */
+    private ?IngestConsumer $busDrain = null;
+
+    /**
+     * One drain pass of the update bus, on the daemon's own rotation.
+     *
+     * Failure is contained: a drain that throws must never take the polling
+     * daemon down, because the daemon is also the thing keeping sessions warm.
+     * It is reported and the next rotation tries again.
+     */
+    private function drainBusOnce(): void
+    {
+        try {
+            $consumer = $this->busDrain ??= $this->buildBusDrain();
+            $consumer->ensureGroup();
+            $result = $consumer->consumeOnce();
+
+            if ($result['processed'] > 0) {
+                $this->line(sprintf('[bus] drained %d entries (%d forwarded)', $result['processed'], $result['forwarded']));
+            }
+        } catch (Throwable $e) {
+            $this->components->warn('[bus] drain failed: '.$e->getMessage());
+        }
+    }
+
+    /**
+     * The daemon-mode consumer, wired to the same pipeline the standalone
+     * ingest loop uses.
+     */
+    private function buildBusDrain(): IngestConsumer
+    {
+        $adapter = new LaravelRedisAdapter(Redis::connection());
+        $client = app(Teleclient::class);
+        $mirror = app()->bound(self::MIRROR_INGESTER_KEY) ? app(self::MIRROR_INGESTER_KEY) : null;
+        $routed = $this->handlerSink();
+
+        return new IngestConsumer(
+            $adapter,
+            $client,
+            null,
+            $routed === null
+                ? null
+                : static fn (array $update, int $accountId): bool => $routed->handle($update, (string) $accountId),
+            $mirror,
+        );
     }
 
     /**
@@ -444,26 +528,77 @@ class DaemonCommand extends Command
             },
         );
 
-        $daemon->onLoop(fn () => $this->reseatAccounts($daemon));
+        // Re-read the live registry each rotation, AND drain the bus.
+        //
+        // The drain used to exist only inside runIngestLoop(), which runs
+        // solely under --ingest-only. In the DEFAULT mode the daemon produced
+        // updates onto tg:stream:updates and consumed nothing: the stream grew
+        // without bound, tf_messages/tf_users/tf_chats stayed empty, no
+        // handler ran, and no Centrifugo event fired — while every health
+        // signal (the process, teleframe:doctor, the "Starting Teleframe
+        // daemon with N account(s)" line) looked perfectly healthy. The
+        // docblock at the top of this file claimed a per-tick drain that never
+        // existed.
+        $daemon->onLoop(function () use ($daemon): void {
+            $this->reseatAccounts($daemon);
+            $this->drainBusOnce();
+        });
 
         return $daemon;
     }
 
     /**
-     * Best-effort reload watcher: when the bus honors the loopback
-     * subscribe() semantic, {kind:'accounts'} payloads on the reload
-     * channel nudge the next rotation. A real pub/sub loop needs its own
-     * process (LaravelRedisAdapter refuses), so failures are swallowed —
-     * the registry re-read in reseatAccounts() is the no-restart path.
+     * Best-effort reload watcher: {kind:'accounts'} payloads on the reload
+     * channel nudge the next rotation.
+     *
+     * Two shapes, tried in order:
+     *
+     * 1. psubscribe() — the non-blocking contract (returns promptly, handle
+     *    exposes only stop()). Only LaravelRedisAdapter has it, and it
+     *    refuses with a RuntimeException naming why (predis has no
+     *    non-blocking read; Illuminate's createSubscription() is an
+     *    unbounded blocking loop on the shared connection).
+     * 2. subscribe() — the loopback shape only the in-memory ArrayRedis
+     *    double can honor.
+     *
+     * A refusal is NO LONGER SILENT: it is surfaced as a warning. It used
+     * to be swallowed, which made the whole pub/sub half look alive while
+     * `reloadRequested` could never be set and the "Reload signal
+     * received" line was unreachable — in production hot reload was dead.
+     * The per-rotation tf_accounts re-read in reseatAccounts() remains the
+     * real no-restart path; the warning says so out loud.
      */
     private function armReloadWatch(): void
     {
+        $adapter = $this->busAdapter();
+
+        if (method_exists($adapter, 'psubscribe')) {
+            try {
+                $adapter->psubscribe([StreamSchema::RELOAD_CHANNEL], function (string $channel, string $payload): void {
+                    $this->noteReloadPayload($payload);
+                });
+
+                return;
+            } catch (Throwable $e) {
+                $this->components->warn(sprintf(
+                    'Non-blocking reload watch on %s is UNAVAILABLE: %s',
+                    StreamSchema::RELOAD_CHANNEL,
+                    $e->getMessage(),
+                ));
+            }
+        }
+
         try {
-            $this->busAdapter()->subscribe(StreamSchema::RELOAD_CHANNEL, function (string $channel, string $payload): void {
+            $adapter->subscribe(StreamSchema::RELOAD_CHANNEL, function (string $channel, string $payload): void {
                 $this->noteReloadPayload($payload);
             });
-        } catch (Throwable) {
-            // no loopback-capable bus → rely on the per-rotation registry re-read
+        } catch (Throwable $e) {
+            $this->components->warn(sprintf(
+                'Reload watch on %s could not be armed (%s); hot re-seat falls back to the '
+                .'per-rotation tf_accounts registry re-read.',
+                StreamSchema::RELOAD_CHANNEL,
+                $e->getMessage(),
+            ));
         }
     }
 
@@ -714,6 +849,11 @@ class DaemonCommand extends Command
     }
 
     /**
+     * @deprecated Superseded by the drain-on-rotation path, which calls
+     *             IngestConsumer::ensureGroup() directly. The invariant now
+     *             lives in exactly one place; this stays only so the existing
+     *             boot-time call site keeps working.
+     */ /**
      * Standalone ingest consumer loop (for separate-process deployments).
      */
     private function runIngestLoop(bool $once): int

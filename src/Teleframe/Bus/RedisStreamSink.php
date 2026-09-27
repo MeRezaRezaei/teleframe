@@ -19,9 +19,21 @@ use MeRezaRezaei\Teleframe\Core\Contracts\UpdateSinkInterface;
  */
 final class RedisStreamSink implements UpdateSinkInterface
 {
+    /**
+     * Approximate upper bound on the update stream.
+     *
+     * An XACK only clears an entry from the group's pending list; it never
+     * shortens the stream. With no MAXLEN the stream therefore holds every
+     * update the tenant has ever received, forever, and a first real
+     * deployment OOMs Redis within days. `~` keeps the trim O(1) and may
+     * overshoot the bound by a little, which is the correct trade here.
+     */
+    public const DEFAULT_MAXLEN = 50_000;
+
     public function __construct(
         private readonly RedisConnectionContract $redis,
         private readonly int $accountId,
+        private readonly int $maxlen = self::DEFAULT_MAXLEN,
     ) {}
 
     public function handle(array $update, ?string $source = null): bool
@@ -36,7 +48,7 @@ final class RedisStreamSink implements UpdateSinkInterface
                 'ts' => $ts,
             ]),
             'ts' => (string) $ts,
-        ]);
+        ], $this->maxlen > 0 ? ['maxlen' => $this->maxlen] : []);
 
         return true;
     }

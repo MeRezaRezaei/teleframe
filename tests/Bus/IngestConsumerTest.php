@@ -376,75 +376,38 @@ final class IngestConsumerTest extends IngestTestCase
         self::assertSame(0, $this->consumer->replayDeadLetter());
     }
 
-    public function test_replay_dead_letter_fails_loudly_without_the_stream_primitives(): void
+    /**
+     * Dead-letter replay used to be impossible against a real Redis, and the
+     * test that documented it asserted the failure rather than the capability:
+     * it wrapped a connection with no xrange()/xdel() and expected
+     * LogicException('xrange()/xdel()'). A green suite, a permanently poisoned
+     * dead-letter stream, and no operator remedy.
+     *
+     * The adapter now speaks both verbs, so this asserts the CAPABILITY: a
+     * dead-lettered entry is read back, re-published onto the live stream, and
+     * removed from the dead-letter.
+     */
+    public function test_replay_dead_letter_reads_back_republishes_and_removes_the_entry(): void
     {
-        // A connection without xrange()/xdel() — LaravelRedisAdapter today.
-        $bare = new class($this->redis) implements RedisConnectionContract
-        {
-            public function __construct(private readonly RedisConnectionContract $inner) {}
+        $this->redis->xadd(StreamSchema::DL, '*', [
+            'account_id' => '7',
+            'update' => StreamSchema::encode(['account_id' => 7, 'update' => ['kind' => 'poison'], 'ts' => 1]),
+            'ts' => '1',
+            'reason' => 'ingest-failed',
+        ]);
 
-            public function xadd(string $stream, string $id, array $fields): string
-            {
-                return $this->inner->xadd($stream, $id, $fields);
-            }
+        $consumer = new IngestConsumer($this->redis, $this->app->make(Teleclient::class));
+        $replayed = $consumer->replayDeadLetter();
 
-            public function xreadgroup(string $group, string $consumer, array $streams, string $minId = '>'): array
-            {
-                return $this->inner->xreadgroup($group, $consumer, $streams, $minId);
-            }
+        $this->assertSame(1, $replayed, 'the dead-lettered entry must be replayed, not refused');
 
-            public function xack(string $stream, string $group, array $ids): int
-            {
-                return $this->inner->xack($stream, $group, $ids);
-            }
+        $backOnStream = array_keys($this->redis->xrange(StreamSchema::STREAM, '-', '+', 10));
+        $this->assertCount(1, $backOnStream, 'a replayed entry returns to the live stream');
 
-            public function hgetall(string $key): array
-            {
-                return $this->inner->hgetall($key);
-            }
+        $this->assertSame([], $this->redis->xrange(StreamSchema::DL, '-', '+', 10), 'a replayed entry leaves the dead-letter');
 
-            public function hset(string $key, string $field, string $value): int
-            {
-                return $this->inner->hset($key, $field, $value);
-            }
-
-            public function publish(string $channel, string $payload): int
-            {
-                return $this->inner->publish($channel, $payload);
-            }
-
-            public function subscribe(string $channel, callable $handler): void
-            {
-                $this->inner->subscribe($channel, $handler);
-            }
-
-            public function del(string ...$keys): int
-            {
-                return $this->inner->del(...$keys);
-            }
-
-            public function llen(string $key): int
-            {
-                return $this->inner->llen($key);
-            }
-
-            public function hget(string $key, string $field): ?string
-            {
-                return $this->inner->hget($key, $field);
-            }
-
-            public function expire(string $key, int $seconds): bool
-            {
-                return $this->inner->expire($key, $seconds);
-            }
-        };
-
-        $consumer = new IngestConsumer($bare, $this->app->make(Teleclient::class));
-
-        $this->expectException(LogicException::class);
-        $this->expectExceptionMessage('xrange()/xdel()');
-
-        $consumer->replayDeadLetter();
+        $replayedFields = $this->redis->xrange(StreamSchema::STREAM, '-', '+', 10)[$backOnStream[0]];
+        $this->assertArrayNotHasKey('reason', $replayedFields, 'the dead-letter tag does not travel back to the live stream');
     }
 
     public function test_persisted_strikes_survive_a_restart_and_dead_letter_over_the_cap_on_the_first_failure(): void

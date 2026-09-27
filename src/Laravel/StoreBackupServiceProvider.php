@@ -439,7 +439,8 @@ final class StoreBackupServiceProvider extends ServiceProvider
                 return new TemporalSchedulePublisher(
                     dsn: $dsn,
                     client: $client,
-                    taskQueue: (string) ($config->get('teleframe.store.backup.schedule.task_queue') ?? 'default'),
+                    taskQueue: (string) ($config->get('teleframe.store.backup.schedule.task_queue')
+                        ?? TemporalSchedulePublisher::defaultTaskQueue()),
                 );
             }
 

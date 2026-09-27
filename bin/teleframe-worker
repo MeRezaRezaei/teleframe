@@ -297,7 +297,20 @@ if (isset($options['help'])) {
     exit(0);
 }
 
-$taskQueue = (string) ($options['task-queue'] ?? 'default');
+// The task queue is the ONE thing that must agree between the arm side and the
+// serve side, and nothing used to force it to: the schedule side could arm on
+// any queue while this default was the literal 'default'. A host that set
+// TELEFRAME_APP_TEMPORAL_TASK_QUEUE and then ran the documented worker command
+// got a worker that polled an empty queue forever — no tick, no error, no log,
+// while `armed ... recurring every ...` still read healthy. One env var now
+// moves both sides, and the precedence is flag, then env, then 'default'.
+$taskQueueEnv = getenv('TELEFRAME_TEMPORAL_TASK_QUEUE');
+
+if ($taskQueueEnv === false || trim($taskQueueEnv) === '') {
+    $taskQueueEnv = null;
+}
+
+$taskQueue = (string) ($options['task-queue'] ?? $taskQueueEnv ?? 'default');
 
 // The declared (app, call) pairs this worker serves. getopt returns false for
 // an option given without a value, and collapses repeats to the LAST one, so
@@ -507,10 +520,19 @@ if (! TemporalWorker::sdkInstalled()) {
 }
 
 fwrite(STDERR, sprintf(
-    "Teleframe worker: polling task queue '%s' for %d workflow type(s) and %d activity type(s). Ctrl+C to stop.\n",
+    "Teleframe worker: polling task queue '%s' (from %s) for %d workflow type(s) and %d activity type(s). Ctrl+C to stop.\n",
     $taskQueue,
+    isset($options['task-queue']) ? '--task-queue' : ($taskQueueEnv !== null ? 'TELEFRAME_TEMPORAL_TASK_QUEUE' : 'default'),
     count($worker->servedTypes()),
     count(TemporalWorker::servedActivities()),
+));
+
+// The arm side prints the queue per schedule type (TemporalSchedulePublisher
+// prints its per-type verdicts). Those two lines are the only way an operator
+// can see a split-brain, so say so where they are most likely to be read.
+fwrite(STDERR, sprintf(
+    "Teleframe worker: if the schedules were armed on a DIFFERENT queue, nothing will ever execute here and "
+    ."nothing will say so. Compare this queue with the one your arm command reported.\n",
 ));
 
 $seams = $worker->resolver()->seams();

@@ -25,7 +25,13 @@ use MeRezaRezaei\Teleframe\Laravel\Models\UpdateRoutingRule;
  * case that would otherwise loop until flood wait.
  *
  * The router consults the DB (or Redis-2 hot-reload cache) source of
- * truth; unclassified peers default to act_on via the router.
+ * truth, and it defaults every UNCLASSIFIED peer to store_only: nothing is
+ * an app input until somebody opted in. Acting is therefore opt-in and
+ * reachable — `teleframe:routing <id> --account-wide --mode=act_on` (or a
+ * per-peer `--peer/--peer-id`) writes the opt-in row through the
+ * UpdateRoutingRule model, whose observer hot-reloads it into the Redis
+ * routing table. This docblock used to claim unclassified peers
+ * default to act_on, which was the opposite of what the code did.
  */
 final class RoutingEventGateway
 {

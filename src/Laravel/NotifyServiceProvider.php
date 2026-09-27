@@ -32,6 +32,7 @@ use MeRezaRezaei\Teleframe\Notify\PremiumProbe;
 use MeRezaRezaei\Teleframe\Notify\SyncNotificationQueue;
 use MeRezaRezaei\Teleframe\Notify\Topic;
 use MeRezaRezaei\Teleframe\Notify\UserScopeTransport;
+use MeRezaRezaei\Teleframe\Store\Queue\AmqpUploadQueue;
 use MeRezaRezaei\Teleframe\Store\Schedules\NullSchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\Schedules\SchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\Schedules\TemporalClientResolver;
@@ -214,12 +215,15 @@ final class NotifyServiceProvider extends ServiceProvider
                 return new TemporalSchedulePublisher(
                     dsn: $dsn,
                     client: $client,
-                    // The literal 'default', not a config read:
-                    // teleframe.notify.schedules_task_queue is not a declared
-                    // key, and reading an undeclared one is the defect the app
-                    // wiring had to undo. A host needing another queue binds
-                    // its own TemporalScheduleClient, which wins verbatim.
-                    taskQueue: 'default',
+                    // The shared fallback, not a literal: teleframe.notify has
+                    // no declared task_queue key, and reading an undeclared one
+                    // is the defect the app wiring had to undo. Falling back to
+                    // the SAME source as tstore/app/backup is what stops a host
+                    // from arming notify on one queue and tstore on another with
+                    // a single worker serving neither. A host needing another
+                    // queue binds its own TemporalScheduleClient, which wins
+                    // verbatim.
+                    taskQueue: TemporalSchedulePublisher::defaultTaskQueue(),
                 );
             }
 
@@ -605,16 +609,25 @@ final class NotifyServiceProvider extends ServiceProvider
     private function resolveDriver(mixed $app, Repository $config, string $configured): array
     {
         if ($configured === '' || $configured === 'auto') {
+            // An EXPLICITLY configured broker host outranks the host queue.
+            //
+            // This used to try the Laravel queue first, and a stock Laravel
+            // install writes QUEUE_CONNECTION=database, so the Laravel branch
+            // essentially always won: an operator who installed RabbitMQ, set
+            // TELEFRAME_NOTIFY_AMQP_HOST, and left queue=auto got the database
+            // queue and never learned the broker was ignored. The intent is
+            // legible from the config — a host that names a broker wants the
+            // broker — so the named broker is tried first now.
+            if ($this->amqpUsable($config)) {
+                return $this->amqp($app, $config, 'auto', 'auto selected ext-amqp (extension loaded, a broker host is configured)');
+            }
+
             $laravel = $this->laravelDriver($app, $config);
             if ($laravel['driver'] instanceof NotificationQueueContract) {
                 return [
                     'driver' => $laravel['driver'],
                     'report' => $this->report('auto', 'laravel', $laravel['driver'], $laravel['connection'], $laravel['reason']),
                 ];
-            }
-
-            if ($this->amqpUsable($config)) {
-                return $this->amqp($app, $config, 'auto', 'auto selected ext-amqp (extension loaded, a broker host is configured)');
             }
 
             return $this->fallback($app, $config, $laravel['reason']);
@@ -732,11 +745,28 @@ final class NotifyServiceProvider extends ServiceProvider
             'host' => (string) ($config->get('teleframe.notify.amqp.host') ?? '127.0.0.1'),
             'port' => (int) ($config->get('teleframe.notify.amqp.port') ?? 5672),
             'vhost' => (string) ($config->get('teleframe.notify.amqp.vhost') ?? '/'),
-            'user' => (string) ($config->get('teleframe.notify.amqp.user') ?? 'guest'),
-            'pass' => (string) ($config->get('teleframe.notify.amqp.password') ?? 'guest'),
+            'user' => (string) ($config->get('teleframe.notify.amqp.user') ?? ''),
+            'pass' => (string) ($config->get('teleframe.notify.amqp.password') ?? ''),
+            'heartbeat' => (int) ($config->get('teleframe.notify.amqp.heartbeat') ?? 30),
+            'connect_timeout' => (float) ($config->get('teleframe.notify.amqp.connect_timeout') ?? 3.0),
+            'read_timeout' => (float) ($config->get('teleframe.notify.amqp.read_timeout') ?? 5.0),
+            'write_timeout' => (float) ($config->get('teleframe.notify.amqp.write_timeout') ?? 5.0),
         ];
 
-        $driver = new AmqpNotificationQueue(function () use ($options): object {
+        // The store upload queue already refused the stock guest/guest pair
+        // against a remote broker; the notify queue did not, so a host that
+        // deployed notify to a remote broker shipped default credentials
+        // without being told. This queue carries message briefs, context and
+        // targets. Same guard, same reason.
+        AmqpUploadQueue::assertUsableIdentity($options['host'], $options['user'], $options['pass']);
+
+        // One builder, used for the first connection. It previously ran once
+        // and its readonly channel/exchange/queue were captured forever, so a
+        // broker restart left the process publishing into a dead channel for
+        // its entire lifetime with no error — one restart bricked notify until
+        // the app itself was restarted. The adapter it returns now re-opens
+        // the connection itself.
+        $build = function () use ($options): object {
             $connection = new \AMQPConnection($options);
             $connection->connect();
 
@@ -763,15 +793,65 @@ final class NotifyServiceProvider extends ServiceProvider
             $dead->declareQueue();
             $dead->bind(AmqpNotificationQueue::EXCHANGE, AmqpNotificationQueue::DEAD_LETTER);
 
-            return new class($queue, $exchange)
+            return new class($connection, $queue, $exchange)
             {
+                private \AMQPQueue $liveQueue;
+
+                private \AMQPExchange $liveExchange;
+
                 public function __construct(
-                    private readonly \AMQPQueue $queue,
-                    private readonly \AMQPExchange $exchange,
-                ) {}
+                    private readonly \AMQPConnection $connection,
+                    \AMQPQueue $queue,
+                    \AMQPExchange $exchange,
+                ) {
+                    $this->liveQueue = $queue;
+                    $this->liveExchange = $exchange;
+                }
+
+                /**
+                 * Re-open on a dead connection.
+                 *
+                 * ext-amqp keeps the connection object across a broker restart;
+                 * only the channel and everything derived from it (exchange,
+                 * queue, bindings) has to be rebuilt. This is the half the store
+                 * upload queue already had (AmqpUploadQueue::channel() checks
+                 * isConnected()) and the notify side did not — which is why a
+                 * single broker restart used to brick notify for the life of
+                 * the process.
+                 */
+                private function channelBound(): void
+                {
+                    if ($this->connection->isConnected()) {
+                        return;
+                    }
+                    $this->connection->connect();
+
+                    $channel = new \AMQPChannel($this->connection);
+
+                    $exchange = new \AMQPExchange($channel);
+                    $exchange->setName(AmqpNotificationQueue::EXCHANGE);
+                    $exchange->setType(AMQP_EX_TYPE_TOPIC);
+                    $exchange->declareExchange();
+
+                    $queue = new \AMQPQueue($channel);
+                    $queue->setName(AmqpNotificationQueue::QUEUE);
+                    $queue->setFlags(AMQP_DURABLE);
+                    $queue->declareQueue();
+                    $queue->bind(AmqpNotificationQueue::EXCHANGE, AmqpNotificationQueue::ROUTING_KEY);
+
+                    $dead = new \AMQPQueue($channel);
+                    $dead->setName(AmqpNotificationQueue::DEAD_LETTER);
+                    $dead->setFlags(AMQP_DURABLE);
+                    $dead->declareQueue();
+                    $dead->bind(AmqpNotificationQueue::EXCHANGE, AmqpNotificationQueue::DEAD_LETTER);
+
+                    $this->liveExchange = $exchange;
+                    $this->liveQueue = $queue;
+                }
 
                 public function publish(string $message): void
                 {
+                    $this->channelBound();
                     // Durable queue + persistent delivery (delivery_mode 2),
                     // the AmqpUploadQueue wire convention.
                     //
@@ -783,7 +863,7 @@ final class NotifyServiceProvider extends ServiceProvider
                     // class; ext-amqp takes the body as a STRING plus a
                     // headers array, and php-amqplib is not a dependency of
                     // this package, so no message object is ever built here.
-                    $this->exchange->publish($message, AmqpNotificationQueue::ROUTING_KEY, \AMQP_NOPARAM, [
+                    $this->liveExchange->publish($message, AmqpNotificationQueue::ROUTING_KEY, \AMQP_NOPARAM, [
                         'content_type' => 'application/json',
                         'delivery_mode' => 2,
                     ]);
@@ -791,9 +871,10 @@ final class NotifyServiceProvider extends ServiceProvider
 
                 public function publishDead(string $message): void
                 {
+                    $this->channelBound();
                     // Dead-letter the raw body: same exchange, the dead
                     // queue's own routing key.
-                    $this->exchange->publish($message, AmqpNotificationQueue::DEAD_LETTER, \AMQP_NOPARAM, [
+                    $this->liveExchange->publish($message, AmqpNotificationQueue::DEAD_LETTER, \AMQP_NOPARAM, [
                         'content_type' => 'application/json',
                         'delivery_mode' => 2,
                     ]);
@@ -801,7 +882,8 @@ final class NotifyServiceProvider extends ServiceProvider
 
                 public function get(): ?array
                 {
-                    $envelope = $this->queue->get();
+                    $this->channelBound();
+                    $envelope = $this->liveQueue->get();
 
                     // ext-amqp AMQPQueue::get() returns ?AMQPEnvelope (null on
                     // an empty queue) — the php-amqplib `false` sentinel does
@@ -817,10 +899,12 @@ final class NotifyServiceProvider extends ServiceProvider
                 {
                     // Manual ack AFTER the handler ran (finally-ack in the
                     // driver): the broker must not redeliver the same envelope.
-                    $this->queue->ack((int) $deliveryTag);
+                    $this->liveQueue->ack((int) $deliveryTag);
                 }
             };
-        });
+        };
+
+        $driver = new AmqpNotificationQueue($build);
 
         return [
             'driver' => $driver,
