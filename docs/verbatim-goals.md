@@ -1342,12 +1342,12 @@ The newest directives are archived and indexed: `you seem to not extract index a
 
   | # | Capability | Declared at | Score | Status |
   |---|---|---|---|---|
-  | V1.1 | **Notification / logger core** — *"it's the first thing and it's too important also it's the core"*; topic-per-log-level in a channel/group, queue-shaped sending, Telegram's message-length and file limits managed, long content split into file + message context, files rendered in a browser like a Laravel exception | `:10-36` | **93 / 100** | scored |
-  | V1.2 | **Telegram as permanent backup storage** — s3 (external tier, partial), chunks of 2097152000 bytes (1.953125 GiB) by default / 4194304000 bytes (3.90625 GiB) with `premium: true` (never 4 GiB), password-protected, metadata as the message context, channel/group targets | `:38-47` | **84 / 100** | scored |
-  | V1.3 | **Laravel DB auto-dump + hash backup** — scheduled dump of the Laravel database to a channel, and the *pure* kind: keep the hash Telegram gives for media in a private channel, post by hash in a public channel, so hot and cold data stay intact | `:49-60` | **91 / 100** | scored |
-  | V1.4 | **mtproto-all** — *"this app must be able to do whatever telegram activity needed using mtproto call both for user and bot"* | `:62-63` | **90 / 100** | scored |
-  | V1.5 | **Telegram Passport** — *"it must be able to let laravel users login using it when one configures them"* | `:65-66` | **70 / 100 → RE-DERIVED, see below** | scored, superseded |
-  | V1.6 | **Bot/user app framework** — apps that respond to updates and schedule Telegram calls, using data models, database observers, Redis hot reload, so *"if i want to connect my ai to read my telegram messages and answer them i should be able to"*; *"its supposed to have this concern to handle the telegram part for me and just give me a facade in codes"* | `:68-77` | **90 / 100** | scored |
+  | V1.1 | **Notification / logger core** — *"it's the first thing and it's too important also it's the core"*; topic-per-log-level in a channel/group, queue-shaped sending, Telegram's message-length and file limits managed, long content split into file + message context, files rendered in a browser like a Laravel exception | `:10-36` | **93 → 96 / 100** (re-scored 2026-09-27, Cycle 25) | scored |
+  | V1.2 | **Telegram as permanent backup storage** — s3 (external tier, partial), chunks of 2097152000 bytes (1.953125 GiB) by default / 4194304000 bytes (3.90625 GiB) with `premium: true` (never 4 GiB), password-protected, metadata as the message context, channel/group targets | `:38-47` | **84 → 88 / 100** (re-scored 2026-09-27, Cycle 25) | scored |
+  | V1.3 | **Laravel DB auto-dump + hash backup** — scheduled dump of the Laravel database to a channel, and the *pure* kind: keep the hash Telegram gives for media in a private channel, post by hash in a public channel, so hot and cold data stay intact | `:49-60` | **91 → 90 / 100** (re-scored 2026-09-27, Cycle 25 — the score went DOWN) | scored |
+  | V1.4 | **mtproto-all** — *"this app must be able to do whatever telegram activity needed using mtproto call both for user and bot"* | `:62-63` | **90 → 89 / 100** (re-scored 2026-09-27, Cycle 25 — the score went DOWN) | scored |
+  | V1.5 | **Telegram Passport** — *"it must be able to let laravel users login using it when one configures them"* | `:65-66` | **70 → 82 / 100** (the 70 is SUPERSEDED — replaced, not carried, 2026-09-27 Cycle 25) | scored, superseded |
+  | V1.6 | **Bot/user app framework** — apps that respond to updates and schedule Telegram calls, using data models, database observers, Redis hot reload, so *"if i want to connect my ai to read my telegram messages and answer them i should be able to"*; *"its supposed to have this concern to handle the telegram part for me and just give me a facade in codes"* | `:68-77` | **90 → 88 / 100** (re-scored 2026-09-27, Cycle 25 — the score went DOWN) | scored |
 
   **The V1.2 row was corrected in this pass (2026-09-26).** It previously said
   channel/group targets were "NOT yet supported (a configured peer target is
@@ -1372,12 +1372,12 @@ The newest directives are archived and indexed: `you seem to not extract index a
 
   | # | Score | The specific remaining blocker | Blocker type |
   |---|---|---|---|
-  | V1.1 | **93** | Nothing structural. `NoShowWatchdog`, `Psr3NotifyBridge`, `HtmlAttachment` and the reportable-callback binding (`src/Laravel/NotifyServiceProvider.php:327-343`) are all real and the exception path is now genuinely fed, not decorative. What keeps it off 100 is scope the owner named but the design deferred: the MTProto user-scope sender and rate-limit enforcement are wave-3 items, recorded in the Cycle 10 entry as "NOT part of the done-terms". | **WORDING** (the done-terms excluded them; the goal was met as specified) |
-  | V1.2 | **84** | The s3/external tier is **partial**, and that is the owner's own word in the goal text, so it is not a deduction against the goal — the deduction is that a *cold* copy still depends on the local index and the local file until the reclamation policy is switched (`ReferencePolicy`, Cycle 16, `retain-local` is the default, so the default posture does not yet free anything). Channel/group targets are now supported, which is what moved this off its earlier reading. | **WORDING** (code is fine; the s3 partial is declared in the goal itself) |
-  | V1.3 | **91** | The DB dump, the run ledger, the restore path, the hash-based re-publish (`StoreService::publishByReference()`) and the reclaim half all ship. The one honest gap: **the recurring schedule is not armed** (see the CR-19 correction) — the dump runs when something runs it. | **WORDING + a DECISION the owner must make** (bind a Temporal client, or accept cron/host scheduling) |
-  | V1.4 | **90** | Reachability is genuinely derived, not curated (`Methods.php:133`/`:161`). The deduction is real and stated in the source itself: **36 catalogued entries cannot be serialized in any mode**, in three families with three distinct causes — 23 absent from the layer-227 wire mirror the client speaks (9 `communities.*`, 8 `ephemeral.*`, 3 `auth.*FirebasePnv*`, 3 `messages.*`), 11 generic request envelopes the client hand-builds and a host cannot dial by name, and 2 handshake service requests. Counted from `schema-manifest.json` and re-rendered live by `teleframe:schema-audit`; a `34` and a `communities.* + ephemeral.*` -only composition appeared in four places before this correction and were wrong, so "whatever telegram activity needed" has a floor that is a property of the packaged schema, not a policy choice. | **WORDING** (the boundary is documented, not hidden) |
-  | V1.5 | **70 at the time of the original pass — RE-DERIVED 2026-09-26, see the block below** | — | — |
-  | V1.6 | **90** | The app-definition surface, the respond path through the shipped handler pipeline, and the ONE facade (`TelegramApp` / `Teleframe::app()`) all ship. The gap is the **schedule half**: an app's scheduled call cannot recur without a host-bound `TemporalScheduleClient` (see the Cycle 12 and Cycle 19-Task-3 corrections). "Respond to updates AND schedule Telegram calls" is half met. | **CODE** (the package ships no schedule driver; a host must bind one) — or a **DECISION** if the owner would rather the package depend on `temporal/sdk` directly |
+  | V1.1 | **93 → 96** | Both named items SHIPPED and then had to be rescued twice. `237198e9` delivered the MTProto user-scope sender and real rate-limit enforcement — including `SLOWMODE_WAIT_x` and the Bot API 429 `retry after N`, neither of which was handled at all before. An adversarial pass then found the sender **unreachable in any shipped install** (`grep -rn UserScopeTransport src/` returned one hit, its own `class` line; no config key; no production `peerResolver` or `uploader`). `4190089a` made it reachable from `teleframe.notify.transport` with the default still `bot`. The topic misdelivery is fixed too: `d88e970c` found `reply_to_msg_id` sent where `reply_to:flags.0?InputReplyTo` is declared — **silently** dropped, flags 0, no exception, no log — so forum-topic notifications landed in General, which made the topic-per-log-level registry decorative. | **CODE, and not a wave-3 deferral any more.** What genuinely remains: no live Telegram run, so the peer's `access_hash` staleness and the uploader's media shape are asserted against `TLRegistry` declarations and nothing else. `PremiumProbe.php:88` is confirmed a *different* class — LOUD (`cannot encode InputUser from scalar`) and caught at `:91`, so it masks rather than misdelivers. |
+  | V1.2 | **84 → 88** | The recorded blocker — a cold copy depending on the local index and file — is **false as stated**, twice over. `f5628079` made the read path resolve from the remote tier (`PROOF_REMOTE_DOCUMENT`, no local row involved) and `ab1961bc` made the posture selectable from `teleframe.tstore.reference_policy`, so it is no longer unreachable. Then an attack pass found the durability proof was **reference-shaped, not content-shaped**: `content_sha256` was written `null` and never read, so the proof was "document 777 is addressable", not "these bytes are document 777". Five cases failed OPEN, and a fail-open here DELETES A HOST'S DATA. `eb623778` closed four — different hash, stale cache, attacker-authored row, caller-supplied row — and NARROWED the fifth. | **CODE.** `retain-local` remains the shipped default, deliberately and on the record: flipping it would unlink a stranger's disk on install, so out of the box the store still retains local files — which is exactly why this is 88 and not 96. The irreducible trust is stated in `ReferencePolicy`: the host's `(bucket, msg_id)` is a caller claim about identity, and everything after it is verified. **TOCTOU inside an injected deleter is NARROWED, not closed** — the deleter is the last call, so the guard lives at the seam as a third argument that nothing yet enforces. `fetchDocument()` buffers the whole remote object, so a 2 GB reclaim transiently holds 2 GB. `REASON_CONTENT_CHANGED` is labelled untested rather than counted as a guard, because no test can mutate the window between its two hashes. |
+  | V1.3 | **91 → 90** | The score went DOWN, and the reason is the point: **the recorded blocker was the wrong one.** It said "the recurring schedule is not armed — bind a Temporal client, or accept cron". `729452d1` closed that, and in doing so replaced a LOUD honest `RuntimeException` with a SILENT green: there was no worker, no workflow class and no activity class anywhere (`grep -rln "WorkerFactory\|@WorkflowInterface\|@ActivityInterface" src/` → zero files), so every armed schedule started a workflow type nothing implemented. `2350ff61` ships the worker, `8e6b8c9e` discovered the tstore seam had never armed at all, `9c44f927` serves the two maintenance workflows, and `c536d77b` makes a tick reach the real service method the artisan command reaches — real container, real SDK registry, real `ReflectionMethod`, real cache eviction. | **CODE, largely closed.** What genuinely remains, and it is honest rather than a defect: **no live Temporal server and no live Telegram run exist in this repo.** The tests prove a tick reaches the real service method; they do NOT prove a server dispatches it, and they do not prove a message was sent. `DatabaseDumper` is the one substituted collaborator — real bytes through the real `DumpWorkspace`, but it does not fork `pg_dump`. The default stays `'null'`, so a package install cannot start dumping a production database. |
+  | V1.4 | **90 → 89** | The score went DOWN because the ledger's own sentence was **false by two**. It read "36 catalogued entries cannot be serialized in any mode". There are TWO honest counts and they are not the same number: **36** a host cannot DIAL BY NAME, and **34** that cannot be SERIALISED at all, differing by exactly `initConnection` and `invokeWithLayer` — real constructors the client hand-builds on every call, so they DO serialise while a host still cannot dial them. The family composition (23 absent from the 227 mirror = 9 `communities.*`, 8 `ephemeral.*`, 3 `auth.*FirebasePnv*`, 3 `messages.*`; 11 generic envelopes; 2 handshake) was RIGHT; the predicate it was attached to was wrong. `src/Core/Methods/Methods.php:191` carried the same false sentence. `791d6bcd` fixed both and added a drift guard that derives the families independently, pins them by NAME (a total-only guard cannot see a substitution), and scans the prose. | **WORDING, now MACHINE-ENFORCED rather than documented.** Two further real facts: the 11 generic envelopes are **unimplemented, not structurally undialable** — the encoder already handles generic construction, verified producing correct constructor ids — so closing them is a `TLRegistry` schema line each, but it would move `Methods::isCallable` 34 → 43 and open a disagreement between the two `isCallable` predicates, which is a design decision for whoever owns the registry and NOT a mechanical fix. Recorded, not faked. |
+  | V1.5 | **70 → 82** (the 70 is REPLACED) | Both blockers the re-derivation named are addressed, and one was much worse than recorded. The claim channel shipped in `068a8829` and was then found **unreachable**: a real `Message` has `from_id:flags.8?Peer` and **no `from` field at all** — `from` is the Bot API `User` — so every genuine MTProto login died at `$tgId <= 0`, and the tests were green only because their fixture MANUFACTURED a Bot API sender onto an MTProto frame, a shape Telegram never sends. `2aecbc80` adds `SenderUserId` and found the agreement check **denial-enabling**: byte-exact comparison across the whole `values` vector let anyone who could append a second `SecureValue` unlogin a victim by respelling their domain. It now normalises the COMPARISON while returning the first raw value byte-for-byte, so an appended leaf can neither choose nor deny. The §7 type gate also failed OPEN and now fails CLOSED. | **CODE, closed. The score is capped by things no commit closes: no live run has EVER existed**, in any mode, with no opt-in flag that would fund one — every fixture is spec-derived or generated, which defends against our own misreading and not against Telegram's. And the DOCUMENT surface is not implemented at all: the traversal REACHES and COUNTS `front_side`/`reverse_side`/`selfie`/`translation`/`files` but does not download them with `getFile`, does not decrypt `SecureData.data`, and there is no `setPassportDataErrors`. Survivable for a login claim; misleading to a host reading "end-to-end KYC", and the docs say so. |
+  | V1.6 | **90 → 88** | Also DOWN, also because the recorded blocker was wrong. It said an app's scheduled call "cannot recur without a host-bound `TemporalScheduleClient`". That blocker is **gone** — the package ships the client, and the reachability problem is fixed too. But the same missing-worker defect made this half worse in a way the old wording hid: a silent green `armed telegram.app.run-call status-ping recurring every 900s` for a workflow nothing implemented, with `TemporalSchedulePublisher::describe()` counting it as a success. A real data-loss bug came with it: `AppCallSpec::callId()` ignored `$app->name`, so two apps declaring the same call name collided — `AppRuntime`'s `+=` merge DROPPED one call entirely, and had it survived the upsert would have REWRITTEN the other's cadence in place. | **CODE, closed, with an honest residual.** A genuine silent-defect class was also found and fixed underneath: `messages.sendMessage` and `sendMedia` were both sent `reply_to_msg_id` where `reply_to:flags.0?InputReplyTo` is declared, dropped without complaint, so a long report's attachment landed in General as well as its caption. Same limit as V1.3 — no live Temporal server, so a recurrence is proven to reach the service and not to fire on a server. And `AppRuntime::calls()` still merges with `+=`: safe only because ids are now unique per `(app, call)`, so the merge is a latent trap for any future id collision rather than a live defect. |
 
   ### V1.5 — re-derived from the CURRENT code, not carried from 70
 
@@ -1448,6 +1448,27 @@ The newest directives are archived and indexed: `you seem to not extract index a
   Bot-API-shape Passport the supported surface and stop implying otherwise).
 
   **Definition of done:** each of V1.1-V1.6 is scored against the code by evidence, not by intent; anything partial says so; and the package installs and boots in a fresh Laravel app. The stop condition for the whole cycle is three consecutive empty extraction rounds — NOT "the six are declared". Scoring V1.1-V1.6 is itself a source of further goals, which is the point.
+
+  **Where the definition of done stands (re-checked 2026-09-27, Cycle 25).**
+  Clause 1 (scored by evidence) is now MET: every cell carries file:line, two
+  scores went DOWN with reasons, and the one superseded number (V1.5's 70) has a
+  replacement beside it rather than being carried. Clause 2 (partials say so) is
+  the strongest thing in the table and is fully met — the limits are stated in
+  the code's own docblocks and in the operator-facing output, not only here.
+  Clause 3 (**the package installs and boots in a fresh Laravel app**) is MET and
+  machine-checked: GitLab's `host-install` job builds a real throwaway
+  `laravel/laravel` host, installs this package as a path repo, migrates, then
+  asserts 6/6 providers auto-discovered, 6/6 facade aliases, every
+  `vendor:publish` tag landing its config, the host still booting with published
+  config, `teleframe:doctor` failing loudly non-interactive, and every facade
+  resolving and throwing on first real transport use. It was last green on
+  pipeline **#271**, at the tip of this cycle's work — and the earlier audit
+  correctly noted it had been 14 commits stale before that, which is worth
+  recording as a gate that is only as good as its last run.
+  Its honest boundaries, which the job itself enumerates: **no live Telegram**
+  (no session, token or auth key anywhere), **sqlite only**, so MySQL and
+  Postgres onboarding are unproven; no queue worker end to end; no Redis; and it
+  is network-dependent — exit 3 means "no network", never "pass".
 
 
 ## Cycle 21 — Ship a REAL Temporal client, so `temporal` is a door and not a wall (extraction round, 2026-09-27)
@@ -1812,3 +1833,96 @@ The newest directives are archived and indexed: `you seem to not extract index a
     the PHP-8.4-only tamper flake that #208's `verify:8.3` could not, and
     **#222** carries the config wiring, the docs corrections, the flake fix and
     the partial-clone guard fix.
+
+## Cycle 25 — What the last stretch established as RULES, not just fixes (2026-09-27)
+
+This is the ledger entry for the stretch between the Version One table being
+written and being re-scored. Roughly twenty-five commits, and the rules are worth
+more than any of them — because each one was learned by being wrong first.
+
+- **A green local suite is evidence about the MACHINE, not about the code.** Two
+  gates that matter here — `ext-grpc` and `ext-amqp` — are absent from the CI
+  image and present on a developer laptop. So "green locally" and "green in CI"
+  were never the same claim, and two commits here quietly narrowed their own to
+  match the second. Moving the long gates to GitLab was not only about freeing
+  time; it **changed what was knowable**, and that is the whole return on the
+  user's directive to put the long runs there.
+
+- **A test that never runs is not a test.** 355 of them did not: six directories
+  existed on disk, and `composer verify` runs a bare `phpunit`, which collects
+  only registered `<testsuite>` directories. Nothing was red. Every result this
+  repo reported as "the gate" was a gate with doors painted on. The durable fix
+  is not the six entries — it is `tests/Concerns/TestSuiteRegistrationTest.php`,
+  which fails if ANY directory under `tests/` is ever unregistered again, and
+  which fired on two directories its own author had just missed.
+
+- **A documented capability can be stated by the code that owns it and still be
+  false.** This happened seven times, in a shape now worth naming: a fix lands,
+  and a comment in a neighbouring file — often the class that DEFINES the
+  capability — becomes false within the hour. A reader auditing the capability
+  from that file is misled, and it is the worst place for it because it is where
+  they go to decide whether the capability is real. `ReferencePolicy` said the
+  provider wiring was "the remaining gap" after `ab1961bc` had wired it.
+
+- **A silent wire defect is worse than a loud one, because the encoder drops an
+  undeclared key without complaint.** Three real ones were found by checking 86
+  MTProto constructors against the vendored schema. Two threw loudly, which
+  almost forgives them. The third — `reply_to_msg_id` where `reply_to:flags.0` is
+  declared — encoded cleanly, set no flag, logged nothing, and put every
+  forum-topic notification, and every report attachment, in **General**. It made
+  the topic-per-log-level registry decorative, which is the user's own named
+  feature. A previous framing of this defect class ("a rejected request, not a
+  degraded one") was itself wrong, and the correction is recorded because the
+  framing would have led the fix astray.
+
+- **The honest finding is sometimes "the recorded blocker was wrong".** Two
+  scores went DOWN this cycle, and neither for a regression. V1.3's blocker said
+  to bind a Temporal client; doing so revealed there was no WORKER at all, so
+  the true blocker was an order of magnitude larger than the one recorded. V1.4's
+  sentence attached a DIAL figure (36) to a SERIALISATION predicate (34). A table
+  that only rises is the false record this project keeps paying to remove.
+
+- **A duplicated expectation is only compared to reality by a gate.** The smoke
+  file and its phpunit mirror drift — twice, hours apart, each found only by CI.
+  The attempt to add a local guard was **abandoned rather than shipped**: the
+  scan matched the container keys both files are full of, and when narrowed, the
+  filter's own comparison strings became literals in the file it was scanning. A
+  test that can report a false all-clear because its extraction stopped matching
+  is the same false-green shape, and shipping it to fix a false green would have
+  been the worst trade available. The duplication stands, both files now state
+  the same list, and CI is honestly named as the detector.
+
+- **A warning counts as work only if it changes what you do.** `gpt-5.1-codex-
+  max` emitted a capability warning, and the first instinct was to suppress it by
+  swapping models mid-run. That would have been a token-cost decision dressed as a
+  reliability one. The better reading is that the warning was a prompt to stop
+  dispatching redundant work: a read-only auditor and a three-item verification
+  task were two agents doing the same thing, which is exactly what the dispatch
+  rules exist to prevent.
+
+### What none of this closes, stated so the ledger cannot be read otherwise
+**No live Telegram run and no live Temporal server exist in this repo.** Every
+fixture is spec-derived or built from the generated schema types, which defends
+against our own misreading and not against Telegram's. A green suite proves a
+request is WELL-FORMED; it does not prove the request lands. Named specifically:
+the peer's `access_hash` staleness and the uploader's media shape
+(`4190089a`); topic delivery (`d88e970c`); a Temporal server dispatching a tick to
+the handler and the activity running (`c536d77b`); `DatabaseDumper` forking
+`pg_dump`; the MTProto Passport claim channel and its document surface
+(`2aecbc80`); TOCTOU inside an injected deleter, which is NARROWED to a seam
+rather than closed (`eb623778`); `REASON_CONTENT_CHANGED`, labelled untested
+rather than counted as a guard; the credential guard's partial-clone count, a
+LOWER BOUND because a `tree:0` clone cannot enumerate blobs beneath absent trees
+(`d9c06226`); `fetchDocument()` buffering a whole remote object, so a 2 GB
+reclaim transiently holds 2 GB; and raw-object substitution's pre-existing lack
+of a MAC on raw manifests.
+
+### And the cycle is not finished
+This is an ongoing goal-driven loop, not a milestone reached. The two highest-pain
+open items, both CODE and both unblocked: the **11 generic request envelopes**,
+which are unimplemented rather than structurally undialable and whose closure is a
+registry design decision rather than a mechanical fix; and **`MediaReference`'s
+free-form `media_type`**, where a `photo` row would publish as
+`inputMediaDocument` and be rejected — latent today because nothing writes
+`photo`, which is exactly the kind of trap that becomes a live break the day
+someone adds one.
