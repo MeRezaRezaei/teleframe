@@ -20,6 +20,16 @@ use Throwable;
  * role when `tstore.queue.driver=amqp` — the sync queue is the default;
  * choosing amqp is choosing the broker, and choosing it means choosing a
  * broker IDENTITY too (see assertUsableIdentity()).
+ *
+ * WHO ANSWERS "IS THE TRANSPORT THERE?" — AmqpExtension, not this class and
+ * not the machine. The guard used to be an inline class_exists() here, which
+ * made every amqp assertion a statement about the extensions the host
+ * happened to load (GitLab pipeline #206: two tests green locally, erroring
+ * in CI for a reason that had nothing to do with the wiring). The refusal
+ * itself is unchanged — same throw, same moment, same message, never a
+ * silent degrade to sync — it is now a named seam, so a caller can pin which
+ * answer the constructor uses. Nothing dials at construction, so proving the
+ * amqp path needs the transport fact, not a live connection.
  */
 final class AmqpUploadQueue implements UploadQueueContract
 {
@@ -39,14 +49,38 @@ final class AmqpUploadQueue implements UploadQueueContract
 
     /**
      * @param  array<string, string|int>  $config  host/port/user/pass/vhost
+     * @param  ?AmqpExtension  $extension  the transport-availability fact to use;
+     *                                     null = the ambient answer (AmqpExtension::detected(),
+     *                                     which is detection unless a caller declared one)
+     *
+     * @throws RuntimeException when the transport cannot be used here — the
+     *                          refusal is NOT softened into a sync degrade, see AmqpExtension
      */
-    public function __construct(private readonly array $config = [])
+    public function __construct(private readonly array $config = [], ?AmqpExtension $extension = null)
     {
-        if (! class_exists(\AMQPConnection::class)) {
-            throw new RuntimeException(
-                'tstore.queue.driver=amqp selected but ext-amqp is not loaded — install ext-amqp or switch to the sync queue',
-            );
-        }
+        ($extension ?? AmqpExtension::detected())->assertLoaded();
+    }
+
+    /**
+     * The effective broker config — the configured map with the defaults
+     * merged, exactly the map connection() dials with. Reading it dials
+     * nothing, which is what makes "the amqp driver carries the configured
+     * broker/credentials through" assertable without a broker (and lets a
+     * doctor-style preflight inspect the wiring offline).
+     *
+     * It CONTAINS the broker password: treat it as a secret, never log it.
+     *
+     * @return array<string, string|int>
+     */
+    public function brokerConfig(): array
+    {
+        return array_merge([
+            'host' => '127.0.0.1',
+            'port' => 5672,
+            'user' => '',
+            'pass' => '',
+            'vhost' => '/',
+        ], $this->config);
     }
 
     public function enqueue(array $payload): string
@@ -160,13 +194,7 @@ final class AmqpUploadQueue implements UploadQueueContract
         if ($this->connection !== null && $this->connection->isConnected()) {
             return $this->connection;
         }
-        $config = array_merge([
-            'host' => '127.0.0.1',
-            'port' => 5672,
-            'user' => '',
-            'pass' => '',
-            'vhost' => '/',
-        ], $this->config);
+        $config = $this->brokerConfig();
         self::assertUsableIdentity((string) $config['host'], (string) $config['user'], (string) $config['pass']);
         try {
             $connection = new \AMQPConnection($config);
