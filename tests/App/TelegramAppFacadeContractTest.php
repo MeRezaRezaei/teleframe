@@ -151,7 +151,8 @@ final class TelegramAppFacadeContractTest extends TestCase
         $read = [];
         $runtime = $this->runtimeWithTransport(
             static function (AppMode $mode) use (&$read): object {
-                return new class($read) {
+                return new class($read)
+                {
                     /** @param list<array{string, array<string, mixed>}> $read */
                     public function __construct(public array &$read) {}
 
@@ -177,7 +178,8 @@ final class TelegramAppFacadeContractTest extends TestCase
         $sent = [];
         $runtime = $this->runtimeWithTransport(
             static function (AppMode $mode) use (&$sent): object {
-                return new class($sent) {
+                return new class($sent)
+                {
                     /** @param list<array{string, array<string, mixed>}> $sent */
                     public function __construct(public array &$sent) {}
 
@@ -239,7 +241,10 @@ final class TelegramAppFacadeContractTest extends TestCase
         self::assertSame(1, HandlerRegistry::instance()->count(), 'the trigger is live immediately');
 
         self::assertNotNull($runtime->apps());
-        self::assertArrayHasKey('app-call-status-ping', $runtime->calls());
+
+        $callIds = array_keys($runtime->calls());
+        self::assertCount(1, $callIds);
+        self::assertStringStartsWith('app-call-sugar-bot-status-ping-', $callIds[0]);
     }
 
     /**

@@ -23,10 +23,44 @@ final class NullSchedulePublisher implements SchedulePublisher
         return $status;
     }
 
+    /**
+     * What the operator reads FIRST when a job is not firing. So it names keys
+     * THAT EXIST AND ARE READ.
+     *
+     * It used to say "Set teleframe.tstore.schedules=temporal (Temporal at
+     * teleframe.tstore.schedules_dsn…)". Both keys exist in config and NEITHER
+     * is read by any code: the tstore seam is hardcoded to this very class
+     * (TeleframeServiceProvider binds `teleclient.tstore.schedules` to
+     * `new NullSchedulePublisher` in a closure that takes no config), so
+     * TELEFRAME_TSTORE_SCHEDULES=temporal changed nothing at all. An
+     * instruction an operator can follow to the letter and still get nothing is
+     * the dead-config failure in its worst shape, and it was printed by the very
+     * class that means "off".
+     *
+     * The keys listed here are the two this seam is actually selected by, both
+     * read by real providers. They are spelled out in FULL, never abbreviated,
+     * because SchedulePublisherDescriptionTest extracts every `teleframe.*`
+     * token out of this text and proves a provider really reads it: a key that
+     * cannot be checked is a key that will drift back into being a lie.
+     *
+     * `teleframe.tstore.schedules` and `teleframe.notify.schedules` are
+     * deliberately NOT named: they are declared-but-unwired rows, and naming
+     * them here is the claim this text is being corrected for. Until their
+     * providers are wired they have no honest instruction to give.
+     *
+     * 'temporal' needs the optional temporal/sdk (composer require
+     * temporal/sdk); without it the providers REFUSE at resolve time by name
+     * rather than degrading to this class.
+     */
     public function describe(): string
     {
-        return "Schedule driver: null. tstore maintenance schedules are off.\n"
-            .'Set teleframe.tstore.schedules=temporal (Temporal at teleframe.tstore.schedules_dsn, '
-            .'default 127.0.0.1:7233 namespace default) to enable sweeps.';
+        return "Schedule driver: null. Nothing is scheduled — no job will fire.\n"
+            ."To arm them, set one of the two drivers that are actually read:\n"
+            .'  - teleframe.app.schedules=temporal for app calls '
+            ."(teleframe.app.schedules_dsn, teleframe.app.schedules_task_queue)\n"
+            .'  - teleframe.store.backup.schedule.publisher=temporal for the database backup '
+            .'(teleframe.store.backup.schedule.dsn, teleframe.store.backup.schedule.task_queue)'."\n"
+            ."'temporal' needs the optional temporal/sdk (composer require temporal/sdk); "
+            .'with it absent the provider refuses by name rather than staying off.';
     }
 }

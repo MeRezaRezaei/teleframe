@@ -120,7 +120,7 @@ final class AppCommandTest extends TestCase
         $out = Artisan::output(); // output() drains — capture once
 
         self::assertSame(AppCommand::SUCCESS, $exit);
-        self::assertStringContainsString('app-call-status-ping', $out);
+        self::assertStringContainsString('app-call-echo-bot-status-ping-', $out);
         self::assertStringContainsString('telegram.app.run-call echo-bot status-ping', $out);
         self::assertStringContainsString('InstallSpec preview', $out);
     }
@@ -133,7 +133,7 @@ final class AppCommandTest extends TestCase
         $out = Artisan::output(); // output() drains — capture once
 
         self::assertSame(AppCommand::SUCCESS, $exit);
-        self::assertStringContainsString('app-call-status-ping', $out);
+        self::assertStringContainsString('app-call-echo-bot-status-ping-', $out);
         self::assertStringContainsString('skipped (null schedule driver)', $out);
         self::assertStringContainsString('Probe-installed 1 app-call schedule(s)', $out);
     }

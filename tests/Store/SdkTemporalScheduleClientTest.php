@@ -20,6 +20,7 @@ use Temporal\Api\Workflowservice\V1\UpdateScheduleRequest;
 use Temporal\Api\Workflowservice\V1\UpdateScheduleResponse;
 use Temporal\Client\ClientOptions;
 use Temporal\Client\GRPC\Context;
+use Temporal\Client\GRPC\ServiceClient;
 use Temporal\Client\GRPC\ServiceClientInterface;
 use Temporal\Client\ScheduleClient;
 use Temporal\Client\WorkflowClientInterface;
@@ -57,6 +58,16 @@ use Temporal\Workflow\WorkflowRunInterface;
  * the requests this package hands the SDK are well-formed, idempotent by id, and
  * carry the stated cadence. They do NOT show the server accepts them, nor that it
  * fires on time. A live gate remains opt-in and separate.
+ *
+ * ENVIRONMENT INDEPENDENCE. Only setUp() is environment-shaped, and only because
+ * the SDK is an optional require-dev dependency: with it absent the whole class
+ * skips with the composer require that would un-skip it. No test in here BRANCHES
+ * on whether the SDK is installed. The two that cover the resolver's two outcomes
+ * pin one arm with the factory seam and let the other accept only the two
+ * legitimate outcomes of the real default path, so each is true in CI (no
+ * ext-grpc) and on a laptop that has it. The one thing this suite still cannot do
+ * in CI is EXECUTE a successful default-path construction, because that genuinely
+ * needs ext-grpc — stated here rather than papered over by a branch.
  */
 final class SdkTemporalScheduleClientTest extends TestCase
 {
@@ -341,25 +352,67 @@ final class SdkTemporalScheduleClientTest extends TestCase
         }
     }
 
-    public function test_sdk_availability_is_reported_not_guessed(): void
+    public function test_the_refusal_is_the_named_message_in_every_environment(): void
     {
-        // The SDK is require-DEV, so availability is a property of the host. Whatever
-        // this environment is, the probe and the resolver's behaviour must agree: if
-        // it says installed, resolve() with the default factory must not answer with
-        // the "SDK missing" message.
-        if (! TemporalClientResolver::sdkInstalled()) {
-            $this->expectException(RuntimeException::class);
-            $this->expectExceptionMessage(SdkTemporalScheduleClient::sdkMissingMessage());
+        // DETERMINISTIC ARM. The availability of temporal/sdk and ext-grpc is a
+        // property of the HOST (require-dev here; the CI image has no
+        // ext-grpc), so a test that let the environment pick its branch passed
+        // and failed for reasons that had nothing to do with the code. The
+        // factory seam pins the outcome, so this arm is the SAME in CI, on a
+        // laptop with grpc, and on a host that installed the SDK itself: a null
+        // factory is exactly "the SDK is not usable here", and the resolver must
+        // refuse — never return null and let a no-op publisher report success.
+        $resolver = new TemporalClientResolver(null, fn (): ?RecurringScheduleClient => null);
 
-            (new TemporalClientResolver)->resolve('127.0.0.1:7233');
-
-            return;
+        try {
+            $resolver->resolve('127.0.0.1:7233');
+            self::fail('the resolver returned a client for an unavailable SDK');
+        } catch (RuntimeException $e) {
+            self::assertSame(SdkTemporalScheduleClient::sdkMissingMessage(), $e->getMessage());
+            self::assertStringContainsString('temporal/sdk', $e->getMessage());
+            self::assertStringContainsString('composer require temporal/sdk', $e->getMessage());
         }
+    }
 
-        self::assertTrue(TemporalClientResolver::sdkInstalled());
-        self::assertInstanceOf(
-            SdkTemporalScheduleClient::class,
-            (new TemporalClientResolver)->resolve('127.0.0.1:7233', 'teleframe'),
+    public function test_the_default_sdk_path_either_answers_with_a_client_or_refuses_with_that_message(): void
+    {
+        // The OTHER arm, and the only test here that touches the real
+        // buildFromSdk(). It is written so the ENVIRONMENT cannot choose what it
+        // asserts: there are exactly two acceptable outcomes and no third. On CI
+        // (no ext-grpc) it proves the refusal; on a host with the SDK it
+        // exercises the real construction path end to end and proves the
+        // namespace it was asked for is the namespace it got. What it would
+        // catch — a null return, a wrong type, or a different message — is
+        // environment-independent.
+        //
+        // NOT PROVEN either way: that a live Temporal server accepts what this
+        // builds. Nothing here dials (ServiceClient::create() wraps a lazy
+        // connection factory), and the namespace is not a connection.
+        try {
+            $resolved = (new TemporalClientResolver)->resolve('127.0.0.1:7233', 'teleframe');
+
+            self::assertInstanceOf(SdkTemporalScheduleClient::class, $resolved);
+            self::assertSame('teleframe', $resolved->namespace());
+        } catch (RuntimeException $e) {
+            self::assertSame(
+                SdkTemporalScheduleClient::sdkMissingMessage(),
+                $e->getMessage(),
+                'the default path must refuse with THAT message, not some other failure that reads like a config error',
+            );
+        }
+    }
+
+    public function test_the_sdk_probe_reports_the_facts_it_checks_instead_of_guessing(): void
+    {
+        // The probe is a pure function of two environment facts, so this
+        // assertion is TRUE in every environment — it does not branch, and it
+        // fails the moment sdkInstalled() starts answering from anything else
+        // (a hardcoded true, a cached probe, a config flag).
+        self::assertSame(
+            class_exists(ScheduleClient::class)
+                && class_exists(ServiceClient::class)
+                && extension_loaded('grpc'),
+            TemporalClientResolver::sdkInstalled(),
         );
     }
 

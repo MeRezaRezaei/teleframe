@@ -189,12 +189,16 @@ final class StoreVaultDaemonCoverageTest extends TestCase
     {
         $publisher = new NullSchedulePublisher;
 
-        // install() returns per-schedule 'skipped' state (schedules off).
+        // install() returns per-schedule 'skipped' state (schedules off), and
+        // describe() must SAY that: it is the first text an operator reads when
+        // a job is not firing. The old wording ("tstore maintenance schedules
+        // are off") also named config keys no provider reads, so it is gone.
         self::assertSame(
             ['sweep' => 'skipped (null schedule driver)'],
             $publisher->install(['sweep' => ['every' => '1h']]),
         );
-        self::assertStringContainsString('schedules are off', $publisher->describe());
+        self::assertStringContainsString('Nothing is scheduled', $publisher->describe());
+        self::assertStringNotContainsString('teleframe.tstore.schedules', $publisher->describe());
     }
 
     public function test_queue_and_schedule_seams_are_contract_bound(): void

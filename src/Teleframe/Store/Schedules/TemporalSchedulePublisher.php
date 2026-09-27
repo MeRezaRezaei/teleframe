@@ -42,6 +42,16 @@ use RuntimeException;
  */
 final class TemporalSchedulePublisher implements SchedulePublisher
 {
+    /**
+     * schedule id => the status install() reported for it. This publisher's own
+     * record of what IT armed, in THIS process. It is what describe() reports,
+     * so describe() cannot claim a schedule is armed before install() has run
+     * one. Not a mirror of the server: nothing here dials to read state back.
+     *
+     * @var array<string, string>
+     */
+    private array $armed = [];
+
     public function __construct(
         private readonly string $dsn,
         private readonly ?TemporalScheduleClient $client = null,
@@ -121,24 +131,66 @@ final class TemporalSchedulePublisher implements SchedulePublisher
                 : sprintf('started ONCE, not recurring — client cannot arm a cadence; interval_seconds=%d was passed in the payload (%s@%s)', $interval, $activity, $this->dsn);
         }
 
+        // Recorded only once every entry has succeeded: install() throws before
+        // the loop body on a missing client, and a throw from the client aborts
+        // it, so reaching this line means the whole payload was handled.
+        $this->armed = $status;
+
         return $status;
     }
 
     public function describe(): string
     {
-        $line = "Schedule driver: temporal. tstore maintenance schedules are enabled.\n"
-            ."Temporal DSN: {$this->dsn}, task queue: {$this->taskQueue}.";
+        $line = "Schedule driver: temporal. Temporal DSN: {$this->dsn}, task queue: {$this->taskQueue}.\n";
 
         if ($this->client === null) {
-            return $line."\nNo Temporal client is bound — install() will refuse until one is.";
+            return $line.'No Temporal client is bound — install() will refuse until one is.';
         }
 
         if (! $this->client instanceof RecurringScheduleClient) {
-            return $line."\nWARNING: the bound client is one-shot — schedules run ONCE per install, "
-                .'not on a cadence. Bind a '.RecurringScheduleClient::class.' to arm real recurring schedules.';
+            return $line.'WARNING: the bound client is one-shot — schedules run ONCE per install, '
+                .'not on a cadence. Bind a '.RecurringScheduleClient::class.' to arm real recurring schedules.'
+                .self::armedStatus();
         }
 
-        return $line."\nRecurring schedules armed via ".RecurringScheduleClient::class.'.';
+        return $line.'Recurring schedules are armed through '.RecurringScheduleClient::class.'.'
+            .self::armedStatus();
+    }
+
+    /**
+     * How many schedules THIS publisher instance has actually armed.
+     *
+     * describe() used to open with the unconditional "tstore maintenance
+     * schedules are enabled", which was wrong twice over: it claimed a state
+     * that no code had established (nothing is armed until install() runs, and
+     * the string was printed by CLI paths that only ever describe), and "tstore"
+     * is simply the wrong module on the app seam and the backup seam, which bind
+     * this same class.
+     *
+     * The honest scope is PER PROCESS. This class holds no server connection and
+     * dials nothing from describe(), so it cannot know what a Temporal server
+     * currently holds; saying so in the text is better than either claiming
+     * "enabled" or implying a live query.
+     *
+     * @return string the per-process armed-status sentence
+     */
+    private function armedStatus(): string
+    {
+        if ($this->armed === []) {
+            return "\nNothing is armed by this publisher yet: install() has not run. "
+                .'Setting the driver alone arms nothing — install() is what creates or refreshes each schedule, '
+                .'and a schedule armed by an earlier process is not visible here.';
+        }
+
+        $ids = array_keys($this->armed);
+        sort($ids);
+
+        return sprintf(
+            "\n%d schedule(s) armed by THIS process's install(): %s. This is not a query of the Temporal "
+            .'server — a schedule armed by an earlier process is not counted here.',
+            count($ids),
+            implode(', ', $ids),
+        );
     }
 
     /**

@@ -71,6 +71,6 @@ final class ExampleAppAcceptanceTest extends TestCase
             escapeshellarg(PHP_BINARY).' '.escapeshellarg($script).' --offline 2>&1',
         );
 
-        self::assertStringContainsString('app-call-status-ping', $output);
+        self::assertStringContainsString('app-call-ai-assistant-status-ping-', $output);
     }
 }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Tests\App;
 
 use MeRezaRezaei\Teleframe\App\AppCall;
+use MeRezaRezaei\Teleframe\App\AppCallSpec;
 use MeRezaRezaei\Teleframe\App\AppDefinition;
 use MeRezaRezaei\Teleframe\App\AppException;
 use MeRezaRezaei\Teleframe\App\AppMode;
@@ -80,40 +81,82 @@ final class AppRuntimeTest extends TestCase
     public function test_install_calls_records_payloads_through_a_fake_publisher(): void
     {
         $publisher = new RecordingSchedulePublisher;
+        $app = self::app('echo-bot', calls: [
+            AppCall::every('status-ping', 3600, 'messages.sendMessage', ['message' => 'alive']),
+        ]);
 
         $runtime = new AppRuntime(
-            registry: self::registryWith(self::app('echo-bot', calls: [
-                AppCall::every('status-ping', 3600, 'messages.sendMessage', ['message' => 'alive']),
-            ])),
+            registry: self::registryWith($app),
             schedules: $publisher,
             transport: self::fakeTransport(),
         );
 
         $status = $runtime->installCalls();
 
-        self::assertSame(['app-call-status-ping' => 'installed'], $status);
-        self::assertSame(['app-call-status-ping'], array_keys($publisher->installed));
+        $callId = (new AppCallSpec)->callId($app, $app->calls()[0]);
+
+        self::assertSame([$callId => 'installed'], $status);
+        self::assertSame([$callId], array_keys($publisher->installed));
         self::assertSame([
             'interval_seconds' => 3600,
             'activity' => 'telegram.app.run-call echo-bot status-ping',
             'app' => 'echo-bot',
             'call' => 'status-ping',
-        ], $publisher->installed['app-call-status-ping']);
+        ], $publisher->installed[$callId]);
+    }
+
+    public function test_install_calls_arms_one_schedule_per_app_call_across_apps(): void
+    {
+        // installCalls() merges the per-app payloads with `+=`, so a schedule id
+        // shared between two apps silently DROPPED the second app's call before
+        // the publisher ever saw it. The id carries the app name, so nothing is
+        // lost and nothing overwrites anything else.
+        $publisher = new RecordingSchedulePublisher;
+
+        $runtime = new AppRuntime(
+            registry: new AppRegistry,
+            schedules: $publisher,
+            transport: self::fakeTransport(),
+        );
+
+        $runtime->register(self::app('alpha-bot', calls: [
+            AppCall::every('status-ping', 3600, 'messages.sendMessage'),
+        ]));
+        $runtime->register(self::app('beta-bot', calls: [
+            AppCall::every('status-ping', 60, 'messages.sendMessage'),
+        ]));
+
+        $status = $runtime->installCalls();
+
+        self::assertCount(2, $status, 'both apps must reach the schedule seam');
+        self::assertCount(2, $publisher->installed);
+
+        $intervals = [];
+        foreach ($publisher->installed as $id => $payload) {
+            $intervals[$payload['app']] = $payload['interval_seconds'];
+        }
+
+        self::assertSame(['alpha-bot' => 3600, 'beta-bot' => 60], $intervals);
     }
 
     public function test_install_calls_with_the_null_publisher_reports_skipped(): void
     {
+        $app = self::app('echo-bot', calls: [
+            AppCall::every('status-ping', 3600, 'messages.sendMessage'),
+        ]);
+
         $runtime = new AppRuntime(
-            registry: self::registryWith(self::app('echo-bot', calls: [
-                AppCall::every('status-ping', 3600, 'messages.sendMessage'),
-            ])),
+            registry: self::registryWith($app),
             schedules: new NullSchedulePublisher,
             transport: self::fakeTransport(),
         );
 
         $status = $runtime->installCalls();
 
-        self::assertSame(['app-call-status-ping' => 'skipped (null schedule driver)'], $status);
+        self::assertSame(
+            [(new AppCallSpec)->callId($app, $app->calls()[0]) => 'skipped (null schedule driver)'],
+            $status,
+        );
     }
 
     public function test_run_call_invokes_the_fake_scope_and_returns_the_array(): void

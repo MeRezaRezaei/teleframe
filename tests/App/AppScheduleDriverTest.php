@@ -133,11 +133,46 @@ final class AppScheduleDriverTest extends TestCase
 
         $status = $publisher->install((new AppCallSpec)->installSpec($app));
 
+        $callId = (new AppCallSpec)->callId($app, $app->calls()[0]);
+
         self::assertCount(1, $client->armed, 'the HOST client must be the one used');
-        self::assertSame('app-call-status-ping', $client->armed[0]['scheduleId']);
+        self::assertSame($callId, $client->armed[0]['scheduleId']);
         self::assertSame(1800, $client->armed[0]['interval']);
         self::assertSame('app-calls', $client->armed[0]['queue']);
-        self::assertStringContainsString('recurring every 1800s', $status['app-call-status-ping']);
+        self::assertStringContainsString('recurring every 1800s', $status[$callId]);
+    }
+
+    public function test_two_apps_with_the_same_call_name_do_not_replace_each_other_s_schedule(): void
+    {
+        // The id is a function of the (app, call) PAIR, so two apps declaring
+        // `status-ping` install TWO schedules. Before the id carried the app
+        // name, app B's install() upserted app A's schedule in place — app A's
+        // cadence and activity silently replaced, with nothing reporting it.
+        $client = $this->fakeRecurringClient();
+        $this->app->instance(TemporalScheduleClient::class, $client);
+        $this->app['config']->set('teleframe.app.schedules', 'temporal');
+        $this->app->forgetInstance(AppSupport::SCHEDULES_KEY);
+
+        $spec = new AppCallSpec;
+        $alpha = AppDefinition::define('alpha-bot', AppMode::Bot, calls: [
+            AppCall::every('status-ping', 3600, 'messages.sendMessage', ['peer' => '@ops']),
+        ]);
+        $beta = AppDefinition::define('beta-bot', AppMode::Bot, calls: [
+            AppCall::every('status-ping', 60, 'messages.sendMessage', ['peer' => '@ops']),
+        ]);
+
+        $status = $this->resolve()->install($spec->installSpec($alpha) + $spec->installSpec($beta));
+
+        $alphaId = $spec->callId($alpha, $alpha->calls()[0]);
+        $betaId = $spec->callId($beta, $beta->calls()[0]);
+
+        self::assertNotSame($alphaId, $betaId);
+        self::assertCount(2, $client->armed, 'each app call must arm its OWN schedule');
+        self::assertSame([$alphaId, $betaId], array_column($client->armed, 'scheduleId'));
+        self::assertSame([3600, 60], array_column($client->armed, 'interval'),
+            "neither app's cadence may be overwritten by the other");
+        self::assertArrayHasKey($alphaId, $status);
+        self::assertArrayHasKey($betaId, $status);
     }
 
     public function test_an_unknown_driver_fails_loudly_instead_of_disabling_the_calls(): void

@@ -131,6 +131,10 @@ use MeRezaRezaei\Teleframe\Store\Queue\SyncUploadQueue;
 use MeRezaRezaei\Teleframe\Store\ReclaimOutcome;
 use MeRezaRezaei\Teleframe\Store\ReferencePolicy;
 use MeRezaRezaei\Teleframe\Store\Schedules\NullSchedulePublisher;
+use MeRezaRezaei\Teleframe\Store\Schedules\RecurringScheduleClient;
+use MeRezaRezaei\Teleframe\Store\Schedules\SdkTemporalScheduleClient;
+use MeRezaRezaei\Teleframe\Store\Schedules\TemporalClientResolver;
+use MeRezaRezaei\Teleframe\Store\Schedules\TemporalSchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\StoreService;
 use MeRezaRezaei\Teleframe\Supervisor\OpsReadModel;
 use MeRezaRezaei\Teleframe\Supervisor\ProcessCatalog;
@@ -576,6 +580,67 @@ $checks = [
 
         return str_contains($publisher->describe(), 'Schedule driver: null');
     },
+    'Store\TemporalClientResolver constructs and resolves with the SDK-absent path (no Temporal server)' => static function (): bool {
+        // The resolver is the one class that could break plain-PHP construction
+        // for a host with no temporal/sdk at all: it names SDK symbols. It must
+        // load and construct with the SDK absent, and the refusal it hands back
+        // must be the NAMED one — a null, a no-op or a different message would be
+        // the silent-success this seam exists to kill.
+        //
+        // The factory seam is the point: a null-returning factory models "the
+        // optional SDK is not usable here" without needing ext-grpc, a network,
+        // or a Temporal server, so this check runs identically in CI and here.
+        $refused = null;
+
+        try {
+            (new TemporalClientResolver(null, static fn (): ?RecurringScheduleClient => null))
+                ->resolve('127.0.0.1:7233');
+        } catch (RuntimeException $e) {
+            $refused = $e->getMessage();
+        }
+
+        return $refused === SdkTemporalScheduleClient::sdkMissingMessage();
+    },
+    'Store\SdkTemporalScheduleClient constructs + refuses by name (SDK-absent, no dial)' => static function (): bool {
+        // Construction must touch no socket — a client that dialled in its
+        // constructor would open a queue connection during a Laravel boot — and
+        // this file must LOAD with the SDK absent (no SDK class is named in a
+        // signature or property). A bare stdClass stands in for the SDK object so
+        // the check needs no Temporal server; duck typing then has to fail LOUDLY
+        // rather than pretend the schedule was armed.
+        $client = new SdkTemporalScheduleClient(new stdClass, 'default');
+
+        $refused = null;
+        try {
+            $client->createOrUpdateSchedule('tstore-backup', 'teleframe:tstore backup', 900, 'tstore');
+        } catch (RuntimeException $e) {
+            $refused = $e->getMessage();
+        }
+
+        return $client instanceof SdkTemporalScheduleClient
+            && $client->namespace() === 'default'
+            && $refused !== null
+            && str_contains($refused, 'createSchedule()+getHandle()');
+    },
+    'Store\TemporalSchedulePublisher constructs, refuses without a client, and describes honestly' => static function (): bool {
+        // The temporal driver's no-client arm, which is the one a host with
+        // neither a binding nor the SDK actually reaches.
+        $publisher = new TemporalSchedulePublisher('127.0.0.1:7233', null, 'tstore');
+        $described = $publisher->describe();
+
+        $refused = null;
+        try {
+            $publisher->install(['tstore-backup' => ['activity' => 'teleframe:tstore backup', 'interval_seconds' => 900]]);
+        } catch (RuntimeException $e) {
+            $refused = $e->getMessage();
+        }
+
+        return $refused === TemporalSchedulePublisher::missingClientMessage(1)
+            && str_contains($described, 'Schedule driver: temporal')
+            && str_contains($described, 'No Temporal client is bound')
+            // describe() must not claim a schedule is armed before install() ran.
+            && ! str_contains(strtolower($described), 'enabled');
+    },
     'Store\StoreService constructs with offline ports only' => static function (): bool {
         $service = new StoreService(
             accountId: 1,
@@ -753,13 +818,24 @@ $checks = [
             && $removed === 1
             && $handlerTable->count() === 1; // append-only hot table (design §11): uninstall = tagged-row introspection, rows stay live
     },
-    'App\AppCallSpec builds the app-call-{name} install payload' => static function (): bool {
+    'App\AppCallSpec builds the app-call-{app}-{call}-{digest} install payload' => static function (): bool {
         $app = AppDefinition::define('echo-bot', AppMode::Bot, calls: [
             AppCall::every('status-ping', 3600, 'messages.sendMessage', ['peer' => '@ops']),
         ]);
-        $payload = (new AppCallSpec)->installSpec($app)['app-call-status-ping'] ?? null;
+        $spec = new AppCallSpec;
+        $id = $spec->callId($app, $app->calls()[0]);
+        $payload = $spec->installSpec($app)[$id] ?? null;
+
+        // The id is a function of the (app, call) PAIR: unique WITHIN an app is
+        // not enough, because two apps declaring `status-ping` used to install
+        // the same schedule id and silently upsert over each other.
+        $otherApp = AppDefinition::define('other-bot', AppMode::Bot, calls: [
+            AppCall::every('status-ping', 60, 'messages.sendMessage'),
+        ]);
 
         return $payload !== null
+            && str_starts_with($id, 'app-call-echo-bot-status-ping-')
+            && $id !== $spec->callId($otherApp, $otherApp->calls()[0])
             && $payload['interval_seconds'] === 3600
             && $payload['activity'] === 'telegram.app.run-call echo-bot status-ping'
             && $payload['app'] === 'echo-bot'
@@ -797,10 +873,12 @@ $checks = [
         $result = $runtime->runCall('echo-bot', 'status-ping');
         $status = $runtime->installCalls();
 
+        $callId = (new AppCallSpec)->callId($app, $app->calls()[0]);
+
         return $name === 'echo-bot'
             && $result === ['_' => 'messages.sendMessage', 'ok' => true]
             && $invoked === [AppMode::User]
-            && $status['app-call-status-ping'] === 'skipped (null schedule driver)';
+            && $status === [$callId => 'skipped (null schedule driver)'];
     },
 
     // Passport (2026-09-24 design wave 1): every class plain-PHP
