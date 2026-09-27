@@ -47,6 +47,18 @@ use Temporal\WorkerFactory;
  *     `teleframe.app.run-call`, `teleframe.store.hot-cache-prune`,
  *     `teleframe.store.registry-sweep`.
  *
+ * THE SWEEP'S BUCKET LIST IS A DEFAULT, NOT AN OVERRIDE. Of those five, only
+ * the registry sweep takes an input the operator can configure: the list the
+ * command reads from `--buckets=`. A schedule cannot hand one over — a
+ * schedule's payload is fixed server-side at arm time and no argument rides a
+ * TICK — so this worker's `$defaultBuckets` supplies it, and ONLY for a sweep
+ * whose own schedule payload names no `buckets`. A payload that names a list
+ * wins outright; the worker list is never consulted, and a schedule naming an
+ * EMPTY list means "register nothing extra" even on a worker started with a
+ * default. Every tick reports which of the three it was as `buckets_source`,
+ * because two of the three produce the same empty list.
+ * @see StoreSyncActivity
+ *
  * THE SDK IS OPTIONAL AND ITS ABSENCE IS LOUD. `temporal/sdk` is require-DEV in
  * this package, on purpose — the engine must install and run without Temporal.
  * So NO SDK class appears in a signature or property (`object` + duck typing),
@@ -59,7 +71,10 @@ use Temporal\WorkerFactory;
  * process, so a constructor that dialled Temporal or resolved a container
  * service would open a connection on a `php artisan list`. The WorkerFactory is
  * built in run() and the ContainerResolver only fires on the first activity
- * tick. Construction is inert: task queue string, type list, resolver — no I/O.
+ * tick. Construction is inert: task queue string, type list, resolver, bucket
+ * list — no I/O. The bucket list in particular is COPIED, not resolved: it is a
+ * plain list of strings, so a worker booted with a default does not read config,
+ * touch a container, or reach a service to have one.
  *
  * NOT PROVEN: nothing here has been run against a LIVE Temporal server. What
  * IS proven, by tests/Store/TemporalWorkerRegistrationTest.php against the real
@@ -94,6 +109,35 @@ final class TemporalWorker
      * @param  list<array{0: string, 1: string}>  $appCalls  the host's declared (app, call) pairs
      * @param  string  $taskQueue  the queue the schedules were armed on
      * @param  null|Closure(): bool  $sdkProbe  override for the SDK-availability check (tests / exotic hosts); null = class_exists
+     * @param  list<string>  $defaultBuckets  the operator's `--buckets` list, as a sweep DEFAULT — see below
+     *
+     * WHY `$defaultBuckets` IS THE SIXTH PARAMETER AND NOT THE FIFTH. It is
+     * appended AFTER `$sdkProbe` on purpose: `bin/standalone-smoke.php:686`
+     * constructs this worker with FIVE POSITIONAL arguments —
+     * `new TemporalWorker('tstore', [], new ContainerResolver, new
+     * WorkflowTypeCatalog, static fn (): bool => false)` — to exercise the
+     * SDK-absent refusal. Inserting a parameter in front of `$sdkProbe` would
+     * silently make that fifth argument a bucket list, hand the probe `null`,
+     * and leave the gate testing the real `class_exists` while believing it
+     * tested a false probe. That file is a gate, not a call site to update, so
+     * the signature is what bends.
+     *
+     * WHAT THIS LIST IS, PRECISELY. A Temporal schedule's payload is fixed
+     * server-side when the schedule is armed (SdkTemporalScheduleClient.php:254
+     * builds `StartWorkflowAction::new($activity)`) and no argument can be
+     * attached to a TICK, so the payload a schedule sweeps is whatever its
+     * install-time payload said. The sweep this package ships —
+     * `StoreMaintenanceScheduleSpec::installSpec()`'s `tstore-registry-sweep` —
+     * says `interval_seconds` and `activity` and nothing else, so it names NO
+     * buckets. This is the one place a host can still introduce the operator's
+     * list for a scheduled tick, because the WORKER constructs the activity.
+     *
+     * It is a DEFAULT, never an override: a schedule whose own payload names
+     * `buckets` uses THAT list and this one is never read
+     * (@see StoreSyncActivity::bucketInput()). And with neither naming a list,
+     * the sweep runs with an empty one — the same as `php artisan teleframe:
+     * tstore sync` with no `--buckets`. It is a plain list of strings, copied
+     * here: nothing resolves, dials or reads config to build it.
      */
     public function __construct(
         private readonly string $taskQueue = 'default',
@@ -101,6 +145,7 @@ final class TemporalWorker
         private readonly ContainerResolver $resolver = new ContainerResolver,
         private readonly WorkflowTypeCatalog $types = new WorkflowTypeCatalog,
         ?Closure $sdkProbe = null,
+        private readonly array $defaultBuckets = [],
     ) {
         $this->sdkProbe = $sdkProbe;
     }
@@ -179,6 +224,24 @@ final class TemporalWorker
     public function types(): WorkflowTypeCatalog
     {
         return $this->types;
+    }
+
+    /**
+     * The sweep bucket list this worker hands the registry sweep as its
+     * DEFAULT, exactly as constructed.
+     *
+     * Public so `bin/teleframe-worker --describe` and a test can report the
+     * effective default without reflection, and so a host can assert what it
+     * built. Empty means "no worker default", which is NOT the same claim as
+     * "a sweep sweeps nothing" — a schedule payload naming buckets overrides
+     * this, and with neither set the sweep takes the command's own empty
+     * default. @see StoreSyncActivity::SOURCE_COMMAND_DEFAULT
+     *
+     * @return list<string>
+     */
+    public function defaultBuckets(): array
+    {
+        return $this->defaultBuckets;
     }
 
     /**
@@ -288,7 +351,13 @@ final class TemporalWorker
         );
         $worker->registerActivity(
             StoreSyncActivity::class,
-            fn (): object => new StoreSyncActivity($this->resolver),
+            // The ONLY activity registration that carries worker state: the
+            // operator's `--buckets` list is the one sweep input a scheduled
+            // tick cannot supply for itself, because a schedule's payload is
+            // fixed server-side at arm time (@see the constructor). Passed here
+            // rather than read in the activity, so nothing is resolved and the
+            // list is a plain copy.
+            fn (): object => new StoreSyncActivity($this->resolver, $this->defaultBuckets),
         );
 
         return $worker;
@@ -427,6 +496,23 @@ final class TemporalWorker
             sprintf('Workflow types served (%d): %s', count($types), $types === [] ? 'none' : implode(', ', $types)),
             sprintf('Activity types served (%d): %s', count($activities), implode(', ', $activities)),
         ];
+
+        // Stated because the sweep's own report is a COUNT: without this line an
+        // operator cannot tell "the worker was started with a bucket list" from
+        // "nothing named any", and those two produce different registry rows.
+        // It claims only where the list comes from, never that a sweep will
+        // find anything.
+        if ($this->defaultBuckets === []) {
+            $lines[] = 'Sweep default buckets: none. A teleframe:tstore sync sweep whose schedule payload names no '
+                .'buckets uses none, and sweeps whatever the dialog walk finds. That is the same behaviour as '
+                .'running php artisan teleframe:tstore sync with no --buckets.';
+        } else {
+            $lines[] = sprintf(
+                'Sweep default buckets: %s. Only a teleframe:tstore sync sweep whose schedule payload names no '
+                .'buckets uses this list; a payload that names buckets uses its own instead.',
+                implode(', ', $this->defaultBuckets),
+            );
+        }
 
         if ($this->appCalls === []) {
             $lines[] = 'No app calls declared: NO telegram.app.run-call workflow type is registered, so a '

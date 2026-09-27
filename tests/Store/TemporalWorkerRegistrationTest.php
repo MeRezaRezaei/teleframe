@@ -14,6 +14,8 @@ use MeRezaRezaei\Teleframe\Store\Schedules\Worker\CheckNoShowWorkflow;
 use MeRezaRezaei\Teleframe\Store\Schedules\Worker\ContainerResolver;
 use MeRezaRezaei\Teleframe\Store\Schedules\Worker\RunAppCallActivity;
 use MeRezaRezaei\Teleframe\Store\Schedules\Worker\StoreBackupDumpActivity;
+use MeRezaRezaei\Teleframe\Store\Schedules\Worker\StorePruneActivity;
+use MeRezaRezaei\Teleframe\Store\Schedules\Worker\StoreSyncActivity;
 use MeRezaRezaei\Teleframe\Store\Schedules\Worker\TemporalWorker;
 use MeRezaRezaei\Teleframe\Store\Schedules\Worker\WorkflowTypeCatalog;
 use PHPUnit\Framework\Attributes\Test;
@@ -80,7 +82,7 @@ final class TemporalWorkerRegistrationTest extends TestCase
 
         self::assertArrayHasKey('telegram.app.run-call echo health', $registered);
         self::assertArrayHasKey('telegram.app.run-call echo ping', $registered);
-        self::assertCount(5, $registered, 'three fixed types (one of them an alias) plus exactly two app-call types, no more');
+        self::assertCount(7, $registered, 'five fixed types (one of them an alias) plus exactly two app-call types, no more');
     }
 
     #[Test]
@@ -91,7 +93,7 @@ final class TemporalWorkerRegistrationTest extends TestCase
         // nothing is the honest state, and describe() says so.
         $registered = $this->registeredWorkflowTypes();
 
-        self::assertCount(3, $registered);
+        self::assertCount(5, $registered);
         self::assertStringNotContainsString('telegram.app.run-call', implode(' ', array_keys($registered)));
     }
 
@@ -126,6 +128,8 @@ final class TemporalWorkerRegistrationTest extends TestCase
 
         self::assertTrue($catalog->serves('teleframe:tstore backup'));
         self::assertTrue($catalog->serves('teleclient.notify.check-no-show'));
+        self::assertTrue($catalog->serves('teleframe:tstore prune'));
+        self::assertTrue($catalog->serves('teleframe:tstore sync'));
     }
 
     #[Test]
@@ -153,6 +157,10 @@ final class TemporalWorkerRegistrationTest extends TestCase
         self::assertArrayHasKey(StoreBackupDumpActivity::TYPE, $registered);
         self::assertArrayHasKey(CheckNoShowActivity::TYPE, $registered);
         self::assertArrayHasKey(RunAppCallActivity::TYPE, $registered);
+        self::assertArrayHasKey(StorePruneActivity::TYPE, $registered,
+            'StorePruneWorkflow stubs this on its first tick; a workflow whose activity is unregistered fails there');
+        self::assertArrayHasKey(StoreSyncActivity::TYPE, $registered,
+            'StoreSyncWorkflow stubs this on its first tick; a workflow whose activity is unregistered fails there');
     }
 
     #[Test]
@@ -391,19 +399,81 @@ final class TemporalWorkerRegistrationTest extends TestCase
     }
 
     #[Test]
-    public function the_acknowledged_gaps_are_reported_as_gaps_with_their_reason(): void
+    public function the_acknowledged_gap_mechanism_still_works_although_the_list_is_now_empty(): void
     {
-        // A "not served" that is indistinguishable from a typo is half a
-        // disclosure: the operator cannot tell a deliberate gap from a
-        // forgotten one, so the reason has to travel with the verdict.
+        // THE PIN AGAINST THE ORIGINAL DEFECT CLASS, kept alive after the list
+        // emptied. `teleframe:tstore prune` and `teleframe:tstore sync` were the
+        // whole content of ACKNOWLEDGED_UNSERVED; they are served now, so the
+        // shipped list is EMPTY. An empty list is not the same property as a
+        // removed mechanism, and this test is what says so.
+        //
+        // A workflow type is a STRING with no compiler: a producer that names a
+        // type no worker implements gets no error anywhere. That is how the
+        // original defect happened. So the disclosure must still catch it, and
+        // the KNOWN-GAP reason must still reach the operator — the two ways a
+        // "not served" verdict can be reported. The `$unserved` map is how a gap
+        // is recorded, and it can only make the verdict LOUDER: it never turns
+        // an unserved type into a served one (asserted below).
+        $catalog = new WorkflowTypeCatalog([
+            'acme.weekly-report' => 'the reporting package owns this workflow; this package implements none of it',
+        ]);
+
+        $verdict = $catalog->verdict('acme.weekly-report');
+
+        self::assertStringContainsString('NOT SERVED', $verdict,
+            'a recorded gap is still a dead schedule, and the verdict must say so');
+        self::assertStringContainsString('KNOWN GAP', $verdict,
+            'a gap nobody thought about reads like a typo; the reason has to travel with the verdict');
+        self::assertStringContainsString('the reporting package owns this workflow', $verdict,
+            'the recorded reason must be the one printed, not merely that some reason exists');
+        self::assertStringContainsString('every tick of this schedule will fail', $verdict);
+
+        self::assertFalse($catalog->serves('acme.weekly-report'));
+        self::assertNull(
+            (new WorkflowTypeCatalog)->acknowledgedUnservedReason('acme.weekly-report'),
+            'the reason is a recorded fact about this type, not a property of a catalog instance',
+        );
+    }
+
+    #[Test]
+    public function a_recorded_gap_can_never_promote_a_type_to_served(): void
+    {
+        // The one direction the `$unserved` seam must not have. A gap is the
+        // stronger statement, so it is checked FIRST in serves() — even against
+        // a type that is otherwise a fixed type, an alias, or a well-formed
+        // app-call type. Without this, "empty the list" and "the mechanism is
+        // load-bearing" would be two different claims, and only one would hold.
+        $catalog = new WorkflowTypeCatalog([
+            'teleframe:tstore backup' => 'forced gap for this assertion',
+            'teleframe.notify.check-no-show' => 'forced gap for this assertion',
+            WorkflowTypeCatalog::appCallType('echo', 'health') => 'forced gap for this assertion',
+        ]);
+
+        self::assertFalse($catalog->serves('teleframe:tstore backup'));
+        self::assertFalse($catalog->serves('teleframe.notify.check-no-show'));
+        self::assertFalse($catalog->serves(WorkflowTypeCatalog::appCallType('echo', 'health')));
+
+        // …and the default catalog, with nothing recorded, still serves them —
+        // so the guard above is the recording and not a broken predicate.
+        self::assertTrue((new WorkflowTypeCatalog)->serves('teleframe:tstore backup'));
+        self::assertTrue((new WorkflowTypeCatalog)->serves('teleframe.notify.check-no-show'));
+    }
+
+    #[Test]
+    public function every_type_the_tree_produces_is_now_served_with_nothing_acknowledged(): void
+    {
+        // The same producer enumeration as above, with the acknowledgement
+        // escape hatch taken away: because the list is empty, EVERY type the
+        // tree arms must be served by this worker. This is strictly stronger
+        // than the served-or-acknowledged pin, and it is the state the list
+        // emptied into.
         $catalog = new WorkflowTypeCatalog;
 
-        foreach (['teleframe:tstore prune', 'teleframe:tstore sync'] as $gap) {
-            $verdict = $catalog->verdict($gap);
-
-            self::assertStringContainsString('NOT SERVED', $verdict);
-            self::assertStringContainsString('KNOWN GAP', $verdict,
-                "$gap is a documented gap, so the verdict must say so rather than reading like a typo");
+        foreach (self::producedScheduleTypes() as $type) {
+            self::assertNull($catalog->acknowledgedUnservedReason($type),
+                "$type is still recorded as a known gap; either serve it or state the reason, not both");
+            self::assertTrue($catalog->serves($type),
+                "$type is produced by the tree and served by nothing — an armed schedule whose every tick fails");
         }
     }
 

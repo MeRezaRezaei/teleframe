@@ -26,20 +26,56 @@ use Temporal\Common\RetryOptions;
  *
  * WHERE THE BUCKET LIST COMES FROM — stated plainly, because it is the one
  * input the command takes from its caller. The command reads it from
- * `--buckets=`; a schedule has no command line, so it reads it from the
- * payload the spec hands through, under `buckets`, accepting either the same
- * comma-separated STRING the option takes or a plain list. When the key is
- * absent — which is what `StoreMaintenanceScheduleSpec::installSpec()` emits
- * today, since the spec is cadence-only — the list is EMPTY, and that is
- * exactly the command's own default: `teleframe:tstore sync` with no
- * `--buckets` passes an empty array and sweeps whatever the dialog walk finds.
+ * `--buckets=`; a schedule has no command line at tick time, so it reads it
+ * from the payload the spec hands through, under `buckets`, accepting either
+ * the same comma-separated STRING the option takes or a plain list.
  *
- * So this is not a default invented here and a second semantics: it is the
- * command's behaviour with the operator's optional list omitted, and a host
- * that wants the list adds `buckets` to the schedule payload. That is also why
- * the spec's docblock calls the sweep "needs the account's credentials … which
- * is the operator's decision to arm" — the account is reached through the
- * bound StoreService, never through a value this activity carries.
+ * THE DEFECT THAT FORCED A SECOND PATH, and the reason the precedence is
+ * three-way. A schedule's payload is fixed SERVER-SIDE when the schedule is
+ * armed: `SdkTemporalScheduleClient.php:254` builds
+ * `StartWorkflowAction::new($activity)`, and no argument can be attached to a
+ * TICK. So the ONLY way a bucket list reaches a scheduled sweep is the payload
+ * a host wrote at install time — and `StoreMaintenanceScheduleSpec::installSpec()`
+ * emits none, because the spec is cadence-only (see its
+ * `tstore-registry-sweep` entry: `interval_seconds` and `activity`, nothing
+ * else). An earlier version of this class therefore read `buckets` from a
+ * payload that, for the sweep this package ships, never has one: the code path
+ * existed, was tested, and was unreachable in production. A previous agent
+ * flagged it and left it.
+ *
+ * So the fallback is WORKER-SIDE, and it is a FALLBACK, not a second
+ * semantics. Temporal dispatches workflow → activity with the payload
+ * forwarded verbatim (StoreSyncWorkflow::run() yields `$activity->sync($payload)`)
+ * and the WORKER constructs this activity, so registration time is the one
+ * place a host can introduce a list for a tick — @see TemporalWorker, whose
+ * constructor carries it as its sixth parameter. Precedence, in one place
+ * (@see self::bucketInput()):
+ *   1. `schedule`        — the payload named `buckets`; it WINS, always. A
+ *                          payload that names an empty list names an empty
+ *                          list: that is the one way to say "register nothing
+ *                          extra" even on a worker started with a default.
+ *   2. `worker-default`  — the schedule named none and the worker was started
+ *                          with a bucket list, normalised through the SAME
+ *                          code path (self::buckets()) that a payload value
+ *                          takes.
+ *   3. `command-default` — neither did, so the list is EMPTY, which is the
+ *                          command's own documented default: `teleframe:tstore
+ *                          sync` with no `--buckets` passes an empty array and
+ *                          sweeps whatever the dialog walk finds.
+ *
+ * WHY EVERY TICK REPORTS WHICH ONE (`buckets_source`). Three of these cases
+ * produce the SAME list — an empty one — and an empty `requested_buckets` on a
+ * job whose entire output is a count is indistinguishable from "the worker's
+ * default was empty" and from "the operator configured a list that has not
+ * arrived". A tick now names its own source, so a surprising `walked`/`upserted`
+ * pair is diagnosable from the report instead of from a log archaeology. It
+ * states where the list came from and nothing more; it does not claim the
+ * sweep's results are correct.
+ *
+ * The account is still reached through the bound StoreService, never through a
+ * value this activity carries — which is why the spec's docblock can still call
+ * the sweep "needs the account's credentials … which is the operator's decision
+ * to arm".
  *
  * THE CONTAINER SEAM. `StoreService` is container-bound as
  * `TstoreCommand::SERVICE_KEY` ('teleclient.tstore.service'), the SAME key
@@ -76,8 +112,39 @@ final class StoreSyncActivity
     /** The payload key the operator's optional bucket list arrives under. */
     public const BUCKETS_KEY = 'buckets';
 
+    /**
+     * `buckets_source` = the schedule's own payload named the list.
+     *
+     * One of three, and the only one where the payload is authoritative.
+     *
+     * @see self::SOURCE_WORKER_DEFAULT
+     * @see self::SOURCE_COMMAND_DEFAULT
+     */
+    public const SOURCE_SCHEDULE = 'schedule';
+
+    /**
+     * `buckets_source` = the schedule named no list and the WORKER's fallback
+     * supplied it. @see self::SOURCE_SCHEDULE for why a tick reports this.
+     */
+    public const SOURCE_WORKER_DEFAULT = 'worker-default';
+
+    /**
+     * `buckets_source` = neither named a list, so the list is EMPTY and what
+     * ran is `php artisan teleframe:tstore sync` with no `--buckets`.
+     *
+     * Named rather than left implicit because it is the case a reader must NOT
+     * mistake for a bug: an empty list is the command's own default, not a
+     * misconfiguration this activity could have caught.
+     */
+    public const SOURCE_COMMAND_DEFAULT = 'command-default';
+
+    /**
+     * @param  list<string>  $defaultBuckets  the worker's own fallback list, used
+     *                                        ONLY when the payload names none
+     */
     public function __construct(
         private readonly ContainerResolver $resolver = new ContainerResolver,
+        private readonly array $defaultBuckets = [],
     ) {}
 
     public static function options(): ActivityOptions
@@ -98,20 +165,59 @@ final class StoreSyncActivity
     /**
      * Walk the dialogs, upsert the bucket rows, and report what changed.
      *
+     * The report names which of the three sources the bucket list came from
+     * (`buckets_source`) alongside the list itself, because a bare `[]` cannot
+     * say whether the operator configured nothing or something never arrived.
+     *
      * @param  array<string, mixed>  $payload  the spec entry's payload; may carry `buckets`
      * @return array<string, mixed>
      */
     #[ActivityMethod(name: self::TYPE)]
     public function sync(array $payload): array
     {
-        $buckets = $this->buckets($payload);
+        [$raw, $source] = $this->bucketInput($payload);
+        $buckets = $this->buckets($raw, $source);
         $report = $this->store()->syncRegistry($buckets);
 
         return [
             'requested_buckets' => $buckets,
             'walked' => $report['walked'],
             'upserted' => $report['upserted'],
+            'buckets_source' => $source,
         ];
+    }
+
+    /**
+     * The raw bucket-list value for this tick, and which of the three sources
+     * it came from.
+     *
+     * THE PRECEDENCE LIVES HERE AND ONLY HERE, deliberately: the list that was
+     * used and the source reported alongside it are returned by the same
+     * decision, so the two can never drift into disagreeing. Deriving the
+     * source in a second place is how a report ends up claiming `schedule` for
+     * a list the worker default supplied.
+     *
+     * A payload key that is PRESENT wins even when it is an empty list — that
+     * is how a host says "register nothing extra" on a worker started with a
+     * default, and it is what a payload carrying `[]` has always meant here.
+     * A payload value of `null` is absence, exactly as before.
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array{0: mixed, 1: string} the raw value (null = use the empty list) and its source
+     */
+    private function bucketInput(array $payload): array
+    {
+        $raw = $payload[self::BUCKETS_KEY] ?? null;
+
+        if ($raw !== null) {
+            return [$raw, self::SOURCE_SCHEDULE];
+        }
+
+        if ($this->defaultBuckets !== []) {
+            return [$this->defaultBuckets, self::SOURCE_WORKER_DEFAULT];
+        }
+
+        return [null, self::SOURCE_COMMAND_DEFAULT];
     }
 
     /**
@@ -119,17 +225,20 @@ final class StoreSyncActivity
      * TstoreCommand::sync() normalises `--buckets`.
      *
      * Same explode/trim/filter, so a comma-separated string and a list reach
-     * `syncRegistry()` as the same list the command builds. Anything else is
-     * refused by name rather than cast: a bucket list is what a sweep asserts
-     * exists in the registry, so guessing one is a false record.
+     * `syncRegistry()` as the same list the command builds. ONE path for all
+     * three sources: the schedule payload, the worker's fallback, and the
+     * command's own empty default all arrive here, so a worker default cannot
+     * be trimmed by rules the payload is not. Anything else is refused by name
+     * rather than cast: a bucket list is what a sweep asserts exists in the
+     * registry, so guessing one is a false record.
      *
-     * @param  array<string, mixed>  $payload
+     * `$source` names where the value came from in the refusal, because the
+     * operator has to know WHICH input to fix.
+     *
      * @return list<string>
      */
-    private function buckets(array $payload): array
+    private function buckets(mixed $raw, string $source): array
     {
-        $raw = $payload[self::BUCKETS_KEY] ?? null;
-
         if ($raw === null) {
             // The command's own default: `teleframe:tstore sync` with no
             // --buckets passes an empty array.
@@ -141,11 +250,12 @@ final class StoreSyncActivity
         }
 
         is_array($raw) or throw new \RuntimeException(sprintf(
-            'A %s schedule carried a %s payload key of type %s. The command takes the same list as a '
-            .'comma-separated --buckets string (or nothing at all), so a tick cannot be handed a bucket list '
+            'A %s sweep took its %s list from the %s and found a value of type %s. The command takes the same list '
+            .'as a comma-separated --buckets string (or nothing at all), so a tick cannot be handed a bucket list '
             .'the manual run could not have produced.',
             'teleframe:tstore sync',
             self::BUCKETS_KEY,
+            $source,
             get_debug_type($raw),
         ));
 
@@ -153,11 +263,12 @@ final class StoreSyncActivity
 
         foreach ($raw as $bucket) {
             is_scalar($bucket) or throw new \RuntimeException(sprintf(
-                'A %s schedule carried a %s payload key holding a %s where a bucket name belongs. The command '
+                'A %s sweep took its %s list from the %s and found a %s where a bucket name belongs. The command '
                 .'takes a comma-separated --buckets string, so every element must be a name; dropping the '
                 .'unusable one silently would leave a registry row the operator believes was registered.',
                 'teleframe:tstore sync',
                 self::BUCKETS_KEY,
+                $source,
                 get_debug_type($bucket),
             ));
 
