@@ -47,10 +47,14 @@ use InvalidArgumentException;
  * mis-scoped path there becomes silent data loss on a machine whose owner never
  * chose bucket-storage semantics. So the default stays inert and the cold
  * behaviour is a NAMED, opt-in posture instead: an operator turns it on with
- * `ReferencePolicy::fromString('cold-remote-authoritative')` (wired from
- * `teleframe.tstore.reference_policy` / `TELEFRAME_REFERENCE_POLICY` by the
- * Laravel provider, which is outside src/Teleframe/ and is therefore the remaining
- * wiring gap), and everything about the new behaviour is reachable under a name
+ * `ReferencePolicy::fromString('cold-remote-authoritative')` — WHICH IS WIRED:
+ * `ab1961bc` reads `teleframe.tstore.reference_policy` /
+ * `TELEFRAME_REFERENCE_POLICY` in the Laravel provider and hands it to
+ * `StoreService`'s constructor, so a host selects this posture from config with
+ * no code. (This paragraph used to call that the remaining wiring gap. It was
+ * true when written and false within the hour, which is the usual way a comment
+ * in the class that DEFINES a capability becomes the reason a reader distrusts
+ * it.) Everything about the new behaviour is reachable under a name
  * that says what it does. The cost of this decision is stated plainly: out of the
  * box the store still retains local files, which is why the V1.2 row is not yet
  * 100. That is the honest price of not deleting a stranger's disk.
