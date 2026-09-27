@@ -27,13 +27,25 @@ namespace MeRezaRezaei\Teleframe\Passport;
  * on as a `PassportVerifiedClaims` so no downstream class has to re-derive
  * where a verified value lives.
  *
- * The MTProto shape has no claims here by design: those arrive on a
- * `values: Vector<SecureValue>` sibling as `plain_data`
- * (`securePlainEmail`/`securePlainPhone`, §6), which is part of the
- * `SecureValue` surface this package documents as absent. An MTProto-shaped
- * response therefore yields `PassportVerifiedClaims::none()` and any identity
- * claim is refused rather than sourced from a location Telegram did not use.
- * See `PassportVerifiedClaims` for the full statement of that decision.
+ * The MTProto shape has its own §6 channel, and it is the one §6 names for it:
+ * the verified email/phone arrive on the `values: Vector<SecureValue>` SIBLING
+ * of the `SecureCredentialsEncrypted`, as `plain_data`
+ * (`securePlainEmail`/`securePlainPhone`), and `SecureValueTraversal` walks the
+ * whole §7 `SecureValue` field list to reach them. So the intake reads them
+ * from there and the field-mode login on an MTProto-shaped response resolves
+ * exactly as it does on a Bot API one.
+ *
+ * The coordinate is the SPEC's: §1 says the MTProto result arrives as
+ * `updateNewMessage` → `messageService` → `messageActionSecureValuesSentMe`
+ * (api.tl:167, `values:Vector<SecureValue> credentials:SecureCredentialsEncrypted`),
+ * and the pinned fixture is a real `MessageActionSecureValuesSentMeData`. Only
+ * that action yields claims. A `values` list sitting BESIDE the credentials at
+ * the root of the update is a coordinate Telegram never writes, so it is still
+ * not read — the same polarity the `PassportData` test holds.
+ *
+ * A shape that yields no claim still yields `PassportVerifiedClaims::none()`,
+ * and a field-mode login on it is refused loudly rather than resolved from a
+ * value nobody vouched for.
  *
  * `fromUpdate()` is quiet on malformed input (missing/empty required field
  * → null): the webhook intake must not throw on non-passport updates, and
@@ -54,6 +66,13 @@ final class EncryptedCredentials
 
     /** §6 — the verified email/phone the update carried in plaintext. */
     public readonly PassportVerifiedClaims $claims;
+
+    /**
+     * api.tl:167 — `messageActionSecureValuesSentMe#1b287353 values:Vector<SecureValue>
+     * credentials:SecureCredentialsEncrypted = MessageAction`. The one action
+     * whose `values` carry the §6 `plain_data` claims.
+     */
+    private const ACTION_SENT_ME = 'messageActionSecureValuesSentMe';
 
     /**
      * Per-field intake size caps on the base64 string lengths. Telegram's
@@ -86,6 +105,35 @@ final class EncryptedCredentials
     }
 
     /**
+     * Whether this update carries passport credentials AT ALL — the three
+     * documented coordinates: the Bot API `message.passport_data.credentials`,
+     * the MTProto `messageActionSecureValuesSentMe` action, and a
+     * `SecureCredentialsEncrypted` handed over on its own.
+     *
+     * QUIET and un-throwing (it is a routing question, not an intake: no size
+     * caps are applied and nothing is validated), so a bus or router can ask
+     * it before deciding this update is its business. `PassportLoginService::
+     * handleUpdate()` asks exactly this, and the answer decides whether an
+     * update with NO bound session is refused loudly or quietly ignored —
+     * which is a security difference, not a convenience one, so the coordinate
+     * list lives here and nowhere else.
+     *
+     * @param  array<string, mixed>  $update
+     */
+    public static function updateCarriesCredentials(array $update): bool
+    {
+        if (is_array($update['message']['passport_data']['credentials'] ?? null)) {
+            return true;
+        }
+
+        if (self::sentValuesAction($update) !== null) {
+            return true;
+        }
+
+        return self::arrayHasCredentialsKeys($update);
+    }
+
+    /**
      * Extract credentials from a webhook update — Bot API
      * `message.passport_data.credentials` OR an MTProto
      * `SecureCredentialsEncrypted` array. Null when the update carries no
@@ -105,10 +153,73 @@ final class EncryptedCredentials
             }
         }
 
-        // MTProto `SecureCredentialsEncrypted` — no plaintext claims on this
-        // surface (see the class docblock).
+        // MTProto `messageActionSecureValuesSentMe` — the §1 coordinate. Its
+        // `values` sibling is the §6 claim channel, and `credentials` is the
+        // same envelope the two branches above carry.
+        $action = self::sentValuesAction($update);
+        if ($action !== null) {
+            return self::fromIntake(
+                $action['credentials'],
+                PassportVerifiedClaims::fromSecureValues($action['values'] ?? null),
+            );
+        }
+
+        // MTProto `SecureCredentialsEncrypted` handed over on its own — a
+        // host-adapted form with no action around it, so it carries no
+        // `values` sibling and therefore no claim.
         if (self::arrayHasCredentialsKeys($update)) {
             return self::fromIntake($update, PassportVerifiedClaims::none());
+        }
+
+        return null;
+    }
+
+    /**
+     * The `messageActionSecureValuesSentMe` payload `{values, credentials}` if
+     * this update carries one, else null.
+     *
+     * Two ways in, and all of them are stated rather than guessed:
+     *  - the §1 chain itself — `messageService.action` (this package's
+     *    generated `MessageServiceData::$action` coordinate) and the TL field
+     *    name for the same thing, `message_service.action`;
+     *  - the action handed over directly as `$update['action']`, which is what
+     *    a host that unwrapped the update before intake passes.
+     *
+     * An action is accepted only when it is THIS constructor (by `_`), or when
+     * it carries no constructor at all and has both documented fields. Any
+     * other `MessageAction` — and any object that merely happens to own a
+     * `values` list — is not a passport response.
+     *
+     * @param  array<string, mixed>  $update
+     * @return array{values?: mixed, credentials: array<string, mixed>}|null
+     */
+    private static function sentValuesAction(array $update): ?array
+    {
+        $candidates = [
+            $update['messageService']['action'] ?? null,
+            $update['message_service']['action'] ?? null,
+            $update['action'] ?? null,
+        ];
+
+        foreach ($candidates as $candidate) {
+            if (! is_array($candidate)) {
+                continue;
+            }
+
+            $constructor = $candidate['_'] ?? null;
+            if ($constructor !== null && $constructor !== self::ACTION_SENT_ME) {
+                continue;
+            }
+
+            if (! isset($candidate['credentials']) || ! is_array($candidate['credentials'])) {
+                continue;
+            }
+
+            if (! array_key_exists('values', $candidate)) {
+                continue;
+            }
+
+            return $candidate;
         }
 
         return null;

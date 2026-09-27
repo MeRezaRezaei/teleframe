@@ -33,24 +33,27 @@ namespace MeRezaRezaei\Teleframe\Passport;
  * Telegram never writes, which is why email/phone login could not work against
  * real Telegram data at all.
  *
- * ══ WHICH OF THE TWO SHAPES THIS PACKAGE TREATS AS AUTHORITATIVE ═════════
+ * ══ BOTH SHAPES ARE NOW READ, AND BOTH FROM §6 ═══════════════════════════
  *
- * **The Bot API `EncryptedPassportElement` plaintext, and only that.** The
- * reason is not preference, it is what the package's own intake already is:
- * `EncryptedCredentials::fromUpdate()` reads `message.passport_data.credentials`
- * (Bot API) or a root `SecureCredentialsEncrypted` (MTProto) — the Bot API
- * envelope is the intake surface, and `PassportData` is a Bot API object. The
- * MTProto `plain_data` values live on a `values: Vector<SecureValue>` sibling
- * of the `SecureCredentialsEncrypted`, i.e. they are part of the full
- * `SecureValue` traversal (`front_side`, `reverse_side`, `selfie`,
- * `translation`, `files`, nested `SecureData.data`) that this package
- * documents as ABSENT. Adding a half-parsing of `values` here would be exactly
- * the "half-support both" failure mode: a code path no fixture exercises,
- * which is how the current defect shipped green. Instead the MTProto shape is
- * handled HONESTLY — it yields no claim, so a field-mode login on an
- * MTProto-shaped update is REFUSED loudly rather than resolved from a value
- * nobody vouched for. When the `SecureValue` surface is implemented, this
- * class gains a second named constructor; nothing else has to change.
+ * §6 names two places and no others, and this class now reads BOTH:
+ *
+ *   - **Bot API** — the plaintext on the `EncryptedPassportElement` entries of
+ *     `PassportData.data[]`, via `fromPassportData()`. Unchanged, and still
+ *     the shape the shipped webhook intake uses.
+ *   - **MTProto** — `secureValue.plain_data` as `securePlainEmail` /
+ *     `securePlainPhone`, on the `values: Vector<SecureValue>` sibling of the
+ *     `SecureCredentialsEncrypted`, via `fromSecureValues()`, which delegates
+ *     the whole §7 `SecureValue` walk to `SecureValueTraversal`.
+ *
+ * Both are Telegram-vetted locations and both yield this SAME value object, so
+ * a field-mode login on an MTProto-shaped response resolves exactly as it does
+ * on a Bot API one, and the rest of the module is unchanged. What has NOT
+ * changed, and must not: a walk that finds no claim still yields `none()`, and
+ * a field-mode login on that is still REFUSED loudly. A shape yielding no
+ * claim is never downgraded onto some other coordinate — the traversal refuses
+ * a `plain_data` on a type §7 does not allow one on, and refuses to pick a
+ * winner between two disagreeing leaves, rather than resolving a login from a
+ * value nobody vouched for.
  *
  * ══ A COORDINATE THAT LOOKS RIGHT AND IS NOT ════════════════════════════
  *
@@ -183,8 +186,9 @@ final class PassportVerifiedClaims
 
     /**
      * §6 — the same two fields, read straight off a webhook update. Null when
-     * the update carries no `message.passport_data` object at all (the MTProto
-     * shape, or a root `SecureCredentialsEncrypted`).
+     * the update carries no `message.passport_data` object at all (an MTProto
+     * update, or a root `SecureCredentialsEncrypted`) — those are read through
+     * `fromSecureValues()` on the `values` sibling instead.
      *
      * @param  array<string, mixed>  $update
      */
@@ -196,6 +200,38 @@ final class PassportVerifiedClaims
         }
 
         return self::fromPassportData($passportData);
+    }
+
+    /**
+     * §6, MTProto — the SECOND named constructor, off a
+     * `values: Vector<SecureValue>`.
+     *
+     * The verified values are `secureValue.plain_data` as `securePlainEmail` /
+     * `securePlainPhone`, and the entire §7 walk (the nested `SecureData`, the
+     * `front_side`/`reverse_side`/`selfie`/`translation`/`files` branches) is
+     * `SecureValueTraversal`'s. Nothing else changes downstream: this returns
+     * the same value object `fromPassportData()` returns, so `PassportPayload`,
+     * the resolvers and the provenance recorder cannot tell the two shapes
+     * apart — which is the point, because §6 says the two are the same
+     * guarantee.
+     *
+     * A value list that is absent, empty, or that carries no `plain_data`
+     * yields `none()`, never a fallback onto another coordinate.
+     */
+    public static function fromSecureValues(mixed $values): self
+    {
+        return SecureValueTraversal::fromValues($values)->claims();
+    }
+
+    /**
+     * The carrier factory the §6 readers share: two already-vetted values, or
+     * nulls, and nothing else is derivable. `SecureValueTraversal` resolves
+     * its `plain_data` leaves here so the two §6 shapes cannot drift into two
+     * slightly different conflict rules.
+     */
+    public static function fromClaimValues(?string $email, ?string $phone): self
+    {
+        return new self($email, $phone);
     }
 
     /** The verified email, or null when Telegram sent none. */

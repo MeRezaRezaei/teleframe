@@ -1526,3 +1526,66 @@ The newest directives are archived and indexed: `you seem to not extract index a
   4. tests: idempotent re-install against the real SDK handle, interval honoured,
   absent-SDK refusal names the package, unknown driver still throws, smoke stays
   containerless; 5. the CHANGELOG narrowing; 6. gates.
+
+## Cycle 22 — Two defects GitLab found that the local gate could not (extraction round, 2026-09-27)
+
+- [ ] **"i expect you to put long full verify test runs to gitlab using glab command
+  and leave them so you can continue working in project async"** — the user,
+  2026-09-27, verbatim. The long gates moved to the self-hosted GitLab; this entry
+  records what that move IMMEDIATELY bought, which was two defects the local run
+  could not see.
+
+  **Why this is a goal and not a chore:** the owner's instruction produced a
+  finding within one pipeline. A test that is green on the developer's machine and
+  red in CI is a false green, and this repo's ledger already carries that exact
+  failure mode as **CR-19** and the "credential guard and read-only guard both
+  exhibited it" note. It has now appeared a third time, and this time it was
+  authored by THIS cycle.
+
+  **Defect 1 — the same environment-shaped test, twice, in pre-existing code.**
+  GitLab pipeline **#203** (`729452d1`, https://gitlab.pubg-sell.ir/MeRezaRezaei/teleframe/-/pipelines/203),
+  job `verify:8.3` (id 383), reported **4 errors + 1 failure**. Two of the errors
+  were this cycle's own new tests, and the fix is committed as `ee21e334` (the
+  providers now resolve `TemporalClientResolver` from the container, so a test
+  pins the SDK outcome instead of inheriting the machine's). **The other two
+  errors are pre-existing and NOT caused by that commit:**
+  - `tests/Laravel/BackupQueueDriverTest::test_the_declared_default_defers_to_the_tstore_queue_key`
+  - `tests/Laravel/BackupQueueDriverTest::test_the_configured_amqp_driver_actually_builds_the_amqp_queue`
+  Both throw from `src/Teleframe/Store/Queue/AmqpUploadQueue.php:46` — *"tstore.queue.driver=amqp
+  selected but ext-amqp is not loaded"* — i.e. they assert the amqp path on a CI
+  image with no `ext-amqp`. The production code is CORRECT here (a loud refusal
+  naming the missing extension is exactly the posture this repo demands); it is
+  the TEST that is environment-shaped, the same defect the new Temporal tests had.
+  Note the user's own words: *"i prefer rabit mq to be used as queue"* — so the
+  amqp path is a named requirement, and its test must be a real pin in BOTH
+  environments, not one that only goes green where the extension happens to
+  exist.
+
+  **Defect 2 — the credential-guard receipt ledger has drifted from history.**
+  `tests/Credentials/RepositoryGuardTest::test_the_two_receipted_exposures_are_printed_on_every_run`
+  fails: it expects the summary to name blob `9b24568f8d98`, but the guard now
+  prints **one** receipted exposure (`2d807c497cb3`, the
+  `2026-09-14-nf5-schema-remediation-and-progress-rally.md:83` fragmented run).
+  `.credential-guard-baseline` still carries the second line, and its blob is no
+  longer reachable — consistent with the archive rewrite in Cycle 15
+  (`bin/build-verbatim-teleframe.py` regenerating `docs/verbatim/*.md` changed the
+  blob, so the old exposure stopped being reachable). The guard is behaving
+  correctly; the TEST and the baseline file are stale. **This is user-gated
+  territory, not a cleanup to do unilaterally:** `.credential-guard-baseline` is
+  documented in AGENTS.md as a receipt for this repo's own un-purged SEC-1
+  exposure, and removing a line is exactly the kind of edit that must be the
+  owner's decision. So the goal is to establish the truth first (is the second
+  exposure genuinely unreachable, or is the guard's reachability model narrower
+  than the blast radius?), then ASK, then act.
+
+  **Success criteria:** (1) `BackupQueueDriverTest` passes with AND without
+  `ext-amqp` — the amqp construction is asserted through an injected seam so the
+  assertion is about the code and not about the machine, and a test that can only
+  pass on one machine is deleted or rewritten, never skipped silently; (2) the
+  receipt question is answered with evidence (`git rev-list --all --objects`,
+  the guard's own reachability statement) and the owner decides what happens to
+  the stale baseline line — no agent edits that file on a guess; (3) the
+  `keep the baseline` / `purge the exposure` ruling is recorded in the goals
+  index with the owner's words; (4) `verify:8.3` AND `verify:8.4` are both green
+  on GitLab, and the full gate runs on GitLab from now on rather than blocking a
+  local session.

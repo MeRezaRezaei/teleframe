@@ -113,13 +113,14 @@ final class PassportLoginService
      */
     public function handleUpdate(array $update, ?int $sessionUserId = null): ?LoginResult
     {
-        $messageHasCredentials = isset($update['message']['passport_data']['credentials'])
-            && is_array($update['message']['passport_data']['credentials']);
-        $rootHasCredentials = array_key_exists('data', $update)
-            && array_key_exists('hash', $update)
-            && array_key_exists('secret', $update);
-
-        if (! $messageHasCredentials && ! $rootHasCredentials) {
+        // The three documented coordinates (Bot API `passport_data.credentials`,
+        // the MTProto `messageActionSecureValuesSentMe` action, a bare
+        // `SecureCredentialsEncrypted`), decided by the intake so the list
+        // cannot exist twice and drift. An update that does NOT carry
+        // credentials returns null; one that DOES and has no bound session is
+        // REFUSED below — including on the MTProto shape, so a new claim
+        // channel cannot become a new way to skip this check.
+        if (! EncryptedCredentials::updateCarriesCredentials($update)) {
             return null;
         }
 
