@@ -21,13 +21,12 @@ use MeRezaRezaei\Teleframe\Schema\Generator\SchemaRegenerator;
  *   via loadMigrationsFrom). The full layer mirror always stays in src/Schema/Generated/.
  *   Comma-separated env override, e.g.
  *   TELEFRAME_SHIP_NAMESPACES="auth,messages,users".
- * - bus (merged in Task 1; StreamSchema drives the consts in Task 3):
- *   bus.stream / bus.group / bus.reload_channel are canonical Redis bus
- *   names (literal StreamSchema values at this stage), bus.connection is
- *   the illuminate/redis connection name the bus reads/writes through, and
- *   bus.redis_client the preferred driver ('predis' pure PHP default or
- *   'phpredis' extension). Host apps override by configuring their own
- *   redis service.
+ * - bus: bus.connection is the illuminate/redis connection name the bus
+ *   reads/writes through, and it is the ONLY key here with a reader.
+ *   bus.stream / bus.group / bus.reload_channel / bus.redis_client are
+ *   INERT — the bus core uses Bus\StreamSchema constants directly
+ *   (dead-config audit 2026-09-27). Host apps override the driver by
+ *   configuring their own redis service, never through this file.
  * - daemon: the accounts the multi-account supervisor drives. Each entry is
  *   an AccountWorker config — {account_id (positive int, REQUIRED),
  *   session_string (a credential: keep it in env/secrets, never committed),
@@ -301,12 +300,38 @@ return [
     |--------------------------------------------------------------------------
     | Redis Bus (update stream / hot-reload channel / route table)
     |--------------------------------------------------------------------------
-    */
+    | ONLY `connection` is read (TeleframeServiceProvider.php:222 and
+    | SupervisorServiceProvider.php:90).
+    |
+    | stream / group / reload_channel / redis_client are INERT (dead-config
+    | audit 2026-09-27: declared, documented, READ BY NOTHING). The bus core
+    | is config-free by design and uses the constants directly —
+    | MeRezaRezaei\Teleframe\Bus\StreamSchema::STREAM / ::GROUP /
+    | ::RELOAD_CHANNEL appear literally across src/Teleframe/Bus/* and
+    | src/Laravel/Console/DaemonCommand.php. redis_client is read nowhere at
+    | all: the Redis driver is the host's own redis service, not this key.
+    |
+    | They are kept as the documented record of the wire names — per the
+    | repo hard rule, the Redis wire keys (tg:stream:updates, group
+    | teleclient, tg:bus:routes, the DL stream, the reload channel) are
+    | opaque forward-compat state and must not be renamed. But do NOT expect
+    | to change them here: setting TELEFRAME_REDIS or editing these rows
+    | changes nothing at runtime.
+    |
+    | TO MAKE THEM REAL, thread the values in place of the StreamSchema
+    | constants in src/Teleframe/Bus/*.php — that is a core-layer change, not
+    | a config one. */
     'bus' => [
+        // INERT — read by nothing; the wire names live in Bus\StreamSchema.
         'stream' => StreamSchema::STREAM,
+        // INERT — read by nothing; the consumer group is Bus\StreamSchema::GROUP.
         'group' => StreamSchema::GROUP,
+        // INERT — read by nothing; the reload channel is StreamSchema::RELOAD_CHANNEL.
         'reload_channel' => StreamSchema::RELOAD_CHANNEL,
+        // The ONLY key in this block with a reader.
         'connection' => 'default',
+        // INERT — read by nothing. The Redis driver is the HOST's own redis
+        // service; setting TELEFRAME_REDIS changes no driver anywhere.
         'redis_client' => env('TELEFRAME_REDIS', 'predis'),
     ],
 
@@ -467,6 +492,8 @@ return [
     | - queue: 'sync' (inline) or 'amqp' (ext-amqp, durable tstore.upload);
     |   enqueue defers uploads to `teleframe:tstore work`.
     | - schedules: 'null' (off) or 'temporal' (127.0.0.1:7233 default ns).
+    |   DEAD TODAY — see the comment on the key itself: the seam is
+    |   hardcoded to NullSchedulePublisher.
     */
     'tstore' => [
         'account_id' => (int) env('TELEFRAME_TSTORE_ACCOUNT', 0),
@@ -474,6 +501,16 @@ return [
         'cache' => env('TELEFRAME_TSTORE_CACHE', 'memory'),
         'cache_ttl_seconds' => (int) env('TELEFRAME_TSTORE_CACHE_TTL', 600),
         'cache_max_bytes' => (int) env('TELEFRAME_TSTORE_CACHE_MAX_BYTES', 67108864),
+        /* INERT (dead-config audit 2026-09-27: read by NOTHING). The channel
+           title prefix is MeRezaRezaei\Teleframe\Store\ChannelRegistry::
+           PREFIX_STORE = 'teleframe-store:' (a class constant), used by
+           ChannelRegistry::prefixFor/titleFor/classify. Setting
+           TELEFRAME_TSTORE_BUCKET_PREFIX changes no title and no
+           classification — the registry and the writer both use the constant,
+           so they stay self-consistent, but this key is a promise the code
+           does not keep. Kept as the documented record of the wire prefix.
+           TO WIRE IT: pass this value into ChannelRegistry instead of the
+           constant — a src/Teleframe change, out of this file's hands. */
         'bucket_prefix' => env('TELEFRAME_TSTORE_BUCKET_PREFIX', 'teleframe-store:'),
         'premium' => (bool) env('TELEFRAME_TSTORE_PREMIUM', false),
         'peer_target' => env('TELEFRAME_TSTORE_PEER_TARGET'),
@@ -497,8 +534,45 @@ return [
             'user' => env('TELEFRAME_TSTORE_AMQP_USER', ''),
             'password' => env('TELEFRAME_TSTORE_AMQP_PASSWORD', ''),
         ],
+        /* DEAD (dead-config audit 2026-09-27: all three read by NOTHING).
+           The tstore schedule seam is hardcoded off:
+           TeleframeServiceProvider.php:667 binds
+           teleclient.tstore.schedules to `new NullSchedulePublisher` with a
+           closure that takes no config at all. So
+           TELEFRAME_TSTORE_SCHEDULES=temporal changes nothing, and there is
+           no reader for the DSN or the namespace.
+
+           WORSE, the module tells the user to set it: the NullSchedulePublisher
+           refusal message names `teleframe.tstore.schedules=temporal` and
+           `teleframe.tstore.schedules_dsn`
+           (src/Teleframe/Store/Schedules/NullSchedulePublisher.php:29) — an
+           instruction that cannot work. That is the dead-config class at its
+           worst: the promise reaches the operator's terminal.
+
+           This is the SAME defect Cycle 19 already fixed twice, for
+           teleframe.app.schedules (AppServiceProvider.php:217) and
+           teleframe.store.backup.schedule.publisher
+           (StoreBackupServiceProvider.php:379). tstore and notify were the
+           two rows left behind.
+
+           TO WIRE (outstanding, provider-side):
+             src/Laravel/Providers/TeleframeServiceProvider.php:667 — read
+               teleframe.tstore.schedules, return TemporalSchedulePublisher for
+               'temporal' (dsn + namespace) and refuse loudly for anything
+               outside null|temporal, mirroring StoreBackupServiceProvider::
+               registerSchedules() and its TemporalClientResolver.
+             src/Laravel/Providers/TeleframeServiceProvider.php:126 in
+               NotifyServiceProvider — same for teleframe.notify.schedules.
+             src/Teleframe/Store/Schedules/NullSchedulePublisher.php:29 — until
+               wired, the message must not instruct the user to set a key that
+               does nothing.
+           Removed rather than left dead? No: these are a documented design
+           capability, not an accidental leftover, so the honest state is
+           "declared, not yet wired, with the wiring site named". */
         'schedules' => env('TELEFRAME_TSTORE_SCHEDULES', 'null'),
+        // DEAD — read by nothing (the seam is hardcoded off; see above).
         'schedules_dsn' => env('TELEFRAME_TSTORE_TEMPORAL_DSN', '127.0.0.1:7233'),
+        // DEAD — read by nothing (see above).
         'schedules_namespace' => env('TELEFRAME_TSTORE_TEMPORAL_NAMESPACE', 'default'),
         // W9: optional live indexing — index media from data-channel updates
         // as they land (S3/S11). Off by default: reconciliation via the

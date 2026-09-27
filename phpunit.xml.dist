@@ -88,6 +88,37 @@
         <testsuite name="Passport">
             <directory>tests/Passport</directory>
         </testsuite>
+        <!--
+            Added 2026-09-27. These six directories existed on disk and were NOT
+            in any <testsuite>, so `composer verify` never ran them: 355 tests,
+            including every Notify and App test. A test directory nobody
+            registered is a test that reads as a safety net and is not one.
+
+            The real fix is tests/Concerns/TestSuiteRegistrationTest.php, which
+            fails if any tests/ subdirectory is ever unregistered again. These
+            entries are the data it checks.
+        -->
+        <testsuite name="App">
+            <directory>tests/App</directory>
+        </testsuite>
+        <testsuite name="Auth">
+            <directory>tests/Auth</directory>
+        </testsuite>
+        <testsuite name="Config">
+            <directory>tests/Config</directory>
+        </testsuite>
+        <testsuite name="DataCore">
+            <directory>tests/DataCore</directory>
+        </testsuite>
+        <testsuite name="Notify">
+            <directory>tests/Notify</directory>
+        </testsuite>
+        <testsuite name="Support">
+            <directory>tests/Support</directory>
+        </testsuite>
+        <testsuite name="Concerns">
+            <directory>tests/Concerns</directory>
+        </testsuite>
     </testsuites>
     <source>
         <include>

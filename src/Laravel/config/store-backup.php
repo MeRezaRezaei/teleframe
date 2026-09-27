@@ -23,15 +23,29 @@
 
 return [
 
-    /* Master switch: ''/false = the service stays constructible but the
-       watchdog registration and schedule install are skipped. */
+    /* Master switch. READ-BUT-IGNORED (dead-config audit 2026-09-27) — this
+       comment used to claim "false = the watchdog registration and schedule
+       install are skipped". THEY ARE NOT. Both readers that consult this key
+       fold it into `enabled = master || schedule.enabled` and then gate on
+       `! enabled || ! schedule.enabled`, and that expression simplifies to
+       `! schedule.enabled` — the master term is absorbed. So with the shipped
+       default schedule.enabled=true, setting TELEFRAME_STORE_BACKUP_ENABLED=false
+       skips NOTHING: the watchdog still heartbeats and
+       `teleframe:notify watch --check` is still scheduled hourly.
+
+       TO MAKE IT REAL, change the two `||` sites to `&&` (or gate on the
+       master alone):
+         StoreBackupServiceProvider.php:289-291  (backupWatchSource)
+         StoreBackupServiceProvider.php:608-609  (scheduleBackupWatchdogCheck)
+       Until then, use schedule.enabled to turn the module off. */
     'enabled' => (bool) env('TELEFRAME_STORE_BACKUP_ENABLED', true),
 
     'schedule' => [
         /* Per-schedule switch (design §5: the default install ships it ON
            — the watchdog heartbeat is live from day one, no Temporal
-           required). The top-level `enabled` master switch gates the
-           whole module; this gates the schedule+watchdog wiring. */
+           required). THIS is the switch that actually gates the
+           schedule+watchdog wiring, because the master `enabled` above is
+           absorbed by the readers' boolean algebra (see its comment). */
         'enabled' => (bool) env('TELEFRAME_STORE_BACKUP_SCHEDULE_ENABLED', true),
         /* Daily default (verbatim: "backup ... in schedules"). */
         'interval_seconds' => (int) env('TELEFRAME_STORE_BACKUP_INTERVAL', 86400),
@@ -70,14 +84,44 @@ return [
         /* Bucket name → the registry title is 'teleframe-backup:'.$bucket
            (ChannelRegistry::PREFIX_BACKUP). */
         'bucket' => env('TELEFRAME_STORE_BACKUP_BUCKET', 'default'),
+        /* 0 = the OWNED-channel posture: no peer identity, so the provider
+           does not build a PeerTargetRegistry row from this block at all
+           (StoreBackupServiceProvider::targetRows() returns [] unless a peer
+           id is present, :476-479) and DatabaseBackupService acquires the
+           channel itself.
+
+           ADDED (dead-config audit 2026-09-27). peer_id/access_hash were read
+           by targetRows() and PeerTargetRegistry::targetFromRow() but were
+           NOT DECLARED here, so the documented singular-block fallback was
+           unreachable by configuration alone. Same defect shape as the
+           task_queue key Cycle 19 recorded. Set peer_id to the peer id and
+           access_hash to its access hash to route the default row at an
+           existing channel/group; leave both 0 for the owned channel.
+
+           READ only in combination with access_hash below, and only on the
+           non-owned-peer posture. */
+        'peer_id' => (int) env('TELEFRAME_STORE_BACKUP_PEER_ID', 0),
+        // The access hash that goes with peer_id above (non-numeric is
+        // refused loudly by PeerTargetRegistry::targetFromRow()).
+        // READ only in combination with peer_id above.
+        'access_hash' => (int) env('TELEFRAME_STORE_BACKUP_ACCESS_HASH', 0),
         /* channel|group — wave-2 non-bot peers; slice 1 = the owned
-           broadcast channel. */
+           broadcast channel. READ ONLY when peer_id above is non-zero (it is
+           then consumed by PeerTargetRegistry, which refuses any value
+           outside channel|group); ignored entirely on the owned-channel
+           posture, which is always sealed. */
         'peer_type' => env('TELEFRAME_STORE_BACKUP_PEER_TYPE', 'channel'),
-        /* Sealed default ("put pass on whatever you send there"). */
+        /* Sealed default ("put pass on whatever you send there"). Read on
+           BOTH postures: DatabaseBackupService takes it as the ctor secret
+           (StoreBackupServiceProvider::registerService(), :574). */
         'passphrase' => env('TELEFRAME_STORE_BACKUP_PASSPHRASE', ''),
+        /* raw|sealed, default sealed. Read only on the peer_id posture, by
+           PeerTargetRegistry (:158) — a group in raw mode is refused. The
+           owned-channel posture is always sealed regardless of this value. */
         'mode' => env('TELEFRAME_STORE_BACKUP_MODE', 'sealed'),
         /* Wave 2: int[]|string[] user ids/usernames to invite — never
-           session strings. */
+           session strings. Read only on the peer_id posture, by
+           PeerTargetRegistry (:168). */
         'members' => [],
     ],
 
@@ -129,8 +173,30 @@ return [
         // password: env-only at run time (MYSQL_PWD / PGPASSWORD) — never in config/rows/logs
     ],
 
-    /* '' = storage/framework/teleframe-dumps (host Laravel storage; the
-       DumpWorkspace creates it 0700). */
+    /* DEAD (dead-config audit 2026-09-27) — READ BY NOTHING.
+       This comment used to claim "'' = storage/framework/teleframe-dumps
+       (host Laravel storage; the DumpWorkspace creates it 0700)". Neither
+       half is true today. The only DumpWorkspace the backup path ever builds
+       is `new DumpWorkspace` with NO argument:
+
+         src/Teleframe/Store/Backup/DatabaseBackupService.php:106
+
+       so $dir is always '' and dir() always resolves to
+       sys_get_temp_dir()/teleframe-dumps. The host's Laravel storage
+       directory is never used, and the provider never constructs a
+       DumpWorkspace at all (it imports the class only to type-hint the
+       dumper's parameter, StoreBackupServiceProvider.php:144).
+
+       The same claim is repeated in
+       src/Teleframe/Store/Backup/DumpWorkspace.php:26-28 ("the Laravel
+       provider passes the host storage/framework/teleframe-dumps dir when
+       configured") — that comment is ALSO false.
+
+       TO WIRE IT: inject a dir into DatabaseBackupService (ctor or a
+       DumpWorkspace seam) and pass teleframe.store.backup.spool_dir from
+       StoreBackupServiceProvider::registerService(). Until then this key
+       changes nothing, and a dump spooled in system temp is NOT a host
+       storage dir. */
     'spool_dir' => env('TELEFRAME_STORE_BACKUP_SPOOL_DIR', ''),
 
     /* sync|amqp — the upload queue driver the BACKUP runs on; reuses the
@@ -138,6 +204,23 @@ return [
        uploaded by the same StoreService the tstore seam builds, so this key
        decides which driver builds the shared teleclient.tstore.queue).
        Read by StoreBackupServiceProvider::registerUploadQueue().
+
+       LEDGER RULING SATISFIED — THIS KEY IS WIRED (dead-config audit
+       2026-09-27). docs/verbatim-goals.md still records
+       TELEFRAME_STORE_BACKUP_QUEUE as "deliberately NOT wired ... to be
+       either wired or removed, not silently left". That record is STALE:
+       registerUploadQueue() exists and reads this key at
+       StoreBackupServiceProvider.php:331.
+
+       It is not merely read, it WINS. Container::bind() is last-write-wins
+       on the abstract, and composer.json extra.laravel.providers lists
+       TeleframeServiceProvider (which binds teleclient.tstore.queue at
+       TeleframeServiceProvider.php:645) at index 0 and this package's
+       StoreBackupServiceProvider (which rebinds the same key at :337) at
+       index 2 — so 'amqp' here overrides the tstore driver, and the tstore
+       StoreService singleton (:669-675) resolves the queue lazily, after
+       every provider has registered. No provider change is outstanding for
+       this key.
 
        '' | 'sync' (the default) DEFER to teleframe.tstore.queue — a host's
        existing tstore config is untouched. 'amqp' names a driver and
