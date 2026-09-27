@@ -37,7 +37,12 @@ use RuntimeException;
  *    test_the_cold_branch_is_decided_by_the_injected_tier — a test in which the
  *    wire is EMPTY and the reference still resolves. If the branch could be
  *    decided by reachability, by an extension, or by a credential, that test
- *    would not be able to exist in CI at all.
+ *    would not be able to exist in CI at all. Three of its four methods are
+ *    answered by that stub; the fourth, durableMediaFor(), is the CONTENT half
+ *    and is answered with a refusal, because no test here reaches the reclaim
+ *    path and a content hash this stub never computed is the one answer that
+ *    must not be faked. Every other test in this file uses the SHIPPED
+ *    TelegramTier against the fake wire instead of the stub.
  */
 final class ColdCopyPublishDeleteTest extends TestCase
 {
@@ -172,6 +177,8 @@ final class ColdCopyPublishDeleteTest extends TestCase
 
             public int $listCalls = 0;
 
+            public int $durableCalls = 0;
+
             public function manifestFor(TelegramStoreChannel $channel, string $name): ?array
             {
                 $this->manifestCalls++;
@@ -202,6 +209,21 @@ final class ColdCopyPublishDeleteTest extends TestCase
                 ];
             }
 
+            public function durableMediaFor(TelegramStoreChannel $channel, int $msgId): ?array
+            {
+                $this->durableCalls++;
+
+                // The CONTENT half, deliberately unanswered. A durable answer
+                // carries the sha256 of the bytes Telegram holds RIGHT NOW, and
+                // the only way to get one is a full download this stub cannot
+                // perform. Returning a mediaFor()-shaped row here would be the
+                // exact false-green this interface was split to kill: it would
+                // hand the reclaim path a proof nobody ever hashed. null is the
+                // honest refusal, and the assertion below holds the line that
+                // publishing never comes asking for it.
+                return null;
+            }
+
             public function listObjects(TelegramStoreChannel $channel, int $limit = 100): array
             {
                 $this->listCalls++;
@@ -217,6 +239,7 @@ final class ColdCopyPublishDeleteTest extends TestCase
         self::assertGreaterThan(0, $posted);
         self::assertSame(1, $stub->mediaCalls, 'the bound resolver decided the branch');
         self::assertSame(0, $stub->manifestCalls);
+        self::assertSame(0, $stub->durableCalls, 'a publish is a read, and a read never buys a content hash');
         self::assertSame(0, $this->api->uploadPartCalls);
         self::assertSame('injected-cold-reference', $this->api->referenceSends[0]['media']['document']['file_reference']);
     }

@@ -39,12 +39,26 @@ use RuntimeException;
  * posture does not widen the attack surface:
  *
  *  - It does NOT override a manifest that is already in the local truth table.
- *    A local row is not attacker-writable; a TFSTORE1 message in a channel
- *    anyone can post in IS. Preferring the editable copy over the trusted one
- *    would let anyone who can post in a bucket decide what a raw object reads
- *    as. So: a present local row stays authoritative for reads, and this class
- *    is consulted only when there is nothing local — which is also the only
+ *    For tf_store_objects a local row IS trustworthy: those rows are only ever
+ *    written by this module, whereas a TFSTORE1 message in a channel anyone can
+ *    post in is not. Preferring the editable copy over the trusted one would let
+ *    anyone who can post in a bucket decide what a raw object reads as. So: a
+ *    present object row stays authoritative for reads, and this class is
+ *    consulted only when there is nothing local — which is also the only
  *    situation in which a cold copy is in trouble.
+ *
+ *    THAT PARAGRAPH WAS WRONG FOR tf_store_media, AND THE ERROR WAS A HOLE.
+ *    A media row is NOT only ever written by this module: archiveMessageMedia()
+ *    writes one straight from a live update, so a stranger who can post in a
+ *    declared DATA channel authors rows naming THEIR document. Reads may
+ *    tolerate that (a bad row makes a read wrong, not a host's disk smaller),
+ *    but a RECLAIM may not: freeing a local file against a stranger-authored row
+ *    deletes a host's data on a proof a stranger wrote. The two tables are not
+ *    symmetric and the docblock that claimed they were is the reason the
+ *    reclaim path used to trust a message. The asymmetry is now enforced where
+ *    it bites — StoreService::reclaimLocal() never treats a media row as a
+ *    proof on its own, and under the cold posture it re-derives both the
+ *    reference and the content hash from this tier on every call.
  *  - It does NOT skip past an unparseable candidate. The newest message
  *    carrying the marker is THE manifest, and if it does not parse (or parses
  *    to a different name) the read is REFUSED loudly. Silently falling through
@@ -131,6 +145,68 @@ final class TelegramTier implements RemoteTierContract
             // caller can cache it locally with one call and the next read is a
             // local hit again.
             'row' => self::mediaRowFromDocument($document),
+        ];
+    }
+
+    /**
+     * The media at $msgId AND the sha256 of the bytes Telegram holds for it
+     * right now, in one history walk and one download.
+     *
+     * WHY THIS IS A SEPARATE METHOD AND NOT A FLAG ON mediaFor(): the two
+     * answers are bought with different money. mediaFor() costs a walk and
+     * answers "is a document addressable here" — which is all a read or a
+     * publish needs, and both of those are on hot paths. This one costs a walk
+     * AND a full download, and it answers the only question that binds a local
+     * path to a remote document. Folding the download into mediaFor() would tax
+     * every cold read and every hash-addressed publish with a full file
+     * transfer; folding it out of the reclaim path would leave that path
+     * deleting a file on a proof that never mentioned the file.
+     *
+     * null for every refusal mediaFor() makes, plus one: the bytes cannot be
+     * read. A document that cannot be downloaded is not a weaker proof, it is
+     * no proof, and the caller fails closed on it.
+     *
+     * MEMORY, stated plainly: fetchDocument() buffers the whole document, so
+     * this is a full-object allocation. That is accepted here and nowhere else
+     * — see RemoteTierContract::durableMediaFor()'s docblock for the cost
+     * statement, which this class's docblock used to omit while charging it.
+     *
+     * @return array{row: array<string, mixed>, content_sha256: string}|null
+     */
+    public function durableMediaFor(TelegramStoreChannel $channel, int $msgId): ?array
+    {
+        $found = $channel->findMessageById($msgId);
+        if ($found === null) {
+            return null;
+        }
+
+        $document = $found['message']['media']['document'] ?? null;
+        if (! is_array($document) || ($document['_'] ?? '') !== 'document') {
+            return null;
+        }
+        if ((int) ($document['id'] ?? 0) <= 0
+            || (int) ($document['access_hash'] ?? 0) <= 0
+            || trim((string) ($document['file_reference'] ?? '')) === ''
+        ) {
+            return null;
+        }
+
+        // A wire fault mid-download is a failed PROOF, not a failed read: the
+        // half-fetched bytes are dropped and null is returned, so the caller
+        // refuses instead of comparing a truncated hash against the local file.
+        try {
+            $bytes = $channel->fetchDocument($found['message']);
+        } catch (RuntimeException) {
+            return null;
+        }
+
+        if ($bytes === '') {
+            return null;
+        }
+
+        return [
+            'row' => self::mediaRowFromDocument($document),
+            'content_sha256' => hash('sha256', $bytes),
         ];
     }
 

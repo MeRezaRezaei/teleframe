@@ -70,8 +70,8 @@ final class StoreService
      *                                                 local file and never treats a missing local row as licence to consult the remote
      *                                                 tier. Pass coldRemoteAuthoritative() for the bucket-storage posture.
      * @param  RemoteTierContract|null  $tier  the remote resolver. Injected so a test decides the cold
-     *                                   branch through the seam rather than through whatever this host can reach; defaults
-     *                                   to the real resolver, which itself only ever talks to the injected channel.
+     *                                         branch through the seam rather than through whatever this host can reach; defaults
+     *                                         to the real resolver, which itself only ever talks to the injected channel.
      */
     public function __construct(
         private readonly int $accountId,
@@ -508,41 +508,144 @@ final class StoreService
      * and the file is in the channel we can store big data and keep our hot
      * data and cold data intact").
      *
-     * The ordering is the whole feature and is enforced here, not left to the
-     * caller: the tf_store_media row is resolved and validated FIRST, and the
-     * deleter is only invoked once that row is proven durable. Deleting first
-     * and indexing second would be silent data loss, and the local file is the
-     * only copy until the row exists.
+     * THE ORDERING IS THE WHOLE FEATURE and is enforced here, not left to the
+     * caller: the reference is proven BEFORE the deleter is reachable. Deleting
+     * first and proving second would be silent data loss.
      *
-     * The deleter is INJECTED (`$unlink`) rather than reaching for Illuminate,
-     * because src/Teleframe/ must stay plain-PHP-constructible — that is what
-     * bin/standalone-smoke.php enforces — and because a policy that can reach a
-     * disk by itself is a policy nobody can dry-run. It returns bool: false
-     * means the bytes are still there, and this method then reports `refused`
-     * rather than claiming the disk was freed.
+     * ── WHAT THE PROOF IS (2026-09-27, rewritten) ────────────────────────
+     * It used to be REFERENCE-shaped: a non-empty file_reference plus a
+     * positive doc_id, i.e. "document 777 is addressable". That is exactly what
+     * publishByReference() needs and it is NOT what makes deleting a file safe.
+     * It never mentioned the file. Three holes followed from the gap between
+     * those two sentences, and all three deleted host data:
      *
-     * THE PROOF FOLLOWS THE POSTURE. `drop-local-after-index` is satisfied by
-     * a durable LOCAL row; the COLD posture is satisfied by a durable REMOTE
-     * document, resolved from the message id when no local row exists, and
-     * written back as a cache. The ordering never changes: the reference is
-     * proven BEFORE the deleter is reachable, in both postures. What the cold
-     * posture removes is the false inference "no local row ⇒ the local file
-     * is the only copy" — in a bucket whose remote tier is the authority, that
-     * inference is exactly the bug this method used to have.
+     *   1. a row's content_sha256 was written null and read NOWHERE, so nothing
+     *      bound $path to the row — the delete proceeded on unrelated bytes;
+     *   2. findMedia() was consulted FIRST and short-circuited the remote, so a
+     *      cached row kept proving durability after the document was revoked —
+     *      a cache is a performance fact, never a proof;
+     *   3. a tf_store_media row is authored by whoever can post in a declared
+     *      DATA channel (archiveMessageMedia), so "a local row wins" — true for
+     *      tf_store_objects — was false here.
+     *
+     * The proof is now a CONJUNCTION, and each clause is checked by this class
+     * rather than asserted by the caller:
+     *
+     *   (a) IDENTITY    $expect must NAME an object — bucket + msg_id. A bare
+     *                   row is a claim about bytes, not about an object, and it
+     *                   is no longer accepted on its own.
+     *   (b) ADDRESSABILITY  the RESOLVED row (never the caller's copy of it)
+     *                   must carry a file_reference, a positive doc_id and a
+     *                   positive access_hash.
+     *   (c) FRESHNESS   under the cold posture the remote tier is asked about
+     *                   this exact message id on THIS call, and its answer — not
+     *                   the cached row — is the reference. A cached row is
+     *                   written back for speed and read by nothing here.
+     *   (d) CONTENT     the bytes at $path are hashed and compared with the
+     *                   sha256 of the document Telegram actually holds. Under
+     *                   the cold posture that hash is computed HERE, from a
+     *                   fresh download, so the binding is established by this
+     *                   method and not by anybody who posted a message.
+     *
+     * Clause (d) is also the provenance fix: a row a stranger authored carries
+     * content_sha256 = null (archiveMessageMedia writes null and cannot be made
+     * to write otherwise), so it can never satisfy a content proof on its own.
+     * A stranger can still NOMINATE a message id; they cannot make the host's
+     * bytes match their document.
+     *
+     * ── WHAT THE PROOF IS NOT, AND WHERE IT STOPS ───────────────────────
+     * TOCTOU, honestly, and in three parts rather than one:
+     *
+     *   - LOCAL swap, before the deleter: CLOSED. This method hashes $path
+     *     AFTER the (slow) remote consult and again immediately before the
+     *     deleter, so a file replaced while the proof is being gathered, or
+     *     between the two reads, is caught and refused. A test in
+     *     ReclaimDurabilityAttackTest swaps the file inside the history walk
+     *     and watches it go red.
+     *   - LOCAL swap, INSIDE the deleter: NOT CLOSED, and not closeable here.
+     *     The deleter is the last call this method makes, so no check placed
+     *     before it can observe what the deleter itself does. The fix is
+     *     offered where it can actually work — the verified hash is passed to
+     *     the deleter as a THIRD argument, and a deleter that accepts it can
+     *     re-verify before unlinking. Two-argument deleters are unaffected (PHP
+     * ignores extra arguments), so this is additive, and the limit is written
+     *     on the $unlink parameter rather than implied.
+     *   - REMOTE swap (the document at that message id is replaced between the
+     *     download and the unlink): NOT re-checked, and deliberately not
+     *     treated as a deletion hazard. It cannot make the wrong file pass —
+     *     the bytes compared are the local ones, and a substituted document
+     *     holding different bytes would have failed clause (d) — so this is a
+     *     LIVENESS limit (a window in which a revoke is not yet observed), not
+     *     a data-loss one. An earlier draft of this docblock claimed the
+     *     re-check covered "every swap", which was an overclaim about the
+     *     remote half; it is corrected here rather than left to be found.
+     *
+     * MEMORY: clause (d) reads $path with hash_file() (streamed, never buffered)
+     * and, under the cold posture, downloads the whole document to hash it. The
+     * store therefore READS a disk here for the first time. It still never
+     * DELETES one: unlinking stays injected, so a dry run is a real dry run and
+     * this class still cannot free anything by itself.
+     *
+     * ── THE COST, STATED RATHER THAN HIDDEN ──────────────────────────────
+     * Re-consulting the remote and hashing bytes cost time: a cold reclaim now
+     * pays one bounded history walk and one full document download it did not
+     * pay before. That is the right trade — the alternative is a cheaper delete
+     * that can remove a stranger's file from a host's disk — but it is a real
+     * regression in reclaim latency and it is paid on purpose.
+     *
+     * AND IT IS PAID IN MEMORY, WHICH IS THE PART THAT IS NOT YET FIXED.
+     * TelegramTier::durableMediaFor() hashes the remote document by way of
+     * TelegramStoreChannel::fetchDocument(), which BUFFERS THE WHOLE OBJECT
+     * before handing it over. The local side of the comparison streams
+     * (hashLocalFile); the remote side does not. So reclaiming a 2 GB local
+     * file transiently holds 2 GB of RAM just to learn that it may be deleted.
+     * There is no size ceiling on that path today.
+     *
+     * Stated rather than quietly capped. An arbitrary ceiling would refuse
+     * reclaims of exactly the large files this feature exists for, which is a
+     * worse failure than a documented memory cost; and streaming the download
+     * means a new hashing path on TelegramStoreChannel, i.e. a change to that
+     * class's fetch contract and therefore a separate goal with its own tests.
+     * Until it lands, the operator-facing statement is: reclaim is not for
+     * files larger than this host can hold twice.
+     *
+     * IT IS PAID BY $dryRun TOO, which is worth knowing before an operator
+     * points a multi-gigabyte dry run at a bucket: the dry run is the most
+     * expensive branch in this method, not the cheapest. That is the price of a
+     * dry run that reports the same answer the real call would give; a dry run
+     * that skipped the proof would answer "dry-run" for a file it had not
+     * checked, which is the exact lie ReclaimOutcome::freedBytes() exists to
+     * prevent.
+     *
+     * ── THE POSTURES, which still mean different things ─────────────────
+     * `drop-local-after-index` never consults the wire (that is the posture's
+     * definition) and therefore takes its content hash from the local row's
+     * content_sha256 column, or from the caller's own `content_sha256`; absent
+     * both it REFUSES with `no-content-proof`, because that posture has no other
+     * way to bind content. `cold-remote-authoritative` derives the hash from the
+     * remote and needs nothing from the caller.
      *
      * @param  string  $disk  logical disk label carried through to the deleter (e.g. 'local')
      * @param  string  $path  path of the local file to free
-     * @param  array<string, mixed>  $expect  the tf_store_media row for this file; the caller may pass it
-     *                                        when it already has the row, and it is re-fetched when omitted
+     * @param  array<string, mixed>  $expect  MUST name the object: $expect['bucket'] and
+     *                                        $expect['msg_id']. A `content_sha256` key is
+     *                                        read as the caller's content binding for the
+     *                                        local posture; `doc_id` / `file_reference`
+     *                                        keys are IGNORED — the row is resolved here,
+     *                                        never taken from the caller
      * @param  ReferencePolicy|null  $policy  null = this service's configured posture (default
      *                                        ReferencePolicy::retainLocal(): never touches the filesystem)
-     * @param  callable(string, string): bool|null  $unlink  ($disk, $path) => freed?  REQUIRED under
-     *                                                       any reclaiming posture; returns false when the bytes are
-     *                                                       still present, which is reported as `refused`, never as freed
+     * @param  callable(string, string, string): bool|null  $unlink  ($disk, $path, $verifiedSha256) => freed?
+     *                                                               REQUIRED under any reclaiming posture. The third argument is
+     *                                                               the content hash this method just verified; a deleter that
+     *                                                               declares it SHOULD re-hash $path and return false on any
+     *                                                               difference, which is the only place the final TOCTOU hop
+     *                                                               can be closed. Returns false when the bytes are still
+     *                                                               present, reported as `refused`, never as freed
      * @param  bool  $dryRun  decide and report WITHOUT deleting
      *
-     * @throws InvalidArgumentException on an empty $path, or when $expect is empty and names no row
-     * @throws RuntimeException when no durable reference can be resolved
+     * @throws InvalidArgumentException on an empty $path, or when $expect names no (bucket, msg_id)
+     * @throws RuntimeException when no durable reference can be resolved at all
      * @throws LogicException when reclaiming without an $unlink callable
      */
     public function reclaimLocal(
@@ -571,39 +674,79 @@ final class StoreService
             );
         }
 
-        // $expect may be EITHER the row itself, or a pointer to it
-        // (bucket + msg_id) that we resolve through the index. The two are told
-        // apart by whether the row's own identity keys are present — treating a
-        // pointer as a row would "validate" an empty file_reference and refuse
-        // forever.
-        $row = $expect;
-        if (! array_key_exists('file_reference', $row) && ! array_key_exists('doc_id', $row)) {
-            $bucket = (string) ($expect['bucket'] ?? '');
-            $msgId = (int) ($expect['msg_id'] ?? 0);
-            if ($bucket === '' || $msgId <= 0) {
-                throw new InvalidArgumentException(
-                    'reclaimLocal needs either a $expect row (doc_id/file_reference), or $expect[bucket]/$expect[msg_id] to resolve one',
-                );
-            }
-            $fetched = $this->index->findMedia($this->accountId, $bucket, $msgId);
-            if ($fetched === null) {
-                $fetched = $policy->trustsRemote() ? $this->remoteMediaRow($bucket, $msgId) : null;
-            }
-            if ($fetched === null) {
-                throw new RuntimeException(sprintf(
-                    'no durable reference for bucket %s message %d on account %d under the %s policy; '
-                    .'the local file is the only copy and must not be freed',
-                    $bucket,
-                    $msgId,
-                    $this->accountId,
-                    $policy->mode(),
-                ));
-            }
-            $row = $fetched;
+        // NOTHING ON DISK, checked before anything is proven, and that ordering
+        // is the point rather than an optimisation. A reclaim that crashes
+        // between the proof and the unlink is replayed, and the replay must be
+        // idempotent: asking a caller for a valid object, a live reference and
+        // a matching hash for a file that is already gone would turn the retry
+        // that SAVES the day into an exception, and an operator's instinct on
+        // seeing that exception is to stop retrying.
+        //
+        // It is not a fail-open, and the reason is worth stating because it
+        // looks like one: the ONLY destructive step in this method is the
+        // injected deleter, and this return happens before the deleter is even
+        // looked at. There are no bytes here to lose. The two situations an
+        // operator must be able to tell apart get different tokens —
+        // `already-gone` for this one, `deleter-declined` for a deleter that
+        // was asked and said no — because "nothing to delete" and "I tried and
+        // could not" are the same word for a disk and opposite words for a
+        // human.
+        if (! is_file($path)) {
+            return new ReclaimOutcome(
+                ReclaimOutcome::REFUSED,
+                ReclaimOutcome::REASON_ALREADY_GONE,
+            );
         }
 
+        // ── (a) IDENTITY ────────────────────────────────────────────────
+        // A reclaim is always about one specific object in one specific bucket.
+        // A bare row used to be accepted verbatim here, with no lookup and no
+        // wire call, which meant an invented row freed a file on its own
+        // testimony. Naming the object is the cheapest way to make the rest of
+        // the proof checkable: everything below resolves a row for THIS
+        // (bucket, msg_id) and ignores whatever row-shaped keys came in.
+        $bucket = trim((string) ($expect['bucket'] ?? ''));
+        $msgId = (int) ($expect['msg_id'] ?? 0);
+        if ($bucket === '' || $msgId <= 0) {
+            throw new InvalidArgumentException(
+                'reclaimLocal needs $expect[bucket] and $expect[msg_id] naming the object whose durability it is '
+                .'asking about; a bare row is a claim about bytes, not about an object, and this method proves objects',
+            );
+        }
+
+        $row = $this->index->findMedia($this->accountId, $bucket, $msgId);
+
+        // ── (c) FRESHNESS, first half: is there anything at all? ─────────
+        // The remote answer is memoised in $live purely so a row resolved from
+        // the remote is not walked twice; it is NEVER allowed to stand in for a
+        // cached local row (that substitution is hole 2).
+        $live = null;
+        if ($policy->trustsRemote() && $row === null) {
+            $live = $this->tier->durableMediaFor(($this->channelFactory)($bucket), $msgId);
+            if ($live !== null) {
+                $row = $live['row'];
+            }
+        }
+
+        if ($row === null) {
+            // No local truth and no live remote truth: the local file really is
+            // the only copy, and saying so loudly is the honest answer.
+            throw new RuntimeException(sprintf(
+                'no durable reference for bucket %s message %d on account %d under the %s policy; '
+                .'the local file is the only copy and must not be freed',
+                $bucket,
+                $msgId,
+                $this->accountId,
+                $policy->mode(),
+            ));
+        }
+
+        // ── (b) ADDRESSABILITY, checked on the RESOLVED row ──────────────
         // Loud refusals. A missing reference here means the local file is the
-        // ONLY copy, which is precisely when deleting would destroy data.
+        // ONLY copy, which is precisely when deleting would destroy data. These
+        // run BEFORE the freshness consult on purpose: a row this method has
+        // already resolved is judged on its own contents, and a caller cannot
+        // reorder the diagnosis by pointing the message id somewhere else.
         $fileReference = trim((string) ($row['file_reference'] ?? ''));
         if ($fileReference === '') {
             return new ReclaimOutcome(
@@ -620,9 +763,106 @@ final class StoreService
             );
         }
 
-        // The index row is now proven durable: non-empty file_reference plus a
-        // positive doc_id is exactly what publishByReference() needs to
-        // re-publish the document with zero uploads.
+        // A zero access_hash is the MTProto "unknown peer" sentinel: TelegramTier
+        // has always refused to build a reference from one, and a reclaim that
+        // accepted it here would prove durability for a document that no
+        // publishByReference() could ever re-publish.
+        $accessHash = (int) ($row['access_hash'] ?? 0);
+        if ($accessHash <= 0) {
+            return new ReclaimOutcome(
+                ReclaimOutcome::REFUSED,
+                ReclaimOutcome::REASON_INVALID_ACCESS_HASH,
+            );
+        }
+
+        // ── (c) FRESHNESS, second half: ask the authority ────────────────
+        $contentHash = null;
+        if ($policy->trustsRemote()) {
+            $live ??= $this->tier->durableMediaFor(($this->channelFactory)($bucket), $msgId);
+            if ($live === null) {
+                // A local row exists, so the file is not provably the only
+                // copy — but under this posture the REMOTE is the proof and it
+                // just declined. Refusing (rather than throwing) is deliberate:
+                // "the document is gone from Telegram" is a diagnosis, and the
+                // bytes stay.
+                return new ReclaimOutcome(
+                    ReclaimOutcome::REFUSED,
+                    ReclaimOutcome::REASON_REMOTE_DOCUMENT_GONE,
+                );
+            }
+
+            // NOTE WHAT THIS DOES NOT DO when the row was itself resolved
+            // from the remote a few lines ago: it compares the live document to
+            // itself, which is a tautology. That is fine and deliberate — an
+            // absent local row cannot have been tampered with, so there is
+            // nothing to drift FROM. The check earns its keep exactly when a
+            // local row EXISTS and the wire has moved on, which is the stale
+            // cache this clause exists to catch.
+            if (! self::sameReference($row, $live['row'])) {
+                // The message id now addresses a DIFFERENT document than the
+                // cached row names. Either a row was tampered with or the
+                // channel was rewritten under us; both are refusals, not
+                // something to prefer one side of.
+                return new ReclaimOutcome(
+                    ReclaimOutcome::REFUSED,
+                    ReclaimOutcome::REASON_REFERENCE_DRIFT,
+                );
+            }
+
+            $contentHash = $live['content_sha256'];
+            $this->cacheMediaRow($bucket, $msgId, $live['row']);
+        }
+
+        // ── (d) CONTENT ─────────────────────────────────────────────────
+        // The caller's own binding, cross-checked against the row's and against
+        // what the remote holds. A disagreement is a refusal, never a "pick the
+        // one that lets the delete through".
+        $asserted = self::contentHash($expect['content_sha256'] ?? null);
+        $declared = self::contentHash($row['content_sha256'] ?? null);
+        if ($asserted !== null && $declared !== null && ! hash_equals($declared, $asserted)) {
+            return new ReclaimOutcome(
+                ReclaimOutcome::REFUSED,
+                ReclaimOutcome::REASON_BINDING_CONFLICT,
+            );
+        }
+
+        $expected = $contentHash ?? $declared ?? $asserted;
+        if ($expected === null) {
+            // No hash binds these bytes to that document. Under the local
+            // posture this is the normal shape of a row a message authored —
+            // content_sha256 is null there and cannot be otherwise — and it is
+            // precisely the case that used to free a file on a stranger's
+            // testimony.
+            return new ReclaimOutcome(
+                ReclaimOutcome::REFUSED,
+                ReclaimOutcome::REASON_NO_CONTENT_PROOF,
+            );
+        }
+
+        if ($contentHash !== null && ! hash_equals($contentHash, $expected)) {
+            // The caller/row binding contradicts the bytes Telegram actually
+            // holds. Somebody is wrong about which document this is.
+            return new ReclaimOutcome(
+                ReclaimOutcome::REFUSED,
+                ReclaimOutcome::REASON_CONTENT_MISMATCH,
+            );
+        }
+
+        $actual = self::hashLocalFile($path);
+        if ($actual === null) {
+            return new ReclaimOutcome(
+                ReclaimOutcome::REFUSED,
+                ReclaimOutcome::REASON_CONTENT_UNREADABLE,
+            );
+        }
+
+        if (! hash_equals($expected, $actual)) {
+            return new ReclaimOutcome(
+                ReclaimOutcome::REFUSED,
+                ReclaimOutcome::REASON_CONTENT_MISMATCH,
+            );
+        }
+
         if ($dryRun) {
             return new ReclaimOutcome(ReclaimOutcome::REFUSED, ReclaimOutcome::REASON_DRY_RUN);
         }
@@ -633,11 +873,27 @@ final class StoreService
             );
         }
 
-        $deleted = (bool) $unlink($disk, $path);
+        // The TOCTOU narrowing, stated as what it is: a re-read of the file in
+        // the instant before the deleter, which catches anything that replaced
+        // it while the (slow) remote proof was being gathered. It cannot catch
+        // a replacement made BY the deleter — see this method's docblock.
+        $recheck = self::hashLocalFile($path);
+        if ($recheck === null || ! hash_equals($expected, $recheck)) {
+            return new ReclaimOutcome(
+                ReclaimOutcome::REFUSED,
+                ReclaimOutcome::REASON_CONTENT_CHANGED,
+            );
+        }
+
+        // The third argument is additive: a two-parameter deleter ignores it
+        // (PHP passes extra arguments to userland callables without complaint),
+        // and one that declares it can re-verify before unlinking — the only
+        // place the last hop is closable.
+        $deleted = (bool) $unlink($disk, $path, $expected);
 
         return new ReclaimOutcome(
             $deleted ? ReclaimOutcome::RECLAIMED : ReclaimOutcome::REFUSED,
-            $deleted ? ReclaimOutcome::REASON_DELETED : ReclaimOutcome::REASON_ALREADY_GONE,
+            $deleted ? ReclaimOutcome::REASON_DELETED : ReclaimOutcome::REASON_DELTER_DECLINED,
         );
     }
 
@@ -648,6 +904,26 @@ final class StoreService
      * indexed DATA channels, upsert the media row with Telegram-native
      * identity + sizes (content hash stays lazy). No-op for updates that are
      * not document messages or whose peer is not a declared data channel.
+     *
+     * ── WHY content_sha256 IS null HERE, AND WHY THAT IS LOAD-BEARING ─────
+     * A message is attacker-writable: anyone who can post in a declared DATA
+     * channel can therefore author a row in this table naming THEIR document.
+     * That is the provenance asymmetry this method is the source of — the claim
+     * "a local row wins because a chat message is attacker-writable" is true
+     * for tf_store_objects (only this module writes those) and FALSE here.
+     *
+     * The asymmetry used to be a hole because nothing downstream could tell the
+     * two kinds of row apart. It no longer is: reclaimLocal() requires a
+     * CONTENT-SHAPED proof, the only source of a content hash for a media row
+     * is a writer that has actually seen the bytes, and this method — which has
+     * not, and structurally cannot — writes null. A row from here can therefore
+     * nominate a message id for a read or a re-publish, and can never by
+     * itself authorise deleting a local file.
+     *
+     * Do not "fix" the null below by hashing the document off the wire: a hash
+     * of the STRANGER's bytes would bind the reference to their content, not to
+     * the host's local file, and would make the row look trusted for a reason
+     * that has nothing to do with it.
      *
      * @param  array<string, mixed>  $update  raw TL update array (bus shape)
      * @return array{indexed: bool, bucket?: string, msg_id?: int, reason: string}
@@ -796,6 +1072,12 @@ final class StoreService
      * publishByReference() intact by default: a store that has not been told
      * to trust the remote must not start treating a walk result as truth.
      *
+     * NOT the reclaim path any more. A reclaim under the cold posture asks
+     * RemoteTierContract::durableMediaFor() instead, because it needs the
+     * CONTENT hash as well and because a cached row is not a proof; this
+     * method is for the read/publish paths, where a cache hit is exactly the
+     * performance fact they are allowed to rely on.
+     *
      * @return array<string, mixed>|null
      */
     private function remoteMediaRow(string $bucket, int $msgId): ?array
@@ -809,10 +1091,90 @@ final class StoreService
             return null;
         }
 
-        $now = ($this->now)();
-        $this->index->upsertMedia($this->accountId, $bucket, $msgId, $found['row'] + ['indexed_at_unix' => $now]);
+        $this->cacheMediaRow($bucket, $msgId, $found['row']);
 
         return $found['row'];
+    }
+
+    /**
+     * Write a remotely-resolved media row into the local truth table, stamped
+     * with the time it was resolved. A CACHE WRITE, and nothing more: no proof
+     * in this class reads it back as evidence.
+     *
+     * @param  array<string, mixed>  $row
+     */
+    private function cacheMediaRow(string $bucket, int $msgId, array $row): void
+    {
+        $this->index->upsertMedia(
+            $this->accountId,
+            $bucket,
+            $msgId,
+            $row + ['indexed_at_unix' => ($this->now)()],
+        );
+    }
+
+    /**
+     * The sha256 of the file at $path, streamed — never buffered, because the
+     * files this feature exists to free are the large ones. null when the path
+     * cannot be opened, which the caller must treat as "no proof" rather than
+     * "no bytes": a file this class cannot read is one it must not delete.
+     */
+    private static function hashLocalFile(string $path): ?string
+    {
+        $handle = @fopen($path, 'rb');
+        if ($handle === false) {
+            return null;
+        }
+
+        try {
+            $context = hash_init('sha256');
+            hash_update_stream($context, $handle);
+
+            return hash_final($context);
+        } finally {
+            fclose($handle);
+        }
+    }
+
+    /**
+     * Whether two media rows name the SAME Telegram document. doc_id,
+     * access_hash and file_reference are the document's identity on the wire;
+     * a reclaim that compares anything looser (size, mime, a timestamp) would
+     * call a substituted document the same one.
+     *
+     * @param  array<string, mixed>  $a
+     * @param  array<string, mixed>  $b
+     */
+    private static function sameReference(array $a, array $b): bool
+    {
+        return (int) ($a['doc_id'] ?? 0) === (int) ($b['doc_id'] ?? 0)
+            && (int) ($a['access_hash'] ?? 0) === (int) ($b['access_hash'] ?? 0)
+            && trim((string) ($a['file_reference'] ?? '')) === trim((string) ($b['file_reference'] ?? ''));
+    }
+
+    /**
+     * Normalise a claimed content hash to 64 lowercase hex characters, or null
+     * when the value is absent or is not a sha256 at all.
+     *
+     * null is the interesting answer, not an edge case: `content_sha256` is
+     * written NULL by every writer that takes its row from a chat message
+     * (archiveMessageMedia, indexDataChannel, TelegramTier::mediaRowFromDocument),
+     * and that null is what makes such a row unable to authorise a delete. A
+     * malformed value is treated exactly like a missing one — never coerced
+     * into something that could match.
+     */
+    private static function contentHash(mixed $value): ?string
+    {
+        if (! is_string($value)) {
+            return null;
+        }
+
+        $hex = strtolower(trim($value));
+        if (strlen($hex) !== 64 || ! ctype_xdigit($hex)) {
+            return null;
+        }
+
+        return $hex;
     }
 
     /**

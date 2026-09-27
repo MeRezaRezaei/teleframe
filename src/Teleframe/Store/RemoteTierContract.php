@@ -56,6 +56,33 @@ interface RemoteTierContract
     public function mediaFor(TelegramStoreChannel $channel, int $msgId): ?array;
 
     /**
+     * The media at $msgId together with the sha256 of the bytes Telegram holds
+     * for it RIGHT NOW — the CONTENT half of a durability proof, gathered in one
+     * history walk and one download.
+     *
+     * This exists because the two halves of a reclaim proof are not
+     * interchangeable, and a proof built from only one of them deletes the wrong
+     * file. `mediaFor()` answers "is a durable document addressable at this
+     * message id" — that is what re-publishing needs, and it says NOTHING about
+     * which bytes are at $path. This one additionally answers "and those bytes
+     * hash to X", which is the only question that binds a local path to a
+     * remote document.
+     *
+     * null — the same refusals as mediaFor(), plus one more: the document
+     * cannot be READ. An unreadable document is not a smaller proof, it is no
+     * proof: the caller must fail closed rather than fall back to the
+     * reference-shaped answer.
+     *
+     * The cost is stated rather than hidden: one bounded history walk plus a
+     * FULL download of the document into memory. That is deliberate — it is the
+     * price of a content-shaped proof, and it is paid only by the reclaim path,
+     * never by a read or a publish.
+     *
+     * @return array{row: array<string, mixed>, content_sha256: string}|null
+     */
+    public function durableMediaFor(TelegramStoreChannel $channel, int $msgId): ?array;
+
+    /**
      * An inventory of the bucket's TFSTORE1 manifests, per the remote tier.
      * Unparseable messages are skipped (an inventory must not hide every other
      * object in the channel because one message is corrupt) — and nothing is

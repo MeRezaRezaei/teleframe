@@ -103,6 +103,31 @@ final class ReferencePolicy
 
     /**
      * Frees the local file once a LOCAL index row is proven durable.
+     *
+     * ── READ THIS BEFORE CONFIGURING IT (2026-09-27) ────────────────────
+     * "Durable" now means CONTENT-durable, and that has a consequence an
+     * operator needs stated rather than discovered: this posture REFUSES with
+     * `no-content-proof` unless the resolved row carries a `content_sha256`
+     * that matches the bytes on disk, or the caller supplies one. It never
+     * consults the wire — that is the posture's whole definition, and it is why
+     * it cannot go and ask Telegram what the document holds.
+     *
+     * So the practical rule: this posture frees a file only for a row some
+     * writer that HAD THE BYTES produced. Every writer that takes its row from
+     * a chat message (StoreService::archiveMessageMedia, indexDataChannel)
+     * writes content_sha256 = null and cannot honestly do otherwise, because
+     * it has never seen the local file. A message-authored row is therefore
+     * never enough, and that is the provenance asymmetry enforced rather than
+     * described.
+     *
+     * HONEST CAVEAT, recorded because nobody should have to reverse-engineer
+     * it: no writer in this package currently populates a local
+     * content_sha256, so out of the box this posture refuses everything. That
+     * is the fail-closed direction and it is the right one, but it does mean
+     * `drop-local-after-index` is currently a posture a host must feed a
+     * content hash to be useful at all. The COLD posture needs nothing from the
+     * caller and derives the hash from Telegram itself; if you are choosing a
+     * posture today, that is the one that works without extra wiring.
      */
     public static function dropLocalAfterIndex(): self
     {
