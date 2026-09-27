@@ -198,7 +198,44 @@ final class StoreVaultDaemonCoverageTest extends TestCase
             $publisher->install(['sweep' => ['every' => '1h']]),
         );
         self::assertStringContainsString('Nothing is scheduled', $publisher->describe());
-        self::assertStringNotContainsString('teleframe.tstore.schedules', $publisher->describe());
+
+        // The old assertion here was `assertStringNotContainsString(
+        // 'teleframe.tstore.schedules', …)`, which was correct while that key
+        // was read by nothing — naming an unwired key is a lie, and refusing to
+        // name it was the honest choice. GitLab pipeline #232 caught this test
+        // going red when 8e6b8c9e gave the key a real arming path, because the
+        // rule had changed underneath the assertion.
+        //
+        // The invariant is now the STRONGER one, and it is worth stating why:
+        // withhold the key  -> the operator has no way to switch it on
+        // name the key     -> the operator can, provided the arming path is named too
+        // So: every driver is named, AND each one is paired with the command
+        // that actually arms its seam, AND the text says plainly that setting a
+        // driver alone arms nothing. tests/Store/SchedulePublisherDescriptionTest
+        // already machine-checks that each named key has a real reader; what is
+        // pinned HERE is that no arming instruction is given without its command,
+        // which is the half that reader-oracle cannot see.
+        $described = $publisher->describe();
+
+        foreach ([
+            'teleframe.app.schedules' => 'teleframe:app calls --install',
+            'teleframe.store.backup.schedule.publisher' => 'teleframe:tstore schedule',
+            'teleframe.tstore.schedules' => 'teleframe:tstore schedules --install',
+            'teleframe.notify.schedules' => 'teleframe:notify schedules --install',
+        ] as $key => $command) {
+            self::assertStringContainsString($key, $described, "{$key} is armable now and must be named");
+            self::assertStringContainsString(
+                $command,
+                $described,
+                "{$key} is named without the command that arms it, which is a worse lie than silence",
+            );
+        }
+
+        self::assertStringContainsString(
+            'arms NOTHING',
+            $described,
+            'the text must say that a driver alone does not arm a schedule, or a reader will assume it does',
+        );
     }
 
     public function test_queue_and_schedule_seams_are_contract_bound(): void
