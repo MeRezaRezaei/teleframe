@@ -79,6 +79,7 @@ final class ConfigKeyRegistry
         'teleframe.backup.account',
         'teleframe.backup.allow_volatile_vault',
         'teleframe.backup.chunk_size',
+        'teleframe.backup.max_age_hours',
         'teleframe.backup.driver',
         'teleframe.backup.passphrase',
         'teleframe.backup.sets.default.excludes',

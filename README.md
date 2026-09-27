@@ -22,8 +22,13 @@ composer require merezarezaei/teleframe
 **Platform floor: PHP `^8.3` and Laravel `^13.0`** (from `composer.json` —
 that file is the authority, not this README). You also need the extensions
 `bcmath`, `dom`, `fileinfo`, `gmp`, `hash`, `json`, `libxml`, `mbstring`,
-`openssl`, `pdo`, `sodium`, `zlib`. Package discovery registers five
-providers and seven facades automatically.
+`openssl`, `pdo`, `sodium`, `zlib`. `temporal/sdk ^2.19` is in **`require`**,
+so a production install has the Temporal SDK — you do **not** run
+`composer require temporal/sdk` yourself. `ext-amqp` is declared in
+**`suggest`**, not `require`: it is the hard requirement of the two RabbitMQ
+drivers (`teleframe.tstore.queue=amqp` and `teleframe.notify.queue=amqp`),
+and without it those two drivers refuse to arm. Package discovery registers
+five providers and seven facades automatically.
 
 **Installing into a host app?** Read
 [docs/usage/integration.md](docs/usage/integration.md) first — it covers
@@ -180,9 +185,14 @@ the separate webhook request that consumes it.
 ### 5. Other limits worth knowing before you start
 
 - **The embedded web client bundle is not in the package** (see §1), and
-  `composer.json`'s `archive.exclude` list drops `docs/`, `tests/`, `bin/`,
+  `composer.json`'s `archive.exclude` list drops `docs/`, `tests/`,
   `examples/`, `schema/`, `bootstrap/` and `storage/` — a dist install gets
-  the `src/` package, not the repo working copy.
+  the `src/` package, not the repo working copy. `bin/` is **not** dropped
+  wholesale any more: the dev scripts are excluded individually, but
+  **`bin/teleframe-worker` ships**, because it is the only way to serve a
+  Temporal tick. A dist install therefore has
+  `vendor/merezarezaei/teleframe/bin/teleframe-worker`; you do not copy it in
+  from a repo checkout.
 - **The wire speaks Layer 227; the method catalogue is Layer 229.** That
   gap is intentional. Do not "fix" it.
 - **Published config for four of the five modules now lands under the right
@@ -198,9 +208,19 @@ the separate webhook request that consumes it.
 - **Rate-limit enforcement for Notify is a later wave.** The capability
   table and its premium multipliers exist, but the `send_rate` /
   `per_chat_rate` / `topic_budget` rows are not enforced.
-- **Temporal schedule publishing is a later wave** on every module
-  (`notify`, `tstore`, `app`, `store.backup`): the publisher is `null` by
-  default and only `temporal` is named. Use cron.
+- **Scheduling is still opt-in, but it is no longer a dead end.** All four
+  schedule seams (`notify`, `tstore`, `app`, `store.backup`) default to
+  `'null'` and arm nothing until you set the key *and* run the explicit
+  `--install`; that refusal to arm implicitly is deliberate. Under
+  `temporal` the SDK-backed client is used automatically — `temporal/sdk` is
+  in `require` — and it **refuses by name at resolve time** rather than
+  degrading to a null publisher that reports `skipped` while you believe the
+  job recurs. A schedule that is armed but has no worker polling its queue
+  is the silent failure this package cannot see for you: the worker names
+  its own task queue and its source on startup, and you must compare that
+  with the queue your arm command reported. `TELEFRAME_TEMPORAL_TASK_QUEUE`
+  is the one knob that moves both sides. See
+  [docs/usage/integration.md §6.6](docs/usage/integration.md).
 - **The engine is silent by default** (`teleframe.logging.logger` defaults
   to `''` ⇒ `NullLogger`). If you want to see anything, bind a
   `Psr\Log\LoggerInterface`.

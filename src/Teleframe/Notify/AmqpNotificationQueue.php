@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Notify;
 
 use Closure;
+use Psr\Log\LoggerInterface;
 use RuntimeException;
 use Throwable;
 
@@ -80,8 +81,16 @@ final class AmqpNotificationQueue implements NotificationQueueContract
      * @param  object|callable  $adapter  a queue-shaped adapter object (duck
      *                                    type above) or a callable factory
      *                                    returning one, resolved lazily
+     * @param  LoggerInterface|null  $logger  dead-letter PARKING is logged at
+     *                                        `error`. The package default is a
+     *                                        NullLogger, so without this a
+     *                                        cap-exhausted job is invisible:
+     *                                        the handler logged the FAILURE,
+     *                                        the driver then caught it, parked
+     *                                        it and acked — and the operator saw
+     *                                        nothing at all.
      */
-    public function __construct(object|callable $adapter)
+    public function __construct(object|callable $adapter, private readonly ?LoggerInterface $logger = null)
     {
         if ($adapter instanceof Closure) {
             $this->factory = $adapter;
@@ -164,6 +173,17 @@ final class AmqpNotificationQueue implements NotificationQueueContract
     private function redeliverOrDeadLetter(NotificationJob $job): void
     {
         if ($job->attempts >= self::RETRY_CAP) {
+            // The parking itself, not just the failure that caused it: the
+            // handler's error log is the only other trace, and with the
+            // package's NullLogger default there is no trace at all.
+            $this->logger?->error('teleframe.notify: job parked on the dead-letter queue', [
+                'dead_letter' => self::DEAD_LETTER,
+                'job_id' => $job->jobId,
+                'topic' => $job->topic,
+                'attempts' => $job->attempts,
+                'retry_cap' => self::RETRY_CAP,
+            ]);
+
             $this->adapter()->publishDead($this->encode($job));
 
             return;

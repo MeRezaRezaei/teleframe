@@ -50,6 +50,21 @@ with the final Telegram hash, size, and mime.
   work` drains it. `SyncUploadQueue` is the zero-dependency default;
   `AmqpUploadQueue` uses ext-amqp (RabbitMQ on `127.0.0.1:5672` by
   default) and skips loudly when the extension or broker is absent.
+  - **A failed upload is durable, and it is never silently dropped.**
+    The ack happens **last**: the disposition is made durable first, then
+    the message is acked. On a handler failure the job is requeued with a
+    stamped attempt count, up to `AmqpUploadQueue::MAX_ATTEMPTS` (3); past
+    that it is moved to the **real dead-letter queue `tstore.upload.dl`**,
+    which is declared up front rather than lazily on first failure, and the
+    failure reason travels with the payload.
+  - **The temp file is unlinked only after a SUCCESSFUL upload.** It used to
+    be unlinked from a `finally`, which combined with the queue's
+    ack-in-`finally` to make one transient failure total: the message was
+    acked *and* the only copy of the bytes was deleted, so the retry had
+    nothing left to send while the ledger row still read healthy. So: **a
+    failed upload leaves the source file on disk, on purpose** — that is what
+    the retry resends. If you find temp files accumulating, you have a
+    genuinely failing upload path, not a cleanup bug.
 - **Schedules (S10) — two separate seams, two separate actions.**
   `teleframe:tstore schedules` resolves `teleclient.tstore.schedules` and
   prints that publisher's `describe()` (`TstoreCommand.php:380`); it never
@@ -77,12 +92,25 @@ with the final Telegram hash, size, and mime.
     `RecurringScheduleClient` verbatim, else the package's own SDK-backed
     client via `TemporalClientResolver`, and **refuses by name at resolve
     time** when neither exists — it never degrades to a null publisher that
-    would report `skipped` while you believe the job recurs. It needs the
-    optional `temporal/sdk` (require-dev here).
-  - **The task queue is the literal `'default'`.** The provider deliberately
-    does *not* read `teleframe.tstore.schedules_task_queue`: that key is
-    declared in no config file, and reading an undeclared key is the defect
-    the app wiring had to undo. A host needing another queue binds its own
+    would report `skipped` while you believe the job recurs. `temporal/sdk
+    ^2.19` is in **`require`** (it used to be in `require-dev`, which made
+    every Temporal path unreachable after `composer install --no-dev`), so a
+    production install already has it — you do not `composer require` it.
+    What you still need is a running worker: see
+    [usage/integration.md §6.6](usage/integration.md) and the queue-mismatch
+    failure mode there, because an armed schedule with no worker on its task
+    queue executes nothing and reports nothing.
+  - **The task queue is the shared `TemporalSchedulePublisher::defaultTaskQueue()`,
+    not a hardcoded `'default'`.** That one method reads
+    `TELEFRAME_TEMPORAL_TASK_QUEUE` (falling back to `'default'`), and **all
+    four** schedule seams use it — `tstore`, `notify`, `app` and
+    `store.backup`. `tstore` and `notify` used to pass the literal
+    `'default'` while `app` and `backup` read config, so a uniform setup
+    still split the schedules across two queues behind one worker. The
+    provider deliberately does *not* read a
+    `teleframe.tstore.schedules_task_queue` key: that key is declared in no
+    config file, and reading an undeclared key is the defect the app wiring
+    had to undo. A host needing another queue binds its own
     `TemporalScheduleClient`, which wins verbatim.
 - **The two schedule drivers with a real armed caller** are
   `teleframe.app.schedules` (app calls, `AppServiceProvider`) and

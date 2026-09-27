@@ -46,21 +46,42 @@ final class Pruner
      */
     public static function prune(VaultInterface $vault, array $keepHashes, ?string $setId = null): array
     {
+        return self::pruneReportingLock($vault, $keepHashes, $setId)['stats'];
+    }
+
+    /**
+     * prune() PLUS what the lock actually did.
+     *
+     * The stats array is deliberately NOT extended with a lock key: prune()
+     * returns exactly {scanned, pruned} and callers pin that shape, so the
+     * lock verdict travels beside it instead. This matters because the
+     * Redis-unavailable degradation (proceed WITHOUT the lock) used to be
+     * reported through a PSR-3 warning that the engine's NullLogger default
+     * swallows — the CLI could delete chunks of an in-flight backup and
+     * print a clean success line. A console caller needs the verdict to
+     * print it itself.
+     *
+     * @param  list<mixed>  $keepHashes
+     * @return array{stats: array{scanned: int, pruned: int}, lock: array{acquired: bool, unavailable: bool}}
+     */
+    public static function pruneReportingLock(VaultInterface $vault, array $keepHashes, ?string $setId = null): array
+    {
         $setId = $setId ?? self::setIdOf($vault);
 
         // Shared per-set lock (BackupRunner::acquireSetLock — the SAME key
         // the runner holds for the whole backup): a held lock means an
         // in-flight backup, so SKIP the prune entirely — never delete a
         // chunk the running backup may still (or will) reference. Redis
-        // unavailable → documented degradation: warn and proceed WITHOUT
-        // the lock (see acquireSetLock()) — never crash the prune.
+        // unavailable → documented degradation: proceed WITHOUT the lock
+        // (see acquireSetLock()) — never crash the prune, but the caller
+        // MUST be told: pruneReportingLock() carries the verdict out so a
+        // console prints it, because the PSR-3 warning is swallowed by the
+        // engine's NullLogger default.
         $lock = BackupRunner::acquireSetLock($setId);
-        if (! $lock['acquired']) {
-            if ($lock['unavailable']) {
-                // Redis unavailable: proceed without the lock.
-            } else {
-                return ['scanned' => 0, 'pruned' => 0];
-            }
+        $verdict = ['acquired' => (bool) $lock['acquired'], 'unavailable' => (bool) $lock['unavailable']];
+
+        if (! $lock['acquired'] && ! $lock['unavailable']) {
+            return ['stats' => ['scanned' => 0, 'pruned' => 0], 'lock' => $verdict];
         }
 
         try {
@@ -84,7 +105,7 @@ final class Pruner
                 $pruned++;
             }
 
-            return ['scanned' => $scanned, 'pruned' => $pruned];
+            return ['stats' => ['scanned' => $scanned, 'pruned' => $pruned], 'lock' => $verdict];
         } finally {
             if ($lock['acquired']) {
                 BackupRunner::releaseSetLock($setId, (string) $lock['token']);

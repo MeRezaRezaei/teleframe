@@ -444,6 +444,11 @@ return [
         'passphrase' => env('TELEFRAME_BACKUP_PASSPHRASE', ''),
         'allow_volatile_vault' => (bool) env('TELEFRAME_BACKUP_ALLOW_VOLATILE', false),
         'chunk_size' => env('TELEFRAME_BACKUP_CHUNK_SIZE', 4194304), // bytes; 4 MiB — see the section note above
+        // Hours after which `teleframe:backup status` calls the newest
+        // manifest STALE and exits non-zero. This is an SLA, not a warning:
+        // one missed daily cycle should be red. See
+        // BackupCommand::DEFAULT_MAX_AGE_HOURS for the code-side default.
+        'max_age_hours' => (int) env('TELEFRAME_BACKUP_MAX_AGE_HOURS', 24),
         'sets' => [
             'default' => [
                 'paths' => [

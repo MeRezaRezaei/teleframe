@@ -255,6 +255,21 @@ class Client
 
             // Offline marker for unit tests & dry-run tooling. `_offline`
             // is the contract: nothing was sent, this is not a server answer.
+            //
+            // The marker itself is pinned by tests and must stay a return
+            // value, not a throw (turning it into an exception is a breaking
+            // change). What was missing is the AUDIBLE part: with live_mode
+            // off by default, a first deploy called into it and got a silent
+            // fabricated result with no log line anywhere. Warn once per call.
+            $this->logger->warning(
+                'teleframe.mtproto.offline.result: no Telegram answer — this result was fabricated locally '
+                .'(live_mode is off; nothing was sent).',
+                [
+                    'method' => $method,
+                    'dc_id' => $this->session->dcId,
+                ]
+            );
+
             return [
                 '_' => 'rpc_result',
                 '_offline' => true,

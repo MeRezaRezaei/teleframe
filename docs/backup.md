@@ -111,12 +111,39 @@ php artisan teleframe:backup run      --set=default --passphrase-file=/run/secre
 
 - `run` — scan → chunk → encrypt → dedup → upload uniques → post
   manifest; prints `{uploaded, skipped, files, bytes}`.
-- `status` — latest-manifest summary `{files, bytes, chunks, created}`.
+- `status` — latest-manifest summary `{files, bytes, chunks, created,
+  age_hours, max_age_hours}`; **fails** on a stale or missing backup (see
+  *Staleness* below).
 - `verify` — availability sampling (below); exits non-zero on problems.
+  Prints a `corrupt` count on **both** the keyed and the keyless path.
 - `prune` — chunk GC (below); keyless, so it is cron-safe like plain
-  verify.
+  verify. Prints a loud console warning if it runs without its Redis lock.
 - `restore` — manifest-first rebuild into `--target`; fails loud on a
   wrong passphrase (`Decryption failed`).
+
+## Staleness — `status` is a health check, not an inventory
+
+`status` used to print the manifest's `created` timestamp and return
+`SUCCESS` unconditionally. Nothing compared that timestamp to now, so a
+backup cron that had been failing for months produced no line, no exit code,
+and — because the engine binds `NullLogger` by default — nothing in your logs
+either. A backup that is not being taken is the failure nobody notices.
+
+It is now evaluated, and it **fails**:
+
+| State | Result |
+| --- | --- |
+| No manifest at all | `FAILURE` — no backup has ever been written for the set, so there is nothing to restore. A set with no backup is not a healthy set. |
+| Newest manifest older than `teleframe.backup.max_age_hours` | `FAILURE`, printing the age and the bound. Every hour above the bound means the run is failing or not scheduled. |
+| Within the bound | `SUCCESS`, with `age_hours` and `max_age_hours` in the line so you can see your headroom. |
+
+The bound defaults to **24 hours** (`BackupCommand::DEFAULT_MAX_AGE_HOURS`) —
+right for the default daily cron, wrong for a weekly one, so set it:
+
+```php
+// config/teleframe.php
+'backup' => ['max_age_hours' => 24 * 9],
+```
 
 ## Verifier semantics — availability vs integrity
 
@@ -126,9 +153,12 @@ chunk hashes from the latest manifest, re-downloads each, and counts
 Integrity is *not* re-proven here — it is structural: every chunk is a
 single-message secretstream sealed `FINAL`, so corruption fails loud at
 restore time. This keeps the routine staleness check secret-free (cron-
-safe). Configure the passphrase (env / `--passphrase-file` / hidden prompt) to upgrade to `verifyWithKey`: full decrypt +
-plaintext sha256 against the content address, with `corrupt` counting
-decrypt/hash mismatches.
+safe). Both paths now print a `corrupt` count, so a chunk that is present
+but has rotted is no longer invisible on the keyless path (it is expected to
+stay `0` there — `corrupt` only ever increments on the keyed path, which
+decrypts and compares plaintext sha256 against the content address). The
+keyless exit code fails on `missing > 0 || ok < checked`; the keyed one fails
+on `missing > 0 || corrupt > 0`.
 
 ## Pruner semantics — chunk GC
 
@@ -148,6 +178,20 @@ it after a successful `run` — pruning against a stale manifest would
 delete chunks the newest backup still needs (the keep-set comes from the
 manifest, so in practice this means: never prune while a run is mid-
 flight).
+
+**The lock, and what happens without it.** The prune's Redis lock is what
+prevents deleting chunks an in-flight backup is still uploading. When Redis
+is unavailable the prune **proceeds anyway** — and that degradation used to
+reach the operator only as a PSR-3 warning, which the `NullLogger` default
+swallowed, so the command printed a clean success line and said nothing. It
+is now printed **on the console**, where no logger can silence it:
+
+```
+WARNING: prune set=default ran WITHOUT the lock (Redis unavailable) — an in-flight backup may now reference deleted chunks.
+```
+
+If you see that line, treat the next restore as suspect until a fresh full
+`run` completes and `verify` comes back clean.
 
 ## Security notes
 

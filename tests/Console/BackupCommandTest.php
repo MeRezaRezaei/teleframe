@@ -88,7 +88,7 @@ final class BackupCommandTest extends TestCase
             ->assertExitCode(0);
 
         $this->artisan('teleframe:backup', ['action' => 'verify', '--sample' => '3'])
-            ->expectsOutput('verify set=default {checked:3, ok:3, missing:0}')
+            ->expectsOutput('verify set=default {checked:3, ok:3, missing:0, corrupt:0}')
             ->assertExitCode(0);
 
         $target = sys_get_temp_dir().'/p4-cli-dst-'.uniqid();
@@ -116,7 +116,7 @@ final class BackupCommandTest extends TestCase
         $this->app->instance(BackupCommand::VAULT_FACTORY_KEY, static fn (string $setId): VaultInterface => new HalfMissingVault);
 
         $this->artisan('teleframe:backup', ['action' => 'verify', '--sample' => '3'])
-            ->expectsOutput('verify set=default {checked:3, ok:1, missing:2}')
+            ->expectsOutput('verify set=default {checked:3, ok:1, missing:2, corrupt:0}')
             ->assertExitCode(1);
     }
 
@@ -188,9 +188,14 @@ final class BackupCommandTest extends TestCase
 
     public function test_status_before_any_run_reports_no_manifest(): void
     {
+        // A set with no manifest has no backup, so a green status is the same
+        // lie the staleness check exists to remove: an operator watching a
+        // green `status` must never be looking at a set with nothing to
+        // restore. Exit 1, and the wording still distinguishes "never ran"
+        // from "ran and went stale".
         $this->artisan('teleframe:backup', ['action' => 'status'])
             ->expectsOutput('status set=default: no manifest yet (run first)')
-            ->assertExitCode(0);
+            ->assertExitCode(1);
     }
 
     public function test_unknown_action_fails_loud(): void

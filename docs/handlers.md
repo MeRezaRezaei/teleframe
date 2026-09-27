@@ -322,8 +322,7 @@ programmatic faces; an operator editing the DB flows the same wire:
    `store_only`). `RoutingSettingsObserver` picks the write up, refreshes the
    Redis-2 cache `tg:routing:rules:{account}` from the DB, dispatches
    `RoutingSettingsChanged`, and publishes kind `'routing'` on
-   `tg:bus:reload`.
-2. **The running daemon's ingest seam answers from the cache.** The
+   `tg:bus:reload`.2. **The running daemon's ingest seam answers from the cache.** The
    `MirrorIngesterFactory` seam builds an `UpdateRouter` over the cache —
    cache-first, DB source-of-truth fallback — so the next update for that
    (account, peer) is classified `act_on` (store + emit) or `store_only`
@@ -331,6 +330,51 @@ programmatic faces; an operator editing the DB flows the same wire:
 3. **The event stream switches.** `RoutingEventGateway` emits `UpdateStored`
    only for `act_on` peers, so your `observe()`'d handlers are the ones that
    react; an unmarked peer stays `store_only` by default.
+
+> ### 🔴 `onMessage` handlers never fire until you run `teleframe:routing`
+>
+> The engine's dispatch default is `store_only` — deliberately, for loop
+> prevention: a notify/log channel must never become an app input. That is
+> safe, but it meant the `UpdateRouter` answered `store_only` for every peer,
+> so `RoutingEventGateway::emit()` never dispatched `UpdateStored`, so your
+> handlers, the Centrifugo feed and TStore were **all dead on the normal
+> path while everything looked healthy**. Nothing in `src/` could ever write
+> the opt-in row.
+>
+> `php artisan teleframe:routing <account>` is that missing opt-in. The
+> account is a **required argument**, not a flag; `--mode=act_on` is the
+> default:
+>
+> ```bash
+> # one account, one peer:
+> php artisan teleframe:routing 501558149 --peer=2 --peer-id=445003
+>
+> # the account-wide catch-all peer (0,0) — flips every unmarked peer:
+> php artisan teleframe:routing 501558149 --account-wide
+>
+> # see what it would do, write nothing:
+> php artisan teleframe:routing 501558149 --account-wide --dry-run
+> ```
+>
+> Flags: `--mode=act_on|store_only`, `--peer=` (1=user 2=chat 3=channel),
+> `--peer-id=`, `--account-wide`, `--priority=0`, `--dry-run`. It upserts
+> through the `UpdateRoutingRule` **model** (never the query builder — the
+> observer that refreshes the hot cache hangs off the model lifecycle), so
+> the already-wired observer hot-reloads the decision into Redis and
+> publishes on the reload channel. **No daemon restart.**
+>
+> Two things this command will not let you do by accident: the account must
+> be a positive integer (routing is per account, never global), and the
+> account-wide catch-all requires the explicit `--account-wide` confirmation.
+> There is **no config key that sets the routing mode** — the DB row is the
+> only source of truth, and this command is the only thing in the package
+> that writes it.
+>
+> **If you see handlers registered but never called**, and the row in
+> `tg_update_routing` really does say `act_on`: check that a **consumer** is
+> running (`teleframe:daemon` or `teleframe:ingest`). A default-mode daemon
+> drains the bus on every rotation, so a registered handler plus an armed
+> route is still inert with nothing consuming `tg:stream:updates`.
 
 Wiring pinned by `tests/Ingest/MirrorIngesterFactoryRoutingCacheTest.php`
 (cache wins over a flipped DB underneath the already-built seam; `refresh()`

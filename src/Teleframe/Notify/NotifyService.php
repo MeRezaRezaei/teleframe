@@ -219,7 +219,14 @@ final class NotifyService
         }
         $def = $rows[$topic];
 
-        $chat = $def->chat();
+        // The job's OWN target wins over the topic row. `target` is written by
+        // every producer (PendingNotify::to()/chat(), enqueue()) and carried
+        // on the wire by both async drivers, but until now NOTHING read it:
+        // a per-send `->to($chat, $threadId)` override was silently ignored
+        // and the notification landed in the registry row's chat/topic — no
+        // exception, no log line. The registry stays the FALLBACK for a job
+        // that carries no target of its own.
+        $chat = $this->targetChat($job) ?? $def->chat();
         if ($chat === null || $chat === '') {
             throw new NotifyException('unknown topic "'.$topic.'" — no target chat on the topic row or the send');
         }
@@ -246,7 +253,7 @@ final class NotifyService
         try {
             $receipt = $this->sender->sendWithReceipt($text, [
                 'chat' => $chat,
-                'thread_id' => $def->threadId(),
+                'thread_id' => $this->targetThread($job) ?? $def->threadId(),
             ], $attachment);
         } catch (Throwable $e) {
             $this->logger?->error('notify send failed', [
@@ -282,6 +289,31 @@ final class NotifyService
                 unlink($path);
             }
         }
+    }
+
+    /**
+     * The chat THIS job asked for, or null when it asked for none.
+     *
+     * `target` is the design's {chat: int|string, thread_id: ?int}. A shape
+     * the job does not carry a usable chat in (absent key, null, '', a
+     * non-scalar) answers null so the caller falls back to the topic row
+     * rather than dialling a nonsense peer.
+     */
+    private function targetChat(NotificationJob $job): int|string|null
+    {
+        $target = $job->target ?? [];
+        $chat = $target['chat'] ?? null;
+
+        return is_int($chat) || (is_string($chat) && $chat !== '') ? $chat : null;
+    }
+
+    /** The forum thread THIS job asked for, or null. Thread 0 / null is "no thread". */
+    private function targetThread(NotificationJob $job): ?int
+    {
+        $target = $job->target ?? [];
+        $thread = $target['thread_id'] ?? null;
+
+        return is_int($thread) && $thread > 0 ? $thread : null;
     }
 
     /** The registry behind the facade — topics() powers `teleframe:notify topics`. */

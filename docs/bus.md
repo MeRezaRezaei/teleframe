@@ -25,6 +25,34 @@ All producers append to one stream (`StreamSchema::STREAM`):
 | `RELOAD_CHANNEL` | `tg:bus:reload` | route-reload pub/sub channel |
 | `ROUTES_KEY` | `tg:bus:routes` | hash-backed route table |
 
+### Both streams are bounded — they are buffers, not archives
+
+`XADD` always carries an approximate trim:
+
+| Stream | Cap | Constant |
+| --- | --- | --- |
+| `tg:stream:updates` | ~50,000 entries | `RedisStreamSink::DEFAULT_MAXLEN` |
+| `tg:stream:dead-letter` | 10,000 entries | `IngestConsumer::DL_MAXLEN` |
+
+The trim is `MAXLEN ~` (approximate), which is O(1) and does not scan. The
+strikes hash (`tg:bus:strikes`) no longer gains a permanent field per
+successful entry either. There was a time when nothing was trimmed and
+Redis grew until it OOMed; that is fixed, and the consequence for you is that
+**anything older than roughly 50k entries in the update stream is gone**.
+Postgres is the truth — do not treat the stream as update history. The dead
+letter stream is capped the same way, so if you are replaying it, do it in
+batches.
+
+### Reclaim and replay are real, not in-memory-only
+
+`LaravelRedisAdapter` implements `xpending`, `xautoclaim`, `xrange`, `xdel`
+and `hdel`, and `xadd` accepts `['maxlen' => N]`. That is what makes three
+things work against a **real** Redis rather than only against the in-memory
+test double: reclaiming a crashed consumer's in-flight entries
+(`xpending` + `xautoclaim`), replaying the dead-letter stream (`xrange` /
+`xdel`), and the ops dead-letter view. If a doc or a dashboard told you these
+were unsupported, that is the pre-change shape.
+
 Stream entry fields (canonical triple, byte-stable):
 
 ```
@@ -85,6 +113,17 @@ php artisan teleframe:ingest --max=500 # loop, stop after 500 batches
 
 Idle batches back off 100ms. Exit 0 always; batch counts per line.
 
+> **`teleframe:ingest` creates the consumer group itself.** It calls
+> `IngestConsumer::ensureGroup()` at startup, which issues
+> `XGROUP CREATE … MKSTREAM` and treats `BUSYGROUP` as success. `MKSTREAM`
+> creates the stream too, so a first run needs no publisher to have run
+> first. This used to be missing: the documented separate-process deployment
+> (poll in one place, ingest in another) died on its **first batch** with
+> `NOGROUP No such key 'tg:stream:updates' or consumer group not found`, and
+> the only workaround was a hand-run `XGROUP ADD`. It is now one method, so
+> the ingest command and the daemon cannot drift apart again. If you still
+> see `NOGROUP`, you are on a build from before that change.
+
 ## Daemon (multi-account supervisor)
 
 `Daemon` supervises `AccountWorker`s round-robin, one time slice
@@ -103,6 +142,26 @@ account cannot starve the rest:
   failure count; when EVERY account has climbed the whole ladder the
   daemon exits 1 — the init system owns revival;
 - SIGTERM / SIGINT (pcntl-guarded) → graceful stop → exit 0.
+
+The daemon's `teleframe:daemon` wrapper **drains the bus on every rotation in
+its default mode**, not only under `--ingest-only`; the drain used to be
+reachable only from the ingest-only path, so a default-mode daemon produced
+updates and consumed none while the process looked healthy. The proof line is
+`[bus] drained N entries (M forwarded)`; a failure is contained and reported
+as `[bus] drain failed: …` without taking the daemon down.
+
+> **A revoked auth key stops the daemon; it does not spin it.** An
+> `AuthKeyException` from the poll path is **terminal**, rethrown by name
+> rather than retried. It used to be treated as transient, which meant
+> `pollUser()` sat at its 2-second backoff floor forever with no exception,
+> no log line and no logger in that class — and the daemon then printed an
+> unconditional `Daemon stopped.` and exited `1`, so a systemd/docker
+> `Restart=always` turned it into an unbounded restart loop. Now the daemon
+> prints the per-account errors, tells you to re-run
+> `php artisan teleframe:login` for the account it names, and prints
+> `Daemon stopped.` **only on a clean exit**. Under an always-restart policy
+> the process will still come back — fix the session first, do not add
+> backoff to hide it.
 
 The daemon itself contains **no redis**: workers emit through the sink
 they are handed, so bus wiring belongs to the bootstrap. The account

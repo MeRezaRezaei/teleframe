@@ -14,6 +14,102 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > sit *below* `[1.3.0]`, which meant the newest work in the repository —
 > including the supervisor — was invisible to anyone reading top-down.
 
+### Fixed — first-release: three integrations were wired but inert, and one lost data
+
+`b0d05c53`. A host installing this package and pointing it at Redis, RabbitMQ
+and Temporal got green health signals and a system that did nothing. Every
+finding was confirmed against the shipped code and carries a test.
+
+**Distribution — a production install could not have worked**
+- `temporal/sdk` moved from `require-dev` to `require`. After
+  `composer install --no-dev` the SDK did not exist, so every Temporal path
+  was unreachable. **Do not `composer require temporal/sdk` yourself.**
+- `archive.exclude` no longer drops `/bin` wholesale — the dev scripts are
+  excluded individually, but **`bin/teleframe-worker` ships**, because it is
+  the only way to serve a tick.
+- `ext-amqp` is now declared in `suggest`: the hard requirement of the tstore
+  and notify RabbitMQ drivers, which refuse to arm without it.
+
+**Temporal — schedules armed, nothing executed, in total silence**
+- `TELEFRAME_TEMPORAL_TASK_QUEUE` is the one operator-facing task-queue knob,
+  resolved on the serve side by the worker and on the arm side by all four
+  publishers via `TemporalSchedulePublisher::defaultTaskQueue()`. Precedence
+  on the worker: `--task-queue` flag → env var → `'default'`. The worker
+  prints which it used and warns to compare it against the queue the arm
+  command reported — a worker on the wrong queue blocks forever with no
+  error.
+- `tstore` and `notify` no longer hardcode `'default'`; all four seams
+  (`tstore`, `notify`, `app`, `store.backup`) share one default and cannot
+  split across queues behind one worker.
+
+**RabbitMQ — a transient failure destroyed the file and the job**
+- `tstore.upload` acks **last**, after a durable disposition: a bounded
+  requeue (`MAX_ATTEMPTS` 3) then the real `tstore.upload.dl` dead-letter
+  queue. The temp file is unlinked only after a **successful** upload, so a
+  failed upload leaves it for the retry instead of deleting the only copy.
+- The notify adapter reconnects on a broker restart, and logs and parks
+  dead-lettered jobs.
+- `teleframe.notify.amqp.user` / `.password` no longer default to
+  `guest`/`guest`; the notify path runs the same `assertUsableIdentity()`
+  guard as the store path, so stock credentials against a **remote** broker
+  are refused.
+- `queue=auto` on notify now tries **RabbitMQ before the Laravel host queue**
+  when a broker host is configured.
+- Nine new, genuinely-read keys: `teleframe.tstore.amqp.{heartbeat,
+  connect_timeout, read_timeout, write_timeout,
+  publish_retry_budget_seconds}` and `teleframe.notify.amqp.{heartbeat,
+  connect_timeout, read_timeout, write_timeout}`. The declared surface is
+  160 keys / 150 READ.
+
+**Redis — the daemon produced updates and consumed nothing**
+- `teleframe:daemon` drains the bus on **every rotation in its default
+  mode**, not only under `--ingest-only`. The drain logs
+  `[bus] drained N entries (M forwarded)`; a failure logs
+  `[bus] drain failed: …` and cannot take the daemon down.
+- `teleframe:ingest` creates the Redis consumer group itself
+  (`XGROUP CREATE … MKSTREAM`, `BUSYGROUP`-tolerant). A fresh Redis no longer
+  dies on its first batch with `NOGROUP`.
+- `LaravelRedisAdapter` gained `xpending`, `xautoclaim`, `xrange`, `xdel`,
+  `hdel` and `xadd(..., ['maxlen' => N])`, so consumer-crash reclaim,
+  dead-letter replay and the ops dead-letter view work against a real Redis
+  rather than only on the in-memory double.
+- The update stream is bounded (`RedisStreamSink::DEFAULT_MAXLEN` = 50,000,
+  approximate `MAXLEN ~`) and the dead-letter stream at 10,000. The strikes
+  hash no longer grows per successful entry.
+
+**Routing and sessions**
+- **Added `teleframe:routing <account>`** — the write path that turns
+  `act_on` on, and therefore the only reason `onMessage` handlers can fire
+  at all. `account` is a required argument; `--mode=act_on` is the default,
+  with `--peer`, `--peer-id`, `--account-wide`, `--priority`, `--dry-run`.
+  Nothing previously in the package could write `MODE_ACT_ON`, and there is
+  **no config key that sets the routing mode**.
+- **A revoked auth key is now terminal.** It used to be treated as transient,
+  so `pollUser()` spun at 2 s per iteration forever with no output and the
+  daemon printed an unconditional `Daemon stopped.` and exited `1` — an
+  unbounded restart loop under any `Restart=always` policy. It now rethrows
+  by name, the daemon prints the per-account errors and tells the operator to
+  re-run `teleframe:login`, and `Daemon stopped.` is printed only on a clean
+  exit. **Note for operators on a restart-always policy: the process will
+  still be restarted; fix the session rather than adding backoff.**
+- The daemon gained a default session resolver (bound via `bindIf`, so a host
+  binding its own still wins), so a host whose accounts live in the database
+  no longer has every row skipped.
+- `teleframe:doctor` gained `--account=` to probe a **stored**
+  `telegram_accounts.id` session instead of the throwaway key it always used
+  (which went green for a revoked session), and a bounded Redis/bus probe
+  reporting `PING`, `XLEN tg:stream:updates`, whether consumer group
+  `teleclient` exists, and the dead-letter size. A missing group is a
+  `FINDING`, not a pass. `--bus-timeout=` bounds each call.
+- `teleframe:backup status` now **fails** when the newest manifest is older
+  than `teleframe.backup.max_age_hours` (default 24 h), or when there is no
+  manifest at all — a backup that stopped running is no longer undetectable.
+  `prune` prints a loud **console** warning when it runs without its Redis
+  lock (that combination could delete an in-flight backup's chunks), since a
+  PSR-3 warning alone was swallowed by the `NullLogger` default. Keyless
+  `verify` now prints the `corrupt` count on both paths.
+
+
 ### Added
 - **A Temporal worker, so an armed schedule is a job that runs and not a green
   line.** `SdkTemporalScheduleClient` arms a real server-side Temporal schedule

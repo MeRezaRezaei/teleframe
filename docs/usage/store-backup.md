@@ -114,9 +114,15 @@ the newest N backup runs in the bucket and deletes the rest (`0` = delete all).
 **Config** (`teleframe.tstore.*`, env `TELEFRAME_TSTORE_*`): `account_id`
 (required for real use; the MTProto account whose dialogs host the buckets),
 `passphrase`, `bucket_prefix` (default `teleframe-store:`), `cache`/`cache_ttl_seconds`/
-`cache_max_bytes`, `premium`, `queue` (`sync` inline default | `amqp`; in
-non-dev environments AMQP must carry explicit `TELEFRAME_TSTORE_AMQP_USER/PASSWORD` —
-guest/guest must never reach production).
+`cache_max_bytes`, `premium`, `queue` (`sync` inline default | `amqp`; `amqp`
+defers uploads to `teleframe:tstore work` on the durable `tstore.upload`
+queue, with bounded requeue then the real `tstore.upload.dl` dead-letter
+queue, and the source temp file unlinked only after a **successful** upload),
+and `amqp.{host,port,vhost,user,password,heartbeat,connect_timeout,read_timeout,write_timeout,publish_retry_budget_seconds}`.
+`amqp.user`/`amqp.password` default to **empty**, which is *treated* as
+`guest`/`guest` at the dial — and that stock pair is now **refused against
+any non-loopback broker** by name. In non-dev environments AMQP must carry
+explicit `TELEFRAME_TSTORE_AMQP_USER/PASSWORD`.
 
 Unconfigured (no `account_id`): service resolves with a memory index + sync
 queue; scaffolding commands (`buckets`…) work, and `put`/`get` throw on first

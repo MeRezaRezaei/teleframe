@@ -55,7 +55,9 @@ be a green run by accident.
   boots with that published config in place;
 - `teleframe:doctor` *terminates* and fails loudly non-interactively — a hang
   is a distinct failure from an error;
-- `php artisan list` carries all 20 `teleframe:*` commands;
+- `php artisan list` carries the gate's 20 expected `teleframe:*` commands
+  (a deliberate subset — the gate does not assert `teleframe:notify`,
+  `teleframe:tstore` or `teleframe:routing`);
 - all six facades **resolve, are callable, throw on first real transport use,
   and never silently drop** (below).
 
@@ -130,12 +132,23 @@ do for them**, in the order they hit it.
    post-install state instead of re-discovering this.
 
 7. **Decide the queue driver for Notify.** `teleframe.notify.queue` defaults to
-   `"auto"`, which takes the host's own Laravel queue unless it is literally
-   `sync`. A stock Laravel 13 app is `QUEUE_CONNECTION=database`, i.e. async —
-   which is the correct default (a notification must not block a web request)
-   but means the *delivery* happens in a worker, so a Notify failure surfaces
-   in `failed_jobs`, not at the call site. Set it explicitly
-   (`sync` / `laravel` / `amqp` / `throw`) rather than inheriting `auto`.
+   `"auto"`, and `auto` now tries **RabbitMQ before the host's own Laravel
+   queue**: it picks the AMQP driver when `ext-amqp` is loaded *and* a broker
+   host is configured, then falls back to the host queue, then to inline
+   `sync`. (It used to prefer the Laravel queue, so configuring a broker
+   silently did nothing.) A stock Laravel 13 app is
+   `QUEUE_CONNECTION=database`, i.e. async — which is the correct default (a
+   notification must not block a web request) but means the *delivery* happens
+   in a worker, so a Notify failure surfaces in `failed_jobs`, not at the call
+   site. Once you have decided, set it explicitly (`sync` / `laravel` /
+   `amqp`) rather than inheriting `auto`, and confirm what resolved with
+   `teleframe:notify work`.
+
+   If you do use `amqp`, note the credential guard: `amqp.user` and
+   `amqp.password` default to **empty**, which is treated as `guest`/`guest`
+   at the dial, and that stock pair is **refused against any non-loopback
+   broker** — loudly, by name. Set `TELEFRAME_NOTIFY_AMQP_USER` /
+   `TELEFRAME_NOTIFY_AMQP_PASSWORD` to a dedicated broker identity.
 
 8. **Bring up Redis and start a process for updates to arrive at all.** The
    bus (`tg:stream:updates`, consumer group `teleclient`) is Redis-backed and
@@ -143,6 +156,28 @@ do for them**, in the order they hit it.
    in a separate process, under a supervisor. No facade call starts a
    listener, and no facade call is the thing that makes updates arrive — a
    host that only wires handlers receives nothing until a process runs.
+   `teleframe:ingest` creates the consumer group itself
+   (`XGROUP CREATE … MKSTREAM`), so a fresh Redis needs no manual
+   `XGROUP ADD`.
+
+9. **If you turn on `teleframe.*.schedules = temporal`, set
+   `TELEFRAME_TEMPORAL_TASK_QUEUE` and run a worker.** `temporal/sdk` is in
+   `require`, so the SDK is present after a plain `composer require`; the SDK
+   is not the missing piece, a **polling worker** is. All four schedule seams
+   (`notify`, `tstore`, `app`, `store.backup`) share one task-queue default
+   read from that one env var, and `bin/teleframe-worker` **ships in the dist
+   tarball** (you do not copy it in). A worker on a different queue than the
+   one the schedules were armed on **blocks forever with no error** — so set
+   the variable for both processes and compare the queue the worker prints
+   against the queue your arm command reported. See
+   [integration.md §6.6](integration.md).
+
+10. **`onMessage`/`observe()` handlers need one opt-in row before they
+    fire.** The dispatch default is `store_only`, and the only thing in the
+    package that writes the `act_on` row is
+    `php artisan teleframe:routing <account>`. Without it your handlers are
+    registered, healthy, and never called. See
+    [handlers.md §6](../handlers.md).
 
 ---
 

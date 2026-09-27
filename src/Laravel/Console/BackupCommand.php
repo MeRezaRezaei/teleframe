@@ -41,6 +41,13 @@ final class BackupCommand extends Command
 
     private const ACTIONS = ['run', 'restore', 'verify', 'status', 'prune'];
 
+    /**
+     * Default staleness bound in HOURS when teleframe.backup.max_age_hours
+     * is absent: a day. A daily backup that misses one cycle is a red
+     * status, which is the point — the bound is a SLA, not a warning.
+     */
+    public const DEFAULT_MAX_AGE_HOURS = 24;
+
     protected $signature = 'teleframe:backup
         {action : run|restore|verify|status|prune}
         {--set=default : Backup set id (key under teleframe.backup.sets)}
@@ -215,11 +222,12 @@ final class BackupCommand extends Command
 
         $result = Verifier::verify($vault, $sample);
         $this->line(sprintf(
-            'verify set=%s {checked:%d, ok:%d, missing:%d}',
+            'verify set=%s {checked:%d, ok:%d, missing:%d, corrupt:%d}',
             $setId,
             $result['checked'],
             $result['ok'],
             $result['missing'],
+            $result['corrupt'],
         ));
 
         return $result['missing'] > 0 || $result['ok'] < $result['checked'] ? self::FAILURE : self::SUCCESS;
@@ -245,21 +253,53 @@ final class BackupCommand extends Command
         $keepHashes = $manifest['chunk_hashes'] ?? [];
         $keepHashes = is_array($keepHashes) ? array_values(array_filter($keepHashes, 'is_string')) : [];
 
-        $stats = Pruner::prune($vault, $keepHashes);
+        $stats = Pruner::pruneReportingLock($vault, $keepHashes);
+        $prune = $stats['stats'];
 
-        $this->line(sprintf('prune set=%s {scanned:%d, pruned:%d}', $setId, $stats['scanned'], $stats['pruned']));
+        // The Redis-unavailable degradation PROCEEDS WITHOUT the LOCK, which
+        // is exactly the race the lock exists to prevent: chunks an in-flight
+        // backup is still uploading can be deleted, the next manifest keeps
+        // referencing them, and that set can never be restored. It used to
+        // reach the operator through a PSR-3 warning alone — and the engine
+        // binds NullLogger by default, so in production the prune printed a
+        // clean success line and said nothing. Printed HERE, on the console,
+        // with the same $this->warn convention the volatile-vault warning
+        // above uses: no logger required, so it cannot be silenced.
+        if ($stats['lock']['unavailable']) {
+            $this->warn(sprintf(
+                'WARNING: prune set=%s ran WITHOUT the lock (Redis unavailable) — an in-flight backup may now reference deleted chunks.',
+                $setId,
+            ));
+        }
+
+        $this->line(sprintf('prune set=%s {scanned:%d, pruned:%d}', $setId, $prune['scanned'], $prune['pruned']));
 
         return self::SUCCESS;
     }
 
+    /**
+     * Staleness, not inventory. `status` used to print the manifest's
+     * `created` and then return SUCCESS unconditionally — nothing in the
+     * codebase compared that timestamp to now, so a cron that had been
+     * failing for months produced no line, no exit code, and never even
+     * reached the NullLogger default. A backup that is not being taken is
+     * the failure nobody notices, so age is now evaluated and exceeds the
+     * bound -> FAILURE, with the age printed so the operator sees WHY.
+     */
     private function statusAction(string $setId): int
     {
         $manifest = $this->vault($setId)->getLatestManifest();
 
         if ($manifest === null) {
             $this->line(sprintf('status set=%s: no manifest yet (run first)', $setId));
+            $this->error(sprintf(
+                'STALE: set=%s has NO manifest at all — no backup has ever been written for it, so there is nothing to restore. '
+                .'Either this set has never been run or every run failed. A set with no backup is not a healthy set, so status '
+                .'fails rather than reporting a green no-manifest.',
+                $setId,
+            ));
 
-            return self::SUCCESS;
+            return self::FAILURE;
         }
 
         $entries = $manifest['files'] ?? null;
@@ -275,16 +315,61 @@ final class BackupCommand extends Command
 
         $created = is_string($manifest['created'] ?? null) ? (string) $manifest['created'] : 'unknown';
 
+        // gmdate('c') by BackupRunner:220, so an ISO-8601 instant. strtotime
+        // keeps this regex-free like the rest of the backup module.
+        $createdAt = $created === 'unknown' ? false : strtotime($created);
+        $ageHours = $createdAt === false ? null : (int) floor(max(0, time() - $createdAt) / 3600);
+
+        $maxAgeHours = $this->maxAgeHours();
+
         $this->line(sprintf(
-            'status set=%s {files:%d, bytes:%d, chunks:%d, created:%s}',
+            'status set=%s {files:%d, bytes:%d, chunks:%d, created:%s, age_hours:%s, max_age_hours:%d}',
             $setId,
             count($entries),
             $bytes,
             $chunks,
             $created,
+            $ageHours === null ? 'unknown' : (string) $ageHours,
+            $maxAgeHours,
         ));
 
+        if ($ageHours === null) {
+            $this->error(sprintf(
+                'STALE: set=%s manifest has no readable `created` timestamp (%s), so its freshness cannot be proven. '
+                .'An unprovable backup is treated as a stale one.',
+                $setId,
+                $created,
+            ));
+
+            return self::FAILURE;
+        }
+
+        if ($ageHours > $maxAgeHours) {
+            $this->error(sprintf(
+                'STALE: the newest manifest for set=%s is %d h old, over the %d h bound (teleframe.backup.max_age_hours). '
+                .'The backup is not being refreshed — every age above the bound means the run is failing or not scheduled.',
+                $setId,
+                $ageHours,
+                $maxAgeHours,
+            ));
+
+            return self::FAILURE;
+        }
+
         return self::SUCCESS;
+    }
+
+    /**
+     * The staleness bound in HOURS. Read defensively: the shipped default
+     * (24) is applied when the key is absent, so a host that never
+     * published the key still gets the check rather than an unconfigured
+     * "0 = everything is stale".
+     */
+    private function maxAgeHours(): int
+    {
+        $configured = $this->getLaravel()->make('config')->get('teleframe.backup.max_age_hours', self::DEFAULT_MAX_AGE_HOURS);
+
+        return max(0, (int) $configured);
     }
 
     private function vault(string $setId): VaultInterface

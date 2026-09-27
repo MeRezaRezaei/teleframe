@@ -105,6 +105,23 @@ final class UserScopeTransport implements NotificationTransportContract
     /** The Bot-API methods this transport knows how to carry. */
     private const CARRIED = ['sendMessage' => true, 'sendDocument' => true];
 
+    /**
+     * How long an `random_id` stays bound to one wire shape after a FAILED
+     * dial, so a retry of the same logical send reuses it. Bounded on
+     * purpose: without a bound, two genuinely different sends that happen to
+     * be byte-identical would collide on one `random_id` and Telegram would
+     * dedup the second away. 120s comfortably covers a queue retry cycle
+     * (both drivers re-publish immediately) while staying well inside the
+     * interval in which a human re-typing the same text is plausible.
+     */
+    private const RANDOM_ID_WINDOW = 120;
+
+    /** @var array<string, array{id: int, at: int}> wire fingerprint => memoised `random_id` */
+    private array $randomIds = [];
+
+    /** @var (Closure(): int)|null */
+    private readonly ?Closure $now;
+
     /** @var (Closure(): mixed)|null */
     private readonly ?Closure $scopeResolver;
 
@@ -128,16 +145,21 @@ final class UserScopeTransport implements NotificationTransportContract
      * @param  callable(mixed): mixed|null  $peerResolver  (chat id|@username) => InputPeer array
      * @param  callable(string, string, string): mixed|null  $uploader  (path, mime, name) => InputMedia array
      * @param  LoggerInterface|null  $logger  failures logged at error and ALWAYS rethrown
+     * @param  callable(): int|null  $now  unix clock seam (default time()), bounds the `random_id` memo
      */
     public function __construct(
         ?callable $scopeResolver = null,
         ?callable $peerResolver = null,
         ?callable $uploader = null,
         private readonly ?LoggerInterface $logger = null,
+        ?callable $now = null,
     ) {
         $this->scopeResolver = $scopeResolver === null ? null : Closure::fromCallable($scopeResolver);
         $this->peerResolver = $peerResolver === null ? null : Closure::fromCallable($peerResolver);
         $this->uploader = $uploader === null ? null : Closure::fromCallable($uploader);
+        $this->now = $now === null
+            ? null
+            : Closure::fromCallable($now);
     }
 
     /**
@@ -236,7 +258,7 @@ final class UserScopeTransport implements NotificationTransportContract
         $wire = [
             'peer' => $this->peer($params['chat_id'] ?? null),
             'message' => (string) ($params['text'] ?? ''),
-            'random_id' => random_int(1, PHP_INT_MAX),
+            'random_id' => $this->randomId($params),
         ];
 
         $thread = $params['message_thread_id'] ?? null;
@@ -250,7 +272,7 @@ final class UserScopeTransport implements NotificationTransportContract
             $wire['entities'] = array_values($entities);
         }
 
-        return $this->dial($scope, 'messages.sendMessage', $wire);
+        return $this->dial($scope, 'messages.sendMessage', $params, $wire);
     }
 
     /**
@@ -282,12 +304,12 @@ final class UserScopeTransport implements NotificationTransportContract
             throw new NotifyException('teleframe.notify: the MTProto uploader seam returned no media — refusing the attachment send.');
         }
 
-        return $this->dial($scope, 'messages.sendMedia', [
+        return $this->dial($scope, 'messages.sendMedia', $params, [
             'peer' => $this->peer($params['chat_id'] ?? null),
             'reply_to' => $this->replyTo($params['message_thread_id'] ?? null),
             'media' => $media,
             'message' => (string) ($params['caption'] ?? ''),
-            'random_id' => random_int(1, PHP_INT_MAX),
+            'random_id' => $this->randomId($params),
         ]);
     }
 
@@ -370,19 +392,70 @@ final class UserScopeTransport implements NotificationTransportContract
     }
 
     /**
+     * The `random_id` for one send — MTProto's DEDUP KEY, and therefore
+     * the one field that makes a retry idempotent.
+     *
+     * It used to be `random_int(...)` regenerated inside sendMessage()/
+     * sendDocument(), so every attempt the rate-limit policy made re-dialled
+     * with a FRESH id. A retry after an ambiguous failure (delivered, reply
+     * lost — a dropped socket, a rate limit honoured mid-send) therefore
+     * POSTED THE SAME MESSAGE TWICE, silently: Telegram had no way to
+     * recognise the second copy as a duplicate.
+     *
+     * WHY IT IS MEMOISED PER WIRE SHAPE, NOT DERIVED FROM THE JOB ID.
+     * This transport never sees a job id — it is handed Bot-API params by
+     * `NotificationSender` — so the attempt-set can only be identified by
+     * the shape of the send itself. Two consequences follow, and both are
+     * the safe direction:
+     *
+     *  - a RETRY (same peer, text, thread, media — RateLimitPolicy re-issues
+     *    byte-identical `$params`) reuses the id, so the server dedups the
+     *    second attempt into the first instead of posting a duplicate;
+     *  - two DIFFERENT sends differ in the fingerprint, so they can never
+     *    collide. The only way an id is reused by a distinct send is a
+     *    byte-identical one arriving within RANDOM_ID_WINDOW of a FAILED
+     *    attempt (successes clear the memo, see dial()) — which is the
+     *    dedup window a retry needs, bounded so a later human re-send is
+     *    never swallowed.
+     */
+    private function randomId(array $params): int
+    {
+        $fingerprint = md5(serialize($params));
+        $now = ($this->now ?? static fn (): int => time())();
+
+        $memo = $this->randomIds[$fingerprint] ?? null;
+        if ($memo !== null && ($now - $memo['at']) <= self::RANDOM_ID_WINDOW) {
+            $this->randomIds[$fingerprint] = ['id' => $memo['id'], 'at' => $now];
+
+            return $memo['id'];
+        }
+
+        $id = random_int(1, PHP_INT_MAX);
+        $this->randomIds[$fingerprint] = ['id' => $id, 'at' => $now];
+
+        return $id;
+    }
+
+    /**
      * One MTProto call through the resolved scope, whose usability
      * `call()` already checked once up front. Transport failures are logged
      * at error and ALWAYS rethrown — logging never swallows (AGENTS.md),
      * and `RateLimitPolicy` upstream is what turns the rate-limit ones into
      * honoured waits.
      *
-     * @param  array<string, mixed>  $params
+     * A DELIVERED send releases its memoised `random_id` (see randomId()):
+     * the send succeeded, so the next byte-identical send is a NEW message
+     * and must not inherit the previous one's dedup key.
+     *
+     * @param  array<string, mixed>  $params  the Bot-API params the call came in with (the retry fingerprint)
+     * @param  array<string, mixed>  $wire  the translated MTProto request
      * @return array<string, mixed>
      */
-    private function dial(object $scope, string $method, array $params): array
+    private function dial(object $scope, string $method, array $params, array $wire): array
     {
         try {
-            $result = $scope->call($method, $params);
+            $result = $scope->call($method, $wire);
+            unset($this->randomIds[md5(serialize($params))]);
 
             return is_array($result) ? $result : [];
         } catch (Throwable $e) {

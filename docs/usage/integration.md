@@ -22,15 +22,19 @@ composer require merezarezaei/teleframe
 ```
 
 > **What a dist install actually contains.** `composer.json`'s
-> `archive.exclude` drops `/docs`, `/tests`, `/bin`, `/examples`,
-> `/bootstrap` and `/storage`. Every path this guide names under `bin/` or
-> `docs/` is therefore a **repo working copy** path, not something you will
-> find in `vendor/merezarezaei/teleframe/`. What ships is `src/` plus the
-> packaged `schema/` TL sources — and `src/Schema/` is deliberately *not*
-> excluded, because the TL layer, the method artefacts, the NF5 mirror
-> catalogue (`src/Schema/schema/mirror-catalog.json`) and the migrations are
-> the package. Nothing under `docs/` is read at runtime: the mirror
-> catalogue used to live at
+> `archive.exclude` drops `/docs`, `/tests`, `/examples`, `/bootstrap` and
+> `/storage`. Every path this guide names under `docs/` is therefore a
+> **repo working copy** path, not something you will find in
+> `vendor/merezarezaei/teleframe/`. `bin/` is **not** dropped wholesale: the
+> dev scripts are excluded one by one, but **`bin/teleframe-worker` ships**,
+> because it is the only way to serve a Temporal tick — so
+> `vendor/merezarezaei/teleframe/bin/teleframe-worker` is present in a dist
+> install and you do not copy it in from a repo checkout. What ships is
+> `src/` plus the packaged `schema/` TL sources — and `src/Schema/` is
+> deliberately *not* excluded, because the TL layer, the method artefacts,
+> the NF5 mirror catalogue (`src/Schema/schema/mirror-catalog.json`) and the
+> migrations are the package. Nothing under `docs/` is read at runtime: the
+> mirror catalogue used to live at
 > `docs/superpowers/specs/2026-09-11-telegram-mirror-catalog.json` and was
 > therefore absent from every dist install, which broke the whole NF5
 > ingest path at the first update while `tl()` kept working.
@@ -63,10 +67,13 @@ MTProto key handshake; a stock `php:8.3-cli` image does not ship either and
 
 Three more extensions are **not** in `require` because the features that need
 them are opt-in, and each one fails loudly at the point of use rather than at
-install: `ext-amqp` (`teleframe.tstore.queue=amqp` and
-`teleframe.notify.queue=amqp` — see §2.2 for the second one's real state),
-`ext-redis` (only if you set `teleframe.bus.redis_client=phpredis`; the
-default `predis` is pure PHP), and `pcntl` (signal handling in
+install. `ext-amqp` is the exception: it is now **declared in `suggest`** —
+*"Pecl AMQP - required by the tstore and notify RabbitMQ queue drivers.
+Without it those two drivers refuse to arm."* Set
+`teleframe.tstore.queue=amqp` or `teleframe.notify.queue=amqp` and you owe
+yourself `ext-amqp`; leave both alone and you owe it nothing. Also not in
+`require`: `ext-redis` (only if you set `teleframe.bus.redis_client=phpredis`;
+the default `predis` is pure PHP), and `pcntl` (signal handling in
 `teleframe:ingest` / `teleframe:supervise`; without it those loops warn
 instead of trapping SIGTERM).
 
@@ -76,7 +83,15 @@ From `composer.json` `require` (non-extension):
 
 `centrifugal/phpcent ^6.0`, `laravel/framework ^13.0`,
 `phpseclib/phpseclib ^3.0`, `psr/log ^3.0`,
-`spatie/laravel-data ^4.0`, `vlucas/phpdotenv ^5.6`.
+`spatie/laravel-data ^4.0`, **`temporal/sdk ^2.19`**,
+`vlucas/phpdotenv ^5.6`.
+
+> **`temporal/sdk` is in `require`, not `require-dev`.** It used to be a dev
+> dependency, which meant `composer install --no-dev` produced an install with
+> no SDK and every Temporal path unreachable. It now installs with the
+> package, so you do **not** run `composer require temporal/sdk` yourself and
+> you never need to check whether the SDK is present. The one thing you still
+> need is a **reachable Temporal server** — see §6.6.
 
 > **`predis/predis ^3.6` is *not* in `require`.** It is in `require-dev` and
 > in `suggest`. That matters because `teleframe.bus.redis_client` defaults to
@@ -272,6 +287,7 @@ provider merges under, so editing a published file takes effect.
 | `backup.account` | `env('TELEFRAME_BACKUP_ACCOUNT')` = `null` | The `daemon.accounts` `account_id` the `telegram` driver resolves its session through. |
 | `backup.chunk_size` | `env('TELEFRAME_BACKUP_CHUNK_SIZE', 4194304)` | Content-addressed chunk split (4 MiB). |
 | `backup.sets` | one `default` set with `paths => []`, `excludes => []` | Each set lists `paths` (walked recursively) and substring `excludes`. **The runner refuses to upload with an empty `paths`.** |
+| `backup.max_age_hours` | `BackupCommand::DEFAULT_MAX_AGE_HOURS` = `24` | Staleness bound for `teleframe:backup status`. Read with a default, so it works undeclared, but publish it if you want a bound other than a day. A **daily** backup that misses one cycle is a red status, on purpose — see the note below. |
 | `tstore.account_id` | `(int) env('TELEFRAME_TSTORE_ACCOUNT', 0)` | The MTProto account whose dialogs host the store buckets. `0` = unconfigured ⇒ `put`/`get` throw. |
 | `tstore.passphrase` | `env('TELEFRAME_TSTORE_PASSPHRASE', '')` | Default object passphrase. `''` = raw mode by default. |
 | `tstore.cache` | `env('TELEFRAME_TSTORE_CACHE', 'memory')` | `memory` (in-heap TTL+LRU) or `minio` (path-style `127.0.0.1:9010`; degrades gracefully when down). |
@@ -280,8 +296,14 @@ provider merges under, so editing a published file takes effect.
 | `tstore.bucket_prefix` | `env('TELEFRAME_TSTORE_BUCKET_PREFIX', 'teleframe-store:')` | Channel title prefix used for classification. |
 | `tstore.premium` | `env('TELEFRAME_TSTORE_PREMIUM', false)` | Raises the 4 GiB manager caps. |
 | `tstore.queue` | `env('TELEFRAME_TSTORE_QUEUE', 'sync')` | `sync` (inline) or `amqp` (needs `ext-amqp` + a reachable broker; durable `tstore.upload`). `amqp` defers uploads to `teleframe:tstore work`. |
-| `tstore.amqp.*` | host `127.0.0.1`, port `5672`, vhost `/`, user `guest`, password `guest` | **Local-dev defaults only.** Non-dev hosts must set `TELEFRAME_TSTORE_AMQP_USER` / `..._PASSWORD` explicitly; `guest/guest` must never reach production. |
-| `tstore.schedules` | `env('TELEFRAME_TSTORE_SCHEDULES', 'null')` | `null` (off, the shipped default) or `temporal`. Read by `TeleframeServiceProvider`, which prefers a host-bound `RecurringScheduleClient` and otherwise refuses by name at resolve time without the optional `temporal/sdk`. Setting it does NOT arm anything by itself: arming is an explicit operator action, `teleframe:tstore schedules --install` (backup seam: `teleframe:tstore schedule --install`; notify: `teleframe:notify schedules --install`). Deliberate, so installing the package cannot start firing jobs. The task queue is the literal `default` (`tstore.schedules_task_queue` is deliberately NOT read: it is declared in no config file). |
+| `tstore.amqp.host` / `.port` / `.vhost` | `127.0.0.1` / `5672` / `/` | Broker address the `amqp` upload queue dials. |
+| `tstore.amqp.user` / `.password` | `''` / `''` — **empty, not `guest`/`guest`** | An empty value is *treated* as `guest`/`guest` at the dial, so nothing is hidden — but the pair is now **refused** against any non-loopback host. `AmqpUploadQueue::assertUsableIdentity()` throws by name: *"refusing to dial the amqp upload queue at &lt;host&gt; with the stock guest/guest broker identity: anyone who can publish to tstore.upload could drive the worker."* Set `TELEFRAME_TSTORE_AMQP_USER` / `..._PASSWORD` for anything that is not a local broker. |
+| `tstore.amqp.heartbeat` | `env('TELEFRAME_TSTORE_AMQP_HEARTBEAT', 30)` | AMQP heartbeat interval, seconds. |
+| `tstore.amqp.connect_timeout` | `env('TELEFRAME_TSTORE_AMQP_CONNECT_TIMEOUT', 3.0)` | Dial timeout, seconds. Without socket-level timeouts a half-open connection reports itself as connected and is only discovered on the first write, at which point the publish blocks for the OS TCP timeout — the "RabbitMQ hung, the app is stuck" first-run experience. |
+| `tstore.amqp.read_timeout` | `env('TELEFRAME_TSTORE_AMQP_READ_TIMEOUT', 5.0)` | Read timeout, seconds. |
+| `tstore.amqp.write_timeout` | `env('TELEFRAME_TSTORE_AMQP_WRITE_TIMEOUT', 5.0)` | Write timeout, seconds. |
+| `tstore.amqp.publish_retry_budget_seconds` | `env('TELEFRAME_TSTORE_AMQP_PUBLISH_BUDGET', 5.0)` | Wall-clock budget for one publish to succeed or give up. |
+| `tstore.schedules` | `env('TELEFRAME_TSTORE_SCHEDULES', 'null')` | `null` (off, the shipped default) or `temporal`. Read by `TeleframeServiceProvider`, which prefers a host-bound `RecurringScheduleClient` and otherwise builds the package's own SDK-backed client from `schedules_dsn` + `schedules_namespace`; with neither it **refuses by name at resolve time** rather than degrading to `null`. Setting it does NOT arm anything by itself: arming is an explicit operator action, `teleframe:tstore schedules --install` (backup seam: `teleframe:tstore schedule --install`; notify: `teleframe:notify schedules --install`). Deliberate, so installing the package cannot start firing jobs. The task queue is **not** a key here — see §6.6. |
 | `tstore.schedules_dsn` | `env('TELEFRAME_TSTORE_TEMPORAL_DSN', '127.0.0.1:7233')` | Temporal DSN for the above. |
 | `tstore.schedules_namespace` | `env('TELEFRAME_TSTORE_TEMPORAL_NAMESPACE', 'default')` | Temporal accounting namespace handed to `TemporalClientResolver`. |
 | `tstore.listen` | `env('TELEFRAME_TSTORE_LISTEN', false)` | Live media indexing from data-channel updates. Off by default; `teleframe:tstore index` is the exact reconciliation path. |
@@ -297,9 +319,16 @@ provider merges under, so editing a published file takes effect.
 | `exceptions.enabled` | `env('TELEFRAME_NOTIFY_EXCEPTIONS', false)` | Bind to the host exception handler. **Off by default** — mailing every exception to a chat is an operator decision. |
 | `exceptions.level` | `env('TELEFRAME_NOTIFY_EXCEPTIONS_LEVEL', 'error')` | PSR-3 level at which exceptions are reported. |
 | `exceptions.topic` | `env('TELEFRAME_NOTIFY_EXCEPTIONS_TOPIC', '')` | Topic override; `''` = the level's topic. |
-| `queue` | `env('TELEFRAME_NOTIFY_QUEUE', 'sync')` | `sync` (inline, the shipped default — zero infra, correct ordering) is the **only working value**. `amqp` **throws**: the driver class exists in `src/Teleframe/Notify/AmqpNotificationQueue.php` but is not wired, and selecting it raises `RuntimeException('teleframe.notify.queue=amqp needs the wave-2 AmqpNotificationQueue (durable tframe.notify) — sync is the shipped default.')`. An unknown value throws too. |
-| `amqp.*` | host `127.0.0.1`, port `5672`, vhost `/`, user `guest`, password `guest` | Inert while `queue=amqp` throws. The keys are reserved, not live. |
-| `schedules` | `env('TELEFRAME_NOTIFY_SCHEDULES', 'null')` | `null` (probe only) or `temporal` (wave 2). The gap watchdog lands here. |
+| `queue` | `env('TELEFRAME_NOTIFY_QUEUE', 'auto')` | `auto` (the shipped default), `laravel`, `amqp` or `sync`; anything else throws. **`auto` tries RabbitMQ BEFORE the host queue**: it selects the AMQP driver when `ext-amqp` is loaded *and* a broker host is configured, and only then falls back to the host's own Laravel queue, and only then to inline `sync`. It used to prefer the Laravel queue, so configuring a broker silently did nothing. `teleframe:notify work` prints the resolved driver, and the same description is bound as `teleclient.notify.queue.report` so a health check can show you the same answer. |
+| `amqp.host` / `.port` / `.vhost` | `127.0.0.1` / `5672` / `/` | Broker address the notify AMQP driver dials. |
+| `amqp.user` / `.password` | `''` / `''` — **empty, not `guest`/`guest`** | Same guard as the store path: `NotifyServiceProvider` calls `AmqpUploadQueue::assertUsableIdentity()` before arming, so **stock credentials against a REMOTE broker are refused**, loudly and by name. Set `TELEFRAME_NOTIFY_AMQP_USER` / `..._PASSWORD` for anything that is not a local broker. |
+| `amqp.heartbeat` | `env('TELEFRAME_NOTIFY_AMQP_HEARTBEAT', 30)` | AMQP heartbeat interval, seconds. |
+| `amqp.connect_timeout` | `env('TELEFRAME_NOTIFY_AMQP_CONNECT_TIMEOUT', 3.0)` | Dial timeout, seconds. |
+| `amqp.read_timeout` | `env('TELEFRAME_NOTIFY_AMQP_READ_TIMEOUT', 5.0)` | Read timeout, seconds. |
+| `amqp.write_timeout` | `env('TELEFRAME_NOTIFY_AMQP_WRITE_TIMEOUT', 5.0)` | Write timeout, seconds. |
+| `queue_connection` / `queue_name` | `''` / `tframe.notify` | Only used by the `laravel` driver. `''` follows the host's `queue.default`. |
+| `queue_fallback` | `env('TELEFRAME_NOTIFY_QUEUE_FALLBACK', 'sync')` | What `auto` does when the host has **no** async transport: `sync` keeps notifications working (inline, plus a one-shot warning naming this key) or `throw` for a strict opt-in. |
+| `schedules` | `env('TELEFRAME_NOTIFY_SCHEDULES', 'null')` | `null` (probe only, the shipped default) or `temporal`. Read by `NotifyServiceProvider` with the same posture as `tstore.schedules`; arming is the explicit `teleframe:notify schedules --install`. |
 | `schedules_dsn` | `env('TELEFRAME_NOTIFY_TEMPORAL_DSN', '127.0.0.1:7233')` | Temporal DSN. |
 | `topics` | 11 seed rows: `app.debug`…`app.emergency` (thread_id 1–8), `backup`, `backup.missing`, `report` | Merged **over** `Topic::defaults()` (`src/Teleframe/Notify/Topic.php:58`) — there is no `TopicRegistry` class. A forum supergroup maps each PSR-3 level to its own `message_thread_id`. |
 | `capabilities` | `[]` | Merge overrides for the built-in `CapabilityTable` (text_message 4096, caption 1024, media_album 10, file_upload 50 MiB bot / 2 GiB mtproto, send_rate 30 msg/s, per_chat_rate 1 msg/s, topic_budget 60 msg/h — premium multipliers applied, rate-row **enforcement** is wave 3). |
@@ -311,7 +340,7 @@ provider merges under, so editing a published file takes effect.
 | `enabled` | `env('TELEFRAME_STORE_BACKUP_ENABLED', true)` | Master switch. `false` = service still constructs, watchdog + schedule install skipped. |
 | `schedule.enabled` | `env('TELEFRAME_STORE_BACKUP_SCHEDULE_ENABLED', true)` | Gates the schedule + watchdog wiring. |
 | `schedule.interval_seconds` | `env('TELEFRAME_STORE_BACKUP_INTERVAL', 86400)` | Daily by default. |
-| `schedule.publisher` | `env('TELEFRAME_STORE_BACKUP_SCHEDULES', 'null')` | `null` (the one-line cron posture) or `temporal`. **`temporal` is no longer "wave 2" and no longer a wall**: a host-bound `RecurringScheduleClient` wins verbatim, otherwise the package's own optional `temporal/sdk`-backed client is used when that package is installed (`composer require temporal/sdk`; `require-dev` here, on purpose, and nothing dials at boot). With neither, the key **refuses at boot by name** and never degrades to `null`. **No live-Temporal-server verification exists in this repo** — the path is pinned by tests with an injected client and by the lazy/no-dial construction gate. |
+| `schedule.publisher` | `env('TELEFRAME_STORE_BACKUP_SCHEDULES', 'null')` | `null` (the one-line cron posture) or `temporal`. **`temporal` is no longer "wave 2" and no longer a wall**: a host-bound `RecurringScheduleClient` wins verbatim, otherwise the package's own `temporal/sdk`-backed client is used. `temporal/sdk ^2.19` is in **`require`**, so it is already installed — there is nothing to `composer require`, and nothing dials at boot. With neither client available the key **refuses at boot by name** and never degrades to `null`. **No live-Temporal-server verification exists in this repo** — the path is pinned by tests with an injected client and by the lazy/no-dial construction gate. |
 | `schedule.dsn` | `env('TELEFRAME_STORE_BACKUP_TEMPORAL_DSN', '127.0.0.1:7233')` | Temporal DSN. |
 | `schedule.watchdog_expect_multiplier` | `env('TELEFRAME_STORE_BACKUP_WATCHDOG_MULT', 2)` | Expect-every = interval × this. Floor of 3600 s enforced in the provider. |
 | `target.account_id` | `env('TELEFRAME_STORE_BACKUP_ACCOUNT', 0)` | `0` = reuse `teleframe.tstore.account_id`. |
@@ -353,7 +382,7 @@ nothing runs; `login()` throws only when actually called.
 | Key | Default | What the default means |
 | --- | --- | --- |
 | `apps` | `[]` | `AppDefinition` seeds, registered at provider boot. Rows map 1:1 onto `AppDefinition::define()`: `name`, `mode` (`bot`\|`user`), `triggers`, `calls`. A trigger row is `{match, handler, priority?, on_own?}` — `match` uses the shipped matcher grammar (`*`, exact, `FooBar*`, `/start %s`), `handler` is a PSR-11 invokable string, `[Class::class, 'method']`, or a closure (config files are executed PHP, so closures are legal rows). A call row is `{name, interval_seconds, method, params?}`. **Invalid rows throw loud at resolve time.** |
-| `schedules` | `env('TELEFRAME_APP_SCHEDULES', 'null')` | `null` (probe only) or `temporal`. **`temporal` is no longer "wave 2"**: a host-bound `RecurringScheduleClient` wins verbatim, otherwise the package's own optional `temporal/sdk`-backed client is used when that package is installed (`composer require temporal/sdk`; it is `require-dev` here, on purpose, and nothing dials at boot). With neither, the key **refuses at boot by name** and never degrades to `null` — for a recurring app call, silently disabling the schedule while the host believes it is armed is the worst available failure. **No live-Temporal-server verification exists in this repo.** |
+| `schedules` | `env('TELEFRAME_APP_SCHEDULES', 'null')` | `null` (probe only) or `temporal`. **`temporal` is no longer "wave 2"**: a host-bound `RecurringScheduleClient` wins verbatim, otherwise the package's own `temporal/sdk`-backed client is used. `temporal/sdk ^2.19` is in **`require`**, so it is already installed — there is nothing to `composer require`, and nothing dials at boot. With neither client available the key **refuses at boot by name** and never degrades to `null` — for a recurring app call, silently disabling the schedule while the host believes it is armed is the worst available failure. **No live-Temporal-server verification exists in this repo.** |
 | `schedules_dsn` | `env('TELEFRAME_APP_TEMPORAL_DSN', '127.0.0.1:7233')` | Temporal DSN. |
 | `transport` | `null` | Optional `callable(AppMode): mixed` resolver override. Absent ⇒ the provider builds one from `TeleframeClient` (`bot` → `TeleframeClient::bot()`, `user` → `TeleframeClient::user()`), resolved at call time; unconfigured throws loud. |
 
@@ -455,6 +484,7 @@ prompts for them if both are absent.
 ```bash
 php artisan teleframe:doctor
 php artisan teleframe:doctor --dc=2 --bot
+php artisan teleframe:doctor --account=1     # probe the STORED session, not a throwaway key
 ```
 
 `teleframe:doctor` reads `teleframe.api_id` / `teleframe.api_hash` (it
@@ -480,6 +510,43 @@ legibly instead of aborting mid-prompt.
 account** — it is the cheapest way to prove your network, your `api_id` /
 `api_hash` and your extensions are all right before you go hunting for a
 credential problem.
+
+### 3.4a `teleframe:doctor --account=` and the bus probe
+
+By default the doctor handshakes with a **throwaway** auth key. That proves
+your network and your `api_id`/`api_hash`, and it **cannot** tell you whether
+a stored session is still valid — it went green for a revoked session,
+because it never used one.
+
+`--account=<id>` probes the **stored** session of a `telegram_accounts.id`
+instead, so a terminated or revoked key surfaces as the real
+`AuthKeyException` rather than a green run:
+
+```bash
+php artisan teleframe:doctor --account=1
+```
+
+It refuses loudly if no `telegram_accounts` row has that id, or if the row has
+no stored session string, or if the session is unreadable — all three exit
+`1` rather than falling back to the throwaway key, because a silent fallback
+is exactly the false green this flag exists to remove.
+
+The doctor also runs a **bounded Redis/bus probe**, in this order, each call
+capped by `--bus-timeout` seconds so a hung Redis cannot hang the command:
+
+| Probe | What it tells you |
+| --- | --- |
+| `PING` | Is Redis reachable at all. Unreachable ⇒ `FAIL` and a non-zero exit, because ingest is then provably dead. |
+| `XLEN tg:stream:updates` | How deep the update backlog is. |
+| `XINFO GROUPS tg:stream:updates` | Whether consumer group **`teleclient`** is present. A missing group is reported as an explicit `FINDING`, not a pass — a missing group is what silently starves `teleframe:ingest`, and the bus may legitimately not be running. |
+| `XLEN tg:stream:dead-letter` | Unconsumed dead-letter entries. Non-zero is a `FINDING` you should look at, not a failure. |
+
+> **Reading the bus probe.** `OK` on the `PING`/`XLEN` lines means the call
+> worked. `FINDING` means the call *worked but the thing it looked for is
+> wrong or missing* — that is the line that matters, and `FINDING` is not a
+> pass. `FAIL` means the call itself did not complete. The exit code is `0`
+> whenever Redis answered, so **do not gate a monitor on the exit code alone
+> — read the `FINDING` lines.**
 
 ### 3.5 Point the rest of the package at the account
 
@@ -727,24 +794,25 @@ louder, not quieter.
 ## 5. Artisan commands
 
 Verified against the `$signature` of every class in `src/Laravel/Console/`,
-plus `src/Teleframe/Notify/NotifyCommand.php` — **21 commands total**.
+plus `src/Teleframe/Notify/NotifyCommand.php` — **22 commands total**.
 
 | Command | What it does |
 | --- | --- |
 | `teleframe:login` | Interactive MTProto 2.0 login: user phone, QR code scan, or bot token. **Creates a credential** (see §3). |
-| `teleframe:doctor` | Verify live MTProto connectivity. Needs no account. `--bot`, `--dc=2`. |
+| `teleframe:doctor` | Verify live MTProto connectivity. Needs no account by default. `--bot`, `--dc=2`, `--account=` (probe a **stored** `telegram_accounts.id` session instead of a throwaway key), `--bus-timeout=3`. Also runs a bounded Redis/bus probe — see §3.4. |
 | `teleframe:poll` | Listen for Bot API updates over long-polling (local development). `--bot=`, `--timeout=30`, `--limit=100`. |
 | `teleframe:vault-add-app {label}` | Store a my.telegram.org app (`api_id`/`api_hash`) in the encrypted DB vault. Prompts if the flags are omitted. |
 | `teleframe:vault-add-account {label}` | Register a named user/bot account in the encrypted DB vault. `--app=`, `--type=user\|bot`, `--telegram-id=`, `--bot-token=`, `--dc=2`. |
 | `teleframe:vault-list` | List vault apps + accounts. Labels only, no secrets. |
 | `teleframe:vault-use-default {idOrLabel}` | Point `TELEFRAME_DEFAULT_ACCOUNT_ID` in `.env` at one vault account. |
-| `teleframe:ingest` | Consume the Redis bus stream into Postgres truth. `--once`, `--max=0`. |
+| `teleframe:ingest` | Consume the Redis bus stream into Postgres truth. `--once`, `--max=0`. Creates the consumer group itself on startup (`XGROUP CREATE … MKSTREAM`, `BUSYGROUP`-tolerant), so a **fresh Redis needs no manual `XGROUP ADD`** — it used to die on its first batch with `NOGROUP`. |
+| `teleframe:routing {account}` | **The write path that turns app dispatch ON.** `account` is a **required argument** (positive integer), not a flag. Upserts one `tg_update_routing` row through the `UpdateRoutingRule` model so the `RoutingSettingsObserver` hot-reloads it into the Redis routing table and publishes on the reload channel — no daemon restart. `--mode=act_on` (default; store **and** dispatch app events) or `store_only`; `--peer=` (1=user 2=chat 3=channel), `--peer-id=`, `--account-wide` (required to confirm the account-wide catch-all peer `0,0`), `--priority=0`, `--dry-run`. Without this command nothing in the package could ever write `act_on`, so `onMessage`/`observe()` handlers never fired on the normal path. |
 | `teleframe:ingest:gate {account}` | Session-register gate: ingest the big update chunk as a schema-correctness proof. `--only` verifies integrity without persisting the new watermark. |
 | `teleframe:backfill` | Quota-aware history backfill into the Postgres truth. `--account=`, `--peer=*`, `--full`, `--discover`, `--state`, `--budget=25`, `--no-persist`, `--restart`. |
 | `teleframe:daemon` | Multi-account supervisor: poll → Redis stream → Postgres ingest. `--once`, `--ingest-only`, `--poll-only`. |
 | `teleframe:supervise` | The package's **own** process supervisor — keeps the long-running commands alive, so the host writes no `config/horizon.php` and no polling job. Supervises `daemon`, `ingest`, `tstore-work`, `relay` per `teleframe.supervisor.processes`. `--process=*`, `--once`, `--status`, `--ticks=`. |
 | `teleframe:relay` | Obfuscated2 relay daemon. `--once`, `--host=`, `--socket=tcp\|websocket`, `--account=`. Non-loopback TCP binds are gated by `TF_RELAY_TCP_SECRET`. |
-| `teleframe:backup {action}` | Encrypted Telegram-channel backup vault. `run\|restore\|verify\|status\|prune`. `--set=default`, `--passphrase=` (or `TELEFRAME_BACKUP_PASSPHRASE`, never logged), `--target=`, `--sample=5`. |
+| `teleframe:backup {action}` | Encrypted Telegram-channel backup vault. `run\|restore\|verify\|status\|prune`. `--set=default`, `--passphrase=` (or `TELEFRAME_BACKUP_PASSPHRASE`, never logged), `--target=`, `--sample=5`. `status` **fails** on a stale or missing backup (below); `verify` prints a `corrupt` count on both the keyed and the keyless path; `prune` prints a loud console warning if it runs without its Redis lock. |
 | `teleframe:tstore {action}` | Telegram-backed encrypted archive **and** the DB-dump surface. Actions: `buckets\|sync\|put\|get\|ls\|index\|verify\|prune\|work\|schedules\|backup\|schedule`. |
 | `teleframe:notify {action}` | Notification/logger core. `send\|topics\|work\|watch\|schedules`. |
 | `teleframe:app {action}` | Bot/user app framework. `register\|list\|calls\|run`. `--install`, `--app=`, `--call=`. |
@@ -770,6 +838,11 @@ Notes:
   under a process manager forever. Every other long-running command in this
   table is something `teleframe:supervise` is designed to keep alive, so
   running both is redundant — pick one posture, not both. See §6.1a.
+- `teleframe:routing` is a **one-shot** command, not a process: run it once
+  per account/peer you want dispatching for, and the decision hot-reloads
+  into a running daemon. There is **no config key that sets the routing
+  mode** — the DB row is the only source of truth, and this command is the
+  only thing in the package that writes it.
 
 ---
 
@@ -812,8 +885,22 @@ Two behaviours worth knowing before you point a supervisor at it:
 Flags: `--once` (one supervision cycle per account, then exit),
 `--poll-only`, `--ingest-only`.
 
+> **`--ingest-only` is not what makes the bus drain.** The drain runs on
+> **every rotation in the default mode**, not only under `--ingest-only`. It
+> used to be reachable only from the ingest-only path, so a default-mode
+> daemon produced updates and consumed none: the stream grew forever and
+> every table, handler and Centrifugo event stayed empty **while the process
+> looked healthy**. If you want to see it work, the line to look for is
+> `[bus] drained N entries (M forwarded)`. A drain that throws is contained —
+> you get `[bus] drain failed: …` and the daemon keeps polling; a failing
+> drain never takes the daemon down.
+
 Run it under a process supervisor (systemd, Supervisor, a container
-`restart: unless-stopped`). It is not a cron job.
+`restart: unless-stopped`). It is not a cron job. Note the restart-policy
+caveat in §7 (*A revoked session spins forever, or the daemon restart-loops*):
+a terminal auth-key failure now stops the daemon with a named error instead of
+spinning inside it, so check the account it names before letting your process
+manager restart it forever.
 
 ### 6.1a `teleframe:supervise` — or let the package do it
 
@@ -931,6 +1018,82 @@ supervised process, not a cron entry.
 
 ---
 
+## 6.6 The Temporal worker — `bin/teleframe-worker`
+
+Arming a schedule is only half of it. A schedule that is armed and has no
+worker polling its task queue executes **nothing, forever, with no error** —
+`armed … recurring every …` still reads healthy while the job silently never
+runs. This section exists because that failure is invisible from both sides.
+
+The worker ships in the dist tarball at
+`vendor/merezarezaei/teleframe/bin/teleframe-worker` (`bin/` is no longer
+excluded wholesale; the dev scripts are excluded individually). You do not
+copy it in from a repo checkout.
+
+```bash
+# From your app root — the env var must be visible to BOTH processes.
+export TELEFRAME_TEMPORAL_TASK_QUEUE=teleframe
+php artisan teleframe:tstore schedules --install    # arm
+php vendor/merezarezaei/teleframe/bin/teleframe-worker
+```
+
+**The task queue is one knob, and it is an env var, not a config key.**
+`TELEFRAME_TEMPORAL_TASK_QUEUE` is read by *both* sides: the four schedule
+publishers resolve it through `TemporalSchedulePublisher::defaultTaskQueue()`
+(`tstore`, `notify`, `app`, `store.backup` — all four share one default, so
+they cannot end up on different queues behind one worker), and the worker
+resolves the same variable on the serve side. The precedence on the worker is
+**`--task-queue` flag → `TELEFRAME_TEMPORAL_TASK_QUEUE` → `'default'`**.
+
+The worker prints which of the three it used, on startup:
+
+```
+Teleframe worker: polling task queue 'teleframe' (from TELEFRAME_TEMPORAL_TASK_QUEUE) for 3 workflow type(s) and 1 activity type(s). Ctrl+C to stop.
+Teleframe worker: if the schedules were armed on a DIFFERENT queue, nothing will ever execute here and nothing will say so. Compare this queue with the one your arm command reported.
+```
+
+> ### 🔴 If you see nothing happening: compare the two queue names
+>
+> **A worker on the wrong task queue blocks forever with no error, no log and
+> no exit.** It polls an empty queue and reports healthy, while the arm
+> command's `armed … recurring every …` line also reads healthy. The two
+> lines are the only evidence that exists, so **compare the queue name the
+> worker printed against the queue your arm command reported**:
+>
+> - worker says `(from TELEFRAME_TEMPORAL_TASK_QUEUE)` → the env var is set
+>   **for the worker process**. If your arm ran from a shell, a cron entry or
+>   a container that did not have it, the arm side silently used `'default'`
+>   instead. Export it in the environment the *arm* command runs in, not just
+>   the worker's unit file.
+> - worker says `(from default)` → the env var was unset or blank **in the
+>   worker's own environment**. If your arm command reported a non-default
+>   queue, the two sides disagree and nothing will run.
+> - worker says `(from --task-queue)` → a flag overrode the env var on the
+>   serve side only. Re-arm with the same queue, or drop the flag.
+>
+> The fix is always to make one `TELEFRAME_TEMPORAL_TASK_QUEUE` value visible
+> to both processes, then re-arm. There is deliberately **no config key** for
+> the task queue on the tstore or notify seams — the queue used to be
+> configured in two places and hardcoded in two others, and nothing
+> reconciled them, so one worker served at most half of what the host believed
+> it had armed. A host needing a different queue binds its own
+> `TemporalScheduleClient`, which wins verbatim.
+
+The worker serves the workflow types the schedule producers emit
+(`teleframe:tstore backup`, `teleclient.notify.check-no-show`, and one
+`telegram.app.run-call {app} {call}` type per declared `(app, call)` pair —
+the type embeds both names, so declare the pairs you intend to run) plus the
+`teleframe.store.backup-dump` activity. It prints the exact set it serves on
+startup, and refuses to start **loudly and by name** (exit 1) if the SDK is
+missing rather than pretending.
+
+Run it under a process manager. There is no live Temporal server in this
+repo's test suite, so the schedule path is pinned by tests with an injected
+client — arming against a real server is something you verify yourself, which
+is precisely why the queue-comparison warning above exists.
+
+---
+
 ## 7. Troubleshooting the first run
 
 Every message below is quoted from the shipped source.
@@ -1000,8 +1163,10 @@ is app-relative.
 `teleframe.backup.sets.*.paths` is empty by default and **the runner
 refuses to upload with no paths**. Add `base_path('…')` entries (the config
 comments suggest `env('TELEFRAME_BACKUP_PATHS')`). Also check
-`teleframe.backup.driver`: the default is `memory`, which is offline and
-proves nothing. Set it to `telegram` and point `teleframe.backup.account`
+`teleframe.backup.driver`: the default is `telegram` (the only **durable**
+driver). `memory` is offline and proves nothing — reach for it only with
+`TELEFRAME_BACKUP_ALLOW_VOLATILE=1`. If you want the durable driver, point
+`teleframe.backup.account`
 at a `daemon.accounts` `account_id`.
 
 ### `StoreBackup::backup()` throws on first use
@@ -1027,11 +1192,134 @@ invocation always reports `supervised: []`. Same for the dashboard ops page,
 whose `teleclient.supervisor.state` binding is unbound by default. Use the
 supervisor's own stdout table, or bind a shared reader. See §6.1a.
 
-### `teleframe:notify.queue=amqp` throws on resolve
+### `teleframe:backup status` says STALE — or `prune` warns it ran without the lock
 
-Expected, and it is loud on purpose: the Notify AMQP driver is not wired.
-`sync` is the shipped default and the only working value. (`teleframe.tstore.queue=amqp`
-*is* wired — that is a different seam.) See §2.2.
+Two failure modes that used to be invisible, because the engine binds
+`NullLogger` by default so nothing reached your logs either.
+
+**`status` now fails instead of reporting a green inventory.** It used to
+print the manifest's `created` timestamp and return `SUCCESS`
+unconditionally — nothing in the codebase compared that timestamp to now, so
+a backup cron that had been failing for months produced no line, no exit
+code, and nothing at all. Now:
+
+- **no manifest at all** ⇒ `FAILURE`, with the message that no backup has ever
+  been written for the set, so there is nothing to restore;
+- **newest manifest older than `teleframe.backup.max_age_hours`** (default
+  **24** h) ⇒ `FAILURE`, printing both the age and the bound. Every hour above
+  the bound means the run is failing or not scheduled;
+- the success line now carries `age_hours` and `max_age_hours`, so a healthy
+  run tells you how much headroom you have.
+
+Tune it for your own cadence — a weekly cron needs a bound above 24 h:
+
+```php
+// config/teleframe.php
+'backup' => ['max_age_hours' => 24 * 9],
+```
+
+**`prune` warns loudly when it runs without the lock.** The prune's Redis lock
+is what prevents deleting chunks an in-flight backup is still uploading. When
+Redis is unavailable the prune **proceeds anyway** — and that degradation used
+to reach you only as a PSR-3 warning, which the `NullLogger` default swallowed,
+so the command printed a clean success line and said nothing. It is now
+printed **on the console**, where no logger can silence it:
+
+```
+WARNING: prune set=default ran WITHOUT the lock (Redis unavailable) — an in-flight backup may now reference deleted chunks.
+```
+
+If you see that, treat the next restore as suspect until a fresh full `run`
+completes and `verify` comes back clean.
+
+**`verify` reports `corrupt` on both paths.** The keyless path used to print
+only `checked`/`ok`/`missing`, so a chunk that existed but had rotted was
+invisible. It now prints `corrupt` either way, and the keyless exit code
+already fails on `missing > 0 || ok < checked`.
+
+### `teleframe:notify.queue=amqp` is refused, or notify defaults to your Laravel queue
+
+Two different symptoms, two different causes:
+
+- **`refusing to dial … with the stock guest/guest broker identity`** — the
+  AMQP driver refuses to arm against a **remote** broker with stock
+  credentials, by name. `teleframe.notify.amqp.user` / `.password` (and the
+  `tstore` equivalents) default to **empty**, which is *treated* as
+  `guest`/`guest` at the dial, and `guest`/`guest` is only acceptable on a
+  loopback broker. Set `TELEFRAME_NOTIFY_AMQP_USER` /
+  `TELEFRAME_NOTIFY_AMQP_PASSWORD` (or the `TELEFRAME_TSTORE_AMQP_*` pair)
+  to a dedicated broker identity.
+- **Notify keeps landing in your `failed_jobs` table while you configured a
+  broker** — `queue=auto` used to prefer the host's Laravel queue, so a
+  configured broker was silently ignored. It now tries **RabbitMQ first**
+  when `ext-amqp` is loaded and a broker host is set, and only then the
+  Laravel queue. Confirm what actually resolved: `teleframe:notify work`
+  prints the resolved driver, and the same description is bound as
+  `teleclient.notify.queue.report`. Pin it explicitly (`amqp` / `laravel` /
+  `sync`) rather than relying on `auto` once you have decided.
+
+See §2.2.
+
+### A revoked session spins forever, or the daemon restart-loops
+
+**A revoked or unregistered auth key is TERMINAL, not transient.** It used to
+be treated as a retryable condition, and the consequences were the worst kind
+of silence: `pollUser()` spun at its 2-second backoff floor **forever**, with
+no exception, no log line and no PSR-3 logger involved, and the daemon then
+printed an unconditional `Daemon stopped.` and exited `1` — which under the
+`Restart=always` / `Restart=on-failure` policy every daemon deployment uses is
+an **unbounded restart loop**.
+
+That is fixed. `UpdatePollerService::errorLoopAction()` now returns
+`rethrow` for an `AuthKeyException` by name, and the daemon:
+
+- prints the **per-account** errors that stopped it,
+- tells you plainly: *"A revoked or expired auth key cannot recover by
+  retrying — re-run `php artisan teleframe:login` for that account."*,
+- and prints `Daemon stopped.` **only on a clean exit**, so that line is now a
+  signal rather than noise.
+
+> **Restart-policy warning.** Because a revoked session now stops the daemon
+> instead of spinning in it, any process manager configured to restart on
+> **any** non-zero exit will still restart it — the loop is bounded by the
+> account's real state, not eliminated. Fix the session first: re-run
+> `teleframe:login` for the account the daemon names. Do not "fix" this by
+> adding restart backoff; the exit is telling you the truth.
+
+`teleframe:doctor` always probes with a **throwaway** session by default — it
+is a network and `api_id`/`api_hash` check, and a green run says **nothing**
+about whether your stored session is still valid. Use
+`teleframe:doctor --account=<id>` to probe the actual stored session; see
+§3.4a.
+
+### `teleframe:ingest` dies with `NOGROUP No such key 'tg:stream:updates'`
+
+It should not any more: `IngestConsumer::ensureGroup()` creates the consumer
+group itself at startup with `XGROUP CREATE … MKSTREAM`, and treats
+`BUSYGROUP` as success. If you are reading this, you are running a build from
+before that change — the single invariant is now one method, so the ingest
+command and the daemon cannot drift apart again.
+
+### The Redis stream grows without bound / OOMs
+
+It no longer should. `RedisStreamSink` appends with `maxlen` — the update
+stream is trimmed to roughly **50,000** entries (`RedisStreamSink::DEFAULT_MAXLEN`,
+approximate `MAXLEN ~`, O(1)) and the dead-letter stream to **10,000**
+(`IngestConsumer::DL_MAXLEN`). The strikes hash no longer gains a permanent
+field per successful entry. If your stream is still growing without bound,
+you are on a pre-change build. Note the update stream is a **buffer, not an
+archive**: anything older than ~50k entries is gone, so do not treat it as
+your update history — Postgres is the truth.
+
+### Dead-letter replay and consumer-crash reclaim say "unsupported"
+
+Those are real in production now. `LaravelRedisAdapter` implements `xpending`,
+`xautoclaim`, `xrange`, `xdel` and `hdel`, and `xadd` accepts
+`['maxlen' => N]`. That is what makes reclaiming a crashed consumer's
+in-flight entries, replaying the dead-letter stream, and the ops dead-letter
+view work against a real Redis — previously the tests passed on the in-memory
+double while production had no such verbs. If you are on a build where these
+report unavailable, you are pre-change.
 
 ### The dashboard 403s
 
