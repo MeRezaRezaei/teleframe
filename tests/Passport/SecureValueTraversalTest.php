@@ -354,6 +354,247 @@ final class SecureValueTraversalTest extends TestCase
         self::assertSame('+15551234567', $claims->phone());
     }
 
+    // ── the type gate FAILS CLOSED (F2) ─────────────────────────────────
+
+    /**
+     * The §7 gate must refuse a type this class cannot NAME, not read it as
+     * permission. The first revision read `$typeName === null` as
+     * allow-everything, and that is the fail-open shape: an unrecognised type
+     * is precisely what a forged payload would use, because it is the one
+     * thing a forger controls.
+     *
+     * The Bot API side has no equivalent hole and that asymmetry is the
+     * reason to test it here: there `$element['type']` IS a string, so
+     * "unreadable" and "not a claim type" are the same test. In this walk they
+     * are two different tests, and only the second is a refusal.
+     *
+     * Every one of these nodes carries a `plain_data` that would be a perfectly
+     * good `securePlainEmail` if the type gate were the only thing standing
+     * in the way.
+     */
+    public function test_a_type_the_walk_cannot_name_yields_no_claim(): void
+    {
+        $leaf = ['_' => 'securePlainEmail', 'email' => 'attacker@example.test'];
+
+        $unnamedType = [[
+            '_' => 'secureValue',
+            'type' => ['flags' => 0], // a SecureValueType with NO `_` at all
+            'plain_data' => $leaf,
+            'hash' => 'h',
+        ]];
+
+        $bareStringType = [[
+            '_' => 'secureValue',
+            'type' => 'secureValueTypeEmail', // a name, but not a Peer box
+            'plain_data' => $leaf,
+            'hash' => 'h',
+        ]];
+
+        $emailTypeWithoutName = [[
+            '_' => 'secureValue',
+            'type' => ['_' => '', 'email' => 'secureValueTypeEmail'],
+            'plain_data' => $leaf,
+            'hash' => 'h',
+        ]];
+
+        foreach ([$unnamedType, $bareStringType, $emailTypeWithoutName] as $index => $values) {
+            $claims = PassportVerifiedClaims::fromSecureValues($values);
+
+            self::assertNull($claims->email(), 'an unnamed type must not carry a claim (case '.$index.')');
+            self::assertNull($claims->phone(), 'an unnamed type must not carry a claim (case '.$index.')');
+        }
+    }
+
+    /**
+     * The refusal is on the CLAIM, not on the walk: a value whose type cannot
+     * be named is still a value, and the branch is still recorded as visited —
+     * so a test can tell "refused the claim" from "never reached the branch".
+     */
+    public function test_an_unnamed_type_is_still_walked_and_still_yields_no_claim(): void
+    {
+        $traversal = SecureValueTraversal::fromValues([[
+            '_' => 'secureValue',
+            'type' => ['flags' => 0],
+            'plain_data' => ['_' => 'securePlainEmail', 'email' => 'attacker@example.test'],
+            'hash' => 'h',
+        ]]);
+
+        self::assertSame(1, $traversal->valueCount());
+        self::assertContains('plain_data', $traversal->branchesVisited());
+        self::assertSame([], $traversal->claims()->types());
+    }
+
+    // ── the constructor-less leaf fallback is SYMMETRIC (F3) ────────────
+
+    /**
+     * A `plain_data` that arrived with no constructor falls back to its field
+     * name, and the fallback must be symmetric: the first revision returned
+     * early on the email branch, so a PHONE-only leaf without a constructor was
+     * silently dropped while the email one was read. A shape-dependent claim
+     * is the opposite of a rule.
+     */
+    public function test_a_constructor_less_leaf_is_read_for_email_and_for_phone(): void
+    {
+        $claims = PassportVerifiedClaims::fromSecureValues([
+            ['_' => 'secureValue', 'type' => ['_' => 'secureValueTypeEmail'], 'plain_data' => ['email' => 'ada@example.test'], 'hash' => 'h1'],
+            ['_' => 'secureValue', 'type' => ['_' => 'secureValueTypePhone'], 'plain_data' => ['phone' => '+15551234567'], 'hash' => 'h2'],
+        ]);
+
+        self::assertSame('ada@example.test', $claims->email(), 'the email fallback reads');
+        self::assertSame('+15551234567', $claims->phone(), 'the phone fallback reads too — symmetrically');
+    }
+
+    /**
+     * A constructor-less leaf that carries BOTH §6 fields reads as the two §6
+     * leaves, into two lists with two agreement rules — it never merges them
+     * into one value, which is what the two-element Bot API list would do.
+     */
+    public function test_a_constructor_less_leaf_carrying_both_fields_reads_as_the_two_leaves(): void
+    {
+        $claims = PassportVerifiedClaims::fromSecureValues([
+            ['_' => 'secureValue', 'type' => ['_' => 'secureValueTypeEmail'], 'plain_data' => ['email' => 'ada@example.test', 'phone' => '+15551234567'], 'hash' => 'h'],
+        ]);
+
+        self::assertSame('ada@example.test', $claims->email());
+        self::assertSame('+15551234567', $claims->phone());
+    }
+
+    // ── the agreement comparison is NORMALISED (F4) ─────────────────────
+
+    /**
+     * THE FALSE-NEGATIVE SURFACE, probed directly. A domain is
+     * case-insensitive by DNS and a trailing dot is the same name written
+     * rooted, so two leaves that differ ONLY in those ways name ONE mailbox
+     * and must agree. Under the byte-exact comparison they disagreed, which
+     * meant a real response could be refused and — worse — that anyone able
+     * to append a second `SecureValue` could DENY a login just by respelling
+     * the domain.
+     */
+    public function test_leaves_differing_only_in_domain_case_or_a_trailing_dot_agree(): void
+    {
+        $domainCase = PassportVerifiedClaims::fromSecureValues([
+            $this->emailValue('ada@Example.TEST', 'h1'),
+            $this->emailValue('ada@example.test', 'h2'),
+        ]);
+
+        self::assertSame('ada@Example.TEST', $domainCase->email(), 'the first RAW value is returned, byte for byte');
+
+        $rootedDot = PassportVerifiedClaims::fromSecureValues([
+            $this->emailValue('ada@example.test.', 'h1'),
+            $this->emailValue('ada@example.test', 'h2'),
+        ]);
+
+        self::assertSame('ada@example.test.', $rootedDot->email());
+
+        // And the case-fold does not run one way: the SECOND value's spelling
+        // is the odd one out just as often.
+        $reversed = PassportVerifiedClaims::fromSecureValues([
+            $this->emailValue('ada@example.test', 'h1'),
+            $this->emailValue('ada@EXAMPLE.test', 'h2'),
+        ]);
+
+        self::assertSame('ada@example.test', $reversed->email());
+    }
+
+    /**
+     * The normalisation must NOT let a genuinely different address through.
+     * Three separations survive it, and each is a refusal:
+     *
+     *  - a different domain entirely;
+     *  - a different local part;
+     *  - a LOCAL PART that differs only in case, because the local part is
+     *    case-SENSITIVE (RFC 5321 §2.4) and `Ada@` / `ada@` are two strings
+     *    the standard does not license calling one mailbox. Folding the local
+     *    part is the loosening this decision refuses to make.
+     */
+    public function test_the_normalisation_does_not_merge_two_genuinely_different_addresses(): void
+    {
+        $differentDomain = PassportVerifiedClaims::fromSecureValues([
+            $this->emailValue('ada@example.test', 'h1'),
+            $this->emailValue('ada@attacker.example.test', 'h2'),
+        ]);
+        self::assertNull($differentDomain->email(), 'a different domain is a different mailbox');
+
+        $differentLocal = PassportVerifiedClaims::fromSecureValues([
+            $this->emailValue('ada@example.test', 'h1'),
+            $this->emailValue('mallory@example.test', 'h2'),
+        ]);
+        self::assertNull($differentLocal->email(), 'a different local part is a different mailbox');
+
+        $localPartCase = PassportVerifiedClaims::fromSecureValues([
+            $this->emailValue('Ada@example.test', 'h1'),
+            $this->emailValue('ada@example.test', 'h2'),
+        ]);
+        self::assertNull($localPartCase->email(), 'the local part is case-sensitive and stays byte-exact');
+
+        // A near-miss in the folded part of the domain is still a refusal: the
+        // trailing dot is stripped ONCE, so `example.test..` is not `example.test`.
+        $doubleDot = PassportVerifiedClaims::fromSecureValues([
+            $this->emailValue('ada@example.test..', 'h1'),
+            $this->emailValue('ada@example.test', 'h2'),
+        ]);
+        self::assertNull($doubleDot->email(), 'only ONE trailing dot is the root form');
+    }
+
+    /**
+     * The appended-leaf attack the comparison exists to block, re-pinned
+     * against the NORMALISED comparison rather than the old byte-exact one:
+     * a second leaf that normalises the same way cannot change the value (the
+     * first wins, unchanged), and one that does not still kills the claim.
+     */
+    public function test_an_appended_leaf_can_neither_choose_nor_deny_the_identity(): void
+    {
+        $cannotChoose = PassportVerifiedClaims::fromSecureValues([
+            $this->emailValue('victim@example.test', 'h1'),
+            $this->emailValue('victim@Example.Test.', 'h2'),
+        ]);
+        self::assertSame('victim@example.test', $cannotChoose->email(), 'the appended leaf does not get to choose');
+
+        $cannotDeny = PassportVerifiedClaims::fromSecureValues([
+            $this->emailValue('victim@example.test', 'h1'),
+            $this->emailValue('attacker@example.test', 'h2'),
+        ]);
+        self::assertNull($cannotDeny->email(), 'a genuinely different second leaf is still a refusal');
+    }
+
+    /** Phones are not normalised at all — a different spelling is a refusal. */
+    public function test_two_phones_that_differ_at_all_yield_no_claim(): void
+    {
+        $claims = PassportVerifiedClaims::fromSecureValues([
+            ['_' => 'secureValue', 'type' => ['_' => 'secureValueTypePhone'], 'plain_data' => ['_' => 'securePlainPhone', 'phone' => '+15551234567'], 'hash' => 'h1'],
+            ['_' => 'secureValue', 'type' => ['_' => 'secureValueTypePhone'], 'plain_data' => ['_' => 'securePlainPhone', 'phone' => '+1 555 123 4567'], 'hash' => 'h2'],
+        ]);
+
+        self::assertNull($claims->phone());
+    }
+
+    /**
+     * A value with no `@` has no domain to fold, so it is compared byte-exact
+     * — a malformed address cannot normalise itself into agreement.
+     */
+    public function test_a_value_with_no_domain_is_compared_byte_exact(): void
+    {
+        $claims = PassportVerifiedClaims::fromSecureValues([
+            $this->emailValue('not-an-address', 'h1'),
+            $this->emailValue('NOT-AN-ADDRESS', 'h2'),
+        ]);
+
+        self::assertNull($claims->email());
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function emailValue(string $email, string $hash): array
+    {
+        return [
+            '_' => 'secureValue',
+            'type' => ['_' => 'secureValueTypeEmail'],
+            'plain_data' => ['_' => 'securePlainEmail', 'email' => $email],
+            'hash' => $hash,
+        ];
+    }
+
     // ── the refusals: a missing leaf, and an empty traversal ───────────
 
     /** A value with no `plain_data` leaf is document-only: no claim. */

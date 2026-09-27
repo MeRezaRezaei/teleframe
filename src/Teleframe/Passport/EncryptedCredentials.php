@@ -32,8 +32,33 @@ namespace MeRezaRezaei\Teleframe\Passport;
  * of the `SecureCredentialsEncrypted`, as `plain_data`
  * (`securePlainEmail`/`securePlainPhone`), and `SecureValueTraversal` walks the
  * whole §7 `SecureValue` field list to reach them. So the intake reads them
- * from there and the field-mode login on an MTProto-shaped response resolves
- * exactly as it does on a Bot API one.
+ * from there.
+ *
+ * ══ WHAT "THE SAME CLAIM, THE SAME LOGIN" ACTUALLY MEANS ═════════════════
+ *
+ * A claim is the same value object in both shapes, and the intake above is
+ * shape-agnostic about it. The LOGIN, though, has a second edge the intake
+ * does not own: the chain needs the SENDER's telegram user id, and the two
+ * shapes spell it differently —
+ *
+ *   - Bot API: `message.from.id`;
+ *   - MTProto: `message.from_id`, a `Peer` — api.tl:121/122
+ *     `from_id:flags.8?Peer` — and only a `peerUser` names a user at all
+ *     (`peerUser#59511722 user_id:long`; `peerChat` is the `sender_chat` this
+ *     module refuses, `peerChannel` is a broadcast).
+ *
+ * That edge used to read `message.from.id` ONLY, so the previous revision of
+ * this docblock's "resolves exactly as it does on a Bot API one" was not
+ * true: a genuine `updateNewMessage` frame carries no such field, every
+ * MTProto-shaped login was refused at the sender, and the suite was green only
+ * because its fixture had Bot-API sender coordinates bolted onto an MTProto
+ * frame. `SenderUserId` now reads both spellings, and the action is read from
+ * `message.action` as well, so a PURE `updateNewMessage` is a first-class
+ * input: given that frame, an MTProto-shaped response resolves a field-mode
+ * login the same way a Bot API one does — and a shape that yields no claim is
+ * still refused loudly. What is NOT claimed is that the intake reads every
+ * spelling a host might invent: only the four action coordinates below, and
+ * only an action that NAMES itself `messageActionSecureValuesSentMe`.
  *
  * The coordinate is the SPEC's: §1 says the MTProto result arrives as
  * `updateNewMessage` → `messageService` → `messageActionSecureValuesSentMe`
@@ -110,6 +135,20 @@ final class EncryptedCredentials
      * the MTProto `messageActionSecureValuesSentMe` action, and a
      * `SecureCredentialsEncrypted` handed over on its own.
      *
+     * The predicate is INCOMPLETE-BY-CONSTRUCTION unless every arm is
+     * complete, and both directions of that were wrong in the first revision:
+     * an arm that accepted a constructor-less action was FAILING OPEN (key
+     * presence standing in for identity — the module's own "a coordinate that
+     * looks right and is not" defect, inside the predicate that guards the
+     * 5cbbde5b refusal), and an arm that required a `values` key was FAILING
+     * CLOSED on the WRONG THING (a credential-bearing update with no `values`
+     * channel was reported as carrying nothing, so `handleUpdate()` returned
+     * null and the unbound-session refusal never fired). So: an action counts
+     * only by its CONSTRUCTOR, and its `values` channel is optional — a
+     * missing `values` means "no claim", not "not credentials". A credential
+     * update that reaches the caller therefore ALWAYS meets the refusal below
+     * it, whatever shape it arrived in.
+     *
      * QUIET and un-throwing (it is a routing question, not an intake: no size
      * caps are applied and nothing is validated), so a bus or router can ask
      * it before deciding this update is its business. `PassportLoginService::
@@ -155,7 +194,10 @@ final class EncryptedCredentials
 
         // MTProto `messageActionSecureValuesSentMe` — the §1 coordinate. Its
         // `values` sibling is the §6 claim channel, and `credentials` is the
-        // same envelope the two branches above carry.
+        // same envelope the two branches above carry. An action with no
+        // `values` key at all still carries credentials and still arrives
+        // here: its claims are `none()` (no channel, no claim), which the
+        // claim-based login refuses loudly.
         $action = self::sentValuesAction($update);
         if ($action !== null) {
             return self::fromIntake(
@@ -178,17 +220,39 @@ final class EncryptedCredentials
      * The `messageActionSecureValuesSentMe` payload `{values, credentials}` if
      * this update carries one, else null.
      *
-     * Two ways in, and all of them are stated rather than guessed:
-     *  - the §1 chain itself — `messageService.action` (this package's
-     *    generated `MessageServiceData::$action` coordinate) and the TL field
-     *    name for the same thing, `message_service.action`;
+     * Three ways in, and all of them are stated rather than guessed:
+     *  - `message.action` — where a real `updateNewMessage` puts it, because
+     *    `message` is a `Message` VARIANT and the `action:MessageAction` field
+     *    belongs to the `messageService#7a800e0a` member of that variant
+     *    (api.tl:122). This is the one coordinate a pure MTProto update
+     *    actually has;
+     *  - `messageService.action` / `message_service.action` — the same object
+     *    unwrapped to the root by a host, in this package's generated
+     *    `MessageServiceData::$action` spelling and in the raw TL one;
      *  - the action handed over directly as `$update['action']`, which is what
      *    a host that unwrapped the update before intake passes.
      *
-     * An action is accepted only when it is THIS constructor (by `_`), or when
-     * it carries no constructor at all and has both documented fields. Any
-     * other `MessageAction` — and any object that merely happens to own a
-     * `values` list — is not a passport response.
+     * An action is accepted ONLY when it IS this constructor. The first
+     * revision also accepted an action that carried NO constructor and had
+     * both documented fields, on the reasoning that a host-adapted shape
+     * might have dropped the name — and that is the module's own recurring
+     * defect class ("a coordinate that looks right and is not") sitting
+     * INSIDE the predicate that guards the 5cbbde5b refusal: key presence was
+     * standing in for identity. `peerUser` proves the general point: a bag of
+     * keys that looks like a value can be a channel, a chat or a bot. A
+     * constructor is what makes a TL object the object it claims to be, and
+     * `MessageActionSecureValuesSentMeData` is generated, so any host that
+     * really has one has the name available. No constructor → no action.
+     *
+     * `values` is NOT required, and its absence is the §6 rule rather than a
+     * malformed shape: `values` carries the verified claims and a payload with
+     * no `values` channel simply has none, so `fromUpdate()` hands on
+     * `PassportVerifiedClaims::none()` and the claim-based login is refused
+     * loudly. Requiring the key, as the first revision did, meant an update
+     * that DOES carry credentials was not recognised as carrying them at all:
+     * `updateCarriesCredentials()` said false, `handleUpdate()` returned null,
+     * and the unbound-session refusal never fired. A credential-bearing update
+     * must always REACH that refusal.
      *
      * @param  array<string, mixed>  $update
      * @return array{values?: mixed, credentials: array<string, mixed>}|null
@@ -196,6 +260,7 @@ final class EncryptedCredentials
     private static function sentValuesAction(array $update): ?array
     {
         $candidates = [
+            $update['message']['action'] ?? null,
             $update['messageService']['action'] ?? null,
             $update['message_service']['action'] ?? null,
             $update['action'] ?? null,
@@ -206,8 +271,7 @@ final class EncryptedCredentials
                 continue;
             }
 
-            $constructor = $candidate['_'] ?? null;
-            if ($constructor !== null && $constructor !== self::ACTION_SENT_ME) {
+            if (($candidate['_'] ?? null) !== self::ACTION_SENT_ME) {
                 continue;
             }
 
@@ -215,11 +279,14 @@ final class EncryptedCredentials
                 continue;
             }
 
-            if (! array_key_exists('values', $candidate)) {
-                continue;
-            }
-
-            return $candidate;
+            // Re-shaped rather than returned raw: the caller is handed the two
+            // documented fields and nothing else, so a `values` key Telegram
+            // did not write is `null` (no channel, no claim) rather than a
+            // hole in the type.
+            return [
+                'values' => $candidate['values'] ?? null,
+                'credentials' => $candidate['credentials'],
+            ];
         }
 
         return null;

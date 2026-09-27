@@ -17,8 +17,10 @@ use MeRezaRezaei\Teleframe\Passport\PassportKeyLoader;
 use MeRezaRezaei\Teleframe\Passport\PassportLoginException;
 use MeRezaRezaei\Teleframe\Passport\PassportLoginService;
 use MeRezaRezaei\Teleframe\Passport\PassportPayload;
+use MeRezaRezaei\Teleframe\Passport\SenderUserId;
 use MeRezaRezaei\Teleframe\Passport\SessionFingerprint;
 use MeRezaRezaei\Teleframe\Schema\Generated\Data\Types\MessageActionSecureValuesSentMeData;
+use MeRezaRezaei\Teleframe\Schema\Generated\Data\Types\PeerUserData;
 use MeRezaRezaei\Teleframe\Schema\Generated\Data\Types\SecureCredentialsEncryptedData;
 use MeRezaRezaei\Teleframe\Schema\Generated\Data\Types\SecureDataData;
 use MeRezaRezaei\Teleframe\Schema\Generated\Data\Types\SecurePlainEmailData;
@@ -68,6 +70,13 @@ use PHPUnit\Framework\TestCase;
  */
 final class MtprotoPassportClaimsTest extends TestCase
 {
+    /**
+     * The sender every fixture in this file speaks as: a real `peerUser`
+     * `user_id`, in the MTProto spelling the chain reads (`from_id`, not
+     * `from.id`). Tests that need a different sender write their own.
+     */
+    private const SENDER_TG_ID = 1724372757;
+
     private string $pemFile = '';
 
     private SpecCredentialFactory $factory;
@@ -357,12 +366,172 @@ final class MtprotoPassportClaimsTest extends TestCase
 
         self::assertInstanceOf(LoginResult::class, $result);
         self::assertSame(
+            self::SENDER_TG_ID,
+            $result->tgUserId,
+            'the sender came from the MTProto `from_id` peerUser — the update carries no `message.from.id`',
+        );
+        self::assertSame(
             [['key' => 'email', 'value' => 'ada@example.test']],
             MtprotoIntakeUser::$lookups,
             'the §6 plain_data leaf is the value the users table is asked for',
         );
         self::assertSame(['email'], $result->fieldsVerified);
         self::assertCount(1, $writer->rows());
+    }
+
+    // ── the SENDER coordinate is a real MTProto one (F1) ───────────────
+
+    /**
+     * The defect this file's fixture used to hide: the chain read
+     * `message.from.id`, which is the Bot API `Message.from` — a shape a real
+     * `Message` does not have. api.tl:121/122 spell the sender
+     * `from_id:flags.8?Peer`, so a genuine `updateNewMessage` resolved to 0
+     * and every MTProto login was refused no matter how correct its claims
+     * were.
+     *
+     * Both spellings of the Peer are accepted — the generated DTO and the raw
+     * wire object — and both name the user through the CONSTRUCTOR
+     * `peerUser`, never through key presence.
+     */
+    public function test_the_mtproto_sender_resolves_from_from_id_in_both_spellings(): void
+    {
+        $dtoSpelling = ['_name' => 'updateNewMessage', 'message' => [
+            '_' => 'messageService',
+            'from_id' => new PeerUserData(self::SENDER_TG_ID),
+            'action' => ['_name' => 'unused'],
+        ]];
+
+        $wireSpelling = ['_name' => 'updateNewMessage', 'message' => [
+            '_' => 'messageService',
+            'from_id' => ['_' => 'peerUser', 'user_id' => (string) self::SENDER_TG_ID],
+            'action' => ['_name' => 'unused'],
+        ]];
+
+        self::assertSame(self::SENDER_TG_ID, SenderUserId::resolve($dtoSpelling));
+        self::assertSame(self::SENDER_TG_ID, SenderUserId::resolve($wireSpelling));
+    }
+
+    /**
+     * Only a `peerUser` names a USER, and passport is user-only — so the
+     * MTProto spelling of the `sender_chat` refusal the Bot API side already
+     * had: `peerChat` (a chat, not a user) and `peerChannel` (a broadcast) are
+     * 0, which the chain turns into a LOUD refusal.
+     */
+    public function test_a_non_user_peer_is_refused_loudly_never_downgraded(): void
+    {
+        $nonUserPeers = [
+            'peerChat' => ['_' => 'peerChat', 'chat_id' => 12345],
+            'peerChannel' => ['_' => 'peerChannel', 'channel_id' => 12345],
+            // key presence alone — no constructor at all, so it is not known
+            // to be a peerUser and must not be read as one
+            'unnamed' => ['user_id' => 999],
+            // a bare bag of keys is never a peer
+            'bare' => 'peerUser',
+        ];
+
+        foreach ($nonUserPeers as $label => $peer) {
+            $update = ['message' => ['from_id' => $peer]];
+
+            self::assertSame(0, SenderUserId::resolve($update), 'refused: '.$label);
+        }
+
+        // And through the real chain, the refusal is loud and names the type.
+        $nonces = new MemoryNonceRegistry(900);
+        $service = $this->attachService($nonces);
+        $nonce = $nonces->issue(42);
+        MtprotoIntakeUser::$resolved = MtprotoIntakeUser::forId(42);
+
+        $update = $this->update(
+            $this->seal(['secure_data' => [], 'nonce' => $nonce]),
+            MtprotoAction::sentMe(['email' => 'ada@example.test']),
+        );
+        $update['message']['from_id'] = ['_' => 'peerChat', 'chat_id' => 12345];
+
+        $this->expectException(PassportLoginException::class);
+        $this->expectExceptionMessage('requires the sender telegram user id');
+
+        $service->login($update, 42);
+    }
+
+    /**
+     * A `peerChat` sender is refused on the ANONYMOUS chain too, from the same
+     * single-sourced reader — the two chains cannot drift into reading
+     * different coordinates.
+     */
+    public function test_the_anonymous_chain_refuses_a_non_user_peer_on_the_same_rule(): void
+    {
+        $update = ['message' => ['from_id' => ['_' => 'peerChannel', 'channel_id' => 7]]];
+
+        self::assertSame(0, SenderUserId::resolve($update));
+    }
+
+    // ── a credential-bearing update ALWAYS meets the session refusal ────
+
+    /**
+     * The `values`-less credential action, end to end through `handleUpdate()`:
+     * `values` is the §6 CLAIM channel, so its absence must not make the
+     * update look credential-free. If the predicate said "no credentials",
+     * `handleUpdate()` would return null here and the unbound-session refusal
+     * would never fire — a silent path around the 5cbbde5b fix.
+     */
+    public function test_a_values_less_credential_action_still_reaches_the_session_refusal(): void
+    {
+        $nonces = new MemoryNonceRegistry(900);
+        $service = $this->attachService($nonces);
+
+        $update = [
+            '_' => 'updateNewMessage',
+            'message' => [
+                '_' => 'messageService',
+                'from_id' => new PeerUserData(self::SENDER_TG_ID),
+                'action' => [
+                    '_' => 'messageActionSecureValuesSentMe',
+                    // no `values` key at all
+                    'credentials' => ['data' => 'd', 'hash' => 'h', 'secret' => 's'],
+                ],
+            ],
+        ];
+
+        try {
+            $service->handleUpdate($update);
+            self::fail('a credential-bearing update with no bound session must be refused');
+        } catch (PassportLoginException $e) {
+            self::assertStringContainsString('no session is bound', $e->getMessage());
+        }
+
+        // And it is refused, not returned as null: the intake saw credentials.
+        self::assertTrue(EncryptedCredentials::updateCarriesCredentials($update));
+    }
+
+    /**
+     * The same update with a session bound is refused one step later, loudly,
+     * on "no verified claim" — the missing `values` channel is not silently
+     * downgraded onto another coordinate.
+     */
+    public function test_a_values_less_credential_action_with_a_session_is_refused_on_the_claim(): void
+    {
+        $nonces = new MemoryNonceRegistry(900);
+        $service = $this->attachService($nonces);
+        $nonce = $nonces->issue(42);
+        MtprotoIntakeUser::$resolved = MtprotoIntakeUser::forId(42);
+
+        $update = $this->update(
+            $this->seal(['secure_data' => [], 'nonce' => $nonce]),
+            // an action whose `values` vector is stripped after the fact
+            MtprotoAction::sentMe(['email' => 'ada@example.test']),
+        );
+        $wire = $update['message']['action'];
+        unset($wire['values']);
+        $update['message']['action'] = $wire;
+
+        try {
+            $service->login($update, 42);
+            self::fail('no claim channel means no claim, and no claim means a refusal');
+        } catch (PassportLoginException $e) {
+            self::assertStringContainsString('no Telegram-verified field', $e->getMessage());
+        }
+
+        self::assertSame([], MtprotoIntakeUser::$lookups, 'the users table was never consulted');
     }
 
     /**
@@ -433,9 +602,16 @@ final class MtprotoPassportClaimsTest extends TestCase
      * `credentials` are the encrypted envelope and whose `values` sibling
      * carries the §6 claims.
      *
-     * The `from.id` is present because the login chain resolves the sender
-     * from `message.from.id`; it is the CLAIM channel under test, not the
-     * sender resolution.
+     * THE SENDER IS THE REAL ONE, and that is the point of the fixture's
+     * history: this helper used to write `'message' => ['from' => ['id' => …]]`
+     * — the Bot API `Message.from` spelling — onto an MTProto frame, and a
+     * frame no Telegram client can produce. It made the suite green over a
+     * chain that REFUSES every genuine MTProto update, because the chain read
+     * `message.from.id` and a real `Message`/`messageService` spells its
+     * sender `from_id:flags.8?Peer` (api.tl:121/122). So the sender here is
+     * `peerUser#59511722 user_id:long`, built from the generated
+     * `PeerUserData`, and the action sits on the `message` object itself,
+     * which is where the `messageService` variant of `Message` puts it.
      *
      * @param  array{data: string, hash: string, secret: string}  $envelope
      * @return array<string, mixed>
@@ -445,8 +621,14 @@ final class MtprotoPassportClaimsTest extends TestCase
         return [
             '_' => 'updateNewMessage',
             'update_id' => 1,
-            'message' => ['from' => ['id' => 1724372757]],
-            'messageService' => ['action' => MtprotoAction::toWire($action, $envelope)],
+            'message' => [
+                '_' => 'messageService',
+                'id' => 7,
+                'from_id' => new PeerUserData(self::SENDER_TG_ID),
+                'peer_id' => new PeerUserData(self::SENDER_TG_ID),
+                'date' => 1_757_000_000,
+                'action' => MtprotoAction::toWire($action, $envelope),
+            ],
         ];
     }
 
@@ -613,13 +795,24 @@ final class MtprotoAction
         return $wire;
     }
 
-    private static function typeName(SecureValueData $value): string
+    /**
+     * `type` is a `SecureValueType` — a BOXED TL type (`secureValueTypeEmail
+     * #5b7c044e = SecureValueType`), so on the wire it is an object carrying
+     * its constructor, never a bare string. The first revision of this helper
+     * returned the bare name, and nothing caught it because the §7 type gate
+     * was FAIL-OPEN (`$typeName === null` read as permission), so a `type`
+     * the traversal could not name was allowed to carry a `plain_data`. The
+     * gate now fails closed, and the fixture — not the gate — is what changed.
+     *
+     * @return array{_: string}
+     */
+    private static function typeName(SecureValueData $value): array
     {
-        return match ($value->type::class) {
+        return ['_' => match ($value->type::class) {
             SecureValueTypeEmailData::class => 'secureValueTypeEmail',
             SecureValueTypePhoneData::class => 'secureValueTypePhone',
             default => 'secureValueTypePersonalDetails',
-        };
+        }];
     }
 
     private static function credentials(string $data, string $hash, string $secret): SecureCredentialsEncryptedData

@@ -46,14 +46,21 @@ namespace MeRezaRezaei\Teleframe\Passport;
  *     the whole §7 `SecureValue` walk to `SecureValueTraversal`.
  *
  * Both are Telegram-vetted locations and both yield this SAME value object, so
- * a field-mode login on an MTProto-shaped response resolves exactly as it does
- * on a Bot API one, and the rest of the module is unchanged. What has NOT
- * changed, and must not: a walk that finds no claim still yields `none()`, and
- * a field-mode login on that is still REFUSED loudly. A shape yielding no
- * claim is never downgraded onto some other coordinate — the traversal refuses
- * a `plain_data` on a type §7 does not allow one on, and refuses to pick a
- * winner between two disagreeing leaves, rather than resolving a login from a
- * value nobody vouched for.
+ * a field-mode login on an MTProto-shaped response resolves through the same
+ * claim-based path a Bot API one does, and the rest of the module is
+ * unchanged. What the claim alone does NOT deliver, and what a reader must
+ * not infer from it: the login chain has a SECOND edge, the sender's telegram
+ * user id, and the two shapes spell it differently (`message.from.id` on the
+ * Bot API, `message.from_id` as a `peerUser` Peer on MTProto). That edge is
+ * `SenderUserId`'s, and until it read both spellings this module's "the same
+ * login in two shapes" was not true of the login — only of the claim. What
+ * has NOT changed, and must not: a walk that finds no claim still yields
+ * `none()`, and a field-mode login on that is still REFUSED loudly. A shape
+ * yielding no claim is never downgraded onto some other coordinate — the
+ * traversal refuses a `plain_data` on a type §7 does not allow one on (and
+ * fails CLOSED on a type it cannot name at all), and refuses to pick a winner
+ * between two disagreeing leaves, rather than resolving a login from a value
+ * nobody vouched for.
  *
  * ══ A COORDINATE THAT LOOKS RIGHT AND IS NOT ════════════════════════════
  *

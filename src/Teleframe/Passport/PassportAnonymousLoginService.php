@@ -352,13 +352,14 @@ final class PassportAnonymousLoginService
             );
         }
 
-        // (h) sender telegram id — message.from.id ONLY (passport is
-        //     user-only; sender_chat is refused). Digit strings accepted, 0
+        // (h) sender telegram id — Bot API `message.from.id` OR the MTProto
+        //     `message.from_id` `peerUser` (passport is user-only;
+        //     sender_chat / peerChat is refused). Digit strings accepted, 0
         //     refused.
         $tgId = $this->resolveSenderTgId($update);
         if ($tgId <= 0) {
             throw new PassportLoginException(
-                'passport login requires the sender telegram user id (message.from.id) — sender_chat is refused; passport is user-only'
+                'passport login requires the sender telegram user id (message.from.id, or the MTProto message.from_id peerUser) — sender_chat is refused; passport is user-only'
             );
         }
 
@@ -486,25 +487,16 @@ final class PassportAnonymousLoginService
     }
 
     /**
-     * The sender's stable telegram id from message.from.id — an int or a digit
-     * string, never 0. Zero regex: the digit-string check is a plain ltrim().
+     * The sender's stable telegram id — Bot API `message.from.id` or the
+     * MTProto `message.from_id` `peerUser`. Single-sourced in `SenderUserId`,
+     * which the authenticated chain calls too, so the two chains cannot drift
+     * into reading different coordinates.
      *
      * @param  array<string, mixed>  $update
      */
     private function resolveSenderTgId(array $update): int
     {
-        $from = $update['message']['from'] ?? null;
-        $id = is_array($from) ? ($from['id'] ?? null) : null;
-
-        if (is_int($id)) {
-            return $id;
-        }
-
-        if (is_string($id) && $id !== '' && ltrim($id, '0123456789') === '') {
-            return (int) $id;
-        }
-
-        return 0;
+        return SenderUserId::resolve($update);
     }
 
     /**
