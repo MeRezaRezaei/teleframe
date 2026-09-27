@@ -128,11 +128,19 @@ final class DeclaredKeyCoverageTest extends TestCase
      * one was added, so 149 declared keys = 139 READ + 5 DEAD +
      * 0 READ-BUT-IGNORED + 5 READ_CONDITIONAL. The five that stay DEAD are the
      * Redis wire keys, a deliberate ruling recorded in ConfigKeyRegistry::DEAD.
+     *
+     * 2026-09-27 (third pass, 4190089a): two keys added for the MTProto
+     * user-scope notify transport, so 151 declared keys = 141 READ + 5 DEAD +
+     * 0 READ-BUT-IGNORED + 5 READ_CONDITIONAL. Both new keys are READ. The
+     * count moved because the coverage test caught them UNCLASSIFIED first,
+     * which is the mechanism working rather than a chore: a key added without
+     * landing in the registry fails here instead of becoming the next
+     * declared-but-read-by-nothing row.
      */
     public function test_the_registry_still_covers_the_whole_declared_surface(): void
     {
-        self::assertCount(149, ConfigKeyRegistry::declaredKeys());
-        self::assertCount(139, ConfigKeyRegistry::READ);
+        self::assertCount(151, ConfigKeyRegistry::declaredKeys());
+        self::assertCount(141, ConfigKeyRegistry::READ);
         self::assertCount(5, ConfigKeyRegistry::DEAD);
         self::assertCount(0, ConfigKeyRegistry::READ_BUT_IGNORED);
         self::assertCount(5, ConfigKeyRegistry::READ_CONDITIONAL);

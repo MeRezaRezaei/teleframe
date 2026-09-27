@@ -110,6 +110,16 @@ final class ConfigKeyRegistry
         'teleframe.notify.inline_budget',
         'teleframe.notify.premium',
         'teleframe.notify.premium_probe.ttl_seconds',
+        // Added by 4190089a, which made the MTProto user-scope sender reachable
+        // from config. Classified here rather than discovered by the coverage
+        // test failing in CI — which is exactly what happened the first time,
+        // and is the whole point of this registry: an unclassified key is how
+        // this defect class grows. Reader sites are in
+        // NotifyServiceProvider::registerTransport():
+        //   :492  teleframe.notify.transport  — bot|user_scope, unknown throws
+        //   :523  teleframe.notify.user_scope.dialog_limit — pages getDialogs
+        'teleframe.notify.transport',
+        'teleframe.notify.user_scope.dialog_limit',
         'teleframe.notify.premium_probe.user_id',
         'teleframe.notify.queue',
         'teleframe.notify.queue_connection',
