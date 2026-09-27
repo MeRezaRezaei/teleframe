@@ -306,7 +306,7 @@ final class StoreServiceReclaimTest extends TestCase
         self::assertGreaterThan(0, $msgId);
         self::assertSame(0, $this->api->uploadPartCalls, 'republish after reclaim must still upload nothing');
         self::assertCount(1, $this->api->referenceSends);
-        self::assertSame('AQAD-file-reference-bytes', $this->api->referenceSends[0]['media']['document']['file_reference']);
+        self::assertSame('AQAD-file-reference-bytes', $this->api->referenceSends[0]['media']['id']['file_reference']);
     }
 
     public function test_empty_file_reference_is_refused_and_nothing_is_deleted(): void

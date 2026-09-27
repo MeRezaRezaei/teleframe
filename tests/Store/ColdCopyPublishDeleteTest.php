@@ -124,7 +124,7 @@ final class ColdCopyPublishDeleteTest extends TestCase
         self::assertSame(0, $this->api->uploadPartCalls, 'a hash-addressed publish never re-uploads, cold or not');
         self::assertCount(1, $this->api->referenceSends);
         self::assertSame('from the cold tier', $this->api->referenceSends[0]['caption']);
-        $document = $this->api->referenceSends[0]['media']['document'];
+        $document = $this->api->referenceSends[0]['media']['id'];
         self::assertSame(str_starts_with((string) $document['file_reference'], 'ref-'), true);
         self::assertNotNull(
             $this->index->findMedia(self::ACCOUNT, self::BUCKET, $msgId),
@@ -241,7 +241,7 @@ final class ColdCopyPublishDeleteTest extends TestCase
         self::assertSame(0, $stub->manifestCalls);
         self::assertSame(0, $stub->durableCalls, 'a publish is a read, and a read never buys a content hash');
         self::assertSame(0, $this->api->uploadPartCalls);
-        self::assertSame('injected-cold-reference', $this->api->referenceSends[0]['media']['document']['file_reference']);
+        self::assertSame('injected-cold-reference', $this->api->referenceSends[0]['media']['id']['file_reference']);
     }
 
     public function test_the_shipped_resolver_is_constructible_without_a_scope_or_a_disk(): void

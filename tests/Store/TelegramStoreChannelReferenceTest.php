@@ -12,11 +12,15 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * Channel-level reference publish (Cycle 14): posting a file that Telegram
- * already holds must go out as inputMediaDocument + inputDocumentFileLocation
- * and touch the upload path ZERO times. The uploadPart call counter in
- * FakeStoreApi is the contract guard — if a future change ever routes a
- * reference send through the bytes, this test fails instead of silently
- * re-uploading gigabytes.
+ * already holds must go out as inputMediaDocument + inputDocument and touch
+ * the upload path ZERO times. The uploadPart call counter in FakeStoreApi is
+ * the contract guard — if a future change ever routes a reference send
+ * through the bytes, this test fails instead of silently re-uploading
+ * gigabytes.
+ *
+ * The wire SHAPE is pinned against the vendored spec and the real encoder in
+ * TelegramStoreChannelWireKeyTest; what matters here is that the publish path
+ * resolves the SAME document identity the index row names.
  */
 final class TelegramStoreChannelReferenceTest extends TestCase
 {
@@ -62,11 +66,14 @@ final class TelegramStoreChannelReferenceTest extends TestCase
         self::assertSame(self::peer(), $send['peer']);
         self::assertSame('holiday.jpg', $send['caption']);
         self::assertSame('inputMediaDocument', $send['media']['_']);
-        self::assertTrue($send['media']['force_file']);
-        self::assertSame('inputDocumentFileLocation', $send['media']['document']['_']);
-        self::assertSame(777, $send['media']['document']['id']);
-        self::assertSame(123456789, $send['media']['document']['access_hash']);
-        self::assertSame('AQAD-file-reference-bytes', $send['media']['document']['file_reference']);
+        // inputMediaDocument#a8763ab5 declares `id:InputDocument` — not the
+        // `document`/`force_file` of the uploaded-document shape it used to copy.
+        self::assertArrayNotHasKey('document', $send['media']);
+        self::assertArrayNotHasKey('force_file', $send['media']);
+        self::assertSame('inputDocument', $send['media']['id']['_']);
+        self::assertSame(777, $send['media']['id']['id']);
+        self::assertSame(123456789, $send['media']['id']['access_hash']);
+        self::assertSame('AQAD-file-reference-bytes', $send['media']['id']['file_reference']);
     }
 
     public function test_reference_send_keeps_the_same_document_identity_on_the_wire(): void

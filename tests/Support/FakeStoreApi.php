@@ -164,11 +164,15 @@ final class FakeStoreApi
 
                 return $id;
             },
-            // Cycle 14: inputMediaDocument + inputDocumentFileLocation — a
-            // NEW message pointing at an existing document, zero uploads.
+            // Cycle 14: inputMediaDocument + inputDocument — a NEW message
+            // pointing at an existing document, zero uploads. The declared
+            // field is `id:InputDocument` (inputMediaDocument#a8763ab5); the
+            // legacy `document` key is still read so a caller still on the old
+            // shape is served rather than silently resolving doc id 0.
             'sendReference' => function (array $peer, array $media, string $caption): int {
                 $this->referenceSends[] = ['peer' => $peer, 'media' => $media, 'caption' => $caption];
-                $docId = (int) ($media['document']['id'] ?? 0);
+                $document = is_array($media['id'] ?? null) ? $media['id'] : [];
+                $docId = (int) ($document['id'] ?? $media['document']['id'] ?? 0);
                 $bytes = $this->documents[$docId] ?? null;
                 $id = $this->nextId++;
                 $this->record($peer, $id, $caption !== '' ? self::firstLine($caption) : 'ref-'.$docId, $docId, $bytes, null);

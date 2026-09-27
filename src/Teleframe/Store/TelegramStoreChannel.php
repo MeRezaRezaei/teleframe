@@ -277,11 +277,11 @@ final class TelegramStoreChannel
      *
      * - findChannel(title): ?array{id, access_hash}  dialog scan
      * - createChannel(title, about): array{id, access_hash}
-     * - uploadPart(file_id, file_part, total_parts, bytes): array  saveBigFilePart
+     * - uploadPart(file_id, file_part, file_total_parts, bytes): array  saveBigFilePart
      * - sendDocument(peer, inputFile, caption): int msg id
      * - sendReference(peer, media, caption): int msg id  inputMediaDocument
      *   (Cycle 14: the media array is already inputMediaDocument +
-     *   inputDocumentFileLocation — Telegram already holds the bytes)
+     *   inputDocument — Telegram already holds the bytes)
      * - sendMessage(peer, text): int msg id
      * - searchMessages(peer, query, limit): list<array{id, name, fetch}>
      * - historyPage(peer, limit, offsetId): list<array{id, name, fetch}>
@@ -327,7 +327,24 @@ final class TelegramStoreChannel
                 return $scope->call('upload.saveBigFilePart', [
                     'file_id' => $fileId,
                     'file_part' => $part,
-                    'total_parts' => $totalParts,
+                    // `file_total_parts`, NOT `total_parts`:
+                    // upload.saveBigFilePart#de7b673d declares
+                    // `file_id:long file_part:int file_total_parts:int bytes:bytes`
+                    // (api.tl:2758, api_full.tl:2699, TLRegistry.php:135).
+                    // TLEncoder::encodeObject() iterates the REGISTRY's fields
+                    // and looks each up BY NAME, so an undeclared key is not
+                    // merely ignored — the declared field is then absent and
+                    // the encode throws "missing field 'file_total_parts'".
+                    // This is the same defect the backup vault carried
+                    // (TelegramVault::uploadBytes, cab000e9); here it broke
+                    // EVERY putChunk, the store channel's fundamental op.
+                    //
+                    // NOTE the two other `total_parts` keys in this file are
+                    // NOT this: the one in putChunk() (handed to ResilientCall)
+                    // and the one dispatchResilient() reads back are INTERNAL
+                    // keys of the injected api map, and never reach the
+                    // encoder. Renaming them would break the hand-off.
+                    'file_total_parts' => $totalParts,
                     'bytes' => $bytes,
                 ]);
             },
@@ -432,8 +449,8 @@ final class TelegramStoreChannel
      * Post a file Telegram ALREADY holds to another peer by reference
      * (Cycle 14, verbatim "for posting them in our public channel we just
      * pass the hash telegram gives"): the message goes out as
-     * inputMediaDocument + inputDocumentFileLocation, so no part is ever
-     * uploaded and no local copy is needed. Returns the sent message id.
+     * inputMediaDocument + inputDocument, so no part is ever uploaded and no
+     * local copy is needed. Returns the sent message id.
      *
      * $peer is an explicit inputPeer (the target channel/group — NOT this
      * bucket's channel): a file_reference is only addressable from the
@@ -450,8 +467,26 @@ final class TelegramStoreChannel
 
         return ($this->api['sendReference'])($peer, [
             '_' => 'inputMediaDocument',
-            'document' => $reference->toInputDocumentFileLocation(),
-            'force_file' => true,
+            // The declared field is `id:InputDocument`, at position 2, NON-FLAG
+            // (inputMediaDocument#a8763ab5, api.tl:37). This path used to send
+            // `document` + `force_file` — BOTH undeclared here, copied from the
+            // UPLOADED-document shape (`force_file` is inputMediaUploadedDocument
+            // flags.4, api.tl:36). TLEncoder looks declared fields up BY NAME,
+            // so every reference publish threw "missing field 'id'".
+            //
+            // The VALUE type matters as much as the key and is NOT checked by
+            // the encoder: `id:InputDocument` accepts inputDocument
+            // (id/access_hash/file_reference, api.tl:547), NOT
+            // inputDocumentFileLocation (id/access_hash/file_reference/
+            // thumb_size, api.tl:64) which is an InputFileLocation and belongs
+            // to upload.getFile. Renaming the key alone would encode cleanly
+            // and still be rejected by the server — the false-green shape.
+            'id' => [
+                '_' => 'inputDocument',
+                'id' => $reference->docId(),
+                'access_hash' => $reference->accessHash(),
+                'file_reference' => $reference->fileReference(),
+            ],
         ], $caption);
     }
 

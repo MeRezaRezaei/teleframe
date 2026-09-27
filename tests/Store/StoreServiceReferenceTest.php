@@ -75,8 +75,8 @@ final class StoreServiceReferenceTest extends TestCase
         self::assertSame(0, $this->api->uploadPartCalls);
         self::assertCount(1, $this->api->referenceSends);
         $send = $this->api->referenceSends[0];
-        self::assertSame('AQAD-file-reference-bytes', $send['media']['document']['file_reference']);
-        self::assertSame(777, $send['media']['document']['id']);
+        self::assertSame('AQAD-file-reference-bytes', $send['media']['id']['file_reference']);
+        self::assertSame(777, $send['media']['id']['id']);
         self::assertSame('public post', $send['caption']);
     }
 
@@ -128,6 +128,6 @@ final class StoreServiceReferenceTest extends TestCase
 
         self::assertGreaterThan(0, $msgId);
         self::assertSame(0, $this->api->uploadPartCalls);
-        self::assertSame('cold-ref', $this->api->referenceSends[0]['media']['document']['file_reference']);
+        self::assertSame('cold-ref', $this->api->referenceSends[0]['media']['id']['file_reference']);
     }
 }

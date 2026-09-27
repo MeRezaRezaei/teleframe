@@ -540,7 +540,7 @@ final class ColdCopyConfigWiringTest extends TestCase
         self::assertGreaterThan(0, (int) $recovered['doc_id']);
         self::assertSame(
             (int) $recovered['doc_id'],
-            (int) ($this->api->referenceSends[0]['media']['document']['id'] ?? 0),
+            (int) ($this->api->referenceSends[0]['media']['id']['id'] ?? 0),
             'the re-publish hands Telegram the document the reclaim proved durable — a hash, not a fresh upload',
         );
     }
