@@ -308,27 +308,42 @@ Anything marked ✗ is a known deviation, stated as one — not a claim.
       rather than a winner. Provenance: `tests/Passport/PassportIdentityIntakeTest.php`
       builds real `PassportData` objects via `PassportElementFactory`, and
       pins the three removed coordinates as negatives.
-- [ ] **The MTProto claim channel is NOT implemented**, and this is a stated
-      limit, not half-support. §6 also places the verified email/phone at
-      `secureValue.plain_data` (`securePlainEmail`/`securePlainPhone`), on the
-      `values: Vector<SecureValue>` sibling of `SecureCredentialsEncrypted`.
-      Reading that is part of the `SecureValue` traversal the next item says
-      is absent, so a half-parser here would be a path no fixture exercises —
-      which is how the current defect shipped green twice. The Bot API element
-      is therefore the ONE authoritative shape for this package's intake, and
-      an MTProto-shaped update yields NO claim: a field-mode or anonymous login
-      on that shape is refused loudly rather than resolved from a value nobody
-      vouched for. Session-mode attach still works there, since it never reads
-      a claim. When the `SecureValue` surface lands, `PassportVerifiedClaims`
-      gains a second named constructor and nothing else changes.
-- [ ] Full `SecureValue` surface (documents, address, files, selfie,
-      translation) is NOT implemented: no `front_side`, `reverse_side`,
-      `selfie`, `translation` or `files` traversal, no `getFile` download, no
-      `PersonalDetails`/`IdDocumentData`/`ResidentialAddress` modelling, and
-      no nested `SecureData.data` decryption on the intake path. The nested
-      CRYPTO primitive now exists and is spec-conformant
+- [x] **The MTProto claim channel is implemented, and it reads the same §6
+      coordinate the Bot API side reads.** §6 also places the verified
+      email/phone at `secureValue.plain_data` (`securePlainEmail` /
+      `securePlainPhone`), on the `values: Vector<SecureValue>` sibling of
+      `SecureCredentialsEncrypted`. `SecureValueTraversal::fromValues()`
+      (`src/Teleframe/Passport/SecureValueTraversal.php:146`) walks that
+      vector — the unconditional `type`, the nested `data`, `front_side`,
+      `reverse_side`, `selfie`, the `translation` and `files` vectors, and
+      `plain_data` — recording every branch it reaches in
+      `branchesVisited()`, and `PassportVerifiedClaims::fromSecureValues()`
+      (`src/Teleframe/Passport/PassportVerifiedClaims.php:221`) hands the
+      result to the SAME value object `fromPassportData()` produces, so
+      nothing downstream can tell the two shapes apart. Two rules keep it
+      honest rather than convenient: a leaf becomes a claim only under the §7
+      type table (`secureValueTypeEmail` / `secureValueTypePhone` only) and
+      only from a `securePlainEmail` / `securePlainPhone`, and two leaves that
+      disagree yield NO claim — the same rule the Bot API element list already
+      followed. A walk that finds no claim still yields `none()` and a
+      field-mode login on it is still refused loudly.
+      *(This entry was `[ ]` — "NOT implemented" — until `068a8829`. The
+      previous text is preserved in the commit that replaced it; the claim in
+      `PassportVerifiedClaims`' docblock that the traversal was ABSENT was
+      false the moment the traversal landed, and the spec for it records the
+      same hand-off:
+      `docs/superpowers/specs/2026-09-27-mtproto-securevalue-claim-traversal.md:129-132`.)*
+- [ ] Full `SecureValue` **document** surface is still NOT implemented, and the
+      distinction that matters is walked-vs-decrypted: the traversal now
+      REACHES `front_side`, `reverse_side`, `selfie`, `translation` and
+      `files` and COUNTS them, but it never fetches or decrypts them — no
+      `getFile` download, no `PersonalDetails` / `IdDocumentData` /
+      `ResidentialAddress` modelling, and the nested `SecureData.data` is
+      still an opaque AES payload that the intake path does not decrypt. The
+      nested CRYPTO primitive exists and is spec-conformant
       (`PassportDecryptor::decryptDataCredentials` /
-      `decryptFileCredentials`); the traversal that feeds it does not.
+      `decryptFileCredentials`); what is still missing is a traversal that
+      feeds it with bytes.
 - [ ] Error reporting / re-request is NOT implemented as an orchestrated
       feature: no `setPassportDataErrors` (Bot API) and no
       `users.setSecureValueErrors` (MTProto) call. `PassportFieldError` /
@@ -341,28 +356,39 @@ Anything marked ✗ is a known deviation, stated as one — not a claim.
 must not be presented as such. Concretely, and as a list of things that do NOT
 work:
 
-- **No document or file surface.** No traversal of `front_side`, `reverse_side`,
-  `selfie`, `translation` or `files`; no `getFile` download; no nested
-  `SecureData.data` decryption on the intake path. The nested CRYPTO primitive
-  exists and is spec-conformant (`PassportDecryptor::decryptDataCredentials` /
-  `decryptFileCredentials`) but nothing feeds it. The one document field this
-  package models is `personal_details.first_name`.
-- **No payload modelling.** No `PersonalDetails`, `IdDocumentData` or
-  `ResidentialAddress` value objects (§9), so a document arrives as an opaque
-  entry and its contents are never read.
+- **No document or file surface.** The traversal REACHES `front_side`,
+  `reverse_side`, `selfie`, `translation` and `files` and counts them, but it
+  does not download them with `getFile`, does not decrypt them, and does not
+  validate them; there is no `PersonalDetails`, `IdDocumentData` or
+  `ResidentialAddress` value objects (§9), and the nested `SecureData.data`
+  is not decrypted on the intake path. The nested CRYPTO primitive exists and
+  is spec-conformant (`PassportDecryptor::decryptDataCredentials` /
+  `decryptFileCredentials`) but nothing feeds it bytes. The one document field
+  this package models is `personal_details.first_name`.
+- **No payload modelling.** A document arrives as an opaque entry and its
+  contents are never read.
 - **No re-request path.** No `setPassportDataErrors` (Bot API) and no
   `users.setSecureValueErrors` (MTProto) call. `PassportFieldError` /
   `PassportAuthorizationForm` only READ the per-field errors Telegram returns
   in an authorization form, so a host cannot tell Telegram a field was
   rejected and a user cannot be asked to correct and resend.
-- **No MTProto claim channel** (§6 above): a verified email/phone on the
-  MTProto `SecureValue` surface is not read.
+- **The MTProto claim channel IS read** (§6, and the `[x]` entry above) — but
+  the login chain's edges are still Bot-API-shaped: the sender telegram id
+  comes from `message.from.id`, which a pure MTProto update does not carry, so
+  the end-to-end login on a pure MTProto update is not proven by anything here.
 - **`secure_data` is validated for SHAPE, not content.** A present §5 type is
   checked against the host allow-list and, for `personal_details`, for the one
   required plain field. Nothing deeper is verified, because nothing deeper is
   read.
 
-The verified email/phone channel IS now wired to where Telegram actually puts
-those values, on the Bot API element shape — but only that shape, and only the
-identity fields. Everything above remains absent, and adding any of it is a
-redesign rather than a patch.
+The verified email/phone channel IS wired to where Telegram actually puts
+those values, and it is wired on **BOTH** §6 shapes — the Bot API element
+plaintext and the MTProto `SecureValue.plain_data` — but only for the identity
+fields, and only as a COUNT-and-claim walk on the MTProto side. Everything
+above remains absent, and adding any of it is a redesign rather than a patch.
+
+**And the standing limit that no line above may be read past: nothing in this
+module has been run against live Telegram.** Every fixture here is derived
+from this reference and the committed `api.tl` / generated schema types, which
+defends against our own misreading and is not evidence about Telegram's. There
+is no live Passport gate — not opt-in, not otherwise.

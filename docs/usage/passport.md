@@ -28,15 +28,17 @@
 This is **identity-fields-only** Telegram Passport. It is not full Passport,
 and nothing below should be read as a claim that it is.
 
-**Not implemented: the document surface.** `front_side`, `reverse_side`,
-`selfie`, `translation` and `files` are not traversed, downloaded with
-`getFile`, validated or decrypted anywhere in the module. There is no
-modelling of `PersonalDetails`, `IdDocumentData` or `ResidentialAddress`, and
-the intake path never performs the nested `SecureData.data` decryption, so a
-`secure_data` document entry arrives here still encrypted. The nested
-CRYPTO primitive does exist and is spec-conformant
-(`PassportDecryptor::decryptDataCredentials()` / `decryptFileCredentials()`) —
-but nothing calls it, because the traversal that would feed it does not exist.
+**Not implemented: the document surface.** The MTProto `SecureValue` traversal
+(`SecureValueTraversal`) now REACHES `front_side`, `reverse_side`, `selfie`,
+`translation` and `files` and counts them, but it does not download them with
+`getFile`, does not decrypt them and does not validate them anywhere in the
+module. There is no modelling of `PersonalDetails`, `IdDocumentData` or
+`ResidentialAddress`, and the intake path still never performs the nested
+`SecureData.data` decryption, so a `secure_data` document entry arrives here
+still encrypted. The nested CRYPTO primitive does exist and is
+spec-conformant (`PassportDecryptor::decryptDataCredentials()` /
+`decryptFileCredentials()`) — but nothing calls it with bytes, because
+fetching them is the part that does not exist.
 
 **Not implemented: error re-requesting.** There is no `setPassportDataErrors`
 (Bot API) call and no `users.setSecureValueErrors` (MTProto) call.
@@ -85,18 +87,32 @@ pinned from the vendored Bot API type (`src/Schema/schema/sources/botapi-spec.js
 - **Nothing has been run against the live Telegram API.** There is no live
   Passport gate, opt-in or otherwise. The 133-test suite and the
   spec-derivation are the whole of the evidence.
-- **MTProto claim-based login still does not work.** The verified values on an
-  MTProto-shaped update live on a `values: Vector<SecureValue>` sibling — part
-  of the full `SecureValue` traversal that this module documents as ABSENT
-  above. Rather than half-parse `values` into a code path no fixture would
-  exercise (the exact shape that shipped the previous defect green), the
-  MTProto shape yields **no claim** and a field-mode login on it is REFUSED
-  loudly. **Session-mode attach works, because it never reads a claim.**
+- **MTProto claim-based login works on the claim, and is still unproven at the
+  edges.** *(Corrected 2026-09-27. The bullet this replaces said it "still does
+  not work" and that the `values: Vector<SecureValue>` traversal was ABSENT.
+  That was true until `068a8829`, and leaving it would have understated a
+  shipped thing — the same failure in the opposite direction.)* The verified
+  values on an MTProto-shaped update live at `secureValue.plain_data` as
+  `securePlainEmail` / `securePlainPhone`, on the `values: Vector<SecureValue>`
+  sibling of the `SecureCredentialsEncrypted`. `SecureValueTraversal::fromValues()`
+  walks that vector and `PassportVerifiedClaims::fromSecureValues()` reads
+  those leaves, returning the SAME value object the Bot API path returns — so a
+  field-mode or anonymous login on an MTProto-shaped response resolves exactly
+  as it does on a Bot API one. The two refusals survived the change: a leaf is
+  a claim only under §7's type table (`secureValueTypeEmail` /
+  `secureValueTypePhone`, from a `securePlainEmail` / `securePlainPhone` only),
+  and two leaves that disagree yield NO claim. A shape with no claim still
+  yields `none()` and a field-mode login on it is still REFUSED loudly.
+  **The limits that remain:** the sender telegram id is still read from
+  `message.from.id`, which a pure MTProto update does not carry, so the
+  end-to-end chain on that shape is not exercised by anything here; and every
+  fixture in these suites is spec-derived, so none of this is evidence about
+  what Telegram actually sends.
 
-So: session-mode attach and Bot-API-shape email/phone login are implemented
-and spec-conformant; none of it is proven against live Telegram; MTProto
-claim-based login is refused, on purpose, and is not a bug report waiting to
-be filed.
+So: session-mode attach and email/phone login on BOTH Telegram-verified shapes
+are implemented and spec-conformant; none of it is proven against live
+Telegram; a shape that carries no §6 claim is refused on purpose, and is not
+a bug report waiting to be filed.
 
 `teleframe.passport.scope` mixes two vocabularies (document types plus
 `email`/`phone`); the `requestPassport` argument this package hands you

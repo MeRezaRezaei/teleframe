@@ -311,7 +311,7 @@ provider merges under, so editing a published file takes effect.
 | `enabled` | `env('TELEFRAME_STORE_BACKUP_ENABLED', true)` | Master switch. `false` = service still constructs, watchdog + schedule install skipped. |
 | `schedule.enabled` | `env('TELEFRAME_STORE_BACKUP_SCHEDULE_ENABLED', true)` | Gates the schedule + watchdog wiring. |
 | `schedule.interval_seconds` | `env('TELEFRAME_STORE_BACKUP_INTERVAL', 86400)` | Daily by default. |
-| `schedule.publisher` | `env('TELEFRAME_STORE_BACKUP_SCHEDULES', 'null')` | `null` (the one-line cron posture) or `temporal` (wave 2). |
+| `schedule.publisher` | `env('TELEFRAME_STORE_BACKUP_SCHEDULES', 'null')` | `null` (the one-line cron posture) or `temporal`. **`temporal` is no longer "wave 2" and no longer a wall**: a host-bound `RecurringScheduleClient` wins verbatim, otherwise the package's own optional `temporal/sdk`-backed client is used when that package is installed (`composer require temporal/sdk`; `require-dev` here, on purpose, and nothing dials at boot). With neither, the key **refuses at boot by name** and never degrades to `null`. **No live-Temporal-server verification exists in this repo** — the path is pinned by tests with an injected client and by the lazy/no-dial construction gate. |
 | `schedule.dsn` | `env('TELEFRAME_STORE_BACKUP_TEMPORAL_DSN', '127.0.0.1:7233')` | Temporal DSN. |
 | `schedule.watchdog_expect_multiplier` | `env('TELEFRAME_STORE_BACKUP_WATCHDOG_MULT', 2)` | Expect-every = interval × this. Floor of 3600 s enforced in the provider. |
 | `target.account_id` | `env('TELEFRAME_STORE_BACKUP_ACCOUNT', 0)` | `0` = reuse `teleframe.tstore.account_id`. |
@@ -353,7 +353,7 @@ nothing runs; `login()` throws only when actually called.
 | Key | Default | What the default means |
 | --- | --- | --- |
 | `apps` | `[]` | `AppDefinition` seeds, registered at provider boot. Rows map 1:1 onto `AppDefinition::define()`: `name`, `mode` (`bot`\|`user`), `triggers`, `calls`. A trigger row is `{match, handler, priority?, on_own?}` — `match` uses the shipped matcher grammar (`*`, exact, `FooBar*`, `/start %s`), `handler` is a PSR-11 invokable string, `[Class::class, 'method']`, or a closure (config files are executed PHP, so closures are legal rows). A call row is `{name, interval_seconds, method, params?}`. **Invalid rows throw loud at resolve time.** |
-| `schedules` | `env('TELEFRAME_APP_SCHEDULES', 'null')` | `null` (probe only) or `temporal` (wave 2). |
+| `schedules` | `env('TELEFRAME_APP_SCHEDULES', 'null')` | `null` (probe only) or `temporal`. **`temporal` is no longer "wave 2"**: a host-bound `RecurringScheduleClient` wins verbatim, otherwise the package's own optional `temporal/sdk`-backed client is used when that package is installed (`composer require temporal/sdk`; it is `require-dev` here, on purpose, and nothing dials at boot). With neither, the key **refuses at boot by name** and never degrades to `null` — for a recurring app call, silently disabling the schedule while the host believes it is armed is the worst available failure. **No live-Temporal-server verification exists in this repo.** |
 | `schedules_dsn` | `env('TELEFRAME_APP_TEMPORAL_DSN', '127.0.0.1:7233')` | Temporal DSN. |
 | `transport` | `null` | Optional `callable(AppMode): mixed` resolver override. Absent ⇒ the provider builds one from `TeleframeClient` (`bot` → `TeleframeClient::bot()`, `user` → `TeleframeClient::user()`), resolved at call time; unconfigured throws loud. |
 

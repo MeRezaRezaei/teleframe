@@ -15,6 +15,107 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > including the supervisor — was invisible to anyone reading top-down.
 
 ### Added
+- **Telegram Passport reads the MTProto claim channel too, so Passport login
+  is no longer Bot-API-only (2026-09-27, `068a8829`).** §6 of
+  `docs/reference/telegram-passport-official.md` puts a Telegram-**verified**
+  email/phone in exactly TWO places, and this package read only the first. The
+  `SecureValue` traversal was documented in `PassportVerifiedClaims`' own
+  docblock as ABSENT, so a field-mode or anonymous login on an
+  MTProto-shaped update was refused — and the owner's requirement, "it must
+  be able to let laravel users login using it when one configures them", is
+  exactly what that refusal left half-met, on the shape MTProto actually
+  speaks.
+  - **`SecureValueTraversal::fromValues()`**
+    (`src/Teleframe/Passport/SecureValueTraversal.php:146`) walks every
+    `SecureValue` on the `values: Vector<SecureValue>` sibling of
+    `SecureCredentialsEncrypted`: the unconditional `type`, the nested `data`
+    (counted, never decrypted — it is opaque AES), `front_side` /
+    `reverse_side` / `selfie`, the `translation` and `files` vectors, and
+    `plain_data`. Every branch it reaches is recorded and observable
+    (`branchesVisited()`, `secureDataCount()`, `fileCount()`), so a test
+    proves a branch was visited rather than inferring it. The raw wire arrays
+    and the shipped generated DTOs are both read by ONE rule, so the two
+    spellings cannot drift apart; the generated artifacts are read, never
+    edited.
+  - **A leaf becomes a claim only under the §7 type table** — only
+    `secureValueTypeEmail` / `secureValueTypePhone`, and only from a
+    `securePlainEmail` / `securePlainPhone`. A `plain_data` on any other type
+    is a protocol violation and yields nothing. Two leaves that DISAGREE yield
+    NO claim, the same rule the Bot API element list already followed: picking
+    a winner would let whoever can append a second `SecureValue` choose which
+    identity a login resolves.
+  - **`PassportVerifiedClaims::fromSecureValues()`**
+    (`src/Teleframe/Passport/PassportVerifiedClaims.php:221`) returns the SAME
+    value object `fromPassportData()` produces, so nothing downstream can tell
+    the two shapes apart. A walk that finds no claim still yields `none()`,
+    and a field-mode login on that is still refused loudly — a shape yielding
+    no claim is never downgraded onto some other coordinate.
+  - **The new shape cannot become a way to SKIP the security check.**
+    `EncryptedCredentials::updateCarriesCredentials()`
+    (`src/Teleframe/Passport/EncryptedCredentials.php:123`) now reads the
+    `values` sibling off the `messageActionSecureValuesSentMe` action, and
+    `PassportLoginService::handleUpdate()` uses that ONE predicate instead of a
+    private copy of the coordinate list
+    (`src/Teleframe/Passport/PassportLoginService.php:123`). Without it, an
+    MTProto-shaped update would have answered "not my update" and never reached
+    the null-session refusal at all. That refusal — the CRITICAL
+    account-takeover fix — is untouched and still fails the suite if removed.
+  - **Tests:** `tests/Passport/SecureValueTraversalTest.php` and
+    `tests/Passport/MtprotoPassportClaimsTest.php`; 334 tests / 1491 assertions
+    green, phpstan L5 clean, zero regex in the tree, smoke exit 0. Seven mutants were
+    tried and each broke the suite; the single survivor is an equivalent
+    mutant, argued in
+    `docs/superpowers/specs/2026-09-27-mtproto-securevalue-claim-traversal.md`.
+  - **Honest limits, and they are NOT narrowed by this entry.** The fixtures
+    are **spec-derived**, which defends against our own misreading and not
+    against Telegram's. **No live run exists**: nothing in this module has
+    been executed against real Telegram data, and no live Passport gate has
+    ever been run, opt-in or otherwise. The traversal **COUNTS**, it does not
+    decrypt — `getFile` download and `PersonalDetails` / `IdDocumentData` /
+    `ResidentialAddress` modelling remain absent. And the chain's edges are
+    still Bot-API-shaped: the sender telegram id is read from
+    `message.from.id`, which a pure MTProto update does not have, so reading it
+    off the MTProto peer is a separate piece of work.
+
+- **A real Temporal client ships, so `temporal` is a door and not a wall
+  (2026-09-27, `729452d1`).** The `SchedulePublisher` /
+  `RecurringScheduleClient` seam existed and had **NO in-tree implementor** —
+  the only implementations anywhere in the tree were two anonymous classes
+  inside tests — so `TELEFRAME_STORE_BACKUP_SCHEDULES=temporal` and
+  `TELEFRAME_APP_SCHEDULES=temporal` could only ever throw, and a recurring
+  dump or a recurring app call had no reachable path that was not host-written
+  PHP. Capability 3 below already carried the correction to that driver's
+  description; the entry describing the delivery was the missing one.
+  - **`SdkTemporalScheduleClient`**
+    (`src/Teleframe/Store/Schedules/SdkTemporalScheduleClient.php:67`) is a
+    production `RecurringScheduleClient` over `temporal/sdk`.
+    `getHandle()->describe()` upserts, so re-installing refreshes ONE schedule
+    instead of colliding with itself; the cadence is a real `IntervalSpec` and
+    `intervalSeconds <= 0` is refused.
+  - **`TemporalClientResolver`**
+    (`src/Teleframe/Store/Schedules/TemporalClientResolver.php:51`) is where a
+    client comes from: a **host binding wins verbatim** (existing third-party
+    implementors keep working untouched) → the SDK-backed client → a named
+    `RuntimeException`. It never returns `null`, because a silently-disabled
+    backup schedule while the host believes it is armed is the worst available
+    failure. Both providers resolve through it, and resolve it from the
+    container when a host binds one
+    (`src/Laravel/StoreBackupServiceProvider.php:412`,
+    `src/Laravel/AppServiceProvider.php:248`).
+  - **`temporal/sdk` stays an OPTIONAL runtime dependency** — `require-dev` in
+    this package, on purpose, reached only behind `class_exists` guards, so
+    `bin/standalone-smoke.php` still constructs everything containerless.
+    Nothing dials at boot; the client is constructed lazily.
+  - **Honest limit: no live-Temporal-server verification exists in this
+    repo.** The schedule path is pinned by tests against an injected client
+    (`tests/Store/SdkTemporalScheduleClientTest.php`) and by the lazy / no-dial
+    construction gate, never by a run against a real Temporal server.
+  - **Still not wired to Temporal:** the `teleframe.tstore.schedules` and
+    `teleframe.notify.schedules` keys. Both remain bound to a hardcoded
+    `NullSchedulePublisher` (`src/Laravel/Providers/TeleframeServiceProvider.php:667`,
+    `src/Laravel/NotifyServiceProvider.php:126`), so their `temporal` value is
+    read by nothing. This entry does not claim them.
+
 - **Telegram Passport can now LOG A USER IN, not just attach to one
   (2026-09-26).** The owner's requirement — "it must be able to let laravel
   users **login** using it when one configures them" — was not met by what
@@ -132,6 +233,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `php examples/batch-bench.php`).
 
 ### Fixed
+- **Two schedule tests no longer let the ENVIRONMENT pick the branch
+  (2026-09-27, `ee21e334` + `97413884`).** Both provider tests asserted that
+  the `temporal` driver arms a recurring client, which is only true where
+  `temporal/sdk` AND `ext-grpc` are present. The CI image has no `ext-grpc`,
+  so the resolver refused and the tests errored — GitLab pipelines #203 and
+  #204 — while the very same tests were green on the machine that wrote them.
+  A green local suite is evidence about the machine, not about the code, and
+  `ee21e334` claimed to pin both tests when it had pinned one (a rename script
+  threw partway through and left the first test's old body in place).
+  - Both providers now resolve `TemporalClientResolver` from the container
+    when a host binds one and construct the default otherwise. That is a real
+    seam for a host with an exotic connection strategy, and it lets a test pin
+    the SDK outcome explicitly instead of inheriting the machine's.
+  - The tests bind the resolver: one with a client, one with a factory
+    returning `null` to model "`temporal/sdk` is not installed here". The
+    SDK-absent refusal is now pinned where it is actually decided, in BOTH
+    suites, rather than only where the SDK happens to be missing.
+  - **Still outstanding, and NOT caused by this:**
+    `BackupQueueDriverTest` has the identical environment-shaped defect for
+    `ext-amqp`, and
+    `RepositoryGuardTest::test_the_two_receipted_exposures_are_printed_on_every_run`
+    expects two receipted exposures where the guard now prints one.
 - **Generic TL method support — 823 methods parsed (was 812):** `TLSignatureParser`
   now understands schema type-variable declarations (`{X:Type}`) and generic
   bound-variable uses (`!X`/`%X`). All 11 previously-skipped methods are parsed,
@@ -371,9 +494,12 @@ refuses loudly instead of dispatching
 when a Laravel auth factory is actually bound
 (`src/Laravel/PassportServiceProvider.php:269-278`).
 
-**The boundaries, all three real — but one of them has since closed:**
+**The boundaries, all three real at release — but TWO of them have since
+closed (in place, below) and a fourth has since opened:**
 1. **Off by default.** `teleframe.passport.enabled` defaults to `false`
-   (`src/Laravel/config/passport.php:27`).
+   (`src/Laravel/config/passport.php:27`). **Still true**, and it is a
+   deliberate default: turning on Passport must not attach a verified Telegram
+   identity to accounts the host already manages.
 2. ~~**Session lookup only.** `user_lookup=field` throws because
    `FieldIdentityResolver` is not in the release.~~ **RETRACTED — this is no
    longer true.** `src/Teleframe/Passport/FieldIdentityResolver.php` **is
@@ -390,10 +516,41 @@ when a Laravel auth factory is actually bound
    (`src/Laravel/config/passport.php:52`). Anyone who read the old boundary
    and wrote a `FieldIdentityResolver` implementation, or deferred a feature
    because "the class does not exist", should re-read this entry.
-3. **No HTTP route ships.** The package registers no Passport controller or
+3. ~~**No HTTP route ships.** The package registers no Passport controller or
    route — the ingest webhook carries the update, but the host must wire the
    login entry point itself. There is no `passport` dashboard controller under
-   `src/Laravel/Http/Controllers/Dashboard/`. Still true.
+   `src/Laravel/Http/Controllers/Dashboard/`. Still true.~~ **RETRACTED — this
+   is no longer true, and it stopped being true before this section was
+   written.** `PassportController`
+   (`src/Laravel/Http/Controllers/Dashboard/PassportController.php`) **is
+   shipped**, with three routes inside the `auth` group (`passport`,
+   `passport/start`, `passport/callback` —
+   `src/Laravel/Http/Controllers/Dashboard/DashboardRoutes.php:111-113`) plus
+   the anonymous `passport/login/{start,callback}` pair in its own `web` +
+   throttle group, OUTSIDE `auth` (`:177-180`), behind
+   `teleframe.passport.anonymous_login` (default `false`, so the two login
+   routes exist and answer 403 until a host opts in). See the *Added* entry
+   above and `docs/usage/passport.md`.
+4. **The MTProto claim channel — closed on the claim, still open on the
+   documents.** `PassportVerifiedClaims`' docblock used to document the
+   `SecureValue` traversal as ABSENT and refuse a field-mode login on an
+   MTProto-shaped update. It is implemented: `SecureValueTraversal::fromValues()`
+   (`src/Teleframe/Passport/SecureValueTraversal.php:146`) plus
+   `PassportVerifiedClaims::fromSecureValues()`
+   (`src/Teleframe/Passport/PassportVerifiedClaims.php:221`) read the §6
+   `plain_data` leaves under the §7 type table and return the SAME value object
+   the Bot API path returns. **What is still absent is everything the
+   traversal deliberately does not do:** it COUNTS the document, file and
+   selfie branches, it does not decrypt them, so `getFile` download and
+   `PersonalDetails` / `IdDocumentData` / `ResidentialAddress` modelling are
+   still not there, and the chain's edges are still Bot-API-shaped (the sender
+   telegram id comes from `message.from.id`, which a pure MTProto update does
+   not have). **No live Telegram run exists for either shape.**
+
+**The verdict above stays PARTIAL**, and deliberately so: boundaries 1 and 4
+are real, no re-request path ships (`setPassportDataErrors` /
+`users.setSecureValueErrors` are not called), the module is identity-fields-
+only, and nothing in it has been run against live Telegram.
 
 ### 6. Bot and user apps that respond to updates — SHIPPED
 
