@@ -815,6 +815,60 @@ final class TelegramStoreChannel
     }
 
     /**
+     * Find ONE message by its Telegram message id, walking the read peers'
+     * history DOWN to that id. Returns the message row AND the peer it lives
+     * in, so a caller that found a document there can address it without a
+     * fan-out (a file_reference is only valid for the account and chat that
+     * produced it).
+     *
+     * Why a walk and not a search: messages.search takes a QUERY, and a
+     * message id is not a query — the only way to address a message by id is
+     * to page history. The walk is BOUNDED twice over: it stops as soon as the
+     * id is found, and it stops a peer as soon as a page's oldest id is BELOW
+     * the id we want (that id is newer than everything further down, so it can
+     * never appear again). A peer whose history makes no forward progress is
+     * abandoned rather than looped on.
+     *
+     * @return array{peer: array<string, mixed>, message: array<string, mixed>}|null
+     */
+    public function findMessageById(int $msgId, int $pageSize = 100): ?array
+    {
+        if ($msgId <= 0 || $pageSize <= 0) {
+            return null;
+        }
+
+        foreach ($this->readPeers() as $peer) {
+            $offsetId = 0;
+            while (true) {
+                $page = ($this->api['historyPage'])($peer, $pageSize, $offsetId);
+                $page = is_array($page) ? array_values(array_filter($page, 'is_array')) : [];
+                if ($page === []) {
+                    break;
+                }
+
+                $oldest = 0;
+                foreach ($page as $row) {
+                    $id = (int) ($row['id'] ?? 0);
+                    if ($id === $msgId) {
+                        return ['peer' => $peer, 'message' => $row];
+                    }
+                    $oldest = $oldest === 0 ? $id : min($oldest, $id);
+                }
+
+                if ($oldest <= 0 || ($offsetId !== 0 && $oldest >= $offsetId)) {
+                    break; // no forward progress — abandon this peer
+                }
+                if ($offsetId !== 0 && $msgId > $oldest) {
+                    break; // paged below the id: it is newer than this page
+                }
+                $offsetId = $oldest;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Find TStore messages by a name/query prefix ('' = all) in ONE
      * specific peer — the pinned form used for chunk reads and deletes once
      * the owning manifest has been located.

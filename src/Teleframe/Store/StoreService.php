@@ -27,6 +27,16 @@ use RuntimeException;
  * chunk-at-a-time (the channel's fetch contract) and holds the whole
  * object only because the facade returns a string — the streaming read
  * face belongs to the facade wave.
+ *
+ * THE COLD POSTURE (V1.2, 2026-09-27): a host that wants minio semantics —
+ * "delete it locally, it's still in Telegram" — constructs this service with
+ * ReferencePolicy::coldRemoteAuthoritative() and every path below stops
+ * treating a local truth row as a PRECONDITION. The local rows become a cache
+ * the remote tier is asked to refill, so a copy whose database was rebuilt on
+ * another machine still reads, still re-publishes by hash, and can still be
+ * deleted. The DEFAULT stays ReferencePolicy::retainLocal(): inert, never
+ * touching a disk, byte-for-byte what it always was (see ReferencePolicy's
+ * docblock for why the default is not flipped).
  */
 final class StoreService
 {
@@ -45,12 +55,23 @@ final class StoreService
     /** @var callable(): list<array{id: int, access_hash: int, title: string}>|null */
     private $dialogLister;
 
+    private readonly ReferencePolicy $referencePolicy;
+
+    private readonly RemoteTierContract $tier;
+
     /**
      * @param  callable(string): TelegramStoreChannel  $channelFactory  bucket => channel
      * @param  callable(string): string|null  $saltProvider  raw 16-byte salt (default random_bytes)
      * @param  callable(string, string): string|null  $keyDeriver  passphrase + saltHex => 32-byte key (default VaultCrypto Argon2id)
      * @param  callable(): int|null  $now  unix clock (default time)
      * @param  callable(): list<array{id: int, access_hash: int, title: string}>|null  $dialogLister  all dialogs (syncRegistry; W7 wires the real getDialogs walk)
+     * @param  ReferencePolicy|null  $referencePolicy  the store's standing reclaim posture.
+     *                                                 null = ReferencePolicy::retainLocal() — the shipped default, which never frees a
+     *                                                 local file and never treats a missing local row as licence to consult the remote
+     *                                                 tier. Pass coldRemoteAuthoritative() for the bucket-storage posture.
+     * @param  RemoteTierContract|null  $tier  the remote resolver. Injected so a test decides the cold
+     *                                   branch through the seam rather than through whatever this host can reach; defaults
+     *                                   to the real resolver, which itself only ever talks to the injected channel.
      */
     public function __construct(
         private readonly int $accountId,
@@ -64,6 +85,8 @@ final class StoreService
         ?callable $keyDeriver = null,
         ?callable $now = null,
         ?callable $dialogLister = null,
+        ?ReferencePolicy $referencePolicy = null,
+        ?RemoteTierContract $tier = null,
     ) {
         $this->channelFactory = $channelFactory;
         $this->saltProvider = $saltProvider ?? static fn (): string => random_bytes(16);
@@ -73,6 +96,17 @@ final class StoreService
         );
         $this->now = $now ?? static fn (): int => time();
         $this->dialogLister = $dialogLister;
+        $this->referencePolicy = $referencePolicy ?? ReferencePolicy::retainLocal();
+        $this->tier = $tier ?? new TelegramTier;
+    }
+
+    /**
+     * The standing posture this service was constructed with. Reclaim callers
+     * that pass their own policy per call override it; everything else reads it.
+     */
+    public function referencePolicy(): ReferencePolicy
+    {
+        return $this->referencePolicy;
     }
 
     /**
@@ -221,9 +255,20 @@ final class StoreService
         return $plain;
     }
 
+    /**
+     * Whether the object is readable. A local row answers it for free; in the
+     * COLD posture a MISS is not an answer, so the remote tier is asked before
+     * "no" is reported. That inversion is the bucket semantics the user
+     * described: "delete it locally, it's still in Telegram" has to mean
+     * exists() stays true after the row and the file are both gone.
+     */
     public function exists(string $bucket, string $name): bool
     {
-        return $this->index->findObject($this->accountId, $bucket, $name) !== null;
+        if ($this->index->findObject($this->accountId, $bucket, $name) !== null) {
+            return true;
+        }
+
+        return $this->remoteManifestFor($bucket, $name) !== null;
     }
 
     /** Registered buckets for this account (registry truth rows). */
@@ -232,21 +277,48 @@ final class StoreService
         return $this->index->listBuckets($this->accountId);
     }
 
-    /** Objects in one bucket (truth rows, newest first). */
+    /**
+     * Objects in one bucket — the LOCAL projection (truth rows, newest first).
+     *
+     * Deliberately not a remote walk: this is the cheap list every page render
+     * and every caller loops over, and turning it into a full history crawl
+     * would make a UI a network round trip per keystroke. The cold twin is
+     * listRemoteObjects(), which is explicit about costing a walk.
+     *
+     * @return list<array<string, mixed>>
+     */
     public function objects(string $bucket): array
     {
         return $this->index->listObjects($this->accountId, $bucket);
     }
 
-    /** Object size in bytes, or null when the object is unknown. */
+    /**
+     * Objects in one bucket according to the REMOTE tier, for a host whose
+     * local index has not caught up (or was rebuilt elsewhere). Same shape as
+     * listObjects()'s rows plus `msg_id` and `peer`, and it costs a marker
+     * search per read peer — a walk, not a lookup.
+     *
+     * @return list<array{name: string, size: int, sha256: string, mode: string, mime: string, created: string, msg_id: int, peer: array<string, mixed>}>
+     */
+    public function listRemoteObjects(string $bucket, int $limit = 100): array
+    {
+        return $this->tier->listObjects(($this->channelFactory)($bucket), $limit);
+    }
+
+    /**
+     * Object size in bytes, or null when the object is unknown. Like
+     * exists(), a local miss is only an answer in the retaining postures.
+     */
     public function size(string $bucket, string $name): ?int
     {
         $row = $this->index->findObject($this->accountId, $bucket, $name);
-        if ($row === null) {
-            return null;
+        if ($row !== null) {
+            return (int) ($row['size'] ?? 0);
         }
 
-        return (int) ($row['size'] ?? 0);
+        $manifest = $this->remoteManifestFor($bucket, $name);
+
+        return $manifest === null ? null : $manifest->size();
     }
 
     /**
@@ -258,16 +330,32 @@ final class StoreService
      * found in — with a target configured that is NOT necessarily the
      * current destination, and revoking against the wrong peer would leave
      * the messages in place while reporting success.
+     *
+     * COLD: with no local object row the cold posture resolves the manifest
+     * from the remote tier, so "remove what is no longer requested" still
+     * works on a host whose index is empty. Without that posture a missing
+     * row stays a no-op, exactly as before: inventing a revoke out of a
+     * missing row is a delete this module was never asked to make.
      */
     public function delete(string $bucket, string $name): void
     {
-        $row = $this->index->findObject($this->accountId, $bucket, $name);
-        if ($row === null) {
-            return;
-        }
-        $manifest = ObjectManifest::fromArray($row['metadata']);
         $channel = ($this->channelFactory)($bucket);
-        $peer = $this->owningPeer($channel, $name);
+        $row = $this->index->findObject($this->accountId, $bucket, $name);
+        $peer = null;
+
+        if ($row !== null) {
+            $manifest = ObjectManifest::fromArray($row['metadata']);
+            $peer = $this->owningPeer($channel, $name);
+        } else {
+            $found = $this->referencePolicy->trustsRemote()
+                ? $this->tier->manifestFor($channel, $name)
+                : null;
+            if ($found === null) {
+                return;
+            }
+            $manifest = $found['manifest'];
+            $peer = $found['peer'];
+        }
 
         $ids = [];
         $ids = array_merge($ids, $this->messageIdsFor($channel, MetadataMessage::MARKER.' '.$name, $peer));
@@ -378,6 +466,13 @@ final class StoreService
      * exactly the cost this feature exists to remove, so it must never be
      * an invisible fallback.
      *
+     * COLD: in the cold posture a missing tf_store_media row is re-resolved
+     * from the remote tier — the message id still addresses a document
+     * Telegram holds — and the row is written back so the next call is a
+     * local hit. The upload count stays ZERO either way; what changes is
+     * whether the hash row is a prerequisite or a cache. Outside that posture
+     * a missing row still throws, unchanged.
+     *
      * @param  array<string, mixed>  $targetPeer  inputPeer of the target channel/group
      *
      * @throws RuntimeException when the message has no tf_store_media row for this account
@@ -389,6 +484,9 @@ final class StoreService
         }
 
         $row = $this->index->findMedia($this->accountId, $bucket, $msgId);
+        if ($row === null) {
+            $row = $this->remoteMediaRow($bucket, $msgId);
+        }
         if ($row === null) {
             throw new RuntimeException(
                 "tf_store_media has no reference for bucket {$bucket} message {$msgId} on account {$this->accountId}; index it first (indexDataChannel/archiveMessageMedia)",
@@ -423,18 +521,28 @@ final class StoreService
      * means the bytes are still there, and this method then reports `refused`
      * rather than claiming the disk was freed.
      *
+     * THE PROOF FOLLOWS THE POSTURE. `drop-local-after-index` is satisfied by
+     * a durable LOCAL row; the COLD posture is satisfied by a durable REMOTE
+     * document, resolved from the message id when no local row exists, and
+     * written back as a cache. The ordering never changes: the reference is
+     * proven BEFORE the deleter is reachable, in both postures. What the cold
+     * posture removes is the false inference "no local row ⇒ the local file
+     * is the only copy" — in a bucket whose remote tier is the authority, that
+     * inference is exactly the bug this method used to have.
+     *
      * @param  string  $disk  logical disk label carried through to the deleter (e.g. 'local')
      * @param  string  $path  path of the local file to free
      * @param  array<string, mixed>  $expect  the tf_store_media row for this file; the caller may pass it
      *                                        when it already has the row, and it is re-fetched when omitted
-     * @param  ReferencePolicy|null  $policy  null = retain-local (default: never touches the filesystem)
+     * @param  ReferencePolicy|null  $policy  null = this service's configured posture (default
+     *                                        ReferencePolicy::retainLocal(): never touches the filesystem)
      * @param  callable(string, string): bool|null  $unlink  ($disk, $path) => freed?  REQUIRED under
-     *                                                       drop-local-after-index; returns false when the bytes are
+     *                                                       any reclaiming posture; returns false when the bytes are
      *                                                       still present, which is reported as `refused`, never as freed
      * @param  bool  $dryRun  decide and report WITHOUT deleting
      *
      * @throws InvalidArgumentException on an empty $path, or when $expect is empty and names no row
-     * @throws RuntimeException when the index row cannot be resolved
+     * @throws RuntimeException when no durable reference can be resolved
      * @throws LogicException when reclaiming without an $unlink callable
      */
     public function reclaimLocal(
@@ -445,8 +553,10 @@ final class StoreService
         ?callable $unlink = null,
         bool $dryRun = false,
     ): ReclaimOutcome {
-        // Default is the safe policy: no operator configuration, no deletion.
-        $policy ??= ReferencePolicy::retainLocal();
+        // Default is the service's configured posture, which is the safe one
+        // unless the operator opted into a reclaiming posture: no operator
+        // configuration, no deletion.
+        $policy ??= $this->referencePolicy;
 
         if (trim($path) === '') {
             throw new InvalidArgumentException('path must not be empty');
@@ -477,9 +587,17 @@ final class StoreService
             }
             $fetched = $this->index->findMedia($this->accountId, $bucket, $msgId);
             if ($fetched === null) {
-                throw new RuntimeException(
-                    "tf_store_media has no reference for bucket {$bucket} message {$msgId} on account {$this->accountId}; the local file is the only copy and must not be freed",
-                );
+                $fetched = $policy->trustsRemote() ? $this->remoteMediaRow($bucket, $msgId) : null;
+            }
+            if ($fetched === null) {
+                throw new RuntimeException(sprintf(
+                    'no durable reference for bucket %s message %d on account %d under the %s policy; '
+                    .'the local file is the only copy and must not be freed',
+                    $bucket,
+                    $msgId,
+                    $this->accountId,
+                    $policy->mode(),
+                ));
             }
             $row = $fetched;
         }
@@ -643,6 +761,76 @@ final class StoreService
     }
 
     // ── internals ──────────────────────────────────────────────────────
+
+    /**
+     * The remote manifest for an object with no local row — but ONLY in the
+     * cold posture. Under the retaining postures this returns null without
+     * touching the wire at all, which is what keeps the default path
+     * byte-for-byte what it was: an unconfigured store never pays a search it
+     * did not ask for, and never reports a remote message as local truth.
+     */
+    private function remoteManifestFor(string $bucket, string $name): ?ObjectManifest
+    {
+        if (! $this->referencePolicy->trustsRemote()) {
+            return null;
+        }
+
+        $found = $this->tier->manifestFor(($this->channelFactory)($bucket), $name);
+        if ($found === null) {
+            return null;
+        }
+
+        // Refill the cache so the next call is local again — the cold posture
+        // pays a walk ONCE, not once per read.
+        $this->cacheManifestRow($bucket, $name, $found['manifest']);
+
+        return $found['manifest'];
+    }
+
+    /**
+     * The tf_store_media row for a message id, re-resolved from the remote
+     * tier and written back as a cache — but ONLY in the cold posture.
+     *
+     * Outside that posture this returns null without touching the wire, which
+     * is what keeps the loud "index it first" failure of
+     * publishByReference() intact by default: a store that has not been told
+     * to trust the remote must not start treating a walk result as truth.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function remoteMediaRow(string $bucket, int $msgId): ?array
+    {
+        if (! $this->referencePolicy->trustsRemote()) {
+            return null;
+        }
+
+        $found = $this->tier->mediaFor(($this->channelFactory)($bucket), $msgId);
+        if ($found === null) {
+            return null;
+        }
+
+        $now = ($this->now)();
+        $this->index->upsertMedia($this->accountId, $bucket, $msgId, $found['row'] + ['indexed_at_unix' => $now]);
+
+        return $found['row'];
+    }
+
+    /**
+     * Write a remotely-resolved manifest into the local truth table, so the
+     * local index is a cache of the remote tier rather than a requirement.
+     */
+    private function cacheManifestRow(string $bucket, string $name, ObjectManifest $manifest): void
+    {
+        $now = ($this->now)();
+        $this->index->upsertObject($this->accountId, $bucket, $name, [
+            'mode' => $manifest->mode(),
+            'size' => $manifest->size(),
+            'chunks' => $manifest->chunks(),
+            'metadata' => $manifest->toArray(),
+            'created_at_unix' => $now,
+            'updated_at_unix' => $now,
+        ]);
+    }
 
     /**
      * @param  resource|string  $source
@@ -1050,6 +1238,13 @@ final class StoreService
      * when more than one peer is in play) so a legacy object keeps reading
      * from the peer it was actually written to.
      *
+     * THE ORDER IS A TRUST DECISION, not an optimisation. A local row is not
+     * attacker-writable; a TFSTORE1 message in a bucket other people can post
+     * in IS. So a row that is present stays authoritative — the remote copy
+     * never overrides it — and the remote tier is consulted only when there is
+     * nothing local, which is exactly the case a cold copy is in. Inverting
+     * that order would hand the editable copy precedence over the trusted one.
+     *
      * @return array{0: ObjectManifest, 1: array<string, mixed>}
      */
     private function manifestSourceFor(string $bucket, string $name): array
@@ -1063,24 +1258,13 @@ final class StoreService
             return [$manifest, $this->owningPeer($channel, $name)];
         }
 
-        $found = $channel->locate(MetadataMessage::MARKER.' '.$name, 1);
+        $found = $this->tier->manifestFor($channel, $name);
         if ($found === null) {
             throw new RuntimeException("object not found: {$bucket}/{$name}");
         }
-        $text = (string) ($found['entries'][0]['fetch'] ?? '')();
-        $manifest = MetadataMessage::parse($text);
-        if ($manifest === null) {
-            throw new RuntimeException("first candidate for {$bucket}/{$name} is not a TFSTORE1 message");
-        }
 
-        $this->index->upsertObject($this->accountId, $bucket, $name, [
-            'mode' => $manifest->mode(),
-            'size' => $manifest->size(),
-            'chunks' => $manifest->chunks(),
-            'metadata' => $manifest->toArray(),
-            'created_at_unix' => ($this->now)(),
-            'updated_at_unix' => ($this->now)(),
-        ]);
+        $manifest = $found['manifest'];
+        $this->cacheManifestRow($bucket, $name, $manifest);
 
         return [$manifest, $found['peer']];
     }
