@@ -1452,7 +1452,7 @@ The newest directives are archived and indexed: `you seem to not extract index a
 
 ## Cycle 21 — Ship a REAL Temporal client, so `temporal` is a door and not a wall (extraction round, 2026-09-27)
 
-- [ ] **"i prefer rabit mq to be used as queue and **temporral for shcduls** we have
+- [x] **"i prefer rabit mq to be used as queue and **temporral for shcduls** we have
   them both installed baremetal in this os so the handler and single shot ofor telgram
   should be usabel"** — `docs/verbatim/2026-09-20-verbatim-history-rebuild-and-control-layer.md:298`
   (repeated at `docs/verbatim/2026-09-25-notes.md:7973`). **This goal is what the
@@ -1589,3 +1589,174 @@ The newest directives are archived and indexed: `you seem to not extract index a
   index with the owner's words; (4) `verify:8.3` AND `verify:8.4` are both green
   on GitLab, and the full gate runs on GitLab from now on rather than blocking a
   local session.
+
+  ### Cycle 21 — CLOSED, and the commit that closed it needed two corrections
+
+  `729452d1` ships `SdkTemporalScheduleClient` (a production
+  `RecurringScheduleClient` over the optional `temporal/sdk`) and
+  `TemporalClientResolver` (host binding WINS → SDK-backed client → a named
+  `RuntimeException` that is never a silent null). The recurring dump and the
+  recurring app call now have a reachable path that is not host-written PHP —
+  which is the whole of what the verbatim asked for. `temporal/sdk` stays
+  require-DEV here on purpose, reached only behind `class_exists` guards, so
+  `standalone-smoke` still constructs everything containerless.
+
+  **The honest part is that the first version of the fix was itself a false
+  green, twice, and an adversarial audit plus GitLab CI caught both.**
+
+  1. `ee21e334` claimed it pinned BOTH provider tests in BOTH suites. Its diff
+     pinned one test in one suite, plus an unused private helper — the visible
+     residue of a script that had thrown partway through. The other test kept
+     letting the ENVIRONMENT pick the branch: it only passed where
+     `temporal/sdk` AND `ext-grpc` were installed, and the CI image has neither.
+     An `assertStringNotContainsString('skipped', …)` test also passed trivially
+     against a string that claimed schedules were "enabled" — it could not fail
+     for the reason it named.
+  2. `97413884` was the honest admission and closed it: the providers now resolve
+     `TemporalClientResolver` from the container when the host binds one, so a
+     test pins the SDK outcome explicitly instead of inheriting the machine's.
+     Both arms — a client, and a factory returning null — are pinned in both
+     suites, so the refusal is covered everywhere rather than only where the SDK
+     happens to be missing.
+
+  **An independent audit then found five more things, and one of them was a
+  silent data-loss bug that only became reachable BECAUSE of the fix** (see
+  Cycle 23, F1): the schedule id was not unique per call, so two apps declaring
+  the same call name dropped or overwrote each other. That is the CR-19 shape
+  one level up — a green that was true and a capability that was not.
+
+  **Gate receipt:** `composer verify` equivalent green locally at `a8b63957` —
+  full suite **3191 tests / 39,759 assertions / 10 skipped / 0 failures**,
+  `phpstan --level=5` `[OK] No errors`, `php bin/standalone-smoke.php` exit 0
+  (110 checks), `php bin/scan-credentials.php` exit 0 with a truthful coverage
+  line. **GitLab pipeline #208 all six jobs green**, including `pg-tests` and
+  `host-install`, which were RED in pipeline #126 before this cycle.
+
+  **Score consequence:** V1.3 and V1.6 were 91 and 90 with their deduction
+  recorded as "a DECISION the owner must make". That framing offered a false
+  binary — bind a client, or depend on `temporal/sdk` — and omitted the option
+  Cycle 20 had already established for supervision: write it in the package, over
+  the SDK the user already runs baremetal. The owner had in fact already made the
+  decision, twice, in the archive. Both CODE deductions are closed. The DECISION
+  half that remains is not about code at all: **the receipted exposure (SEC-1)
+  is a live Telegram session, and revoking it at Telegram is the fix** — purging
+  the history would be cosmetic, and it is the owner's call.
+
+## Cycle 23 — What the audits found that no test was asking for (extraction round, 2026-09-27)
+
+- [x] **The user's directive — *"i expect you to put long full verify test runs to
+  gitlab using glab command and leave them so you can continue working in project
+  async and later on if they had problems its inside git lab"* — produced more
+  findings in one afternoon than the previous four cycles combined.** Moving the
+  long gates to CI did not just move work; it changed what was knowable, because
+  CI has fewer PHP extensions than a developer laptop, and every one of the five
+  findings below was invisible locally for exactly that reason.
+
+  **The rule the cycle actually established, which is worth more than any single
+  fix: a green local suite is evidence about the MACHINE, not about the code.**
+  Two gates that matter here (`ext-grpc`, `ext-amqp`) are absent from the CI
+  image. "Green locally" and "green in CI" were never the same claim, and two
+  commits here quietly narrowed their own to match the second.
+
+  ### F1 — two apps with the same call name silently ate each other (HIGH, fixed `a8b63957`)
+
+  `AppCallSpec::callId()` returned `'app-call-'.$call->name` and never used
+  `$app->name`. Harmless while `temporal` could only throw; a silent data-loss
+  bug the moment the SDK-backed client made it reachable — and it failed **twice
+  over**: `AppRuntime` merged per-app payloads with `+=`, so app B's call was
+  DROPPED ENTIRELY before the publisher saw it, and had it survived, the
+  describe/upsert would have found app A's schedule and `update()`d it in place.
+  One path deletes, the other rewrites, neither reports. A test asserted the
+  collision "on purpose". The id is now
+  `app-call-{app}-{call}-{12-hex sha256(app.NUL.call)}` — a digest, not a
+  separator-join, because a join is not injective
+  (`app="a-b",call="c"` and `app="a",call="b-c"` both render `app-call-a-b-c-`).
+
+  ### F2 — the guard could not tell a truncated repository from a complete one (CRITICAL, fixed `164883cb` + `d8afe6cd`)
+
+  Pipeline #206's `credential-guard` job was **GREEN while a live Telegram
+  session sat in reachable history 84 commits back.** GitLab clones at depth 20,
+  the guard scanned the truncated object set, and it printed
+  `history depth all reachable from all` — false. `grep -n shallow
+  bin/scan-credentials.php` found nothing: the tool had no concept of a partial
+  repository. The gate was not gating history; it caught only exposures inside a
+  20-commit window and reported unbounded coverage while doing it. Two fixes, in
+  order and for two different reasons: `GIT_DEPTH: "0"` fixed the ENVIRONMENT
+  (which is what made the existing two-receipt ratchet pass on its merits rather
+  than by being weakened), and the guard itself now has a three-state
+  object-set verdict — COMPLETE with a commit COUNT, TRUNCATED with the boundary
+  commit, UNKNOWN with no git — exiting `3 = scan incomplete`, which AGENTS.md
+  already documented. A **finding still exits 1 even when incomplete**, because
+  the old ordering would have turned a shallow clone containing a live credential
+  into "exit 3, nothing found". Proven on real repositories, not asserted: a
+  depth-20 clone reports TRUNCATED and exits 3 with 0 receipts; the SAME clone
+  after `git fetch --unshallow` reports COMPLETE 478/478 and exits 0 with both.
+
+  ### F3 — 355 tests the gate never ran (fixed `bf5db48c`)
+
+  `tests/App`, `tests/Auth`, `tests/Config`, `tests/DataCore`, `tests/Notify`,
+  `tests/Support` and `tests/Concerns` existed on disk; `composer verify` runs a
+  bare `vendor/bin/phpunit`, which collects only registered `<testsuite>`
+  directories. **355 tests never ran — not locally, not on CI, nothing red.**
+  Every result this repo has reported as "the gate" was a gate with doors
+  painted on, which also explains why the CI failure lists never mentioned
+  Notify or App. The durable fix is not the seven entries, it is
+  `tests/Concerns/TestSuiteRegistrationTest.php`, which fails if ANY directory
+  under `tests/` is ever unregistered again. It earned its keep on the first run
+  by firing on two directories the author had just missed.
+
+  ### F4 — 17 dead or ignored config keys, 16 unknown to the ledger (fixed `bf5db48c`)
+
+  148 declared keys across 5 files: 131 read, 1 read-but-ignored, 5
+  read-conditional, 11 dead. The worst is the one grep cannot see —
+  `store.backup.enabled` IS read at `StoreBackupServiceProvider.php:289`/`:608`
+  and then absorbed by `||`, so `!(A||B) || !B` reduces to `!B` and
+  `TELEFRAME_STORE_BACKUP_ENABLED=false` skips nothing while its comment claims
+  it "gates the whole module". A comment, an error message, and a config file's
+  own prose are not reads — which is how `NullSchedulePublisher` came to tell
+  every operator to set a key that does nothing. **`TELEFRAME_STORE_BACKUP_QUEUE`
+  is NOT dead and the ledger was wrong**; it is wired and it WINS. Correcting a
+  stale ledger entry is as much a part of the work as fixing a defect. Nothing
+  was deleted — every dead key is a documented design capability, so the honest
+  state is "declared, not yet wired, with the wiring site named".
+
+  ### F5 — the Passport claim channel was never reachable, and its comparison could be weaponised (fixed `2aecbc80`)
+
+  A real `Message` has `from_id:flags.8?Peer` and **no `from` field at all** —
+  `from` is the Bot API `User`. The chain read only `message.from.id`, so every
+  genuine MTProto login died at `$tgId <= 0`, and the `068a8829` tests were
+  green only because their fixture MANUFACTURED a Bot API sender onto an MTProto
+  frame — a shape Telegram never sends. Separately, byte-exact agreement across
+  the whole `values` vector was **denial-enabling**: anyone who could append a
+  second `SecureValue` could unlogin a victim by respelling their domain. The
+  comparison is now normalised (domain case-folded per RFC 4343, one trailing
+  dot) while the first raw value is returned byte-for-byte — an appended leaf can
+  never CHOOSE and never DENY. The §7 type gate also failed OPEN and now fails
+  CLOSED. The `5cbbde5b` account-takeover fix still holds and is now reached by
+  more paths than before.
+
+  ### Also fixed this round
+  - `d8afe6cd` — the guard's truncation detection (F2's second half), plus a
+    pre-existing phpstan error removed rather than suppressed.
+  - `5509458c` — the amqp tests asserted against the machine, not the code
+    (`ext-amqp`). The production refusal was RIGHT; the test was the defect.
+    Proven in both environments: the old suite reproduced pipeline #206 exactly
+    (Tests: 3, Errors: 2) and the new one is `OK (7 tests, 19 assertions)` in
+    both, with nothing deleted and nothing skipped.
+  - `237198e9` — V1.1 closed: the MTProto user-scope notify sender and a rate
+    limit that is HONOURED, including the two shapes (`SLOWMODE_WAIT_x` and
+    Bot API 429) that were not handled at all before.
+  - `f5628079` — V1.2 closed: a cold copy is actually cold under the named
+    `cold-remote-authoritative` posture, with `retain-local` kept as the shipped
+    default on purpose and V1.2's honest cost stated rather than hidden.
+  - `dc5424d9` / `7312eda7` — the reference docs stated the exact opposite of
+    the code, and were corrected twice, the second time because this cycle's own
+    commits had closed the limits the first correction recorded.
+
+  **Known limits that no code change closes, stated so the ledger cannot be read
+  as claiming otherwise:** there is **NO live Telegram run** anywhere in this
+  repo, and every fixture is spec-derived — which defends against our own
+  re-reading of the schema and not against Telegram. Partial (`--filter=blob:none`)
+  clones are a different truncation the guard does not yet detect. Raw-object
+  substitution remains the pre-existing documented limit (no MAC on raw
+  manifests).
