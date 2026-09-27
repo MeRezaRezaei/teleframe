@@ -599,7 +599,17 @@ final class TelegramVault implements VaultInterface
                 'bytes' => substr($bytes, $part * self::PART_SIZE, self::PART_SIZE),
             ];
             if ($isBig) {
-                $params['total_parts'] = $totalParts;
+                // The key is `file_total_parts`, NOT `total_parts`:
+                // upload.saveBigFilePart#de7b673d declares
+                // `file_id:long file_part:int file_total_parts:int bytes:string`
+                // (vendored spec src/Schema/schema/sources/api.tl:2758, mirrored
+                // at src/Core/MTProto/TL/TLRegistry.php:135). TLEncoder looks
+                // each declared field up BY NAME, so a `total_parts` key is
+                // silently dropped and the encode then throws
+                // "missing field 'file_total_parts'" — every backup over
+                // 10 MB would fail here. Note the order of the keys in $params
+                // is irrelevant: the encoder re-serialises in declared order.
+                $params['file_total_parts'] = $totalParts;
                 $scope->call('upload.saveBigFilePart', $params);
             } else {
                 $scope->call('upload.saveFilePart', $params);
