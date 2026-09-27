@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Laravel\Console;
 
 use Illuminate\Console\Command;
+use MeRezaRezaei\Teleframe\Laravel\StoreBackupServiceProvider;
 use MeRezaRezaei\Teleframe\Notify\NoShowWatchdog;
 use MeRezaRezaei\Teleframe\Store\Backup\BackupException;
 use MeRezaRezaei\Teleframe\Store\Backup\BackupRunIndexContract;
@@ -13,6 +14,8 @@ use MeRezaRezaei\Teleframe\Store\Backup\BackupSupport;
 use MeRezaRezaei\Teleframe\Store\Backup\DatabaseBackupService;
 use MeRezaRezaei\Teleframe\Store\Backup\DatabaseTarget;
 use MeRezaRezaei\Teleframe\Store\Backup\TemporalBackupScheduler;
+use MeRezaRezaei\Teleframe\Store\Schedules\SchedulePublisher;
+use MeRezaRezaei\Teleframe\Store\Schedules\StoreMaintenanceScheduleSpec;
 use MeRezaRezaei\Teleframe\Store\StoreService;
 use RuntimeException;
 
@@ -70,9 +73,12 @@ final class TstoreCommand extends Command
         {--out= : Write get output to a file instead of stdout}
         {--caption= : Caption for publish}
         {--peer= : Destination inputPeer as JSON — an alternative to the source argument}
-        {--prune= : backup — keep the newest N runs in the bucket, delete the rest (0 = delete all)}';
+        {--prune= : backup — keep the newest N runs in the bucket, delete the rest (0 = delete all)}
+        {--install : schedules — ARM the tstore maintenance schedules through the schedule seam (opt-in; the default driver is null, which reports "skipped")}
+        {--every-prune=3600 : schedules — hot-cache prune cadence in seconds (with --install)}
+        {--every-sweep=86400 : schedules — registry sweep cadence in seconds (with --install)}';
 
-    protected $description = 'Telegram-backed encrypted archive: buckets, sync, put, get, ls, index, verify, prune, work, schedules; store backup: dump the host DB to a channel (backup [--prune=N]) and inspect the schedule/watchdog (schedule); publish: repost an indexed file to another peer by its Telegram hash (publish <bucket> <msgId> <inputPeer-json> [--caption=…])';
+    protected $description = 'Telegram-backed encrypted archive: buckets, sync, put, get, ls, index, verify, prune, work, schedules (describe, or arm with --install); store backup: dump the host DB to a channel (backup [--prune=N]) and inspect the schedule/watchdog (schedule); publish: repost an indexed file to another peer by its Telegram hash (publish <bucket> <msgId> <inputPeer-json> [--caption=…])';
 
     protected $aliases = [];
 
@@ -375,10 +381,88 @@ final class TstoreCommand extends Command
         return self::SUCCESS;
     }
 
+    /**
+     * `teleframe:tstore schedules` — the tstore maintenance schedule seam.
+     *
+     * DEFAULT: describe() only, and UNCHANGED by this. What changed is that
+     * there is now a way to ARM it. Until ab1961bc the seam could select a
+     * driver and nothing on it ever called install(): the driver was
+     * selectable, the publisher describable, and the recurring work a
+     * description. A host that set TELEFRAME_TSTORE_SCHEDULES=temporal got
+     * no job, and the only honest thing the text could say was "nothing is
+     * scheduled" — which is why NullSchedulePublisher refused to name this
+     * key.
+     *
+     * WHERE ARMING HAPPENS, and why exactly here:
+     *
+     *  - NOT AT BOOT. A provider that armed on every web request or every
+     *    queue tick would dial Temporal from a request, and the ruling that
+     *    a package must not start recurring jobs the moment it is installed
+     *    is not this slice's to relitigate. The bindings stay deferred
+     *    singletons; nothing resolves or dials in register().
+     *  - NOT ON EVERY INVOCATION. Every other action of this command would
+     *    then upsert two schedules, so `tstore ls` would talk to Temporal.
+     *    That is a new failure mode, not a fix.
+     *  - SO: one explicit operator action, `--install`, on the action that
+     *    already owns the seam — the same shape the two sibling seams
+     *    already use (`teleframe:app calls --install`,
+     *    `teleframe:notify schedules --install`). One artisan invocation,
+     *    one arm.
+     *
+     * RE-ARMING IS SAFE, NOT ACCIDENTALLY SAFE. installSpec() is
+     * deterministic (same ids every time) and the client upserts by id, so
+     * running `--install` on every deploy refreshes the two schedules
+     * instead of stacking them. The provider's default driver is still
+     * 'null': with it, install() honestly reports 'skipped (null schedule
+     * driver)' per entry and the command says so — arming with the null
+     * driver is a visible no-op, never a false success.
+     */
     private function schedules(): int
     {
         $publisher = $this->getLaravel()->make(self::SCHEDULES_KEY);
-        $this->info($publisher->describe());
+        if (! $publisher instanceof SchedulePublisher) {
+            throw new RuntimeException(self::SCHEDULES_KEY.' must bind a SchedulePublisher.');
+        }
+
+        if (! (bool) $this->option('install')) {
+            $this->info($publisher->describe());
+            $this->info((new StoreMaintenanceScheduleSpec)->describe());
+
+            return self::SUCCESS;
+        }
+
+        $cadences = [
+            '--every-prune' => (int) $this->option('every-prune'),
+            '--every-sweep' => (int) $this->option('every-sweep'),
+        ];
+        foreach ($cadences as $option => $seconds) {
+            if ($seconds <= 0) {
+                $this->error("{$option} must be a positive number of seconds — a non-positive cadence is an unthrottled loop, not a schedule.");
+
+                return self::FAILURE;
+            }
+        }
+
+        $spec = new StoreMaintenanceScheduleSpec(
+            $cadences['--every-prune'],
+            $cadences['--every-sweep'],
+        );
+
+        $status = $publisher->install($spec->installSpec());
+
+        $rows = [];
+        foreach ($spec->installSpec() as $id => $payload) {
+            $rows[] = [
+                'schedule' => $id,
+                'activity' => $payload['activity'],
+                'interval_seconds' => $payload['interval_seconds'],
+                'status' => (string) ($status[$id] ?? 'not reported by the publisher'),
+            ];
+        }
+        $this->table(['schedule', 'activity', 'interval_seconds', 'status'], $rows);
+
+        $this->info(count($rows).' schedule(s) handed to '.self::SCHEDULES_KEY
+            .' — re-running --install refreshes the same ids, it never stacks them.');
 
         return self::SUCCESS;
     }
@@ -524,6 +608,24 @@ final class TstoreCommand extends Command
      * BackupScheduleSpec install payload + the TemporalBackupScheduler
      * describe() (when the seam is bound — the host's Temporal install
      * face) + the watchdog registration status for 'backup'.
+     *
+     * `--install` ARMS it. This action was describe-only for the whole life
+     * of the seam, and that made the worked example a worked example of
+     * nothing: `TemporalBackupScheduler::install()` existed, the provider
+     * bound the scheduler (StoreBackupServiceProvider:535), and no
+     * production code called it — `grep -rn 'scheduler->install' src/`
+     * returned nothing. So the recurring database dump, the literal
+     * "make a backup from it in schedules", could not fire itself on ANY
+     * seam in this package.
+     *
+     * The arming point is here rather than in a provider for the same
+     * reasons the `schedules` action gives: not at boot (a provider that
+     * armed on every request would dial Temporal from a web request), and
+     * not on every invocation (every other action would then upsert). One
+     * explicit operator action; BackupScheduleSpec::installSpec() is
+     * deterministic and the client upserts by schedule id, so re-running
+     * --install on every deploy refreshes the two schedules
+     * (backup-dump, backup-watchdog-check) instead of stacking them.
      */
     private function schedule(): int
     {
@@ -536,11 +638,17 @@ final class TstoreCommand extends Command
         // Publisher see its live state here. Unbound (no provider) falls
         // back to the spec describe() printed above.
         $container = $this->getLaravel();
+        $scheduler = null;
         if ($container->bound(BackupSupport::SCHEDULER_KEY)) {
-            $scheduler = $container->make(BackupSupport::SCHEDULER_KEY);
-            if ($scheduler instanceof TemporalBackupScheduler) {
+            $bound = $container->make(BackupSupport::SCHEDULER_KEY);
+            if ($bound instanceof TemporalBackupScheduler) {
+                $scheduler = $bound;
                 $this->info('Scheduler: '.$scheduler->describe());
             }
+        }
+
+        if ((bool) $this->option('install')) {
+            $this->armBackupSchedules($scheduler);
         }
 
         $watchdog = $this->getLaravel()->make(BackupSupport::WATCHDOG_KEY);
@@ -560,6 +668,43 @@ final class TstoreCommand extends Command
         }
 
         return self::SUCCESS;
+    }
+
+    /**
+     * Hand the BackupScheduleSpec payload to the backup publisher seam and
+     * print the per-schedule status it reports.
+     *
+     * A MISSING SEAM is a loud failure, not a skip: the operator asked to
+     * arm a recurring database dump, and printing SUCCESS while nothing was
+     * handed to a publisher is precisely the false-success this whole seam
+     * exists to prevent. The RuntimeException reaches handle()'s catch, so
+     * the command exits FAILURE with the reason printed.
+     */
+    private function armBackupSchedules(?TemporalBackupScheduler $scheduler): void
+    {
+        if ($scheduler === null) {
+            throw new RuntimeException(
+                '--install needs the '.BackupSupport::SCHEDULER_KEY.' seam, and nothing is bound to it. '
+                .'Register '.StoreBackupServiceProvider::class.' (it binds the scheduler over the '
+                .BackupSupport::SCHEDULES_KEY.' publisher), or run without --install to inspect the seam.'
+            );
+        }
+
+        $status = $scheduler->install();
+
+        $rows = [];
+        foreach ($this->scheduleSpec()->installSpec() as $id => $payload) {
+            $rows[] = [
+                'schedule' => $id,
+                'activity' => $payload['activity'],
+                'interval_seconds' => $payload['interval_seconds'],
+                'status' => (string) ($status[$id] ?? 'not reported by the publisher'),
+            ];
+        }
+        $this->table(['schedule', 'activity', 'interval_seconds', 'status'], $rows);
+
+        $this->info(count($rows).' backup schedule(s) handed to '.BackupSupport::SCHEDULES_KEY
+            .' — re-running --install refreshes the same ids, it never stacks them.');
     }
 
     private function backupService(): DatabaseBackupService

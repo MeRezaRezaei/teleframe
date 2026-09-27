@@ -37,21 +37,23 @@ final class NullSchedulePublisher implements SchedulePublisher
      * the dead-config failure in its worst shape, and it was printed by the very
      * class that means "off".
      *
-     * The keys listed here are the two this seam is actually selected by, both
-     * read by real providers. They are spelled out in FULL, never abbreviated,
-     * because SchedulePublisherDescriptionTest extracts every `teleframe.*`
-     * token out of this text and proves a provider really reads it: a key that
-     * cannot be checked is a key that will drift back into being a lie.
+     * The keys listed here are the seams this package can actually describe,
+     * all four of them spelled out in FULL, never abbreviated, because
+     * SchedulePublisherDescriptionTest extracts every `teleframe.*` token out
+     * of this text and proves a provider really reads it: a key that cannot
+     * be checked is a key that will drift back into being a lie.
      *
-     * `teleframe.tstore.schedules` and `teleframe.notify.schedules` are
-     * deliberately NOT named, and the reason has CHANGED since this text was
-     * corrected: they were unwired then, and are WIRED now (commit ab1961bc
-     * gives both providers the same resolver seam and refusal posture). They
-     * are still not named, because on those two seams nothing ever calls
-     * install() — `teleframe:tstore schedules` and the notify command only
-     * print describe() — so a reader who followed this text would set a driver
-     * and still get no job. An honest instruction needs an armed seam behind
-     * it; when one exists, the two keys belong in this list.
+     * `teleframe.tstore.schedules` and `teleframe.notify.schedules` were
+     * deliberately NOT named while nothing called install() on those seams
+     * (`teleframe:tstore schedules` and the notify command only printed
+     * describe()), so a reader who set a driver there would still get no
+     * job. THAT REASON IS NOW GONE, and this text follows the reason rather
+     * than the history: both seams have an arming point — `teleframe:tstore
+     * schedules --install` (StoreMaintenanceScheduleSpec) and
+     * `teleframe:notify schedules --install` — so both keys belong here.
+     * The machine check that matters is the one below: every key this text
+     * DOES name must have a real reader AND a real arming path, which is
+     * what stops it drifting back.
      *
      * 'temporal' needs the optional temporal/sdk (composer require
      * temporal/sdk); without it the providers REFUSE at resolve time by name
@@ -60,11 +62,16 @@ final class NullSchedulePublisher implements SchedulePublisher
     public function describe(): string
     {
         return "Schedule driver: null. Nothing is scheduled — no job will fire.\n"
-            ."To arm them, set one of the two drivers that are actually read:\n"
-            .'  - teleframe.app.schedules=temporal for app calls '
+            ."To arm them, set one of the drivers that are actually read, then run that seam's --install:\n"
+            .'  - teleframe.app.schedules=temporal, then teleframe:app calls --install '
             ."(teleframe.app.schedules_dsn, teleframe.app.schedules_task_queue)\n"
-            .'  - teleframe.store.backup.schedule.publisher=temporal for the database backup '
+            .'  - teleframe.store.backup.schedule.publisher=temporal, then teleframe:tstore schedule '
             .'(teleframe.store.backup.schedule.dsn, teleframe.store.backup.schedule.task_queue)'."\n"
+            .'  - teleframe.tstore.schedules=temporal, then teleframe:tstore schedules --install '
+            ."(teleframe.tstore.schedules_dsn, teleframe.tstore.schedules_namespace)\n"
+            .'  - teleframe.notify.schedules=temporal, then teleframe:notify schedules --install '
+            .'(teleframe.notify.schedules_dsn)'."\n"
+            ."Setting a driver alone arms NOTHING: install() is what creates or refreshes each schedule.\n"
             ."'temporal' needs the optional temporal/sdk (composer require temporal/sdk); "
             .'with it absent the provider refuses by name rather than staying off.';
     }

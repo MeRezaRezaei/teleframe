@@ -52,30 +52,76 @@ final class SchedulePublisherDescriptionTest extends TestCase
         self::assertStringContainsString('Nothing is scheduled', $text);
     }
 
-    public function test_the_null_text_no_longer_instructs_the_operator_to_set_a_dead_key(): void
+    public function test_the_null_text_names_every_seam_that_can_now_be_armed(): void
     {
         $text = (new NullSchedulePublisher)->describe();
 
-        // The regression, stated as the absence of the old claim.
+        // The history, because the reason for this text has moved twice.
         //
-        // WHEN THIS WAS WRITTEN both keys were DECLARED and READ BY NOTHING.
-        // They are wired now (ab1961bc), so the reason they stay unnamed here
-        // has changed and this comment would otherwise become a lie of its own:
-        // nothing ever calls install() on the tstore or notify schedule seams —
-        // `teleframe:tstore schedules` only prints describe(). A reader who set
-        // `temporal` there would arm nothing. So the invariant is no longer
-        // "unwired" but "no armed seam behind the key", and the machine check
-        // that matters is the one below: every key this text DOES name must
-        // have a real reader, which is what stops it drifting back.
-        self::assertStringNotContainsString('teleframe.tstore.schedules', $text);
-        self::assertStringNotContainsString('tstore maintenance schedules', $text);
+        // 1. It once said "Set teleframe.tstore.schedules=temporal" while
+        //    NOTHING read that key. Both keys existed in config and neither
+        //    was read by any code, so following the instruction to the letter
+        //    changed nothing — the dead-config class at its worst, printed by
+        //    the very class that means "off".
+        // 2. Cycle 19 removed the mention instead of wiring the key, which
+        //    was the right call then: not naming an unusable key beats
+        //    naming one. ab1961bc wired both drivers.
+        // 3. But wired is not ARMED. Nothing called install() on the tstore
+        //    or notify seam, so the invariant could not be "unwired" — it
+        //    was "no armed seam behind the key", and these two were still
+        //    rightly unnamed.
+        //
+        // NOW THERE IS AN ARMING PATH on both (`teleframe:tstore schedules
+        // --install`, `teleframe:notify schedules --install`), so both keys
+        // belong in the text. What must hold, and is checked by the machine
+        // test below, is that every key named here has a real reader.
+        self::assertStringContainsString('teleframe.tstore.schedules=temporal', $text);
+        self::assertStringContainsString('teleframe.notify.schedules=temporal', $text);
 
-        // And it names the two keys that ARE read, so the instruction is
-        // followable.
+        // And it names the two keys that were always honest, so the
+        // instruction is followable.
         self::assertStringContainsString('teleframe.app.schedules=temporal', $text);
         self::assertStringContainsString('teleframe.store.backup.schedule.publisher=temporal', $text);
         self::assertStringContainsString('composer require temporal/sdk', $text,
             'the optional runtime dependency must still be named, or the instruction is incomplete');
+
+        // The sentence that keeps the text and the code in step: a driver
+        // alone arms nothing, and the text now says which --install to run.
+        self::assertStringContainsString('install() is what creates or refreshes', $text);
+    }
+
+    /**
+     * The OTHER half of the arming story, and the reason the text above is
+     * allowed to name a key at all: an arming point must EXIST for the seam
+     * it names. These are the exact commands the text tells the operator to
+     * run, asserted as literal strings in the command signatures, so a
+     * renamed option or a reverted --install cannot leave the description
+     * pointing at a command that no longer arms anything.
+     */
+    public function test_every_arming_command_the_null_text_names_really_exists(): void
+    {
+        $text = (new NullSchedulePublisher)->describe();
+
+        foreach ([
+            'teleframe:app calls --install',
+            'teleframe:tstore schedule',
+            'teleframe:tstore schedules --install',
+            'teleframe:notify schedules --install',
+        ] as $command) {
+            self::assertStringContainsString($command, $text);
+        }
+
+        $signatures = (string) file_get_contents(
+            dirname(__DIR__, 2).'/src/Laravel/Console/TstoreCommand.php',
+        );
+        self::assertStringContainsString('--install', $signatures,
+            'the tstore command no longer offers --install, so the null text names a command that arms nothing');
+
+        $app = (string) file_get_contents(dirname(__DIR__, 2).'/src/Laravel/Console/AppCommand.php');
+        self::assertStringContainsString('--install', $app);
+
+        $notify = (string) file_get_contents(dirname(__DIR__, 2).'/src/Teleframe/Notify/NotifyCommand.php');
+        self::assertStringContainsString('--install', $notify);
     }
 
     public function test_every_key_the_null_text_names_is_really_read(): void

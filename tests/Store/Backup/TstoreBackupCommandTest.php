@@ -210,11 +210,24 @@ final class TstoreBackupCommandTest extends TestCase
         // are off": NullSchedulePublisher is bound at the tstore, app and backup
         // seams alike, and its describe() used to name config keys NOTHING reads
         // (teleframe.tstore.schedules, hardcoded off at
-        // TeleframeServiceProvider.php:667). It now names the two drivers a
+        // TeleframeServiceProvider.php:667). It now names every driver a
         // provider really reads.
         self::assertStringContainsString('Scheduler: Schedule driver: null. Nothing is scheduled', $output);
         self::assertStringContainsString('teleframe.store.backup.schedule.publisher=temporal', $output);
-        self::assertStringNotContainsString('teleframe.tstore.schedules', $output);
+        // The ABSENCE assertion below used to be the invariant "this text must
+        // not name a key with no armed seam behind it" — which is why
+        // teleframe.tstore.schedules was withheld. That reason is gone: the
+        // tstore seam now has an arming point (`teleframe:tstore schedules
+        // --install`, StoreMaintenanceScheduleSpec) and the notify seam has one
+        // too (`teleframe:notify schedules --install`), so the text names both.
+        // What must still hold is that a named key is a READ key and has an
+        // arming command — checked machine-side in
+        // tests/Store/SchedulePublisherDescriptionTest.
+        self::assertStringContainsString('teleframe.tstore.schedules=temporal', $output);
+        self::assertStringContainsString('teleframe:tstore schedules --install', $output);
+        // And the seam being described here is the BACKUP one, so the arming
+        // command must be the backup action, not the maintenance one.
+        self::assertStringContainsString('teleframe.store.backup.schedule.publisher=temporal, then teleframe:tstore schedule ', $output);
         self::assertStringContainsString('Schedule driver: null. Store backup schedules are off.', $output);
     }
 
