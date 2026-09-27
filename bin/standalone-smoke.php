@@ -705,7 +705,29 @@ $checks = [
             $runRefused = $e->getMessage();
         }
 
-        return count($types) === 6
+        // The EXACT list, not a count. This file and
+        // tests/Standalone/PlainPhpLoadTest.php both state the served set, and
+        // that duplication has drifted twice — most recently when the tstore
+        // maintenance workflows were added, where only CI noticed. A count would
+        // hide WHICH type went missing; a list says it.
+        //
+        // The duplication is not solved here, and pretending otherwise would be
+        // its own false green: both files run in the gate, and CI is the
+        // detector. What changed is that both now state the same list, so a
+        // drift names the type instead of moving a number.
+        $expected = [
+            'teleclient.notify.check-no-show',
+            'teleframe.notify.check-no-show',
+            'teleframe:tstore backup',
+            'teleframe:tstore prune',
+            'teleframe:tstore sync',
+            'telegram.app.run-call echo health',
+        ];
+        sort($expected);
+        $served = $types;
+        sort($served);
+
+        return $served === $expected
             && in_array('teleframe:tstore backup', $types, true)
             // BOTH no-show spellings: the notify seam and the backup seam
             // disagree on the string for the same work, so the worker serves

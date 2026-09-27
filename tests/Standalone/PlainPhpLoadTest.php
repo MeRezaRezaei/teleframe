@@ -346,13 +346,19 @@ final class PlainPhpLoadTest extends TestCase
                 'teleclient.notify.check-no-show',
                 'teleframe.notify.check-no-show',
                 'teleframe:tstore backup',
+                // Added by 9c44f927: StoreMaintenanceScheduleSpec arms these two,
+                // so leaving them unserved would have made the worker's own
+                // honesty list non-empty — and an emptied list only stays
+                // meaningful while every type the tree arms really IS served.
+                'teleframe:tstore prune',
+                'teleframe:tstore sync',
                 'telegram.app.run-call echo health',
             ],
             $worker->servedTypes(),
             'both no-show spellings must be served: the notify seam and the backup seam '
             .'emit different strings for the same work (NotifyCommand.php:230 vs BackupScheduleSpec.php:62)',
         );
-        self::assertCount(3, TemporalWorker::servedActivities());
+        self::assertCount(5, TemporalWorker::servedActivities());
 
         $described = $worker->describe();
         self::assertStringContainsString('no live Temporal server', $described,
