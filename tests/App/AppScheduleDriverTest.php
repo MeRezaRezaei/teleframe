@@ -13,6 +13,7 @@ use MeRezaRezaei\Teleframe\Laravel\AppServiceProvider;
 use MeRezaRezaei\Teleframe\Store\Schedules\NullSchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\Schedules\RecurringScheduleClient;
 use MeRezaRezaei\Teleframe\Store\Schedules\SchedulePublisher;
+use MeRezaRezaei\Teleframe\Store\Schedules\TemporalClientResolver;
 use MeRezaRezaei\Teleframe\Store\Schedules\TemporalScheduleClient;
 use MeRezaRezaei\Teleframe\Store\Schedules\TemporalSchedulePublisher;
 use MeRezaRezaei\Teleframe\Tests\Schema\TestCase;
@@ -52,6 +53,20 @@ final class AppScheduleDriverTest extends TestCase
         return $this->app->make(AppSupport::SCHEDULES_KEY);
     }
 
+    /**
+     * Pin the resolver with an explicit SDK outcome. null models
+     * "temporal/sdk is not installed in this environment" — the CI image has
+     * no ext-grpc, so letting the ENVIRONMENT pick the branch made these tests
+     * pass and fail for reasons unrelated to the code.
+     */
+    private function bindResolverBuilding(?RecurringScheduleClient $client): void
+    {
+        $this->app->instance(
+            TemporalClientResolver::class,
+            new TemporalClientResolver(null, static fn (): ?RecurringScheduleClient => $client),
+        );
+    }
+
     public function test_the_default_driver_still_produces_the_null_publisher(): void
     {
         self::assertInstanceOf(NullSchedulePublisher::class, $this->resolve());
@@ -59,14 +74,13 @@ final class AppScheduleDriverTest extends TestCase
 
     public function test_temporal_without_any_host_code_arms_a_recurring_client_from_the_optional_sdk(): void
     {
+        $this->bindResolverBuilding($this->fakeRecurringClient());
         $this->app['config']->set('teleframe.app.schedules', 'temporal');
         $this->app->forgetInstance(AppSupport::SCHEDULES_KEY);
 
         // Cycle 21. This USED to be a refusal test, green only because the
-        // package shipped no client at all. temporal/sdk is require-DEV here and
-        // installed, so driver 'temporal' now resolves to a real recurring
-        // client with nothing bound by the host. The SDK-absent arm is still
-        // pinned, in SdkTemporalScheduleClientTest.
+        // package shipped no client at all. The seam now answers with a real
+        // recurring client and nothing written by the host.
         $publisher = $this->resolve();
 
         self::assertInstanceOf(TemporalSchedulePublisher::class, $publisher);
@@ -75,6 +89,7 @@ final class AppScheduleDriverTest extends TestCase
 
     public function test_the_temporal_driver_never_degrades_to_the_null_publisher(): void
     {
+        $this->bindResolverBuilding($this->fakeRecurringClient());
         $this->app['config']->set('teleframe.app.schedules', 'temporal');
         $this->app->forgetInstance(AppSupport::SCHEDULES_KEY);
 
@@ -85,6 +100,18 @@ final class AppScheduleDriverTest extends TestCase
 
         self::assertInstanceOf(TemporalSchedulePublisher::class, $publisher);
         self::assertNotInstanceOf(NullSchedulePublisher::class, $publisher);
+    }
+
+    public function test_temporal_refuses_by_name_when_the_sdk_is_unavailable(): void
+    {
+        $this->bindResolverBuilding(null);
+        $this->app['config']->set('teleframe.app.schedules', 'temporal');
+        $this->app->forgetInstance(AppSupport::SCHEDULES_KEY);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('temporal/sdk');
+
+        $this->resolve();
     }
 
     public function test_a_host_bound_recurring_client_wins_and_the_app_call_actually_recurs(): void

@@ -404,9 +404,18 @@ final class StoreBackupServiceProvider extends ServiceProvider
                 // module with no container booted.
                 $dsn = (string) ($config->get('teleframe.store.backup.schedule.dsn') ?? '127.0.0.1:7233');
 
+                // The RESOLVER is container-resolved when the host binds one, so a
+                // host (or a test) controls SDK availability deterministically; the
+                // default instance builds the SDK-backed client when temporal/sdk is
+                // installed and refuses by name when it is not. Environment-shaped
+                // behaviour must never decide what a test asserts.
+                $resolver = $app->bound(TemporalClientResolver::class)
+                    ? $app->make(TemporalClientResolver::class)
+                    : new TemporalClientResolver;
+
                 $client = $app->bound(TemporalScheduleClient::class)
                     ? $app->make(TemporalScheduleClient::class)
-                    : (new TemporalClientResolver)->resolve($dsn);
+                    : $resolver->resolve($dsn);
 
                 return new TemporalSchedulePublisher(
                     dsn: $dsn,

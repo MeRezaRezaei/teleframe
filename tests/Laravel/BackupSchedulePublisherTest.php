@@ -11,6 +11,7 @@ use MeRezaRezaei\Teleframe\Store\Backup\TemporalBackupScheduler;
 use MeRezaRezaei\Teleframe\Store\Schedules\NullSchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\Schedules\RecurringScheduleClient;
 use MeRezaRezaei\Teleframe\Store\Schedules\SchedulePublisher;
+use MeRezaRezaei\Teleframe\Store\Schedules\TemporalClientResolver;
 use MeRezaRezaei\Teleframe\Store\Schedules\TemporalScheduleClient;
 use MeRezaRezaei\Teleframe\Store\Schedules\TemporalSchedulePublisher;
 use Orchestra\Testbench\TestCase;
@@ -87,19 +88,31 @@ final class BackupSchedulePublisherTest extends TestCase
 
     public function test_the_temporal_driver_never_degrades_to_the_null_publisher(): void
     {
+        $this->bindResolverBuilding($this->fakeRecurringClient());
         $this->app['config']->set('teleframe.store.backup.schedule.publisher', 'temporal');
         $this->app->forgetInstance(BackupSupport::SCHEDULES_KEY);
 
         // The failure this pins is the worst one available for a backup: a host
         // that believes its dump is armed while the publisher reports 'skipped'.
-        // With the SDK present the answer is a real publisher; with neither a
-        // host binding nor the SDK it is a NAMED refusal (pinned in
-        // SdkTemporalScheduleClientTest). It is never a silent null.
+        // Whatever the environment, the `temporal` driver answers with a real
+        // publisher or a named refusal — never a silent null.
         $publisher = $this->resolve();
 
         self::assertInstanceOf(TemporalSchedulePublisher::class, $publisher);
         self::assertNotInstanceOf(NullSchedulePublisher::class, $publisher);
         self::assertStringNotContainsString('skipped', $publisher->describe());
+    }
+
+    /**
+     * Pin the resolver the provider will use, with an explicit SDK outcome.
+     * null models "temporal/sdk is not installed in this environment".
+     */
+    private function bindResolverBuilding(?RecurringScheduleClient $client): void
+    {
+        $this->app->instance(
+            TemporalClientResolver::class,
+            new TemporalClientResolver(null, static fn (): ?RecurringScheduleClient => $client),
+        );
     }
 
     public function test_a_host_bound_recurring_client_still_wins_over_the_packaged_sdk_client(): void
