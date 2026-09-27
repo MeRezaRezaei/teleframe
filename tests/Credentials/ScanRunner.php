@@ -115,13 +115,36 @@ final class ScanRunner
     }
 
     /**
+     * A `--depth N` CLONE of this repository — the shape CI actually runs when
+     * GIT_DEPTH is set, and the shape pipeline #206's green credential-guard
+     * job had. `file://` is mandatory: git ignores --depth for a plain local
+     * path, and a silently-ignored --depth would make this helper build a
+     * FULL clone while claiming to be a shallow one — the exact failure mode
+     * these tests exist to catch, in the test that proves the catch.
+     */
+    public function shallowClone(int $depth): self
+    {
+        $dir = dirname($this->sandbox).'/'.basename($this->sandbox).'-depth'.$depth.'-'.bin2hex(random_bytes(4));
+        $this->git(['clone', '--quiet', '--depth', (string) $depth, '--no-tags', 'file://'.$this->sandbox, $dir]);
+
+        $marker = $dir.'/.git/shallow';
+        if (! is_file($marker) || trim((string) file_get_contents($marker)) === '') {
+            throw new \RuntimeException("the depth-{$depth} clone is not shallow: no non-empty {$marker} — the clone did not honour --depth");
+        }
+
+        return new self($this->script, $dir);
+    }
+
+    /**
      * @param  list<string>  $args
+     * @param  array<string, string>|null  $env  a COMPLETE environment, or null
+     *                                           to inherit the current one
      * @return array{code: int, out: string, err: string, all: string}
      */
-    public function scan(array $args = []): array
+    public function scan(array $args = [], ?array $env = null): array
     {
         $cmd = array_merge([PHP_BINARY, $this->script, '--root='.$this->sandbox], $args);
-        $proc = proc_open($cmd, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $this->sandbox);
+        $proc = proc_open($cmd, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $this->sandbox, $env);
         if (! is_resource($proc)) {
             throw new \RuntimeException('the scanner could not be started');
         }

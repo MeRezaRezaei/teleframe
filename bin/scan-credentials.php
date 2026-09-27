@@ -36,6 +36,21 @@ declare(strict_types=1);
 //      Unbounded costs 0.6 s more than the last 200 commits per ref on this
 //      repo, so completeness is the default. With --history=0 the clean line
 //      says history is NOT scanned, out loud.
+//   5. THE OBJECT SET ITSELF IS CHECKED FOR COMPLETENESS (2026-09-27).
+//      Unbounded reach is a coverage claim, and a claim is only true if the
+//      repository actually contains the history it reaches for. Pipeline
+//      #206's credential-guard job was GREEN on a `--depth 20` clone while a
+//      receipted session sat 84 commits back in the real history, and this
+//      guard printed "every commit reachable from all" over that truncated
+//      object set — the guard manufacturing the silent omission it exists to
+//      prevent. So: a shallow object set is DETECTED (git's own
+//      --is-shallow-repository, cross-checked against the .git/shallow
+//      marker), the run states how many commits were actually scanned, and
+//      the run exits 3, INCOMPLETE. Completeness can also come back UNKNOWN,
+//      when git cannot be asked and no marker can be read — UNKNOWN is
+//      treated exactly like truncated, because it is. There is no flag to
+//      switch this off: it is the guard's ability to tell a pass from a
+//      partial look.
 //
 // WHAT IT STILL DOES NOT COVER — every one of these is printed in the summary
 // line, so a "clean" result is never read as more than it is:
@@ -46,6 +61,8 @@ declare(strict_types=1);
 //   * anything past --max-total-bytes — a capped scan exits 3, INCOMPLETE,
 //     never 0;
 //   * history older than --history commits;
+//   * commits before a SHALLOW clone's boundary — they were never fetched, so
+//     the count is a lower bound, printed with the boundary sha, exit 3;
 //   * dangling objects reachable from no ref.
 //
 //   HISTORY BASELINE. A history finding whose blob SHA is listed in
@@ -58,7 +75,17 @@ declare(strict_types=1);
 //
 // WHAT IT NEVER DOES: print a matched value. A finding reports path, line,
 // length, shape and a short hash of the *finding identity* — never the matched
-// characters — so a redacted CI log cannot leak the secret it just caught.
+// characters — so a redacted CI log cannot leak the secret it just caught. The
+// same rule covers the coverage lines: they carry counts, shas and paths, and
+// no scanned bytes.
+//
+// EXIT CODES. 0 = clean · 1 = findings · 2 = usage error · 3 = scan INCOMPLETE.
+// "Incomplete" is not a soft pass: a byte cap, a shallow (truncated) object
+// set, or an object set whose completeness could not be determined all exit 3,
+// never 0, because none of them can rule out a credential outside what was
+// reached. A FINDING still exits 1 even on an incomplete run — a caller is
+// never handed "incomplete" in place of "there is a problem", and a shallow
+// clone with a real hit is a real hit, not a partial one.
 //
 // Usage: php bin/scan-credentials.php [options]
 //   --min=N              minimum credential run length (default 200, >= 32)
@@ -297,6 +324,91 @@ if ($isCheckout) {
 $trackedLookup = array_flip($trackedFiles);
 
 // ---------------------------------------------------------------------------
+// 1a. TRUNCATION — is this object set the WHOLE history, or a slice of it?
+//
+// Unbounded history reach is a COVERAGE CLAIM, and a claim is only true when
+// the repository holds the history it is reached over. A `--depth N` clone is
+// a documented, entirely reasonable CI configuration and it is not a
+// repository: the commits before the shallow boundary were never fetched.
+// Pipeline #206 ran exactly that, and this guard reported "every commit
+// reachable from all" over it. Three states, and only three:
+//
+//   complete — the .git/shallow marker is absent, which is what a full clone
+//              looks like. Unbounded reach is then a true claim.
+//   shallow  — the marker exists and is non-empty (git's own
+//              --is-shallow-repository is consulted first and the marker
+//              cross-checks it). History reach is a LOWER BOUND: the run
+//              names the count it actually scanned and the boundary it stops
+//              at, and exits 3, INCOMPLETE.
+//   unknown  — git could not be asked AND no marker could be read. Silence
+//              would be a claim. So the run says UNKNOWN and exits 3, the
+//              same as truncated, because that is what it is.
+//
+// The fourth state — "assume complete, it probably is" — is the incident, and
+// is deliberately not implemented. Detection is not suppressible by a flag: a
+// gate that can be told to stop asking is not a gate.
+$truncation = ['state' => 'n/a', 'boundary' => 0, 'oldest' => ''];
+
+if ($isCheckout && $history !== 0) {
+    // git's own answer, when the installed git has it (2.15+, 2017).
+    $verdict = trim($git($root, ['rev-parse', '--is-shallow-repository']));
+
+    // The marker, resolved the way git resolves it: in a LINKED WORKTREE .git
+    // is a file, not a directory, so <root>/.git/shallow is the wrong path
+    // there and only --git-path knows the real one.
+    $candidates = [];
+    $markerResolved = false;
+    $gitPath = trim($git($root, ['rev-parse', '--git-path', 'shallow']));
+    if ($gitPath !== '') {
+        $candidates[] = str_starts_with($gitPath, '/') ? $gitPath : $root.'/'.$gitPath;
+        $markerResolved = true;
+    }
+    if (is_dir($root.'/.git')) {
+        $candidates[] = $root.'/.git/shallow';
+        $markerResolved = true;
+    }
+    $marker = null;
+    foreach (array_unique($candidates) as $candidate) {
+        if (is_file($candidate)) {
+            $marker = $candidate;
+
+            break;
+        }
+    }
+
+    // A shallow marker is non-empty by construction (git writes one sha per
+    // cut point). A marker that exists but names nothing is a degenerate state
+    // git does not produce, so it is treated as evidence of NOTHING in either
+    // direction — an anomaly is not a certificate of completeness.
+    $shallow = $verdict === 'true' || ($marker !== null && filesize($marker) > 0);
+
+    // Is there a git here at all? --git-dir predates --is-shallow-repository
+    // by a decade, so it answers on a git too old to be asked the real
+    // question — and when it answers, the marker's ABSENCE is authoritative
+    // (a functional git that reports no cut points has no cut points).
+    // Without a git, nothing is authoritative and the state is UNKNOWN.
+    $gitWorks = trim($git($root, ['rev-parse', '--git-dir'])) !== '';
+
+    $boundaryShas = [];
+    if ($shallow && $marker !== null) {
+        foreach (explode("\n", (string) @file_get_contents($marker)) as $line) {
+            $line = trim($line);
+            if ($line !== '') {
+                $boundaryShas[] = $line;
+            }
+        }
+    }
+
+    $truncation = [
+        'state' => $shallow
+            ? 'shallow'
+            : ($verdict === 'false' || ($gitWorks && $marker === null && $markerResolved) ? 'complete' : 'unknown'),
+        'boundary' => count($boundaryShas),
+        'oldest' => $boundaryShas === [] ? '' : substr($boundaryShas[0], 0, 12),
+    ];
+}
+
+// ---------------------------------------------------------------------------
 // 1b. History baseline — blob SHAs whose history hit is a KNOWN, receipted
 //     exposure rather than a new one. See the header for why this exists.
 // ---------------------------------------------------------------------------
@@ -304,7 +416,9 @@ $trackedLookup = array_flip($trackedFiles);
 $baselinePath = $baselineFile ?? $root.'/.credential-guard-baseline';
 $baselineLabel = str_starts_with($baselinePath, $root.'/') ? substr($baselinePath, strlen($root) + 1) : $baselinePath;
 $baseline = [];
-if (is_string($baselinePath) && $baselinePath !== '' && is_file($baselinePath)) {
+// $baselinePath is a string by construction here: the ?? above defaults it,
+// --history-baseline=none sets it to ''. The emptiness test is the real one.
+if ($baselinePath !== '' && is_file($baselinePath)) {
     foreach (explode("\n", (string) file_get_contents($baselinePath)) as $line) {
         $line = trim($line);
         if ($line === '' || str_starts_with($line, '#')) {
@@ -464,6 +578,15 @@ $binaryFiles = 0;
 $truncatedBinary = 0;
 $incomplete = null;
 
+/**
+ * Record why the run cannot rule out what it did not reach. One reason or
+ * several: a byte cap AND a truncated object set are both true at once, and
+ * the operator needs to see each of them, not the first one found.
+ */
+$markIncomplete = static function (string $why) use (&$incomplete): void {
+    $incomplete = $incomplete === null ? $why : $incomplete.'; '.$why;
+};
+
 foreach ($files as $rel) {
     $abs = $root.'/'.$rel;
 
@@ -484,7 +607,7 @@ foreach ($files as $rel) {
         continue;
     }
     if ($totalBytes + $size > $maxTotalBytes) {
-        $incomplete = "the whole-scan byte cap ({$maxTotalBytes} B) was reached at {$rel}; the rest of the tree was NOT scanned";
+        $markIncomplete("the whole-scan byte cap ({$maxTotalBytes} B) was reached at {$rel}; the rest of the tree was NOT scanned");
 
         break;
     }
@@ -518,19 +641,77 @@ foreach ($files as $rel) {
 $historyCount = 0;
 $historyBytes = 0;
 
+// The bound this run ASKED for, before the object set has its say. Overwritten
+// below whenever the object set turns out to be less than that bound.
+$historyDepth = $history < 0
+    ? "all reachable from {$historyRefs}"
+    : ($history === 0 ? 'none' : "{$history} commits per ref from {$historyRefs}");
+
 if (! $isCheckout || $history === 0) {
     $historyNote = $history === 0
         ? 'NOT SCANNED (--history=0): a credential committed and later redacted in the tree is NOT covered'
         : 'NOT SCANNED (no git checkout at --root)';
+    // The depth line must not contradict the note above it: nothing was
+    // reached, so nothing is claimed.
+    $historyDepth = 'none (history '.$historyNote.'; nothing is claimed)';
 } else {
     $revArgs = $historyRefs === 'all' ? ['--all'] : [$historyRefs];
     if ($history >= 0) {
         array_unshift($revArgs, '--max-count='.$history);
     }
     $commits = array_values(array_filter(explode("\n", $git($root, ['rev-list', ...$revArgs]))));
-    $historyNote = $history < 0
-        ? "scanned (every commit reachable from {$historyRefs})"
-        : 'scanned ('.count($commits)." commits, up to {$history} per ref, from {$historyRefs})";
+    $scannedCommits = count($commits);
+
+    // How many commits the OBJECT SET holds under the same refs, unbounded by
+    // --history. In a complete repository this equals $scannedCommits, which
+    // is what makes "479 of 479" a checkable statement rather than a
+    // reassurance; in a shallow one it is the whole of what exists locally.
+    $presentCommits = (int) trim($git($root, ['rev-list', '--count', ...($historyRefs === 'all' ? ['--all'] : [$historyRefs])]));
+    $selected = $history < 0
+        ? "every ref ({$historyRefs})"
+        : "up to {$history} per ref from {$historyRefs}";
+
+    if ($truncation['state'] === 'shallow') {
+        $boundaryWord = $truncation['boundary'] === 1 ? 'boundary' : 'boundaries';
+        $at = $truncation['oldest'] === '' ? '' : " (oldest reachable {$truncation['oldest']})";
+        $historyNote = sprintf(
+            'scanned (%d of %d commits present under %s) — TRUNCATED: this is a SHALLOW clone, the true total is UNKNOWN, and ancestry is cut at %d shallow %s%s; every commit before that boundary was never fetched, so a credential committed there is NOT covered',
+            $scannedCommits,
+            $presentCommits,
+            $selected,
+            $truncation['boundary'],
+            $boundaryWord,
+            $at
+        );
+        $historyDepth = sprintf(
+            'TRUNCATED (SHALLOW object set: %d of %d commits present under %s, true total UNKNOWN, ancestry cut at %d %s%s)',
+            $scannedCommits,
+            $presentCommits,
+            $selected,
+            $truncation['boundary'],
+            $boundaryWord,
+            $at
+        );
+        $markIncomplete(
+            "the object set is TRUNCATED — this is a SHALLOW clone: {$presentCommits} commit(s) are present, the repository's true total is UNKNOWN to this clone, and ancestry is cut at {$truncation['boundary']} shallow {$boundaryWord}{$at}. A credential committed before that boundary is NOT covered. Fetch the full history (git fetch --unshallow, or GIT_DEPTH: \"0\" in CI) and re-run"
+        );
+    } elseif ($truncation['state'] === 'unknown') {
+        $historyNote = sprintf(
+            'scanned (%d commit(s)) — object-set completeness UNKNOWN: git could not report whether this clone is shallow and no %s marker could be located, so this count is a LOWER BOUND, not a claim of full coverage',
+            $scannedCommits,
+            '.git/shallow'
+        );
+        $historyDepth = 'UNKNOWN (object-set completeness could not be determined; the count above is a lower bound)';
+        $markIncomplete(
+            'the object set\'s completeness is UNKNOWN — git could not be asked whether this clone is shallow and no .git/shallow marker could be located, so no unbounded-coverage claim is made. Make git >= 2.15 available (and run in an ordinary clone rather than a linked worktree on a pre-2.5 git), then re-run'
+        );
+    } else {
+        // Complete object set: the unbounded claim is TRUE here, and it is
+        // stated with the number that makes it checkable.
+        $historyNote = $history < 0
+            ? sprintf('scanned (every commit reachable from %s; %d of %d commits present, object set COMPLETE — not shallow)', $historyRefs, $scannedCommits, $presentCommits)
+            : sprintf('scanned (%d commits, up to %d per ref, from %s; object set COMPLETE — not shallow)', $scannedCommits, $history, $historyRefs);
+    }
 
     if ($commits === []) {
         $historyNote .= ' — no commits reachable';
@@ -601,7 +782,7 @@ if (! $isCheckout || $history === 0) {
                     $historyCount++;
                     $historyBytes += $size;
                     if ($historyBytes > $maxTotalBytes) {
-                        $incomplete = "the whole-scan byte cap ({$maxTotalBytes} B) was reached during the history scan; older blobs were NOT scanned";
+                        $markIncomplete("the whole-scan byte cap ({$maxTotalBytes} B) was reached during the history scan; older blobs were NOT scanned");
 
                         break;
                     }
@@ -648,13 +829,19 @@ $coverage = sprintf(
     $binaryFiles,
     $truncatedBinary,
     $maxBytes,
-    $history < 0 ? "all reachable from {$historyRefs}" : ($history === 0 ? 'none' : "{$history} commits per ref from {$historyRefs}")
+    $historyDepth
 );
 
+// An incomplete run says so on stderr, ALWAYS, before anything else: the
+// reason, both coverage lines, and the rule that makes it exit 3. It does NOT
+// exit here — a finding found inside a partial scan is still a finding, and
+// answering 3 to a caller who needs to know about a live credential would be
+// the same class of omission this whole check exists to stop. The exit code
+// below resolves in the order FAIL > INCOMPLETE > clean.
 if ($incomplete !== null) {
     fwrite(STDERR, "credential-guard: INCOMPLETE — {$incomplete}\n");
     fwrite(STDERR, "  {$summary}\n  {$coverage}\n");
-    exit(3);
+    fwrite(STDERR, "  a PARTIAL scan is not a pass: it cannot rule out a credential outside what it reached, so this run cannot exit 0\n");
 }
 
 // Partition: a finding whose key is baselined is a KNOWN exposure — reported
@@ -683,13 +870,26 @@ if ($failing === [] && $envFindings === []) {
                 substr($f['key'], 0, 12),
             );
         }
-        printf("credential-guard: PASS with %d receipted exposure(s) still reachable — purge them (SEC-3), then delete their line from %s\n", count($accepted), $baselineLabel);
+        // "PASS" is a claim about the whole surface, so it is only printed by
+        // a run that reached it. An incomplete run still prints every
+        // receipt — that ratchet does not switch off — but it does not get to
+        // call itself a pass.
+        printf(
+            $incomplete === null
+                ? "credential-guard: PASS with %d receipted exposure(s) still reachable — purge them (SEC-3), then delete their line from %s\n"
+                : "credential-guard: %d receipted exposure(s) still reachable, printed as a receipt — purge them (SEC-3), then delete their line from %s (this run is INCOMPLETE and is NOT a pass)\n",
+            count($accepted),
+            $baselineLabel
+        );
     }
-    if (! $quiet) {
+    // "clean" is a claim about the WHOLE surface, so it is only ever printed
+    // by a run that reached the whole surface. An incomplete run has already
+    // said, in words and in numbers, what it did not reach.
+    if (! $quiet && $incomplete === null) {
         printf("credential-guard: clean (%s)\n", $summary);
         printf("credential-guard: %s\n", $coverage);
     }
-    exit(0);
+    exit($incomplete === null ? 0 : 3);
 }
 
 fwrite(STDERR, "credential-guard: FAIL — credential-shaped material found\n");
