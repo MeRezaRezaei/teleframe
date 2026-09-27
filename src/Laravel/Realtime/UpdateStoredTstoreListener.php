@@ -9,6 +9,7 @@ use MeRezaRezaei\Teleframe\Ingest\Events\UpdateStored;
 use MeRezaRezaei\Teleframe\Mirror\Models\TfMessage;
 use MeRezaRezaei\Teleframe\Store\ChannelRegistry;
 use MeRezaRezaei\Teleframe\Store\Index\StoreIndexContract;
+use MeRezaRezaei\Teleframe\Store\MediaType;
 use Psr\Log\LoggerInterface;
 use Throwable;
 
@@ -87,7 +88,7 @@ final class UpdateStoredTstoreListener
         // (StoreService::archiveMessageMedia) overwrite the row with exact
         // Telegram-native values on the same natural key.
         $this->index->upsertMedia($accountId, $bucket, $msgId, [
-            'media_type' => 'document',
+            'media_type' => MediaType::Document->value,
             'doc_id' => 0,
             'access_hash' => 0,
             'file_reference' => '',

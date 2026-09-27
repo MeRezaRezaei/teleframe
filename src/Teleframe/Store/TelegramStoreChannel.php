@@ -279,9 +279,10 @@ final class TelegramStoreChannel
      * - createChannel(title, about): array{id, access_hash}
      * - uploadPart(file_id, file_part, file_total_parts, bytes): array  saveBigFilePart
      * - sendDocument(peer, inputFile, caption): int msg id
-     * - sendReference(peer, media, caption): int msg id  inputMediaDocument
-     *   (Cycle 14: the media array is already inputMediaDocument +
-     *   inputDocument — Telegram already holds the bytes)
+     * - sendReference(peer, media, caption): int msg id  InputMedia
+     *   (Cycle 14: the media array is built by MediaReference::toInputMedia()
+     *   — inputMediaDocument/inputDocument or inputMediaPhoto/inputPhoto,
+     *   per the reference's MediaType; Telegram already holds the bytes)
      * - sendMessage(peer, text): int msg id
      * - searchMessages(peer, query, limit): list<array{id, name, fetch}>
      * - historyPage(peer, limit, offsetId): list<array{id, name, fetch}>
@@ -465,29 +466,20 @@ final class TelegramStoreChannel
             throw new InvalidArgumentException('reference publish needs a target peer with a positive channel_id');
         }
 
-        return ($this->api['sendReference'])($peer, [
-            '_' => 'inputMediaDocument',
-            // The declared field is `id:InputDocument`, at position 2, NON-FLAG
-            // (inputMediaDocument#a8763ab5, api.tl:37). This path used to send
-            // `document` + `force_file` — BOTH undeclared here, copied from the
-            // UPLOADED-document shape (`force_file` is inputMediaUploadedDocument
-            // flags.4, api.tl:36). TLEncoder looks declared fields up BY NAME,
-            // so every reference publish threw "missing field 'id'".
-            //
-            // The VALUE type matters as much as the key and is NOT checked by
-            // the encoder: `id:InputDocument` accepts inputDocument
-            // (id/access_hash/file_reference, api.tl:547), NOT
-            // inputDocumentFileLocation (id/access_hash/file_reference/
-            // thumb_size, api.tl:64) which is an InputFileLocation and belongs
-            // to upload.getFile. Renaming the key alone would encode cleanly
-            // and still be rejected by the server — the false-green shape.
-            'id' => [
-                '_' => 'inputDocument',
-                'id' => $reference->docId(),
-                'access_hash' => $reference->accessHash(),
-                'file_reference' => $reference->fileReference(),
-            ],
-        ], $caption);
+        // The media array is NOT built here. Both the outer constructor and
+        // the `id` type come off the reference's MediaType, so a photo
+        // reference cannot reach the wire as a document. What the encoder
+        // does NOT check is why that matters: the declared field is
+        // `id:InputDocument`/`id:InputPhoto` (api.tl:37/38) and the old
+        // hand-written `document` + `force_file` were BOTH undeclared here,
+        // copied from the UPLOADED-document shape (`force_file` is
+        // inputMediaUploadedDocument flags.4, api.tl:36). TLEncoder looks
+        // declared fields up BY NAME, so every reference publish threw
+        // "missing field 'id'"; and the VALUE type is not checked either, so
+        // inputDocumentFileLocation (an InputFileLocation, belonging to
+        // upload.getFile) would encode cleanly and still be rejected by the
+        // server. Both halves of that are now decided in one place.
+        return ($this->api['sendReference'])($peer, $reference->toInputMedia(), $caption);
     }
 
     /**

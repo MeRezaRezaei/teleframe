@@ -6,6 +6,7 @@ namespace MeRezaRezaei\Teleframe\Tests\Store;
 
 use InvalidArgumentException;
 use MeRezaRezaei\Teleframe\Store\MediaReference;
+use MeRezaRezaei\Teleframe\Store\MediaType;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -42,7 +43,7 @@ final class MediaReferenceTest extends TestCase
         self::assertSame('AQAD-file-reference-bytes', $ref->fileReference());
         self::assertSame(4096, $ref->size());
         self::assertSame('image/jpeg', $ref->mime());
-        self::assertSame('document', $ref->mediaType());
+        self::assertSame(MediaType::Document, $ref->mediaType());
     }
 
     public function test_to_input_document_file_location_is_the_telegram_shape(): void
@@ -73,7 +74,7 @@ final class MediaReferenceTest extends TestCase
         self::assertSame('AQAD-file-reference-bytes', $ref->fileReference());
         self::assertSame(4096, $ref->size());
         self::assertSame('image/jpeg', $ref->mime());
-        self::assertSame('document', $ref->mediaType());
+        self::assertSame(MediaType::Document, $ref->mediaType());
         self::assertSame(
             MediaReference::fromIndexRow(self::indexRow())->toInputDocumentFileLocation(),
             $ref->toInputDocumentFileLocation(),
@@ -100,10 +101,24 @@ final class MediaReferenceTest extends TestCase
         MediaReference::fromIndexRow($row);
     }
 
-    public function test_non_document_row_is_refused(): void
+    public function test_non_media_wire_object_is_refused(): void
     {
+        // A photo IS a media type now (MediaType::Photo), so this must name a
+        // type that is not one at all — and the whole point is that an
+        // unnameable constructor is refused by name instead of being read as a
+        // document.
         $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage('document');
+        $this->expectExceptionMessage('webpage');
+        MediaReference::fromDocument(['_' => 'webpage', 'id' => 5]);
+    }
+
+    public function test_photo_object_without_a_file_reference_is_refused(): void
+    {
+        // photo#fb197a65 declares file_reference at the top level, so a photo
+        // that has none cannot address anything — and must not degrade into a
+        // silent re-upload.
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('file_reference');
         MediaReference::fromDocument(['_' => 'photo', 'id' => 5]);
     }
 
@@ -117,6 +132,6 @@ final class MediaReferenceTest extends TestCase
 
         self::assertSame(0, $ref->size());
         self::assertSame('application/octet-stream', $ref->mime());
-        self::assertSame('document', $ref->mediaType());
+        self::assertSame(MediaType::Document, $ref->mediaType());
     }
 }

@@ -506,8 +506,9 @@ class TLRegistry
         // declarations `{X:Type}` / `X:Type` and `!X` bound-variable uses that
         // the strict tokenizer now parses directly — no degraded fallback.
         $name = self::constructorNameOf($canonicalLine);
+        self::assertCanonicalizableGeneric($name, $canonicalLine);
         $parsed = self::parseStrictly($canonicalLine);
-        $id = $parsed->hasExplicitId ? $parsed->id : self::crc32Canonical($canonicalLine);
+        $id = $parsed->hasExplicitId ? $parsed->id : self::crc32Canonical(self::canonicalize($canonicalLine));
         static::$parsed[$name] = $parsed;
         static::$ids[$name] = $id;
         static::$names[$id] = $name;
@@ -526,6 +527,83 @@ class TLRegistry
         $hash = strpos($firstToken, '#');
 
         return $hash === false ? $firstToken : substr($firstToken, 0, $hash);
+    }
+
+    /**
+     * The canonical string a constructor id is a crc32 OF.
+     *
+     * A TL constructor id is a crc32 over the canonical definition, and the
+     * canonical definition never carries the braces of a generic type-variable
+     * declaration. That is not this class's invention: `TlCanon` states it as
+     * normalization rule 9 ("'{' and '}' removed (generic type args)"), and
+     * `crc32Canonical()` below says outright that "callers must pass already-
+     * canonical lines". `{X:Type}` canonicalizes to `X:Type`; nothing else in
+     * a TL line contains a brace.
+     *
+     * Registering the BRACED form used to hash the raw line instead, which is
+     * how a generic wrapper would have gone on the wire under an invented id:
+     *
+     *   invokeAfterMsg {X:Type} msg_id:long query:!X = X  ->  0x59729436
+     *   invokeAfterMsg X:Type   msg_id:long query:!X = X  ->  0xcb9f372d
+     *
+     * The second number is the real one — it is what `sources/api.tl` declares
+     * (`invokeAfterMsg#cb9f372d`) and what `MtprotoServerSession::INVOKE_AFTER_MSG`
+     * carries as its own hand-held constant. Canonicalizing here is what makes
+     * the two agree; the discrepancy is a wrong id, not a missing one, so it
+     * would have been silent.
+     *
+     * Pure and public so the property is falsifiable without touching the
+     * registry's static state. String functions only — `src/Core` is
+     * strictly zero-regex.
+     */
+    public static function canonicalize(string $canonicalLine): string
+    {
+        return str_replace(['{', '}'], '', $canonicalLine);
+    }
+
+    /**
+     * Refuse, BY NAME, a generic declaration that has no canonical string at
+     * all — so its id cannot be derived and any number would be invented.
+     *
+     * The one real case in the committed sources is the bare container
+     * `vector {t:Type} # [ t ] = Vector t` (`sources/api.tl:6`,
+     * `sources/mtproto_full.tl:3`). Its `#` and `[ t ]` are schema-level
+     * pseudo-fields describing the element shape; they are in no canonical
+     * string, and `TlCanon` has no rule that folds them away. `[` / `]` is the
+     * marker for that shape, and appears on no other line in any committed
+     * source — the 11 request envelopes carry no bracket at all. So this is
+     * refused up front, naming the constructor, instead of falling through to
+     * `parseStrictly()` and surfacing as "expected field name" against a
+     * perfectly valid .tl line. (`#` is deliberately not the marker: every
+     * id-bearing line has one, including this one.)
+     *
+     * The 11 request envelopes are NOT in this set: `{X:Type} ... query:!X = X`
+     * canonicalizes exactly, and `register()` is why `invokeWithLayer` and
+     * `initConnection` hold the right ids today.
+     *
+     * Runs BEFORE any parse and before any static mutation, so a refusal
+     * leaves the registry exactly as it found it.
+     *
+     * @throws InvalidArgumentException naming the constructor
+     */
+    private static function assertCanonicalizableGeneric(string $name, string $canonicalLine): void
+    {
+        if (! str_contains($canonicalLine, '{')) {
+            return;
+        }
+
+        foreach (['[', ']'] as $pseudoField) {
+            if (! str_contains($canonicalLine, $pseudoField)) {
+                continue;
+            }
+
+            throw new InvalidArgumentException(
+                "TLRegistry: generic '{$name}' cannot be registered — its declaration "
+                ."'{$canonicalLine}' carries the schema-level pseudo-field '{$pseudoField}', which is not part of "
+                .'any TL canonical string, so its constructor id cannot be derived rather than guessed. The codec '
+                .'addresses this container by its fixed id (TLRegistry::VECTOR, 0x1cb5c415) instead of a signature.',
+            );
+        }
     }
 
     private static function parseStrictly(string $canonicalLine): ParsedSignature

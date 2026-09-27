@@ -2021,3 +2021,126 @@ cycle deliberately did not make:
   `photo` row would publish as `inputMediaDocument` and be rejected, latent today
   only because nothing writes `photo` — which is exactly the kind of defect that
   becomes a live break the day someone adds one.
+
+---
+
+## Cycle 27 — the 11 generic request envelopes: ground truth, and the decision that is still open
+
+**Status: ground truth established, the one unambiguous defect closed, closure of
+the remaining nine DELIBERATELY NOT IMPLEMENTED.** Read this before touching
+`TLRegistry` or the `{X:Type}` shape again.
+
+### What the 11 actually are
+
+Every `{X:Type}` function line in `sources/api.tl` (lines 2278–2288). Re-derived
+from the committed source, not transcribed; the derivation is pinned by
+`tests/Schema/GenericRequestEnvelopeRegistryTest::test_the_eleven_are_every_generic_wrapper_in_the_catalogue()`.
+
+| # | constructor | .tl line | declared generic | INERT / REACHED | evidence |
+|---|---|---|---|---|---|
+| 1 | `invokeAfterMsg` | `:2278` | `{X:Type} msg_id:long query:!X = X` | **REACHED (receive only)** | `MtprotoServerSession.php:74` holds `INVOKE_AFTER_MSG = 0xCB9F372D` by hand; `:310` unwraps it by raw id math. Never built outbound. |
+| 2 | `invokeAfterMsgs` | `:2279` | `{X:Type} msg_ids:Vector<long> query:!X = X` | INERT | zero occurrences in `src/`, `bin/` |
+| 3 | `initConnection` | `:2280` | `{X:Type} flags:# … params:flags.1?JSONValue query:!X = X` | **REACHED** | `TLRegistry.php:67` (SCHEMA), built by `EncryptedConnection::buildFirstQueryBody()` `:170` |
+| 4 | `invokeWithLayer` | `:2281` | `{X:Type} layer:int query:!X = X` | **REACHED** | `TLRegistry.php:66` (SCHEMA), framed on **every** call after the first, `EncryptedConnection.php:174` |
+| 5 | `invokeWithoutUpdates` | `:2282` | `{X:Type} query:!X = X` | INERT | zero occurrences in `src/`, `bin/` |
+| 6 | `invokeWithMessagesRange` | `:2283` | `{X:Type} range:MessageRange query:!X = X` | INERT | zero occurrences in `src/`, `bin/` |
+| 7 | `invokeWithTakeout` | `:2284` | `{X:Type} takeout_id:long query:!X = X` | INERT | named only in prose, `WireSchemaCoverage.php:32` |
+| 8 | `invokeWithBusinessConnection` | `:2285` | `{X:Type} connection_id:string query:!X = X` | INERT | named only in RPC error prose, `RpcErrorCatalog.php:109-110` |
+| 9 | `invokeWithGooglePlayIntegrity` | `:2286` | `{X:Type} nonce:string token:string query:!X = X` | INERT | zero occurrences in `src/`, `bin/` |
+| 10 | `invokeWithApnsSecret` | `:2287` | `{X:Type} nonce:string secret:string query:!X = X` | INERT | zero occurrences in `src/`, `bin/` |
+| 11 | `invokeWithReCaptcha` | `:2288` | `{X:Type} token:string query:!X = X` | INERT | zero occurrences in `src/`, `bin/` |
+
+**3 REACHED, 8 INERT.** The earlier reading of "the 11" as uniformly inert
+missed `invokeAfterMsg`: it is genuinely reached, on the *receive* path only,
+which is why it is absent from `TLRegistry` and hand-held as a constant instead.
+
+### The codec's current behaviour, quoted
+
+The generic declaration is parsed away — it is a schema binding, never a wire
+field — and the bound `!X` use normalizes to the bare variable name:
+
+```php
+// src/Core/MTProto/TL/TLSignatureParser.php:112-120
+// generic bound-variable use `!X` (or `%X` inlined form) —
+// normalized to the variable's name for the method catalog
+if ($col < $len && ($line[$col] === '!' || $line[$col] === '%')) {
+    $col++;
+    $inner = self::takeWhile($line, $col, self::IDENT_CHARS);
+    …
+    return [$inner, null, null];
+}
+```
+
+So there was **no silent placeholder and no zero-value anywhere in the codec**:
+`ParsedSignature` simply forgets that a name was ever a type variable, and the
+default branch of `TLEncoder::encodeValue()` treats `X` exactly like any named
+type reference — which is *correct*, because the wire is self-describing (every
+Telegram object carries its constructor id). The real, and only, defect was
+downstream of that, in the id.
+
+### The defect that WAS closed this cycle
+
+`TLRegistry::register()` crc32'd the line it was handed. For the two
+brace-less `SCHEMA` generics that happens to be the canonical string, so
+`invokeWithLayer` and `initConnection` got the right ids. For the **braced**
+form every `.tl` file actually uses, it is not:
+
+```
+invokeAfterMsg {X:Type} msg_id:long query:!X = X  ->  0x59729436   (wrong)
+invokeAfterMsg X:Type   msg_id:long query:!X = X  ->  0xcb9f372d   (real)
+```
+
+`0xcb9f372d` is what `sources/api.tl:2278` declares and what
+`MtprotoServerSession::INVOKE_AFTER_MSG` already holds by hand. The wrong id
+throws nothing — the envelope would simply go out under a constructor Telegram
+has never heard of. This was latent (the mirror loader skips every brace-bearing
+line, so nothing braced ever reached `register()`), which is exactly why it
+survived.
+
+The fix is **conformance, not design**: `crc32Canonical()` has always documented
+that "callers must pass already-canonical lines", and `TlCanon` rule 9 has always
+said "'{' and '}' removed (generic type args)". `TLRegistry::canonicalize()` now
+folds the braces, and `register()` uses it. No registered id changed.
+
+Landed with it, the one refusal: `vector {t:Type} # [ t ] = Vector t` — the bare
+container, the only generic in any committed source carrying a `[ t ]`
+pseudo-field that is in no canonical string. Its id cannot be *derived*, only
+guessed, so it is refused by name before any parse and before any static
+mutation. The codec addresses that container by its fixed id
+(`TLRegistry::VECTOR`, `0x1cb5c415`) instead, which the new test round-trips.
+
+### THE DECISION — left open, with the trade-offs
+
+Registering the 8 inert envelopes is a genuine fork, not a mechanical fix. It
+would move `TLRegistry::isRegistered()`, and with it
+`WireSchemaCoverage::clientBuilt()` / `isEncodable()` and the **34 / 36
+boundary** that `CatalogueBoundaryIsEnforcedTest` freezes. Nothing was
+implemented; the options are:
+
+- **(A) Register all 8, and let the encoder carry the wrapped request.**
+  Honest and symmetric with `invokeWithLayer`/`initConnection`: one code path for
+  all 11. Costs: the loader's rule that brace-bearing lines are "hand-built at
+  call sites" has to be relaxed, so the registry starts holding constructors no
+  host may dial, and the 34/36 prose moves. It also makes the *encoder* the only
+  thing that knows `X` must be a request — nothing validates that today.
+- **(B) Register none; keep the by-name refusal and improve the WORDING.**
+  Cheapest, moves no count. Costs: the call-site refusal for an inert envelope
+  still reads `MTProto: method 'invokeWithTakeout' is not encodable — no TL
+  schema signature is registered for it` (`Client::assertEncodable`,
+  `src/Core/MTProto/Client.php:211`), which implies a packaging oversight rather
+  than "this is an envelope; call the method you want". The correct sentence
+  already exists — `MethodRegistry::unsupportedReason()` — it is just not
+  consulted there.
+- **(C) Register only the envelopes Telegram expects of a client** (a business
+  bot's `invokeWithBusinessConnection`, and possibly `invokeWithTakeout`). Small,
+  justified by an actual need. Costs: an arbitrary-looking line, and it still
+  moves the boundary.
+
+**Recommendation: (B) now, (A) only when a real need appears.** The refusal is
+already by name and already correct in substance; only its wording at
+`Client::assertEncodable` misattributes cause, and that is a one-line
+consultation of `MethodRegistry::unsupportedReason()` — a change in
+`src/Core/MTProto/Client.php`, outside the lane this cycle worked in. (A) buys
+symmetry at the price of a loader rule and two frozen counts, for eight
+constructors nothing in this repo builds. Take (A) the day a host actually
+needs `invokeWithBusinessConnection`, not before.

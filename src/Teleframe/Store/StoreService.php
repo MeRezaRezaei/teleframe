@@ -445,7 +445,7 @@ final class StoreService
                 continue;
             }
             $this->index->upsertMedia($this->accountId, $dataBucket, $msgId, [
-                'media_type' => 'document',
+                'media_type' => MediaType::Document->value,
                 'doc_id' => (int) ($document['id'] ?? 0),
                 'access_hash' => (int) ($document['access_hash'] ?? 0),
                 'file_reference' => (string) ($document['file_reference'] ?? ''),
@@ -982,7 +982,7 @@ final class StoreService
         }
 
         $this->index->upsertMedia($this->accountId, $bucket, $msgId, [
-            'media_type' => 'document',
+            'media_type' => MediaType::Document->value,
             'doc_id' => (int) ($document['id'] ?? 0),
             'access_hash' => (int) ($document['access_hash'] ?? 0),
             'file_reference' => (string) ($document['file_reference'] ?? ''),

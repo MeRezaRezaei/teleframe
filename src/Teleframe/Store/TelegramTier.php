@@ -128,7 +128,7 @@ final class TelegramTier implements RemoteTierContract
         }
 
         $document = $found['message']['media']['document'] ?? null;
-        if (! is_array($document) || ($document['_'] ?? '') !== MediaReference::MEDIA_TYPE) {
+        if (! is_array($document) || ! MediaType::isWireType((string) ($document['_'] ?? ''))) {
             return null;
         }
         if ((int) ($document['id'] ?? 0) <= 0
@@ -290,10 +290,24 @@ final class TelegramTier implements RemoteTierContract
      * @param  array<string, mixed>  $document
      * @return array<string, mixed>
      */
+    /**
+     * The MediaType a wire media object declares. Only a document or a photo
+     * is addressable by reference, so every caller of the row builder must
+     * have screened with MediaType::isWireType() first; a type that slips
+     * through is refused by name here rather than stored as a document.
+     *
+     * @param  array<string, mixed>  $document
+     */
+    private static function mediaTypeOf(array $document): MediaType
+    {
+        return MediaType::fromWireType((string) ($document['_'] ?? ''));
+    }
+
+    /** @param array<string, mixed> $document */
     private static function mediaRowFromDocument(array $document): array
     {
         return [
-            'media_type' => (string) ($document['_'] ?? MediaReference::MEDIA_TYPE),
+            'media_type' => self::mediaTypeOf($document)->value,
             'doc_id' => (int) ($document['id'] ?? 0),
             'access_hash' => (int) ($document['access_hash'] ?? 0),
             'file_reference' => (string) ($document['file_reference'] ?? ''),
