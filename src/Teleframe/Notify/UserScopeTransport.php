@@ -1,0 +1,358 @@
+<?php
+
+declare(strict_types=1);
+
+namespace MeRezaRezaei\Teleframe\Notify;
+
+use Closure;
+use MeRezaRezaei\Teleframe\Core\Types\InputPeer;
+use Psr\Log\LoggerInterface;
+use Throwable;
+
+/**
+ * UserScopeTransport — the MTProto USER-account sender (V1.1's first
+ * deferred item, design wave 3).
+ *
+ * Until now the notification core could only send as a BOT: the send
+ * process dialled `BotClient`, and a bot cannot reach a chat the user is
+ * in, cannot post into a supergroup the bot was not added to, and cannot
+ * use a user session's rate budget. This class makes the user-account path
+ * a first-class sender without forking the send process: it implements the
+ * same `NotificationTransportContract`, so `NotificationSender` builds the
+ * plan, applies the capability gate, splits brief+attachment and runs the
+ * rate-limit policy EXACTLY as it does for a bot.
+ *
+ * WHAT IS LAZY, AND WHY IT MATTERS:
+ *
+ * The account scope is resolved through an INJECTED resolver
+ * (`callable(): object`), once, on the FIRST send — never at construction.
+ * A `UserAccountScope` is a session-backed MTProto client: resolving one
+ * at bind time would mean dialling Telegram from a container factory, at
+ * boot, for a notifier that may never send. This is the posture the repo's
+ * other lazy scope-resolved senders already hold (`RelayTerminal`,
+ * `AccountRelay`, `PeerMembership`): construct cheap, resolve at first use,
+ * memoize, and REFUSE LOUDLY when nothing can be resolved. `resolved()`
+ * exists so that posture is assertable rather than asserted-in-a-comment.
+ *
+ * THE TWO SEAMS MTPROTO FORCES, BOTH INJECTED, BOTH LOUD:
+ *
+ *  1. **A peer is not an id.** `messages.sendMessage` takes an
+ *     `InputPeer`, which for users and channels carries an `access_hash`
+ *     that only a prior API call can produce. The notify core's topic rows
+ *     carry Bot-API chats (int id or `@username`), so this transport
+ *     accepts a ready peer array as-is and otherwise asks the injected
+ *     `peerResolver` (`callable(mixed): array`) to resolve one. With no
+ *     resolver, or a resolver that answers with something that is not a
+ *     peer, the send throws `NotifyException` — it never guesses an
+ *     `access_hash` and never silently drops the notification.
+ *  2. **A file is not a filename.** The long half of a notification is a
+ *     rendered HTML attachment, and shipping it over MTProto means
+ *     `upload.saveFilePart` to build an `inputMediaUploadedDocument`
+ *     first. That is a host concern (it needs the account's file
+ *     bookkeeping), so it arrives as the injected `uploader`
+ *     (`callable(string $path, string $mime, string $name): array`).
+ *     Without it, an attachment send throws `NotifyException` rather than
+ *     sending a caption and losing the report.
+ *
+ * Only the two methods the notify core emits are carried
+ * (`sendMessage`, `sendDocument`); any other method is refused loudly
+ * rather than passed through as a half-translated call.
+ *
+ * The payload translation itself:
+ *  - `chat_id`           → `peer` (through the peer seam above)
+ *  - `text`              → `message`
+ *  - `message_thread_id` → `reply_to_msg_id`. MTProto has no forum-topic
+ *    parameter: a topic is addressed by replying to its root service
+ *    message, so the Bot API's thread id is carried across as the reply
+ *    target. A host that wants true topic routing resolves the topic's
+ *    root message id into the topic row's thread slot.
+ *  - `entities`          → `entities`, passed through verbatim. The shared
+ *    message pipeline already emits MTProto constructor names
+ *    (`messageEntityBold`, …) with UTF-16 offsets, so the plan needs no
+ *    translation; a plain-text notification carries none.
+ *  - `document`+`caption`→ `messages.sendMedia` with the uploaded media and
+ *    the caption as `message`.
+ *
+ * Rate limits on this path are the real MTProto ones, and they are read
+ * and honoured by `RateLimitPolicy` (FLOOD_WAIT_x, FLOOD_PREMIUM_WAIT_x,
+ * SLOWMODE_WAIT_x) because the `UserAccountScope::call()` surface raises
+ * the same typed/coded errors the Bot API path raises its own.
+ *
+ * Plain-PHP constructible: the constructor stores closures and a logger
+ * and touches nothing. No container, no network, no clock, no session
+ * string — the resolver hands over an already-built scope, exactly as
+ * `RelayFactory`/`RelaySessionResolver` do for the relay seam.
+ *
+ * HONEST LIMITS (what the tests do and do not prove):
+ *  - The tests inject a stub scope, a stub peer resolver and a stub
+ *    uploader, and prove the translation, the laziness, the memoization,
+ *    the loud refusals and the rate-limit hand-off. No test here opens a
+ *    socket, and none of the fixtures is a capture from a live account.
+ *  - Only a live MTProto session can confirm that the peer a host's
+ *    `peerResolver` returns is accepted by Telegram, that the reply
+ *    mapping really lands in the intended forum topic, and that the
+ *    uploader's media is uploadable. This repo has never run against a
+ *    live Telegram user session; the wire shapes follow the shipped
+ *    `UserAccountScope` and `InputPeer` helpers, which is the strongest
+ *    evidence available offline and no more than that.
+ */
+final class UserScopeTransport implements NotificationTransportContract
+{
+    /** The Bot-API methods this transport knows how to carry. */
+    private const CARRIED = ['sendMessage' => true, 'sendDocument' => true];
+
+    /** @var (Closure(): mixed)|null */
+    private readonly ?Closure $scopeResolver;
+
+    /** @var (Closure(mixed): mixed)|null */
+    private readonly ?Closure $peerResolver;
+
+    /** @var (Closure(string, string, string): mixed)|null */
+    private readonly ?Closure $uploader;
+
+    private bool $resolved = false;
+
+    private mixed $scope = null;
+
+    /**
+     * @param  callable(): mixed|null  $scopeResolver  production: a host's lazily built
+     *                                                 UserAccountScope (e.g. over the vault /
+     *                                                 RelayFactory), injected so this class
+     *                                                 stays plain-PHP and never dials on
+     *                                                 construction. null = unconfigured, and
+     *                                                 the FIRST send refuses loudly.
+     * @param  callable(mixed): mixed|null  $peerResolver  (chat id|@username) => InputPeer array
+     * @param  callable(string, string, string): mixed|null  $uploader  (path, mime, name) => InputMedia array
+     * @param  LoggerInterface|null  $logger  failures logged at error and ALWAYS rethrown
+     */
+    public function __construct(
+        ?callable $scopeResolver = null,
+        ?callable $peerResolver = null,
+        ?callable $uploader = null,
+        private readonly ?LoggerInterface $logger = null,
+    ) {
+        $this->scopeResolver = $scopeResolver === null ? null : Closure::fromCallable($scopeResolver);
+        $this->peerResolver = $peerResolver === null ? null : Closure::fromCallable($peerResolver);
+        $this->uploader = $uploader === null ? null : Closure::fromCallable($uploader);
+    }
+
+    /**
+     * Whether the account scope has been resolved. False straight after
+     * construction — the "never dials on construct" proof, assertable.
+     */
+    public function resolved(): bool
+    {
+        return $this->resolved;
+    }
+
+    /**
+     * The live account scope, resolved on FIRST USE and memoized for the
+     * life of the transport, or a loud `NotifyException`. Construction
+     * never resolves: a scope is a session-backed client and a notifier
+     * that has not sent yet must not have dialled anything.
+     *
+     * @throws NotifyException when nothing can resolve a scope, or the resolver returns something that is not an object
+     */
+    public function scope(): object
+    {
+        if (! $this->resolved) {
+            if ($this->scopeResolver === null) {
+                throw new NotifyException(
+                    'teleframe.notify: no MTProto user scope bound — inject a scope resolver that returns a live UserAccountScope (e.g. fn () => app(TeleframeClient::class)->user()), or bind a bot transport instead. Refusing rather than silently dropping the notification.',
+                );
+            }
+
+            $scope = ($this->scopeResolver)();
+
+            if (! is_object($scope)) {
+                throw new NotifyException(sprintf(
+                    'teleframe.notify: the MTProto user-scope resolver returned %s, not an object — refusing the send.',
+                    get_debug_type($scope),
+                ));
+            }
+
+            $this->scope = $scope;
+            $this->resolved = true;
+        }
+
+        /** @var object $scope */
+        $scope = $this->scope;
+
+        return $scope;
+    }
+
+    /**
+     * @param  array<string, mixed>  $params
+     * @return array<string, mixed>
+     *
+     * @throws NotifyException on an unconfigured transport, an uncarried method, an unresolvable peer or an unuploadable attachment
+     */
+    public function call(string $method, array $params = []): array
+    {
+        if (! isset(self::CARRIED[$method])) {
+            throw new NotifyException(sprintf(
+                'teleframe.notify: the MTProto user-scope transport carries %s only (got "%s") — refusing rather than passing a half-translated call through.',
+                implode('/', array_keys(self::CARRIED)),
+                $method,
+            ));
+        }
+
+        // The scope is resolved FIRST: an unconfigured transport must say
+        // so before it starts resolving peers or uploading anything, and
+        // "never dial at construction" must be true of the refusal path
+        // too — the resolver is what would have dialled.
+        $scope = $this->scope();
+
+        if (! method_exists($scope, 'call')) {
+            throw new NotifyException(sprintf(
+                'teleframe.notify: the bound MTProto user scope %s does not expose call(string, array) — refusing the send.',
+                $scope::class,
+            ));
+        }
+
+        return $method === 'sendMessage'
+            ? $this->sendMessage($scope, $params)
+            : $this->sendDocument($scope, $params);
+    }
+
+    /** Log-safe label; says "unconfigured" so a status line never implies a live account. */
+    public function describe(): string
+    {
+        return $this->scopeResolver === null ? 'mtproto:user-scope (unconfigured)' : 'mtproto:user-scope';
+    }
+
+    /**
+     * `sendMessage` → `messages.sendMessage`.
+     *
+     * @param  array<string, mixed>  $params
+     * @return array<string, mixed> the raw Updates reply
+     */
+    private function sendMessage(object $scope, array $params): array
+    {
+        $wire = [
+            'peer' => $this->peer($params['chat_id'] ?? null),
+            'message' => (string) ($params['text'] ?? ''),
+            'random_id' => random_int(1, PHP_INT_MAX),
+        ];
+
+        $thread = $params['message_thread_id'] ?? null;
+        if (is_int($thread) && $thread > 0) {
+            $wire['reply_to_msg_id'] = $thread;
+        }
+
+        $entities = $params['entities'] ?? null;
+        if (is_array($entities) && $entities !== []) {
+            $wire['entities'] = array_values($entities);
+        }
+
+        return $this->dial($scope, 'messages.sendMessage', $wire);
+    }
+
+    /**
+     * `sendDocument` → `messages.sendMedia` with an uploaded document and
+     * the caption as the message. Without an uploader this throws — the
+     * long half of a notification is the report, and a caption alone would
+     * be a silent loss.
+     *
+     * @param  array<string, mixed>  $params
+     * @return array<string, mixed> the raw Updates reply
+     */
+    private function sendDocument(object $scope, array $params): array
+    {
+        $path = (string) ($params['document'] ?? '');
+
+        if ($this->uploader === null) {
+            throw new NotifyException(
+                'teleframe.notify: an MTProto attachment send needs an uploader seam (callable(path, mime, name): InputMedia) — the rendered report would be lost without it, so the send is refused rather than reduced to its caption.',
+            );
+        }
+
+        $media = ($this->uploader)(
+            $path,
+            (string) ($params['mime'] ?? 'application/octet-stream'),
+            basename($path),
+        );
+
+        if (! is_array($media) || $media === []) {
+            throw new NotifyException('teleframe.notify: the MTProto uploader seam returned no media — refusing the attachment send.');
+        }
+
+        return $this->dial($scope, 'messages.sendMedia', [
+            'peer' => $this->peer($params['chat_id'] ?? null),
+            'media' => $media,
+            'message' => (string) ($params['caption'] ?? ''),
+            'random_id' => random_int(1, PHP_INT_MAX),
+        ]);
+    }
+
+    /**
+     * The peer for one send: a ready InputPeer array is used as-is,
+     * anything else goes through the injected resolver. Bare ids and
+     * `@usernames` cannot be turned into a peer here — MTProto needs an
+     * `access_hash` that only a prior API call can produce — so with no
+     * resolver this refuses loudly.
+     */
+    private function peer(mixed $chat): array
+    {
+        if (is_array($chat) && $chat !== []) {
+            return $chat;
+        }
+
+        if ($this->peerResolver === null) {
+            throw new NotifyException(sprintf(
+                'teleframe.notify: cannot address the MTProto peer %s — a topic row carries a Bot-API chat (id or @username) and MTProto needs an InputPeer with an access_hash. Inject a peer resolver, or put a ready InputPeer array on the topic row. Refusing rather than sending to a guessed peer.',
+                $chat === null ? '(none)' : (is_scalar($chat) ? (string) $chat : get_debug_type($chat)),
+            ));
+        }
+
+        $peer = ($this->peerResolver)($chat);
+
+        if (! is_array($peer) || $peer === [] || ! isset($peer['_'])) {
+            throw new NotifyException(sprintf(
+                'teleframe.notify: the MTProto peer resolver answered %s for chat %s, not an InputPeer (a "_" constructor key is required) — refusing the send.',
+                is_array($peer) ? 'an unnamed array' : get_debug_type($peer),
+                is_scalar($chat) ? (string) $chat : get_debug_type($chat),
+            ));
+        }
+
+        /** @var array<string, mixed> $peer */
+        return $peer;
+    }
+
+    /**
+     * One MTProto call through the resolved scope, whose usability
+     * `call()` already checked once up front. Transport failures are logged
+     * at error and ALWAYS rethrown — logging never swallows (AGENTS.md),
+     * and `RateLimitPolicy` upstream is what turns the rate-limit ones into
+     * honoured waits.
+     *
+     * @param  array<string, mixed>  $params
+     * @return array<string, mixed>
+     */
+    private function dial(object $scope, string $method, array $params): array
+    {
+        try {
+            $result = $scope->call($method, $params);
+
+            return is_array($result) ? $result : [];
+        } catch (Throwable $e) {
+            $this->logger?->error('teleframe.notify: MTProto user-scope send failed', [
+                'method' => $method,
+                'exception' => $e,
+            ]);
+
+            throw $e;
+        }
+    }
+
+    /**
+     * The InputPeer a plain int chat id most often is: a user. Offered as
+     * a documented default for a host's `peerResolver` so the shape it must
+     * return is unambiguous (and unreachable without the access_hash, which
+     * is why this is a helper and not a default).
+     */
+    public static function userPeer(int $userId, int|string $accessHash = 0): array
+    {
+        return InputPeer::user($userId, $accessHash);
+    }
+}

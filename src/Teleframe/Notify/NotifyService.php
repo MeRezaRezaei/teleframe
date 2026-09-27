@@ -55,7 +55,7 @@ final class NotifyService
      * @param  CapabilityCheck  $checker  data-driven send-capability gate (premium honored by the table rows)
      * @param  MessageSegmenter  $segmenter  inline brief+metadata vs long-body-to-file split
      * @param  NotificationQueueContract  $queue  queue seam (SyncNotificationQueue inline default — design §5)
-     * @param  NotificationSender  $sender  THE one shared send process (plan → ResilientCall → BotClient)
+     * @param  NotificationSender  $sender  THE one shared send process (plan → RateLimitPolicy → transport)
      * @param  HtmlAttachment|null  $renderer  HTML attachment renderer; defaults to a fresh HtmlAttachment
      * @param  int|null  $inlineBudget  teleframe.notify.inline_budget (default 800)
      * @param  string|null  $attachmentDir  temp dir seam for rendered attachments (default system temp)
@@ -244,7 +244,7 @@ final class NotifyService
         }
 
         try {
-            $this->sender->send($text, [
+            $receipt = $this->sender->sendWithReceipt($text, [
                 'chat' => $chat,
                 'thread_id' => $def->threadId(),
             ], $attachment);
@@ -252,9 +252,26 @@ final class NotifyService
             $this->logger?->error('notify send failed', [
                 'topic' => $topic,
                 'error' => $e->getMessage(),
+                // A rate limit that was deferred (demanded wait over the
+                // in-line cap) or exhausted throws, so the throwing path is
+                // exactly where the demanded seconds have to be visible.
+                'rate_limit' => $this->sender->lastRateLimit()?->toArray(),
                 'exception' => $e,
             ]);
+
             throw $e;
+        }
+
+        // A send that slept through Telegram's demand is a send that cost
+        // the caller real time: say so, at notice, with the numbers. A
+        // rate limit that was honoured and retried is a success, not an
+        // error, so it must not be logged as one.
+        if ($receipt->rateLimited()) {
+            $this->logger?->notice('notify send honoured a Telegram rate limit', [
+                'topic' => $topic,
+                'transport' => $receipt->transport,
+                'rate_limit' => $receipt->rateLimit?->toArray(),
+            ]);
         }
 
         // Sent: drop the temp attachment the worker owns (retry/DL keep it
