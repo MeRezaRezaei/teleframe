@@ -81,7 +81,14 @@ const EXPECTED_PUBLISHES = [
     'teleframe-passport-config' => 'config/teleframe/passport.php',
 ];
 
-/** @var list<string> every command the package must contribute to `artisan list`. */
+/**
+ * @var list<string> every command the package must contribute to `artisan list`.
+ *
+ * The check is a `str_contains` over the `php artisan list` output, so every
+ * entry here is assertable on a fresh host: a command the providers register
+ * appears in the list, and one that is not registered does not. Nothing in this
+ * list needs a credential, a broker, Redis or a Telegram account.
+ */
 const EXPECTED_COMMANDS = [
     'teleframe:app',
     'teleframe:backfill',
@@ -91,10 +98,16 @@ const EXPECTED_COMMANDS = [
     'teleframe:ingest',
     'teleframe:ingest:gate',
     'teleframe:login',
+    // Added 2026-09-27: registered by TeleframeServiceProvider but never
+    // gated, so dropping it from the $this->commands([...]) list was
+    // invisible to this gate.
+    'teleframe:notify',
     'teleframe:passport',
     'teleframe:poll',
     'teleframe:regenerate',
     'teleframe:relay',
+    // Same: the routing write path is the only way a host can turn act_on on.
+    'teleframe:routing',
     'teleframe:schema-audit',
     'teleframe:schema-update',
     'teleframe:supervise',

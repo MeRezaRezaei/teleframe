@@ -48,12 +48,21 @@ final class BackupCommand extends Command
      */
     public const DEFAULT_MAX_AGE_HOURS = 24;
 
+    /**
+     * How many generations `status --list` prints. A plain literal, NOT a
+     * config key: teleframe.backup already has max_age_hours and a list
+     * bound is a display width, and every declared key must be classified
+     * in tests/Config/DeclaredKeyCoverageTest.php.
+     */
+    private const HISTORY_ROWS = 10;
+
     protected $signature = 'teleframe:backup
         {action : run|restore|verify|status|prune}
         {--set=default : Backup set id (key under teleframe.backup.sets)}
         {--passphrase-file= : Read the vault passphrase from this file (never an argument — argv is visible in `ps` and shell history)}
         {--target= : Restore target directory (restore action)}
-        {--sample=5 : Chunk sample size for verify}';
+        {--sample=5 : Chunk sample size for verify}
+        {--list : With `status`, print the backup HISTORY (one line per generation, newest first) as well as freshness}';
 
     protected $description = 'Encrypted Telegram-channel backup vault: run, restore, verify or show status of a backup set';
 
@@ -288,7 +297,12 @@ final class BackupCommand extends Command
      */
     private function statusAction(string $setId): int
     {
-        $manifest = $this->vault($setId)->getLatestManifest();
+        $vault = $this->vault($setId);
+        $manifest = $vault->getLatestManifest();
+
+        if ((bool) $this->option('list')) {
+            $this->listHistory($setId, $vault);
+        }
 
         if ($manifest === null) {
             $this->line(sprintf('status set=%s: no manifest yet (run first)', $setId));
@@ -357,6 +371,104 @@ final class BackupCommand extends Command
         }
 
         return self::SUCCESS;
+    }
+
+    /**
+     * The backup HISTORY behind `--list`, in the same `set=… {k:v}` line
+     * style the rest of this command uses.
+     *
+     * A set's depth was unanswerable: status could prove the NEWEST
+     * manifest is fresh and then stop, so an operator who wanted to know
+     * how many generations exist, how old the oldest is, or whether an old
+     * generation can still be restored had no surface at all. Rows are
+     * ordered by the sealed generation, not by message id, and each carries
+     * that generation's OWN counts.
+     *
+     * A generation whose chunks a later prune deleted CANNOT be restored.
+     * That is the most valuable thing this listing can say, so it is
+     * flagged on the row AND as a warning, and the flag is a hard
+     * assertion: it compares the manifest's own chunk address list against
+     * the documents the vault still holds.
+     */
+    private function listHistory(string $setId, VaultInterface $vault): void
+    {
+        $unreadable = [];
+        $rows = $vault->listManifests(self::HISTORY_ROWS + 1, $unreadable);
+        $truncated = count($rows) > self::HISTORY_ROWS;
+        if ($truncated) {
+            $rows = array_slice($rows, 0, self::HISTORY_ROWS);
+        }
+
+        $this->line(sprintf('history set=%s {generations:%d}', $setId, count($rows)));
+        if ($truncated) {
+            $this->warn(sprintf(
+                'history set=%s: showing the newest %d generations only — the set holds more.',
+                $setId,
+                self::HISTORY_ROWS,
+            ));
+        }
+
+        $unrestorable = [];
+        $totalFiles = 0;
+        $totalChunks = 0;
+        $totalBytes = 0;
+
+        foreach ($rows as $row) {
+            $totalFiles += $row['files'];
+            $totalChunks += $row['chunks'];
+            $totalBytes += $row['bytes'];
+
+            $this->line(sprintf(
+                '  gen=%d created=%s files=%d chunks=%d bytes=%d restorable=%s missing_chunks=%d',
+                $row['generation'],
+                $row['created'],
+                $row['files'],
+                $row['chunks'],
+                $row['bytes'],
+                $row['restorable'] ? 'yes' : 'NO',
+                $row['missing_chunks'],
+            ));
+
+            if (! $row['restorable']) {
+                $unrestorable[] = $row['generation'];
+            }
+        }
+
+        if ($rows === []) {
+            $this->line('  (no readable manifest generations)');
+        }
+
+        $oldest = $rows === [] ? null : $rows[count($rows) - 1];
+        $this->line(sprintf(
+            'history-total set=%s {generations:%d, files:%d, chunks:%d, bytes:%d, oldest_generation:%s, oldest_created:%s}',
+            $setId,
+            count($rows),
+            $totalFiles,
+            $totalChunks,
+            $totalBytes,
+            $oldest === null ? 'none' : (string) $oldest['generation'],
+            $oldest === null ? 'none' : $oldest['created'],
+        ));
+
+        if ($unrestorable !== []) {
+            $this->warn(sprintf(
+                'WARNING: set=%s has %d generation(s) referencing chunks the vault no longer holds (generation %s) — '
+                .'a prune deleted them, so those generations CANNOT be restored. Only the newest generation is kept by a prune.',
+                $setId,
+                count($unrestorable),
+                implode(', ', $unrestorable),
+            ));
+        }
+
+        if ($unreadable !== []) {
+            $this->warn(sprintf(
+                'WARNING: set=%s has %d manifest post(s) that could not be read (message ids %s) — they are omitted from the '
+                .'history above, not shown as a gap-free list.',
+                $setId,
+                count($unreadable),
+                implode(', ', $unreadable),
+            ));
+        }
     }
 
     /**

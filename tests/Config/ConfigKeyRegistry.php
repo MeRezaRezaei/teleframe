@@ -62,7 +62,7 @@ final class ConfigKeyRegistry
     public const CLASS_READ_CONDITIONAL = 'READ-CONDITIONAL';
 
     /**
-     * READ — 139 keys, each with a proven reader.
+     * READ — 152 keys, each with a proven reader.
      *
      * @var list<string>
      */
@@ -82,6 +82,7 @@ final class ConfigKeyRegistry
         'teleframe.backup.max_age_hours',
         'teleframe.backup.driver',
         'teleframe.backup.passphrase',
+        'teleframe.backup.scheduled',
         'teleframe.backup.sets.default.excludes',
         'teleframe.backup.sets.default.paths',
         'teleframe.bot_session',

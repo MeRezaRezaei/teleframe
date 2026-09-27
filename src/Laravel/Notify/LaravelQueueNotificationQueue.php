@@ -9,6 +9,7 @@ use Illuminate\Contracts\Queue\Queue as QueueConnection;
 use MeRezaRezaei\Teleframe\Notify\AmqpNotificationQueue;
 use MeRezaRezaei\Teleframe\Notify\NotificationJob;
 use MeRezaRezaei\Teleframe\Notify\NotificationQueueContract;
+use Psr\Log\LoggerInterface;
 use RuntimeException;
 use Throwable;
 use UnexpectedValueException;
@@ -64,10 +65,23 @@ final class LaravelQueueNotificationQueue implements NotificationQueueContract
     /** Retry cap (design §5) — the same number the AMQP driver parks at. */
     public const RETRY_CAP = AmqpNotificationQueue::RETRY_CAP;
 
+    /**
+     * @param  LoggerInterface|null  $logger  dead-letter PARKING is logged at
+     *                                        `error`, exactly as
+     *                                        AmqpNotificationQueue does. The
+     *                                        package default is a NullLogger,
+     *                                        so without this a cap-exhausted
+     *                                        job is invisible: the handler
+     *                                        logged the FAILURE, the driver
+     *                                        then caught it, parked it and
+     *                                        deleted the envelope — and the
+     *                                        operator saw nothing at all.
+     */
     public function __construct(
         private readonly QueueFactory $queues,
         private readonly string $connection,
         private readonly string $queue = self::QUEUE,
+        private readonly ?LoggerInterface $logger = null,
     ) {}
 
     /**
@@ -76,7 +90,7 @@ final class LaravelQueueNotificationQueue implements NotificationQueueContract
      */
     public function enqueue(NotificationJob $job): string
     {
-        $this->connection()->pushOn($this->queue, new QueuedNotifyJob($job->toArray()));
+        $this->connection()->pushOn($this->queue, new QueuedNotifyJob($job->toArray(), false, $this->connection));
 
         return $job->jobId;
     }
@@ -136,12 +150,32 @@ final class LaravelQueueNotificationQueue implements NotificationQueueContract
     private function republishOrDeadLetter(NotificationJob $job): void
     {
         if ($job->attempts >= self::RETRY_CAP) {
-            $this->connection()->pushOn(self::DEAD_LETTER, new QueuedNotifyJob($job->toArray(), true));
+            // The parking itself, not just the failure that caused it: the
+            // handler's error log is the only other trace, and with the
+            // package's NullLogger default there is no trace at all. Message
+            // and level are byte-identical to AmqpNotificationQueue so the two
+            // drivers read alike in one log stream.
+            $this->logger?->error('teleframe.notify: job parked on the dead-letter queue', [
+                'dead_letter' => self::DEAD_LETTER,
+                'job_id' => $job->jobId,
+                'topic' => $job->topic,
+                'attempts' => $job->attempts,
+                'retry_cap' => self::RETRY_CAP,
+            ]);
+
+            $this->connection()->pushOn(
+                self::DEAD_LETTER,
+                new QueuedNotifyJob($job->toArray(), true, $this->connection)
+            );
 
             return;
         }
 
-        $this->connection()->pushOn($this->queue, new QueuedNotifyJob($this->withAttempt($job, $job->attempts + 1)->toArray()));
+        $this->connection()->pushOn($this->queue, new QueuedNotifyJob(
+            $this->withAttempt($job, $job->attempts + 1)->toArray(),
+            false,
+            $this->connection
+        ));
     }
 
     /**

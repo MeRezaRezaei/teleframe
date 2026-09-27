@@ -12,6 +12,7 @@ use MeRezaRezaei\Teleframe\Core\MTProto\Client;
 use MeRezaRezaei\Teleframe\Core\MTProto\SessionData;
 use MeRezaRezaei\Teleframe\Laravel\Console\DoctorCommand;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\BufferedOutput;
 
@@ -148,19 +149,49 @@ class DoctorHonestyTest extends TestCase
     }
 
     /**
-     * A hung Redis must not hang the doctor.
+     * An unreachable/hung bus must NOT read as healthy.
      *
-     * Bounded by a 1s alarm against a double that would otherwise block for
-     * 4s. pcntl_alarm has 1-second granularity, so 1s is the tightest
-     * honest bound; the assertion is that the block is CUT, not that the
-     * timeout is exact. Worst case without pcntl: the 4s sleep, not a hang.
+     * The reporting path is asserted DETERMINISTICALLY: the connection's
+     * command throws, exactly as it would after `bounded()`'s alarm has cut a
+     * hung call. Relying on the alarm actually firing mid-sleep made this test
+     * pass locally and fail in CI on both PHP 8.3 and 8.4 — a wall-clock race
+     * is not evidence, and a flaky gate trains you to ignore red.
      */
-    public function test_hung_redis_is_abandoned_within_the_timeout(): void
+    public function test_an_unreachable_bus_is_reported_as_a_failure_not_as_healthy(): void
     {
         [$cmd, $buffer] = $this->doctor();
         $redis = $this->createStub(RedisConnectionContract::class);
+        $redis->method('command')->willThrowException(new RuntimeException('Connection refused'));
+        $redis->method('llen')->willReturn(0);
+
+        $exit = $cmd->probeBus($redis, 1.0);
+        $out = $buffer->fetch();
+
+        $this->assertSame(1, $exit, 'an unreachable bus must not be reported as healthy');
+        $this->assertStringContainsString('FAIL bus PING', $out);
+        $this->assertStringContainsString('Connection refused', $out);
+    }
+
+    /**
+     * The alarm bound itself: `bounded()` must abandon an op that overruns it.
+     *
+     * This is the one place a clock is unavoidable, so it is bounded on purpose
+     * — a 1s alarm against a 5s block leaves a 5x margin, and the assertion is
+     * only that the op was CUT (it returned before the block could finish on
+     * its own), never that a specific millisecond elapsed. Where pcntl is
+     * unavailable `bounded()` degrades to calling the op directly by design, so
+     * the test says so instead of asserting a guarantee the code does not make.
+     */
+    public function test_the_bus_probe_is_abandoned_rather_than_waited_out(): void
+    {
+        if (! function_exists('pcntl_alarm') || ! function_exists('pcntl_signal')) {
+            self::markTestSkipped('pcntl unavailable — bounded() degrades to an unbounded op by design');
+        }
+
+        [$cmd, $buffer] = $this->doctor();
+        $redis = $this->createStub(RedisConnectionContract::class);
         $redis->method('command')->willReturnCallback(static function (): string {
-            usleep(4_000_000);
+            usleep(5_000_000);
 
             return 'PONG';
         });
@@ -171,10 +202,12 @@ class DoctorHonestyTest extends TestCase
         $elapsed = microtime(true) - $t0;
         $out = $buffer->fetch();
 
-        $this->assertSame(1, $exit, 'an unreachable bus must not be reported as healthy');
+        $this->assertSame(1, $exit, 'a hung bus must not be reported as healthy');
         $this->assertStringContainsString('FAIL bus PING', $out);
         $this->assertStringContainsString('timed out', $out);
-        $this->assertLessThan(2.5, $elapsed, 'the probe must be abandoned, not waited out');
+        // The 5s block never completed: the alarm cut it. A generous ceiling
+        // keeps this honest without pinning the machine's scheduling.
+        $this->assertLessThan(4.0, $elapsed, 'the probe must be abandoned, not waited out');
     }
 
     // ---- doubles ---------------------------------------------------------

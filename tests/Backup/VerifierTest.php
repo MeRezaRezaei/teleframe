@@ -295,6 +295,11 @@ final class SelectiveVault implements VaultInterface
         return $this->inner->getLatestManifest();
     }
 
+    public function listManifests(int $limit = 10, ?array &$unreadableIds = null): array
+    {
+        return $this->inner->listManifests($limit, $unreadableIds);
+    }
+
     public function findMessagesByName(string $namePrefix): array
     {
         return $this->inner->findMessagesByName($namePrefix);

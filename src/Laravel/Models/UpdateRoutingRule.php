@@ -31,6 +31,7 @@ use Illuminate\Database\Eloquent\Model;
  * daemon refreshes its in-memory routing table without restart.
  */
 /**
+ * @property int $id
  * @property int $account_id
  * @property int $peer_type
  * @property int $peer_id
@@ -41,9 +42,16 @@ final class UpdateRoutingRule extends Model
 {
     protected $table = 'tg_update_routing';
 
-    /** @var bool telegram-reliance: IDs come from the app, not auto-increment */
-    public $incrementing = false;
-
+    /**
+     * The schema's key IS the auto-increment `id` from `$table->id()` in
+     * 2026_09_14_000001_create_tg_update_routing_table — an unsigned bigint
+     * auto-increment. A model that claims $incrementing = false makes Eloquent
+     * skip the last-insert-id read, so getKey() returned null after every
+     * insert and any find($id) could never resolve. Routing never noticed
+     * because every reader keys on the natural key (account_id, peer_type,
+     * peer_id) — that stays the semantic identity, and updateOrCreate() on it
+     * is unaffected by the primary key.
+     */
     protected $keyType = 'int';
 
     public const MODE_ACT_ON = 'act_on';

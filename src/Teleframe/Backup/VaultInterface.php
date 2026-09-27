@@ -57,6 +57,44 @@ interface VaultInterface
     public function getLatestManifest(): ?array;
 
     /**
+     * THE BACKUP HISTORY, newest generation first, capped at $limit rows.
+     *
+     * Backup staleness is checkable (teleframe:backup status fails when the
+     * newest manifest is older than the staleness bound) but the set's
+     * DEPTH was unanswerable: no surface reported how many generations
+     * exist, how old the oldest is, or whether an old generation can still
+     * be restored at all.
+     *
+     * ORDER IS BY THE SEALED `generation`, NOT BY MESSAGE ID. Message
+     * order is not generation order: a rollback, a repost, or a restored
+     * channel all make them diverge, and a history listed in message order
+     * would present an OLD generation as the newest one.
+     *
+     * Each row carries the manifest's own numbers — `chunks` and `bytes`
+     * are the generation's OWN, not the vault's totals — plus two
+     * restorability keys:
+     *
+     * - `restorable`  bool: every chunk this generation references is still
+     *   present in the vault. A generation whose chunks a later prune
+     *   deleted CANNOT be restored, and that is the single most valuable
+     *   thing this listing can say.
+     * - `missing_chunks` int: how many referenced chunk documents are gone
+     *   (0 when `restorable` is true).
+     *
+     * An UNREADABLE manifest post (not decryptable under the vault key, or
+     * not JSON) is SKIPPED — it is never presented as history, and its
+     * message ids are returned through $unreadableIds so the caller can
+     * report them. Skipping silently is refused: a history with an
+     * unmentioned hole is worse than one that says so.
+     *
+     * @param  int  $limit  maximum rows returned; values below 1 are raised to 1
+     * @param  list<int>|null  $unreadableIds  filled with the message ids of
+     *                                         manifest posts that could not be read
+     * @return list<array{generation: int, created: string, files: int, chunks: int, bytes: int, restorable: bool, missing_chunks: int}>
+     */
+    public function listManifests(int $limit = 10, ?array &$unreadableIds = null): array;
+
+    /**
      * List vault entries whose name starts with $namePrefix; an EMPTY
      * prefix lists everything in the vault (the prune GC walks that —
      * chunk GC needs a full inventory, and the vault API has no other

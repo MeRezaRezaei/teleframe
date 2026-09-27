@@ -136,11 +136,17 @@ final class DeclaredKeyCoverageTest extends TestCase
      * which is the mechanism working rather than a chore: a key added without
      * landing in the registry fails here instead of becoming the next
      * declared-but-read-by-nothing row.
+     *
+     * 2026-09-27 (fourth pass, f5a1db08 follow-up): one key added for the
+     * opt-in backup schedule, so 162 declared keys = 152 READ + 5 DEAD +
+     * 0 READ-BUT-IGNORED + 5 READ_CONDITIONAL. The new key is READ: the
+     * provider's runningInConsole() block reads it to decide whether to
+     * register the schedule.
      */
     public function test_the_registry_still_covers_the_whole_declared_surface(): void
     {
-        self::assertCount(161, ConfigKeyRegistry::declaredKeys());
-        self::assertCount(151, ConfigKeyRegistry::READ);
+        self::assertCount(162, ConfigKeyRegistry::declaredKeys());
+        self::assertCount(152, ConfigKeyRegistry::READ);
         self::assertCount(5, ConfigKeyRegistry::DEAD);
         self::assertCount(0, ConfigKeyRegistry::READ_BUT_IGNORED);
         self::assertCount(5, ConfigKeyRegistry::READ_CONDITIONAL);

@@ -118,6 +118,30 @@ final class BackupStalenessTest extends TestCase
                 return $this->manifest;
             }
 
+            public function listManifests(int $limit = 10, ?array &$unreadableIds = null): array
+            {
+                $unreadableIds = [];
+                $manifest = $this->manifest;
+                if ($manifest === null) {
+                    return [];
+                }
+                $files = is_array($manifest['files'] ?? null) ? $manifest['files'] : [];
+                $bytes = 0;
+                foreach ($files as $file) {
+                    $bytes += is_array($file) && is_int($file['size'] ?? null) ? $file['size'] : 0;
+                }
+
+                return [[
+                    'generation' => is_int($manifest['generation'] ?? null) ? $manifest['generation'] : 0,
+                    'created' => is_string($manifest['created'] ?? null) ? $manifest['created'] : 'unknown',
+                    'files' => count($files),
+                    'chunks' => count(is_array($manifest['chunk_hashes'] ?? null) ? $manifest['chunk_hashes'] : []),
+                    'bytes' => $bytes,
+                    'restorable' => true,
+                    'missing_chunks' => 0,
+                ]];
+            }
+
             public function findMessagesByName(string $namePrefix): array
             {
                 $out = [];

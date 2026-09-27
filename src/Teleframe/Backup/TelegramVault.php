@@ -288,52 +288,15 @@ final class TelegramVault implements VaultInterface
      */
     public function getLatestManifest(): ?array
     {
-        $entries = $this->findEntries(self::MANIFEST_MARKER);
+        $unreadable = [];
+        $read = $this->readManifests($this->findEntries(self::MANIFEST_MARKER), $unreadable);
 
-        $newestId = 0;
-        foreach ($entries as $entry) {
-            $name = $entry['name'] ?? null;
-            if (! is_string($name) || ! str_starts_with($name, self::MANIFEST_MARKER)) {
-                continue; // decoys carrying the marker mid-string are skipped
-            }
-            $newestId = max($newestId, (int) ($entry['id'] ?? 0));
-        }
-
-        $best = null;
-        $bestGeneration = -1;
-        $bestId = 0;
-
-        foreach ($entries as $entry) {
-            $name = $entry['name'] ?? null;
-            if (! is_string($name) || ! str_starts_with($name, self::MANIFEST_MARKER)) {
-                continue;
-            }
-            $id = (int) ($entry['id'] ?? 0);
-
-            try {
-                $decoded = $this->openManifest($name);
-            } catch (RuntimeException $e) {
-                // The newest manifest post is unreadable: that IS the current
-                // state, so it fails loud. An older unreadable post is junk
-                // (another set's leftovers, a half-deleted row) and is skipped.
-                if ($id === $newestId) {
-                    throw $e;
-                }
-
-                continue;
-            }
-
-            $generation = is_int($decoded['generation'] ?? null) ? $decoded['generation'] : 0;
-            if ($generation > $bestGeneration || ($generation === $bestGeneration && $id > $bestId)) {
-                $best = $decoded;
-                $bestGeneration = $generation;
-                $bestId = $id;
-            }
-        }
-
+        $best = $read[0]['data'] ?? null;
         if ($best === null) {
             return null;
         }
+
+        $bestGeneration = $read[0]['generation'];
 
         if ($bestGeneration < $this->highestGeneration) {
             throw new RuntimeException(
@@ -346,6 +309,186 @@ final class TelegramVault implements VaultInterface
         $this->wireChunkMap = $this->parseWireChunkMap($best);
 
         return $best;
+    }
+
+    /**
+     * The backup history, newest GENERATION first (VaultInterface).
+     *
+     * Manifest discovery uses the UNCAPPED history walk rather than
+     * findEntries(), because findMessagesByName is capped at SEARCH_LIMIT
+     * and a set with more than ~100 messages would report a truncated —
+     * and silently hole-ridden — history. The same single walk builds the
+     * present-document name set the `restorable` check compares against, so
+     * the cost is one pagination, not one per generation.
+     *
+     * @param  list<int>|null  $unreadableIds
+     * @param-out list<int>  $unreadableIds
+     * @return list<array{generation: int, created: string, files: int, chunks: int, bytes: int, restorable: bool, missing_chunks: int}>
+     */
+    public function listManifests(int $limit = 10, ?array &$unreadableIds = null): array
+    {
+        $limit = max(1, $limit);
+
+        $inventory = $this->listAllEntries();
+
+        $present = [];
+        foreach ($inventory as $entry) {
+            $name = $entry['name'] ?? null;
+            if (is_string($name)) {
+                $present[$name] = true;
+            }
+        }
+
+        $unreadable = [];
+        $read = $this->readManifests($inventory, $unreadable);
+        $unreadableIds = $unreadable;
+
+        $rows = [];
+        foreach ($read as $manifest) {
+            $rows[] = self::historyRow($manifest, $present);
+            if (count($rows) >= $limit) {
+                break;
+            }
+        }
+
+        return $rows;
+    }
+
+    /**
+     * THE ONE place manifests are read off the wire: filter to the
+     * marker-prefixed posts, open each through openManifest(), and rank
+     * them by the SEALED generation.
+     *
+     * Message order is not generation order — a rollback, a repost, or a
+     * restored channel make the two diverge — so nothing here may sort by
+     * message id. Ties on generation break on the newest post.
+     *
+     * An unreadable post is SKIPPED and its id collected into
+     * $unreadableIds, with ONE exception: the newest manifest post, which
+     * fails loud. That post IS the current state, so an unreadable one is
+     * a real fault rather than junk (another set's leftovers, a
+     * half-deleted row) and must not be papered over by promoting an older
+     * generation to "latest".
+     *
+     * @param  list<array<string, mixed>>  $entries  vault entries (any order)
+     * @param  list<int>  $unreadableIds
+     * @return list<array{data: array<string, mixed>, generation: int}> newest generation first
+     */
+    private function readManifests(array $entries, array &$unreadableIds): array
+    {
+        $posts = [];
+        $newestId = 0;
+        foreach ($entries as $entry) {
+            $name = $entry['name'] ?? null;
+            if (! is_string($name) || ! str_starts_with($name, self::MANIFEST_MARKER)) {
+                continue; // decoys carrying the marker mid-string are skipped
+            }
+            $id = (int) ($entry['id'] ?? 0);
+            $posts[] = ['id' => $id, 'name' => $name];
+            $newestId = max($newestId, $id);
+        }
+
+        $unreadableIds = [];
+        $read = [];
+        foreach ($posts as $post) {
+            try {
+                $decoded = $this->openManifest($post['name']);
+            } catch (RuntimeException $e) {
+                if ($post['id'] === $newestId) {
+                    throw $e;
+                }
+                $unreadableIds[] = $post['id'];
+
+                continue;
+            }
+
+            $read[] = ['data' => $decoded, 'generation' => self::generationOf($decoded), 'id' => $post['id']];
+        }
+
+        // ORDER BY GENERATION, NOT BY MESSAGE ID: the counter is inside the
+        // sealed body (so it cannot be forged without the passphrase) while
+        // a message id can be reordered by a rollback or a repost.
+        usort($read, static function (array $a, array $b): int {
+            return $b['generation'] <=> $a['generation'] ?: $b['id'] <=> $a['id'];
+        });
+
+        return $read;
+    }
+
+    /** A manifest's monotonic generation; a legacy manifest without one is generation 0. */
+    private static function generationOf(array $manifest): int
+    {
+        return is_int($manifest['generation'] ?? null) ? $manifest['generation'] : 0;
+    }
+
+    /**
+     * One history row: the generation's OWN file/chunk/byte counts, plus
+     * whether it can still be restored.
+     *
+     * The manifest carries its complete chunk address list (`chunk_hashes`
+     * plus the ciphertext `wire_chunks` book), so restorability IS decidable
+     * from the manifest against the vault's present documents: every
+     * referenced chunk name must still be there. A legacy manifest with no
+     * `chunk_hashes` references nothing and is trivially restorable.
+     *
+     * @param  array<string, mixed>  $manifest
+     * @param  array<string, true>  $present  present vault entry names
+     * @return array{generation: int, created: string, files: int, chunks: int, bytes: int, restorable: bool, missing_chunks: int}
+     */
+    private static function historyRow(array $manifest, array $present): array
+    {
+        $files = $manifest['files'] ?? [];
+        $files = is_array($files) ? array_values(array_filter($files, 'is_array')) : [];
+
+        $bytes = 0;
+        foreach ($files as $file) {
+            $bytes += is_int($file['size'] ?? null) ? $file['size'] : 0;
+        }
+
+        $hashes = $manifest['chunk_hashes'] ?? [];
+        $hashes = is_array($hashes) ? array_values(array_filter($hashes, 'is_string')) : [];
+
+        // plaintext address -> the ciphertext name the document actually has
+        // (a manifest written before ciphertext addressing has no book, and
+        // there the two are the same string — getChunk()'s own rule).
+        $wireNames = self::invertWireChunks($manifest['wire_chunks'] ?? null);
+
+        $missing = 0;
+        foreach ($hashes as $hash) {
+            if (! isset($present[$wireNames[$hash] ?? $hash])) {
+                $missing++;
+            }
+        }
+
+        return [
+            'generation' => self::generationOf($manifest),
+            'created' => is_string($manifest['created'] ?? null) ? $manifest['created'] : 'unknown',
+            'files' => count($files),
+            'chunks' => count($hashes),
+            'bytes' => $bytes,
+            'restorable' => $missing === 0,
+            'missing_chunks' => $missing,
+        ];
+    }
+
+    /**
+     * @param  mixed  $wire  raw manifest data; only string→string pairs trusted
+     * @return array<string, string> plaintext address → ciphertext name
+     */
+    private static function invertWireChunks(mixed $wire): array
+    {
+        if (! is_array($wire)) {
+            return [];
+        }
+
+        $inverted = [];
+        foreach ($wire as $wireHash => $plainHash) {
+            if (is_string($wireHash) && is_string($plainHash)) {
+                $inverted[$plainHash] = $wireHash;
+            }
+        }
+
+        return $inverted;
     }
 
     /**

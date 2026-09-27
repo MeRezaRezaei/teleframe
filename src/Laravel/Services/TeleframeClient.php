@@ -324,6 +324,13 @@ class TeleframeClient
     /**
      * Resolve a vault account by Telegram user id (int) or legacy label (string).
      * Null falls back to the env default account.
+     *
+     * A REVOKED account is refused here, by name, rather than served. Before
+     * the revocation marker existed this method returned the row happily: the
+     * session still decrypted, so every future request dialed a key the server
+     * has already deleted and got a fresh AuthKeyException each time — a
+     * tombstone with no exit. Failing here names the account and the fix, once,
+     * at the boundary the host actually calls.
      */
     private function resolveVaultAccount(string|int|null $labelOrUserId): ?TelegramAccount
     {
@@ -349,7 +356,7 @@ class TeleframeClient
                 $userId = is_int($labelOrUserId) ? $labelOrUserId : (int) $labelOrUserId;
                 $account = $vault->accountByUserId($userId);
                 if ($account !== null) {
-                    return $account;
+                    return $this->refuseIfRevoked($account, (string) $labelOrUserId);
                 }
             }
 
@@ -359,9 +366,27 @@ class TeleframeClient
                 throw new RuntimeException("unknown vault account '{$labelOrUserId}'.");
             }
 
+            return $this->refuseIfRevoked($account, (string) $labelOrUserId);
+        }
+
+        return $this->refuseIfRevoked($vault->defaultAccount(), 'default');
+    }
+
+    /**
+     * Refuse a vault account whose auth key the server has rejected.
+     *
+     * The message names the account and the one action that fixes it. It
+     * carries the Telegram id, never a session value, key id or RPC text.
+     */
+    private function refuseIfRevoked(?TelegramAccount $account, string $ref): ?TelegramAccount
+    {
+        if ($account === null || ! $account->isRevoked()) {
             return $account;
         }
 
-        return $vault->defaultAccount();
+        throw new RuntimeException(
+            "vault account '{$ref}' has a revoked session (revoked_at set): re-login required — "
+            .'run teleframe:login for this account before using it again.'
+        );
     }
 }

@@ -17,6 +17,9 @@ use RuntimeException;
  */
 final class InMemoryVault implements VaultInterface
 {
+    /** The same manifest marker TelegramVault writes (VaultInterface's wire contract). */
+    public const MANIFEST_MARKER = TelegramVault::MANIFEST_MARKER;
+
     /** @var list<array{id: int, name: string, is_manifest: bool}> message stack, oldest first */
     private array $messages = [];
 
@@ -96,41 +99,161 @@ final class InMemoryVault implements VaultInterface
 
     public function putManifest(string $json): string
     {
-        $this->messages[] = ['id' => $this->nextMsgId, 'name' => 'TBMANIFEST1:'.$json, 'is_manifest' => true];
+        $this->messages[] = ['id' => $this->nextMsgId, 'name' => self::MANIFEST_MARKER.$json, 'is_manifest' => true];
 
         return (string) $this->nextMsgId++;
     }
 
     public function getLatestManifest(): ?array
     {
-        $latestJson = null;
-        $latest = null;
-        $latestGeneration = -1;
-        $latestId = 0;
-        foreach ($this->messages as $message) {
-            if (! $message['is_manifest']) {
-                continue;
-            }
-            $decoded = json_decode(substr($message['name'], strlen('TBMANIFEST1:')), true);
-            if (! is_array($decoded)) {
-                continue;
-            }
-            // Highest generation wins (TelegramVault's rule); the newest post breaks ties.
-            $generation = is_int($decoded['generation'] ?? null) ? $decoded['generation'] : 0;
-            if ($generation > $latestGeneration || ($generation === $latestGeneration && $message['id'] > $latestId)) {
-                $latestJson = $message['name'];
-                $latest = $decoded;
-                $latestGeneration = $generation;
-                $latestId = $message['id'];
-            }
-        }
-        if ($latestJson === null) {
+        $unreadable = [];
+        $read = $this->readManifests($unreadable);
+
+        $latest = $read[0]['data'] ?? null;
+        if ($latest === null) {
             return null;
         }
 
         $this->putChunkAddresses($latest);
 
         return $latest;
+    }
+
+    /**
+     * The backup history, newest GENERATION first (VaultInterface). Walks
+     * the same message stack getLatestManifest() reads, and computes
+     * `restorable` against the stack's present chunk documents — which for
+     * this fake IS a complete listing (no cap, no index lag).
+     *
+     * @param  list<int>|null  $unreadableIds
+     * @param-out list<int>  $unreadableIds
+     * @return list<array{generation: int, created: string, files: int, chunks: int, bytes: int, restorable: bool, missing_chunks: int}>
+     */
+    public function listManifests(int $limit = 10, ?array &$unreadableIds = null): array
+    {
+        $limit = max(1, $limit);
+
+        $present = [];
+        foreach ($this->messages as $message) {
+            $present[$message['name']] = true;
+        }
+
+        $unreadable = [];
+        $read = $this->readManifests($unreadable);
+        $unreadableIds = $unreadable;
+
+        $rows = [];
+        foreach ($read as $manifest) {
+            $rows[] = $this->historyRow($manifest['data'], $present);
+            if (count($rows) >= $limit) {
+                break;
+            }
+        }
+
+        return $rows;
+    }
+
+    /**
+     * THE ONE place manifests are read: order by the SEALED generation, not
+     * by message id — a rollback or a repost makes the two diverge, and a
+     * history in message order would present an old generation as newest.
+     * Ties break on the newest post (TelegramVault's rule).
+     *
+     * A post whose body is not JSON is SKIPPED, with its id collected into
+     * $unreadableIds, unless it is the NEWEST manifest post: that one is
+     * the current state, so an unreadable current state must not be
+     * papered over by promoting an older generation to "latest".
+     *
+     * @param  list<int>  $unreadableIds
+     * @return list<array{data: array<string, mixed>, generation: int, id: int}>
+     */
+    private function readManifests(array &$unreadableIds): array
+    {
+        $newestId = 0;
+        foreach ($this->messages as $message) {
+            if ($message['is_manifest']) {
+                $newestId = max($newestId, $message['id']);
+            }
+        }
+
+        $unreadableIds = [];
+        $read = [];
+        foreach ($this->messages as $message) {
+            if (! $message['is_manifest']) {
+                continue;
+            }
+            $decoded = json_decode(substr($message['name'], strlen(self::MANIFEST_MARKER)), true);
+            if (! is_array($decoded)) {
+                if ($message['id'] === $newestId) {
+                    throw new RuntimeException('latest manifest payload is not valid JSON');
+                }
+                $unreadableIds[] = $message['id'];
+
+                continue;
+            }
+
+            $read[] = [
+                'data' => $decoded,
+                'generation' => is_int($decoded['generation'] ?? null) ? $decoded['generation'] : 0,
+                'id' => $message['id'],
+            ];
+        }
+
+        usort($read, static function (array $a, array $b): int {
+            return $b['generation'] <=> $a['generation'] ?: $b['id'] <=> $a['id'];
+        });
+
+        return $read;
+    }
+
+    /**
+     * One history row: the generation's OWN counts plus whether it can
+     * still be restored. The manifest carries its complete chunk address
+     * list, so restorability is decidable against the present documents.
+     *
+     * @param  array<string, mixed>  $manifest
+     * @param  array<string, true>  $present
+     * @return array{generation: int, created: string, files: int, chunks: int, bytes: int, restorable: bool, missing_chunks: int}
+     */
+    private function historyRow(array $manifest, array $present): array
+    {
+        $files = $manifest['files'] ?? [];
+        $files = is_array($files) ? array_values(array_filter($files, 'is_array')) : [];
+
+        $bytes = 0;
+        foreach ($files as $file) {
+            $bytes += is_int($file['size'] ?? null) ? $file['size'] : 0;
+        }
+
+        $hashes = $manifest['chunk_hashes'] ?? [];
+        $hashes = is_array($hashes) ? array_values(array_filter($hashes, 'is_string')) : [];
+
+        $wireNames = [];
+        $wire = $manifest['wire_chunks'] ?? null;
+        if (is_array($wire)) {
+            foreach ($wire as $wireHash => $plainHash) {
+                if (is_string($wireHash) && is_string($plainHash)) {
+                    $wireNames[$plainHash] = $wireHash;
+                }
+            }
+        }
+
+        $missing = 0;
+        foreach ($hashes as $hash) {
+            if (! isset($present[$wireNames[$hash] ?? $hash])) {
+                $missing++;
+            }
+        }
+
+        return [
+            'generation' => is_int($manifest['generation'] ?? null) ? $manifest['generation'] : 0,
+            'created' => is_string($manifest['created'] ?? null) ? $manifest['created'] : 'unknown',
+            'files' => count($files),
+            'chunks' => count($hashes),
+            'bytes' => $bytes,
+            'restorable' => $missing === 0,
+            'missing_chunks' => $missing,
+        ];
     }
 
     public function findMessagesByName(string $namePrefix): array

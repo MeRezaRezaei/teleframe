@@ -1926,3 +1926,98 @@ free-form `media_type`**, where a `photo` row would publish as
 `inputMediaDocument` and be rejected — latent today because nothing writes
 `photo`, which is exactly the kind of trap that becomes a live break the day
 someone adds one.
+
+## Cycle 26 — USER DIRECTIVE: get ready for FIRST-VERSION usage (2026-09-27)
+
+> *"we must get ready for first version usage"*
+> *"the app i want to use this package on is huge i need you to use redis rabitmq
+> temporal in package and make a real enhanced work as possible for first release so
+> the service the queue the chace the hot relaod the sesssion the notifying and
+> checking backups all needs to work for our first work"*
+
+This is a different kind of goal from every earlier cycle. Cycles 1–25 asked "is
+this right?". Cycle 26 asked the question an operator actually asks: **if I
+install this on a real application tomorrow, what happens?** That question has a
+different answer than the test suite reported, and the gap between the two was
+the whole of the work.
+
+### What the audits found
+
+Four read-only audits — Redis, RabbitMQ, Temporal, and backup/notify/session —
+were run in parallel, and every one of them returned the same shape of finding:
+**wired, declared, documented, and inert.** Not broken code; code that was
+correct in shape and absent in behaviour. The pattern is worth recording, because
+it is the reason the suite was green while the product did nothing:
+
+- A capability's test ran against an in-memory double that had the method the
+  real adapter lacked. `reclaimStalePending()` was `method_exists`-guarded and
+  returned `[]` on every real connection; its test passed on `ArrayRedis`, which
+  *did* have `xpending`.
+- A docblock asserted a behaviour the code contradicted. `RoutingEventGateway`
+  claimed "unclassified peers default to act_on" while nothing in `src/` could
+  ever write `MODE_ACT_ON`.
+- A distribution-level fact nobody checked. `temporal/sdk` was in
+  `require-dev` and `/bin` was in `archive.exclude`, so a production install had
+  neither the SDK nor the worker that serves a tick.
+- A silent failure with a success-shaped log line. A revoked auth key was
+  classified as a transient error, so the poller backed off every 2 seconds
+  forever with no logger — and the daemon then printed an *unconditional*
+  `Daemon stopped.` and exited 1, which under `Restart=always` is an unbounded
+  restart loop.
+
+One finding was **data loss**: `tstore.upload` acked in a `finally` and
+`StoreService::putFromJob()` unlinked the source file in its own `finally`, so a
+single transient upload failure deleted the only copy of the bytes *and*
+acknowledged the message, while the ledger row still read healthy.
+
+### The rule this cycle established
+
+**A green suite is not evidence that a capability works. The evidence is a test
+that fails when the capability is removed.** Every fix in `b0d05c53` and
+`f5a1db08` therefore ships with a falsification: the agent reverts the one line,
+runs the test, records the observed failure, and restores. An assertion that
+cannot be falsified proves nothing, and a test that only asserts a value object
+or a standard-library function is worse than no test, because it manufactures
+confidence. Three tests in this cycle were found to be exactly that and were
+replaced or deleted — including one (`replayDeadLetter` "fails loudly") that
+asserted a *defect* and shipped it, and one orphan whose stream wrapper hung the
+test process three separate times.
+
+### Committed
+
+- `b0d05c53` — distribution (SDK in `require`, worker ships, `ext-amqp`
+  declared); Temporal (one task-queue source of truth, no more split-brain);
+  RabbitMQ (ack-last with a real `tstore.upload.dl`, reconnect, credential
+  guard, `auto` prefers the broker); Redis (the daemon drains, the group is
+  created, the adapter speaks `xpending`/`xautoclaim`/`xrange`/`xdel`/`hdel`,
+  the stream and the strikes hash are bounded); routing and sessions.
+- `f5a1db08` — the honesty pass: notify target, retry idempotency, backup
+  staleness, doctor that no longer reports green for a revoked session,
+  `live_mode` no longer silent, and every falsified operator-facing doc claim.
+
+GitLab pipelines #314 and #320 green on all six jobs, `host-install` included —
+which is the first run in this project's history where a production install was
+actually proven to contain the scheduler and its worker.
+
+### And the cycle is not finished
+
+Four unblocked items remain, three of them CODE and one of them a decision this
+cycle deliberately did not make:
+
+- **Backup history is still invisible.** Staleness is detected, but an operator
+  cannot list generations, see how old the oldest is, or tell whether a
+  generation is still restorable after a prune. The operator named "checking
+  backups" explicitly, so this is the highest-pain open item.
+- **A revoked account is still a tombstone.** `f5a1db08` made revocation
+  terminal and visible in the daemon, but nothing *records* it: the row is still
+  served, and a host cannot learn which accounts need re-login without reading
+  logs. A `revoked_at` marker, a read path that refuses it, and an event are all
+  missing.
+- **The Laravel-queue path still diverges from the advertised contract.** It
+  parks dead letters silently, and `QueuedNotifyJob` declares no retry budget, so
+  on the *primary* Laravel path the documented dead-letter escape does not exist.
+- **The 11 generic request envelopes** and **`MediaReference`'s free-form
+  `media_type`** remain open from Cycle 25. The second is the sharper trap: a
+  `photo` row would publish as `inputMediaDocument` and be rejected, latent today
+  only because nothing writes `photo` — which is exactly the kind of defect that
+  becomes a live break the day someone adds one.

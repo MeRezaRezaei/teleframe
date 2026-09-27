@@ -231,6 +231,43 @@ final class SeedableVault implements VaultInterface
         return $decoded;
     }
 
+    public function listManifests(int $limit = 10, ?array &$unreadableIds = null): array
+    {
+        $unreadableIds = [];
+        $read = [];
+        foreach ($this->messages as $message) {
+            if (! $message['is_manifest']) {
+                continue;
+            }
+            $decoded = json_decode(substr($message['name'], strlen('TBMANIFEST1:')), true);
+            if (! is_array($decoded)) {
+                $unreadableIds[] = $message['id'];
+
+                continue;
+            }
+            $read[] = $decoded;
+        }
+        usort($read, static fn (array $a, array $b): int => ($b['generation'] ?? 0) <=> ($a['generation'] ?? 0));
+
+        $rows = [];
+        foreach ($read as $manifest) {
+            $rows[] = [
+                'generation' => (int) ($manifest['generation'] ?? 0),
+                'created' => is_string($manifest['created'] ?? null) ? $manifest['created'] : 'unknown',
+                'files' => count(is_array($manifest['files'] ?? null) ? $manifest['files'] : []),
+                'chunks' => count(is_array($manifest['chunk_hashes'] ?? null) ? $manifest['chunk_hashes'] : []),
+                'bytes' => 0,
+                'restorable' => true,
+                'missing_chunks' => 0,
+            ];
+            if (count($rows) >= max(1, $limit)) {
+                break;
+            }
+        }
+
+        return $rows;
+    }
+
     public function findMessagesByName(string $namePrefix): array
     {
         $entries = [];

@@ -26,6 +26,13 @@ use InvalidArgumentException;
  * a label). Extracted from the session string at finalizeLogin time,
  * or entered manually via --telegram-id.
  *
+ * `revoked_at`: WHEN the server rejected this account's auth key
+ * (null = never observed revoked). Set once by markRevoked() and
+ * cleared by a fresh login; it is what lets a host tell WHICH
+ * accounts need re-login, and what makes
+ * TeleframeClient::resolveVaultAccount() refuse a dead account by
+ * name instead of dialing it forever.
+ *
  * Owner morph nullable (TlUserBinding pattern — no FK, rows outlive User
  * deletion). Deleting an account never touches its app (separate
  * integrity); deleting an app nulls app_id (nullOnDelete).
@@ -40,6 +47,7 @@ use InvalidArgumentException;
  * @property string|null $session
  * @property string|null $bot_token
  * @property int $dc_id
+ * @property Carbon|null $revoked_at
  * @property TelegramApp|null $app
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
@@ -95,7 +103,61 @@ final class TelegramAccount extends Model
         'dc_id' => 'int',
         'session' => 'encrypted',
         'bot_token' => 'encrypted',
+        'revoked_at' => 'datetime',
     ];
+
+    /**
+     * Has the server rejected this account's auth key?
+     *
+     * True is permanent for the CURRENT session: a key the server has deleted
+     * cannot be revived, only replaced by a fresh login. The credential columns
+     * are deliberately left intact — refusing to serve a revoked account is a
+     * read-path decision, not an irreversible write.
+     */
+    public function isRevoked(): bool
+    {
+        return $this->getAttribute('revoked_at') !== null;
+    }
+
+    /**
+     * Record the revocation. Idempotent by design: the FIRST call stamps
+     * `revoked_at` and returns true, every later call is a no-op returning
+     * false. That is what makes "notify a host exactly once" implementable —
+     * a poller that keeps seeing the same dead key can retry safely, and the
+     * host still hears about it once.
+     *
+     * @return bool whether THIS call is the one that recorded the revocation
+     */
+    public function markRevoked(): bool
+    {
+        if ($this->isRevoked()) {
+            return false;
+        }
+
+        $this->setAttribute('revoked_at', $this->freshTimestamp());
+        $this->save();
+
+        return true;
+    }
+
+    /**
+     * Stamp the account whose `user_id` is $telegramUserId, if any.
+     *
+     * The poller knows the TELEGRAM id (that is the only identity a session
+     * carries), not the vault row id, so this is the lookup the revocation
+     * path needs. Returns the account only when THIS call recorded the
+     * revocation — the signal to tell the host, not to report "already known".
+     */
+    public static function markRevokedFor(int $telegramUserId): ?self
+    {
+        $account = self::query()->where('user_id', $telegramUserId)->first();
+
+        if (! $account instanceof self || ! $account->markRevoked()) {
+            return null;
+        }
+
+        return $account;
+    }
 
     /**
      * Nullable morph back to the owning Laravel User.

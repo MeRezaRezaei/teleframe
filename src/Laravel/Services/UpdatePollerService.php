@@ -14,6 +14,7 @@ use MeRezaRezaei\Teleframe\Core\Exceptions\TelegramException;
 use MeRezaRezaei\Teleframe\Core\Services\UserAccountScope;
 use MeRezaRezaei\Teleframe\Laravel\Events\TelegramGapDetected;
 use MeRezaRezaei\Teleframe\Laravel\Events\TelegramResynced;
+use MeRezaRezaei\Teleframe\Laravel\Events\TelegramSessionRevoked;
 use Throwable;
 use UnexpectedValueException;
 
@@ -291,6 +292,19 @@ class UpdatePollerService
                 }
                 // slice/too_long: loop immediately from the advanced window.
             } catch (Throwable $e) {
+                // A rejected auth key is terminal for the ACCOUNT, not just for
+                // this loop iteration, and the rethrow below is the only place
+                // it surfaces. Record the revocation FIRST, while the account
+                // identity is still in hand: the durable marker
+                // (telegram_accounts.revoked_at) plus TelegramSessionRevoked
+                // are what let a host answer "which accounts need re-login?"
+                // without holding this exception. Dispatching BEFORE the rethrow
+                // matters — a thrown AuthKeyException is the last statement this
+                // frame ever executes otherwise.
+                if ($e instanceof AuthKeyException) {
+                    $this->reportSessionRevoked($user);
+                }
+
                 $action = $this->errorLoopAction($e);
                 if ($action === self::ACTION_RETHROW) {
                     throw $e;
@@ -323,6 +337,33 @@ class UpdatePollerService
             'seq' => (int) ($state['seq'] ?? 0),
         ];
         $this->gapPending = true;
+    }
+
+    /**
+     * Announce that the server rejected $user's auth key.
+     *
+     * The account id is the TELEGRAM user id carried by the live session — the
+     * same value fetchUserDifference() passes as `account_id` to
+     * TelegramGapDetected / TelegramResynced, and the only identity a session
+     * knows. A scope with no id (a session that never completed login) has no
+     * account to attribute the failure to, so nothing is announced: inventing
+     * an owner for a revocation would be worse than silence.
+     *
+     * Announcement is deliberately fire-and-forget: recording the revocation
+     * must never replace the AuthKeyException the caller is about to receive,
+     * so no exception from here is allowed to escape.
+     */
+    protected function reportSessionRevoked(UserAccountScope $user): void
+    {
+        try {
+            $accountId = $user->getSession()->userId;
+            if ($accountId === null) {
+                return;
+            }
+
+            TelegramSessionRevoked::dispatch((int) $accountId);
+        } catch (Throwable) {
+        }
     }
 
     /**

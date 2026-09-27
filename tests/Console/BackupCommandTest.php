@@ -337,6 +337,13 @@ final class HalfMissingVault implements VaultInterface
         ];
     }
 
+    public function listManifests(int $limit = 10, ?array &$unreadableIds = null): array
+    {
+        $unreadableIds = [];
+
+        return [];
+    }
+
     public function findMessagesByName(string $namePrefix): array
     {
         return [];

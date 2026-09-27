@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Laravel\Providers;
 
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Contracts\Events\Dispatcher as EventDispatcher;
@@ -51,6 +52,7 @@ use MeRezaRezaei\Teleframe\Laravel\Console\VaultAddAccountCommand;
 use MeRezaRezaei\Teleframe\Laravel\Console\VaultAddAppCommand;
 use MeRezaRezaei\Teleframe\Laravel\Console\VaultListCommand;
 use MeRezaRezaei\Teleframe\Laravel\Console\VaultUseDefaultCommand;
+use MeRezaRezaei\Teleframe\Laravel\Events\TelegramSessionRevoked;
 use MeRezaRezaei\Teleframe\Laravel\Http\Controllers\TelegramWebController;
 use MeRezaRezaei\Teleframe\Laravel\Http\Controllers\TelegramWebhookController;
 use MeRezaRezaei\Teleframe\Laravel\Http\Middleware\RequireTelegramUserSession;
@@ -846,6 +848,24 @@ class TeleframeServiceProvider extends ServiceProvider
             ]);
 
             $this->loadMigrationsFrom(dirname(__DIR__).'/Migrations');
+
+            // The backup schedule, OPT-IN. `teleframe:backup status` fails on a
+            // stale manifest (teleframe.backup.max_age_hours), but that only
+            // catches a missed run on a host that ALREADY wired cron — so this
+            // registers the run itself. Gated on teleframe.backup.scheduled
+            // (default false): with an empty sets.default.paths list `run`
+            // refuses, so a default-on schedule would be a red cron on every
+            // host that merely installed the package. Registered on
+            // $app->booted so the Schedule is resolvable by then, and daily
+            // at 03:17 rather than midnight so a host's other midnight jobs do
+            // not pile onto it.
+            if ((bool) $this->app['config']->get('teleframe.backup.scheduled', false)) {
+                $this->app->booted(function ($app): void {
+                    $app->make(Schedule::class)
+                        ->command('teleframe:backup run --set=default')
+                        ->dailyAt('03:17')->withoutOverlapping()->onOneServer();
+                });
+            }
         }
 
         if (isset($this->app['router'])) {
@@ -920,6 +940,19 @@ class TeleframeServiceProvider extends ServiceProvider
                 && ($this->app->bound(UpdateStoredTstoreListener::class) || $this->app->make('config')->get('teleframe.tstore.account_id', 0) > 0)) {
                 $events->listen(UpdateStored::class, UpdateStoredTstoreListener::class);
             }
+
+            // Session revocation (2026-09-27): the poller announces a rejected
+            // auth key (TelegramSessionRevoked) but the poller is not the
+            // truth — the vault row is. Stamp telegram_accounts.revoked_at
+            // here so the revocation outlives the process, and is visible to
+            // `teleframe:vault-list` and to resolveVaultAccount(), which
+            // refuses a revoked account instead of dialing a dead key.
+            // markRevokedFor() returns the account only on the FIRST stamp, so
+            // this is idempotent: a host that keeps polling a dead key records
+            // the revocation once and re-listens to nothing.
+            $events->listen(TelegramSessionRevoked::class, static function (TelegramSessionRevoked $event): void {
+                TelegramAccount::markRevokedFor($event->accountId);
+            });
         }
     }
 

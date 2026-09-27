@@ -449,6 +449,14 @@ return [
         // one missed daily cycle should be red. See
         // BackupCommand::DEFAULT_MAX_AGE_HOURS for the code-side default.
         'max_age_hours' => (int) env('TELEFRAME_BACKUP_MAX_AGE_HOURS', 24),
+        // OPT-IN, off by default. When true the package registers its own
+        // `teleframe:backup run --set=default` schedule (dailyAt 03:17,
+        // withoutOverlapping, onOneServer) so "backups stopped running" is
+        // caught by the staleness check above even on a host that never wired
+        // cron by hand. Default-on would be a red cron on every host: an
+        // unset sets.default.paths makes `run` refuse, so a default-on schedule
+        // would fail loudly forever on a package that is installed but unused.
+        'scheduled' => (bool) env('TELEFRAME_BACKUP_SCHEDULED', false),
         'sets' => [
             'default' => [
                 'paths' => [
