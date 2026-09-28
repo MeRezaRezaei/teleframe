@@ -6,11 +6,15 @@ namespace MeRezaRezaei\Teleframe\Laravel\Events;
 
 use Illuminate\Support\Facades\Event;
 
+use MeRezaRezaei\Teleframe\Laravel\Events\Concerns\ConcernsDispatchEvent;
+
 /**
  * Event dispatched whenever an incoming Telegram update is received via Webhook or Long Polling.
  */
 class TelegramUpdateReceived
 {
+    use ConcernsDispatchEvent;
+
     /**
      * @param array<string, mixed> $update Raw Telegram Update object
      * @param string|null $botToken Bot token that received the update (if known)
@@ -39,10 +43,7 @@ class TelegramUpdateReceived
         string $source = 'bot-http'
     ): void {
         if (class_exists(Event::class) && Event::getFacadeApplication()) {
-            try {
-                Event::dispatch(new static($update, $botToken, $accountId, $source));
-            } catch (\Throwable) {
-            }
+            self::dispatchTelegramEvent(new static($update, $botToken, $accountId, $source));
         }
     }
 

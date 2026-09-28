@@ -6,6 +6,8 @@ namespace MeRezaRezaei\Teleframe\Laravel\Events;
 
 use Illuminate\Support\Facades\Event;
 
+use MeRezaRezaei\Teleframe\Laravel\Events\Concerns\ConcernsDispatchEvent;
+
 /**
  * Event dispatched when the updates state machine detects a gap in the
  * update sequence and cannot deliver a contiguous stream (analogous to
@@ -25,6 +27,8 @@ use Illuminate\Support\Facades\Event;
  */
 class TelegramGapDetected
 {
+    use ConcernsDispatchEvent;
+
     public const KIND_SLICE = 'slice';
     public const KIND_TOO_LONG = 'too_long';
     public const KIND_HOLE = 'hole';
@@ -46,10 +50,7 @@ class TelegramGapDetected
     public static function dispatch(string $kind, array $context = []): void
     {
         if (class_exists(Event::class) && Event::getFacadeApplication()) {
-            try {
-                Event::dispatch(new static($kind, $context));
-            } catch (\Throwable) {
-            }
+            self::dispatchTelegramEvent(new static($kind, $context));
         }
     }
 }

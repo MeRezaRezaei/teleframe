@@ -6,6 +6,8 @@ namespace MeRezaRezaei\Teleframe\Laravel\Events;
 
 use Illuminate\Support\Facades\Event;
 
+use MeRezaRezaei\Teleframe\Laravel\Events\Concerns\ConcernsDispatchEvent;
+
 /**
  * Event dispatched after the update sequence state has been (re-)synchronized
  * from the server, either because a gap (see TelegramGapDetected) was
@@ -13,6 +15,8 @@ use Illuminate\Support\Facades\Event;
  */
 class TelegramResynced
 {
+    use ConcernsDispatchEvent;
+
     /**
      * @param array{pts: int, date: int, qts: int, seq: int} $state The newly adopted sequence state
      * @param int|null $accountId User account the state belongs to (if known)
@@ -30,10 +34,7 @@ class TelegramResynced
     public static function dispatch(array $state, ?int $accountId = null): void
     {
         if (class_exists(Event::class) && Event::getFacadeApplication()) {
-            try {
-                Event::dispatch(new static($state, $accountId));
-            } catch (\Throwable) {
-            }
+            self::dispatchTelegramEvent(new static($state, $accountId));
         }
     }
 }

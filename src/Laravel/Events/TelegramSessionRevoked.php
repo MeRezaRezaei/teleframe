@@ -6,6 +6,8 @@ namespace MeRezaRezaei\Teleframe\Laravel\Events;
 
 use Illuminate\Support\Facades\Event;
 
+use MeRezaRezaei\Teleframe\Laravel\Events\Concerns\ConcernsDispatchEvent;
+
 /**
  * Event dispatched when the server REJECTS an account's auth key
  * (AUTH_KEY_UNREGISTERED / AUTH_KEY_INVALID / SESSION_REVOKED / SESSION_EXPIRED)
@@ -32,6 +34,8 @@ use Illuminate\Support\Facades\Event;
  */
 class TelegramSessionRevoked
 {
+    use ConcernsDispatchEvent;
+
     /**
      * @param  int  $accountId  Telegram user id whose auth key the server rejected
      */
@@ -45,10 +49,7 @@ class TelegramSessionRevoked
     public static function dispatch(int $accountId): void
     {
         if (class_exists(Event::class) && Event::getFacadeApplication()) {
-            try {
-                Event::dispatch(new static($accountId));
-            } catch (\Throwable) {
-            }
+            self::dispatchTelegramEvent(new static($accountId));
         }
     }
 }
