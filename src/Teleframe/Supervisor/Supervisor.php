@@ -73,16 +73,35 @@ final class Supervisor
     }
 
     /**
-     * Register a process and start it. Duplicate names are adopted once
-     * (a second adopt of a live name is a no-op, not a second process).
+     * Record a spec WITHOUT starting it.
+     *
+     * `adopt()` conflates two things — knowing a process exists, and running
+     * it — and anything that wants the first without the second had no way to
+     * ask. `teleframe:supervise --status` is exactly that: it must report what
+     * the supervisor WOULD run, and must not run it. Its previous workaround
+     * was to skip registration entirely, so `report()` iterated an empty set and
+     * printed `supervised: []` for every configuration; the fix that adopted the
+     * specs instead started them, and the command's own test caught it
+     * ("--status never starts a process").
+     *
+     * Both share one initialiser so the two entry points cannot drift.
      */
-    public function adopt(ProcessSpec $spec): void
+    public function register(ProcessSpec $spec): void
     {
         $this->specs[$spec->name] ??= $spec;
         $this->restarts[$spec->name] ??= 0;
         $this->nextAttemptAt[$spec->name] ??= 0;
         $this->lastExitCode[$spec->name] ??= null;
         $this->backoff[$spec->name] ??= 0;
+    }
+
+    /**
+     * Register a process and start it. Duplicate names are adopted once
+     * (a second adopt of a live name is a no-op, not a second process).
+     */
+    public function adopt(ProcessSpec $spec): void
+    {
+        $this->register($spec);
 
         if ($this->handles[$spec->name] ?? null) {
             return;

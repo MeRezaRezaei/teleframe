@@ -88,7 +88,7 @@ final class SuperviseCommand extends Command
             // not exist, and this contradicted the command's own docblock
             // claim that the CLI and the page can never disagree.
             foreach ($specs as $spec) {
-                $supervisor->adopt($spec);
+                $supervisor->register($spec);
             }
 
             return $this->status($supervisor);
