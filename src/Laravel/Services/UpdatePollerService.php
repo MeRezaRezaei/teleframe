@@ -60,6 +60,9 @@ class UpdatePollerService
     /**
      * Loop error reactions returned by errorLoopAction().
      */
+    /** Bot API error code for a token Telegram does not accept. */
+    private const BOT_UNAUTHORIZED = 401;
+
     protected const ACTION_RETHROW = 'rethrow';
 
     protected const ACTION_BREAK = 'break';
@@ -228,9 +231,21 @@ class UpdatePollerService
                     $this->processUpdate($update, $bot->botToken, $onUpdate);
                 }
             } catch (Throwable $e) {
-                if (! $this->running) {
+                // Same policy as the user loop, deliberately. This catch used
+                // to swallow EVERY throwable and retry, so a wrong or missing
+                // bot token — which no amount of retrying can fix — became an
+                // infinite 2-second sleep that exited 0 and looked healthy.
+                // One policy, one place where "terminal" is decided.
+                $action = $this->errorLoopAction($e);
+
+                if ($action === self::ACTION_RETHROW) {
+                    throw $e;
+                }
+
+                if ($action === self::ACTION_BREAK) {
                     break;
                 }
+
                 $this->interruptibleSleep(self::secondsToWait($e));
             }
         }
@@ -385,6 +400,14 @@ class UpdatePollerService
         // class. Retrying cannot fix an auth key the server has deleted, and
         // silence is the one thing an operator cannot act on.
         if ($e instanceof AuthKeyException) {
+            return self::ACTION_RETHROW;
+        }
+
+        // Bot API 401 Unauthorized is the same shape of dead end as a revoked
+        // MTProto auth key: the token is wrong, and retrying it forever is just
+        // a slow way to hide a typo from the operator. TelegramException
+        // carries the code as its second argument.
+        if ($e instanceof TelegramException && $e->getCode() === self::BOT_UNAUTHORIZED) {
             return self::ACTION_RETHROW;
         }
 
