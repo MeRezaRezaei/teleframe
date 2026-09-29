@@ -231,6 +231,22 @@ final class SmokeRedis implements RedisConnectionContract
         return $this->streams[$stream] ?? [];
     }
 
+    public function xrevrange(string $stream, string $end, string $start, int $count = 100): array
+    {
+        $out = [];
+        $ids = array_keys($this->streams[$stream] ?? []);
+        rsort($ids);
+
+        foreach ($ids as $id) {
+            if ($count > 0 && count($out) >= $count) {
+                break;
+            }
+            $out[$id] = $this->streams[$stream][$id];
+        }
+
+        return $out;
+    }
+
     public function xdel(string $stream, array $ids): int
     {
         $removed = 0;
