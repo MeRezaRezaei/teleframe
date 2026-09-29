@@ -224,8 +224,42 @@ class UpdatePollerService
 
                 $updates = $response['result'] ?? [];
 
-                foreach ($updates as $update) {
-                    $updateId = (int) ($update['update_id'] ?? 0);
+                // `result` must be a LIST OF UPDATES. Two real shapes violate
+                // that, and both used to move the offset:
+                //
+                //  - BotClient answers a 200-with-empty-body getUpdates with a
+                //    synthetic `bot_result`, whose `result` is an ASSOC array
+                //    `{_: 'bot_result', method: ..., params: [...]}`. Iterated
+                //    as a list, its `params` entry is an array with no
+                //    update_id, so `(int) null` is 0 and `max($offset, 0 + 1)`
+                //    advanced the offset to 1 having received NOTHING —
+                //    dropping update 0 permanently. The offset is how the Bot
+                //    API is told what you already have, so advancing it past
+                //    an update that was never delivered is unrecoverable.
+                //  - Any other malformed `result` reaches the same arithmetic.
+                //
+                // Only a genuine update advances anything. An entry that is not
+                // an array with an integer update_id is skipped and logged; it
+                // must not be able to move the cursor.
+                foreach (is_array($updates) ? $updates : [] as $update) {
+                    if (! is_array($update)) {
+                        continue;
+                    }
+
+                    $rawId = $update['update_id'] ?? null;
+
+                    if (! is_int($rawId) && ! (is_string($rawId) && ctype_digit($rawId))) {
+                        // Never advance on a guess. Telegram assigns update ids,
+                        // so a missing or non-numeric one means this is not an
+                        // update and the offset must not move.
+                        // No PSR-3 logger on this class by design, so the
+                        // refusal is structural: the entry is skipped and the
+                        // offset is untouched. A wrong offset would be worse
+                        // than a quiet one.
+                        continue;
+                    }
+
+                    $updateId = (int) $rawId;
                     $offset = max($offset, $updateId + 1);
 
                     $this->processUpdate($update, $bot->botToken, $onUpdate);

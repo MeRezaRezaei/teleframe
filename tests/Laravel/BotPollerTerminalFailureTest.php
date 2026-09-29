@@ -76,16 +76,28 @@ final class BotPollerTerminalFailureTest extends TestCase
         $start = strpos($source, 'public function pollBot');
         $this->assertIsInt($start, 'pollBot must exist');
 
-        // The catch block inside pollBot, up to the end of the method.
-        $body = substr($source, $start, 3000);
+        // Scope to pollBot's OWN body. A fixed character window is fragile: it
+        // silently starts overlapping the next method as pollBot grows, and a
+        // neighbouring method's code then decides whether this assertion
+        // passes. That is not a test.
+        $next = strpos($source, 'public function ', $start + 20);
+        $body = $next === false
+            ? substr($source, $start)
+            : substr($source, $start, $next - $start);
+
+        $catchAt = strpos($body, '} catch');
+        $this->assertIsInt($catchAt, 'pollBot must have a catch block');
+
+        $catchBlock = substr($body, $catchAt);
+
         $this->assertStringContainsString(
             '$this->errorLoopAction($e)',
-            $body,
+            $catchBlock,
             'pollBot must route its failures through the shared policy, not a bespoke catch',
         );
         $this->assertStringNotContainsString(
             'if (! $this->running) {',
-            substr($body, strpos($body, '} catch')),
+            $catchBlock,
             'the old inline catch-only policy must be gone from pollBot',
         );
     }
