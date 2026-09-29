@@ -426,8 +426,13 @@ final class IngestConsumerTest extends IngestTestCase
         $entryId = $this->redis->streamEntries(StreamSchema::STREAM)[0][0];
         self::assertSame('2', $this->redis->hget(StreamSchema::STRIKES_KEY, $entryId), 'strike count lives in the Redis hash, not process memory');
 
-        // "Restart": a brand-new consumer against the same Redis.
+        // "Restart": a brand-new consumer against the same Redis. It gets its
+        // OWN consumer name now, so the unacked tail its predecessor left
+        // pending is recovered by XAUTOCLAIM rather than read back as "my
+        // own pending" — which is the same code path that stops a SLOW live
+        // worker from being robbed, and it costs one idle window.
         $restarted = new IngestConsumer($this->redis, $this->app->make(Teleclient::class));
+        $this->redis->warpTime(61_000);
 
         // One failure after the restart is enough: persisted 2 + 1 = 3 →
         // the poison message goes straight to the dead-letter queue.

@@ -105,6 +105,36 @@ final class IngestConsumer
 
     private readonly LoggerInterface $logger;
 
+    /**
+     * This process's identity inside the consumer group.
+     *
+     * It used to be the shared literal `ingest-1` for every process, and that
+     * made more than one ingest worker silently unsafe. A consumer group's
+     * pending list is tracked PER CONSUMER NAME, so with one shared name two
+     * workers each see the other's un-acked in-flight entries as their OWN
+     * pending: worker B re-reads and reprocesses what worker A is still
+     * working on, so the same update is stored twice and `UpdateStored` fires
+     * twice into listeners that are not idempotent (a Centrifugo publish, a
+     * TStore write, a Passport link). Worse, reclaimStalePending() runs
+     * XAUTOCLAIM over the whole group, so a worker that is merely SLOW — a
+     * large batch, a slow DB — has its in-flight entries stolen by the other
+     * worker once they pass the idle threshold, and the work is done twice.
+     *
+     * A per-process name fixes both: each worker owns its own pending list,
+     * and reclaim is scoped to a name that is genuinely not making progress.
+     * The single-worker case is unchanged in every way that matters — a unique
+     * name still reads its own pending list and still reclaims orphans.
+     *
+     * NOT configurable via config on purpose: a shared, misconfigured name is
+     * the exact failure being removed, and the host that genuinely wants a
+     * stable identity (a container that must resume its own name) can pass
+     * one to the constructor.
+     */
+    private readonly string $consumerName;
+
+    /** Monotonic per-process instance counter; see defaultConsumerName(). */
+    private static int $instanceCounter = 0;
+
     public function __construct(
         private readonly RedisConnectionContract $redis,
         private readonly Teleclient $client,
@@ -112,11 +142,64 @@ final class IngestConsumer
         ?callable $onRouted = null,
         ?callable $mirrorIngester = null,
         ?LoggerInterface $logger = null,
+        ?string $consumerName = null,
     ) {
         $this->onStored = $onStored === null ? null : $onStored(...);
         $this->onRouted = $onRouted === null ? null : $onRouted(...);
         $this->mirrorIngester = $mirrorIngester === null ? null : $mirrorIngester(...);
         $this->logger = $logger ?? new NullLogger;
+        $this->consumerName = $consumerName ?? self::defaultConsumerName();
+    }
+
+    /**
+     * A name unique to THIS process, built from the frozen base plus enough
+     * entropy to separate workers on one host and pods on a fleet.
+     *
+     * Zero-regex, and never contains a space, so it is a legal Redis consumer
+     * name without escaping.
+     */
+    public static function defaultConsumerName(): string
+    {
+        $host = gethostname();
+
+        if ($host === false || $host === '') {
+            $host = 'host';
+        }
+
+        // The instance counter is what makes the guarantee unconditional.
+        // Host+pid separates PROCESSES, which is the common case, but a host
+        // can legitimately build two consumers in one process (a worker doing
+        // double duty, a test), and host+pid alone would collapse them into
+        // one name — the exact defect being removed. The counter is a static,
+        // so every instance in this process gets a distinct suffix.
+        self::$instanceCounter++;
+
+        return StreamSchema::CONSUMER.'-'.self::sanitiseName($host).'-'.getmypid().'-'.self::$instanceCounter;
+    }
+
+    /**
+     * Keep only characters a Redis consumer name may contain.
+     *
+     * A loop, not a preg_replace, because src/Teleframe/** is zero-regex by
+     * rule and phpstan enforces it. A hostname is normally already restricted
+     * to [A-Za-z0-9.-] by DNS, but `hostname` is settable, and a stray space
+     * or colon here would produce a name the operator cannot grep for.
+     */
+    private static function sanitiseName(string $value): string
+    {
+        $allowed = 'abcdefghijklmnopqrstuvwxyz0123456789_.-';
+        $out = '';
+        $length = strlen($value);
+
+        for ($i = 0; $i < $length && strlen($out) < 24; $i++) {
+            $char = strtolower($value[$i]);
+
+            if (str_contains($allowed, $char)) {
+                $out .= $char;
+            }
+        }
+
+        return $out === '' ? 'host' : $out;
     }
 
     /**
@@ -181,7 +264,7 @@ final class IngestConsumer
             array_diff_key(
                 $this->redis->xreadgroup(
                     StreamSchema::GROUP,
-                    StreamSchema::CONSUMER,
+                    $this->consumerName,
                     [StreamSchema::STREAM => self::BATCH],
                     '0',
                 )[StreamSchema::STREAM] ?? [],
@@ -193,7 +276,7 @@ final class IngestConsumer
             $claimed,
             $this->redis->xreadgroup(
                 StreamSchema::GROUP,
-                StreamSchema::CONSUMER,
+                $this->consumerName,
                 [StreamSchema::STREAM => self::BATCH],
             )[StreamSchema::STREAM] ?? [],
         ];
@@ -243,7 +326,7 @@ final class IngestConsumer
         $raw = $this->redis->xautoclaim(
             StreamSchema::STREAM,
             StreamSchema::GROUP,
-            StreamSchema::CONSUMER,
+            $this->consumerName,
             self::RECLAIM_IDLE_MS,
             '0-0',
             self::BATCH,
