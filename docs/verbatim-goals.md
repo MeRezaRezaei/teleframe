@@ -2267,3 +2267,81 @@ open list is already closed by them. What remains is small, and one item is a
 5. **Do not touch** goals #4 (live Telegram), #5 (SEC-3) or #6 (browser E2E). All three are owner-gated by the operator's own words or by destructiveness. They stay in this table for completeness and must not become wave candidates.
 
 **Consecutive empty extraction passes: 0.** Two code goals and one audit wave are open; this is a FINDING round, not an empty one.
+
+## Cycle 30 — the mirror does not match the schema (2026-09-27)
+
+The friction wave returned. Two of its findings changed the project's
+understanding of itself, and both are worth stating plainly because neither was
+visible from the test suite.
+
+### The tautology that hid eight broken methods
+
+`UserQuery` and `DialogQuery` filter on `is_bot`, `is_contact`, `is_self`,
+`is_pinned`, and on `phone`/`username`/`folder_id` as if they were columns of
+their parent tables. The shipped schema spells the first four `bot`, `contact`,
+`self`, `pinned`, and the last three are 1:1 facts on CHILD tables — a user with
+no username has no row, which is the entire reason the mirror flattens unions
+that way. All eight methods could only ever raise a SQL error.
+
+They were green because `tests/Ingest/IngestQueryCoverageTest.php` builds its
+own throwaway sqlite tables — and built them with the same wrong column names.
+The code and the test agreed with each other and both disagreed with production.
+`EntityAggregator`, in the same namespace, already read every one of these
+correctly, which is what proves the test was not the only way to write it.
+
+The lesson generalises past this file: **a test that constructs its own schema
+is a test of the test author's imagination.** Every one of those columns was
+typed twice, in two places, by the same hand.
+
+### The seventeen tables that are never created
+
+Worse, and still open. The mirror catalog and the shipped migrations have
+silently diverged: the catalog and the migration *filenames* say singular
+(`tf_message_entities`, `tf_message_medias`) while the migration *bodies* and the
+models say plural (`tf_messages_entities`, `tf_messages_media`). The catalog is
+what drives the write path — `MirrorIngesterFactory` resolves a constructor to a
+table name and inserts with no existence check — so **17 tables the ingest path
+reaches are never created by any shipped migration.** Nine catalog parents and
+eight derived children, including `tf_reactions`, `tf_forum_topics`,
+`tf_story_items` and `tf_wallpapers`.
+
+Nothing fails at migrate time. A clean database migrates green, and then the
+first update carrying a `MessageMedia` or a `Reaction` dies at runtime, on a
+host that was told the install succeeded.
+
+The fix belongs in `src/Schema/Generator/MigrationGenerator.php` and the ship
+dial (`teleframe.php:315 ship_namespaces` → `RegenerateCommand` →
+`SchemaRegenerator::shipMigrations()`), never in hand-edited
+`src/Schema/Generated/**`, which the `regen-idempotence` gate forbids. Two
+domain tables (`tf_stories`, `tf_wallpapers`) have models and a generator that
+emits them, and are simply not on the dial.
+
+**And the missing assertion is the cheap half of the fix**: nothing checks
+`mirror-catalog.json ⊆ shipped-migration-set`. A single test that reads the
+catalog and asserts every table has a `Schema::create` in the shipped set would
+have caught the divergence the day it was introduced, and would catch the next
+one. That test is the highest-value thing in this cycle that has not been
+written yet.
+
+### Closed from the same audit
+
+- `peer_id` was `unsignedBigInteger` in the routing table while the mirror's is
+  signed, and Telegram chat and channel ids are **negative** — so a group or
+  channel route was rejected outright on MySQL and silently accepted on Postgres
+  and SQLite, which is why only the MySQL track would ever have shown it.
+- `2026_09_24_000101` was the one ALTER migration in its family with no guard in
+  either direction.
+- The per-peer message index stopped at `peer_id` while the read path paginates
+  within a peer by `id`, so every message page paid a filesort. `id` is now the
+  fourth column.
+
+### Still open from the same audit, not started
+
+`TlAnchorModel` is written against an abandoned `tl_data`/`constructor_id` shape
+the project no longer ships (generator fix, never the generated file). Three
+store models set `$incrementing = false` with no `$primaryKey`, so Eloquent
+resolves a primary key named `id` that is not a column — they survive only
+because `EloquentStoreIndex` bypasses them with raw `DB::table()`, which makes
+them untested dead models. `MessageSearchQuery` is a leading-wildcard `LIKE` over
+the largest table a real host has and cannot be fixed with any index; it needs
+FULLTEXT or a search table.
