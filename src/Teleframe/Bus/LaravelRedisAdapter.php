@@ -133,6 +133,15 @@ final class LaravelRedisAdapter implements RedisConnectionContract
         return is_array($result) ? $result : [];
     }
 
+    public function xrevrange(string $stream, string $end, string $start, int $count = 100): array
+    {
+        // XREVRANGE takes its bounds in the OPPOSITE order to XRANGE: the
+        // high id first, the low id second.
+        $result = $this->connection->command('xrevrange', [$stream, $end, $start, 'COUNT', (string) $count]);
+
+        return is_array($result) ? $result : [];
+    }
+
     /**
      * @param  list<string>  $ids
      */

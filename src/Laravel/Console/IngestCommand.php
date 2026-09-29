@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Laravel\Console;
 
 use Illuminate\Console\Command;
+use MeRezaRezaei\Teleframe\Bus\StreamSchema;
 
 /**
  * artisan teleframe:ingest — the bus drain loop (plan Phase 3, Task 3).
@@ -21,7 +22,8 @@ final class IngestCommand extends Command
 
     protected $signature = 'teleframe:ingest
         {--once : Process a single consumeOnce() batch and exit}
-        {--max=0 : Daemon loop: stop after this many iterations (0 = run until signaled)}';
+        {--max=0 : Daemon loop: stop after this many iterations (0 = run until signaled)}
+        {--replay-dead-letters : Move dead-lettered updates back onto the live stream and exit. Entries that are not retryable are left in place for forensics.}';
 
     protected $description = 'Consume the teleframe Redis bus stream into Postgres truth';
 
@@ -32,6 +34,25 @@ final class IngestCommand extends Command
     public function handle(): int
     {
         $consumer = $this->getLaravel()->make(self::CONSUMER_CLASS);
+
+        // An operator's only route back from a dead letter. The consumer has
+        // had a correct `replayDeadLetter()` all along — it strips the
+        // reason/error tag, re-publishes the FULL original payload onto the
+        // live stream, and deletes the dead-letter copy — but nothing called
+        // it, so the dead-letter stream was a write-only sink: updates arrived
+        // there and the only reachable surface anywhere was a COUNT on the
+        // doctor panel. `teleframe:doctor` reports how many are waiting and
+        // offered no way to do anything about it.
+        if ((bool) $this->option('replay-dead-letters')) {
+            $replayed = $consumer->replayDeadLetter();
+            $this->info("Replayed {$replayed} dead-lettered update(s) back onto ".StreamSchema::STREAM.'.');
+
+            if ($replayed === 0) {
+                $this->components->warn('Nothing was replayed. Either the dead-letter stream is empty, or every entry in it is poison and stays put for forensics.');
+            }
+
+            return self::SUCCESS;
+        }
 
         // XREADGROUP throws NOGROUP on a stream it has never seen. This
         // command is the separate-process deployment the docs recommend, and

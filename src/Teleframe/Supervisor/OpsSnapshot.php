@@ -39,6 +39,25 @@ final class OpsSnapshot
     /**
      * @return array<string, mixed>
      */
+    /**
+     * The real number of failing entries, not the number sampled.
+     *
+     * The strikes hash counts them exactly; the sample exists only so the
+     * panel can SHOW a few. Prefer the true count, and fall back to the
+     * sample's size only when no hash is bound at all, which is the only
+     * situation where the sample size is the best number available.
+     */
+    private function failingTotal(): int
+    {
+        $total = $this->backlog[StreamSchema::STRIKES_KEY] ?? null;
+
+        if (is_int($total)) {
+            return $total;
+        }
+
+        return count($this->failingIngest);
+    }
+
     public function toArray(): array
     {
         return [
@@ -50,7 +69,15 @@ final class OpsSnapshot
             'daemon_rotation' => $this->daemonRotation,
             'sources' => $this->sources,
             'summary' => [
-                'failing_ingest' => count($this->failingIngest),
+                // The TRUE totals, not the size of the sample.
+                //
+                // `count()` over an already-sliced list reported the SLICE: an
+                // operator with 500 failing entries was told 50, on a panel
+                // whose whole purpose is telling an operator the scale of an
+                // incident. `failing_ingest` had no true total anywhere to
+                // contradict it, so nothing else on the page disagreed either.
+                // The strikes hash is the one place that knows the real number.
+                'failing_ingest' => $this->failingTotal(),
                 'dead_letters' => count($this->deadLetters),
                 'dead_letter_total' => $this->backlog[StreamSchema::DL] ?? 0,
                 'stream_backlog' => $this->backlog[StreamSchema::STREAM] ?? 0,

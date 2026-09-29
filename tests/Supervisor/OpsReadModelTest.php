@@ -67,7 +67,15 @@ final class OpsReadModelTest extends TestCase
             ],
         ))->snapshot();
 
-        self::assertSame([StreamSchema::STREAM => 2, StreamSchema::DL => 0], $snapshot->backlog);
+        // The strikes count rides in backlog so the panel can report the
+        // TRUE number of failing entries instead of the size of the sample it
+        // displays. This assertion is what proves that total is carried, not
+        // just re-derived from the slice.
+        self::assertSame([
+            StreamSchema::STREAM => 2,
+            StreamSchema::DL => 0,
+            StreamSchema::STRIKES_KEY => 0,
+        ], $snapshot->backlog);
         self::assertSame(1, $snapshot->toArray()['summary']['supervised_running']);
     }
 

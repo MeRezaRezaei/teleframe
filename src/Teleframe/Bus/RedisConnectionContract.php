@@ -53,6 +53,17 @@ interface RedisConnectionContract
     public function xrange(string $stream, string $start, string $end, int $count = 100): array;
 
     /**
+     * Entries in an id range, NEWEST FIRST — XREVRANGE.
+     *
+     * Distinct from reversing an xrange() result: xrange is bounded by COUNT
+     * before you see it, so reversing its slice only gives you the newest of
+     * the OLDEST N. An operator triaging a live incident needs the newest.
+     *
+     * @return array<int|string, array<string, string>> Entry id => fields.
+     */
+    public function xrevrange(string $stream, string $end, string $start, int $count = 100): array;
+
+    /**
      * Remove entries from a stream, so a dead-letter replay can consume what
      * it replayed.
      *

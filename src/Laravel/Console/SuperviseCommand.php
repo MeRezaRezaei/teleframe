@@ -78,6 +78,19 @@ final class SuperviseCommand extends Command
         $supervisor = new Supervisor($this->spawner(), logger: $this->logger());
 
         if ((bool) $this->option('status')) {
+            // The specs have to be REGISTERED before report() reads them.
+            //
+            // `supervise($specs)` is what normally registers them, and this
+            // branch returned before ever reaching it — so `report()` iterated
+            // an empty set and `--status` printed `supervised: []` for EVERY
+            // configuration, while `sources.supervisor` still read ok. A
+            // status command that reports nothing is worse than one that does
+            // not exist, and this contradicted the command's own docblock
+            // claim that the CLI and the page can never disagree.
+            foreach ($specs as $spec) {
+                $supervisor->adopt($spec);
+            }
+
             return $this->status($supervisor);
         }
 

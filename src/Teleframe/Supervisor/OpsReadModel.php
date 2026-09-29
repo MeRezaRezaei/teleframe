@@ -63,7 +63,15 @@ final class OpsReadModel
 
         $sources = ['supervisor' => 'ok'];
 
+        $failingTotal = null;
+
         try {
+            // failingIngest() SLICES to the panel limit; the operator also needs
+            // the number the slice came from, or a 500-entry incident reads as
+            // 50 with nothing on the page to contradict it. The strike hash is
+            // already read here, so the true count costs one count(), not a
+            // second round trip.
+            $failingTotal = $this->failingTotal();
             $strikes = $this->failingIngest();
             $sources['strikes'] = 'ok';
         } catch (Throwable) {
@@ -90,6 +98,10 @@ final class OpsReadModel
             $sources['backlog'] = 'unavailable';
         }
 
+        if ($failingTotal !== null) {
+            $backlog[StreamSchema::STRIKES_KEY] = $failingTotal;
+        }
+
         return new OpsSnapshot(
             bus: true,
             failingIngest: $strikes,
@@ -113,6 +125,27 @@ final class OpsReadModel
      *
      * @return list<array{entry_id: string, attempts: int, failing: bool}>
      */
+    /**
+     * How many entries are still failing, exactly.
+     *
+     * The panel shows a SAMPLE, bounded by the limit so a page load cannot be
+     * made to serialise an unbounded hash; this is the number behind that
+     * sample, so "failing entries" on the panel means what it says.
+     */
+    private function failingTotal(): int
+    {
+        $hash = $this->redis?->hgetall(StreamSchema::STRIKES_KEY) ?? [];
+
+        $failing = 0;
+        foreach ($hash as $attempts) {
+            if ((int) $attempts >= self::FAILING_AT) {
+                $failing++;
+            }
+        }
+
+        return $failing;
+    }
+
     private function failingIngest(): array
     {
         $hash = $this->redis?->hgetall(StreamSchema::STRIKES_KEY) ?? [];
@@ -141,10 +174,9 @@ final class OpsReadModel
     }
 
     /**
-     * The dead-letter stream's most recent entries. XRANGE is not part of
-     * RedisConnectionContract (IngestConsumer probes for it with
-     * method_exists too), so an adapter without it degrades to the count-only
-     * answer rather than failing the whole page.
+     * The dead-letter stream's most recent entries, NEWEST FIRST via
+     * XREVRANGE. An adapter without it degrades to the count-only answer
+     * rather than failing the whole page.
      *
      * @return list<array{id: string, reason: string, error: string, account_id: int, ts: int}>
      */
@@ -155,7 +187,14 @@ final class OpsReadModel
             return [];
         }
 
-        $raw = $redis->xrange(StreamSchema::DL, '-', '+', $this->limit);
+        // XREVRANGE, not XRANGE. XRANGE with '-'->'+' returns the OLDEST
+        // entries first, so an operator triaging a live incident saw the
+        // oldest 50 dead letters while the ones that had just failed — the
+        // ones actually being debugged — were hidden past the slice. The
+        // docblock above claimed "most recent" and the code did the opposite,
+        // which is worse than a missing feature: the tool looked authoritative
+        // while pointing at the wrong end of the problem.
+        $raw = $redis->xrevrange(StreamSchema::DL, '+', '-', $this->limit);
         $rows = [];
 
         foreach (self::normalizeEntries($raw) as $id => $fields) {
