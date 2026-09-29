@@ -17,6 +17,33 @@ final class MirrorCatalog
     /** @var array<string, string> tl constructor => tf table */
     private array $ctorIndex = [];
 
+    /**
+     * TL types by name, retained so an entry's explicit `key` can be checked
+     * against the parameters its constructors actually carry. Populated by
+     * `load()`; `fromEntries()` (the in-memory test/consumer path) leaves it
+     * empty and the key check then falls back to base columns only.
+     *
+     * @var array<string, \MeRezaRezaei\Teleframe\Schema\Generator\Model\TlType>
+     */
+    private array $schemes = [];
+
+    /** True when any constructor of the entry's TL type carries a param of this name. */
+    private function isCtorParam(MirrorTableEntry $e, string $name): bool
+    {
+        $type = $this->schemes[$e->tlType] ?? null;
+        if ($type === null) {
+            return false;
+        }
+        foreach ($type->constructors() as $ctor) {
+            if (isset($ctor->params()[$name])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @param string $jsonPath @param array<string,array> $catalog */
     public static function load(string $jsonPath, TlScheme $scheme): self
     {
         $json = file_get_contents($jsonPath);
@@ -26,24 +53,44 @@ final class MirrorCatalog
         $entries = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
         $entries = (new MirrorCtorSplitter($scheme))->apply($entries);
 
-        return self::fromEntries($entries);
+        $self = new self;
+        $self->schemes = $scheme->types();
+        $self->fromEntriesInto($entries);
+
+        return $self;
     }
 
     public static function fromEntries(array $entries): self
     {
         $self = new self;
-        foreach ($entries as $tfName => $e) {
-            $entry = new MirrorTableEntry($tfName, $e['tl'], $e['ctors'], $e['base'], $e['bools'], $e['children']);
-            $self->tables[$tfName] = $entry;
-            $self->tlIndex[$e['tl']] = $tfName;
-            foreach ($e['ctors'] as $ctor) {
-                $self->ctorIndex[$ctor] = $tfName;
-            }
-            $self->assertEntryInvariants($entry);
-        }
-        $self->assertInvariants();
+        $self->fromEntriesInto($entries);
 
         return $self;
+    }
+
+    /** @param array<string,array> $entries */
+    private function fromEntriesInto(array $entries): void
+    {
+        foreach ($entries as $tfName => $e) {
+            $entry = new MirrorTableEntry(
+                $tfName,
+                $e['tl'],
+                $e['ctors'],
+                $e['base'],
+                $e['bools'],
+                $e['children'],
+                // Optional explicit PK (Cycle 31, second finding). Absent on
+                // every pre-existing entry, so the historical derivation stands.
+                isset($e['key']) ? array_values(array_map('strval', (array) $e['key'])) : null,
+            );
+            $this->tables[$tfName] = $entry;
+            $this->tlIndex[$e['tl']] = $tfName;
+            foreach ($e['ctors'] as $ctor) {
+                $this->ctorIndex[$ctor] = $tfName;
+            }
+            $this->assertEntryInvariants($entry);
+        }
+        $this->assertInvariants();
     }
 
     /** @return list<string> */
@@ -109,6 +156,31 @@ final class MirrorCatalog
         if ($e->ctors === []) {
             throw new MirrorSchemaException("{$e->tfName}: ctors must be non-empty");
         }
+
+        // A declared `key` must be a column the decomposer can actually FILL,
+        // or the write path emits a "keying column missing from payload" clue
+        // and the row never places. That is precisely the failure the explicit
+        // `key` exists to remove, so a key naming neither a base column nor a
+        // constructor parameter is a catalog error, caught at load.
+        if ($e->key !== null) {
+            if ($e->key === []) {
+                throw new MirrorSchemaException("{$e->tfName}: explicit key must name at least one column");
+            }
+            $baseNames = array_column($e->base, 0);
+            foreach ($e->key as $col) {
+                if (in_array($col, $baseNames, true)) {
+                    continue;
+                }
+                if ($this->isCtorParam($e, $col)) {
+                    continue;
+                }
+                throw new MirrorSchemaException(
+                    "{$e->tfName}: explicit key '{$col}' is neither a base column nor a parameter of any "
+                    ."constructor of {$e->tlType} — the write path can never fill it"
+                );
+            }
+        }
+
         foreach ([...$e->base, ...$e->children] as [$name, $shape]) {
             // zero-NULL: ban nullable marker (but 'NOT NULL' is the canonical non-nullable form)
             if (str_contains($shape, 'NULL') && ! str_contains($shape, 'NOT NULL')) {

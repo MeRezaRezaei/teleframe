@@ -137,6 +137,16 @@ final class MirrorTableResolver
      */
     private function deriveKeyColumns(MirrorTableEntry $entry): array
     {
+        // An explicit `key` in the catalog wins outright (Cycle 31, second
+        // finding). The catalog's own invariant calls `base[0]` the table's
+        // identity regardless of its NAME, so a curated table keyed on a real
+        // but un-named identity (`link`, `title`) cannot be recovered by the
+        // name heuristic below — it would fabricate `{singular}_id`, a column
+        // the payload can never fill.
+        if ($entry->key !== null) {
+            return $entry->key;
+        }
+
         if ($entry->base !== []) {
             $first = $entry->base[0];
             if ($first[0] === 'id' || $first[0] === 'peer') {

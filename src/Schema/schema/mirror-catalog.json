@@ -171,6 +171,9 @@
  },
  "tf_business_chat_links": {
   "tl": "BusinessChatLink",
+  "key": [
+   "link"
+  ],
   "ctors": [
    "businessChatLink"
   ],

@@ -111,14 +111,22 @@ final class MirrorCatalogShipsInMigrationsTest extends TestCase
      *
      * Scoped to the tables this cycle closed the gap on. Four PRE-EXISTING
      * catalog tables already ship under the catalog name with a DIFFERENT
-     * primary key than MirrorTableResolver derives — tf_bot_infos
-     * (bot_info_id vs id), tf_business_chat_links (business_chat_link_id vs
-     * link), tf_channel_participants (account_id,user_id vs
-     * account_id,channel_id,user_id) and tf_saved_star_gifts
-     * (saved_star_gift_id vs id). Those are a separate, older divergence with
-     * a different fix (it needs a data-preserving alter on tables hosts have
-     * already populated) and are deliberately not asserted here, because a
-     * green suite must not be bought by widening scope.
+     * primary key than MirrorTableResolver derives. Only one of them was a
+     * key-NAMING bug and is fixed: tf_business_chat_links, where the
+     * resolver fabricated `business_chat_link_id` because the real
+     * constructor param `link` does not end in `_id`. The catalog now
+     * declares `"key": ["link"]` explicitly.
+     *
+     * The other three are NOT naming bugs and no rename or ALTER fixes them,
+     * because the value does not exist on the wire: tf_bot_infos and
+     * tf_saved_star_gifts ship a designer key (`id`, derived from a nested
+     * `StarGift.id` / the bot's `user_id`) while the constructor carries
+     * neither; tf_channel_participants ships a stricter key than the
+     * constructor supplies, needing a `channel_id` that exists only in the
+     * enclosing `channels.channelParticipant.chats` context. Those need
+     * key DERIVATION, not a DDL change, and are pinned by name in
+     * MirrorResolverKeyMatchesShippedDdlTest so the class cannot grow
+     * silently. They are deliberately not asserted as regressions here.
      */
     public function test_gap_tables_ship_with_the_key_the_resolver_writes(): void
     {
