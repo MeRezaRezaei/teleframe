@@ -99,11 +99,27 @@ final class ManifestHistoryTest extends TestCase
             $vault->putChunk($chunk, 'cipher-'.$chunk);
         }
 
-        $vault->putManifest((string) json_encode(self::manifest(7, '2026-09-27T03:00:00+00:00', ['c1', 'c2', 'c3'], [], 3, 300)));
-        $vault->putManifest((string) json_encode(self::manifest(2, '2026-09-25T01:00:00+00:00', ['c1'], [], 1, 100)));
-        $vault->putManifest((string) json_encode(self::manifest(5, '2026-09-26T02:00:00+00:00', ['c1', 'c2'], [], 2, 200)));
+        $vault->putManifest((string) json_encode(self::manifest(7, self::hoursAgo(1), ['c1', 'c2', 'c3'], [], 3, 300)));
+        $vault->putManifest((string) json_encode(self::manifest(2, self::hoursAgo(49), ['c1'], [], 1, 100)));
+        $vault->putManifest((string) json_encode(self::manifest(5, self::hoursAgo(25), ['c1', 'c2'], [], 2, 200)));
 
         return $vault;
+    }
+
+    /**
+     * A timestamp relative to NOW, not a pinned constant.
+     *
+     * These fixtures used to hardcode absolute dates, which made them a time
+     * bomb: the newest generation aged past `teleframe.backup.max_age_hours`
+     * two days later, `status` correctly reported the set as STALE and exited
+     * 1, and two CLI tests went red in CI while passing locally. A fixture
+     * that decays is a fixture that will fail again. The newest generation is
+     * 1h old — inside the 24h bound, so the set reads fresh — while the older
+     * two still span a realistic multi-day gap.
+     */
+    private static function hoursAgo(int $hours): string
+    {
+        return gmdate('c', time() - ($hours * 3600));
     }
 
     // ── ordering, counts, limit ────────────────────────────────────────
@@ -114,7 +130,7 @@ final class ManifestHistoryTest extends TestCase
 
         self::assertSame([7, 5, 2], array_column($rows, 'generation'), 'newest GENERATION first, not newest message');
         self::assertSame(
-            ['2026-09-27T03:00:00+00:00', '2026-09-26T02:00:00+00:00', '2026-09-25T01:00:00+00:00'],
+            [self::hoursAgo(1), self::hoursAgo(25), self::hoursAgo(49)],
             array_column($rows, 'created'),
         );
         self::assertSame([3, 2, 1], array_column($rows, 'files'));
@@ -274,10 +290,10 @@ final class ManifestHistoryTest extends TestCase
 
         $this->artisan('teleframe:backup', ['action' => 'status', '--list' => true])
             ->expectsOutput('history set=default {generations:3}')
-            ->expectsOutput('  gen=7 created=2026-09-27T03:00:00+00:00 files=3 chunks=3 bytes=300 restorable=yes missing_chunks=0')
-            ->expectsOutput('  gen=5 created=2026-09-26T02:00:00+00:00 files=2 chunks=2 bytes=200 restorable=yes missing_chunks=0')
-            ->expectsOutput('  gen=2 created=2026-09-25T01:00:00+00:00 files=1 chunks=1 bytes=100 restorable=yes missing_chunks=0')
-            ->expectsOutput('history-total set=default {generations:3, files:6, chunks:6, bytes:600, oldest_generation:2, oldest_created:2026-09-25T01:00:00+00:00}')
+            ->expectsOutput('  gen=7 created='.self::hoursAgo(1).' files=3 chunks=3 bytes=300 restorable=yes missing_chunks=0')
+            ->expectsOutput('  gen=5 created='.self::hoursAgo(25).' files=2 chunks=2 bytes=200 restorable=yes missing_chunks=0')
+            ->expectsOutput('  gen=2 created='.self::hoursAgo(49).' files=1 chunks=1 bytes=100 restorable=yes missing_chunks=0')
+            ->expectsOutput('history-total set=default {generations:3, files:6, chunks:6, bytes:600, oldest_generation:2, oldest_created:'.self::hoursAgo(49).'}')
             ->expectsOutputToContain('status set=default {files:')
             ->assertExitCode(0);
     }
