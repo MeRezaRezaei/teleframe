@@ -12,7 +12,10 @@ use MeRezaRezaei\Teleframe\Backfill\FetchQueue;
 use MeRezaRezaei\Teleframe\Backfill\MemoryCursorStore;
 use MeRezaRezaei\Teleframe\Core\Exceptions\Rpc\FloodWaitException;
 use MeRezaRezaei\Teleframe\Core\Services\UserAccountScope;
+use MeRezaRezaei\Teleframe\Core\Types\InputUser;
+use MeRezaRezaei\Teleframe\Laravel\MirrorIngesterFactory;
 use RuntimeException;
+use Throwable;
 
 /**
  * artisan teleframe:backfill (plan Phase 3, Task 4): quota-sliced
@@ -92,6 +95,8 @@ final class BackfillCommand extends Command
         }
 
         $scope = $this->resolveScope()($accountId);
+
+        $this->mirrorAccountProfile($accountId, $scope);
 
         if ((bool) $this->option('state')) {
             $this->reportState($scope);
@@ -367,6 +372,65 @@ final class BackfillCommand extends Command
             (int) ($state['date'] ?? 0),
             (int) ($state['seq'] ?? 0),
         ));
+    }
+
+    /**
+     * Mirror the ACCOUNT'S OWN full profile — the live caller of the
+     * RPC-result mirror route.
+     *
+     * Until this call the route was proven and unreachable: the mirror's only
+     * ingest surface was fed by the Redis bus, so it only ever saw updates,
+     * and every constructor Telegram delivers solely as an RPC result shipped
+     * DDL, a model, a write path and no data. `botInfo` is the cleanest
+     * instance — it is never an update's own constructor, it rides
+     * `userFull.bot_info` behind flag 3, so `tf_bot_infos` could not fill from
+     * any update the account could ever receive.
+     *
+     * WHY THIS METHOD AND NOT THE CRAWLED PAGES: a `messages.getHistory` page
+     * carries no constructor the catalog declares as a nested source, so
+     * routing it would be a call that provably writes nothing — a wiring that
+     * changes no behaviour, which is the defect being closed. The account's
+     * OWN full user is the one full-user shape Telegram hands over without an
+     * id (`inputUserSelf`), it is the row the account owns and the mirror has
+     * no other source for, and it costs exactly one request per run.
+     *
+     * WHY IT IS SAFE TO BE AWAITED HERE: the write is keyed on the shipped
+     * `(account_id, id)` primary key, so a re-run overwrites rather than
+     * duplicates, and it runs before the crawl so a throttled or failing
+     * profile fetch costs one request, not the run.
+     *
+     * IT IS OPT-IN BY CONSTRUCTION, twice over. The operator ran the command
+     * at all, and the call only happens for a method
+     * `MirrorResultPolicy` admits — an operator who publishes
+     * `teleframe.mirror.result_methods = []` turns it off without touching
+     * this file. A failure is reported and the crawl proceeds: an auxiliary
+     * profile fetch must not take the history down with it.
+     */
+    private function mirrorAccountProfile(int $accountId, UserAccountScope $scope): void
+    {
+        $mirror = MirrorIngesterFactory::buildResultMirror();
+
+        try {
+            $result = $scope->getFullUser(InputUser::self());
+        } catch (Throwable $e) {
+            $this->warn(sprintf(
+                'mirror: users.getFullUser failed for account=%d (%s) — history crawl continues',
+                $accountId,
+                $e->getMessage(),
+            ));
+
+            return;
+        }
+
+        $written = $mirror('users.getFullUser', $result, $accountId);
+
+        if ($written['mirrored'] && $written['inserted'] > 0) {
+            $this->line(sprintf('mirror account=%d {method:users.getFullUser, inserted:%d}', $accountId, $written['inserted']));
+        }
+
+        foreach ($written['fkClues'] as $clue) {
+            $this->components->warn("mirror FK clue: {$clue}");
+        }
     }
 
     /**

@@ -8,6 +8,7 @@ use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Support\Facades\DB;
 use MeRezaRezaei\Teleframe\Ingest\MirrorResultIngester;
+use MeRezaRezaei\Teleframe\Ingest\MirrorResultPolicy;
 use MeRezaRezaei\Teleframe\Ingest\MirrorUpdateIngester;
 use MeRezaRezaei\Teleframe\Ingest\RoutingEventGateway;
 use MeRezaRezaei\Teleframe\Ingest\SelfOriginatedClassifier;
@@ -141,26 +142,11 @@ final class MirrorIngesterFactory
      * `MirrorResultIngester` built from the identical `$walker` / `$decomposer`
      * / `$writer` triple constructed above. There is no second write path.
      *
-     * NO CALLER YET — stated plainly so this is not mistaken for a shipped
-     * behaviour. As of 2026-09-29 nothing in `src/` invokes this, and the
-     * facades (`TF` / `Teleframe`) do not expose it. The seam and its
-     * catalog declarations are proven by
-     * `tests/Ingest/MirrorResultRoutePlacesRowTest.php`; what is still missing
-     * is a product decision about WHICH methods are mirrored on result, per
-     * account. The three candidate surfaces, none of which is a mechanical
-     * one-line change:
-     *
-     *  - `src/Teleframe/Control/RelayTerminal.php:119` — `RelayContext` already
-     *    carries `public readonly int $accountId` beside the result, so this is
-     *    the cheapest id-wise, but relay is a generic surface and needs a
-     *    method allow-list or it defeats the opt-in property above.
-     *  - `src/Laravel/Console/BackfillCommand.php:214` — already resolves the
-     *    mirror `account_id`, but the payload it fetches is a message-history
-     *    page, which cannot naturally produce `userFull`.
-     *  - `src/Teleframe/Notify/PremiumProbe.php:85` — the only place in `src/`
-     *    that already dials `users.getFullUser`, so it is the cheapest
-     *    end-to-end proof, but its transport is `callable(string, array): array`
-     *    and carries no account id, so the seam would have to widen.
+     * CALLED BY `buildResultMirror()` below, which is the surface hosts and
+     * commands use. This raw route stays ungated on purpose: it is the write
+     * seam, and a caller that has already decided to mirror holds the decision
+     * itself. `tests/Ingest/MirrorResultRoutePlacesRowTest.php` proves the
+     * route against the real catalog and the real shipped migration.
      *
      * @return callable(array<string, mixed>, int): array{inserted: int, fkClues: list<string>}
      */
@@ -182,6 +168,95 @@ final class MirrorIngesterFactory
             $accountId,
             $result,
         );
+    }
+
+    /**
+     * The POLICY-GATED result mirror — the surface a caller actually uses.
+     *
+     * `buildResultRoute()` above writes whatever it is handed, so something
+     * has to say which method's result is worth handing it. That decision is
+     * `MirrorResultPolicy`, and this callable is where it is applied:
+     * `callable(string $method, array $result, int $accountId): array` returns
+     * `{mirrored: bool, inserted: int, fkClues: list<string>}` and writes
+     * nothing at all for a method the operator has not admitted.
+     *
+     * WHY THE CALLER STILL SUPPLIES THE ACCOUNT: the transport cannot. The
+     * mirror's scoping key is the account the result was fetched FOR, and
+     * `dispatch()` calls `user()` with no arguments
+     * (`TeleframeClient::dispatch`, line 68) — an always-on route inside the
+     * client would have no account to scope rows with, and would write for
+     * every method the operator ever calls. The account stays a parameter.
+     *
+     * WHY NOT THE THREE SURFACES PREVIOUSLY SURVEYED: the relay terminal
+     * (`src/Teleframe/Control/RelayTerminal.php:119`) and its
+     * `RelayContext` do carry an account id, but they are RELAY files — never
+     * edited for this — and a relay is a generic pass-through whose callers
+     * include the notify premium probe and a web client; mirroring there would
+     * key off traffic rather than off an operator's decision.
+     * `PremiumProbe` (`src/Teleframe/Notify/PremiumProbe.php:85`) does dial
+     * `users.getFullUser`, but its transport is
+     * `callable(string, array): array` with no account id, and it probes
+     * arbitrary third-party user ids on the notify send path: mirroring there
+     * writes rows for users the operator never named, on the hot path, and
+     * swallows the failure by contract. `BackfillCommand` was rejected for
+     * fetching a message-history page — correct as far as the PAGE goes, and
+     * the page still is not the route's caller; what became the caller is the
+     * account-profile fetch that command makes anyway, below.
+     *
+     * Provenance: policy default list in `MirrorResultPolicy::DEFAULT_METHODS`;
+     * operator override key `teleframe.mirror.result_methods`; the live caller
+     * is `src/Laravel/Console/BackfillCommand.php::mirrorAccountProfile()`.
+     *
+     * @return callable(string, array<string, mixed>, int): array{mirrored: bool, inserted: int, fkClues: list<string>}
+     */
+    public static function buildResultMirror(): callable
+    {
+        $route = self::buildResultRoute();
+        $policy = self::resultPolicy();
+
+        return static function (string $method, array $result, int $accountId) use ($route, $policy): array {
+            if (! $policy->mirrors($method)) {
+                // Not admitted: the result is dropped whole, loudly in shape
+                // (mirrored=false) rather than by throwing, because a caller
+                // mirroring several methods must not lose the run over one.
+                return ['mirrored' => false, 'inserted' => 0, 'fkClues' => []];
+            }
+
+            $written = $route($result, $accountId);
+
+            return [
+                'mirrored' => true,
+                'inserted' => $written['inserted'],
+                'fkClues' => $written['fkClues'],
+            ];
+        };
+    }
+
+    /**
+     * The operator's admission list, read from `teleframe.mirror.result_methods`.
+     *
+     * The key is deliberately NOT added to the shipped `teleframe.php`: an
+     * operator who wants to narrow or widen the list publishes the config and
+     * adds the key, and a host that has not touched it gets the catalog-derived
+     * default. A missing key and a null key both fall back — the mirror must
+     * never be left with no policy because a config file forgot a line.
+     */
+    private static function resultPolicy(): MirrorResultPolicy
+    {
+        $configured = config('teleframe.mirror.result_methods');
+
+        if (! is_array($configured)) {
+            return MirrorResultPolicy::default();
+        }
+
+        $methods = [];
+        foreach ($configured as $method) {
+            if (is_string($method)) {
+                $methods[] = $method;
+            }
+        }
+
+        return MirrorResultPolicy::admitting($methods);
     }
 
     /**
