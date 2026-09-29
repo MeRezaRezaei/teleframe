@@ -2144,3 +2144,79 @@ consultation of `MethodRegistry::unsupportedReason()` — a change in
 symmetry at the price of a loader rule and two frozen counts, for eight
 constructors nothing in this repo builds. Take (A) the day a host actually
 needs `invokeWithBusinessConnection`, not before.
+
+## Cycle 28 — FRICTION CYCLE: what the audits found after the first-release pass (2026-09-27)
+
+The operator's directive, in intent: *"start the friction cycle … as many
+subagents nested as possible … full speed and power."*
+
+### A note on how this cycle actually ran, because it is itself the finding
+
+A ten-wide audit wave was dispatched, one per surface, each told to nest its
+own subagents. The fleet died three times in a single session — twice because
+the codeg server was restarted underneath it, and once because a provider
+capacity error paused the goal. Every cancel cascaded to siblings, so
+recovering meant re-dispatching, and by the fourth attempt the marginal value of
+a subagent had collapsed to near zero while its cost stayed constant.
+
+So the work moved into this context. That is the honest record, and it is worth
+keeping: **the anti-stop goal is what survived.** It is written to a durable
+store and re-asserted at every boundary, which is precisely why the loop kept
+going when the executor did not. A goal that lives only in a running agent is a
+stop condition waiting for the next crash.
+
+### What the surviving checks found
+
+**A host's failing event listener was disappearing without a trace.** All four
+Telegram event dispatchers — `TelegramUpdateReceived`, `GapDetected`,
+`Resynced`, `SessionRevoked` — ended with an empty `catch (\Throwable) {}`. The
+swallow is *correct*: these are raised inside the MTProto read loop and the
+webhook controller, where a throwing listener would stop the connection, or turn
+a delivered webhook into a non-200 — and Telegram retries a non-200, so one
+broken listener would redeliver the same update forever. Failing loudly there
+would have been the bug. But the swallow was *total*: a host whose listener
+threw got no exception, no log, no signal, and the account simply looked asleep.
+A handler that stopped running was indistinguishable from a Telegram account
+that went quiet, and the only way to tell them apart was to read source. This is
+the same shape fixed in three other places in Cycle 26, and it was the fourth.
+The four now share one concern, because four copies of the same empty catch is
+how the gap became invisible in the first place.
+
+**Every ingest worker claimed the same consumer name.** `StreamSchema::CONSUMER`
+is the literal `ingest-1`, used for all three reads. The docblock described the
+fallback as "reclaim for same-name orphans" — the design assumed one process,
+and a fleet inherited that assumption silently. A Redis group tracks its pending
+list *per consumer name*, so two workers corrupt each other twice over: B's
+"read my own pending" pass returns what A was delivered but has not acked, so
+the same update is stored twice and `UpdateStored` fires twice into listeners
+that are not idempotent; and `XAUTOCLAIM` sweeps the whole group, so a worker
+that is merely *slow* gets robbed of its in-flight work. The name is now per
+instance, with a static counter so the guarantee holds even for two consumers in
+one process. The frozen base stays the prefix, so ops tooling still finds it.
+
+### The rule this cycle confirmed, twice, against myself
+
+Both fixes were written, and on both occasions the first test **passed with the
+bug still present**. The event test asserted a real log line, but the fleet test
+delivered through a hard-coded `'worker-a'` string that bypassed the consumer's
+own name, so it proved nothing about the default. Both were caught only by
+explicitly restoring the pre-fix behaviour and watching the suite go red
+(2 failures, then 3). A test that cannot fail when the defect returns is not a
+test; it is a comment that costs a process to run.
+
+And one suspected bug turned out **not** to exist: the backfill cursor is
+advanced only after `$onBatch` returns, so a crash re-fetches a page rather than
+skipping it — no permanent loss. Checking cost one read; assuming would have
+cost a wrong fix to a data-critical path.
+
+### Open, unstarted (the audit wave that died)
+
+Ten surfaces were queued and never audited. These are the honest remainder, and
+they are unverified rather than clean: the Bot HTTP API and Mini App auth
+(notably whether `initData`'s hash is recomputed server-side and its `auth_date`
+checked for freshness); Passport/KYC; the full dashboard route table and whether
+every mutating route carries auth and every `{id}` route a scoping check; the
+console commands for the "reports success, did nothing" class; the database layer
+across MySQL/Postgres/SQLite; the raw MTProto wire (short reads, IV rotation,
+unbounded `while(true)`, CONNECT status parsing); Store chunking at real volumes;
+and the remaining ingest/supervisor/backfill surfaces.
