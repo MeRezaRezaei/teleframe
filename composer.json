@@ -86,6 +86,7 @@
         "stan": "phpstan.phar analyse -c phpstan.neon.dist",
         "smoke": "php bin/standalone-smoke.php",
         "guard": "@php bin/scan-credentials.php",
+        "reap": "@php bin/reap-orphan-tests.php",
         "verify": [
             "@guard",
             "@test",
