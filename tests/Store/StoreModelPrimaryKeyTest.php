@@ -6,7 +6,6 @@ namespace MeRezaRezaei\Teleframe\Tests\Store;
 
 use Illuminate\Database\Capsule\Manager as Capsule;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Schema\Blueprint;
 use MeRezaRezaei\Teleframe\Store\Index\Models\TfStoreBucket;
 use MeRezaRezaei\Teleframe\Store\Index\Models\TfStoreMedia;
 use MeRezaRezaei\Teleframe\Store\Index\Models\TfStoreObject;
@@ -15,7 +14,7 @@ use RuntimeException;
 
 /**
  * The three composite-key store truth models through REAL Eloquent
- * (sqlite in-memory, schema transcribed from the shipped migration
+ * (sqlite in-memory, schema produced by EXECUTING the shipped migration
  * 2026_09_20_000100 — composite $table->primary([...]) on all three
  * tables, plus the (account_id, bucket) foreign key).
  *
@@ -43,62 +42,17 @@ final class StoreModelPrimaryKeyTest extends TestCase
 
     /**
      * Boot Eloquent on a real sqlite database carrying the shipped DDL.
+     *
+     * The schema is produced by EXECUTING
+     * 2026_09_20_000100_create_tf_store_tables.php, never transcribed here:
+     * a second hand-typed copy of the DDL is the disease, the derived schema
+     * is the cure. Foreign-key enforcement is switched on here (sqlite
+     * defaults it off) because these tests assert the composite FK is live.
      */
     private static function withStoreTables(callable $fn): void
     {
-        $capsule = new Capsule;
-        $capsule->addConnection(['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '']);
-        $capsule->setAsGlobal();
-        $capsule->bootEloquent();
+        $capsule = ShippedStoreSchema::capsule();
         $capsule->getConnection()->statement('PRAGMA foreign_keys = ON');
-
-        $schema = $capsule->schema();
-
-        $schema->create('tf_store_buckets', function (Blueprint $t): void {
-            $t->unsignedBigInteger('account_id');
-            $t->string('bucket', 255);
-            $t->string('kind', 16);
-            $t->bigInteger('channel_id');
-            $t->bigInteger('access_hash');
-            $t->integer('created_at_unix');
-            $t->primary(['account_id', 'bucket']);
-        });
-
-        $schema->create('tf_store_objects', function (Blueprint $t): void {
-            $t->unsignedBigInteger('account_id');
-            $t->string('bucket', 255);
-            $t->string('name', 255);
-            $t->string('mode', 16);
-            $t->bigInteger('size');
-            $t->text('chunks');
-            $t->text('metadata');
-            $t->integer('created_at_unix');
-            $t->integer('updated_at_unix');
-            $t->primary(['account_id', 'bucket', 'name']);
-            $t->foreign(['account_id', 'bucket'])
-                ->references(['account_id', 'bucket'])
-                ->on('tf_store_buckets')
-                ->onDelete('cascade');
-        });
-
-        $schema->create('tf_store_media', function (Blueprint $t): void {
-            $t->unsignedBigInteger('account_id');
-            $t->string('bucket', 255);
-            $t->bigInteger('msg_id');
-            $t->string('media_type', 32);
-            $t->bigInteger('doc_id');
-            $t->bigInteger('access_hash');
-            $t->text('file_reference');
-            $t->bigInteger('size');
-            $t->string('mime', 191);
-            $t->string('content_sha256', 64)->nullable();
-            $t->integer('indexed_at_unix');
-            $t->primary(['account_id', 'bucket', 'msg_id']);
-            $t->foreign(['account_id', 'bucket'])
-                ->references(['account_id', 'bucket'])
-                ->on('tf_store_buckets')
-                ->onDelete('cascade');
-        });
 
         $fn($capsule);
     }

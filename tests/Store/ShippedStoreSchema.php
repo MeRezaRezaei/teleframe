@@ -35,6 +35,10 @@ use RuntimeException;
  * application and the global container are captured and restored by the
  * caller through `restoreFacadeApplication()`.
  *
+ * `capsuleFor()` is the general form and is deliberately not store-specific:
+ * the same disease bit the ingest suite too, so any suite that needs a
+ * shipped table names the migration FILE and transcribes nothing.
+ *
  * Provenance: src/Laravel/Migrations/2026_09_20_000100_create_tf_store_tables.php
  * (tf_store_buckets / tf_store_objects / tf_store_media, composite primary
  * keys, composite FK to tf_store_buckets).
@@ -47,7 +51,7 @@ final class ShippedStoreSchema
     private const MIGRATION = __DIR__.'/../../src/Laravel/Migrations/2026_09_20_000100_create_tf_store_tables.php';
 
     /**
-     * Boot an in-memory sqlite Capsule whose schema IS the shipped DDL.
+     * Boot an in-memory sqlite Capsule whose schema IS the shipped store DDL.
      *
      * Foreign-key enforcement is left OFF (sqlite defaults to off) because
      * the migration declares composite foreign keys; whether a test wants
@@ -59,10 +63,36 @@ final class ShippedStoreSchema
      */
     public static function capsule(): Capsule
     {
-        $path = self::MIGRATION;
+        return self::capsuleFor(self::MIGRATION);
+    }
 
-        if (! is_file($path)) {
-            throw new RuntimeException("shipped store migration not found at {$path}");
+    /**
+     * Boot an in-memory sqlite Capsule whose schema is produced by EXECUTING
+     * the given shipped migration files, in order.
+     *
+     * This is the general form of the same idea, and it exists because the
+     * disease is not store-specific: a test that re-types a migration's
+     * columns is a second copy of the DDL and a second copy silently drifts.
+     * The ingest suite proved it — it hand-built tf_users with three boolean
+     * columns (the shipped table has thirty-one) and tf_dialogs with a
+     * `top_message_id` column that does not exist (the shipped column is
+     * `top_message`), which is how `DialogQuery::ordered()` shipped a
+     * guaranteed SQL error behind a green test.
+     *
+     * The migration FILENAME is the only thing a caller names. Nothing about
+     * the table shape is repeated at the call site, so there is no second
+     * copy left to forget.
+     *
+     * @param  list<string>  $migrations  absolute paths to shipped migration files, in apply order
+     *
+     * @return Capsule the booted capsule, carrying whatever the migrations created
+     *
+     * @throws RuntimeException when a migration file is missing or returns a non-migration
+     */
+    public static function capsuleFor(string ...$migrations): Capsule
+    {
+        if ($migrations === []) {
+            throw new RuntimeException('capsuleFor() needs at least one migration file');
         }
 
         $capsule = new Capsule;
@@ -78,17 +108,23 @@ final class ShippedStoreSchema
         Facade::setFacadeApplication($app);
         Facade::clearResolvedInstances();
 
-        try {
-            $migration = require $path;
-        } catch (TelegramException $e) {
-            throw new RuntimeException('store migration failed to load', 0, $e);
-        }
+        foreach ($migrations as $path) {
+            if (! is_file($path)) {
+                throw new RuntimeException("shipped migration not found at {$path}");
+            }
 
-        if (! is_object($migration) || ! method_exists($migration, 'up')) {
-            throw new RuntimeException('store migration file did not return a migration object');
-        }
+            try {
+                $migration = require $path;
+            } catch (TelegramException $e) {
+                throw new RuntimeException("migration {$path} failed to load", 0, $e);
+            }
 
-        $migration->up();
+            if (! is_object($migration) || ! method_exists($migration, 'up')) {
+                throw new RuntimeException("migration {$path} did not return a migration object");
+            }
+
+            $migration->up();
+        }
 
         return $capsule;
     }

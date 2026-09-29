@@ -5,9 +5,7 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Tests\Control;
 
 use Illuminate\Console\View\Components\Factory as ConsoleComponentsFactory;
-use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use MeRezaRezaei\Teleframe\AccountLifecycle\AccountAdded;
 use MeRezaRezaei\Teleframe\AccountLifecycle\AccountRemoved;
 use MeRezaRezaei\Teleframe\AccountLifecycle\BotAdded;
@@ -75,19 +73,15 @@ final class DaemonAutoRegistrationTest extends TestbenchTestCase
             '--realpath' => true,
         ])->assertExitCode(0);
 
-        // The tg_update_routing curated migration is deleted from this working
-        // tree (pre-existing) — build the settings schema inline instead.
-        Schema::create('tg_update_routing', function (Blueprint $table) {
-            $table->id();
-            $table->unsignedBigInteger('account_id');
-            $table->unsignedTinyInteger('peer_type');
-            $table->unsignedBigInteger('peer_id');
-            $table->string('mode', 32)->default('act_on');
-            $table->unsignedTinyInteger('priority')->default(0);
-            $table->timestamps();
-            $table->unique(['account_id', 'peer_type', 'peer_id']);
-            $table->index('account_id');
-        });
+        // The routing table is the SHIPPED migration, executed — not
+        // transcribed. A hand-typed copy had already drifted from it (a
+        // single-column account_id index instead of (account_id, mode), and
+        // an unsigned peer_id where the shipped DDL is deliberately signed
+        // so negative Telegram channel ids are not rejected on MySQL).
+        $this->artisan('migrate', [
+            '--path' => dirname(__DIR__, 2).'/src/Laravel/Migrations/2026_09_14_000001_create_tg_update_routing_table.php',
+            '--realpath' => true,
+        ])->assertExitCode(0);
 
         // Stable account 1 lives in the registry at boot; raw insert so the
         // lifecycle observer is never involved in this test's event stream.

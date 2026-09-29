@@ -24,17 +24,19 @@ final class DialogQuery extends Builder
     }
 
     /**
-     * Pinned dialogs first, then by top_message_id descending.
+     * Pinned dialogs first, then by top_message descending.
      *
-     * The column is `pinned`, not `is_pinned` — see the 2026_09_14_200004
-     * schema. The old spelling was a guaranteed SQL error on every call, and
-     * nothing caught it because this whole class is untested.
+     * The columns are `pinned` and `top_message` — see the shipped
+     * 2026_09_14_200004 migration. The old spellings (`is_pinned`,
+     * `top_message_id`) were not columns at all, and sqlite resolves an
+     * unknown column in ORDER BY as a constant, so the ordering silently
+     * degraded to row order instead of raising.
      */
     public function ordered(): self
     {
         /** @var self $builder */
         $builder = $this->orderByDesc('pinned')
-            ->orderByDesc('top_message_id');
+            ->orderByDesc('top_message');
 
         return $builder;
     }
