@@ -458,6 +458,9 @@ final class BackfillCommand extends Command
         foreach ($written['fkClues'] as $clue) {
             $this->components->warn("mirror FK clue: {$clue}");
         }
+        foreach ($written['unmappedClues'] as $clue) {
+            $this->components->warn("mirror unmapped field: {$clue}");
+        }
     }
 
     /**
@@ -544,6 +547,9 @@ final class BackfillCommand extends Command
 
             foreach ($written['fkClues'] as $clue) {
                 $this->components->warn("mirror FK clue: {$clue}");
+            }
+            foreach ($written['unmappedClues'] as $clue) {
+                $this->components->warn("mirror unmapped field: {$clue}");
             }
         }
     }

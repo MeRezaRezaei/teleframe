@@ -74,12 +74,13 @@ final class MirrorResultIngester
      *
      * @param  int  $accountId  the account the result was fetched FOR — the mirror's scoping key
      * @param  array<string, mixed>  $result  the decoded RPC result, exactly as the transport returned it
-     * @return array{inserted: int, fkClues: list<string>}
+     * @return array{inserted: int, fkClues: list<string>, unmappedClues: list<string>}
      */
     public function ingest(ConnectionInterface $db, int $accountId, array $result): array
     {
         $inserted = 0;
         $clues = [];
+        $unmapped = [];
 
         foreach ($this->walker->collect($result) as $fact) {
             $decomposed = $this->decomposer->decompose($fact['table'], $accountId, $fact['payload']);
@@ -92,8 +93,9 @@ final class MirrorResultIngester
             $written = $this->writer->write($db, $decomposed['rows']);
             $inserted += $written['inserted'];
             $clues = [...$clues, ...$written['fkClues']];
+            $unmapped = [...$unmapped, ...$written['unmappedClues']];
         }
 
-        return ['inserted' => $inserted, 'fkClues' => $clues];
+        return ['inserted' => $inserted, 'fkClues' => $clues, 'unmappedClues' => $unmapped];
     }
 }

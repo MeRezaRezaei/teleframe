@@ -48,6 +48,7 @@ final class MirrorUpdateIngester
      *     inserted: int,
      *     clues: list<string>,
      *     fkClues: list<string>,
+     *     unmappedClues: list<string>,
      *     emitted: bool,
      * }
      */
@@ -75,6 +76,7 @@ final class MirrorUpdateIngester
             'inserted' => $write['inserted'],
             'clues' => $fact['clues'],
             'fkClues' => $write['fkClues'],
+            'unmappedClues' => $write['unmappedClues'],
             'emitted' => $emitted,
         ];
     }

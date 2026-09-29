@@ -104,6 +104,7 @@ final class IngestGateCommand extends Command
                 ['inserted', $report['inserted']],
                 ['clues', count($report['clues'])],
                 ['fk clues', count($report['fkClues'])],
+                ['unmapped fields', count($report['unmappedClues'])],
             ],
         );
 
@@ -112,6 +113,12 @@ final class IngestGateCommand extends Command
         }
         foreach ($report['fkClues'] as $clue) {
             $this->warn("  FK clue: {$clue}");
+        }
+        foreach ($report['unmappedClues'] as $clue) {
+            // Reported, never a failure: the shipped DDL does not model this
+            // TL field. The fact is a modelling gap in the schema, not a
+            // broken ingest path, so it must not be conflated with FK clues.
+            $this->warn("  unmapped field: {$clue}");
         }
 
         if ($report['fkClues'] !== []) {

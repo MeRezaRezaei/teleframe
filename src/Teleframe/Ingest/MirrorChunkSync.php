@@ -44,6 +44,7 @@ final class MirrorChunkSync
      *     inserted: int,
      *     clues: list<string>,
      *     fkClues: list<string>,
+     *     unmappedClues: list<string>,
      * }
      */
     public function sync(ConnectionInterface $db, int $accountId, ChunkFetcher $fetcher, ?array $priorState = null): array
@@ -60,6 +61,7 @@ final class MirrorChunkSync
             'inserted' => $write['inserted'],
             'clues' => $factRows['clues'],
             'fkClues' => $write['fkClues'],
+            'unmappedClues' => $write['unmappedClues'],
         ];
     }
 }
