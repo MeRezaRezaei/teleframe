@@ -231,6 +231,11 @@ final class RecordingRedis implements RedisConnectionContract
         return $this->inner->xrange($stream, $start, $end, $count);
     }
 
+    public function xrevrange(string $stream, string $end, string $start, int $count = 100): array
+    {
+        return $this->inner->xrevrange($stream, $end, $start, $count);
+    }
+
     public function xdel(string $stream, array $ids): int
     {
         return $this->inner->xdel($stream, $ids);

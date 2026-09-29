@@ -290,6 +290,11 @@ final class AccountLifecycleObserverTest extends TestbenchTestCase
                 return [];
             }
 
+            public function xrevrange(string $stream, string $end, string $start, int $count = 100): array
+            {
+                return [];
+            }
+
             public function xdel(string $stream, array $ids): int
             {
                 return 0;
