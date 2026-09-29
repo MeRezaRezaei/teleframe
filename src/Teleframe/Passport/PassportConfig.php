@@ -122,12 +122,6 @@ final class PassportConfig
         return (string) $this->config['user_lookup'];
     }
 
-    /** Field used for 'field' lookup (email by default — wave 2). */
-    public function userLookupField(): string
-    {
-        return (string) $this->config['user_lookup_field'];
-    }
-
     /** Optional SRP/2FA re-confirm gate (G5 — default off, seam only). */
     public function requirePasswordConfirmation(): bool
     {
@@ -404,7 +398,6 @@ final class PassportConfig
             'nonce_store' => '',
             'allowed_types' => ['personal_details', 'email', 'phone'],
             'user_lookup' => 'session',
-            'user_lookup_field' => 'email',
             'require_password_confirmation' => false,
             // The three keys the Laravel provider reads but this class never
             // exposed: a plain-PHP host building `new PassportConfig([...])`

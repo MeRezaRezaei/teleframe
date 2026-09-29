@@ -82,7 +82,14 @@ return [
     /* Identity resolution: 'session' (default — the nonce-issued userId) |
        'field' (wave 2 — email/phone lookup). */
     'user_lookup' => (string) env('TELEFRAME_PASSPORT_USER_LOOKUP', 'session'),
-    'user_lookup_field' => (string) env('TELEFRAME_PASSPORT_USER_LOOKUP_FIELD', 'email'),
+
+    /* Which claim 'field' mode binds to is INFERRED, not configured: the
+       resolver uses whichever the decrypted payload carries — `email` against
+       email_column, `phone` against phone_column — and refuses a payload
+       carrying both, because evidence that disagrees with itself is not
+       evidence. There is deliberately no user_lookup_field key: it was read and
+       discarded, so setting it changed nothing and said nothing. */
+
 
     /*
     | Field mode binds a login to a CLAIM inside the decrypted payload (an

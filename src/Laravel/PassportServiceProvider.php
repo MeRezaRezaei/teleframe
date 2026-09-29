@@ -208,8 +208,17 @@ final class PassportServiceProvider extends ServiceProvider
                 }
 
                 $userClass = (string) ($config->get('auth.providers.users.model') ?? '');
-                $field = (string) ($config->get('teleframe.passport.user_lookup_field') ?? 'email');
 
+                // teleframe.passport.user_lookup_field used to be read into
+                // $field HERE and then never passed on, so a host that set it to
+                // `phone` silently got email matching and no warning. The
+                // resolver does not take a field: it INFERS one from whichever
+                // claim the decrypted payload actually carries (email, or
+                // phone, and it refuses a payload carrying both), and each is
+                // compared against its own configured column. The key is
+                // therefore removed rather than wired, because inventing a
+                // restriction the design never had would be a behaviour change
+                // dressed as a fix.
                 return new FieldIdentityResolver(
                     userClass: $userClass,
                     emailColumn: (string) ($config->get('teleframe.passport.email_column') ?? 'email'),

@@ -145,8 +145,8 @@ final class DeclaredKeyCoverageTest extends TestCase
      */
     public function test_the_registry_still_covers_the_whole_declared_surface(): void
     {
-        self::assertCount(163, ConfigKeyRegistry::declaredKeys());
-        self::assertCount(153, ConfigKeyRegistry::READ);
+        self::assertCount(162, ConfigKeyRegistry::declaredKeys());
+        self::assertCount(152, ConfigKeyRegistry::READ);
         self::assertCount(5, ConfigKeyRegistry::DEAD);
         self::assertCount(0, ConfigKeyRegistry::READ_BUT_IGNORED);
         self::assertCount(5, ConfigKeyRegistry::READ_CONDITIONAL);

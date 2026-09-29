@@ -40,15 +40,27 @@ final class TlUserBinding extends Model
 {
     protected $table = 'tl_user_bindings';
 
-    /** @var list<string> */
+    /**
+     * The columns a caller may set.
+     *
+     * `passport_fields` and `passport_verified_at` are DELIBERATELY ABSENT.
+     * They are provenance — the record that a verification happened, written
+     * only by the server after a completed chain — and they were listed here,
+     * which made a host's `TlUserBinding::create($request->all())` enough to
+     * assert its own verification. Nothing in this package mass-assigns a
+     * binding, so the hole was latent rather than live, but latent holes in
+     * `$fillable` are the kind a host activates with ordinary admin CRUD and
+     * never notices. Provenance is written through the named method below, not
+     * through a fill.
+     *
+     * @var list<string>
+     */
     protected $fillable = [
         'user_type',
         'user_id',
         'tl_user_id',
         'account_id',
         'contact_lost',
-        'passport_fields',
-        'passport_verified_at',
     ];
 
     /** @var array<string, string> */

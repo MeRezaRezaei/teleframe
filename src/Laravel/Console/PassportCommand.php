@@ -92,7 +92,10 @@ final class PassportCommand extends Command
         $this->info('tenant account id: '.($values->primaryAccountId() === null ? '(unset → Identity primary-account rule)' : (string) $values->primaryAccountId()));
         $this->info('nonce TTL: '.$values->nonceTtl().'s'.($values->nonceStore() === '' ? ' (memory registry)' : ' (PSR-16 store: '.$values->nonceStore().')'));
         $this->info('allowed types: '.implode(', ', $values->allowedTypes()));
-        $this->info('user lookup: '.$values->userLookup().' (field: '.$values->userLookupField().')');
+        // No field is printed because none is configured: in 'field' mode the
+        // claim is INFERRED from the payload, and the console claiming to show a
+        // field that nothing reads is worse than saying nothing.
+        $this->info('user lookup: '.$values->userLookup().' (claim inferred from the payload)');
         $this->info('2FA confirm: '.($values->requirePasswordConfirmation() ? 'required' : 'off'));
         $this->table(['seam', 'resolved'], $this->seamRows());
 

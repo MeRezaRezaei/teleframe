@@ -416,7 +416,6 @@ final class PassportCommandTest extends TestCase
         self::assertSame('', $values->nonceStore());
         self::assertSame(['personal_details', 'email', 'phone'], $values->allowedTypes());
         self::assertSame('session', $values->userLookup());
-        self::assertSame('email', $values->userLookupField());
         self::assertFalse($values->requirePasswordConfirmation());
     }
 }

@@ -37,7 +37,6 @@ final class PassportConfigConfigParityTest extends TestCase
         'nonce_store',
         'allowed_types',
         'user_lookup',
-        'user_lookup_field',
         'require_password_confirmation',
         'require_verified',
         'email_column',

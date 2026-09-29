@@ -154,7 +154,6 @@ final class ConfigKeyRegistry
         'teleframe.passport.success_redirect',
         'teleframe.passport.unknown_user',
         'teleframe.passport.user_lookup',
-        'teleframe.passport.user_lookup_field',
         'teleframe.primary_account_id',
         'teleframe.realtime.apikey',
         'teleframe.realtime.secret',
