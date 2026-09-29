@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Laravel;
 
 use Illuminate\Contracts\Events\Dispatcher;
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Support\Facades\DB;
 use MeRezaRezaei\Teleframe\Ingest\MirrorUpdateIngester;
 use MeRezaRezaei\Teleframe\Ingest\RoutingEventGateway;
@@ -16,6 +17,7 @@ use MeRezaRezaei\Teleframe\Schema\Generator\TlParser;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorCatalog;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorFactDecomposer;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorFactWriter;
+use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorNestedSourceWalker;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver;
 use Psr\SimpleCache\CacheInterface;
 
@@ -52,19 +54,37 @@ final class MirrorIngesterFactory
         $catalog = MirrorCatalog::load($catalogPath, $scheme);
         $resolver = new MirrorTableResolver($catalog, $scheme);
         $router = new UpdateRouter(DB::connection(), $routingCache);
+        $decomposer = new MirrorFactDecomposer($resolver, $catalog);
+        $writer = new MirrorFactWriter;
+        $walker = new MirrorNestedSourceWalker($catalog);
 
         $ingester = new MirrorUpdateIngester(
-            new MirrorFactDecomposer($resolver, $catalog),
-            new MirrorFactWriter,
+            $decomposer,
+            $writer,
             new SelfOriginatedClassifier($router, $sends),
             new RoutingEventGateway($router, $events),
         );
 
-        return static function (array $update, int $accountId) use ($ingester, $catalog, $resolver): void {
+        return static function (array $update, int $accountId) use ($ingester, $catalog, $resolver, $decomposer, $writer, $walker): void {
             $payload = self::unwrapUpdate($update);
 
             $ctor = (string) ($payload['_'] ?? '');
             $entry = $ctor === '' ? null : $catalog->tableForCtor($ctor);
+
+            // Declared NESTED SOURCES: tables the catalog says are filled from a
+            // field of another constructor, which top-level ctor routing can
+            // never reach. Collected and written BEFORE the top-level
+            // early-return, because an update carrying only a nested fact
+            // (`updateChannelParticipant` has no mirror table of its own) would
+            // otherwise be dropped whole.
+            self::ingestNestedSources(
+                $writer,
+                $decomposer,
+                DB::connection(),
+                $accountId,
+                $walker->collect($update),
+            );
+
             if ($entry === null) {
                 return; // no mirror table for this constructor — nothing to store
             }
@@ -136,6 +156,34 @@ final class MirrorIngesterFactory
         }
 
         return $payload;
+    }
+
+    /**
+     * Decompose and write the facts a payload carries NESTED, per the catalog's
+     * declared `sources`.
+     *
+     * A nested fact is a fact, not an update: it is stored (row existence = fact
+     * existence) but it never routes or emits `UpdateStored` — there is no peer
+     * routing decision and no app event owed for a value that arrived inside
+     * somebody else's constructor. FK/NOT NULL failures surface as the same
+     * clue strings the top-level path emits; they are not swallowed.
+     *
+     * @param  list<array{table: string, payload: array<string, mixed>}>  $facts
+     */
+    private static function ingestNestedSources(
+        MirrorFactWriter $writer,
+        MirrorFactDecomposer $decomposer,
+        ConnectionInterface $db,
+        int $accountId,
+        array $facts,
+    ): void {
+        foreach ($facts as $fact) {
+            $fact_rows = $decomposer->decompose($fact['table'], $accountId, $fact['payload']);
+            if ($fact_rows['rows'] === []) {
+                continue;
+            }
+            $writer->write($db, $fact_rows['rows']);
+        }
     }
 
     /**

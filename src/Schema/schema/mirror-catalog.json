@@ -245,7 +245,31 @@
    "channelParticipantBanned",
    "channelParticipantLeft"
   ],
+  "sources": [
+   {
+    "ctor": "updateChannelParticipant",
+    "field": "new_participant",
+    "context": [
+     "channel_id"
+    ]
+   },
+   {
+    "ctor": "updateChannelParticipant",
+    "field": "prev_participant",
+    "context": [
+     "channel_id"
+    ]
+   }
+  ],
+  "key": [
+   "channel_id",
+   "user_id"
+  ],
   "base": [
+   [
+    "channel_id",
+    "BIGINT NOT NULL"
+   ],
    [
     "user_id",
     "BIGINT NOT NULL"

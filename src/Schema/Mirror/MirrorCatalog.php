@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Schema\Mirror;
 
+use MeRezaRezaei\Teleframe\Schema\Generator\Model\TlParam;
 use MeRezaRezaei\Teleframe\Schema\Generator\Model\TlScheme;
 
 final class MirrorCatalog
@@ -16,6 +17,24 @@ final class MirrorCatalog
 
     /** @var array<string, string> tl constructor => tf table */
     private array $ctorIndex = [];
+
+    /**
+     * Declared nested sources resolved against the scheme, indexed by the
+     * PARENT CONSTRUCTOR that carries them: parent ctor name => list of
+     * sources. This is the walk map — an entry only exists because a catalog
+     * author declared it, so the walker visits declared edges and nothing else.
+     *
+     * @var array<string, list<MirrorNestedSource>>
+     */
+    private array $nestedSourcesByParentCtor = [];
+
+    /**
+     * Memoised ctor name => named params, so the walker's wrapper descent does
+     * not re-scan the whole scheme per node.
+     *
+     * @var array<string, array<string, TlParam>>
+     */
+    private array $ctorParams = [];
 
     /**
      * TL types by name, retained so an entry's explicit `key` can be checked
@@ -154,6 +173,9 @@ final class MirrorCatalog
                 // Optional expressed key derivation: key column => payload
                 // dot-path that supplies it (2026-09-29).
                 isset($e['keyFrom']) ? array_map('strval', (array) $e['keyFrom']) : null,
+                // Optional nested-source declarations: the parent TL type and
+                // wire field this table is really filled from (2026-09-29).
+                isset($e['sources']) ? self::readSources($e['sources']) : null,
             );
             $this->tables[$tfName] = $entry;
             $this->tlIndex[$e['tl']] = $tfName;
@@ -274,6 +296,8 @@ final class MirrorCatalog
             $this->assertDerivable($e, $col, $path);
         }
 
+        $this->assertNestedSources($e);
+
         foreach ([...$e->base, ...$e->children] as [$name, $shape]) {
             // zero-NULL: ban nullable marker (but 'NOT NULL' is the canonical non-nullable form)
             if (str_contains($shape, 'NULL') && ! str_contains($shape, 'NOT NULL')) {
@@ -285,5 +309,262 @@ final class MirrorCatalog
                 }
             }
         }
+    }
+
+    /**
+     * Validate every declared nested source against the TL scheme, and index it
+     * by the parent constructors that genuinely carry the field.
+     *
+     * A source is a claim that "this table is filled from this field of that
+     * parent". The scheme is the only thing that can confirm it, so the claim
+     * is checked at LOAD, exactly like the `keyFrom` derivation above:
+     *   - the named parent must exist in the scheme;
+     *   - it must carry the declared field;
+     *   - that field's baseType must be THIS table's TL type.
+     * A source that fails any of these is a catalog error: it would silently
+     * never produce a row, which is the very defect the declaration exists to
+     * remove. It is also the guard that stops a declaration from papering over
+     * a field the payload cannot carry — the field is proven to exist AND to
+     * carry this type, so following it is never a guess.
+     *
+     * A source may name its parent two ways, and the distinction is load-bearing:
+     *   - `"ctor": "updateChannelParticipant"` — ONE concrete wire constructor.
+     *     Unambiguous, and the only precise form for a supertype: `Update` has
+     *     many constructors sharing field NAMES that mean different things
+     *     (`updateChatParticipant.new_participant` is a `ChatParticipant`, while
+     *     `updateChannelParticipant.new_participant` is a `ChannelParticipant`),
+     *     so naming the supertype would be a claim that cannot be true of all
+     *     its carriers — and is rejected as such.
+     *   - `"type": "UserFull"` — a TL type, permitted only when EVERY one of
+     *     its constructors agrees on the field's type.
+     */
+    private function assertNestedSources(MirrorTableEntry $e): void
+    {
+        if ($e->sources === null || $e->sources === []) {
+            return;
+        }
+
+        if ($this->schemes === []) {
+            throw new MirrorSchemaException(
+                "{$e->tfName}: declares nested sources, but the catalog was built without a TL scheme — "
+                .'nested sources can only be validated against the scheme (use MirrorCatalog::load)'
+            );
+        }
+
+        foreach ($e->sources as $source) {
+            $field = $source['field'];
+
+            if (isset($source['ctor'])) {
+                $carriers = $this->carriersForCtor($e, $source['ctor'], $field);
+            } else {
+                $carriers = $this->carriersForType($e, $source['type'], $field);
+            }
+
+            if ($carriers === []) {
+                throw new MirrorSchemaException(
+                    "{$e->tfName}: source '{$source['parentLabel']}.{$field}' — no constructor carries a field of "
+                    ."type {$e->tlType} named '{$field}'"
+                );
+            }
+
+            // Enclosing context: parent fields overlaid onto the child payload.
+            // Each must be a real parameter of the parent constructor, so the
+            // value the overlay supplies is one the wire genuinely carries.
+            foreach ($source['context'] as $contextField) {
+                foreach (array_keys($carriers) as $ctorName) {
+                    if (! isset($this->paramsOfCtor($ctorName)[$contextField])) {
+                        throw new MirrorSchemaException(
+                            "{$e->tfName}: source '{$source['parentLabel']}.{$field}' declares context "
+                            ."'{$contextField}', which is not a parameter of {$ctorName}"
+                        );
+                    }
+                }
+            }
+
+            $resolved = new MirrorNestedSource(
+                $e->tfName,
+                $source['parentLabel'],
+                $field,
+                $this->paramFor($carriers, $field, $e->tlType),
+                $carriers,
+                $source['context'],
+            );
+            foreach (array_keys($carriers) as $ctorName) {
+                $this->nestedSourcesByParentCtor[$ctorName][] = $resolved;
+            }
+        }
+    }
+
+    /**
+     * Carriers for a single concrete wire constructor.
+     *
+     * @return array<string,bool> ctor name => true
+     */
+    private function carriersForCtor(MirrorTableEntry $e, string $ctorName, string $field): array
+    {
+        $params = $this->paramsOfCtor($ctorName);
+
+        if (! isset($params[$field])) {
+            return [];
+        }
+        if ($params[$field]->baseType() !== $e->tlType) {
+            throw new MirrorSchemaException(
+                "{$e->tfName}: source '{$ctorName}.{$field}' is declared to carry {$e->tlType}, but {$ctorName} "
+                ."declares it as {$params[$field]->baseType()}"
+            );
+        }
+
+        return [$ctorName => true];
+    }
+
+    /**
+     * Carriers for a whole TL type — only when every constructor agrees.
+     *
+     * @return array<string,bool> ctor name => true
+     */
+    private function carriersForType(MirrorTableEntry $e, string $typeName, string $field): array
+    {
+        $type = $this->schemes[$typeName] ?? null;
+        if ($type === null) {
+            throw new MirrorSchemaException(
+                "{$e->tfName}: source parent type '{$typeName}' is not in the TL scheme"
+            );
+        }
+
+        $carriers = [];
+        foreach ($type->constructors() as $ctor) {
+            $params = $ctor->params();
+            if (! isset($params[$field])) {
+                continue;
+            }
+            if ($params[$field]->baseType() !== $e->tlType) {
+                throw new MirrorSchemaException(
+                    "{$e->tfName}: source '{$typeName}.{$field}' is declared to carry {$e->tlType}, but "
+                    ."{$ctor->name} declares it as {$params[$field]->baseType()} — name the concrete constructor "
+                    .'with "ctor" instead of the whole type'
+                );
+            }
+            $carriers[$ctor->name] = true;
+        }
+
+        return $carriers;
+    }
+
+    /**
+     * The TL parameter behind a validated source field, from the first carrier
+     * that carries it.
+     *
+     * @param  array<string,bool>  $carriers
+     */
+    private function paramFor(array $carriers, string $field, string $tlType): TlParam
+    {
+        foreach (array_keys($carriers) as $ctorName) {
+            $params = $this->paramsOfCtor($ctorName);
+            if (isset($params[$field]) && $params[$field]->baseType() === $tlType) {
+                return $params[$field];
+            }
+        }
+
+        throw new MirrorSchemaException(
+            "'{$field}': no parameter of type {$tlType} among the validated carriers (catalog invariant broken)"
+        );
+    }
+
+    /**
+     * @param  mixed  $raw  the `sources` value straight from the JSON catalog
+     * @return list<array{parentLabel:string,field:string,ctor?:string,type?:string,context:list<string>}>
+     */
+    private static function readSources(mixed $raw): array
+    {
+        $out = [];
+        foreach ((array) $raw as $source) {
+            if (! is_array($source) || ! isset($source['field'])) {
+                throw new MirrorSchemaException(
+                    'each nested source must name a parent and a field: {"ctor":"<wire ctor>","field":"<field>"} '
+                    .'or {"type":"<TL type>","field":"<field>"}'
+                );
+            }
+
+            $hasCtor = isset($source['ctor']);
+            $hasType = isset($source['type']);
+            if ($hasCtor === $hasType) {
+                throw new MirrorSchemaException(
+                    'each nested source must name exactly one parent: either "ctor" or "type"'
+                );
+            }
+
+            $label = $hasCtor ? (string) $source['ctor'] : (string) $source['type'];
+            $entry = ['parentLabel' => $label, 'field' => (string) $source['field']];
+            if ($hasCtor) {
+                $entry['ctor'] = (string) $source['ctor'];
+            } else {
+                $entry['type'] = (string) $source['type'];
+            }
+            // Enclosing context is optional; default to none.
+            $context = [];
+            foreach ((array) ($source['context'] ?? []) as $contextField) {
+                $context[] = (string) $contextField;
+            }
+            $entry['context'] = $context;
+            $out[] = $entry;
+        }
+
+        return $out;
+    }
+
+    /**
+     * Declared nested sources carried by a wire constructor.
+     *
+     * @return list<MirrorNestedSource>
+     */
+    public function nestedSourcesFor(string $ctor): array
+    {
+        return $this->nestedSourcesByParentCtor[$ctor] ?? [];
+    }
+
+    /**
+     * Every declared nested source, for diagnostics and the coverage test.
+     *
+     * @return list<MirrorNestedSource>
+     */
+    public function nestedSources(): array
+    {
+        $seen = [];
+        foreach ($this->nestedSourcesByParentCtor as $sources) {
+            foreach ($sources as $source) {
+                $seen[$source->describe()] = $source;
+            }
+        }
+
+        return array_values($seen);
+    }
+
+    /**
+     * Named parameters of a wire constructor, from the scheme.
+     *
+     * The nested-source walker needs this to pass through a wrapper node: it
+     * looks for params whose TL type is a declared source parent. Null when the
+     * constructor is not in the scheme (an unknown ctor has no params to walk).
+     *
+     * @return array<string, TlParam>
+     */
+    public function paramsOfCtor(string $ctor): array
+    {
+        if (array_key_exists($ctor, $this->ctorParams)) {
+            return $this->ctorParams[$ctor];
+        }
+
+        $params = [];
+        foreach ($this->schemes as $type) {
+            foreach ($type->constructors() as $candidate) {
+                if ($candidate->name === $ctor) {
+                    $params = $candidate->params();
+
+                    break 2;
+                }
+            }
+        }
+
+        return $this->ctorParams[$ctor] = $params;
     }
 }

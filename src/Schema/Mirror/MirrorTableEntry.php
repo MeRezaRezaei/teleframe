@@ -33,6 +33,19 @@ namespace MeRezaRezaei\Teleframe\Schema\Mirror;
  * value genuinely comes from. `MirrorCatalog` validates the path against the
  * TL scheme at load, so a derivation that names a value the payload cannot
  * carry fails loudly instead of silently dropping the row.
+ *
+ * `$sources` (added 2026-09-29) is the NESTED SOURCE DECLARATION, and it exists
+ * for the tables `key`/`keyFrom` cannot reach at all: the ingest path routes on
+ * a payload's TOP-LEVEL constructor, so an object that only ever arrives
+ * nested inside another constructor (`botInfo` in `userFull.bot_info`,
+ * `savedStarGift` in `payments.savedStarGifts.gifts`, `channelParticipant` in
+ * `updateChannelParticipant.new_participant`) is never routed to its table —
+ * a door in a wall: correct DDL, a working write path, no data. `sources` says
+ * where the object really comes from: `['parent' => <TL type>, 'field' =>
+ * <wire field>]`. `MirrorCatalog` validates each one against the TL scheme at
+ * load — the parent type must exist and at least one of its constructors must
+ * carry that field with exactly this table's TL type — so a declaration can
+ * never paper over a field the payload cannot carry.
  */
 final class MirrorTableEntry
 {
@@ -43,6 +56,7 @@ final class MirrorTableEntry
      * @param list<array{string,string}> $children
      * @param list<string>|null $key explicit PK columns; null = derive from `base[0]` by name
      * @param array<string,string>|null $keyFrom key column => dot-path into the payload that SUPPLIES it
+     * @param list<array{parentLabel:string,field:string,ctor?:string,type?:string,context:list<string>}>|null $sources declared nested sources
      */
     public function __construct(
         public readonly string $tfName,
@@ -53,6 +67,7 @@ final class MirrorTableEntry
         public readonly array $children,
         public readonly ?array $key = null,
         public readonly ?array $keyFrom = null,
+        public readonly ?array $sources = null,
     ) {}
 
     /**
