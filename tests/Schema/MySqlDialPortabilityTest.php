@@ -68,7 +68,12 @@ final class MySqlDialPortabilityTest extends TestCase
     // which nothing could tell before. A durable truth a first-release host
     // needs, so the bound moves WITH the migration rather than the migration
     // being dropped.
-    private const CURATED_DIAL_COUNT = 29;
+    // Raised 29 -> 30 by Cycle 31 (2026-09-29): the nine mirror-catalog tables
+    // (tf_reactions, tf_forum_topics, tf_story_items, tf_wallpapers,
+    // tf_saved_reaction_tags, tf_message_entities, tf_message_medias,
+    // tf_message_actions, tf_dialog_filters) plus their synthetic-key child
+    // tables, which the ingest path resolves by name and had never created.
+    private const CURATED_DIAL_COUNT = 30;
 
     public function test_curated_dial_count_is_pinned(): void
     {

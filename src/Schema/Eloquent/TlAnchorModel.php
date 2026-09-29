@@ -7,11 +7,20 @@ namespace MeRezaRezaei\Teleframe\Schema\Eloquent;
 use Illuminate\Database\Eloquent\Model;
 
 /**
- * Base model for TL domain tables (TDLib-style schema).
+ * Base model for the curated mirror tables (tf_users, tf_messages, ...).
  *
- * Each domain table (tf_users, tf_messages, etc.) stores extracted query
- * columns + tl_data JSONB. This base class sets up integer PK, the
- * constructor_id accessor, and the tl_data array cast.
+ * The shipped domain tables FLATTEN the TL union: one row per
+ * (account_id, <key>), a `constructor` text column carrying the concrete TL
+ * ctor name as the discriminator, one column per ctor field (type-defaulted
+ * so a partial write still places), and the vector/FK facts as child tables
+ * keyed off the parent. There is NO `tl_data` JSONB and NO numeric
+ * `constructor_id` anywhere in the shipped dial — both belong to the abandoned
+ * TDLib-style shape and are asserted absent by tests/Pg/FullMirrorPgTest.php
+ * and tests/Ingest/UpdateIngestorTest.php.
+ *
+ * What is left here is only the Eloquent base the generated Tl* models
+ * inherit: no autoincrement anywhere on the domain surface, and an integer
+ * primary-key type. The discriminator is the plain `constructor` attribute.
  */
 abstract class TlAnchorModel extends Model
 {
@@ -29,15 +38,4 @@ abstract class TlAnchorModel extends Model
 
     /** @var string PK type for Eloquent */
     protected $keyType = 'int';
-
-    /** @var array<string, string> */
-    protected $casts = [
-        'tl_data' => 'array',
-    ];
-
-    /** Discriminator: TL constructor crc32 of this instance. */
-    public function getConstructorIdAttribute(): int
-    {
-        return (int) $this->attributes['constructor_id'];
-    }
 }

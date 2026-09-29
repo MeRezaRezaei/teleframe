@@ -2428,3 +2428,97 @@ unit, so it ships inside it.
 fix it — it needs FULLTEXT or a search table. It is deliberately not in this
 cycle's first wave because its fix needs a migration, and the migration file set
 is exactly what the first unit regenerates.
+
+## Cycle 32 — the ingest hot path pays a Redis round trip per field, per update (extraction round, 2026-09-29)
+
+Extracted after Cycle 31, which is indexed but not yet implemented, so this
+round went hunting for friction Cycle 31 does not already name. The result is a
+finding on the one code path every first-release host runs continuously, and it
+appears **nowhere** in the 31 prior cycles — `grep -c RouteTable docs/verbatim-goals.md`
+→ **0**, `grep -ci hgetall` → **0**, `grep -ci "hot path"` → **0**. The three
+`IngestConsumer` mentions in the index are about the strike ledger and the
+XAUTOCLAIM reclaim, never about the routing lookup.
+
+### One HGETALL of the whole route table, per update, on the hottest loop in the repo
+
+`IngestConsumer::consumeOnce()` reads up to `self::BATCH` entries and then runs a
+nested loop over every one of them
+(`src/Teleframe/Bus/IngestConsumer.php:287-291`). Inside that per-entry body,
+`handleEntry()` does, at `:426`:
+
+```php
+$target = (new RouteTable($this->redis))->match($entry['update']);
+```
+
+and `RouteTable::match()` (`src/Teleframe/Bus/RouteTable.php:39-49`) is a bare
+loop over `$this->all()`, where `all()` at `:31` is
+`return $this->redis->hgetall(StreamSchema::ROUTES_KEY);`. So every single
+consumed update costs a full `HGETALL` of `tg:bus:routes` — the entire hash,
+every field, every value — plus a fresh `RouteTable` object allocated to read
+it. There is no memo field on the class, no per-cycle snapshot, and no
+`hgetall` in the consumer constructor: the read is structurally per-entry.
+
+The class's own docblock concedes the shape is known and not addressed:
+*"A Redis hash of pattern => target stream name, **read hot by every consumer
+batch**"* (`RouteTable.php:6-7`). The docblock says *batch*. The call site says
+*entry*. That gap between the documented design and the shipped call shape is
+the whole finding.
+
+**Why it is the top friction for a first release.** `consumeOnce()` is the loop
+a daemon spins for the entire life of the process, and `self::BATCH` is the
+count of entries it claims per pass. At a batch of N entries the pass issues N
+`HGETALL`s over a hash whose size R is the host's route count — a first-release
+host wires one route per channel it wants handled differently, so R is small
+but the multiplier N is not, and the cost is a blocking Redis round trip
+serialised into the innermost loop rather than one per pass. The failure mode
+is not an exception, so nothing in the suite turns red: it is the default
+"works, just slower than the design promised", which is the exact class this
+index has now paid to remove five times and the one a load test would catch and
+a unit test never will. `tests/Bus/RouteTableTest.php` exercises `match()`
+correctly against an in-memory double; it cannot see the round trip at all.
+
+**The fix is small, and the surrounding machinery already implies it.**
+Hoisting the read to once per `consumeOnce()` pass — a `RouteTable` held for the
+duration of the loop, or a single `all()` snapshotted before `:287` — turns N
+round trips into 1 without changing a single match decision, because the route
+table is not mutated inside the loop. The `RELOAD_CHANNEL` signal
+(`StreamSchema::RELOAD_CHANNEL = 'tg:bus:reload'`, `StreamSchema.php:28`) is
+already the correct invalidation hook if the snapshot is cached across passes
+rather than per pass, and `UpdateRoutingCache::refresh()`
+(`src/Teleframe/Ingest/UpdateRoutingCache.php:41-68`) is the in-tree precedent
+for exactly that shape: `del`, re-read, `publish` on the reload channel.
+
+### The half of the same defect that is a real hole, not just waste
+
+`RouteTable::set()` never announces its own change. Its docblock claims
+*"Overwrites an existing pattern — publishers announce the change on
+StreamSchema::RELOAD_CHANNEL"* (`RouteTable.php:34-36`), and
+`grep -rn RELOAD_CHANNEL src/` finds **no publisher on this path**:
+`Teleframe::route()` (`src/Teleframe/Teleframe.php:220-224`) calls `set()` and
+returns `$this`. The only thing that actually publishes to the reload channel
+today is `UpdateRoutingCache::refresh()` on the *routing-mode* path. So the
+sentence "publishers announce the change" names a publisher that does not
+exist — the same docblock-promises-what-the-code-does-not-do shape as the
+inert `reload_channel` config key that `teleframe.php:349` already has to
+correct in its own words (*"INERT — read by nothing"*). A host that routes via
+the facade and expects the documented hot-reload announcement gets silence.
+
+Read together the two halves say the same thing: the route table was designed
+as a cached, reload-announced read and was shipped as an uncached, silent,
+per-entry read.
+
+### Not started, named so it is not lost
+
+- `src/Teleframe/Ingest/Queries/MessageSearchQuery.php:26` — the leading-wildcard
+  `->where('message', 'LIKE', '%'.$query.'%')` over `tf_messages`. Cycle 31
+  deferred it because its fix needs a migration and Cycle 31's first unit
+  regenerates the migration set; that unit is still unstarted, so the deferral
+  still holds.
+- The three `TfStore{Media,Bucket,Object}` models with `$incrementing = false`
+  and no `$primaryKey` — confirmed still present
+  (`grep -n incrementing src/Teleframe/Store/Index/Models/*.php` → 3 hits, one
+  per file, no `$primaryKey` line in any). Named by Cycle 30 and carried by
+  Cycle 31's "Also in scope"; not re-stated as a goal here so it is not
+  extracted a third time.
+- `MirrorIngesterFactory`'s absent table-existence check — Cycle 31's own
+  subject. Named, not duplicated.

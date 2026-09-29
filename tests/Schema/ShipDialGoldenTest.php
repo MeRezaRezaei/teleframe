@@ -59,10 +59,19 @@ final class ShipDialGoldenTest extends TestCase
         // Raised 28 -> 29 by the first-release session-revocation work
         // (2026-09-27): revoked_at on telegram_accounts, the marker that tells
         // a host which accounts need re-login.
+        // Raised 29 -> 30 by Cycle 31 (2026-09-29): the nine mirror-catalog
+        // tables nothing created (tf_reactions, tf_forum_topics, tf_story_items,
+        // tf_wallpapers, tf_saved_reaction_tags, tf_message_entities,
+        // tf_message_medias, tf_message_actions, tf_dialog_filters) plus their
+        // synthetic-key child tables. MirrorCatalog::tableForCtor() resolves a
+        // ctor to one of these names and inserts with no existence check, so
+        // their absence turned a green migrate into a runtime no-such-table on
+        // the first update carrying any of them. Guarded by
+        // MirrorCatalogShipsInMigrationsTest.
         // The bound is a ratchet against unbounded migration growth, not a
         // freeze — a new durable truth table legitimately moves it, and the
         // value must be raised WITH the migration, never by dropping it.
-        self::assertLessThanOrEqual(29, $files, 'curated dial must stay under 29 migrations total');
+        self::assertLessThanOrEqual(30, $files, 'curated dial must stay under 30 migrations total');
     }
 
     public function test_shipped_subset_contains_curated_domains(): void
