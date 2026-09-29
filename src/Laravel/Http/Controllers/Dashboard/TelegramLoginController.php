@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Laravel\Http\Controllers\Dashboard;
 
+use Psr\Log\LoggerInterface;
+use MeRezaRezaei\Teleframe\Laravel\Notify\ExceptionRedactor;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
@@ -41,7 +43,7 @@ final class TelegramLoginController extends Controller
 
     private const CACHE_PREFIX = 'telegram_login:';
 
-    public function start(Request $request, TeleframeAuthService $auth): JsonResponse
+    public function start(Request $request, TeleframeAuthService $auth, LoggerInterface $logger): JsonResponse
     {
         $data = $request->validate([
             'app_id' => ['required', 'integer'],
@@ -71,9 +73,9 @@ final class TelegramLoginController extends Controller
                 $dcId,
             );
         } catch (TelegramException $e) {
-            return response()->json(['message' => $e->getMessage()], 422);
+            return response()->json(['message' => $this->safe($e)], 422);
         } catch (\Throwable $e) {
-            return response()->json(['message' => 'Could not start the login: '.$e->getMessage()], 500);
+            return $this->internal($logger, 'Could not start the login', $e);
         }
 
         $loginId = (string) Str::uuid();
@@ -100,7 +102,7 @@ final class TelegramLoginController extends Controller
         ]);
     }
 
-    public function verify(Request $request, TeleframeAuthService $auth): JsonResponse
+    public function verify(Request $request, TeleframeAuthService $auth, LoggerInterface $logger): JsonResponse
     {
         $data = $request->validate([
             'login_id' => ['required', 'string'],
@@ -133,15 +135,15 @@ final class TelegramLoginController extends Controller
                 ]);
             }
 
-            return response()->json(['message' => $e->getMessage()], 422);
+            return response()->json(['message' => $this->safe($e)], 422);
         } catch (\Throwable $e) {
-            return response()->json(['message' => 'Sign-in failed: '.$e->getMessage()], 500);
+            return $this->internal($logger, 'Sign-in failed', $e);
         }
 
         return $this->finalize((string) $data['login_id'], $state, $scope);
     }
 
-    public function password(Request $request, TeleframeAuthService $auth): JsonResponse
+    public function password(Request $request, TeleframeAuthService $auth, LoggerInterface $logger): JsonResponse
     {
         $data = $request->validate([
             'login_id' => ['required', 'string'],
@@ -158,15 +160,53 @@ final class TelegramLoginController extends Controller
         try {
             $auth->check2faPassword($scope, (string) $data['password']);
         } catch (TelegramException $e) {
-            return response()->json(['message' => $e->getMessage()], 422);
+            return response()->json(['message' => $this->safe($e)], 422);
         } catch (\Throwable $e) {
-            return response()->json(['message' => 'Password check failed: '.$e->getMessage()], 500);
+            return $this->internal($logger, 'Password check failed', $e);
         }
 
         return $this->finalize((string) $data['login_id'], $state, $scope);
     }
 
     // ── internals ────────────────────────────────────────────────────
+
+    /**
+     * A TelegramException message, safe to show.
+     *
+     * A 422 here is a refusal TELEGRAM described — "PHONE_CODE_INVALID", a
+     * rate-limit instruction — and that text is the user's actual feedback, so
+     * it is kept. The shipped `ExceptionRedactor` scrubs the secret-shaped
+     * values out of it first: the policy already existed and was wired into the
+     * notify ExceptionReporter, and this controller simply bypassed it.
+     */
+    private function safe(\Throwable $e): string
+    {
+        return (new ExceptionRedactor())->redact($e->getMessage());
+    }
+
+    /**
+     * An UNEXPECTED failure: a fixed sentence to the caller, the detail to the
+     * log.
+     *
+     * Redaction alone is not enough here, and the difference matters. A 500 is
+     * not Telegram telling us something — it is a Throwable nobody anticipated,
+     * and its text is internals: a filesystem path, a driver string, a
+     * fragment of a stack. `ExceptionRedactor` removes secret-SHAPED values, so
+     * a path or a phone number passes straight through it, which was measured
+     * rather than assumed. The operator still gets everything, through the log
+     * the package already logs through; the caller gets a sentence they can act
+     * on instead of our internals.
+     */
+    private function internal(LoggerInterface $logger, string $what, \Throwable $e): JsonResponse
+    {
+        $logger->error('teleframe.login.'.$what, [
+            'exception' => $e,
+            'type' => $e::class,
+        ]);
+
+        return response()->json(['message' => $what.'. Please try again.'], 500);
+    }
+
 
     /** @param array<string, mixed> $state */
     private function finalize(string $loginId, array $state, UserAccountScope $scope): JsonResponse
