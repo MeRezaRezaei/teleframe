@@ -226,6 +226,7 @@ final class ConfigKeyRegistry
         'teleframe.tstore.schedules_namespace',
         'teleframe.user_session',
         'teleframe.vault.default_account',
+        'teleframe.webhook_require_secret',
         'teleframe.webhook_secret',
     ];
 

@@ -58,6 +58,25 @@ return [
     'webhook_secret' => env('TELEGRAM_WEBHOOK_SECRET'),
 
     /*
+     * Refuse the webhook outright when no secret is configured.
+     *
+     * The controller already compares the secret correctly, in constant time,
+     * and before acting on the payload. The gap was what happens with NO
+     * secret at all: the comparison was skipped, so the endpoint became an
+     * unauthenticated write into the host's update pipeline. Anyone who
+     * learned the URL could POST a fabricated `update_id` and have it
+     * dispatched into handlers, the mirror, a Centrifugo publish and a TStore
+     * write — with no signal that anything was forged.
+     *
+     * Default TRUE, so the safe posture is the default one. Set it to false
+     * ONLY when something in front of the webhook already authenticates the
+     * caller (a reverse-proxy IP allowlist, a private network, mTLS). With it
+     * off the endpoint is still unauthenticated; the controller logs a loud
+     * error on every request so the choice is never invisible.
+     */
+    'webhook_require_secret' => (bool) env('TELEFRAME_WEBHOOK_REQUIRE_SECRET', true),
+
+    /*
     |--------------------------------------------------------------------------
     | Default MTProto Client Settings (from https://my.telegram.org)
     |--------------------------------------------------------------------------

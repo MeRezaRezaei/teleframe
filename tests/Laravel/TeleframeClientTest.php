@@ -365,7 +365,22 @@ class TeleframeClientTest extends TestCase
         $this->assertNull($event->getCallbackQuery());
     }
 
-    public function testTelegramWebhookControllerResponse(): void
+    /**
+     * An unconfigured webhook now REFUSES rather than accepting silently.
+     *
+     * This harness has no container, so no secret can be configured, which is
+     * exactly the state a first-release host lands in by forgetting the env
+     * var. It used to assert 200 — pinning the fail-open default that let
+     * anyone who learned the webhook URL inject fabricated updates into the
+     * host's pipeline. 503, not 403: the server is not ready, not the
+     * credential being wrong.
+     *
+     * The authenticated 200 path, the opt-out, and "a refused webhook
+     * dispatches nothing" are all covered in
+     * tests/Laravel/Http/TelegramWebhookSecretRequiredTest.php, which boots a
+     * real app so config can actually be set.
+     */
+    public function testTelegramWebhookControllerRefusesWhenNoSecretIsConfigured(): void
     {
         $controller = new \MeRezaRezaei\Teleframe\Laravel\Http\Controllers\TelegramWebhookController();
         $req = \Illuminate\Http\Request::create('/telegram/webhook', 'POST', [], [], [], [
@@ -373,8 +388,11 @@ class TeleframeClientTest extends TestCase
         ], json_encode(['update_id' => 101, 'message' => ['text' => 'Hi']]));
 
         $response = $controller($req);
-        $this->assertEquals(200, $response->getStatusCode());
-        $this->assertEquals(['ok' => true], json_decode($response->getContent(), true));
+        $this->assertEquals(503, $response->getStatusCode());
+        $this->assertStringContainsString(
+            'TELEGRAM_WEBHOOK_SECRET',
+            (string) json_decode($response->getContent(), true)['error'],
+        );
     }
 
     public function testUpdatePollerServiceWithCustomSinkAndFilter(): void
