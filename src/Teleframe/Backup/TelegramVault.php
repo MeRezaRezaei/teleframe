@@ -460,13 +460,28 @@ final class TelegramVault implements VaultInterface
             }
         }
 
+        // A manifest that names NO chunks must not report `restorable: true`.
+        //
+        // `$missing` counts chunks the manifest claims and the vault does not
+        // have, so a manifest with no `chunk_hashes` key at all produced
+        // missing=0 → restorable=true → "restorable=yes chunks=0" on a
+        // generation that references nothing at all. The flag is a CLAIM ABOUT
+        // THIS GENERATION, and a claim with no evidence behind it is not
+        // evidence — an operator reading the history would be told the worst
+        // generation is fine precisely because it is the emptiest.
+        //
+        // A legitimately empty object has no chunks to be missing, so the
+        // honest test is: restorable only when the manifest actually declared
+        // chunks, and every one of them is present.
+        $declared = count($hashes) > 0;
+
         return [
             'generation' => self::generationOf($manifest),
             'created' => is_string($manifest['created'] ?? null) ? $manifest['created'] : 'unknown',
             'files' => count($files),
             'chunks' => count($hashes),
             'bytes' => $bytes,
-            'restorable' => $missing === 0,
+            'restorable' => $declared && $missing === 0,
             'missing_chunks' => $missing,
         ];
     }

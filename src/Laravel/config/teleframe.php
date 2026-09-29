@@ -531,6 +531,18 @@ return [
     */
     'tstore' => [
         'account_id' => (int) env('TELEFRAME_TSTORE_ACCOUNT', 0),
+        /* READ BY NOTHING ON THE `teleframe:tstore put` PATH, and that is not
+         |   an accident. This is the LEGACY ALIAS for the BACKUP vault's
+         |   secret (teleframe.backup.passphrase / TELEFRAME_BACKUP_PASSPHRASE),
+        |   which seals the manifest INDEX. The tstore OBJECT path seals with a
+        |   DIFFERENT secret, read as TELEGRAM_TSTORE_PASSPHRASE by
+        |   TstoreCommand::passphrase() — env -> --passphrase-file -> prompt.
+        |
+        |   The two names differ by four characters and mean different things,
+        |   which is a trap worth naming: an operator who sets
+        |   TELEFRAME_TSTORE_PASSPHRASE expecting `tstore put` to seal gets RAW
+        |   objects, silently. See resolveBackupPassphrase(), which refuses two
+        |   DIFFERENT values across the backup key and this alias. */
         'passphrase' => env('TELEFRAME_TSTORE_PASSPHRASE', ''),
         'cache' => env('TELEFRAME_TSTORE_CACHE', 'memory'),
         'cache_ttl_seconds' => (int) env('TELEFRAME_TSTORE_CACHE_TTL', 600),
