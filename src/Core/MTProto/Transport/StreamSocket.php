@@ -645,6 +645,27 @@ class StreamSocket
         }
     }
 
+    /**
+     * Read UP TO $length bytes — never fewer, never more, and NOT necessarily
+     * exactly $length.
+     *
+     * `fread()` on a socket is allowed to return fewer bytes than requested
+     * while the stream is perfectly healthy: TCP delivers segments, and a
+     * large body routinely arrives across several of them. A single-fread
+     * implementation that treats its result as a complete buffer is the
+     * classic MTProto frame desync — the length prefix says 4 KB, the caller
+     * receives 900 bytes, and every frame after it is garbage.
+     *
+     * That is why this method is a single read and readExact() is the loop:
+     * callers that need a precise count MUST use readExact(). This method
+     * exists for the "take whatever has arrived" case, and the asymmetry is
+     * deliberate — do not use it to frame a message.
+     *
+     * A blocking socket only yields '' at genuine EOF, so an empty result is
+     * reported as EOF rather than retried.
+     *
+     * @param  resource  $socket
+     */
     public static function read($socket, int $length, ?LoggerInterface $logger = null): string
     {
         $chunk = @fread($socket, $length);
@@ -658,6 +679,15 @@ class StreamSocket
         return $chunk;
     }
 
+    /**
+     * Read EXACTLY $length bytes, or throw.
+     *
+     * This is the method to use for framing. It loops because a single socket
+     * read may legitimately return less than asked; see read() for why that
+     * matters on this wire.
+     *
+     * @param  resource  $socket
+     */
     public static function readExact($socket, int $length, ?LoggerInterface $logger = null): string
     {
         $buffer = '';
