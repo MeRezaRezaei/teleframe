@@ -2927,3 +2927,219 @@ any of the 154 children the writer emits. It now walks the resolver and
 asserts every write-reachable child has a shipped `Schema::create`, and it
 was proven to bite. That assertion is worth more than the migration: it
 catches the next one, and it is the only reason the number is knowable.
+
+## Cycle 35 — the mirror records that a message was deleted and never deletes it (extraction round, 2026-09-29)
+
+Extracted after Cycle 34, whose correction established that the 206 depth-≥2
+tables are dormant, so this round went after the half of the schema a first
+host actually exercises that no cycle has ever named. `grep -c SafeDelete
+docs/verbatim-goals.md` → **0**. `grep -c MessagesDeleted` → **0**.
+`grep -c updateDeleteMessages` → **0**. The whole deletion surface is invisible
+to 34 cycles of extraction, and it is the one place the mirror can be *wrong*
+rather than merely incomplete.
+
+### The delete half of "absolute truth" is not implemented anywhere
+
+The operator's directive is the NF5 vision verbatim,
+`docs/verbatim/2026-09-14-nf5-schema-remediation-and-progress-rally.md:15`:
+*"we are going to make the full shcma mirror"*, *"the telegram updates are one
+half of the absolute trruth"*, *"whatever comes as telgram update has been
+procced in telgram and its now a fact that tegram has this data and gave it to
+us as update so this update absolutely should be added to our database"*. The
+last clause is the one that bites: an update that says a message is gone is a
+fact Telegram has already processed, and the schema accepts it — and then does
+nothing with it.
+
+Telegram delivers deletion as ordinary traffic.
+`updateDeleteMessages#a20db0e5 messages:Vector<int>` is in the shipped wire
+schema (`src/Core/MTProto/TL/Schema/UserScopeSchema.php:616`). It arrives at
+`UpdateIngestor::ingestImpl()`, matches `str_starts_with($ctor, 'update')`
+(`src/Teleframe/Ingest/UpdateIngestor.php:254`), and lands in `writeUpdate()`.
+`writeUpdate()` writes exactly one thing about the deletion itself
+(`:496-506`):
+
+```php
+$ids = $payload['messages'] ?? null;
+if (is_array($ids)) {
+    $position = 0;
+    foreach ($ids as $id) {
+        DB::table('tf_updates_messages')->updateOrInsert(
+            [...$key, 'message_position' => $position],
+            [...$key, 'message_position' => $position, 'message_id' => (int) $id],
+        );
+```
+
+Those rows are the vector of deleted ids, stored in a table whose migration
+header names exactly this constructor: *"updateDeleteMessages: Vector<int>
+message ids, 1:N by vector slot"*
+(`src/Laravel/Migrations/2026_09_14_200030_create_tf_updates_tables.php:143`).
+So the mirror faithfully records **that a deletion happened and which ids it
+covered**, and never applies it. There is no `delete()` on `tf_messages` or on
+any child table anywhere on that path: `grep -n "delete()" src/Teleframe/
+src/Laravel/ src/Schema/Mirror/` returns five call sites in the whole ingest
+subsystem — `UpdateIngestor.php:460` (update children, keyed by
+`(account_id, seq, position)`), `SafeDelete.php:41`, `TtlJanitor.php:67`, and
+two in `MessageSearchIndexer` — and **not one of them is on the
+`updateDeleteMessages` path**.
+
+### `SafeDelete` is the missing implementation, and nothing in `src/` calls it
+
+`src/Teleframe/Ingest/SafeDelete.php` is exactly what the delete path needs:
+`deleteMessages(int $accountId, array $messageIds, ?int $peerId = null)`
+(`:32`) deletes the `tf_messages` rows (`:38-41`), drops the derived search
+tokens through `MessageSearchIndexer::forget()` (`:49-52`, so a deleted
+message's text stops matching a search), and dispatches `MessagesDeleted`
+(`:54-60`) so Centrifugo, the bus and the handler pipeline can react — the
+whole "consumers can react to deletions" contract its own docblock claims at
+`:13`. It is three green tests (`tests/Ingest/SafeDeleteTest.php`).
+
+It has **zero production callers**. `grep -rn "SafeDelete" src/ bin/` matches
+exactly two files: `SafeDelete.php` itself and one docblock mention in
+`MessageSearchIndexer.php:209`. No console command, no service-provider bind,
+no bus listener, no facade method. The class is reachable only from tests. And
+`MessagesDeleted` — which is *named* for the path in its own docblock,
+*"Fired after messages are explicitly deleted from tf_messages (TDLib
+updateDeleteMessages / updateDeleteChannelMessages path)"*
+(`src/Teleframe/Ingest/Events/MessagesDeleted.php:9`) — is likewise dispatched
+from nowhere but `SafeDelete`, and listened to by nothing at all
+(`grep -rn MessagesDeleted src/` → its own declaration, `SafeDelete`, and
+nothing else).
+
+So the chain is: Telegram sends a delete update → the mirror stores the ids as
+a fact → no code turns that fact into a deletion → the message stays in
+`tf_messages` forever. `Teleframe` the facade does not expose a delete either
+(`grep -n "function " src/Teleframe/Teleframe.php` → `ingest`, `ingestResponse`,
+`onMessage`, `on`, `observe`, `ignore`, `run`, `user`, `chat`, `channel`,
+`route`, `backup`, `store`, `storeBackup`, `app`, `passport`, `schemaLayer`,
+`daemon`, `send`, `resolve` — no delete). A first-release operator who deletes
+a message in Telegram and then reads the mirror sees the deleted message, and
+a search for its text still returns it.
+
+### The FK migration that could have caught it exists, wires 2 of 40, and is not the answer
+
+The lead on the table was right that `tf_messages_rich_message`'s migration
+declares no FK because the messages migration routes cross-domain wiring to
+`299999`. That file exists —
+`src/Laravel/Migrations/2026_09_14_299999_create_tf_foreign_keys.php` — and
+what it actually wires is three constraints, in full: `tf_messages_media`
+`(account_id, id)` → `tf_messages` CASCADE, `tf_messages_entities` same,
+`tf_channel_participants` → `tf_channels` RESTRICT. Its own header says the
+polymorphic peer pair is deliberately app-enforced, so the count is by design
+and **is not a defect**. But the arithmetic it creates is the finding: the
+messages domain ships **40** `tf_messages*` tables (`Schema::create` across
+`2026_09_14_200010`, `:200011`, `:200012`, `:200029_000200`), and exactly **two**
+of the 39 children cascade. `grep -c foreign` on the messages, entities, medias
+and rich_message migrations returns **0, 0, 0, 1** — and that one hit is the
+word "foreign" in `tf_messages_rich_message`'s docblock explaining the gap, not
+a `->foreign()` call.
+
+That means even a hypothetical caller of `SafeDelete` would orphan **37 child
+tables** per deleted message: `tf_messages_from_id`, `tf_messages_fwd_from`,
+`tf_messages_replies`, `tf_messages_entities`' sibling `tf_messages_views`,
+`tf_messages_reactions`, `tf_messages_reply_markup_rows_buttons`, and so on.
+The CASCADE that exists covers the two children that happen to be FK'd; the
+rest have no constraint and no explicit purge, so `row existence = fact
+existence` — the rule the whole mirror is built on, and the one
+`MirrorFactDecomposer::decomposeChildren()` states at
+`src/Schema/Mirror/MirrorFactDecomposer.php:149` — is violated in the only
+direction that removes facts. The asymmetry is exact and it is the tell:
+`UpdateIngestor` DOES purge, for updates, at `:360` via `deleteUpdateChildren()`
+(`:453-462`), over 17 tables in `UPDATE_CHILD_TABLES` — the 2026-09-25 audit
+found and fixed exactly this for `tf_updates` ("stale children persist across
+updates → fact contamination",
+`docs/verbatim/2026-09-25-notes.md:3153`). The identical defect for
+`tf_messages*` was never looked for, because the index only ever counted what
+the writer *emits*, never what it must *retract*.
+
+`TtlJanitor` cannot cover it either: its `TTL_TABLES` constant is empty by
+design (`src/Teleframe/Ingest/TtlJanitor.php:24-29`, *"The sweep is
+deliberately empty until the curated dial gains one"*), so there is no
+expiry path for messages either. Deletion in this mirror currently has no
+implementation and no substitute.
+
+### Why this outranks every lead on the table
+
+**Blast radius.** It is the only finding in 35 cycles that makes shipped rows
+*wrong* rather than missing. Cycles 31/33/34 are all "a table the code writes
+does not exist" or "a query cannot execute" — loud, and they surface on the
+first message. This one is silent in both directions: no exception, no clue,
+no missing-table error, a green migrate, and a `MessageQuery` page that returns
+a message the operator deleted an hour ago. On a first-release host this is the
+difference between a mirror and a log.
+
+**Likelihood.** 100%, on ordinary traffic, at the rate deletions happen in a
+real account. No flag gate, no rare constructor — `updateDeleteMessages` is one
+of the most frequent updates a busy account emits, and
+`updateDeleteChannelMessages` is the channel-scoped twin on the same
+unhandled path.
+
+**Cheapness.** Very high, and unusually well-bounded. The write-side shape
+already exists and is tested (`SafeDelete`); what is missing is a caller and a
+child-purge list. Three pieces: (a) route `updateDeleteMessages` /
+`updateDeleteChannelMessages` from `writeUpdate()` into the existing delete
+seam — the ids are already parsed at `:496`; (b) give the delete seam the
+child-table list `deleteUpdateChildren()` already has, and decide per child
+whether to add the FK to `299999` or the explicit `DELETE` (the media and
+entities precedent is in `SafeDelete`'s favour: `TelegramStoreChannel.php:698`
+already has a `deleteMessages(array $ids)` shape to compare against); (c) wire
+`MessagesDeleted` to the same consumers `UpdateStored` reaches, since the event
+class already names them. No wire change, no schema-pipeline change, no
+generator change — the one migration it might need is additive FK wiring in the
+file that exists for exactly that purpose.
+
+### Ruled out this round, with the evidence
+
+- **`reindexAccount()` has no entry point** — **CONFIRMED real, ruled out as
+  the goal.** `MessageSearchIndexer::reindexAccount()`
+  (`src/Teleframe/Ingest/MessageSearchIndexer.php:237`) has no production
+  caller either (`grep -rn reindex src/ bin/` → the method, one docblock in
+  `MirrorFactWriter.php:239`, one comment in the migration). An upgrading host
+  does get an empty index until someone finds it. But it is bounded to hosts
+  reaching search, it costs no correctness (the index is derived and rebuildable
+  by design, as the migration says at `:97-106`), and the fix is one console
+  command. It is strictly less than a delete path that never runs, and it is
+  named here so the next round does not re-derive it.
+- **Six fabricated-key tables** (`tf_message_actions`, `tf_message_entities`,
+  `tf_message_medias`, `tf_reactions`, `tf_saved_reaction_tags`,
+  `tf_todo_lists`) — **already indexed** (Cycle 34, pinned by
+  `tests/Schema/MirrorResolverKeyMatchesShippedDdlTest.php`). Not
+  re-extracted.
+- **The 3 resolver/DDL naming mismatches** (`TextWithEntities.text` vs DDL
+  `title`, `int.value` vs `collection_id`) — **still unverified**, as Cycle 34
+  also found; subordinate to Cycle 34's own unit. Not re-extracted.
+- **~22 tables that can place but have no caller** — already indexed
+  (`grep -c "no caller"` → 1). Not re-extracted.
+- **The 206 depth-≥2 dormant tables** — Cycle 34's correction is right and
+  stands; no write path emits them. Not re-extracted, and the writer's
+  non-recursion is the correct behaviour under the mirror's own earned-table
+  rule.
+- **`tf_messages_rich_message` has no FK** — **confirmed, and it is correct
+  posture, not a goal.** Its docblock states the rule and names the file the
+  wiring belongs in (`2026_09_29_000200:51-54`). Adding it is one stanza in
+  `299999` and belongs with this cycle's item (b), which is the same work.
+- **`RouteTable`'s per-entry `HGETALL`** (Cycle 32) and **`MessagesUnion`'s
+  `select *`** (Cycle 33) — both still indexed and unstarted, as this cycle's
+  correction notes; neither is re-extracted. Cycle 33's finding is genuinely
+  severe (the query throws on every input) and remains the strongest
+  *query-layer* item; this cycle's is the strongest *truth-layer* item, and the
+  two do not collide — different files, different surfaces, no shared write.
+
+### Not started, named so it is not lost
+
+- The deletion route needs a decision, not a guess: is the mirror's contract
+  "Telegram says deleted, so we delete" (an **apply** route, and
+  `MessagesDeleted` becomes load-bearing) or "we record the deletion and the
+  host decides" (a **retained** route, in which case `SafeDelete` should be
+  promoted to a facade method and the `tf_updates_messages` row documented as
+  the record). The operator's words — *"whatever comes as telgram update has
+  been procced in telgram and its now a fact"* — read as apply, but the
+  second half of that same verbatim is about loop prevention and acting only on
+  what the host routes, so the owner of the ingest layer should state it.
+  Either way the child tables must be named explicitly: a purge list, or FKs in
+  `299999` for every child that can be cascaded.
+- `teleframe:reindex` — the `reindexAccount()` entry point, same shape as the
+  other out-of-band commands, resumable via the `lastId` watermark the method
+  already returns.
+- `MessagesDeleted` has no listener. If the delete route is built, the event
+  needs a consumer or it is a second event class that only tests observe —
+  the same shape Cycle 33 found in `MessagesUnionTest`.

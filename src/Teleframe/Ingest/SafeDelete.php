@@ -16,9 +16,106 @@ use MeRezaRezaei\Teleframe\Ingest\Events\MessagesDeleted;
  * Curated dial: tf_messages is keyed (account_id, id) — the Telegram
  * message id IS the `id` column (NATURAL key, not a surrogate). The legacy
  * extracted `message_id` column is gone, so deletes match on `id`.
+ *
+ * The delete is COMPLETE or NO-OP, never partial: both message parents, all
+ * 38 `tf_messages*` child tables, and the derived search tokens go together.
+ * Purging only the parent would leave a message whose reactions, replies and
+ * views rows are still readable and still joinable to nothing — the same
+ * silent-wrong-rows defect one table up.
  */
 final class SafeDelete
 {
+    /**
+     * Every `tf_messages*` table that is a CHILD of a message row, keyed
+     * (account_id, id) exactly like its parent.
+     *
+     * An explicit purge list, not a set of cascade foreign keys, and the
+     * reason is evidence rather than taste:
+     *
+     *  - The curated dial's FK philosophy is already written down in
+     *    2026_09_14_299999_create_tf_foreign_keys.php: only 3 FKs ship
+     *    across 40 `tf_messages*` tables, and its header calls the omitted
+     *    refs "deliberate soft routing links (the row may be mirror-id or
+     *    not yet mirrored); never FK'd". A mirror is fed out of order, so a
+     *    child row may legitimately be written before its parent exists;
+     *    promoting 38 of those to enforced FKs converts a tolerated
+     *    out-of-order write into a hard raise on Postgres.
+     *  - Adding an FK to a table that already holds violating rows FAILS the
+     *    whole `migrate` on both MySQL and Postgres. Any host that has run
+     *    the mirror seam for a while may hold such rows, and the cure would
+     *    then be a data-cleanup migration — strictly more dangerous than the
+     *    silent orphan this goal removes.
+     *  - `tf_message_search` cannot carry the FK at all: it is keyed
+     *    (account_id, token, id) with a 255-char indexed token, and its
+     *    purge is already owned by MessageSearchIndexer::forget(). A cascade
+     *    is not available for the one child that search actually reads.
+     *  - The precedent for this exact shape already exists in this package:
+     *    UpdateIngestor::deleteUpdateChildren() purges 17 `tf_updates_*`
+     *    children with a PHP list, for the same reason.
+     *
+     * `tf_messages_media` and `tf_messages_entities` DO cascade (299999).
+     * They are listed anyway: a cascade is a property of the host's FK
+     * enforcement, which sqlite leaves off by default, and a purge that is
+     * correct only when enforcement happens to be on is not correct.
+     *
+     * @var list<string>
+     */
+    private const MESSAGE_CHILD_TABLES = [
+        'tf_messages_edit_date',
+        'tf_messages_effect',
+        'tf_messages_entities',
+        'tf_messages_factcheck',
+        'tf_messages_forwards',
+        'tf_messages_from_boosts_applied',
+        'tf_messages_from_id',
+        'tf_messages_from_rank',
+        'tf_messages_fwd_from',
+        'tf_messages_grouped_id',
+        'tf_messages_guestchat_via_from',
+        'tf_messages_media',
+        'tf_messages_paid_message_stars',
+        'tf_messages_post_author',
+        'tf_messages_quick_reply_shortcut_id',
+        'tf_messages_reactions',
+        'tf_messages_replies',
+        'tf_messages_reply_markup',
+        'tf_messages_reply_markup_rows',
+        'tf_messages_reply_markup_rows_buttons',
+        'tf_messages_reply_to',
+        'tf_messages_report_delivery_until_date',
+        'tf_messages_restriction_reason',
+        'tf_messages_rich_message',
+        'tf_messages_saved_peer_id',
+        'tf_messages_schedule_repeat_period',
+        'tf_messages_service_action',
+        'tf_messages_service_from_id',
+        'tf_messages_service_reactions',
+        'tf_messages_service_reply_to',
+        'tf_messages_service_saved_peer_id',
+        'tf_messages_service_ttl_period',
+        'tf_messages_suggested_post',
+        'tf_messages_summary_from_language',
+        'tf_messages_ttl_period',
+        'tf_messages_via_bot_id',
+        'tf_messages_via_business_bot_id',
+        'tf_messages_views',
+    ];
+
+    /**
+     * The two PARENT message tables, both keyed (account_id, id).
+     *
+     * `message` and `messageService` are two curated surfaces over one id
+     * space, so a `updateDeleteMessages` id can name a row in either. Purging
+     * only `tf_messages` would leave every deleted service message behind on
+     * the same defect this class exists to remove.
+     *
+     * @var list<string>
+     */
+    private const MESSAGE_PARENT_TABLES = [
+        'tf_messages',
+        'tf_messages_service',
+    ];
+
     public function __construct(
         private readonly ?Dispatcher $events = null,
     ) {}
@@ -26,8 +123,23 @@ final class SafeDelete
     /**
      * Delete messages by their Telegram IDs.
      *
+     * A never-mirrored id is a NO-OP, not an error: Telegram deletes messages
+     * this account never received (a `updateDeleteMessages` can arrive for a
+     * message that was filtered out of the update gap, or that a previous
+     * `messageEmpty` never placed). `deleteMessages` is called from inside the
+     * ingest transaction, so raising on an id that was simply never stored
+     * would roll back the update's own fact row and turn a routine delete into
+     * a poison pill that repeats on every replay. The delete simply removes
+     * zero rows and the caller moves on.
+     *
+     * Order inside is fixed: parents first, then the ~38 child tables, then
+     * the search tokens. On a host with FK enforcement the parent delete
+     * already cascaded the two cascading children, so their explicit delete is
+     * a no-op; on a host without enforcement it is the only thing that removes
+     * them. Either way the row and all of its parts end up gone.
+     *
      * @param  list<int>  $messageIds
-     * @return int Number of rows actually deleted
+     * @return int Number of PARENT rows actually deleted (0 for a never-mirrored id)
      */
     public function deleteMessages(int $accountId, array $messageIds, ?int $peerId = null): int
     {
@@ -35,17 +147,30 @@ final class SafeDelete
             return 0;
         }
 
-        $deleted = DB::table('tf_messages')
-            ->where('account_id', $accountId)
-            ->whereIn('id', $messageIds)
-            ->delete();
+        $deleted = 0;
+        foreach (self::MESSAGE_PARENT_TABLES as $parent) {
+            $deleted += DB::table($parent)
+                ->where('account_id', $accountId)
+                ->whereIn('id', $messageIds)
+                ->delete();
+        }
+
+        // The child tables are keyed (account_id, id) exactly like the parents,
+        // so the same predicate reaches every part of the message.
+        foreach (self::MESSAGE_CHILD_TABLES as $child) {
+            DB::table($child)
+                ->where('account_id', $accountId)
+                ->whereIn('id', $messageIds)
+                ->delete();
+        }
 
         // Drop the derived search rows too. They are an index over a row that
         // no longer exists, so leaving them behind would let a deleted
         // message's id keep matching a search and join to nothing. Done for the
         // whole $messageIds set rather than the $deleted count, because the
         // token rows are keyed the same way and the two must not disagree about
-        // which ids are gone.
+        // which ids are gone — and because a token row can outlive its message
+        // through any of the paths that write tokens without the row.
         $indexer = new MessageSearchIndexer;
         foreach ($messageIds as $messageId) {
             $indexer->forget($accountId, $messageId);

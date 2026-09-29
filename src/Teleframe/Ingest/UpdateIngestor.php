@@ -335,6 +335,18 @@ final class UpdateIngestor
     }
 
     /**
+     * The delete seam, built with the same dispatcher the ingestor was given so
+     * a `MessagesDeleted` event reaches the same listeners as `UpdateStored`.
+     *
+     * Provenance: src/Teleframe/Ingest/SafeDelete.php (the purge of both message
+     * parents, the 38 `tf_messages*` children and the search tokens).
+     */
+    private function safeDelete(): SafeDelete
+    {
+        return new SafeDelete($this->events);
+    }
+
+    /**
      * Decompose a single update ctor into tf_updates (keyed (account_id,
      * seq, position)) plus its hand-authored children, and route a nested
      * message object to the messages mirror.
@@ -370,7 +382,75 @@ final class UpdateIngestor
             throw new RuntimeException("UpdateIngestor: failed to re-read 'tf_updates' row ({$accountId}, {$seq}, {$position}) after write");
         }
 
+        // A delete update's side effect runs LAST, after its own fact row and
+        // every child of that row are already written.
+        //
+        // Why here and not earlier: the update IS a fact. `updateDeleteMessages`
+        // says "these messages ceased to exist at pts N" — that is a true thing
+        // that happened and it must survive the operation it describes. Purging
+        // before the fact row is written would mean a crash mid-delete leaves
+        // messages gone with no record of why, which is a strictly worse mirror
+        // than the one this goal is fixing. Running inside the same transaction
+        // as the fact write (ingest/ingestBatch both wrap it) means the delete
+        // and its record commit together or not at all.
+        //
+        // Why the two cannot fight: the purge is scoped to `tf_messages*` and
+        // `tf_message_search`, keyed (account_id, id). This update's rows are
+        // `tf_updates*`, keyed (account_id, seq, position). The key spaces do
+        // not overlap, so no row this update just wrote — including the
+        // `tf_updates_messages` child rows that RECORD the deleted ids, which
+        // are the audit trail of the delete — can be purged by its own side
+        // effect. A nested `message` on the same ctor is also safe: the
+        // nested write above lands first and the purge only touches ids the
+        // payload names in `messages`, which for a delete ctor is the
+        // deletion set by definition.
+        $this->applyDeleteSideEffect($payload, $accountId, $ctor);
+
         return $stored;
+    }
+
+    /**
+     * Apply a delete update's side effect on the messages mirror.
+     *
+     * `updateDeleteMessages` and `updateDeleteChannelMessages` are the same
+     * fact with a different scope word: the first deletes across the account's
+     * non-channel peers, the second within one channel. The curated dial keys
+     * BOTH message surfaces (account_id, id) and stores no channel column on
+     * the parent, so a channel delete is handled by exactly the same id set —
+     * there is no narrower predicate the schema can express, and inventing one
+     * would make channel deletes a silent no-op. `channel_id` is still read,
+     * to give MessagesDeleted a peer for consumers that scope by peer.
+     *
+     * A never-mirrored id is handled by SafeDelete itself: zero rows removed,
+     * no raise. That is deliberate — this runs inside the ingest transaction,
+     * so raising on an id the mirror never stored would roll back the update's
+     * own fact row and make the delete un-ingestable forever.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    private function applyDeleteSideEffect(array $payload, int $accountId, string $ctor): void
+    {
+        if ($ctor !== 'updateDeleteMessages' && $ctor !== 'updateDeleteChannelMessages') {
+            return;
+        }
+
+        $ids = $payload['messages'] ?? null;
+        if (! is_array($ids) || ! array_is_list($ids) || $ids === []) {
+            $this->clue("UpdateIngestor: {$ctor} carries no list \"messages\" member — no message rows purged");
+
+            return;
+        }
+
+        $messageIds = [];
+        foreach ($ids as $id) {
+            $messageIds[] = (int) $id;
+        }
+
+        $peerId = $ctor === 'updateDeleteChannelMessages'
+            ? (isset($payload['channel_id']) ? (int) $payload['channel_id'] : null)
+            : null;
+
+        $this->safeDelete()->deleteMessages($accountId, $messageIds, $peerId);
     }
 
     /**
@@ -395,7 +475,14 @@ final class UpdateIngestor
                 if (is_array($item)) {
                     $ctor = (string) ($item['_'] ?? '');
                     if (str_starts_with($ctor, 'update') && ! in_array($ctor, self::UPDATE_CONTAINERS, true)) {
-                        $first ??= $this->writeUpdate($item, $accountId, $ctor, $seq, $position);
+                        // Every member is written; only the FIRST becomes the
+                        // returned root. `$first ??= $this->writeUpdate(...)`
+                        // short-circuited the CALL as well as the assignment, so
+                        // a container silently stored only its first member and
+                        // dropped the rest — a `updateDeleteMessages` in second
+                        // position was never seen, let alone acted on.
+                        $root = $this->writeUpdate($item, $accountId, $ctor, $seq, $position);
+                        $first ??= $root;
                     }
                 }
                 $position++;
