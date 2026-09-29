@@ -12,7 +12,15 @@ return new class extends Migration
             $table->id();
             $table->unsignedBigInteger('account_id');
             $table->unsignedTinyInteger('peer_type');
-            $table->unsignedBigInteger('peer_id');
+            // SIGNED on purpose, and it must match the mirror. Telegram chat
+            // and channel ids are negative (-1001234567890 for a supergroup).
+            // Unsigned rejects them outright on MySQL, while Postgres and
+            // SQLite silently drop the modifier — so a route for any group or
+            // channel worked everywhere except MySQL, and the 2026_09_14_200010
+            // mirror header already documents this exact class of bug as "the
+            // old generated mirror stored them UNSIGNED (data corruption for <
+            // 0 ids)". It was fixed in the mirror and left unfixed here.
+            $table->bigInteger('peer_id');
             $table->string('mode', 32)->default('act_on');
             $table->unsignedTinyInteger('priority')->default(0);
             $table->timestamps();

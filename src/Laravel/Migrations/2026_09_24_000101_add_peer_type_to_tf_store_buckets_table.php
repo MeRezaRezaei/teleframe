@@ -22,15 +22,23 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::table('tf_store_buckets', function (Blueprint $table) {
-            $table->string('peer_type', 16)->nullable(); // channel|group
-        });
+        // Guarded in both directions, like every other ALTER migration in this
+        // family (2026_09_14_000000, 2026_09_26_000100, 2026_09_27_000100). This
+        // one was the outlier, so a re-run or a double rollback threw where its
+        // siblings did not.
+        if (Schema::hasTable('tf_store_buckets') && ! Schema::hasColumn('tf_store_buckets', 'peer_type')) {
+            Schema::table('tf_store_buckets', function (Blueprint $table) {
+                $table->string('peer_type', 16)->nullable(); // channel|group
+            });
+        }
     }
 
     public function down(): void
     {
-        Schema::table('tf_store_buckets', function (Blueprint $table) {
-            $table->dropColumn('peer_type');
-        });
+        if (Schema::hasTable('tf_store_buckets') && Schema::hasColumn('tf_store_buckets', 'peer_type')) {
+            Schema::table('tf_store_buckets', function (Blueprint $table) {
+                $table->dropColumn('peer_type');
+            });
+        }
     }
 };

@@ -133,25 +133,50 @@ final class IngestQueryCoverageTest extends TestCase
         $capsule->setAsGlobal();
         $capsule->bootEloquent();
 
+        // The REAL schema, from 2026_09_14_200001 / 2026_09_14_200004. This
+        // harness used to invent its own tables with `is_bot`, `is_contact`,
+        // `is_self`, `is_pinned`, flat `username`/`phone` and flat
+        // `folder_id` — none of which exist in production — so the query
+        // builders and this test agreed with each other and both disagreed
+        // with the schema. That is why eight methods that could only ever
+        // raise a SQL error were green: the test was the bug's twin.
+        //
+        // The flags are `bot`/`contact`/`self`/`pinned`, and the 1:1 facts
+        // live on CHILD tables, because a user with no username has no row.
         $capsule->schema()->create('tf_users', function (Blueprint $t): void {
             $t->unsignedBigInteger('account_id');
             $t->unsignedBigInteger('id');
-            $t->string('username')->nullable();
-            $t->string('phone')->nullable();
-            $t->boolean('is_bot')->default(false);
-            $t->boolean('is_contact')->default(false);
-            $t->boolean('is_self')->default(false);
+            $t->boolean('bot')->default(false);
+            $t->boolean('contact')->default(false);
+            $t->boolean('self')->default(false);
+            $t->primary(['account_id', 'id']);
+        });
+        $capsule->schema()->create('tf_users_username', function (Blueprint $t): void {
+            $t->unsignedBigInteger('account_id');
+            $t->unsignedBigInteger('id');
+            $t->text('username');
+            $t->primary(['account_id', 'id']);
+        });
+        $capsule->schema()->create('tf_users_phone', function (Blueprint $t): void {
+            $t->unsignedBigInteger('account_id');
+            $t->unsignedBigInteger('id');
+            $t->text('phone');
             $t->primary(['account_id', 'id']);
         });
         $capsule->schema()->create('tf_dialogs', function (Blueprint $t): void {
             $t->unsignedBigInteger('account_id');
             $t->tinyInteger('peer_type');
             $t->unsignedBigInteger('peer_id');
-            $t->boolean('is_pinned')->default(false);
-            $t->boolean('is_folder')->default(false);
-            $t->unsignedInteger('folder_id')->default(0);
+            $t->boolean('pinned')->default(false);
             $t->unsignedBigInteger('top_message_id')->default(0);
             $t->unsignedInteger('unread_count')->default(0);
+            $t->primary(['account_id', 'peer_type', 'peer_id']);
+        });
+        $capsule->schema()->create('tf_dialogs_folder_id', function (Blueprint $t): void {
+            $t->unsignedBigInteger('account_id');
+            $t->tinyInteger('peer_type');
+            $t->unsignedBigInteger('peer_id');
+            $t->integer('folder_id');
             $t->primary(['account_id', 'peer_type', 'peer_id']);
         });
 
@@ -162,9 +187,17 @@ final class IngestQueryCoverageTest extends TestCase
     {
         $this->withMirrorTables(function (Capsule $capsule): void {
             $capsule->table('tf_users')->insert([
-                ['account_id' => 1, 'id' => 11, 'username' => 'Alice', 'phone' => null, 'is_bot' => false, 'is_contact' => false, 'is_self' => false],
-                ['account_id' => 2, 'id' => 22, 'username' => 'alice', 'phone' => '555', 'is_bot' => false, 'is_contact' => false, 'is_self' => false],
-                ['account_id' => 1, 'id' => 33, 'username' => 'botman', 'phone' => null, 'is_bot' => true, 'is_contact' => false, 'is_self' => false],
+                ['account_id' => 1, 'id' => 11, 'bot' => false, 'contact' => false, 'self' => false],
+                ['account_id' => 2, 'id' => 22, 'bot' => false, 'contact' => false, 'self' => false],
+                ['account_id' => 1, 'id' => 33, 'bot' => true, 'contact' => false, 'self' => false],
+            ]);
+
+            // username is a 1:1 fact on a CHILD table, so the case-sensitivity
+            // is now tested where the data actually lives.
+            $capsule->table('tf_users_username')->insert([
+                ['account_id' => 1, 'id' => 11, 'username' => 'Alice'],
+                ['account_id' => 2, 'id' => 22, 'username' => 'alice'],
+                ['account_id' => 1, 'id' => 33, 'username' => 'botman'],
             ]);
 
             $query = (new UserQuery($capsule->table('tf_users')))->setModel($this->usersModel());
@@ -179,8 +212,8 @@ final class IngestQueryCoverageTest extends TestCase
     {
         $this->withMirrorTables(function (Capsule $capsule): void {
             $capsule->table('tf_users')->insert([
-                ['account_id' => 1, 'id' => 1, 'is_bot' => true, 'is_contact' => false, 'is_self' => false],
-                ['account_id' => 1, 'id' => 2, 'is_bot' => false, 'is_contact' => false, 'is_self' => false],
+                ['account_id' => 1, 'id' => 1, 'bot' => true, 'contact' => false, 'self' => false],
+                ['account_id' => 1, 'id' => 2, 'bot' => false, 'contact' => false, 'self' => false],
             ]);
 
             self::assertCount(1, (new UserQuery($capsule->table('tf_users')))->setModel($this->usersModel())->bots()->get());
@@ -192,8 +225,8 @@ final class IngestQueryCoverageTest extends TestCase
     {
         $this->withMirrorTables(function (Capsule $capsule): void {
             $capsule->table('tf_users')->insert([
-                ['account_id' => 1, 'id' => 1, 'is_contact' => true, 'is_self' => false],
-                ['account_id' => 1, 'id' => 2, 'is_contact' => false, 'is_self' => true],
+                ['account_id' => 1, 'id' => 1, 'contact' => true, 'self' => false],
+                ['account_id' => 1, 'id' => 2, 'contact' => false, 'self' => true],
             ]);
 
             self::assertCount(1, (new UserQuery($capsule->table('tf_users')))->setModel($this->usersModel())->contacts()->get());
@@ -207,9 +240,17 @@ final class IngestQueryCoverageTest extends TestCase
     {
         $this->withMirrorTables(function (Capsule $capsule): void {
             $capsule->table('tf_dialogs')->insert([
-                ['account_id' => 1, 'peer_type' => 2, 'peer_id' => 101, 'is_pinned' => 0, 'folder_id' => 0, 'top_message_id' => 1, 'unread_count' => 0],
-                ['account_id' => 2, 'peer_type' => 2, 'peer_id' => 202, 'is_pinned' => 0, 'folder_id' => 5, 'top_message_id' => 2, 'unread_count' => 3],
-                ['account_id' => 1, 'peer_type' => 2, 'peer_id' => 303, 'is_pinned' => 1, 'folder_id' => 5, 'top_message_id' => 9, 'unread_count' => 0],
+                ['account_id' => 1, 'peer_type' => 2, 'peer_id' => 101, 'pinned' => 0, 'top_message_id' => 1, 'unread_count' => 0],
+                ['account_id' => 2, 'peer_type' => 2, 'peer_id' => 202, 'pinned' => 0, 'top_message_id' => 2, 'unread_count' => 3],
+                ['account_id' => 1, 'peer_type' => 2, 'peer_id' => 303, 'pinned' => 1, 'top_message_id' => 9, 'unread_count' => 0],
+            ]);
+
+            // folder_id is a 1:1 fact on a CHILD table; a dialog with no folder
+            // has no row, which is exactly what the correlated EXISTS models.
+            $capsule->table('tf_dialogs_folder_id')->insert([
+                ['account_id' => 1, 'peer_type' => 2, 'peer_id' => 101, 'folder_id' => 5],
+                ['account_id' => 1, 'peer_type' => 2, 'peer_id' => 303, 'folder_id' => 5],
+                ['account_id' => 2, 'peer_type' => 2, 'peer_id' => 202, 'folder_id' => 7],
             ]);
 
             self::assertCount(2, (new DialogQuery($capsule->table('tf_dialogs')))->setModel($this->dialogsModel())->forAccount(1)->get());
@@ -223,9 +264,9 @@ final class IngestQueryCoverageTest extends TestCase
     {
         $this->withMirrorTables(function (Capsule $capsule): void {
             $capsule->table('tf_dialogs')->insert([
-                ['account_id' => 1, 'peer_type' => 2, 'peer_id' => 1, 'is_pinned' => 0, 'folder_id' => 0, 'top_message_id' => 5, 'unread_count' => 0],
-                ['account_id' => 1, 'peer_type' => 2, 'peer_id' => 2, 'is_pinned' => 1, 'folder_id' => 0, 'top_message_id' => 3, 'unread_count' => 0],
-                ['account_id' => 1, 'peer_type' => 2, 'peer_id' => 3, 'is_pinned' => 0, 'folder_id' => 0, 'top_message_id' => 8, 'unread_count' => 0],
+                ['account_id' => 1, 'peer_type' => 2, 'peer_id' => 1, 'pinned' => 0, 'top_message_id' => 5, 'unread_count' => 0],
+                ['account_id' => 1, 'peer_type' => 2, 'peer_id' => 2, 'pinned' => 1, 'top_message_id' => 3, 'unread_count' => 0],
+                ['account_id' => 1, 'peer_type' => 2, 'peer_id' => 3, 'pinned' => 0, 'top_message_id' => 8, 'unread_count' => 0],
             ]);
 
             $query = (new DialogQuery($capsule->table('tf_dialogs')))->setModel($this->dialogsModel());

@@ -106,7 +106,13 @@ return new class extends Migration
             $table->boolean('paid_suggested_post_ton')->default(false);
 
             $table->primary(['account_id', 'id']);
-            $table->index(['account_id', 'peer_type', 'peer_id']);
+            // The per-peer read path paginates WITHIN a peer by id
+            // (MessageQuery: where('id','<',…)->orderByDesc('id') and its
+            // ascending twin), so an index that stops at peer_id forces a
+            // filesort on every message page. Appending id makes the index
+            // covering and the sort free — this is the hottest read a real
+            // host performs, continuously.
+            $table->index(['account_id', 'peer_type', 'peer_id', 'id']);
         });
     }
 
