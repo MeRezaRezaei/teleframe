@@ -74,6 +74,7 @@ final class TstoreCommand extends Command
         {--caption= : Caption for publish}
         {--peer= : Destination inputPeer as JSON — an alternative to the source argument}
         {--prune= : backup — keep the newest N runs in the bucket, delete the rest (0 = delete all)}
+        {--force : confirm the irreversible parts; required by --prune=0, which deletes every run in the bucket}
         {--install : schedules — ARM the tstore maintenance schedules through the schedule seam (opt-in; the default driver is null, which reports "skipped")}
         {--every-prune=3600 : schedules — hot-cache prune cadence in seconds (with --install)}
         {--every-sweep=86400 : schedules — registry sweep cadence in seconds (with --install)}';
@@ -509,6 +510,23 @@ final class TstoreCommand extends Command
         if ($prune !== '') {
             if (! ctype_digit($prune)) {
                 $this->error('--prune must be a non-negative integer (number of newest runs to keep).');
+
+                return self::FAILURE;
+            }
+
+            // --prune=0 keeps nothing, which is the whole point of the flag and
+            // also the most destructive thing this command can do: every chunk
+            // document, every TFSTORE1 metadata message and every ledger row in
+            // the bucket, irrecoverably. It was one bare flag away with no
+            // confirmation and no --force, so a mistyped or over-eager prune
+            // argument destroyed a tenant's entire backup history. The total
+            // wipe now has to be asked for twice.
+            if ((int) $prune === 0 && ! $this->option('force')) {
+                $this->error(
+                    '--prune=0 deletes EVERY backup run in '.$report->bucket
+                    .' — every chunk, every metadata message, every ledger row, unrecoverably. '
+                    .'Re-run with --force if that is what you meant.'
+                );
 
                 return self::FAILURE;
             }

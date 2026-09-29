@@ -44,8 +44,16 @@ final class IngestCommand extends Command
         //
         // A host that rebinds CONSUMER_CLASS to its own consumer is taking on
         // the same contract: it must ensure its own group.
+        //
+        // STOP, do not fall through. Without the group every xreadgroup throws
+        // NOGROUP, so continuing reports "processed 0 entries" and exits 0 —
+        // the command claims to have run an ingest that never happened. This
+        // printed an error and then carried on regardless, which is the exact
+        // false-success shape this pass exists to remove.
         if (! $consumer->ensureGroup()) {
-            $this->components->error('Could not create the Redis consumer group — check the Redis connection.');
+            $this->components->error('Could not create the Redis consumer group — refusing to run.');
+
+            return self::FAILURE;
         }
 
         if ((bool) $this->option('once')) {

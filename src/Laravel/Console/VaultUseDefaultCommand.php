@@ -32,6 +32,19 @@ final class VaultUseDefaultCommand extends Command
                 return self::FAILURE;
             }
 
+        // A REVOKED account is the one thing that must never become the
+        // default: its auth key has been rejected by Telegram, so every
+        // default-scoped call would fail at the first RPC — after the operator
+        // had been told the switch succeeded. `vault:list` already surfaces
+        // the flag; this refused to read it.
+        if ($account->isRevoked()) {
+            $this->components->error(
+                "account {$idOrLabel} is REVOKED (its auth key was rejected by Telegram) — "
+                .'re-run `php artisan teleframe:login` for it before making it the default.'
+            );
+
+            return self::FAILURE;
+        }
             EnvFile::upsert(base_path('.env'), 'TELEFRAME_DEFAULT_ACCOUNT_ID', $idOrLabel);
             $this->components->info("Default vault account is now user_id {$idOrLabel} (saved to .env).");
 
@@ -45,6 +58,21 @@ final class VaultUseDefaultCommand extends Command
 
             return self::FAILURE;
         }
+
+        // A REVOKED account is the one thing that must never become the
+        // default: its auth key has been rejected by Telegram, so every
+        // default-scoped call would fail at the first RPC — after the operator
+        // had been told the switch succeeded. `vault:list` already surfaces
+        // the flag; this refused to read it.
+        if ($account->isRevoked()) {
+            $this->components->error(
+                "account {$idOrLabel} is REVOKED (its auth key was rejected by Telegram) — "
+                .'re-run `php artisan teleframe:login` for it before making it the default.'
+            );
+
+            return self::FAILURE;
+        }
+
 
         $userId = $account->getAttribute('user_id');
         $envValue = $userId !== null ? (string) $userId : $idOrLabel;

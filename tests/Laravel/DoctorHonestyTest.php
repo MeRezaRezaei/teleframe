@@ -27,9 +27,17 @@ class DoctorHonestyTest extends TestCase
     // ---- defect 1: a stored session must actually be probed ---------------
 
     /**
-     * The default (no --account) path is unchanged: the throwaway-key probe
-     * still labels itself 'handshake+getNearestDc' and still fails on a dead
-     * host. A bare command has no container, so the bus probe is a no-op.
+     * The default (no --account) path is unchanged where it matters: the
+     * throwaway-key probe still labels itself 'handshake+getNearestDc' and
+     * still fails on a dead host.
+     *
+     * The bus probe's exit code DID change, and deliberately. With no container
+     * the probe is skipped, and a skipped probe used to return 0 — so the
+     * package's own health check reported the bus healthy on a host where
+     * nothing about the bus had been checked. This test pinned that, by the
+     * same accident as the webhook one: it asserted the old behaviour because
+     * that was what the code did. Skipped is not passed, and the exit code now
+     * says so.
      */
     public function test_default_path_is_unchanged_without_an_account(): void
     {
@@ -40,7 +48,11 @@ class DoctorHonestyTest extends TestCase
 
         $this->assertSame(1, $exit);
         $this->assertStringContainsString('FAIL handshake+getNearestDc 127.0.0.1:1', $buffer->fetch());
-        $this->assertSame(0, $cmd->probeBusIfConfigured(), 'no container, no bus probe, no behaviour change');
+        $this->assertSame(
+            1,
+            $cmd->probeBusIfConfigured(),
+            'a bus probe that never ran must not report the bus healthy',
+        );
     }
 
     /**

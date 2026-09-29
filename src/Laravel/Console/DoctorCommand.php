@@ -213,7 +213,15 @@ class DoctorCommand extends Command
         $container = Container::getInstance();
 
         if (! $container->bound(RedisConnectionContract::class)) {
-            return 0;
+            // SKIPPED is not PASSED. Returning 0 here told the operator the bus
+            // was healthy on a host where nothing about the bus was checked at
+            // all — the one job this command exists to do.
+            // warn() not components->warn(): the bare-command path has no
+            // components view, and a null deref while REPORTING a problem is
+            // the worst possible time to discover that.
+            $this->warn('Bus probe SKIPPED: no Redis connection is bound. Checked nothing about the bus.');
+
+            return 1;
         }
 
         $redis = $container->make(RedisConnectionContract::class);
