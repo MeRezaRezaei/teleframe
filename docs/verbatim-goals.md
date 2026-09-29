@@ -2886,3 +2886,44 @@ have turned all 207 into a logged clue; the first is the only one that makes
 the mirror whole. Whichever is chosen, the assertion must resolve the graph
 and walk the children — the current gate's `array_keys($decoded)` cannot see
 207 of the 400 tables it is meant to police.
+
+### Cycle 34 — correction: the 206 are dormant, and the write path had exactly one gap
+
+The extraction above measured 400 resolved tables against 266 shipped
+`Schema::create` calls and concluded 207 tables "reachable by ordinary
+traffic" were missing. **The measurement is right and the conclusion is
+wrong**, and the difference matters enough to correct here rather than let a
+later agent act on it.
+
+The resolver resolves 400 tables (36 catalog parents plus the children it
+synthesises from each parent's `children` entry). The shipped dial creates
+267. So 206 resolved tables have no DDL — confirmed by re-running the walk
+after the fix below. But *resolved* is not *written*. `decomposeChildren()`
+iterates only the direct children of a resolved parent, and `childRow()` does
+not recurse, so a depth-2-or-deeper table is never emitted a row at all.
+`grep -rn -- '->children' src/` returns exactly one consumer.
+
+So the 206 break into two classes with opposite dispositions:
+
+- **Depth 1 — 154 children, actually written by the writer.** This class had
+  exactly **one** gap: `tf_messages_rich_message`, the table
+  `2026_09_29_000200_create_tf_messages_rich_message_table.php` now creates.
+  After the fix this class is at **zero**. It stayed hidden because
+  `rich_message` is `flags2.13`-gated, so the insert was only ever reached by
+  the first message that actually carried one.
+- **Depth ≥ 2 — 206 tables, dormant.** No write path emits a row for any of
+  them today. Creating DDL for them would be speculative: it would promise
+  tables for a path that does not exist, and the mirror's own rule is that a
+  table is earned by a fact that places, not declared in advance. They are
+  pinned as a count in `MirrorCatalogShipsInMigrationsTest` so the class
+  cannot grow silently, and the depth-1 assertion will name them the day the
+  writer recurses.
+
+**The real finding is the gate, not the tables.** The existing
+catalog-versus-shipped assertion compared the 36 top-level JSON keys.
+`tf_messages_rich_message` is not a JSON key at all — it is a name the
+resolver invents — so that comparison was structurally incapable of seeing
+any of the 154 children the writer emits. It now walks the resolver and
+asserts every write-reachable child has a shipped `Schema::create`, and it
+was proven to bite. That assertion is worth more than the migration: it
+catches the next one, and it is the only reason the number is knowable.
