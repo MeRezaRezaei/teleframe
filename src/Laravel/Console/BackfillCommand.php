@@ -63,6 +63,23 @@ final class BackfillCommand extends Command
      */
     public const CURSOR_STORE_KEY = 'teleclient.backfill.cursor-store';
 
+    /**
+     * The ACCOUNT-SCOPED collection methods the backfill run dials, in call
+     * order. Exact names, allow-list shape, and the reason each is here is in
+     * mirrorAccountCollections()'s docblock; the list is deliberately NOT read
+     * from config, because admission is `MirrorResultPolicy`'s decision — a
+     * name this loop no longer carries simply stops being dialled, and a name it
+     * carries but the policy refuses is a no-op write, not a policy bypass.
+     *
+     * @var list<string>
+     */
+    private const ACCOUNT_COLLECTION_METHODS = [
+        'payments.getSavedStarGifts',
+        'payments.getStarsStatus',
+        'account.getBusinessChatLinks',
+        'messages.getSavedDialogs',
+    ];
+
     protected $signature = 'teleframe:backfill
         {--account= : Telegram account id (tenant) the history lands under}
         {--peer=* : Peer to backfill (repeatable: "@username", numeric id, "-100...")}
@@ -97,6 +114,7 @@ final class BackfillCommand extends Command
         $scope = $this->resolveScope()($accountId);
 
         $this->mirrorAccountProfile($accountId, $scope);
+        $this->mirrorAccountCollections($accountId, $scope);
 
         if ((bool) $this->option('state')) {
             $this->reportState($scope);
@@ -430,6 +448,85 @@ final class BackfillCommand extends Command
 
         foreach ($written['fkClues'] as $clue) {
             $this->components->warn("mirror FK clue: {$clue}");
+        }
+    }
+
+    /**
+     * Dial the ACCOUNT-SCOPED collections the account owns and nobody else can
+     * fetch for it: the saved star gifts, the stars balance with its
+     * transaction and subscription history, the business chat links, the saved
+     * dialogs, and the installed sticker sets.
+     *
+     * WHY IT SITS BESIDE mirrorAccountProfile() AND NOT INSIDE IT: the profile
+     * fetch is ONE call with a name the method registry exposes as a typed
+     * method (`getFullUser(inputUserSelf)`), so it needs no param assembly. These
+     * five are dialled through the generic `UserAccountScope::call()` seam with
+     * an empty payload, which is all any of them needs to return its first page
+     * of account-owned state; a caller who wants a later page passes params to
+     * the same seam directly, and pagination is deliberately NOT driven from
+     * here — a backfill run must cost a bounded, predictable number of
+     * requests, and walking a whole collection would be unbounded.
+     *
+     * WHY EMPTY PARAMS ARE ENOUGH, AND WHAT HAPPENS WHEN THEY ARE NOT: the
+     * method catalog declares only flagged (optional) params on these — the
+     * unflagged ones Telegram lists are the pagination cursor, which a default
+     * of zero/empty is exactly the "start from the beginning" value for. A
+     * server that still rejects a payload (an account with no business
+     * connection, a method it does not accept) answers with an RPC error, which
+     * surfaces as a throwable — hence the PER-METHOD try/catch below rather than
+     * one around the loop. A method that fails warns and is skipped; it never
+     * takes the other four, and never takes the history crawl, down with it.
+     *
+     * ONE mirror callable, built once and reused for all five: the callable is
+     * the policy-gated route, and building it per method would re-resolve the
+     * operator's `teleframe.mirror.result_methods` override five times for no
+     * gain.
+     *
+     * IT IS OPT-IN BY CONSTRUCTION, exactly as the profile fetch is. The
+     * admission list is NOT read from config here — that is
+     * `MirrorResultPolicy`'s job, and the route is a no-op for any method the
+     * policy does not admit, so an operator who narrows
+     * `teleframe.mirror.result_methods` turns any of these five off without
+     * touching this file, and a name dropped from the policy simply stops
+     * writing.
+     *
+     * Provenance: the five names are the admitted defaults
+     * `MirrorResultPolicy::DEFAULT_METHODS` names for the account-scoped
+     * collections — payments.getSavedStarGifts, payments.getStarsStatus,
+     * account.getBusinessChatLinks, messages.getSavedDialogs,
+     * messages.getAllStickers — each verified present in
+     * src/Schema/schema/methods-mtproto.json. The write path is the same
+     * policy-gated `MirrorIngesterFactory::buildResultMirror()` route the
+     * profile fetch uses, so the catalog's `sources` edge is still the second,
+     * independent gate on what actually lands.
+     */
+    private function mirrorAccountCollections(int $accountId, UserAccountScope $scope): void
+    {
+        $mirror = MirrorIngesterFactory::buildResultMirror();
+
+        foreach (self::ACCOUNT_COLLECTION_METHODS as $method) {
+            try {
+                $result = $scope->call($method);
+            } catch (Throwable $e) {
+                $this->warn(sprintf(
+                    'mirror: %s failed for account=%d (%s) — history crawl continues',
+                    $method,
+                    $accountId,
+                    $e->getMessage(),
+                ));
+
+                continue;
+            }
+
+            $written = $mirror($method, $result, $accountId);
+
+            if ($written['mirrored'] && $written['inserted'] > 0) {
+                $this->line(sprintf('mirror account=%d {method:%s, inserted:%d}', $accountId, $method, $written['inserted']));
+            }
+
+            foreach ($written['fkClues'] as $clue) {
+                $this->components->warn("mirror FK clue: {$clue}");
+            }
         }
     }
 

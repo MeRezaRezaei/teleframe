@@ -297,16 +297,26 @@ final class MirrorFactDecomposer
             : substr($column->name, 0, -3);
 
         // Canonical peer mapping: the curated peer pair `peer_type`/`peer_id`
-        // encodes the TL payload field `peer_id` (the catalog base declares
-        // ['peer_id', 'peer_type + peer_id']) — the stripped column stem
-        // (`peer`) is never the wire key.
-        if ($field === 'peer') {
-            $field = 'peer_id';
+        // encodes a TL `Peer` field, but the wire does not spell that field
+        // one way. `Message` carries it as `peer_id`; `Dialog`, `SavedDialog`
+        // and `StarsSubscription` carry it as `peer` (TL 852, 1807, 1966).
+        // The stripped column stem is therefore NOT a reliable wire key on its
+        // own, and hard-mapping it to `peer_id` made every `peer`-named carrier
+        // look absent — the row never placed, and the only symptom was a
+        // "peer column missing" clue. Probe both spellings and take the one the
+        // payload actually carries; the column pair is unchanged either way.
+        $candidates = $field === 'peer' ? ['peer', 'peer_id'] : [$field, $field === 'peer_id' ? 'peer' : $field];
+        $value = null;
+        foreach ($candidates as $candidate) {
+            if (isset($payload[$candidate]) && is_array($payload[$candidate])) {
+                $value = $payload[$candidate];
+                $field = $candidate;
+                break;
+            }
         }
 
-        $value = $payload[$field] ?? null;
         if (! is_array($value)) {
-            $clues[] = "{$tfName}: peer column '{$field}' missing from payload — cannot place the fact";
+            $clues[] = "{$tfName}: peer column '{$candidates[0]}' missing from payload — cannot place the fact";
 
             return;
         }

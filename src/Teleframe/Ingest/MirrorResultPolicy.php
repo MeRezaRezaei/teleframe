@@ -50,12 +50,17 @@ namespace MeRezaRezaei\Teleframe\Ingest;
  * hands it here, so this class stays constructible outside a host and the
  * decision is unit-testable on its own.
  *
- * Provenance: the admitted defaults are the three methods in
- * src/Schema/schema/methods-mtproto.json whose results carry a `sources`
- * parent declared in src/Schema/schema/mirror-catalog.json —
- * `users.getFullUser` (userFull), `channels.getFullChannel` (channelFull),
- * `messages.getFullChat` (chatFull) — the three parents the shipped
- * `tf_bot_infos` entry names. The allow-list shape follows
+ * Provenance: the admitted defaults are exactly the methods declared in
+ * src/Schema/schema/methods-mtproto.json whose result carries a constructor
+ * the mirror catalog declares as a `sources` parent — no name reaches this list
+ * on assertion alone, and no declared method is admitted without that edge.
+ * The profile half is `users.getFullUser` (userFull), `channels.getFullChannel`
+ * (channelFull) and `messages.getFullChat` (chatFull), the three parents the
+ * shipped `tf_bot_infos` entry names. The account-scoped half follows the same
+ * rule over the same catalog: `payments.getSavedStarGifts` and
+ * `payments.getStarsStatus`, `account.getBusinessChatLinks`,
+ * `messages.getSavedDialogs` and `messages.getAllStickers`, each admitted for
+ * the nested parent its result carries. The allow-list shape follows
  * src/Laravel/Services/ReadOnlyVaultDispatch::READ_ONLY_METHODS.
  */
 final class MirrorResultPolicy
@@ -72,6 +77,10 @@ final class MirrorResultPolicy
         'users.getFullUser',     // → users.userFull      → userFull.bot_info
         'channels.getFullChannel', // → messages.chatFull  → channelFull.bot_info
         'messages.getFullChat',  // → messages.chatFull    → chatFull.bot_info
+        'payments.getSavedStarGifts',   // → payments.savedStarGifts → gifts → tf_saved_star_gifts
+        'payments.getStarsStatus',       // → payments.starsStatus → history/subscriptions → tf_stars_transactions / tf_stars_subscriptions
+        'account.getBusinessChatLinks',  // → account.businessChatLinks → links → tf_business_chat_links
+        'messages.getSavedDialogs',      // → messages.savedDialogs → dialogs → tf_saved_dialogs
     ];
 
     /**

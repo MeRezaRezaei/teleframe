@@ -197,6 +197,12 @@
   "ctors": [
    "businessChatLink"
   ],
+  "sources": [
+   {
+    "ctor": "account.businessChatLinks",
+    "field": "links"
+   }
+  ],
   "base": [
    [
     "link",
@@ -438,6 +444,12 @@
    "dialogFilterDefault",
    "dialogFilterChatlist"
   ],
+  "sources": [
+   {
+    "ctor": "updateDialogFilter",
+    "field": "filter"
+   }
+  ],
   "base": [
    [
     "id",
@@ -542,6 +554,12 @@
    "encryptedChatRequested",
    "encryptedChat",
    "encryptedChatDiscarded"
+  ],
+  "sources": [
+   {
+    "ctor": "updateEncryption",
+    "field": "chat"
+   }
   ],
   "base": [
    [
@@ -977,6 +995,12 @@
    "phoneCall",
    "phoneCallDiscarded"
   ],
+  "sources": [
+   {
+    "ctor": "updatePhoneCall",
+    "field": "phone_call"
+   }
+  ],
   "base": [
    [
     "id",
@@ -1060,6 +1084,16 @@
   "ctors": [
    "quickReply"
   ],
+  "sources": [
+   {
+    "ctor": "updateQuickReplies",
+    "field": "quick_replies"
+   },
+   {
+    "ctor": "updateNewQuickReply",
+    "field": "quick_reply"
+   }
+  ],
   "base": [
    [
     "shortcut_id",
@@ -1104,6 +1138,12 @@
    "savedDialog",
    "monoForumDialog"
   ],
+  "sources": [
+   {
+    "ctor": "messages.savedDialogs",
+    "field": "dialogs"
+   }
+  ],
   "base": [
    [
     "peer",
@@ -1146,6 +1186,12 @@
   "tl": "SavedStarGift",
   "ctors": [
    "savedStarGift"
+  ],
+  "sources": [
+   {
+    "ctor": "payments.savedStarGifts",
+    "field": "gifts"
+   }
   ],
   "key": [
    "id"
@@ -1239,6 +1285,12 @@
   "ctors": [
    "starsSubscription"
   ],
+  "sources": [
+   {
+    "ctor": "payments.starsStatus",
+    "field": "subscriptions"
+   }
+  ],
   "base": [
    [
     "id",
@@ -1286,6 +1338,12 @@
   "tl": "StarsTransaction",
   "ctors": [
    "starsTransaction"
+  ],
+  "sources": [
+   {
+    "ctor": "payments.starsStatus",
+    "field": "history"
+   }
   ],
   "base": [
    [
@@ -1470,6 +1528,12 @@
    "storyItemSkipped",
    "storyItem"
   ],
+  "sources": [
+   {
+    "ctor": "updateStory",
+    "field": "story"
+   }
+  ],
   "base": [
    [
     "id",
@@ -1483,6 +1547,12 @@
   "tl": "Theme",
   "ctors": [
    "theme"
+  ],
+  "sources": [
+   {
+    "ctor": "updateTheme",
+    "field": "theme"
+   }
   ],
   "base": [
    [
@@ -1693,6 +1763,12 @@
   "ctors": [
    "wallPaper",
    "wallPaperNoFile"
+  ],
+  "sources": [
+   {
+    "ctor": "updatePeerWallpaper",
+    "field": "wallpaper"
+   }
   ],
   "base": [
    [
