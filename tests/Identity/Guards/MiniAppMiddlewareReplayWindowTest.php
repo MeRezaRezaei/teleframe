@@ -76,6 +76,49 @@ final class MiniAppMiddlewareReplayWindowTest extends TestCase
         );
     }
 
+    // ---- duplicate / malformed auth_date: the attacks, empirically -------
+    //
+    // auth_date is a query-string key, so an attacker controlling the URL can
+    // simply include it twice. The parser keeps the LAST occurrence, but that
+    // does not help them: the freshness gate reads the SAME $params array the
+    // hash was computed over, so whichever value wins is the one Telegram
+    // signed. Swapping in a fresh one changes the data-check string and the
+    // hash no longer matches. Verified both orders, because "last wins" makes
+    // the two directions behave differently and only one of them is obvious.
+
+    public function test_a_duplicated_auth_date_cannot_be_used_to_replay(): void
+    {
+        $stale = time() - (2 * 86400);
+        $signed = self::signed(self::TOKEN, $stale);
+
+        // Fresh value appended after the signed stale one: the stale one still
+        // wins the parse, so freshness sees stale and refuses.
+        self::assertNull(
+            (new VerifyMiniAppInitData)->validateInitData($signed.'&auth_date='.time(), self::TOKEN),
+            'appending a fresh auth_date must not resurrect a stale signed payload',
+        );
+
+        // Fresh value prepended: now the FRESH one wins the parse, which
+        // changes the data-check string, so the hash no longer matches.
+        self::assertNull(
+            (new VerifyMiniAppInitData)->validateInitData('auth_date='.time().'&'.$signed, self::TOKEN),
+            'prepending a fresh auth_date must break the HMAC rather than pass freshness',
+        );
+    }
+
+    public function test_a_negative_auth_date_is_refused(): void
+    {
+        // time() - (-1) is a large FUTURE age, so a signed negative timestamp
+        // would pass a naive "older than max" check. The direction of the
+        // comparison is what stops it.
+        $params = ['auth_date' => '-1', 'query_id' => 'q', 'user' => '{"id":1}'];
+
+        self::assertNull(
+            (new VerifyMiniAppInitData)->validateInitData(self::sign(self::TOKEN, $params), self::TOKEN),
+            'a negative auth_date is not "very old", it is malformed, and must not authenticate',
+        );
+    }
+
     // ---- the window still works both ways -------------------------------
 
     public function test_the_middleware_still_accepts_a_fresh_signature(): void
