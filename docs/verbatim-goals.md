@@ -3143,3 +3143,115 @@ file that exists for exactly that purpose.
 - `MessagesDeleted` has no listener. If the delete route is built, the event
   needs a consumer or it is a second event class that only tests observe —
   the same shape Cycle 33 found in `MessagesUnionTest`.
+
+## Cycle 36 — the decomposer hands `fillPeerHalf` the wrong array, so every peer-shaped child of a message is mirrored as a key-only row (extraction round, 2026-09-29)
+
+Extracted after Cycle 35, whose delete path is now real (`UpdateIngestor::applyDeleteSideEffect()` at `src/Teleframe/Ingest/UpdateIngestor.php:429-454` calls `safeDelete()->deleteMessages()`, and the `??=` short-circuit at `:487-492` is fixed), so this round went after the branch Cycle 35's own fix sits next to. `grep -c fillPeerHalf docs/verbatim-goals.md` → **0**. `grep -c "key-only"` → **0**. `grep -c "two writers"` → **0**. The single defect below has never been named in 36 cycles, and it is in the one function every mirrored fact passes through.
+
+The operator's anchor is the NF5 vision verbatim, `docs/verbatim/2026-09-14-nf5-schema-remediation-and-progress-rally.md:15`, in the operator's own words: *"we are going to make the full shcma mirror"*, *"the telegram updates are one half of the absolute trruth"*, and *"whatever comes as telgram update has been procced in telgram and its now a fact that tegram has this data and gave it to us as update so this update absolutely should be added to our database"*. The clause that bites is the last one. It is a promise about **the value** of the update, not merely its arrival — and on the hottest field in the messages mirror the value is discarded.
+
+### The bug: `childRow()` passes the child's own value where `fillPeerHalf()` needs the parent's payload
+
+`MirrorFactDecomposer::childRow()` reaches the peer branch at
+`src/Schema/Mirror/MirrorFactDecomposer.php:229-233`:
+
+```php
+if ($column->peer) {
+    $this->fillPeerHalf($column, $item, $row, $clues, $child->tfName);
+```
+
+`$item` is built one line earlier, at `:200-202`:
+
+```php
+'row' => $this->childRow($child, $accountId, $parentRow, null, is_array($value) ? $value : [$plain => $value], $clues),
+```
+
+So when a child is declared a peer (`children: [["from_id", "peer_type TINYINT + peer_id BIGINT"]]` in `src/Schema/schema/mirror-catalog.json`), `$value` **is** the peer object — `["_" => "peerUser", "user_id" => 7]` — and `is_array($value)` is true, so the wrapping in `[$plain => $value]` is skipped and `$item` becomes the peer object itself.
+
+`fillPeerHalf()` then does the only thing it can do with it
+(`:294-321`): it strips the `_type`/`_id` suffix off the column name to recover the wire field name, and looks that field up **inside the array it was given**:
+
+```php
+$field = $isType ? substr($column->name, 0, -5) : substr($column->name, 0, -3);
+$value = null;
+foreach ($candidates as $candidate) {
+    if (isset($payload[$candidate]) && is_array($payload[$candidate])) { … }
+}
+if (! is_array($value)) {
+    $clues[] = "{$tfName}: peer column '{$candidates[0]}' missing from payload — cannot place the fact";
+    return;
+}
+```
+
+For `tf_messages_from_id` the column is `from_id_type`, so `$field` is `from_id`, and it looks for `$item['from_id']` **inside the `from_id` object**. The object has `_` and `user_id`. It is never there, at any nesting, for any input. The lookup is one level too deep, and the `$plain => $value` wrapping that exists precisely to prevent that (for the `views` case, where `$item = ['views' => 12]`) is bypassed by the very `is_array()` test meant to cover nested objects like `media`.
+
+The parent path gets this right, which is why the bug is invisible on the parent: `decompose()` calls the same `fillPeerHalf()` at `:71` but passes `$payload` — the **parent's** payload, where `from_id` genuinely lives. One call site up, the same function is correct; one call site down, it is handed the wrong array. That asymmetry is the entire defect.
+
+### What it costs, measured by executing the real decomposer
+
+Decomposing one realistic `message` payload through `MirrorFactDecomposer::decompose('tf_messages', 1, …)` with `from_id`, `media`, `entities`, `replies`, `fwd_from`, `views`, `forwards`, `edit_date`, `via_bot_id` and `post_author` all present:
+
+```
+TABLES (10):
+  tf_messages            :: account_id,constructor,id,peer_type,peer_id,date,message,out,…
+  tf_messages_from_id    :: account_id,id                       <-- key only
+  tf_messages_fwd_from   :: account_id,id,imported,saved_out,from_id_type,from_id_id,date
+  tf_messages_via_bot_id :: account_id,id,via_bot_id
+  tf_messages_entities   :: account_id,constructor,id,position,offset,length,…
+  tf_messages_views      :: account_id,id,views
+  tf_messages_forwards   :: account_id,id,forwards
+  tf_messages_replies    :: account_id,id,comments,replies,replies_pts
+  tf_messages_edit_date  :: account_id,id,edit_date
+  tf_messages_post_author:: account_id,id,post_author
+CLUES:
+  - tf_messages_from_id: peer column 'from_id' missing from payload — cannot place the fact
+  - tf_messages_fwd_from: peer column 'saved_from_peer' missing from payload — cannot place the fact
+  - tf_messages_fwd_from: peer column 'saved_from_id' missing from payload — cannot place the fact
+  - tf_messages_replies: peer column 'recent_repliers' missing from payload — cannot place the fact
+```
+
+**`tf_messages_from_id` — the author of the message — is written as `(account_id, id)` and nothing else.** The clue fires, but the row is emitted anyway, so the table says *this message has an author* and records `from_id_type = 0, from_id_id = 0` under the DDL defaults. `row existence = fact existence` is the mirror's own rule, stated at `MirrorFactDecomposer::decomposeChildren()` `:149`, and this is a fact row that exists while asserting nothing.
+
+The count is not one table. Walking the real resolver over all 36 catalog parents gives **40 resolved tables carrying at least one peer column, 20 of them at depth ≤ 1** — and the ones that are *children* are all fed through the broken call site:
+
+`tf_messages_from_id`, `tf_messages_saved_peer_id`, `tf_messages_fwd_from`, `tf_messages_guestchat_via_from`, `tf_messages_reply_to`, `tf_messages_replies`, `tf_messages_service_from_id`, `tf_messages_service_saved_peer_id`, `tf_messages_service_reply_to`, `tf_saved_star_gifts_from_id`, `tf_stars_transactions_peer`, `tf_stars_transactions_starref_peer` — plus their depth-2 descendants.
+
+### The second-order find, and it is worse than the wrong value: two writers disagree about the same table
+
+`UpdateIngestor::writeMessage()` is the **live** path for every `updateNewMessage` (`updateNewMessage#1f2b0afd message:Message` is in the shipped wire schema, `src/Core/MTProto/TL/Schema/UserScopeSchema.php:619`). It is not the decomposer — it is a hand-authored writer, and it writes a **third** disjoint set of tables:
+
+`src/Teleframe/Ingest/UpdateIngestor.php:295` writes `tf_messages`, `:301` the search index, and `:304-313` **exactly two children**, `from_id` and `saved_peer_id` — and it fills them *correctly*, from the parent payload, with `from_id_type`/`from_id_id` resolved by `PeerShapeTool::normalize()`. Meanwhile `mirror-catalog.json` declares **31** children for `tf_messages`. So:
+
+- **live path** (`updateNewMessage` → `writeUpdate()` `:376` → `writeMessage()`) writes 3 tables, and one of them well.
+- **backfill path** (`MirrorIngesterFactory::buildResultMirror()` → decomposer → `MirrorFactWriter`) writes 10 tables, and one of them wrong.
+
+The mirror route is registered on the same bus (`TeleframeServiceProvider.php:379`) and does see every update — but for `updateNewMessage` it returns early, because `MirrorTableResolver` routes on the **top-level** ctor and `mirror-catalog.json` has no entry for `updateNewMessage`; `tf_messages` declares **no `sources` edge** (`"sources": null`), so `MirrorNestedSourceWalker::collect()` never descends into the nested `message` either. There is no path by which a live `newMessage` ever reaches the decomposer. Only history does.
+
+So the operator's two routes into the same table produce different rows for the same fact, and for `tf_messages_from_id` they produce **contradictory** ones: a correctly-filled row on live traffic, a key-only row on backfill. Which survives depends on write order, because the curated path is `updateOrInsert` and the mirror path is a bare `insert` into a primary key. A host that backfills and then keeps polling — the normal shape of a first-version install — has its message authors silently replaced by `0`/`0` rows for every message the decomposer touches, and no exception, no raise, only a clue string in a return value nobody reads at this call site.
+
+That is precisely the shape of the three defects this index has now paid for repeatedly: a measurement (`34 tables exist`, `206 tables exist`, `MessagesUnion` has tests) that was mistaken for a conclusion. Here the tables exist, the columns exist, the writer is called, the row is inserted, the count is non-zero — and the fact is still gone. The same class as the `??=` short-circuit, one level down and on every message rather than one update per container.
+
+### Why this outranks every lead on the table
+
+**Blast radius.** `from_id` is the first join any consumer of a message mirror makes — it is how a host attributes a message, groups by sender, and renders a conversation. It is wrong for every backfilled message and correct only for messages that arrived live. `reply_to` and `fwd_from` are the reply and forward graphs. Cycle 34's correction established that a *dormant* table is fine; this is the opposite: the table is written, on ordinary traffic, with a value that is fabricated.
+
+**Likelihood.** 100% of decomposed messages, deterministic, not flag-gated, not volume-dependent. The same input always produces the same empty row, which is why the clue repeats verbatim in the output above.
+
+**Cheapness.** The highest of anything on the table. One call site: pass the payload that actually holds the peer — the parent `$payload` threaded through `decomposeChildren()`'s signature (it is already in scope at `:163`, it is simply not forwarded into `childRow()`), or restore the `[$plain => $value]` wrap on the peer branch. No migration, no DDL, no schema-pipeline change, no generator change, no wire change. The assertion is a decomposer test that decomposes a `message` carrying `from_id` and asserts `from_id_type`/`from_id_id` are non-zero — the shape `tests/Ingest/RichMessageChildPlacesRowTest.php` already has, so the seam exists.
+
+### Ruled out this round, with the evidence
+
+- **`reindexAccount()` has no entry point** — **still confirmed, ruled out again, and now provably low.** The search index *is* populated on both live traffic (`UpdateIngestor.php:301`) and backfill (`MirrorFactWriter::indexSearchRow()` `:207-243`, which writes `tf_message_search` immediately after the `tf_messages` insert at `:163`). `grep -rn "MessageSearchIndexer::reindexAccount" src/ bin/` returns one comment (the migration at `:99`) and the method itself. So the only gap is a *pre-existing-history* backfill, on a derived structure the migration itself calls *"derived and rebuildable"* (`:87-89`). Cycle 35's downgrade stands; this round confirms the live and backfill writers are both wired, which was the part Cycle 35 could not see.
+- **The three resolver/DDL naming mismatches, unverified for two consecutive rounds** — **NOW VERIFIED, and they are real but subordinate.** Executing the resolver: `tf_todo_lists_title` and `tf_todo_items_title` resolve a column `text` where the shipped DDL has `title` (`2026_09_14_200050_create_tf_misc_tables.php:169-179`); `tf_saved_star_gifts_message` resolves `text` where the DDL has `message` (`:389-392`); `tf_saved_star_gifts_collection_id` resolves `value` and no `position` where the DDL has `position` + `collection_id` (`:444-450`). A full depth-1 sweep finds **48** shipped tables whose DDL lacks at least one column the resolver emits. None of them can crash: `MirrorFactWriter::write()` at `:145-156` reads the live column listing, unsets every unmodelled column and records `"column 'X' is not in the shipped DDL — field not modelled, skipped"`, then inserts the rest. Tolerant, logged, and confined to todo lists / stars / bot-inline tables — none of which a first-version operator runs. Closed as a subordinate measurement, not a goal.
+- **`TtlJanitor::TTL_TABLES` is empty** — **confirmed empty, and it is correct posture.** The constant's own comment at `src/Teleframe/Ingest/TtlJanitor.php:24-29` states the rule: no hand-authored table in the curated dial has a TTL column, and the generated `tf_stories` table the janitor originally swept was purged with the legacy mirror. Unbounded growth is real, but it is a *policy* decision about which tables expire — not a defect, and a janitor with an invented expiry would silently delete mirrored facts, which is strictly worse. Not a goal.
+- **The ~206 depth-≥2 dormant tables** — Cycle 34's correction stands and is re-measured here: 400 resolved, 267 shipped. Not re-extracted.
+- **The delete path** — Cycle 35's item **has landed** and is no longer a goal: `UpdateIngestor::applyDeleteSideEffect()` `:429-454` routes both `updateDeleteMessages` and `updateDeleteChannelMessages` into `SafeDelete::deleteMessages()`, and `SafeDelete` now carries `MESSAGE_CHILD_TABLES` (`:63+`) for the 38 children. The `??=` short-circuit at `:487-492` carries a comment naming the exact failure it fixed. Cycle 35's own remaining items — `teleframe:reindex` and a `MessagesDeleted` listener — remain unstarted but are consumer-surface choices, not correctness defects, and are already named there.
+- **`MessagesUnion`'s `select *` (Cycle 33)** — still indexed, still unstarted, still the strongest *query-layer* item. Re-derived here and still malformed; not re-extracted, and it does not collide with this goal (different files, different surfaces).
+- **The six fabricated-key tables** (`tf_message_actions`, `tf_message_entities`, `tf_message_medias`, `tf_reactions`, `tf_saved_reaction_tags`, `tf_todo_lists`) — already indexed in Cycle 34 and pinned by `tests/Schema/MirrorResolverKeyMatchesShippedDdlTest.php`. Not re-extracted.
+- **`Teleframe` the facade has no delete method** (`src/Teleframe/Teleframe.php:59-388`) — confirmed, and it is correct: the mirror applies Telegram's deletions itself, on the ingest path, and exposing a host-initiated delete would be a *different* operation. Not a goal.
+
+### Not started, named so it is not lost
+
+- The fix needs one decision the decomposer's owner should state rather than a guess: whether the peer branch reads the **parent** payload (correct for every declared peer child, since a child peer's wire name is by construction the catalog field name) or whether the child gets its own `[$plain => $value]` wrap (correct only if some future child names its peer columns after something other than the catalog field). The evidence above favours the parent payload — the resolver derives the peer column base from the catalog field, so `$field` always equals `$plain` — but the invariant belongs to be written down next to `fillPeerHalf()`, because the same class of bug was already fixed once in this function for the `peer`/`peer_id` spelling divergence (`:299-307`) and the docblock there does not mention this second axis.
+- The **two-writer divergence itself** is a separate decision and a bigger one than the bug. `tf_messages` is written by two mechanisms with disjoint table sets and, on one table, contradictory values. Cycle 35's delete work added a *third* partial view of the same table (`SafeDelete::MESSAGE_CHILD_TABLES` names 38 children the live path never populates and the mirror path populates only 10 of). A first-version operator needs one answer to "which path is the truth for a message", and today the package gives two. That is a schema-owner decision, not an extraction.
+- The 48 depth-1 DDL column mismatches above, now measured, are a follow-on sweep rather than a goal: each is individually tolerable and the writer already reports each one as a clue. The cheap improvement is a gate that resolves the graph, walks depth-1, and diffs resolver columns against the shipped column listing — the same one-line change to `MirrorCatalogShipsInMigrationsTest` that Cycle 34 shipped for the table-existence half.

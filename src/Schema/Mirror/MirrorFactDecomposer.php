@@ -189,7 +189,7 @@ final class MirrorFactDecomposer
                 foreach ($items as $position => $item) {
                     $rows[] = [
                         'table' => $child->tfName,
-                        'row' => $this->childRow($child, $accountId, $parentRow, $position, $item, $clues),
+                        'row' => $this->childRow($child, $accountId, $parentRow, $position, $item, $clues, $payload),
                     ];
                 }
 
@@ -198,7 +198,7 @@ final class MirrorFactDecomposer
 
             $rows[] = [
                 'table' => $child->tfName,
-                'row' => $this->childRow($child, $accountId, $parentRow, null, is_array($value) ? $value : [$plain => $value], $clues),
+                'row' => $this->childRow($child, $accountId, $parentRow, null, is_array($value) ? $value : [$plain => $value], $clues, $payload),
             ];
         }
 
@@ -209,9 +209,10 @@ final class MirrorFactDecomposer
      * @param  int|null  $position  set for positioned (vector) children
      * @param  array<string, mixed>  $item  nested payload for this child
      * @param  list<string>  $clues
+     * @param  array<string, mixed>  $parentPayload  the PARENT fact's own payload — the peer source
      * @return array<string, int|string|null>
      */
-    private function childRow(MirrorTable $child, int $accountId, array $parentRow, ?int $position, array $item, array &$clues): array
+    private function childRow(MirrorTable $child, int $accountId, array $parentRow, ?int $position, array $item, array &$clues, array $parentPayload = []): array
     {
         $row = ['account_id' => $accountId];
         if ($child->constructor !== '') {
@@ -228,7 +229,15 @@ final class MirrorFactDecomposer
                 continue;
             }
             if ($column->peer) {
-                $this->fillPeerHalf($column, $item, $row, $clues, $child->tfName);
+                // The child's OWN payload first (a nested object that carries its
+                // own peer — `fwd_from`'s MessageFwdHeader.from_id), then the
+                // parent fact's payload: a peer-declared CHILD is materialized
+                // from a peer field that lives on the PARENT wire object
+                // (`message.from_id` → `tf_messages_from_id`), so `$item` alone
+                // is that peer value and never contains the field under its own
+                // name. Probing only `$item` is what silently zeroed every
+                // depth-1 peer child row.
+                $this->fillPeerHalf($column, $item, $row, $clues, $child->tfName, $parentPayload);
 
                 continue;
             }
@@ -288,8 +297,11 @@ final class MirrorFactDecomposer
      * @param  array<string, mixed>  $payload
      * @param  array<string, int|string|null>  $row
      * @param  list<string>  $clues
+     * @param  array<string, mixed>  $peerPayload  SECOND source probed only when
+     *        $payload carries no peer field — the parent fact's payload, for a
+     *        child row whose peer column names a field of the PARENT object.
      */
-    private function fillPeerHalf(MirrorColumn $column, array $payload, array &$row, array &$clues, string $tfName): void
+    private function fillPeerHalf(MirrorColumn $column, array $payload, array &$row, array &$clues, string $tfName, array $peerPayload = []): void
     {
         $isType = str_ends_with($column->name, '_type');
         $field = $isType
@@ -307,11 +319,13 @@ final class MirrorFactDecomposer
         // payload actually carries; the column pair is unchanged either way.
         $candidates = $field === 'peer' ? ['peer', 'peer_id'] : [$field, $field === 'peer_id' ? 'peer' : $field];
         $value = null;
-        foreach ($candidates as $candidate) {
-            if (isset($payload[$candidate]) && is_array($payload[$candidate])) {
-                $value = $payload[$candidate];
-                $field = $candidate;
-                break;
+        foreach ([$payload, $peerPayload] as $source) {
+            foreach ($candidates as $candidate) {
+                if (isset($source[$candidate]) && is_array($source[$candidate])) {
+                    $value = $source[$candidate];
+                    $field = $candidate;
+                    break 2;
+                }
             }
         }
 
