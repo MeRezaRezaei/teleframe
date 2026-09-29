@@ -2724,3 +2724,165 @@ layer. Whichever is chosen, the assertion must be an executed query against
 the shipped DDL — not a `toSql()` substring — and the four docblocks that
 promise a column identity the splitter prevents must be corrected to the
 truth.
+
+## Cycle 34 — 207 tables the resolver builds and the ingest path writes, that no migration creates (extraction round, 2026-09-29)
+
+Extracted after Cycle 33, which is indexed and not yet implemented, so this
+round went after friction none of Cycles 31/32/33 name. The finding is the
+**child** half of Cycle 31's own subject, and the gate Cycle 31 shipped cannot
+see it. It is the last lead on the table that verified, and it is an order of
+magnitude larger than the nine tables Cycle 31 fixed.
+
+`mirror-catalog.json` declares **36 top-level tables**. Resolving all 36
+through `MirrorTableResolver::resolveAll()` and walking the child graph yields
+**400 tables**. The shipped migration set contains **266** `Schema::create`
+blocks. **207 of the 400 resolved tables are created by nothing.**
+
+```
+$ php /tmp/codeg-acp/resolve.php     # resolveAll(36) + recursive child walk
+RESOLVED: 400
+$ php /tmp/codeg-acp/diff.php        # 400 resolved  −  266 shipped
+shipped=266 resolved=400 MISSING=207
+tf_admin_log_events_action_invite
+tf_bot_inline_results_send_message_rich_message
+tf_messages_rich_message
+tf_messages_rich_message_blocks
+tf_messages_rich_message_blocks_rows_cells_text
+tf_messages_factcheck_text_entities
+tf_messages_reactions_results
+tf_messages_reply_markup_rows_buttons_style
+tf_todo_lists_title_entities
+tf_saved_star_gifts_gift_attributes_message_entities
+… 197 more
+```
+
+**Why Cycle 31's gate cannot see it.** `MirrorCatalogShipsInMigrationsTest::catalogTables()`
+(`tests/Schema/MirrorCatalogShipsInMigrationsTest.php:228-240`) reads the JSON
+and returns `array_keys($decoded)` — the 36 top-level names, and nothing else.
+It never constructs a `MirrorTableResolver`. The nine it fixed were all
+top-level, so the gate is green on every child divergence in the catalog, and
+`grep -c resolver tests/Schema/MirrorCatalogShipsInMigrationsTest.php` finds the
+class only in the *second* test, whose scope is deliberately the nine gap
+tables. The assertion that would catch this is a one-line change to the same
+file: resolve the graph, walk the children, diff that.
+
+### One ordinary message update writes one of them
+
+The missing tables are not exotic corners. `tf_messages` declares five `FK→`
+children, and the resolver builds a whole subtree under each. Decomposing a
+single decoded `message` payload against the real catalog and the real resolver
+(`MirrorFactDecomposer::decompose('tf_messages', 1, …)`) with one
+`rich_message` field present:
+
+```
+rows=2
+  tf_messages
+  tf_messages_rich_message          <-- no Schema::create anywhere
+clues:
+  tf_messages: peer column 'peer' missing from payload — cannot place the fact
+```
+
+Two rows, one of them into a table that does not exist. No clue, no skip, no
+clue about the missing table — the row is *produced* and the insert is attempted.
+
+`MirrorFactWriter::write()` reaches the insert with the table missing **by
+design**. `src/Schema/Mirror/MirrorFactWriter.php:108-116`:
+
+> *"An EMPTY listing means the table itself is not in the DDL … That is a far
+> bigger defect than an unmodelled field — a whole fact table the schema never
+> created — so the filter is NOT applied: the row goes to the insert and the
+> 'no such table' error surfaces, as it always did."*
+
+That is a correct and deliberate decision, and it is exactly why the 207 are
+urgent rather than cosmetic. The `catch (QueryException)` at `:137-150` has
+three arms — `FOREIGN KEY`, `NOT NULL`, `isUnknownColumn()` — and **"no such
+table" is none of them**, so it rethrows. `MirrorResultIngester::ingest()`
+(`src/Schema/Mirror/MirrorResultIngester.php:93`) and
+`MirrorIngesterFactory::ingestNestedSources()`
+(`src/Laravel/MirrorIngesterFactory.php:330`) both call `write()` with no
+`try`/`catch` of their own, and the update closure returned by
+`MirrorIngesterFactory::build()` (`:75-118`) has none either. So the exception
+leaves the ingest closure and reaches the bus consumer on the first update
+carrying that constructor.
+
+**Blast radius.** `rich_message` is a 2025-era field on the single most common
+constructor in Telegram. A clean `php artisan migrate` is green, the install
+looks correct, and the failure lands on live traffic with no migrate-time and
+no startup-time signal. This is the identical shape Cycle 31 described — the
+same class, one level down, and 23× the size.
+
+**The cheap half is already visible in the tree.** `MirrorFactDecomposer`'s own
+header comment at `src/Schema/Mirror/MirrorFactDecomposer.php:26` still says
+*"Children decomposition (vector/union children tables) is the next cycle"* —
+a sentence the code below it (`:169 foreach ($table->children as $child)`)
+has already overtaken. The child decomposition shipped; the child **DDL** did
+not follow it.
+
+### Ruled out this round, with the evidence
+
+- **`MessageSearchQuery` leading-wildcard `LIKE`** — real, still present
+  (`src/Teleframe/Ingest/Queries/MessageSearchQuery.php:26`), now deferred for
+  the **fourth** time (Cycles 31, 32, 33, and this one). Ruled out as the goal:
+  it is a performance defect bounded to hosts that reach search, it raises
+  nothing, and it needs a FULLTEXT migration on the very file set Cycle 31's
+  first unit regenerates. The four-time deferral is real friction but it is a
+  *sequencing* smell, not the worst defect in the tree — Cycle 34's is a hard
+  runtime exception on ordinary traffic, which outranks it on every axis of
+  blast radius and likelihood and beats it only on cheapness, and cheapness
+  is the cheapest-to-reach of the three ranking inputs to give up.
+- **`tf_messages_rich_message` "a resolved table with no migration"** —
+  **CONFIRMED and promoted to the goal.** It is not a special case; it is one
+  of 207, and `tf_messages_rich_message_blocks_rows_cells_text` and the rest of
+  that subtree are equally reachable. Proven above by executing the real
+  decomposer, not by reading a docblock.
+- **Three tables with a resolver/DDL column-name mismatch**
+  (`TextWithEntities.text` vs `title`, `int.value` vs `message`,
+  `collection_id`) — **NOT verified, and subordinate.** `grep` of the index
+  returns 0 hits for all three, so this is not a re-extraction, but I could not
+  pin a concrete instance: resolving `tf_todo_lists` and filtering its children
+  for `*_entities` yields no child with that name at depth 1, so the mismatch,
+  if real, sits at a depth I did not walk. It is in the same blast radius as
+  Cycle 34's finding (a name the writer produces and the DDL does not have) and
+  should be re-measured as part of that unit, not extracted separately.
+- **Six tables shipping a fabricated key no payload can fill**
+  (`tf_message_actions`, `tf_message_entities`, `tf_message_medias`,
+  `tf_reactions`, `tf_saved_reaction_tags`, `tf_todo_lists`) — **already
+  indexed**, pinned by name in
+  `tests/Schema/MirrorResolverKeyMatchesShippedDdlTest.php` (whose header
+  names all three designer-key tables and states the rule: "never add a line to
+  silence a NEW finding" is the credential guard's; here the test deliberately
+  *keeps the class visible* rather than widening the assertion). Not
+  re-extracted. Note the overlap: these six are among the nine Cycle 31
+  created, so they are now *created but unfillable* — a strictly smaller
+  failure than "table absent".
+- **~22 tables that can place but have no caller** — already indexed
+  (`grep -c "no caller"` → 1). Not re-extracted.
+- **Redis/RabbitMQ/Temporal infra directive** (verbatim 2026-09-16, quoted
+  twice in `docs/verbatim/2026-09-25-notes.md:7973,8138` as *"i prefer rabit
+  mq to be used as queue and temporral for shcduls we have them both installed
+  baremetal in this os"*) — **delivered.** `src/Teleframe/Store/Schedules/`
+  ships `TemporalSchedulePublisher`, `TemporalScheduleClient`,
+  `NullSchedulePublisher`; the provider binds the `temporal` driver rather
+  than throwing (the throw Cycle 19 was filed against is gone), and
+  `temporal/sdk ^2.19` is a real dependency. No goal.
+- **First-version-usage directive** (*"we must get ready for first version
+  usage"*, `docs/verbatim/2026-09-27-notes.md:628`) — the closest directive to
+  this finding, and this section is the answer to it: a first-release host
+  runs `migrate`, gets green, and takes an exception on live traffic.
+
+### Not started, named so it is not lost
+
+The 207 need a triage before they need a fix — they are not one bug. The
+largest subtree is `rich_message` (~40 tables, duplicated under
+`tf_messages`, `tf_bot_inline_results_send_message` and `tf_dialogs_draft`),
+then `tf_stars_transactions_extended_media_*` (~25), then
+`tf_admin_log_events_action_*` (~19, all synthetic `FK→` children of one
+`ChatAdminLogEvent` union). The decision that belongs to the schema owner is
+whether a missing child table should be **created**, **pruned from the
+resolved graph** (an explicit opt-out the catalog can express, the way `key`
+and `keyFrom` now are), or **left to a `write()` arm that converts "no such
+table" into a clue** instead of a rethrow. The third is the cheapest and would
+have turned all 207 into a logged clue; the first is the only one that makes
+the mirror whole. Whichever is chosen, the assertion must resolve the graph
+and walk the children — the current gate's `array_keys($decoded)` cannot see
+207 of the 400 tables it is meant to police.

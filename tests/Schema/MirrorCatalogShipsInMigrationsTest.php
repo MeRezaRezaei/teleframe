@@ -6,6 +6,7 @@ namespace MeRezaRezaei\Teleframe\Tests\Schema;
 
 use MeRezaRezaei\Teleframe\Schema\Generator\TlParser;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorCatalog;
+use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTable;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver;
 use PHPUnit\Framework\TestCase;
 
@@ -57,6 +58,17 @@ final class MirrorCatalogShipsInMigrationsTest extends TestCase
         'tf_story_items',
         'tf_wallpapers',
     ];
+
+    /**
+     * Depth-2-and-deeper mirror tables the resolver synthesizes but the shipped
+     * dial does not create, measured 2026-09-29.
+     *
+     * These have NO write path: `MirrorFactDecomposer::decomposeChildren()`
+     * iterates the direct children of a resolved parent and `childRow()` does
+     * not recurse. Pinned as a count so the class cannot grow silently — see
+     * `test_deep_child_gap_is_pinned_because_nothing_writes_them`.
+     */
+    private const DEEP_UNSHIPPED_CHILD_COUNT = 206;
 
     /**
      * Every top-level table the catalog declares must be created by a
@@ -157,6 +169,136 @@ final class MirrorCatalogShipsInMigrationsTest extends TestCase
             $mismatched,
             'gap table(s) ship with a primary key that is not the one MirrorTableResolver writes: '
             .json_encode($mismatched),
+        );
+    }
+
+    /**
+     * Every table the WRITE PATH can produce must be created by a shipped
+     * migration — not just the catalog's own top-level parents.
+     *
+     * This is the hole that let `tf_messages_rich_message` through. The
+     * assertion above compares the catalog's JSON KEYS against the shipped
+     * `Schema::create` names, so it can only ever see the 36 declared parents.
+     * But `MirrorTableResolver` SYNTHESIZES a further ~360 tables from those
+     * parents' `base`/`children` entries, named `{parent}_{field}`
+     * (MirrorTableResolver.php:255), and `MirrorFactDecomposer::decomposeChildren()`
+     * writes a row for every one of them. Those children are in no JSON key
+     * list, so the name-set comparison could not have seen them.
+     *
+     * Scope is deliberately DEPTH 1 — the direct children of a catalog parent.
+     * That is exactly the set `decomposeChildren()` walks: it iterates
+     * `$table->children` of the resolved PARENT and hands each to `childRow()`,
+     * which does not recurse. So a depth-2+ table has no write path at all
+     * today, and asserting on it would pin 206 permanently-absent tables as
+     * "missing" forever — noise that trains the reader to ignore this test.
+     * `test_deep_child_gap_is_pinned_because_nothing_writes_them` covers the
+     * rest, as a growth alarm rather than a red list.
+     *
+     * Measured on 2026-09-29, before this assertion existed: exactly ONE
+     * depth-1 table was unshipped, `tf_messages_rich_message` — the table
+     * `2026_09_29_000200_create_tf_messages_rich_message_table.php` creates.
+     */
+    public function test_every_write_reachable_child_table_is_created_by_a_shipped_migration(): void
+    {
+        $scheme = TlParser::parseFile(self::PACKAGE_ROOT.'/schema/sources/TL_telegram_v227.tl');
+        $catalog = MirrorCatalog::load(self::CATALOG, $scheme);
+        $resolver = new MirrorTableResolver($catalog, $scheme);
+
+        $shipped = $this->shippedTables();
+
+        $writeReachable = [];
+        foreach ($resolver->resolveAll($catalog->tableNames()) as $parent) {
+            foreach ($parent->children as $child) {
+                // A shared catalog node (tf_message_medias, tf_chats, …) is
+                // written through its OWN ctor route, and decomposeChildren
+                // skips it (`$child->parentTf !== $tfName`). The synthesized
+                // `{parent}_{field}` children are the ones it writes.
+                if ($child->parentTf !== $parent->tfName) {
+                    continue;
+                }
+                $writeReachable[$child->tfName] = true;
+            }
+        }
+
+        self::assertNotEmpty($writeReachable, 'the resolver synthesized no direct children — the resolver path moved?');
+
+        $missing = array_values(array_diff(array_keys($writeReachable), $shipped));
+        sort($missing);
+
+        self::assertSame(
+            [],
+            $missing,
+            sprintf(
+                "MirrorFactDecomposer::decomposeChildren() writes a row for %d direct mirror child(ren), "
+                .'and %d of them no shipped migration creates: %s.%s'
+                ."The insert raises no-such-table on the first payload carrying the fact, and "
+                .'MirrorFactWriter deliberately does not absorb it (an empty column listing means the '
+                .'TABLE is missing, not the field).',
+                count($writeReachable),
+                count($missing),
+                $missing === [] ? 'none' : implode(', ', $missing),
+                "\n",
+            ),
+        );
+    }
+
+    /**
+     * Grandchild-and-deeper mirror tables are resolved but never written, and
+     * that is pinned here so the class cannot GROW unnoticed.
+     *
+     * `decomposeChildren()` walks the direct children of a resolved parent and
+     * `childRow()` does not recurse, so no depth-2+ table has a write path in
+     * the shipped code. They are real DDL-graph nodes with no table — the same
+     * shape as this cycle's defect, one level further from any write. When the
+     * writer does recurse, the assertion above immediately names them, because
+     * it walks the same graph.
+     *
+     * Pinned as a COUNT, not a list: a 206-name list is a wall nobody reads,
+     * and the number is what carries the signal. If this count rises, a new
+     * deep gap appeared and the assertion above will be red for it too.
+     */
+    public function test_deep_child_gap_is_pinned_because_nothing_writes_them(): void
+    {
+        $scheme = TlParser::parseFile(self::PACKAGE_ROOT.'/schema/sources/TL_telegram_v227.tl');
+        $catalog = MirrorCatalog::load(self::CATALOG, $scheme);
+        $resolver = new MirrorTableResolver($catalog, $scheme);
+
+        $depth = [];
+        $walk = static function (MirrorTable $table, int $level) use (&$walk, &$depth): void {
+            $depth[$table->tfName] = $level;
+            foreach ($table->children as $child) {
+                $walk($child, $level + 1);
+            }
+        };
+        foreach ($resolver->resolveAll($catalog->tableNames()) as $parent) {
+            $walk($parent, 0);
+        }
+
+        $shipped = $this->shippedTables();
+
+        $deepMissing = 0;
+        $oneLevelMissing = 0;
+        foreach (array_diff(array_keys($depth), $shipped) as $name) {
+            if ($depth[$name] <= 1) {
+                $oneLevelMissing++;
+
+                continue;
+            }
+            $deepMissing++;
+        }
+
+        self::assertSame(
+            0,
+            $oneLevelMissing,
+            'a depth-0/1 unshipped table is a WRITE defect, not a dormant one — '
+            .'test_every_write_reachable_child_table_is_created_by_a_shipped_migration is the assertion for it, and it just passed, so these are the same gap seen twice',
+        );
+        self::assertSame(
+            self::DEEP_UNSHIPPED_CHILD_COUNT,
+            $deepMissing,
+            'the dormant depth-2+ gap changed size (was '.self::DEEP_UNSHIPPED_CHILD_COUNT.' on 2026-09-29): '
+            .'the resolver synthesized new deep children. They are still unwritten, but the count moving '
+            .'means the DDL graph changed and the write path needs re-reading before anyone relies on this pin',
         );
     }
 

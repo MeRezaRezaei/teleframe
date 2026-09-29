@@ -73,7 +73,15 @@ final class MySqlDialPortabilityTest extends TestCase
     // tf_saved_reaction_tags, tf_message_entities, tf_message_medias,
     // tf_message_actions, tf_dialog_filters) plus their synthetic-key child
     // tables, which the ingest path resolves by name and had never created.
-    private const CURATED_DIAL_COUNT = 30;
+    // Raised 30 -> 31 (2026-09-29, the rich-message child):
+    // 2026_09_29_000200_create_tf_messages_rich_message_table.php. A mirror
+    // child SYNTHESIZED by MirrorTableResolver from tf_messages'
+    // `["rich_message","FK→RichMessage"]` entry rather than a catalog JSON
+    // key, so MirrorCatalogShipsInMigrationsTest's name-set assertion could
+    // not see it, while decomposeChildren() writes a row for it on the first
+    // `message` carrying rich_message:flags2.13 and no migration had created
+    // the table — no-such-table on a host whose migrate returned green.
+    private const CURATED_DIAL_COUNT = 31;
 
     public function test_curated_dial_count_is_pinned(): void
     {

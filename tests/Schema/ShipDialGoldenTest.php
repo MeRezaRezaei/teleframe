@@ -68,10 +68,18 @@ final class ShipDialGoldenTest extends TestCase
         // their absence turned a green migrate into a runtime no-such-table on
         // the first update carrying any of them. Guarded by
         // MirrorCatalogShipsInMigrationsTest.
+        // Raised 30 -> 31 (2026-09-29, the rich-message child): tf_messages_rich_message
+        // is a mirror child SYNTHESIZED by MirrorTableResolver from
+        // tf_messages' `["rich_message","FK→RichMessage"]` entry, not a catalog
+        // JSON key, so the catalog-name assertion could not see it — while
+        // MirrorFactDecomposer::decomposeChildren() writes a row for it on the
+        // first `message` update carrying rich_message:flags2.13, and no
+        // shipped migration created the table. Guarded by
+        // MirrorCatalogShipsInMigrationsTest::test_every_write_reachable_child_table_is_created_by_a_shipped_migration.
         // The bound is a ratchet against unbounded migration growth, not a
         // freeze — a new durable truth table legitimately moves it, and the
         // value must be raised WITH the migration, never by dropping it.
-        self::assertLessThanOrEqual(30, $files, 'curated dial must stay under 30 migrations total');
+        self::assertLessThanOrEqual(31, $files, 'curated dial must stay under 32 migrations total');
     }
 
     public function test_shipped_subset_contains_curated_domains(): void
