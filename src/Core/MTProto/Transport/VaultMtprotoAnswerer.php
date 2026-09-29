@@ -83,6 +83,26 @@ final class VaultMtprotoAnswerer
 
     private const READ_TIMEOUT_S = 5;
 
+    /**
+     * Per-connection budgets. Without these the serve loop had exactly one
+     * exit — nextFrame() returning null, which happens only on the 5s read
+     * timeout — so a peer sending one byte every five seconds pinned a PHP
+     * process and a socket for ever. No max lifetime, no message count, no
+     * byte budget, no total-served counter. `ping_delay_disconnect` was
+     * ANSWERED but never enforced, which is the same gap wearing a hat.
+     *
+     * A browser MTProto session is short-lived, so these defaults do not
+     * constrain a real client; they make a hostile or wedged one finite.
+     */
+    private const MAX_LIFETIME_S = 900;
+
+    private const MAX_MESSAGES = 5000;
+
+    private const MAX_BYTES = 64 * 1024 * 1024;
+
+    /** Consecutive empty reads before the read path is declared wedged. */
+    private const MAX_EMPTY_READS = 120;
+
     /** The vault account the terminal pretends the browser already authorized. */
     private const FAKE_USER_ID = 1724372757;
 
@@ -169,11 +189,46 @@ final class VaultMtprotoAnswerer
             $session = null;
             $phase = 'session';
 
+            $startedAt = time();
+            $served = 0;
+            $bytes = 0;
+            $emptyReads = 0;
+
             while (true) {
-                $frame = $this->nextFrame($link, $buffer);
+                // Every budget is checked BEFORE the read, so the loop's
+                // termination never depends on the peer saying anything.
+                if (time() - $startedAt >= self::MAX_LIFETIME_S) {
+                    $this->logger->info('teleframe.mtproto.answerer.budget_lifetime', [
+                        'served' => $served,
+                        'bytes' => $bytes,
+                    ]);
+                    return;
+                }
+
+                if ($served >= self::MAX_MESSAGES || $bytes >= self::MAX_BYTES) {
+                    $this->logger->info('teleframe.mtproto.answerer.budget_volume', [
+                        'served' => $served,
+                        'bytes' => $bytes,
+                    ]);
+                    return;
+                }
+
+                $frame = $this->nextFrame($link, $buffer, $emptyReads);
+
+                if ($emptyReads >= self::MAX_EMPTY_READS) {
+                    $this->logger->info('teleframe.mtproto.answerer.budget_wedged', [
+                        'served' => $served,
+                        'empty_reads' => $emptyReads,
+                    ]);
+                    return;
+                }
+
                 if ($frame === null) {
                     return;
                 }
+
+                $served++;
+                $bytes += strlen($frame);
 
                 if ($session === null) {
                     // The browser's first encrypted envelope still carries
@@ -470,7 +525,12 @@ final class VaultMtprotoAnswerer
      *
      * @param  string  $buffer  in/out partial-frame carry
      */
-    private function nextFrame(WebSocketObfuscated2Link $link, string &$buffer): ?string
+    /**
+     * @param  int  $emptyReads  consecutive 5s read timeouts so far; the
+     *                             serve loop caps it so a silent peer cannot
+     *                             hold the connection for ever
+     */
+    private function nextFrame(WebSocketObfuscated2Link $link, string &$buffer, ?int &$emptyReads = null): ?string
     {
         for (; ;) {
             $payload = $this->parseFrame($buffer);
@@ -483,7 +543,15 @@ final class VaultMtprotoAnswerer
                 return null;
             }
             if ($chunk === '') {
+                // A 5s read timeout lands here. Unbounded, that is a peer
+                // pinning a process for ever; the caller caps the count.
+                if ($emptyReads !== null) {
+                    $emptyReads++;
+                }
                 continue;
+            }
+            if ($emptyReads !== null) {
+                $emptyReads = 0;
             }
             $buffer .= $chunk;
         }
