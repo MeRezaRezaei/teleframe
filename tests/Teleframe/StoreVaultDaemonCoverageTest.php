@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Tests\Teleframe;
 
+use Illuminate\Container\Container;
 use Illuminate\Database\Capsule\Manager as Capsule;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Schema\Blueprint;
 use MeRezaRezaei\Teleframe\Core\Contracts\SignalSink;
 use MeRezaRezaei\Teleframe\Daemon\AccountPoller;
 use MeRezaRezaei\Teleframe\Store\Index\Models\TfStoreBucket;
@@ -17,6 +17,7 @@ use MeRezaRezaei\Teleframe\Store\Queue\UploadQueueContract;
 use MeRezaRezaei\Teleframe\Store\Schedules\NullSchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\Schedules\SchedulePublisher;
 use MeRezaRezaei\Teleframe\Tests\Schema\TestCase;
+use MeRezaRezaei\Teleframe\Tests\Store\ShippedStoreSchema;
 use MeRezaRezaei\Teleframe\Vault\VaultConfig;
 
 /**
@@ -250,45 +251,23 @@ final class StoreVaultDaemonCoverageTest extends TestCase
 
     private function withStoreTables(callable $fn): void
     {
-        $capsule = new Capsule;
-        $capsule->addConnection(['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '']);
-        $capsule->setAsGlobal();
-        $capsule->bootEloquent();
+        // The schema is the SHIPPED migration, executed — not transcribed
+        // here. This method used to hand-build all three tables, and the
+        // tf_store_objects it built was a fiction: primary(['account_id',
+        // 'name']) and no `bucket` column at all, where the shipped DDL is
+        // primary(['account_id','bucket','name']) plus a composite foreign
+        // key to tf_store_buckets. Code and test agreed with each other and
+        // both disagreed with production, so this suite was green while
+        // proving a table shape nobody ships. A second hand-typed copy of
+        // the DDL is the disease; deriving it is the cure. Provenance:
+        // 2026_09_20_000100_create_tf_store_tables.php.
+        $previous = Container::getInstance();
 
-        $capsule->schema()->create('tf_store_buckets', function (Blueprint $t): void {
-            $t->unsignedBigInteger('account_id');
-            $t->string('bucket');
-            $t->bigInteger('channel_id');
-            $t->bigInteger('access_hash');
-            $t->string('kind');
-            $t->integer('created_at_unix');
-            $t->primary(['account_id', 'bucket']);
-        });
-        $capsule->schema()->create('tf_store_objects', function (Blueprint $t): void {
-            $t->unsignedBigInteger('account_id');
-            $t->string('name');
-            $t->bigInteger('size');
-            $t->string('mode');
-            $t->text('chunks');
-            $t->text('metadata');
-            $t->integer('created_at_unix');
-            $t->integer('updated_at_unix');
-            $t->primary(['account_id', 'name']);
-        });
-        $capsule->schema()->create('tf_store_media', function (Blueprint $t): void {
-            $t->unsignedBigInteger('account_id');
-            $t->string('bucket');
-            $t->bigInteger('msg_id');
-            $t->bigInteger('doc_id');
-            $t->bigInteger('access_hash');
-            $t->string('file_reference');
-            $t->string('content_sha256')->nullable();
-            $t->bigInteger('size');
-            $t->integer('indexed_at_unix');
-            $t->primary(['account_id', 'bucket', 'msg_id']);
-        });
-
-        $fn($capsule);
+        try {
+            $fn(ShippedStoreSchema::capsule());
+        } finally {
+            ShippedStoreSchema::restoreFacadeApplication($previous);
+        }
     }
 
     public function test_tf_store_models_are_non_incrementing_without_timestamps(): void
@@ -312,8 +291,22 @@ final class StoreVaultDaemonCoverageTest extends TestCase
             TfStoreObject::unguard();
 
             try {
+                // The bucket row must exist first: the shipped DDL declares a
+                // composite FK (account_id, bucket) → tf_store_buckets. The
+                // old hand-built schema had no such FK and no bucket column,
+                // so nothing here was ever constrained.
+                $bucket = new TfStoreBucket;
+                $bucket->account_id = 1;
+                $bucket->bucket = 'main';
+                $bucket->channel_id = 999;
+                $bucket->access_hash = -12345;
+                $bucket->kind = 'store';
+                $bucket->created_at_unix = 1000;
+                $bucket->save();
+
                 $object = new TfStoreObject;
                 $object->account_id = 1;
+                $object->bucket = 'main'; // NOT NULL in the shipped DDL
                 $object->name = 'dir/file.bin';
                 $object->size = 12;
                 $object->mode = 'sealed';
@@ -323,14 +316,87 @@ final class StoreVaultDaemonCoverageTest extends TestCase
                 $object->updated_at_unix = 2000;
                 $object->save();
 
-                $fresh = TfStoreObject::query()->where('account_id', 1)->where('name', 'dir/file.bin')->first();
+                // Address the row by its FULL natural key. The old query
+                // omitted `bucket`, which was only safe because the fiction
+                // had no such column — against the real DDL it is an
+                // ambiguous lookup, not a keyed one.
+                $fresh = TfStoreObject::query()
+                    ->where('account_id', 1)
+                    ->where('bucket', 'main')
+                    ->where('name', 'dir/file.bin')
+                    ->first();
 
+                self::assertNotNull($fresh);
                 self::assertSame(12, (int) $fresh->size);
                 self::assertSame('sealed', $fresh->mode);
                 self::assertSame([['n' => 0, 'offset' => 0, 'size' => 12, 'sha256' => 'abc']], $fresh->chunks);
                 self::assertSame(['ver' => 'TFSTORE1'], $fresh->metadata);
+
+                // And the drifted column itself round-trips: `bucket` is
+                // part of the primary key, so losing it would silently
+                // collapse two distinct rows into one lookup.
+                self::assertSame('main', $fresh->bucket);
             } finally {
                 TfStoreObject::reguard();
+                TfStoreBucket::reguard();
+            }
+        });
+    }
+
+    public function test_tf_store_object_natural_key_separates_buckets(): void
+    {
+        $this->withStoreTables(function (Capsule $capsule): void {
+            TfStoreObject::unguard();
+            TfStoreBucket::unguard();
+
+            try {
+                // The same object name in two buckets of one account. Under
+                // the OLD hand-built primary(['account_id','name']) this
+                // second insert was a primary-key violation, and under
+                // primary(['account_id','bucket','name']) it is a distinct
+                // row. The fiction made the shipped key unrepresentable.
+                foreach (['main', 'backup'] as $name) {
+                    $bucket = new TfStoreBucket;
+                    $bucket->account_id = 1;
+                    $bucket->bucket = $name;
+                    $bucket->channel_id = 1;
+                    $bucket->access_hash = 1;
+                    $bucket->kind = 'store';
+                    $bucket->created_at_unix = 1000;
+                    $bucket->save();
+                }
+
+                foreach (['main', 'backup'] as $name) {
+                    $object = new TfStoreObject;
+                    $object->account_id = 1;
+                    $object->bucket = $name;
+                    $object->name = 'shared/name.bin';
+                    $object->size = 1;
+                    $object->mode = 'sealed';
+                    $object->chunks = [];
+                    $object->metadata = ['bucket' => $name];
+                    $object->created_at_unix = 1000;
+                    $object->updated_at_unix = 2000;
+                    $object->save();
+                }
+
+                self::assertSame(2, TfStoreObject::query()->where('name', 'shared/name.bin')->count());
+
+                $main = TfStoreObject::query()
+                    ->where('account_id', 1)->where('bucket', 'main')->where('name', 'shared/name.bin')
+                    ->first();
+                $backup = TfStoreObject::query()
+                    ->where('account_id', 1)->where('bucket', 'backup')->where('name', 'shared/name.bin')
+                    ->first();
+
+                self::assertNotNull($main);
+                self::assertNotNull($backup);
+                self::assertNotSame($main->getKey().$main->bucket, $backup->getKey().$backup->bucket);
+                self::assertSame(['bucket' => 'main'], $main->metadata);
+                self::assertSame(['bucket' => 'backup'], $backup->metadata);
+            } finally {
+                TfStoreObject::reguard();
+                TfStoreBucket::reguard();
             }
         });
     }
