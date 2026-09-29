@@ -40,6 +40,17 @@ final class SafeDelete
             ->whereIn('id', $messageIds)
             ->delete();
 
+        // Drop the derived search rows too. They are an index over a row that
+        // no longer exists, so leaving them behind would let a deleted
+        // message's id keep matching a search and join to nothing. Done for the
+        // whole $messageIds set rather than the $deleted count, because the
+        // token rows are keyed the same way and the two must not disagree about
+        // which ids are gone.
+        $indexer = new MessageSearchIndexer;
+        foreach ($messageIds as $messageId) {
+            $indexer->forget($accountId, $messageId);
+        }
+
         if ($deleted > 0) {
             $this->events?->dispatch(new MessagesDeleted(
                 $accountId,

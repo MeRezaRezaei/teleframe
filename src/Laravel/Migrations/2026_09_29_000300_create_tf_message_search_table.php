@@ -1,0 +1,114 @@
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+/**
+ * TF-INV — the tf_message_search inverted index (one row per message token).
+ *
+ * Replaces the leading-wildcard LIKE in MessageSearchQuery. That query could
+ * not be served by ANY index: a B-tree only helps a pattern with a known
+ * prefix, so every search scanned the operator's entire message history — and
+ * tf_messages is the largest table a real host owns, growing without bound.
+ *
+ * WHY A TOKEN TABLE, NOT FULLTEXT
+ *
+ * The three drivers this project ships do not share a full-text story, and the
+ * differences are structural, not syntactic:
+ *
+ *   - MySQL  : FULLTEXT is an index TYPE on a column, queried with
+ *              MATCH()...AGAINST(). Workable, but innodb_ft_min_token_size=3
+ *              and the stopword list mean a short or common token silently
+ *              matches nothing on one host and behaves differently on another.
+ *   - Postgres: no FULLTEXT index exists. It requires a tsvector column, which
+ *              needs either GENERATED ALWAYS AS ... STORED (no portable Laravel
+ *              Blueprint spelling) or a plpgsql trigger function. Neither can
+ *              be expressed here, and neither can be exercised by the SQLite
+ *              suite that all the logic tests run on.
+ *   - SQLite : needs an FTS5 virtual table — a different KIND of object, with
+ *              its own DDL dialect and its own triggers.
+ *
+ * A trigger was considered and rejected for the same reason: triggers are the
+ * one place the three dialects share nothing, so a trigger-populated index could
+ * only ever be verified on one driver. Tokenization therefore happens in PHP
+ * (MessageSearchIndexer::tokenize) and is byte-identical on all three, and the
+ * table below is an ordinary table with an ordinary composite index that all
+ * three read the same way.
+ *
+ * COLUMN ORDER IS THE SEARCH PATH
+ *
+ * The primary key is (account_id, token, id) — token BEFORE id, not the
+ * natural (account_id, id, token). This is the whole point of the table: a
+ * search becomes an equality on account_id plus a RANGE over the token prefix,
+ * and a clustered primary key serves that range by walking the index in order.
+ * The intuitive ordering would make every search a full index scan, i.e. the
+ * same defect one table over.
+ *
+ * The uniqueness this buys is the same one the writer needs: index() is an
+ * INSERT, not an upsert, so a repeated word in one message ("very very very")
+ * would be a primary-key violation rather than a redundant row.
+ *
+ * (account_id, id) carries its own index because the write path deletes by
+ * (account_id, id) — see MessageSearchIndexer::forget — and without it every
+ * message deletion would scan the clustered key.
+ *
+ * MYSQL PORTABILITY (MySqlDialPortabilityTest)
+ *
+ *   - token is string('token', 255), NOT text: a TEXT column cannot be part of
+ *     a MySQL index key at all (MySQL-1170), and 255 chars x utf8mb4 = 1020
+ *     bytes keeps the composite key at ~1032 bytes, inside InnoDB's 3072-byte
+ *     DYNAMIC-row limit.
+ *   - account_id is unsignedBigInteger, matching telegram_accounts.id
+ *     (MySQL-3780).
+ *   - No ->foreign() is declared, so the auto-name 64-char rule (MySQL-1059)
+ *     cannot trip. Referential integrity to tf_messages is deliberately left to
+ *     the app layer: this is a derived index, and a FK here would make every
+ *     message delete pay for a cascade across the largest table in the schema.
+ *   - No TEXT column carries a bare literal default (MySQL-1101) — there are no
+ *     TEXT columns at all.
+ */
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::create('tf_message_search', function (Blueprint $table) {
+            $table->unsignedBigInteger('account_id');
+            $table->string('token', 255);
+            $table->integer('id');
+
+            // NO created_at/updated_at. The curated dial is deliberately
+            // timestamp-free (InjectableClockTest::test_curated_dial_is_
+            // timestamp_free_and_clock_seamless asserts it for tf_messages and
+            // tf_updates), because a mirror row records a Telegram fact, not the
+            // moment this host happened to learn it — and a timestamp would
+            // force a clock injection point into every writer for no meaning.
+            // A search index row is even further from being a fact: it is derived
+            // and rebuildable, so a timestamp on it would be misleading.
+
+            // Search path: equality on account_id, RANGE over the token prefix.
+            $table->primary(['account_id', 'token', 'id'], 'tf_message_search_pk');
+            // Write/delete path: forget() and index() both address (account_id, id).
+            $table->index(['account_id', 'id'], 'tf_message_search_message_idx');
+        });
+
+        // Existing hosts already hold millions of tf_messages rows that the
+        // index has never seen. Backfilling is done in PHP (chunked, via
+        // MessageSearchIndexer::reindexAccount) rather than in SQL, because
+        // tokenization is a PHP function — INSERT..SELECT would need
+        // driver-specific string functions and would tokenize differently on
+        // each of the three drivers. See the class docblock for why that
+        // matters more than the convenience.
+        //
+        // No data is moved here: a migration that rewrites the largest table in
+        // the schema would hold a write lock for as long as the history is deep.
+        // The backfill is a separate, resumable, out-of-band step.
+    }
+
+    public function down(): void
+    {
+        Schema::dropIfExists('tf_message_search');
+    }
+};

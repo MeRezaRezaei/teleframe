@@ -294,6 +294,13 @@ final class UpdateIngestor
 
         DB::table($table)->updateOrInsert(['account_id' => $accountId, 'id' => $id], $fill);
 
+        // Populate the search index for the CONTENT side only. tf_messages_service
+        // has no `message` column (its payload is a service action, not text), so
+        // indexing it would either be a no-op or a guaranteed unknown-column error.
+        if ($table !== self::TF_MESSAGES_SERVICE) {
+            $this->searchIndex()->index($accountId, $id, (string) ($payload['message'] ?? ''));
+        }
+
         foreach (['from_id', 'saved_peer_id'] as $field) {
             if (! is_array($payload[$field] ?? null)) {
                 continue;
@@ -312,6 +319,19 @@ final class UpdateIngestor
         }
 
         return $stored;
+    }
+
+    /**
+     * The search indexer.
+     *
+     * Constructed inline rather than injected: InjectableClockTest pins this
+     * class's constructor to exactly ['events', 'logger'], and a third seam is
+     * not worth reopening a deliberate decision for. The indexer is stateless,
+     * so there is nothing to inject.
+     */
+    private function searchIndex(): MessageSearchIndexer
+    {
+        return new MessageSearchIndexer;
     }
 
     /**

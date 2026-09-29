@@ -7,6 +7,7 @@ namespace MeRezaRezaei\Teleframe\Schema\Mirror;
 use Illuminate\Database\Connection;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\QueryException;
+use MeRezaRezaei\Teleframe\Ingest\MessageSearchIndexer;
 
 /**
  * Fact writer — inserts decomposed mirror rows into the relational DB,
@@ -58,6 +59,28 @@ use Illuminate\Database\QueryException;
  */
 final class MirrorFactWriter
 {
+    /** The one table this writer populates the search index for. */
+    private const SEARCHABLE_TABLE = 'tf_messages';
+
+    /**
+     * Per-write() clue buffer for the search-index hook.
+     *
+     * @var list<string>
+     */
+    private array $unmappedClues = [];
+
+    /**
+     * Resolved search indexer, or false once proven unavailable.
+     *
+     * false is a distinct third state from null on purpose: "not yet looked"
+     * (null) versus "looked, and the host has not migrated tf_message_search"
+     * (false). Collapsing them would either re-probe the schema on every single
+     * row or permanently disable indexing on a host that migrates mid-run.
+     *
+     * @var MessageSearchIndexer|false|null
+     */
+    private MessageSearchIndexer|false|null $searchIndex = null;
+
     /**
      * SQLSTATE codes that mean "the column you named does not exist", per driver.
      *
@@ -96,6 +119,11 @@ final class MirrorFactWriter
     {
         $inserted = 0;
         $fkClues = [];
+        // A clue raised by the search-index hook below, appended to the method's
+        // own $unmappedClues and merged into the return. It cannot be a property
+        // of its own: write() is re-entrant across batches and a stored clue list
+        // would leak one batch's failures into the next batch's return.
+        $this->unmappedClues = [];
         $unmappedClues = [];
         /** @var array<string, list<string>> table => column listing, one query per table */
         $columns = [];
@@ -134,6 +162,7 @@ final class MirrorFactWriter
             try {
                 $db->table($table)->insert($row);
                 $inserted++;
+                $this->indexSearchRow($db, $table, $row);
             } catch (QueryException $e) {
                 $message = $e->getMessage();
                 if (str_contains($message, 'FOREIGN KEY') || str_contains($message, 'foreign key')) {
@@ -148,7 +177,67 @@ final class MirrorFactWriter
             }
         }
 
+        $unmappedClues = [...$unmappedClues, ...$this->unmappedClues];
+        $this->unmappedClues = [];
+
         return ['inserted' => $inserted, 'fkClues' => $fkClues, 'unmappedClues' => $unmappedClues];
+    }
+
+    /**
+     * Index a just-inserted tf_messages row into tf_message_search.
+     *
+     * Without this the BACKFILL path would populate tf_messages while leaving
+     * the search index permanently empty — and since backfill is how a new host
+     * ingests its whole history, the search would be dead for exactly the
+     * accounts that have the most to search. The live path (UpdateIngestor)
+     * indexes independently; both writers must, or the index only ever reflects
+     * whichever one ran.
+     *
+     * Deliberately a no-op on any other table, and deliberately silent on
+     * failure: the search index is a DERIVED structure, so a failure to build it
+     * must not fail the ingest of the real fact that just succeeded. It is
+     * reported as a clue instead, which is the same channel every other
+     * tolerated problem already uses.
+     *
+     * The table-existence check runs once per writer instance (this is a
+     * long-lived singleton on the ingest path) so a host that has not migrated
+     * the index yet pays one probe, not one per row.
+     */
+    private function indexSearchRow(ConnectionInterface $db, string $table, array $row): void
+    {
+        if ($table !== self::SEARCHABLE_TABLE || ! array_key_exists('message', $row)) {
+            return;
+        }
+
+        if ($this->searchIndex === false) {
+            return;
+        }
+
+        if ($this->searchIndex === null) {
+            $present = false;
+            try {
+                $present = $db instanceof Connection
+                    && $db->getSchemaBuilder()->hasTable('tf_message_search');
+            } catch (QueryException) {
+                $present = false; // cannot introspect — assume absent, never block ingest
+            }
+            $this->searchIndex = $present ? new MessageSearchIndexer : false;
+        }
+
+        if ($this->searchIndex === false) {
+            return;
+        }
+
+        try {
+            $this->searchIndex->index(
+                (int) ($row['account_id'] ?? 0),
+                (int) ($row['id'] ?? 0),
+                (string) $row['message'],
+            );
+        } catch (QueryException $e) {
+            $this->unmappedClues[] = 'tf_message_search: token index write failed for message '
+                .($row['id'] ?? '?').' — search will omit it until reindexed: '.$e->getMessage();
+        }
     }
 
     /**

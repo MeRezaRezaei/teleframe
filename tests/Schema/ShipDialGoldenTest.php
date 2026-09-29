@@ -79,7 +79,13 @@ final class ShipDialGoldenTest extends TestCase
         // The bound is a ratchet against unbounded migration growth, not a
         // freeze — a new durable truth table legitimately moves it, and the
         // value must be raised WITH the migration, never by dropping it.
-        self::assertLessThanOrEqual(31, $files, 'curated dial must stay under 32 migrations total');
+        // Raised 31 -> 32 (2026-09-29, the search index): tf_message_search, the
+        // inverted index that replaced MessageSearchQuery's leading-wildcard
+        // LIKE. That LIKE was a guaranteed full scan of tf_messages — the largest
+        // table a real host owns — and NO index can serve a leading '%', so the
+        // only way to make message search sublinear was a new table, not a new
+        // index on the old one.
+        self::assertLessThanOrEqual(32, $files, 'curated dial must stay under 33 migrations total');
     }
 
     public function test_shipped_subset_contains_curated_domains(): void

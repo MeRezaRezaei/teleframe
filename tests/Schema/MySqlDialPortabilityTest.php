@@ -81,7 +81,22 @@ final class MySqlDialPortabilityTest extends TestCase
     // not see it, while decomposeChildren() writes a row for it on the first
     // `message` carrying rich_message:flags2.13 and no migration had created
     // the table — no-such-table on a host whose migrate returned green.
-    private const CURATED_DIAL_COUNT = 31;
+    // Raised 31 -> 32 (2026-09-29, the search index):
+    // 2026_09_29_000300_create_tf_message_search_table.php. tf_message_search
+    // is the inverted index behind MessageSearchQuery, which until then ran a
+    // leading-wildcard LIKE that no index can serve — a full scan of the whole
+    // message history on every search. A new TABLE was required (not a new
+    // index on tf_messages) because a B-tree cannot serve a leading '%'.
+    //
+    // None of the four anti-patterns apply to it, by construction:
+    //   - MySQL-1101: it has no TEXT column at all.
+    //   - MySQL-3780: account_id is unsignedBigInteger.
+    //   - MySQL-1059: it declares no ->foreign() at all, so no auto FK name
+    //     can be generated, let alone exceed 64 chars.
+    //   - MySQL-1170: the indexed column is string('token', 255), NOT text —
+    //     which is the whole reason it is 255 and not text, since a TEXT column
+    //     cannot be part of a MySQL index key.
+    private const CURATED_DIAL_COUNT = 32;
 
     public function test_curated_dial_count_is_pinned(): void
     {
