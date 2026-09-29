@@ -2522,3 +2522,29 @@ per-entry read.
   extracted a third time.
 - `MirrorIngesterFactory`'s absent table-existence check — Cycle 31's own
   subject. Named, not duplicated.
+
+### Cycle 31 — second finding: four tables that DO ship, under a key nobody writes
+
+Found while fixing the nine, and recorded verbatim in
+`tests/Schema/MirrorCatalogShipsInMigrationsTest.php` rather than absorbed
+into that goal. These four have a `Schema::create` in the shipped set and
+carry the catalog's name, so the new subset assertion passes — but their
+shipped **primary key is not the key `MirrorTableResolver` writes**, which
+is the same runtime failure class as the nine, on tables an existence check
+would pass:
+
+| table | shipped primary key | what the resolver writes |
+|---|---|---|
+| `tf_bot_infos` | `id` | `bot_info_id` |
+| `tf_business_chat_links` | `id` | `business_chat_link_id` |
+| `tf_channel_participants` | `(account_id, channel_id, user_id)` | `(account_id, user_id)` |
+| `tf_saved_star_gifts` | `id` | `saved_star_gift_id` |
+
+It is invisible for the same reason the nine were: nothing resolves a
+constructor to its target table's real primary key and compares it to the
+DDL. The assertion that would catch it is the natural sibling of the one
+just added — read the catalog AND the shipped migration, and compare the
+resolved key against the shipped key, not merely the table's existence.
+
+This needs a data-preserving `ALTER`, not a fresh `CREATE`, so it is
+deliberately not in Cycle 31's scope. It is the next schema goal.
