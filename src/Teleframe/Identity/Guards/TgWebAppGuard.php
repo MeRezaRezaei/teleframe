@@ -143,6 +143,15 @@ final class TgWebAppGuard implements Guard
      * Refresh-window gate: reject absent/auth_date-stale sessions (F4). A
      * replayed init-data skips into the window or fails the HMAC — either
      * way it never authenticates.
+     *
+     * This used to be a SECOND implementation of the freshness rule, living
+     * only in the guard, while the `tg.miniapp` middleware verified the HMAC
+     * and stopped there — so a host using the advertised middleware alias had
+     * no replay protection at all, and a captured initData URL was good
+     * forever. The rule now lives once, in ValidateInitData, and
+     * validateInitData() applies it; this method is kept only to read it from
+     * the raw initData for the guard's own explicit gate. Reuse, never
+     * reimplement — the same rule the HMAC core already follows.
      */
     private function isFreshEnough(string $initData): bool
     {
@@ -151,7 +160,7 @@ final class TgWebAppGuard implements Guard
             return false;
         }
 
-        return (time() - $authDate) <= IdentityConfig::miniappAuthMaxAge();
+        return VerifyMiniAppInitData::isFreshEnough(['auth_date' => (string) $authDate]);
     }
 
     private static function authDate(string $initData): ?int
