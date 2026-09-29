@@ -281,6 +281,31 @@ final class NotifyService
             ]);
         }
 
+        // A send that never left the machine is not a send.
+        //
+        // With `live_mode` off — the default outside a fully wired Laravel
+        // host — Client::call() returns a SELF-DESCRIBING offline marker
+        // (`_offline => true`) rather than an rpc_result, and nothing in this
+        // chain inspected it. So an offline send was reported delivered AND its
+        // temp attachment was unlinked: the message was never sent and the only
+        // copy left to retry it was gone. Two failures stacked, and the second
+        // made the first unrecoverable.
+        //
+        // The marker is the contract's own failure signal, so honour it here:
+        // keep the artefact, and say loudly that nothing was sent. The marker
+        // itself is unchanged and still returned by Client — this only refuses
+        // to treat it as a delivery.
+        if (($receipt->response['_offline'] ?? false) === true) {
+            $this->logger?->error('notify send did not happen: transport is offline (live_mode off)', [
+                'topic' => $topic,
+                'transport' => $receipt->transport,
+                'method' => $receipt->method,
+                'attachment_kept' => $attachment !== null,
+            ]);
+
+            return;
+        }
+
         // Sent: drop the temp attachment the worker owns (retry/DL keep it
         // on failure — the file must survive for redelivery).
         if ($attachment !== null) {
