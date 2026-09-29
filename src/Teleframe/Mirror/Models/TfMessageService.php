@@ -12,8 +12,14 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TfMirrorModel;
  * NF5 mirror service message — the messageService ctor split out of the
  * Message union into its own subject table (MirrorCtorSplitter contract).
  *
- * Same (account_id, peer_type, peer_id, id) shape as TfMessage so the
- * MessagesUnion UNION ALL works; discriminated by constructor = 'messageService'.
+ * Shares the (account_id, peer_type, peer_id, id) KEY shape with TfMessage —
+ * that is what lets MessagesUnion filter one peer across both tables and
+ * order the merged result by id. It does NOT share the full column set, and
+ * never did: MirrorCtorSplitter builds each table by intersecting the catalog
+ * with one constructor's params, so tf_messages_service has 13 columns where
+ * tf_messages has 22, sharing 12. MessagesUnion therefore projects explicitly
+ * and pads a side's missing columns with NULL. Discriminated by
+ * constructor = 'messageService'.
  */
 final class TfMessageService extends TfMirrorModel
 {

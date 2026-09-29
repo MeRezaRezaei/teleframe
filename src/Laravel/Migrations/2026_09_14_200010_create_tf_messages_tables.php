@@ -15,7 +15,11 @@ use Illuminate\Support\Facades\DB;
  *
  * - Content messages ↔ service messages split into tf_messages subject-row
  *   (messageEmpty / message) and tf_messages_service (messageService), the
- *   two-column-identical pair MessagesUnion relies on.
+ *   pair MessagesUnion reads. They share the (account_id, peer_type, peer_id,
+ *   id) KEY but NOT their columns — 22 vs 13, sharing 12 — because
+ *   MirrorCtorSplitter intersects the catalog with each constructor's params.
+ *   MessagesUnion projects explicitly and pads the missing side with NULL; a
+ *   bare `select *` here is an arity error.
  * - Peer shapes are inline {field}_type / {field}_id pairs (1=user, 2=chat,
  *   3=channel per PeerShapeTool). Signed BIGINT for peer ids: telegram chat /
  *   channel ids are negative — the old generated mirror stored them UNSIGNED

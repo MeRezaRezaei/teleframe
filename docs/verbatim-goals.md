@@ -2548,3 +2548,179 @@ resolved key against the shipped key, not merely the table's existence.
 
 This needs a data-preserving `ALTER`, not a fresh `CREATE`, so it is
 deliberately not in Cycle 31's scope. It is the next schema goal.
+
+## Cycle 33 — the one shipped peer-history read query cannot run, and its only test asserts on a string (extraction round, 2026-09-29)
+
+Extracted after Cycle 32, which is indexed and not yet implemented, so this
+round went looking for friction neither Cycle 31 nor Cycle 32 names.
+`grep -n MessagesUnion docs/verbatim-goals.md` → **0 hits**. The class has never
+appeared in this index, and `grep -rn "MessagesUnion::" src/` returns **one
+line, the class's own declaration** — no caller anywhere in `src/`. So this is
+not a re-report; it is a public API surface the index has never looked at.
+
+### The documented premise of the query is false, and the DDL is what makes it false
+
+`src/Teleframe/Repositories/MessagesUnion.php:11-13` states the premise in its
+own words:
+
+> *"Union across tf_messages and tf_messages_service for a single peer — the
+> two tables share the same columns by construction (MirrorCtorSplitter), and
+> Telegram guarantees disjoint id spaces, so UNION ALL cannot duplicate."*
+
+Three claims. The second and third are checkable and correct. **The first is
+false**, and the shipped DDL is the proof, not a rumour. Extracting the two
+`Schema::create` bodies out of
+`src/Laravel/Migrations/2026_09_14_200010_create_tf_messages_tables.php`:
+
+```
+tf_messages          (line  84)  → 22 columns
+tf_messages_service  (line 414)  → 13 columns
+only in tf_messages:        message, from_scheduled, edit_hide, pinned,
+                            noforwards, invert_media, offline,
+                            video_processing_pending,
+                            paid_suggested_post_stars, paid_suggested_post_ton
+only in tf_messages_service: reactions_are_possible
+```
+
+Nine columns on one side, one on the other, and the single most important
+column of all — `message`, the message body — exists **only** on
+`tf_messages`, because a `messageService` carries no body. `UNION ALL` in
+every SQL dialect requires the same number of result columns on both sides.
+Executed against sqlite with the real shipped column sets:
+
+```
+THROWS: SQLSTATE[HY000]: General error: 1 SELECTs to the left and right of
+UNION ALL do not have the same number of result columns
+```
+
+**`MessagesUnion::forPeer()` cannot return a row. It throws on every driver,
+with a full table of real data on both sides.** The compiled SQL is the
+innocent-looking `select * from (select * from "tf_messages" where …) union all
+select * from (select * from "tf_messages_service" where …) order by "id" desc`
+— two bare stars, which is exactly how the column-count mismatch hides from
+anyone reading the query string.
+
+### Why the claim was never true, and why nobody caught it
+
+The premise blames `MirrorCtorSplitter`, and the splitter is honest: it derives
+`tf_messages_service` by **intersecting the merged catalog with the
+`messageService` ctor's own params**
+(`src/Schema/Mirror/MirrorCtorSplitter.php:31-64` — `base` filtered by
+`in_array($b[0], $paramNames)`, `bools` from the ctor, `children` from the same
+intersection). An intersection is *by construction* a subset, so the splitter
+**guarantees** the two tables are not column-identical. It was cited as the
+guarantor of a property it actively prevents. That sentence appears in four
+places, each repeating it as fact:
+
+- `src/Teleframe/Repositories/MessagesUnion.php:12`
+- `src/Teleframe/Mirror/Models/TfMessageService.php:16` — *"Same
+  (account_id, peer_type, peer_id, id) shape as TfMessage so the MessagesUnion
+  UNION ALL works"*
+- `src/Teleframe/Mirror/Models/TfMessage.php:17` — *"MessagesUnion can UNION ALL
+  over both"*
+- `src/Laravel/Migrations/2026_09_14_200010_create_tf_messages_tables.php:16-18`
+  — *"the two-column-identical pair MessagesUnion relies on"*
+
+### The test is the exact failure mode this index has already paid to remove five times
+
+`tests/Schema/Mirror/MessagesUnionTest.php:14-18` is the whole suite:
+
+```php
+$sql = MessagesUnion::forPeer(7, 1, 42)->toSql();
+self::assertStringContainsString('tf_messages', $sql);
+self::assertStringContainsString('tf_messages_service', $sql);
+self::assertStringContainsString('union all', strtolower($sql));
+```
+
+It calls **`toSql()` and never `->get()`**. It never opens a connection, never
+touches `tf_messages`, and asserts three substrings that a broken query
+satisfies perfectly. `timeout -k 5 60 vendor/bin/phpunit
+tests/Schema/Mirror/MessagesUnionTest.php` → **OK (1 test, 3 assertions)**,
+green, while the query it "tests" cannot execute. This is verbatim the shape
+Cycles 31/32 have been closing: *"a test that constructs its own schema is a
+test of the author's imagination"* — here it is a test that never builds a
+query at all.
+
+The test is also a **copy of the plan's own snippet**:
+`docs/superpowers/plans/2026-09-11-telegram-mirror-nf5-generator.md:2093-2107`
+prescribes precisely these three `toSql()` assertions, in a namespace
+(`Tests\Schema\Nf5`) the shipped file does not use. The plan was followed
+literally, and the plan's assertion was the defect.
+
+### Why this is the top friction, ranked above the leads already on the table
+
+**Blast radius.** This is the only shipped API that answers *"show me this
+peer's message history"*. `MessageQuery` covers `tf_messages` alone, so a host
+reading history through it silently misses every `messageService` — joins,
+service notices, the replies that make a conversation readable. A host that
+reaches for the class that documents the union instead gets an exception. Both
+outcomes are wrong on the one read path a first-release host runs constantly.
+
+**Likelihood of a wrong claim, not a rare edge.** 100%. Not a race, not a
+volume-dependent path — the query is malformed for every input on every
+driver. It has survived because nothing calls it, and it is invisible because
+its test asserts on a string.
+
+**Cheapness.** Very high, and unusually well-bounded: the fix is an explicit
+projection (the common columns, with `NULL` for the ones a side lacks — a real
+SQL view, or a shared `MessagesDataset` that names the union columns once
+instead of `select *`), plus the four false docblocks, plus a test that
+executes against `tests/Store/ShippedStoreSchema.php`'s real shipped DDL — the
+same seam the last four coverage suites were just moved onto. No migration, no
+generator change, no wire change.
+
+The contrast with the other three leads is the ranking argument. The
+designer-key tables (Cycle 32's second finding) need a data-preserving `ALTER`
+on live data and a key-DERIVATION mechanism that does not exist yet — larger,
+slower, and already indexed. `MessageSearchQuery` needs FULLTEXT or a search
+table plus a migration, and is twice-deferred. This one is a malformed
+`select *` and four sentences of prose, on the hottest read path, and **no index
+has ever mentioned it**.
+
+### Ruled out this round, with the evidence
+
+- **`MessageSearchQuery` leading-wildcard `LIKE`** — real, still present
+  (`src/Teleframe/Ingest/Queries/MessageSearchQuery.php:26`), but named and
+  deferred **twice** already (Cycles 31 and 32, both "Not started"), and its fix
+  needs a migration on the file set Cycle 31 regenerates. Deferred, not
+  re-extracted.
+- **The 3 designer-key tables** (`tf_bot_infos`, `tf_saved_star_gifts`,
+  `tf_channel_participants`) — **confirmed still broken** and **already indexed**
+  as Cycle 32's second finding, which names the ALTER and says "It is the next
+  schema goal." Verified the DDL matches the index's table exactly: `id` vs
+  `bot_info_id` (`2026_09_14_200041:186-191`), `id` vs `saved_star_gift_id`
+  (`2026_09_14_200040:358-369`), `(account_id, channel_id, user_id)` vs
+  `(account_id, user_id)` (`2026_09_14_200031:72-80`). Not re-extracted.
+- **Other hand-built test schemas** — swept. `grep -rn "Schema::create" tests/`
+  returns only *fixture* tables the campaign never targeted:
+  `isolated_anchors`/`isolated_instances` (`tests/Schema/AccountIsolationTest.php:55,62`),
+  `peer_holders`/`fake_tl_*` (`tests/Schema/PeerResolutionTest.php:90-111`),
+  a throwaway `users` in two `TestCase` bases, and the generator's own
+  string-assertion in `MigrationGeneratorTest`. No shipped table is
+  hand-built anywhere. The campaign is **complete** — which is exactly why
+  `MessagesUnion` is the one that got through: it hand-builds nothing, it just
+  never builds a query.
+- **Session-crash residue** (`2026-09-29-session-crashes.md`) — checked.
+  `git status --short` = ` M AGENTS.md` and nothing else; `git log --oneline -12`
+  shows eight clean thematic commits, no `xrevrange`-style commit, no
+  half-written migration. No damage in the tree to make a goal.
+- **`DialogQuery::ordered()`** — checked and **clean**: `pinned`/`top_message`
+  are real columns in the shipped `tf_dialogs`
+  (`2026_09_14_200004:56,67`), and `inFolder()`'s correlated `EXISTS` correctly
+  targets the `tf_dialogs_folder_id` child keyed the same way
+  (`:116-122`). The live `top_message_id` bug named in the campaign is fixed.
+- **`UserQuery` / `MessageQuery`** — read, **clean**: `bot`/`contact`/`self`,
+  the `tf_users_username`/`tf_users_phone` EXISTS rewrites, and the
+  `['account_id','peer_type','peer_id','id']` index the read path needs
+  (`2026_09_14_200010:115`) all agree with the DDL. No goal.
+
+### Not started, named so it is not lost
+
+`MessagesUnion` needs a decision, not a guess: whether the projection is a SQL
+view, a named dataset class, or an explicit column list with per-side
+`NULL`/default padding, and what a host sees for a `messageService` row's
+`message` column. That decision belongs with whoever owns the repositories
+layer. Whichever is chosen, the assertion must be an executed query against
+the shipped DDL — not a `toSql()` substring — and the four docblocks that
+promise a column identity the splitter prevents must be corrected to the
+truth.

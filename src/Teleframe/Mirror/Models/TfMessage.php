@@ -13,8 +13,11 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TfMirrorModel;
  * NF5 mirror content message (Message union: messageEmpty / message ctor).
  *
  * The MessageConsumerFamily service payloads land in TfMessageService; the
- * two tables share (account_id, peer_type, peer_id, id) by construction so
- * MessagesUnion can UNION ALL over both (disjoint telegram id spaces).
+ * two tables share the (account_id, peer_type, peer_id, id) KEY — NOT the
+ * column set — so MessagesUnion can UNION ALL over both (disjoint telegram id
+ * spaces) with an explicit projection that pads the service side's missing
+ * columns with NULL. This table is the wider one: 22 columns against
+ * tf_messages_service's 13.
  *
  * Cross-domain peer relations (peer → TfUser / TfChat / TfChannel keyed by
  * peer_type 1/2/3) resolve against the identity worktree models and belong to
