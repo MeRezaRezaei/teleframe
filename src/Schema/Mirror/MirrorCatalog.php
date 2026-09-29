@@ -43,6 +43,75 @@ final class MirrorCatalog
         return false;
     }
 
+    /**
+     * Assert an expressed key derivation is a path the wire actually carries.
+     *
+     * Two shapes are derivable, and only two:
+     *   `param`          — a real parameter of the entry's own TL type
+     *                      (tf_bot_infos.id ← user_id, from botInfo's user_id)
+     *   `fkField.param`  — the field is declared `FK→Type` on this entry and
+     *                      `param` is a real parameter of that type
+     *                      (tf_saved_star_gifts.id ← gift.id)
+     *
+     * Anything longer is refused rather than guessed: a deeper walk would need
+     * the same type resolution for every hop, and no shipped table needs it.
+     */
+    private function assertDerivable(MirrorTableEntry $e, string $col, string $path): void
+    {
+        $segments = explode('.', $path);
+
+        if (count($segments) === 1) {
+            if ($this->isCtorParam($e, $segments[0])) {
+                return;
+            }
+            throw new MirrorSchemaException(
+                "{$e->tfName}: keyFrom '{$col}' => '{$path}' — '{$segments[0]}' is not a parameter of any "
+                ."constructor of {$e->tlType}"
+            );
+        }
+
+        if (count($segments) !== 2) {
+            throw new MirrorSchemaException(
+                "{$e->tfName}: keyFrom '{$col}' => '{$path}' — only 'param' and 'fkField.param' are derivable"
+            );
+        }
+
+        [$field, $param] = $segments;
+        $shape = $this->fieldShape($e, $field);
+        if ($shape === null || ! str_starts_with($shape, 'FK→')) {
+            throw new MirrorSchemaException(
+                "{$e->tfName}: keyFrom '{$col}' => '{$path}' — '{$field}' is not a declared FK→ field of this entry"
+            );
+        }
+        $targetType = substr($shape, 5);
+        $type = $this->schemes[$targetType] ?? null;
+        if ($type === null) {
+            throw new MirrorSchemaException(
+                "{$e->tfName}: keyFrom '{$col}' => '{$path}' — FK target type '{$targetType}' is not in the scheme"
+            );
+        }
+        foreach ($type->constructors() as $ctor) {
+            if (isset($ctor->params()[$param])) {
+                return;
+            }
+        }
+        throw new MirrorSchemaException(
+            "{$e->tfName}: keyFrom '{$col}' => '{$path}' — '{$param}' is not a parameter of any constructor of {$targetType}"
+        );
+    }
+
+    /** The declared shape of a base or child field, or null when undeclared. */
+    private function fieldShape(MirrorTableEntry $e, string $field): ?string
+    {
+        foreach ([...$e->base, ...$e->children] as [$name, $shape]) {
+            if ($name === $field) {
+                return $shape;
+            }
+        }
+
+        return null;
+    }
+
     /** @param string $jsonPath @param array<string,array> $catalog */
     public static function load(string $jsonPath, TlScheme $scheme): self
     {
@@ -82,6 +151,9 @@ final class MirrorCatalog
                 // Optional explicit PK (Cycle 31, second finding). Absent on
                 // every pre-existing entry, so the historical derivation stands.
                 isset($e['key']) ? array_values(array_map('strval', (array) $e['key'])) : null,
+                // Optional expressed key derivation: key column => payload
+                // dot-path that supplies it (2026-09-29).
+                isset($e['keyFrom']) ? array_map('strval', (array) $e['keyFrom']) : null,
             );
             $this->tables[$tfName] = $entry;
             $this->tlIndex[$e['tl']] = $tfName;
@@ -174,11 +246,32 @@ final class MirrorCatalog
                 if ($this->isCtorParam($e, $col)) {
                     continue;
                 }
+                // A declared derivation is the honest way to key on a column
+                // the constructor does not carry but the wire does supply
+                // (tf_bot_infos.id ← user_id). The path itself is checked
+                // below, so this cannot become a laundering route.
+                if (isset($e->keyFrom[$col])) {
+                    continue;
+                }
                 throw new MirrorSchemaException(
                     "{$e->tfName}: explicit key '{$col}' is neither a base column nor a parameter of any "
                     ."constructor of {$e->tlType} — the write path can never fill it"
                 );
             }
+        }
+
+        // Every derivation must target a declared key column, and its path
+        // must be resolvable against the TL scheme: `param`, or
+        // `fkField.param` where the field is declared `FK→Type` and `param` is
+        // a real parameter of that type. Anything else is a catalog error that
+        // would silently drop the row at ingest.
+        foreach ($e->keyFrom ?? [] as $col => $path) {
+            if ($e->key === null || ! in_array($col, $e->key, true)) {
+                throw new MirrorSchemaException(
+                    "{$e->tfName}: keyFrom names '{$col}', which is not one of the declared key columns"
+                );
+            }
+            $this->assertDerivable($e, $col, $path);
         }
 
         foreach ([...$e->base, ...$e->children] as [$name, $shape]) {

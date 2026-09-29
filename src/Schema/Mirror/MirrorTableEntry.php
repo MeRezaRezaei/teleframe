@@ -18,6 +18,21 @@ namespace MeRezaRezaei\Teleframe\Schema\Mirror;
  * disagreed with the shipped DDL on four of them. An explicit `key` states the
  * identity in the data instead of guessing it from a column-name heuristic;
  * absent, the historical derivation applies unchanged.
+ *
+ * `$keyFrom` (added 2026-09-29) is the EXPRESSED KEY DERIVATION, and it exists
+ * for the one case `key` alone cannot honestly cover: a shipped DDL whose
+ * PRIMARY KEY is a column the constructor does not carry, but whose value IS
+ * on the wire under another name or one level down. `tf_bot_infos` ships
+ * `primary(['account_id','id'])` while `botInfo` (TL 697) carries no `id` — the
+ * identity is the ctor's own `user_id`. `tf_saved_star_gifts` ships
+ * `primary(['account_id','id'])` while `savedStarGift` (TL 2024) carries no
+ * `id` — the identity is the NESTED `StarGift.id`. A rename cannot fix either
+ * (the renamed column would still be unfillable); a new column holding a value
+ * nobody has would be a lie. So the entry states the derivation in the data:
+ * `key` says which column the shipped DDL keys on, `keyFrom` says where the
+ * value genuinely comes from. `MirrorCatalog` validates the path against the
+ * TL scheme at load, so a derivation that names a value the payload cannot
+ * carry fails loudly instead of silently dropping the row.
  */
 final class MirrorTableEntry
 {
@@ -27,6 +42,7 @@ final class MirrorTableEntry
      * @param list<string> $bools
      * @param list<array{string,string}> $children
      * @param list<string>|null $key explicit PK columns; null = derive from `base[0]` by name
+     * @param array<string,string>|null $keyFrom key column => dot-path into the payload that SUPPLIES it
      */
     public function __construct(
         public readonly string $tfName,
@@ -36,5 +52,17 @@ final class MirrorTableEntry
         public readonly array $bools,
         public readonly array $children,
         public readonly ?array $key = null,
+        public readonly ?array $keyFrom = null,
     ) {}
+
+    /**
+     * The payload path that supplies a key column: the declared derivation when
+     * one exists, otherwise the column's own name (a top-level param).
+     *
+     * @return string dot-path into the decoded payload
+     */
+    public function keySource(string $keyColumn): string
+    {
+        return $this->keyFrom[$keyColumn] ?? $keyColumn;
+    }
 }

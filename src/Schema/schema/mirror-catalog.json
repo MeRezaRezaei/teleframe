@@ -82,6 +82,12 @@
   "ctors": [
    "botInfo"
   ],
+  "key": [
+   "id"
+  ],
+  "keyFrom": {
+   "id": "user_id"
+  },
   "base": [],
   "bools": [
    "has_preview_medias"
@@ -1103,6 +1109,12 @@
   "ctors": [
    "savedStarGift"
   ],
+  "key": [
+   "id"
+  ],
+  "keyFrom": {
+   "id": "gift.id"
+  },
   "base": [
    [
     "date",

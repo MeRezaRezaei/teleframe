@@ -9,6 +9,7 @@ use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorCatalog;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorFactDecomposer;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTable;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver;
+use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableEntry;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -41,20 +42,27 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
     private const SHIP_DIR = self::PACKAGE_ROOT.'/src/Laravel/Migrations';
 
     /**
-     * Tables whose shipped PK is a DESIGNER key: an identity the curated dial
-     * chose that the TL constructor does not carry as a parameter.
+     * Tables whose shipped PK is a CONTEXT key: an identity that exists only
+     * in the ENCLOSING payload, never in the constructor the row is built
+     * from. `tf_channel_participants` ships
+     * `primary(['account_id','channel_id','user_id'])` but the resolver writes
+     * `(account_id, user_id)` — `channel_id` is reachable only through
+     * `channels.channelParticipants`'s sibling `chats` vector (TL 782). Dropping
+     * it from the PK would be data-losing (the same user is a participant in
+     * many channels), so this one needs context propagation through the write
+     * path, not a key rename. See
+     * `test_channel_participants_channel_id_is_an_open_context_gap` for the
+     * assertion that keeps it from rotting silently.
      *
-     * Each is a real, still-open divergence, listed explicitly so the general
-     * assertion below can be green over the tables that ARE reconcilable while
-     * these three stay loudly named. Removing one from this list fails the
-     * suite until its DDL and the resolver agree.
+     * `tf_bot_infos` and `tf_saved_star_gifts` were in this list until
+     * 2026-09-29: both shipped a PK on `id`, a column their constructors do
+     * not carry. They are now reconciled by an expressed key derivation
+     * (`keyFrom`) and are covered by the general assertion above.
      *
      * @var list<string>
      */
-    private const DESIGNER_KEY_TABLES = [
-        'tf_bot_infos',
+    private const CONTEXT_KEY_TABLES = [
         'tf_channel_participants',
-        'tf_saved_star_gifts',
     ];
 
     public function test_every_catalog_table_ships_the_key_the_resolver_writes(): void
@@ -64,7 +72,7 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
 
         $mismatched = [];
         foreach ($resolver->resolveAll($catalog->tableNames()) as $table) {
-            if (in_array($table->tfName, self::DESIGNER_KEY_TABLES, true)) {
+            if (in_array($table->tfName, self::CONTEXT_KEY_TABLES, true)) {
                 continue;
             }
 
@@ -90,11 +98,12 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
      * "keying column missing from payload" clue and the row never places, which
      * is the same outcome as a key/PK mismatch but for a different reason.
      *
-     * Asserted per table so the class cannot grow silently: any new catalog
-     * entry whose key is neither a base column nor a constructor parameter
-     * fails here.
+     * This is the class the expressed key derivation (`keyFrom`, 2026-09-29)
+     * was added to EMPTY. It stays as a guard, not a to-do list: a future
+     * catalog entry whose key the payload cannot supply — by no derivation, by
+     * base column, or by constructor parameter — fails here.
      */
-    public function test_three_tables_ship_a_designer_key_the_payload_never_carries(): void
+    public function test_no_table_ships_a_key_the_payload_can_never_fill(): void
     {
         [$catalog, $resolver, $scheme] = $this->pipeline(withScheme: true);
 
@@ -104,12 +113,12 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
             $table = $resolver->resolveAll([$tfName])[0];
 
             foreach ($table->keyColumns as $col) {
-                if ($this->isFillable($entry->base, $scheme->types()[$entry->tlType] ?? null, $col)) {
+                if ($this->isFillable($entry, $scheme, $col)) {
                     continue;
                 }
                 // Context-free union stores keyed by a synthetic id are the
                 // designed behaviour of the curated dial, not this defect.
-                if (! in_array($tfName, self::DESIGNER_KEY_TABLES, true)) {
+                if (! in_array($tfName, self::CONTEXT_KEY_TABLES, true)) {
                     continue;
                 }
                 $unfillable[$tfName][] = $col;
@@ -119,13 +128,10 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
         ksort($unfillable);
 
         self::assertSame(
-            [
-                'tf_bot_infos' => ['bot_info_id'],
-                'tf_saved_star_gifts' => ['saved_star_gift_id'],
-            ],
+            [],
             $unfillable,
-            'the set of tables whose resolver key the payload can never fill has changed — '
-            .'re-derive each one before editing this list',
+            'the set of tables whose resolver key the payload can never fill has grown — '
+            .'a key needs an expressed derivation (keyFrom) or a real base column / ctor parameter',
         );
     }
 
@@ -222,22 +228,58 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
 
     /**
      * True when the decomposer can source this key from the payload: it is a
-     * declared base column, or a parameter of one of the entry's constructors.
+     * declared base column, a parameter of one of the entry's constructors, or
+     * an EXPRESSED DERIVATION (`keyFrom`) whose path resolves to one of those.
      *
-     * @param list<array{string,string}> $base
+     * The derivation half matters: `tf_bot_infos.id` and
+     * `tf_saved_star_gifts.id` are neither base columns nor ctor params, and
+     * before the derivation existed that was exactly the defect.
      */
-    private function isFillable(array $base, ?object $tlType, string $col): bool
+    private function isFillable(MirrorTableEntry $entry, \MeRezaRezaei\Teleframe\Schema\Generator\Model\TlScheme $scheme, string $col): bool
     {
-        foreach ($base as [$name]) {
+        foreach ($entry->base as [$name]) {
             if ($name === $col) {
                 return true;
             }
         }
+        $tlType = $scheme->types()[$entry->tlType] ?? null;
+
+        $source = $entry->keySource($col);
+        if (! str_contains($source, '.')) {
+            return $this->isCtorParam($tlType, $source);
+        }
+        [$field, $param] = explode('.', $source, 2);
+        if (! $this->isCtorParam($tlType, $field)) {
+            return false;
+        }
+        $shape = $this->fieldShape($entry, $field);
+        if ($shape === null || ! str_starts_with($shape, 'FK→')) {
+            return false;
+        }
+
+        return $this->isCtorParam($scheme->types()[substr($shape, 5)] ?? null, $param);
+    }
+
+    /** The declared shape of a base or child field, or null when undeclared. */
+    private function fieldShape(MirrorTableEntry $entry, string $field): ?string
+    {
+        foreach ([...$entry->base, ...$entry->children] as [$name, $shape]) {
+            if ($name === $field) {
+                return $shape;
+            }
+        }
+
+        return null;
+    }
+
+    /** True when any constructor of the type carries a param of this name. */
+    private function isCtorParam(?object $tlType, string $name): bool
+    {
         if ($tlType === null) {
             return false;
         }
         foreach ($tlType->constructors() as $ctor) {
-            if (isset($ctor->params()[$col])) {
+            if (isset($ctor->params()[$name])) {
                 return true;
             }
         }

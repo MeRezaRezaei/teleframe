@@ -55,7 +55,15 @@ final class MirrorFactDecomposer
         }
 
         $table = $this->resolver->resolveAll([$tfName])[0];
-        $row = ['account_id' => $accountId, 'constructor' => $ctor];
+        // The discriminator column exists only when the ctor set can actually
+        // vary (>1 ctor). Writing it unconditionally puts a column the shipped
+        // DDL does not have into the row, and the insert dies with "no column
+        // named constructor" — the same silent-never-places class of defect as
+        // an unfillable key, one step downstream of it.
+        $row = ['account_id' => $accountId];
+        if ($table->constructor !== '') {
+            $row['constructor'] = $ctor;
+        }
         $clues = [];
 
         foreach ($table->columns as $column) {
@@ -76,9 +84,12 @@ final class MirrorFactDecomposer
             }
 
             if (in_array($column->name, $table->keyColumns, true)) {
-                $value = $payload[$field] ?? null;
+                $value = $this->keyValue($entry, $column->name, $payload);
                 if ($value === null) {
-                    $clues[] = "{$tfName}: keying column '{$column->name}' missing from payload — cannot place the fact";
+                    $source = $entry->keySource($column->name);
+                    $clues[] = "{$tfName}: keying column '{$column->name}' missing from payload"
+                        .($source === $column->name ? '' : " (supplied by '{$source}')")
+                        .' — cannot place the fact';
 
                     continue;
                 }
@@ -100,6 +111,37 @@ final class MirrorFactDecomposer
         }
 
         return $this->decomposeChildren($tfName, $accountId, $row, $payload, $clues);
+    }
+
+    /**
+     * The value that supplies a key column, read from the entry's expressed
+     * derivation when it declares one.
+     *
+     * A shipped PRIMARY KEY may name a column the constructor does not carry
+     * (`tf_bot_infos.id`, `tf_saved_star_gifts.id`) while the value IS on the
+     * wire — under the ctor's own `user_id`, or under a nested `StarGift.id`.
+     * The entry's `keyFrom` states that path; without it the column name is
+     * the payload field, which is the historical behaviour and still what
+     * every undeclared key uses.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    private function keyValue(MirrorTableEntry $entry, string $keyColumn, array $payload): mixed
+    {
+        $path = $entry->keySource($keyColumn);
+        if (! str_contains($path, '.')) {
+            return $payload[$path] ?? null;
+        }
+
+        $value = $payload;
+        foreach (explode('.', $path) as $segment) {
+            if (! is_array($value) || ! array_key_exists($segment, $value)) {
+                return null;
+            }
+            $value = $value[$segment];
+        }
+
+        return $value;
     }
 
     /**
