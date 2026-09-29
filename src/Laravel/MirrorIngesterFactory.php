@@ -7,6 +7,7 @@ namespace MeRezaRezaei\Teleframe\Laravel;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Support\Facades\DB;
+use MeRezaRezaei\Teleframe\Ingest\MirrorResultIngester;
 use MeRezaRezaei\Teleframe\Ingest\MirrorUpdateIngester;
 use MeRezaRezaei\Teleframe\Ingest\RoutingEventGateway;
 use MeRezaRezaei\Teleframe\Ingest\SelfOriginatedClassifier;
@@ -113,6 +114,74 @@ final class MirrorIngesterFactory
                 },
             );
         };
+    }
+
+    /**
+     * The RPC-RESULT mirror route — the second ingest surface, alongside the
+     * UPDATE callable this class already returns.
+     *
+     * `build()` above is fed only by the Redis bus, so it only ever sees
+     * updates. A constructor Telegram delivers solely as an RPC result
+     * (`userFull` via `users.getFullUser`, `savedStarGift` via
+     * `payments.getSavedStarGifts`, ...) therefore had shipped DDL, a correct
+     * model and a correct write path — and no data, ever. This callable is
+     * that missing route.
+     *
+     * It is deliberately OPT-IN per call, not always-on: it is
+     * callable(array $result, int $accountId): array, so the caller states the
+     * account the result was fetched FOR (the mirror's scoping key, which the
+     * transport cannot supply on its own) and hands over the decoded result.
+     * An always-on route inside the client would write rows for every method
+     * the operator ever calls — including calls nobody asked to be mirrored —
+     * and would have no account id to scope them with, since `dispatch()` calls
+     * `user()` with no arguments (`TeleframeClient::dispatch`, line 68). This
+     * shape keeps the behaviour change opt-in and the scope explicit.
+     *
+     * The SAME walker and the SAME decomposer are reused: this returns a
+     * `MirrorResultIngester` built from the identical `$walker` / `$decomposer`
+     * / `$writer` triple constructed above. There is no second write path.
+     *
+     * NO CALLER YET — stated plainly so this is not mistaken for a shipped
+     * behaviour. As of 2026-09-29 nothing in `src/` invokes this, and the
+     * facades (`TF` / `Teleframe`) do not expose it. The seam and its
+     * catalog declarations are proven by
+     * `tests/Ingest/MirrorResultRoutePlacesRowTest.php`; what is still missing
+     * is a product decision about WHICH methods are mirrored on result, per
+     * account. The three candidate surfaces, none of which is a mechanical
+     * one-line change:
+     *
+     *  - `src/Teleframe/Control/RelayTerminal.php:119` — `RelayContext` already
+     *    carries `public readonly int $accountId` beside the result, so this is
+     *    the cheapest id-wise, but relay is a generic surface and needs a
+     *    method allow-list or it defeats the opt-in property above.
+     *  - `src/Laravel/Console/BackfillCommand.php:214` — already resolves the
+     *    mirror `account_id`, but the payload it fetches is a message-history
+     *    page, which cannot naturally produce `userFull`.
+     *  - `src/Teleframe/Notify/PremiumProbe.php:85` — the only place in `src/`
+     *    that already dials `users.getFullUser`, so it is the cheapest
+     *    end-to-end proof, but its transport is `callable(string, array): array`
+     *    and carries no account id, so the seam would have to widen.
+     *
+     * @return callable(array<string, mixed>, int): array{inserted: int, fkClues: list<string>}
+     */
+    public static function buildResultRoute(): callable
+    {
+        $tl = SchemaArtifacts::tl();
+        $scheme = TlParser::parseFile($tl);
+        $catalog = MirrorCatalog::load(SchemaArtifacts::catalog(), $scheme);
+        $resolver = new MirrorTableResolver($catalog, $scheme);
+
+        $ingester = new MirrorResultIngester(
+            new MirrorNestedSourceWalker($catalog),
+            new MirrorFactDecomposer($resolver, $catalog),
+            new MirrorFactWriter,
+        );
+
+        return static fn (array $result, int $accountId): array => $ingester->ingest(
+            DB::connection(),
+            $accountId,
+            $result,
+        );
     }
 
     /**

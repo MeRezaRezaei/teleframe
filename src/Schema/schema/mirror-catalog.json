@@ -77,10 +77,24 @@
    ]
   ]
  },
- "tf_bot_infos": {
+  "tf_bot_infos": {
   "tl": "BotInfo",
   "ctors": [
    "botInfo"
+  ],
+  "sources": [
+   {
+    "ctor": "userFull",
+    "field": "bot_info"
+   },
+   {
+    "ctor": "chatFull",
+    "field": "bot_info"
+   },
+   {
+    "ctor": "channelFull",
+    "field": "bot_info"
+   }
   ],
   "key": [
    "id"
