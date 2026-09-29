@@ -2345,3 +2345,86 @@ because `EloquentStoreIndex` bypasses them with raw `DB::table()`, which makes
 them untested dead models. `MessageSearchQuery` is a leading-wildcard `LIKE` over
 the largest table a real host has and cannot be fixed with any index; it needs
 FULLTEXT or a search table.
+
+## Cycle 31 — the seventeen tables the ingest path reaches are never created (extraction round, 2026-09-29)
+
+Extracted from Cycle 30's "Still open" section after a re-measurement of the
+claim against the working tree, which confirmed it and found it slightly
+understated.
+
+**The re-measurement.** `mirror-catalog.json` declares 36 top-level tables. The
+shipped migration set in `src/Laravel/Migrations/` contains a `Schema::create`
+for 28 of them. Nine are absent: `tf_dialog_filters`, `tf_forum_topics`,
+`tf_message_actions`, `tf_message_entities`, `tf_message_medias`,
+`tf_reactions`, `tf_saved_reaction_tags`, `tf_story_items`, `tf_wallpapers`.
+
+The name divergence is the mechanism, and it is bidirectional. The catalog and
+the migration *filenames* say singular (`tf_message_entities`,
+`tf_message_medias`); the migration *bodies* and the models say plural
+(`tf_messages_entities`, `tf_messages_media`). So this is not only "two domain
+tables are off the dial" — the plural tables that DO ship are named differently
+from the table names the catalog resolves, and the four that ship under one
+name are unreachable under the other. Counting only top-level catalog parents
+gives 9; the cycle's "17" figure counts the derived child tables those parents
+would have created.
+
+**Why it is the top friction in the repo.** `MirrorIngesterFactory` resolves a
+constructor to a table name from the catalog and inserts with no existence
+check, and the ingest path resolves `MessageEntity`, `Reaction`,
+`ForumTopic`, `StoryItem` and `Wallpaper` constructors routinely. A clean
+`php artisan migrate` therefore returns green, the install looks good, and the
+first live update carrying any of those five dies at runtime with a
+no-such-table error on a host that was told the install succeeded. There is no
+migrate-time signal and no startup-time signal — only the first write.
+
+**The fix belongs in the generator, never in a hand-edited generated file.**
+`src/Schema/Generated/**` is `@generated` and the `regen-idempotence` gate
+forbids hand edits, so the two candidate homes are
+`src/Schema/Generator/MigrationGenerator.php` (what a table name is derived
+from) and the ship dial — `SchemaRegenerator::DEFAULT_SHIP_NAMESPACES`
+currently `['auth','messages','users','channels','updates','help','contacts']`
+— reached from `src/Laravel/config/teleframe.php:315` and
+`src/Laravel/Console/RegenerateCommand.php:73`. Reconciling the singular/plural
+rule so the catalog name and the migration body name are the same string is the
+real fix; moving the two off-dial domains onto the dial is the cheap half.
+
+**The missing assertion is the other half and is the higher-value one**, because
+it is what stops the next divergence. Nothing in the suite reads
+`mirror-catalog.json` and checks it against the shipped `Schema::create` set.
+`tests/Schema/Mirror/MirrorCoreCoverageTest.php` and
+`src/Laravel/SchemaArtifacts.php` both open the catalog; neither compares it to
+what actually ships. One test that asserts every catalog table has a
+`Schema::create` in the shipped set, and that the name matches, would have
+caught this on the day it was introduced and will catch the next one.
+
+### Also in scope for this cycle (from the same open list, all confirmed present)
+
+- `src/Schema/Eloquent/TlAnchorModel.php` extends an abandoned
+  `tl_data`/`constructor_id` shape: its own docblock says the project "stores
+  extracted query columns + tl_data JSONB", which is not what the shipped
+  migrations build — every shipped domain table flattens the union instead. The
+  generated models in `src/Schema/Generated/Models/` all extend it, so this is a
+  generator fix, never a generated-file edit.
+- Three store models set `public $incrementing = false` with no `$primaryKey`
+  (`src/Teleframe/Store/Index/Models/TfStore{Media,Bucket,Object}.php`), so
+  Eloquent resolves a primary key named `id` that is not a column. They survive
+  only because `EloquentStoreIndex` bypasses Eloquent with raw `DB::table()` —
+  which makes them untested dead models rather than working ones.
+
+### Dependency shape (this is why the cycle is split, not why it is serial)
+
+The missing-tables fix, the ship dial, and the `TlAnchorModel` fix all land in
+`src/Schema/Generator/**` and all require a `php bin/regenerate` run that
+rewrites `src/Schema/Generated/**`. Three agents doing that concurrently would
+overwrite each other, so they are ONE work unit. The store models touch
+`src/Teleframe/Store/Index/Models/**` only and are genuinely independent. The
+`mirror-catalog ⊆ shipped-migrations` test is a read-after-write on the first
+unit, so it ships inside it.
+
+### Not started, named so it is not lost
+
+`src/Teleframe/Ingest/Queries/MessageSearchQuery.php` is a leading-wildcard
+`LIKE` over `tf_messages`, the largest table a real host has, and no index can
+fix it — it needs FULLTEXT or a search table. It is deliberately not in this
+cycle's first wave because its fix needs a migration, and the migration file set
+is exactly what the first unit regenerates.
