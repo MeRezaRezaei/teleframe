@@ -1142,6 +1142,10 @@
    {
     "ctor": "messages.savedDialogs",
     "field": "dialogs"
+   },
+   {
+    "ctor": "messages.savedDialogsSlice",
+    "field": "dialogs"
    }
   ],
   "base": [
