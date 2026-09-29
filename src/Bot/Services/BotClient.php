@@ -68,7 +68,19 @@ class BotClient
 
         $json = $response->json();
 
-        if ($json === null && $response->body() === '') {
+        // An empty body used to be reported as SUCCESS. It is not: Laravel's
+        // HTTP client does not throw on 5xx, so a gateway 502, a proxy hop that
+        // returned nothing, or a TLS read truncated mid-response all land here
+        // with an empty body — and every one of them was reported to the host
+        // as a delivered `bot_result`. `sendMessage` would tell a caller their
+        // message was sent when nothing was, and the poller's offset would
+        // advance past an update that was never delivered.
+        //
+        // The status has to be checked. Telegram answers 200 with a JSON body
+        // for every real call, so a non-2xx with an empty body is never a
+        // success; it falls through to the throw below, which reports the
+        // actual status code.
+        if ($json === null && $response->body() === '' && $response->successful()) {
             return [
                 'ok' => true,
                 'result' => [

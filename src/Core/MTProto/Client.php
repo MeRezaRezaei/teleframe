@@ -12,6 +12,7 @@ use MeRezaRezaei\Teleframe\Core\MTProto\Crypto\AuthKeyFactory;
 use MeRezaRezaei\Teleframe\Core\MTProto\Crypto\PasswordCalculator;
 use MeRezaRezaei\Teleframe\Core\MTProto\TL\TLEncoder;
 use MeRezaRezaei\Teleframe\Core\MTProto\TL\TLRegistry;
+use MeRezaRezaei\Teleframe\Core\Schema\MethodRegistry;
 use MeRezaRezaei\Teleframe\Core\MTProto\Transport\FrameCodec;
 use MeRezaRezaei\Teleframe\Core\MTProto\Transport\StreamSocket;
 use Psr\Log\LoggerInterface;
@@ -210,6 +211,31 @@ class Client
      */
     protected function assertEncodable(string $method): void
     {
+        // Ask the catalogue first. MethodRegistry already carries a precise
+        // reason for every name it refuses — "invokeWithTakeout is a Telegram
+        // request ENVELOPE, not a callable method" — and this never asked it.
+        // Every one of those names therefore reported the same wrong cause:
+        // "no TL schema signature is registered for it, so it can never reach
+        // Telegram". That blames the package's own packaging for what is a
+        // deliberate design decision, and it is the wrong thing for an
+        // integrator to go and investigate. The distinction matters most for
+        // `invokeWithBusinessConnection`, which is an envelope a business-bot
+        // client genuinely expects to be able to dial.
+        //
+        // A name in neither artifact is NOT a refusal reason — that stays the
+        // packaging case below, which is what the existing message is for.
+        $knownReason = null;
+
+        try {
+            $knownReason = MethodRegistry::unsupportedReason($method);
+        } catch (InvalidArgumentException) {
+            $knownReason = null;
+        }
+
+        if (is_string($knownReason) && $knownReason !== '') {
+            throw new InvalidArgumentException('MTProto: '.rtrim($knownReason, ". \t\n\r").'.');
+        }
+
         try {
             TLRegistry::signatureOf($method);
         } catch (InvalidArgumentException $e) {
