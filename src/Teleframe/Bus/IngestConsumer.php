@@ -180,7 +180,7 @@ final class IngestConsumer
     /**
      * Keep only characters a Redis consumer name may contain.
      *
-     * A loop, not a preg_replace, because src/Teleframe/** is zero-regex by
+     * A character loop, not a regex, because src/Teleframe/** is zero-regex by
      * rule and phpstan enforces it. A hostname is normally already restricted
      * to [A-Za-z0-9.-] by DNS, but `hostname` is settable, and a stray space
      * or colon here would produce a name the operator cannot grep for.
@@ -284,9 +284,21 @@ final class IngestConsumer
         $processed = 0;
         $forwarded = 0;
 
+        $routes = null;
+
         foreach ($batches as $batch) {
+            if ($batch === []) {
+                continue;
+            }
+
+            // One HGETALL of the route table per pass, not one per entry:
+            // the table is not mutated inside this loop, so every entry in
+            // the pass matches against the same snapshot. Read lazily and
+            // only when there is work, so an idle pass pays nothing.
+            $routes ??= (new RouteTable($this->redis))->all();
+
             foreach ($batch as $entryId => $fields) {
-                if ($this->handleEntry($entryId, $fields, $forwarded)) {
+                if ($this->handleEntry($entryId, $fields, $forwarded, $routes)) {
                     $processed++;
                 }
             }
@@ -406,8 +418,9 @@ final class IngestConsumer
      * pending for the next cycle.
      *
      * @param  array<string, string>  $fields
+     * @param  array<string, string>  $routes  Route-table snapshot read once by consumeOnce().
      */
-    private function handleEntry(string $entryId, array $fields, int &$forwarded): bool
+    private function handleEntry(string $entryId, array $fields, int &$forwarded, array $routes): bool
     {
         try {
             $entry = StreamSchema::decode($fields['update'] ?? '');
@@ -423,7 +436,8 @@ final class IngestConsumer
             return true;
         }
 
-        $target = (new RouteTable($this->redis))->match($entry['update']);
+        // Matched against the pass-wide snapshot — no Redis round trip here.
+        $target = RouteTable::matchIn($routes, $entry['update']);
 
         if ($target !== null) {
             $this->redis->xadd($target, '*', $fields, ['maxlen' => RedisStreamSink::DEFAULT_MAXLEN]);

@@ -190,8 +190,13 @@ final class ArrayRedis implements RedisConnectionContract
         return $acked;
     }
 
+    /** Number of hgetall() calls served — lets a test assert the route-table read cost, not just its result. */
+    public int $hgetallCalls = 0;
+
     public function hgetall(string $key): array
     {
+        $this->hgetallCalls++;
+
         return $this->hashes[$key] ?? [];
     }
 

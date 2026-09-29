@@ -32,8 +32,11 @@ final class RouteTable
     }
 
     /**
-     * Add (or retarget) one pattern. Overwrites an existing pattern —
-     * publishers announce the change on StreamSchema::RELOAD_CHANNEL.
+     * Add (or retarget) one pattern. Overwrites an existing pattern.
+     *
+     * This writes the hash and nothing else: there is no publisher on
+     * this path, and StreamSchema::RELOAD_CHANNEL carries no
+     * route-change signal.
      */
     public function set(string $pattern, string $target): void
     {
@@ -48,13 +51,33 @@ final class RouteTable
      * way. A bare `*` (empty prefix) matches everything, including
      * updates that carry no `_` constructor at all.
      *
+     * This performs a full all() read of the hash. Callers on a hot
+     * path should read the snapshot once and use matchIn() instead.
+     *
      * @param array<string, mixed> $update
      */
     public function match(array $update): ?string
     {
+        return self::matchIn($this->all(), $update);
+    }
+
+    /**
+     * Match against an ALREADY-READ route snapshot, with no Redis call.
+     *
+     * match() reads the whole hash through all() and then delegates
+     * here; the ingest consumer reads the snapshot once per
+     * consumeOnce() pass and delegates per entry, so a batch of N
+     * entries costs ONE HGETALL of StreamSchema::ROUTES_KEY instead of N.
+     * Matching is pure string work — first pattern in hash order wins.
+     *
+     * @param  array<string, string>  $routes  A snapshot from all().
+     * @param  array<string, mixed>  $update
+     */
+    public static function matchIn(array $routes, array $update): ?string
+    {
         $constructor = (string) ($update['_'] ?? '');
 
-        foreach ($this->all() as $pattern => $target) {
+        foreach ($routes as $pattern => $target) {
             $prefix = str_ends_with($pattern, '*') ? substr($pattern, 0, -1) : $pattern;
 
             if (str_starts_with($constructor, $prefix)) {
