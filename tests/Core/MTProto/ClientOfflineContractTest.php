@@ -107,8 +107,14 @@ class ClientOfflineContractTest extends TestCase
     public function test_catalogued_but_unencodable_method_throws_by_name_offline(string $method): void
     {
         $this->expectException(InvalidArgumentException::class);
+        // By name, and with a reason the operator can act on. The wording is
+        // now the catalogue's own reason — a layer-229-vs-227 mirror gap, or
+        // "this is a request ENVELOPE" — which is far more specific than the
+        // one sentence it replaced, so the contract is asserted on the
+        // substance (named, explained, never a fabricated result) rather than
+        // on a substring that used to stand in for all three.
         $this->expectExceptionMessageMatches('/'.preg_quote($method, '/').'/');
-        $this->expectExceptionMessageMatches('/not encodable/');
+        $this->expectExceptionMessageMatches('/cannot reach Telegram|wire mirror|ENVELOPE/');
 
         $this->offlineClient()->call($method);
     }
@@ -128,7 +134,11 @@ class ClientOfflineContractTest extends TestCase
             $this->fail('expected an unencodable method to throw before any I/O');
         } catch (InvalidArgumentException $e) {
             $this->assertStringContainsString($method, $e->getMessage());
-            $this->assertStringContainsString('not encodable', $e->getMessage());
+            $this->assertMatchesRegularExpression(
+                '/cannot reach Telegram|wire mirror|ENVELOPE/',
+                $e->getMessage(),
+                'the refusal must explain itself, not merely name the method',
+            );
         } finally {
             $client->close();
         }
@@ -171,7 +181,7 @@ class ClientOfflineContractTest extends TestCase
     public function test_call_many_rejects_an_unencodable_method_instead_of_stubbing_it(): void
     {
         $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessageMatches('/not encodable/');
+        $this->expectExceptionMessageMatches('/cannot reach Telegram|wire mirror|ENVELOPE/');
 
         $this->offlineClient()->callMany([
             'ok' => ['method' => 'help.getNearestDc', 'params' => []],
@@ -209,7 +219,11 @@ class ClientOfflineContractTest extends TestCase
             $client->call('help.getNearestDc');
             $this->markTestSkipped('a live connection to Telegram was actually established');
         } catch (\RuntimeException $e) {
-            $this->assertStringNotContainsString('not encodable', $e->getMessage());
+            $this->assertDoesNotMatchRegularExpression(
+                '/wire mirror|ENVELOPE/',
+                $e->getMessage(),
+                'a live connection failure is not a schema refusal',
+            );
         } finally {
             $client->close();
         }

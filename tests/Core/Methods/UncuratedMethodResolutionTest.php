@@ -205,7 +205,7 @@ final class UncuratedMethodResolutionTest extends TestCase
 
         // ...and the engine agrees, in the same mode the tests run in.
         $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessageMatches('/not encodable/');
+        $this->expectExceptionMessageMatches('/cannot reach Telegram|wire mirror|ENVELOPE/');
         $this->client()->user()->call('communities.getPeerLinkRequests', []);
     }
 
