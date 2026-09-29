@@ -80,6 +80,15 @@ final class BackfillCommand extends Command
         'messages.getSavedDialogs',
     ];
 
+    /**
+     * The page size every collection fetch below asks for. One constant, not
+     * four: these are all "give me the first page of a list the account owns",
+     * and a backfill run must cost a bounded, predictable number of requests.
+     * Read through `configInt()` so an operator can widen or narrow it with
+     * `teleframe.backfill.collection_limit` (a missing key is the default).
+     */
+    private const COLLECTION_LIMIT = 100;
+
     protected $signature = 'teleframe:backfill
         {--account= : Telegram account id (tenant) the history lands under}
         {--peer=* : Peer to backfill (repeatable: "@username", numeric id, "-100...")}
@@ -459,43 +468,50 @@ final class BackfillCommand extends Command
      *
      * WHY IT SITS BESIDE mirrorAccountProfile() AND NOT INSIDE IT: the profile
      * fetch is ONE call with a name the method registry exposes as a typed
-     * method (`getFullUser(inputUserSelf)`), so it needs no param assembly. These
-     * five are dialled through the generic `UserAccountScope::call()` seam with
-     * an empty payload, which is all any of them needs to return its first page
-     * of account-owned state; a caller who wants a later page passes params to
-     * the same seam directly, and pagination is deliberately NOT driven from
-     * here — a backfill run must cost a bounded, predictable number of
-     * requests, and walking a whole collection would be unbounded.
+     * method (`getFullUser(inputUserSelf)`), so it needs no param assembly.
+     * These four are dialled through the generic `UserAccountScope::call()`
+     * seam, and three of them DO need param assembly — see
+     * accountCollectionParams() for the per-method argument set, which is
+     * read off the shipped catalog, not guessed. Pagination beyond that first
+     * page is deliberately NOT driven from here: a backfill run must cost a
+     * bounded, predictable number of requests, and walking a whole collection
+     * would be unbounded.
      *
-     * WHY EMPTY PARAMS ARE ENOUGH, AND WHAT HAPPENS WHEN THEY ARE NOT: the
-     * method catalog declares only flagged (optional) params on these — the
-     * unflagged ones Telegram lists are the pagination cursor, which a default
-     * of zero/empty is exactly the "start from the beginning" value for. A
-     * server that still rejects a payload (an account with no business
-     * connection, a method it does not accept) answers with an RPC error, which
-     * surfaces as a throwable — hence the PER-METHOD try/catch below rather than
-     * one around the loop. A method that fails warns and is skipped; it never
-     * takes the other four, and never takes the history crawl, down with it.
+     * WHY EVERY ARGUMENT HERE IS THE ACCOUNT'S OWN, NEVER A PLACEHOLDER: each
+     * required `InputPeer` is `inputPeerSelf`, which is the documented value
+     * for "the account asking about itself" (payments.getStarsStatus's own
+     * description names inputPeerSelf for the current account's balance), and
+     * each pagination cursor is the "start from the beginning" value its type
+     * demands. A wrong-but-nonempty peer here would silently mirror ANOTHER
+     * account's data, so a peer the command cannot prove is self is never
+     * invented — see accountCollectionParams(), which names that per method.
      *
-     * ONE mirror callable, built once and reused for all five: the callable is
+     * WHY A FAILURE WARNS AND CONTINUES: a server that refuses a payload (an
+     * account with no business connection, a method it does not accept)
+     * answers with an RPC error, which surfaces as a throwable — hence the
+     * PER-METHOD try/catch below rather than one around the loop. A method
+     * that fails warns and is skipped; it never takes the other three, and
+     * never takes the history crawl, down with it.
+     *
+     * ONE mirror callable, built once and reused for all four: the callable is
      * the policy-gated route, and building it per method would re-resolve the
-     * operator's `teleframe.mirror.result_methods` override five times for no
+     * operator's `teleframe.mirror.result_methods` override four times for no
      * gain.
      *
      * IT IS OPT-IN BY CONSTRUCTION, exactly as the profile fetch is. The
      * admission list is NOT read from config here — that is
      * `MirrorResultPolicy`'s job, and the route is a no-op for any method the
      * policy does not admit, so an operator who narrows
-     * `teleframe.mirror.result_methods` turns any of these five off without
+     * `teleframe.mirror.result_methods` turns any of these four off without
      * touching this file, and a name dropped from the policy simply stops
      * writing.
      *
-     * Provenance: the five names are the admitted defaults
+     * Provenance: the four names are the admitted defaults
      * `MirrorResultPolicy::DEFAULT_METHODS` names for the account-scoped
      * collections — payments.getSavedStarGifts, payments.getStarsStatus,
-     * account.getBusinessChatLinks, messages.getSavedDialogs,
-     * messages.getAllStickers — each verified present in
-     * src/Schema/schema/methods-mtproto.json. The write path is the same
+     * account.getBusinessChatLinks, messages.getSavedDialogs — each verified
+     * present in src/Schema/schema/methods-mtproto.json and cross-checked
+     * against schema/sources/TL_telegram_v227.tl. The write path is the same
      * policy-gated `MirrorIngesterFactory::buildResultMirror()` route the
      * profile fetch uses, so the catalog's `sources` edge is still the second,
      * independent gate on what actually lands.
@@ -505,8 +521,10 @@ final class BackfillCommand extends Command
         $mirror = MirrorIngesterFactory::buildResultMirror();
 
         foreach (self::ACCOUNT_COLLECTION_METHODS as $method) {
+            $params = $this->accountCollectionParams($method);
+
             try {
-                $result = $scope->call($method);
+                $result = $scope->call($method, $params);
             } catch (Throwable $e) {
                 $this->warn(sprintf(
                     'mirror: %s failed for account=%d (%s) — history crawl continues',
@@ -528,6 +546,88 @@ final class BackfillCommand extends Command
                 $this->components->warn("mirror FK clue: {$clue}");
             }
         }
+    }
+
+    /**
+     * The exact argument set each account-scoped collection method is dialled
+     * with, read off the shipped catalog and cross-checked against the live TL
+     * scheme. An UNKNOWN method returns `[]` and is NOT dialled with a guess:
+     * the loop is a constant list, so a name reaching this switch unmatched
+     * means the list and this table have drifted, and the `default` arm keeps
+     * that failure a no-op rather than a wrong-account write.
+     *
+     * Only UNFLAGGED params appear below — every `flags.N?` param is optional
+     * on the wire and is deliberately omitted, because passing `true` for an
+     * exclusion filter (e.g. `exclude_pinned`) would quietly narrow what the
+     * collection returns and hide rows that do exist.
+     *
+     * `peer` is `inputPeerSelf` on all three that need one, and that is a
+     * DERIVED value, not a default: it means "the account that made this call"
+     * (payments.getStarsStatus's own catalog description says the current
+     * account's balance is fetched "with peer=inputPeerSelf"), which is
+     * exactly the tenancy these tables are keyed by. A non-empty peer id here
+     * would mirror SOMEONE ELSE's stars/gifts into this account's rows, so no
+     * such value is ever constructed.
+     *
+     * Pagination: the pagination cursor params are set to the
+     * "start from the beginning" value each type requires — int 0, the empty
+     * string for getSavedStarGifts' `offset` (a STRING offset, not an int; the
+     * catalog types it `string` and this is where that is honoured), the
+     * account's own `inputPeerSelf` where a peer-typed cursor is required, and
+     * `hash` 0 (an empty cache hash is the documented first-page value). Only
+     * the FIRST page is fetched, by design: a backfill run has a bounded
+     * request budget and a whole collection walk does not.
+     *
+     * `limit` is the one value that is an operator preference rather than a
+     * derivation, so it is read from `teleframe.backfill.collection_limit`
+     * (falling back to COLLECTION_LIMIT) rather than hard-coded per method.
+     *
+     * Provenance: parameter names, types and flag words are those of
+     * src/Schema/schema/methods-mtproto.json — account.getBusinessChatLinks
+     * (line 851, `params: []`), messages.getSavedDialogs (line 18157),
+     * payments.getSavedStarGifts (line 26117), payments.getStarsStatus
+     * (line 26652) — and match the constructor lines
+     * schema/sources/TL_telegram_v227.tl:2370, :2618, :2872, :2846.
+     *
+     * @return array<string, mixed>
+     */
+    private function accountCollectionParams(string $method): array
+    {
+        $limit = $this->configInt('collection_limit', self::COLLECTION_LIMIT);
+        $self = ['_' => 'inputPeerSelf'];
+
+        return match ($method) {
+            // TL:2370 — `account.getBusinessChatLinks#6f70dde1 = account.BusinessChatLinks;`
+            // Genuinely param-free: the catalog lists an EMPTY `params` array.
+            'account.getBusinessChatLinks' => [],
+
+            // TL:2872 — `peer:InputPeer offset:string limit:int` are all unflagged.
+            // `offset` is a STRING cursor; '' is its first-page value.
+            'payments.getSavedStarGifts' => [
+                'peer' => $self,
+                'offset' => '',
+                'limit' => $limit,
+            ],
+
+            // TL:2846 — `peer:InputPeer` is the only unflagged param. inputPeerSelf
+            // is the account's own balance, per this method's own description.
+            'payments.getStarsStatus' => [
+                'peer' => $self,
+            ],
+
+            // TL:2618 — `offset_date:int offset_id:int offset_peer:InputPeer
+            // limit:int hash:long` are all unflagged. The peer-typed cursor gets
+            // the same self value: it is the position, not a target account.
+            'messages.getSavedDialogs' => [
+                'offset_date' => 0,
+                'offset_id' => 0,
+                'offset_peer' => $self,
+                'limit' => $limit,
+                'hash' => 0,
+            ],
+
+            default => [],
+        };
     }
 
     /**
