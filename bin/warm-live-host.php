@@ -36,11 +36,12 @@ declare(strict_types=1);
 
 require __DIR__ . '/../vendor/autoload.php';
 
-// LiveEndpointPolicy and WarmLedger come from the composer classmap (config/).
-// They are deliberately NOT required here: a require alongside a classmap
-// double-declares the class, and CI found that the hard way -- a fatal
-// "Cannot declare class WarmLedger, because the name is already in use" that
-// only appears once something else has already loaded it.
+// Both fence classes are namespaced and PSR-4 autoloaded from src/Teleframe/Warm.
+// They live in src/ rather than config/ DELIBERATELY: Laravel loads every PHP
+// file in a config directory as a config array, so a class definition parked
+// there gets require()d a second time and fatals with "Cannot declare class
+// LiveEndpointPolicy, because the name is already in use". CI found that the
+// hard way, twice, and this comment is here so it is not put back.
 
 const EXIT_OK = 0;
 const EXIT_FAILED = 1;
@@ -148,7 +149,7 @@ final class WarmRun
         // ── FENCE 1: has this commit already been warmed? ──────────────────
         $this->step('Fence 1 — the commit has not already been warmed');
         $ledgerPath = getenv('TF_WARM_LEDGER') ?: ($this->packageRoot . '/.warm-ledger.json');
-        $ledger = WarmLedger::load($ledgerPath);
+        $ledger = \MeRezaRezaei\Teleframe\Warm\WarmLedger::load($ledgerPath);
 
         if ($ledger->has($this->sha)) {
             $entry = $ledger->entryFor($this->sha);
@@ -174,13 +175,13 @@ final class WarmRun
 
         // ── FENCE 2: only allowlisted methods may be called live ─────────────
         $this->step('Fence 2 — the live endpoint policy');
-        $allowed = LiveEndpointPolicy::liveSafeMethods();
+        $allowed = \MeRezaRezaei\Teleframe\Warm\LiveEndpointPolicy::liveSafeMethods();
         $this->line('   ' . count($allowed) . ' methods are live-eligible: ' . implode(', ', $allowed));
 
         // Prove the fence is armed rather than assuming it: a destructive
         // method must be refused BY THIS PROCESS, right now.
         foreach (['account.deleteAccount', 'auth.resetAuthorizations'] as $mustDeny) {
-            $reason = LiveEndpointPolicy::refusalReason($mustDeny);
+            $reason = \MeRezaRezaei\Teleframe\Warm\LiveEndpointPolicy::refusalReason($mustDeny);
             $this->assertTrue($reason !== null, "FENCE BREACH: {$mustDeny} was allowed to run live");
         }
         $this->line('   verified: destructive methods are refused by this process');
@@ -294,7 +295,7 @@ final class WarmRun
             // only names allowlisted methods.
             $names = $this->liveSuiteMethodNames($liveScript);
             foreach ($names as $method) {
-                $reason = LiveEndpointPolicy::refusalReason($method);
+                $reason = \MeRezaRezaei\Teleframe\Warm\LiveEndpointPolicy::refusalReason($method);
                 $this->assertTrue(
                     $reason === null,
                     "the live suite names {$method}, which the policy DENIES: {$reason}",

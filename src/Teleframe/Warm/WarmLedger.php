@@ -2,6 +2,10 @@
 
 declare(strict_types=1);
 
+namespace MeRezaRezaei\Teleframe\Warm;
+
+use RuntimeException;
+
 /**
  * THE WARM LEDGER — the index of commits already warmed, so none is warmed twice.
  *

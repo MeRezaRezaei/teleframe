@@ -2,6 +2,10 @@
 
 declare(strict_types=1);
 
+namespace MeRezaRezaei\Teleframe\Warm;
+
+use RuntimeException;
+
 /**
  * THE LIVE ENDPOINT POLICY — what may be exercised against a REAL Telegram session.
  *

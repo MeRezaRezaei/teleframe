@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use MeRezaRezaei\Teleframe\Warm\LiveEndpointPolicy;
+use MeRezaRezaei\Teleframe\Warm\WarmLedger;
 use PHPUnit\Framework\TestCase;
 
 /**
