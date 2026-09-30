@@ -3598,3 +3598,68 @@ The first Goal D agent died mid-work. Its residue was **good and was kept, not r
 - **`tf_messages_service` still raises `no column named message`** — pre-existing, found while doing Goal B and verified to fail IDENTICALLY on the pre-fix code, so it is not a regression. The parent `$fill` writes a `message` key into a table that has none, even though the guard three lines above already acknowledges that table has no `message` column; the new child walk is never reached. The `tf_messages_service` half of Goal B is therefore untested and still broken upstream.
 - **Media is still not mirrored by the backfill/public-API path** — `media` maps to the SHARED catalog node `tf_message_medias` (`parentTf` empty), which the children walk skips by design. Named, not fixed: it is a separate defect from the goal, deliberately not widened into.
 - **V1.3 stays unverified** — the DB dumper ships (`2350ff61`, `9c44f927`, `c536d77b`) but the default dumper stays `'null'`, so a stock install cannot dump a production database. Not executed this round, and not guessed.
+
+---
+
+## Cycle 39 — the S3 tier shipped two hours ago, audited by nobody (extraction round, 2026-09-30)
+
+Cycle 38 was a FINDING round (four goals), so it does not count toward the three-empty stop condition. Round 2 of the fan-out went after four disjoint surfaces. Three returned; two were killed by a parent interruption and re-dispatched with a liveness probe. **The strongest result of this round came from auditing code that was committed TWO HOURS AGO** — which is the argument for auditing fresh work rather than only old code.
+
+Anchor unchanged: `docs/verbatim/2026-09-24-notification-logger-backup-and-bot-framework.md:38-47` — *"the app that converts telegram into a permanent backup storage with ftp or rsync or s3 api **the s3 is good** and it should treat telegram as a backup storage"* — and `docs/verbatim/2026-09-27-notes.md:628` — *"we must get ready for first version usage"*.
+
+**The finding that matters most is not a defect in the new code. It is that the new code's own stated REASON for a limitation is false, and two false claims shipped alongside it.** Cycle 38 recorded, in the commit message and the class docblock, that S3 manifests are plaintext because *"sealing needs the set passphrase at the vault, and this constructor deliberately takes no secret."* That reason does not hold: `src/Laravel/Providers/TeleframeServiceProvider.php:402` resolves the passphrase at bind time and the vault-factory closure **captures it**, and the `s3` branch at `:421-438` sits inside that same closure and discards it. The secret was in hand, in scope, on the line above. The real obstacle is one optional constructor argument, not a missing secret.
+
+### Goal E — an S3 backup silently loses a whole generation, and the lock that was supposed to prevent it is bypassed on a documented path
+
+`S3DurableVault::putManifest()` picks its key by reading the bucket and taking `max(...)+1` — read-then-write with no compare-and-set, and `S3GatewayContract` (`src/Laravel/Store/S3GatewayContract.php:19-32`) has only `put/get/delete/list`, so **there is no primitive in the seam that could make it atomic**.
+
+The author's claim was that `BackupRunner`'s per-set Redis lock makes this unreachable through the normal path. **That claim is false.** `BackupRunner.php:298-331` returns `['acquired' => false, 'unavailable' => true]` in two ordinary cases — no Redis-backed cache store at all (`:301-308`), and any `Throwable` from the Redis `SET NX` (`:322-328`) — and `BackupRunner.php:152-161` then **proceeds anyway**: *"Redis unavailable: proceed WITHOUT the lock."* That is intentional, documented degradation, and it applies to the S3 path exactly as to Telegram.
+
+**Proven** with a throwaway double that interleaves a second writer inside the `list()`→`put()` window:
+```
+manifests in bucket: [1]   (expected [1,2])
+VERDICT: GENERATION 2 LOST SILENTLY — one manifest object, overwritten
+what a restore now reads: 1
+```
+Two concurrent runs, both succeed, both report success, and one whole generation — every file and chunk index it carried — is gone with no exception and no log line. For a backup tier that is precisely the lie the class exists to end, and the irony is exact: the author built the fault behaviour *right* one layer down, then shipped the identical lie one layer up. The window is wide, not theoretical, because `nextManifestSequence()` walks the **entire bucket** before the write (Goal G).
+
+**The gate** is a `putManifest`-collision test in `tests/Laravel/Store/S3DurableTierTest.php` using an interleaving gateway double, asserting both generations survive. It must NOT use plain `FakeS3Gateway` — that double has no interleaving hook and would pass vacuously, which is exactly why the current suite cannot see this. **No test in the file exercises concurrency at all.**
+
+**Cheap follow-on, same root cause:** the prune path already warns visibly when it runs without the lock (`BackupCommand.php:277-279` prints `WARNING: prune … ran WITHOUT the lock`), but the RUN path degrades to a PSR-3 warning, which on the default `NullLogger` is invisible.
+
+### Goal F — the manifests are unsealed, and the unsealed `generation` is the ORDERING KEY, so it is a write primitive and not merely a disclosure
+
+This is Goal E's neighbour and the strongest confidentiality finding on the tier. `S3DurableVault.php:57-59` and `:186` both say manifests are *"ranked by the **SEALED** `generation` inside the body"*. They are **not sealed** — `BackupRunner.php:215-227` hands over a plain `json_encode` of an array whose `generation` is a bare int. So the entire anti-rollback ordering rests on a plaintext integer, and a writer to the bucket can set it.
+
+**Proven cross-process:** a manifest injected with `generation => PHP_INT_MAX` is read back as `9223372036854775807` by a fresh process, permanently pinning "latest" to attacker-chosen content for the life of the set. That makes "unsealed" a *correctness* property, not only a secrecy one — and it fuses with the rollback finding below into the same defect wearing two hats.
+
+Two further false claims ship alongside it, and they hide the problem from the operator:
+- `BackupCommand.php:509-511` — `assertManifestSecretConfigured()` **returns early for every driver except `telegram`**, so an operator running `--driver=s3` with no passphrase is told nothing, while the method's own docblock (`:498-508`) states as a universal fact that the manifest index is sealed.
+- `TeleframeServiceProvider.php:1076-1080` still throws its "chunks are sealed with the first and the manifest index with the second" conflict error **on the S3 driver** — a message asserting a sealing that does not happen there.
+
+**The fix:** add `?string $manifestPassphrase = null` to the constructor, pass the already-captured `$passphrase` at `TeleframeServiceProvider.php:437`, and wrap `putManifest`/`readManifests` in `VaultCrypto::encryptChunk` / `deriveManifestKey($setId, $passphrase)` exactly as `TelegramVault::openManifest` (`src/Teleframe/Backup/TelegramVault.php:514`, `:726`) does. The parameter stays **optional** so plain-PHP constructibility and all 8 existing tests remain green. In the same change, delete the two false "SEALED" claims and stop `assertManifestSecretConfigured` exempting `s3`.
+
+### Goal G — no prefix-scoped listing, and the shipped configuration is the worst case for it
+
+`S3GatewayContract::list()` takes no prefix, so `listManifests()` and `findMessagesByName()` each walk the **whole bucket**. Measured with 50,000 cache objects: **`listManifests()` = 55.6 ms per call, every call.** This is not an edge case — `TeleframeServiceProvider.php:428-433` deliberately routes the backup tier through the **same** `S3GatewayContract` binding the hot cache uses, so "a bucket shared with the hot cache" is the *shipped* configuration. At a few hundred generations plus a large media cache that is seconds of pure `ListObjects` paging per `teleframe:backup history`, degrading `history`, `verify` and `prune` alike, and **it widens Goal E's race window** on every manifest post. Fix: `list(?string $prefix = null)` defaulting to `null` on the contract, with `readManifests`/`nextManifestSequence`/`findMessagesByName` passing `self::prefixFor($setId)`.
+
+### Goal H — the generation tripwire does not fire in-process either, and the high-water mark is not durable
+
+Cycle 38 recorded the tripwire as per-instance and called it inherited behaviour. Both halves are worse than recorded. **Proven cross-process:** three generations written, the newest object reverted to an older payload, a fresh `S3DurableVault` reads generation 2 with no exception. And **it does not fire in-process either** for a same-generation-count rollback — `getLatestManifest:207` compares `bestGeneration < $this->highestGeneration`, and when the reverted newest manifest still leaves an older generation as the maximum the values are *equal*, not less, so no throw. The tripwire is narrower than its own docblock at `:188-190` claims. Making it durable means writing the accepted high-water mark somewhere a bucket rollback cannot also revert — a separate non-versioned object, or bucket versioning, which turns a rollback into a visible version id rather than an invisible overwrite. For a **backup**, a crash that silently restores an older generation is a real data-loss shape.
+
+### Ruled out on the S3 surface, with the evidence
+
+- **Plaintext-addressed chunk objects** — correctly avoided. `S3DurableVault.php:120-125` stores under the CIPHERTEXT hash, and `S3DurableTierTest.php:260-287` asserts the plaintext hash is absent from the bucket listing. Verified as the docblock claims.
+- **Namespace-prefixed keys breaking `Pruner::isChunkName`'s 64-hex match** — anticipated at `:260-268`, and `findMessagesByName:279-281` returns the **bare** hash as the entry name. Correct; the GC sees chunk-shaped names.
+- **`getChunk` miss returning `''` instead of throwing** (`:136-145`) — it throws, as documented. An empty-string return would have been silent corruption; it is not there.
+- **A missing `generation` defaulting to 0 and a gen-0 manifest winning** — `generationOf:412-415` returns 0 for a missing field and the sequence tiebreak makes the order total, so a legacy v1 set is handled by `BackupRunner::nextGeneration:463`.
+- **Untrusted input in `invertWireChunks:421-435`** — only `string→string` pairs are trusted, and `historyRow`/`wireNamesFor` filter with `is_array`/`is_string` before use. A malformed manifest cannot produce a type error, and a mislabelled chunk still fails its own AEAD tag on decrypt.
+- **`listManifests`'s `restorable` logic** — matches `TelegramVault::historyRow` including the "a manifest naming no chunks is not restorable" guard. Not a divergence.
+- **The `unknown` vs unreadable-newest-post split** (`:342-350`) — an older unreadable post is collected, the newest fails loud. Matches the contract.
+- **A stale cached `wireChunkMap` after `putManifest`** — `:175` nulls it on every write. Correct.
+- **Cross-set collision on the same `setId`** — every key helper threads `$setId` through `prefixFor`, and `isChunkKey`/`isManifestKey` are set-scoped, so one set cannot read another's manifests.
+- **Credential hygiene** — no AWS keys, endpoints, or session strings in the new files.
+
+### Operational: the lane-liveness probe, and why it exists
+
+Two extraction agents this round died to `canceled: parent canceled` — the signature of a **parent** interruption cascading to children, not a provider 500. The status line kept reading `running` with a CACHED "Latest sub-agent reply", so the work was unrecoverable and the surfaces had to be re-dispatched blind. That is a gap the doctrine names and the status API cannot close, so it is now closed mechanically: every dispatched agent is told to `touch` a heartbeat file carrying its own lane id roughly every 30-60s, and the parent polls it (`/tmp/tf-lane/liveness.sh`, outside the repo because it is operational scratch, never a work artefact). A lane silent past the threshold is cancelled and its surface re-dispatched instead of being trusted. The threshold is deliberately generous — ~3 missed beats — because a lane that is merely *thinking* legitimately writes nothing for a minute, and a probe that cries wolf is worse than none.
