@@ -333,6 +333,18 @@ final class UpdateIngestor
      * Decompose a message ctor into its curated table (upsert-stable on
      * (account_id, id)) with the 1:1 peer children (from_id, saved_peer_id).
      *
+     * The curated `$fill` keys off the TABLE, never off what the payload
+     * happens to carry: the two messages surfaces are different arities
+     * (tf_messages 22 columns, tf_messages_service 13, sharing 12) and a
+     * `messageService` payload can still carry a `message` header. A key that
+     * is written because the payload has it — rather than because the table
+     * has the column — raises an unknown-column SQL error, and because
+     * `ingest()` wraps this in a transaction, that error does not merely skip
+     * the message: it rolls back the caller's enclosing work, including the
+     * tf_updates fact row and its 17 children when this runs on a nested
+     * message inside `writeUpdate()`. See the gate in
+     * tests/Ingest/ServiceMessageHasNoTextColumnTest.php.
+     *
      * @param  array<string, mixed>  $payload
      */
     private function writeMessage(array $payload, int $accountId, string $ctor): TfMirrorModel
@@ -350,17 +362,32 @@ final class UpdateIngestor
             'peer_type' => $peerType,
             'peer_id' => $peerId,
             'date' => (int) ($payload['date'] ?? 0),
-            'message' => (string) ($payload['message'] ?? ''),
         ];
         foreach (self::MESSAGE_BOOLS[$table] as $bool) {
             $fill[$bool] = (bool) ($payload[$bool] ?? false);
         }
 
+        // `message` is a tf_messages column and NOT a tf_messages_service
+        // column: the shipped DDL gives the two surfaces 22 vs 13 columns,
+        // sharing 12, because a service message's body IS its action. So the
+        // key is added behind the SAME table test the search index below
+        // already used — the payload field is present on a service message
+        // (a nested `message` header can ride along) but the column is not,
+        // and writing it unconditionally raised
+        // `table tf_messages_service has no column named message` on EVERY
+        // messageService, rolling back the whole enclosing transaction: the
+        // tf_updates fact row and all 17 tf_updates_* children with it. Keyed
+        // on the table, not on the payload, because the payload's presence of
+        // `message` says nothing about the table's arity.
+        if ($table !== self::TF_MESSAGES_SERVICE) {
+            $fill['message'] = (string) ($payload['message'] ?? '');
+        }
+
         DB::table($table)->updateOrInsert(['account_id' => $accountId, 'id' => $id], $fill);
 
-        // Populate the search index for the CONTENT side only. tf_messages_service
-        // has no `message` column (its payload is a service action, not text), so
-        // indexing it would either be a no-op or a guaranteed unknown-column error.
+        // Populate the search index for the CONTENT side only, under the same
+        // table test: tf_messages_service has no text to index, and a token
+        // table keyed (account_id, id) for a row with no body would be a lie.
         if ($table !== self::TF_MESSAGES_SERVICE) {
             $this->searchIndex()->index($accountId, $id, (string) ($payload['message'] ?? ''));
         }
