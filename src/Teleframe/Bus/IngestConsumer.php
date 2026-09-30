@@ -365,7 +365,16 @@ final class IngestConsumer
      * still does not decode) is left on the DL for forensics: replaying
      * it would only re-dead-letter. Replayed entries are removed from the
      * DL stream (at-least-once: a crash between the xadd and the xdel may
-     * re-deliver an entry twice; ingestion is idempotent by message id).
+     * re-deliver an entry twice; the mirror ingest is idempotent because
+     * MirrorFactWriter::write() converges on the table's real primary key via
+     * updateOrInsert, and each entry's writes are wrapped in one transaction
+     * at the route entry — see MirrorIngesterFactory::build()).
+     *
+     * "Idempotent" is scoped to that and is not a claim that a re-delivery is
+     * inert: a re-delivered EDITED fact re-applies and CORRECTS the row, which
+     * is the point. A fact whose value is genuinely wrong still raises, because
+     * the writer deliberately rethrows every violation except the re-delivery
+     * collision.
      *
      * @throws LogicException when the Redis connection cannot read or
      *                        delete the DL stream (needs xrange()/xdel();

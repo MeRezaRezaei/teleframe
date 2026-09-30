@@ -53,7 +53,13 @@ final class MirrorChunkSync
         $chunk = $fetcher->getDifference($state, $priorState);
 
         $factRows = $this->decomposer->decomposeChunk($accountId, $chunk);
-        $write = $this->writer->write($db, $factRows['rows']);
+
+        // The chunk is ONE fact-set that spans many tables, and a gate run that
+        // half-applied it would report a watermark the mirror does not actually
+        // hold — so the whole decompose+write is one unit, matching the entry
+        // boundary the bus routes use (MirrorIngesterFactory::build()).
+        // write() converges on re-delivery, so re-running the gate is safe.
+        $write = $db->transaction(fn (): array => $this->writer->write($db, $factRows['rows']));
 
         return [
             'state' => $state,

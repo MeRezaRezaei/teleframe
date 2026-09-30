@@ -68,52 +68,68 @@ final class MirrorIngesterFactory
         );
 
         return static function (array $update, int $accountId) use ($ingester, $catalog, $resolver, $decomposer, $writer, $walker): void {
-            $payload = self::unwrapUpdate($update);
+            // ONE connection, resolved once: the transaction below and every
+            // write inside it must be the SAME connection, or the transaction
+            // would wrap nothing.
+            $db = DB::connection();
 
-            $ctor = (string) ($payload['_'] ?? '');
-            $entry = $ctor === '' ? null : $catalog->tableForCtor($ctor);
+            // THE TRANSACTION BOUNDARY IS THE ENTRY, not write() and not the
+            // per-fact ingest. A single bus entry produces SEVERAL write()
+            // calls — ingestNestedSources() runs one per nested fact BEFORE the
+            // top-level ingest() runs another — so a per-fact boundary would
+            // leave a nested fact committed when the top-level write then
+            // throws. That half-written mirror is worse than the raise it
+            // replaces, because nothing reports it. Matches the live path's
+            // precedent at UpdateIngestor::ingest() (:189), which wraps the
+            // whole root ingest in DB::transaction for the same reason.
+            $db->transaction(static function () use ($update, $accountId, $db, $ingester, $catalog, $resolver, $decomposer, $writer, $walker): void {
+                $payload = self::unwrapUpdate($update);
 
-            // Declared NESTED SOURCES: tables the catalog says are filled from a
-            // field of another constructor, which top-level ctor routing can
-            // never reach. Collected and written BEFORE the top-level
-            // early-return, because an update carrying only a nested fact
-            // (`updateChannelParticipant` has no mirror table of its own) would
-            // otherwise be dropped whole.
-            self::ingestNestedSources(
-                $writer,
-                $decomposer,
-                DB::connection(),
-                $accountId,
-                $walker->collect($update),
-            );
+                $ctor = (string) ($payload['_'] ?? '');
+                $entry = $ctor === '' ? null : $catalog->tableForCtor($ctor);
 
-            if ($entry === null) {
-                return; // no mirror table for this constructor — nothing to store
-            }
+                // Declared NESTED SOURCES: tables the catalog says are filled from a
+                // field of another constructor, which top-level ctor routing can
+                // never reach. Collected and written BEFORE the top-level
+                // early-return, because an update carrying only a nested fact
+                // (`updateChannelParticipant` has no mirror table of its own) would
+                // otherwise be dropped whole.
+                self::ingestNestedSources(
+                    $writer,
+                    $decomposer,
+                    $db,
+                    $accountId,
+                    $walker->collect($update),
+                );
 
-            $modelClass = self::modelClassFor($entry->tfName);
-            $table = $resolver->resolveAll([$entry->tfName])[0];
+                if ($entry === null) {
+                    return; // no mirror table for this constructor — nothing to store
+                }
 
-            $ingester->ingest(
-                DB::connection(),
-                $accountId,
-                $payload,
-                $entry->tfName,
-                static function (array $payload) use ($modelClass, $accountId, $table) {
-                    unset($payload['_']); // ctor marker is not a column
-                    $payload['account_id'] = $accountId;
+                $modelClass = self::modelClassFor($entry->tfName);
+                $table = $resolver->resolveAll([$entry->tfName])[0];
 
-                    // Peer fields arrive on the wire as a single object
-                    // (peerChannel#channel_id …); the model stores the canonical
-                    // _type/_id halves. Expand so the hydrated model — the
-                    // verbatim's query surface — carries the same peer shape
-                    // the mirror rows do. Missing/unresolvable peers are left
-                    // unset (the decomposer already surfaced the clue).
-                    $payload = self::expandPeers($payload, $table->peerColumns);
+                $ingester->ingest(
+                    $db,
+                    $accountId,
+                    $payload,
+                    $entry->tfName,
+                    static function (array $payload) use ($modelClass, $accountId, $table) {
+                        unset($payload['_']); // ctor marker is not a column
+                        $payload['account_id'] = $accountId;
 
-                    return (new $modelClass)->forceFill($payload);
-                },
-            );
+                        // Peer fields arrive on the wire as a single object
+                        // (peerChannel#channel_id …); the model stores the canonical
+                        // _type/_id halves. Expand so the hydrated model — the
+                        // verbatim's query surface — carries the same peer shape
+                        // the mirror rows do. Missing/unresolvable peers are left
+                        // unset (the decomposer already surfaced the clue).
+                        $payload = self::expandPeers($payload, $table->peerColumns);
+
+                        return (new $modelClass)->forceFill($payload);
+                    },
+                );
+            });
         };
     }
 
@@ -163,10 +179,17 @@ final class MirrorIngesterFactory
             new MirrorFactWriter,
         );
 
-        return static fn (array $result, int $accountId): array => $ingester->ingest(
-            DB::connection(),
-            $accountId,
-            $result,
+        $db = DB::connection();
+
+        // Same entry-level boundary as build() above, and for the same reason:
+        // MirrorResultIngester::ingest() makes one write() call per nested fact,
+        // so a per-fact boundary could commit fact 1 and lose fact 2.
+        return static fn (array $result, int $accountId): array => $db->transaction(
+            static fn (): array => $ingester->ingest(
+                $db,
+                $accountId,
+                $result,
+            ),
         );
     }
 
