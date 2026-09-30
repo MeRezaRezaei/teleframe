@@ -30,12 +30,19 @@ use Throwable;
  * fataling. v1 handlers return void (Q6); replies go through the facade, not
  * the return value.
  *
- * Forward discipline: the terminal (handler invocation) is deduped per
- * processing run — the same logical update (payload hash, or the mirrored
- * root model) is forwarded at most once per dispatcher instance, so a retry
- * or a re-delivered intake row can never run a handler twice. The ReplayDedup
- * middleware still owns the time-bounded cross-run window; this guard is the
- * within-run guarantee on top of it.
+ * Forward discipline: the terminal (handler invocation) is deduped for the
+ * LIFE OF THIS DISPATCHER INSTANCE — the same logical update is forwarded at
+ * most once, so a retry or a re-delivered intake row cannot run a handler
+ * twice. There is no run boundary and no clock: the registry is an in-process
+ * set capped at ``FORWARD_CAP`` entries with FIFO eviction, and a host that
+ * registers the dispatcher as a container singleton (the shipped wiring) sees
+ * the window span the whole process. Identity: the mirrored root model for
+ * event-path frames, the payload content hash for bus-path frames — see
+ * ``forwardKey()`` for the exact key of each. The ReplayDedup middleware
+ * still owns the time-bounded cross-run window; this guard is the
+ * in-process guarantee on top of it, and it deliberately does NOT dedupe the
+ * event path on the payload hash (the same mass-drop reasoning as
+ * ``Middleware/ReplayDedup.php:38-53``).
  *
  * A handler/middleware failure is logged at error level (NullLogger by
  * default = silent) and ALWAYS rethrown; the optional ``$deadLetter`` seam
@@ -49,7 +56,7 @@ final class UpdateDispatcher
     /** Failure reason tagged on a dead-lettered entry. */
     public const DEAD_LETTER_REASON = 'handler-failed';
 
-    /** Cap on the per-run forward registry (FIFO eviction, memory guard). */
+    /** Cap on the per-instance forward registry (FIFO eviction, memory guard). */
     private const FORWARD_CAP = 1024;
 
     /** Count of updates dropped by the replay dedup middleware (spec 5a §3). */
@@ -392,13 +399,47 @@ final class UpdateDispatcher
     }
 
     /**
-     * Stable per-run identity of one update: the payload content hash for
-     * bus-path frames, the mirrored root model (class + primary key, or the
-     * attribute hash for unsaved models) for event-path frames, and a
-     * serialization fallback when the payload is not JSON-encodable.
+     * Stable per-instance identity of one update.
+     *
+     * The event path (``Update::fromMirror``, ``source === 'event'``) is keyed
+     * on the MIRRORED ROOT MODEL, never on ``updateId()``: since the
+     * 2026-09-26 reachability fix the event path carries a non-empty
+     * ``['_'] => ctor`` identity row (``Update::fromMirror()``), and no
+     * mirror table has a ``created_at`` column, so ``updateId()`` collapses to
+     * a per-account+constructor CONSTANT — keying on it forwarded the first
+     * message of every account/constructor per process and silently dropped
+     * every later one. The model key is the real per-message identity
+     * (``tf_messages`` is keyed ``(account_id, id)``).
+     *
+     * This is the same collision ReplayDedup already refused to dedup on,
+     * one layer up — see ``Middleware/ReplayDedup.php:38-53``, which skips
+     * the event path for exactly this reason. The two must move together: a
+     * guard added here without that one (or the reverse) re-arms the
+     * mass-drop. They are not shareable — ReplayDedup is a TIME-BOUNDED
+     * cross-run PSR-16 window keyed on the transport payload, this is an
+     * in-process per-row guard keyed on stored truth — so the shape is
+     * mirrored and cross-referenced rather than merged.
+     *
+     * A row's ATTRIBUTE hash is carried alongside the primary key so that a
+     * legitimate EDIT of the same message (a second ``UpdateStored`` for the
+     * same ``(account_id, id)`` with different content) is still forwarded;
+     * only a re-delivery of the identical row collapses. The bus path keeps
+     * its payload-hash identity, and a modelless frame falls back to a
+     * serialization of the payload.
      */
     private function forwardKey(Update $update): string
     {
+        $model = $update->model;
+        if ($update->source === 'event' && $model !== null) {
+            $key = $model->getKey();
+            $identity = $key !== null
+                ? (string) $key
+                : 'new#'.sha1(serialize($model->getAttributes()));
+
+            return 'm:'.$update->accountId.':'.$model::class.'#'.$identity
+                .':'.sha1(serialize($model->getAttributes()));
+        }
+
         if ($update->array !== []) {
             try {
                 return 'u:'.$update->updateId();
@@ -407,7 +448,6 @@ final class UpdateDispatcher
             }
         }
 
-        $model = $update->model;
         if ($model !== null) {
             $key = $model->getKey();
             if ($key !== null) {

@@ -9,6 +9,7 @@ use MeRezaRezaei\Teleframe\Handler\Pipeline;
 use MeRezaRezaei\Teleframe\Handler\TelegramContext;
 use MeRezaRezaei\Teleframe\Handler\Update;
 use MeRezaRezaei\Teleframe\Handler\UpdateDispatcher;
+use MeRezaRezaei\Teleframe\Mirror\Models\TfMessage;
 use MeRezaRezaei\Teleframe\Schema\Generated\Models\TlUser;
 use MeRezaRezaei\Teleframe\Tests\Support\ArrayCache;
 use MeRezaRezaei\Teleframe\Tests\Support\ArrayContainer;
@@ -301,16 +302,15 @@ final class DispatcherTest extends TestCase
 
     // ── within-run forward dedup (event path — ReplayDedup skips those) ──
 
-    public function test_event_path_model_is_forwarded_once_per_run(): void
+    public function test_event_path_repeat_of_one_mirrored_model_is_forwarded_once(): void
     {
         $ran = 0;
         $this->registry->onMessage(function (Update $u) use (&$ran): void {
             $ran++;
         });
 
-        // fromMirror frames carry no payload array, so ReplayDedup passes
-        // them through — the within-run forward guard is what collapses this
-        // re-delivered mirrored model.
+        // ReplayDedup skips the event path (ReplayDedup.php:51), so the
+        // within-run forward guard is what collapses a re-delivered row.
         $model = new TlUser(['id' => 99]);
         $update = Update::fromMirror($model, 7, 1000);
 
@@ -318,6 +318,47 @@ final class DispatcherTest extends TestCase
         $this->dispatcher->dispatch($update);
 
         self::assertSame(1, $ran);
+    }
+
+    /**
+     * The real property the tautological test above could not see: DISTINCT
+     * mirrored messages must each reach the handler, through ONE dispatcher
+     * instance, even though every one of them hashes to the same updateId
+     * (the event path's array is the constructor-only `['_'] => 'message'`
+     * identity row, so updateId() degenerates to a per-account+constructor
+     * constant — the very degeneracy ReplayDedup refuses to dedup on).
+     *
+     * Real `TfMessage` roots, no constructor shortcut, 500 of them.
+     */
+    public function test_event_path_distinct_mirrored_messages_are_each_forwarded_once(): void
+    {
+        $seen = [];
+        $this->registry->onMessage(function (Update $u) use (&$seen): void {
+            $seen[] = $u->model?->getAttribute('id');
+        });
+
+        $first = null;
+        for ($id = 1; $id <= 500; $id++) {
+            $model = new TfMessage;
+            $model->setAttribute('account_id', 1);
+            $model->setAttribute('id', $id);
+            $model->setAttribute('constructor', 'message');
+            $model->setAttribute('message', 'body '.$id);
+
+            $update = Update::fromMirror($model, 1);
+            $first ??= $update;
+
+            $this->dispatcher->dispatch($update);
+        }
+
+        self::assertCount(500, $seen, 'every distinct mirrored message reaches the handler once');
+        self::assertSame(range(1, 500), $seen);
+
+        // A genuine re-delivery of ONE message is still suppressed.
+        $this->dispatcher->dispatch($first);
+        $this->dispatcher->dispatch($first);
+
+        self::assertCount(500, $seen, 'a re-delivered message is forwarded once only');
     }
 
     // ── dead-letter seam (tag, never swallow) ───────────────────────────
