@@ -25,9 +25,13 @@ use MeRezaRezaei\Teleframe\Tests\Ingest\Concerns\HasNestedUpdateFixtures;
  *
  * Curated truth: constructor = ctor name (no crc32), inline peer halves
  * (peer_type/peer_id), booleans as live wire-false columns, NO tl_data
- * JSONB. Ephemeral nodes (peerUser/peerChannel, messageMediaEmpty,
- * messageEntity*) and the identity sidecars (channel/user ctors) have no
- * curated ingest write surface — they are neither child rows nor JSONB.
+ * JSONB. Message children come from the CATALOG (Cycle 38 — Goal B): a
+ * declared child of tf_messages is written when the payload carries it, so
+ * the three messageEntity* constructors in the fixture DO place rows in
+ * tf_messages_entities. `media` does not: it maps to the shared catalog node
+ * tf_message_medias, which has its own ingest context. The identity sidecars
+ * (channel/user ctors) have no curated ingest write surface — they are
+ * neither child rows nor JSONB.
  */
 final class NestedIngestTest extends IngestTestCase
 {
@@ -92,14 +96,33 @@ final class NestedIngestTest extends IngestTestCase
         self::assertSame(1186, (int) $linked->getAttribute('message_id'));
     }
 
-    public function test_ephemeral_nodes_and_identity_sidecars_store_nothing(): void
+    public function test_catalog_children_place_and_identity_sidecars_store_nothing(): void
     {
         $this->ingestTree();
 
-        // The ephemeral child surface is NOT written by the curated ingestor:
-        // entities/media ride the wire ctor only. None of the curated
-        // envelope/media tables gain rows from this payload.
-        self::assertSame(0, DB::table('tf_messages_entities')->where('account_id', self::ACCOUNT)->count());
+        // ENTITIES ARE NOW WRITTEN — this assertion used to demand 0 rows, and
+        // that demand WAS the defect (Cycle 38 — Goal B). The fixture carries
+        // three `messageEntity*` constructors, `mirror-catalog.json` declares
+        // `tf_messages_entities` as a DIRECT positioned child of tf_messages,
+        // and the decomposer emits one row per element. Backfill and the public
+        // ingest API used to skip all three while the live bus wrote them, into
+        // the same table, for the same message — with identical schemas, so no
+        // host could tell the two apart. The child walk is catalog-driven now;
+        // see MessageChildSetParityTest for the gate that holds the two writers
+        // together. Count is asserted, not listed, so a fixture change moves it.
+        self::assertSame(
+            3,
+            DB::table('tf_messages_entities')->where('account_id', self::ACCOUNT)->count(),
+            'a positioned child must place one row per wire element — row existence is fact existence',
+        );
+
+        // MEDIA still writes nothing here, and deliberately so. `media` maps to
+        // the SHARED catalog node `tf_message_medias` (its parentTf is empty,
+        // not tf_messages), so the children walk skips it by design: it has its
+        // own key and its own ingest context. This fixture's media is
+        // `messageMediaEmpty` in any case, which is not a fact to store. Unchanged
+        // by the fix — asserted so the distinction stays deliberate rather than
+        // accidental.
         self::assertSame(0, DB::table('tf_messages_media')->where('account_id', self::ACCOUNT)->count());
 
         // channel/user sidecars have no curated ingest surface — null roots,

@@ -13,6 +13,12 @@ use MeRezaRezaei\Teleframe\Mirror\Models\TfMessageService;
 use MeRezaRezaei\Teleframe\Mirror\Models\TfUpdate;
 use MeRezaRezaei\Teleframe\Schema\Eloquent\PeerShapeTool;
 use MeRezaRezaei\Teleframe\Schema\Eloquent\TfMirrorModel;
+use MeRezaRezaei\Teleframe\Schema\Generator\TlParser;
+use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorCatalog;
+use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorFactDecomposer;
+use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorFactWriter;
+use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver;
+use MeRezaRezaei\Teleframe\Schema\SchemaArtifacts;
 use Psr\Log\LoggerInterface;
 use RuntimeException;
 
@@ -28,8 +34,8 @@ use RuntimeException;
  *
  * Domains decomposed here:
  * - messages — `message` / `messageEmpty` / `messageService` → tf_messages /
- *   tf_messages_service (upsert-stable on (account_id, id)) plus the 1:1 peer
- *   children (from_id, saved_peer_id);
+ *   tf_messages_service (upsert-stable on (account_id, id)), and the CHILD
+ *   tables come from `MirrorFactDecomposer` (see writeChildrenFromCatalog);
  * - updates — every single `update*` ctor → tf_updates keyed
  *   (account_id, seq, position) with its hand-authored children (row
  *   existence = fact existence); a nested message object lands in the
@@ -37,6 +43,52 @@ use RuntimeException;
  *   `updatesTooLong` containers decompose their nested updates;
  * - envelopes carrying a `messages` list (messages.messages & co.)
  *   decompose each nested message and return the first stored root.
+ *
+ * ## WHY THE CHILD WALK IS THE CATALOG'S, NOT A TWO-FIELD LOOP
+ *
+ * Measured, not assumed (Cycle 38 — Goal B). This class used to write exactly
+ * three tables per message: `foreach (['from_id','saved_peer_id'] as $field)`
+ * at the old line 304. `mirror-catalog.json` declares 29 direct children for
+ * `tf_messages`, and the real decomposer emits 7 for an ordinary rich message
+ * (tf_messages + from_id + fwd_from + reply_to + entities + views + forwards).
+ * So `teleframe:backfill` and the public `Teleclient::ingest` /
+ * `Teleframe::ingest` API stored a message BODY AND NOTHING ELSE THAT IS A
+ * MESSAGE — no reply graph, no forward header, no counters, no media, no
+ * entities, no reactions — while landing in the SAME tables as the live bus
+ * with DIFFERENT contents for the same message. Identical schemas, so no host
+ * could tell a backfilled row from a live one. Cycle 36 already fixed one
+ * field on the mirror side alone (commit 3a1f4e50), which is what turned this
+ * from a known gap into a shipped wrong fact.
+ *
+ * THE ALTERNATIVE WAS MEASURED AND REJECTED: routing these callers through
+ * `MirrorIngesterFactory::build()` instead (i.e. make backfill and the public
+ * API emit update envelopes and let the mirror seam decompose them) does not
+ * work, for three independent reasons, all verified against the real classes:
+ *
+ *  1. `MirrorCatalog::tableForCtor('messages.messages')` returns NULL. The
+ *     backfill envelope is not a ctor the catalog knows, and that factory
+ *     closure early-returns on a null entry — so the naive swap stores ZERO
+ *     tables, turning a 3-table write into a 0-table one. The factory would
+ *     first have to grow a `messages.messages` fan-out, which is new
+ *     behaviour in a file whose job is single-update routing.
+ *  2. That closure is `callable(array, int): void`. `BackfillCommand`
+ *     (src/Laravel/Console/BackfillCommand.php:246) needs
+ *     `array{stored: int, root: ...}` and calls `$root->getKey()` on the
+ *     result; `void` cannot be reported against without inventing a second
+ *     return contract.
+ *  3. `SelfOriginatedClassifier` SUPPRESSES `UpdateStored` for
+ *     self-originated messages. Backfill is by definition the account's own
+ *     history, so routing it there would silently stop emitting the event for
+ *     exactly the messages backfill exists to fetch.
+ *
+ * So the duplication is removed on THIS side instead: the 2-field loop became a
+ * catalog-driven child walk. `writeMessage` remains the single funnel for both
+ * bare message ctors and `messages.*` envelopes (writeEnvelope calls it), so
+ * all three shipped entry points — backfill, `Teleclient`, `Teleframe` — pick
+ * the fix up at once, and there is no second child set left to drift. The
+ * parent row is still written here: this class owns the curated column fill,
+ * the MESSAGE_BOOLS dial and the search index, and the decomposer is asked for
+ * CHILDREN ONLY, so no writer is duplicated.
  *
  * Any constructor with no curated surface is a clue (logged via the PSR-3
  * seam when one is injected, silent by default) — never a throw.
@@ -132,6 +184,18 @@ final class UpdateIngestor
         'tf_updates_peer' => 'peer_id',
         'tf_updates_from' => 'from_id',
     ];
+
+    /**
+     * The catalog-derived child decomposer, memoised per process.
+     *
+     * `TlParser::parseFile()` re-reads and re-parses the entire layer-227
+     * scheme, so a per-message rebuild would make backfill quadratic in the
+     * size of that file for no benefit — the artifacts are immutable within a
+     * process. See decomposer() for the build.
+     *
+     * @var MirrorFactDecomposer|null
+     */
+    private static ?MirrorFactDecomposer $decomposer = null;
 
     public function __construct(
         private readonly ?Dispatcher $events = null,
@@ -301,16 +365,7 @@ final class UpdateIngestor
             $this->searchIndex()->index($accountId, $id, (string) ($payload['message'] ?? ''));
         }
 
-        foreach (['from_id', 'saved_peer_id'] as $field) {
-            if (! is_array($payload[$field] ?? null)) {
-                continue;
-            }
-            [$type, $peer] = PeerShapeTool::normalize((array) $payload[$field]);
-            DB::table("{$table}_{$field}")->updateOrInsert(
-                ['account_id' => $accountId, 'id' => $id],
-                ['account_id' => $accountId, 'id' => $id, "{$field}_type" => $type, "{$field}_id" => $peer],
-            );
-        }
+        $this->writeChildrenFromCatalog($table, $accountId, $payload, $fill);
 
         /** @var TfMirrorModel|null $stored */
         $stored = $modelClass::forAccount($accountId)->where('id', $id)->first();
@@ -319,6 +374,119 @@ final class UpdateIngestor
         }
 
         return $stored;
+    }
+
+    /**
+     * Write every child row the CATALOG declares for this parent, using the
+     * very same decomposer the live mirror seam uses.
+     *
+     * This is the whole point of the class-level decision: the child set is no
+     * longer enumerated anywhere in this file. It was
+     * `['from_id', 'saved_peer_id']` — two of the 29 children
+     * `mirror-catalog.json` declares for tf_messages — which is why backfill
+     * and the public API silently stored a third of what the bus stored for the
+     * same message. Now a child is written here exactly when the catalog says
+     * the parent has one AND the payload carries it (row existence = fact
+     * existence), which is the same rule the live path applies, so the two
+     * writers cannot disagree about WHICH children exist without the change
+     * that makes them disagree being visible in one file.
+     *
+     * `$parentRow` is this class's own curated fill, not the decomposer's parent
+     * row: the parent column dial (MESSAGE_BOOLS, peer halves, the search
+     * index) is deliberately NOT duplicated here. The decomposer is asked for
+     * children only, and its rows[0] — the parent it prepends — is dropped so
+     * the parent is written exactly once, by exactly one writer.
+     *
+     * Placement goes through `MirrorFactWriter` rather than a bare
+     * `updateOrInsert` so an unmodelled column is dropped-and-clued (the writer
+     * asks the DDL which columns exist) instead of raising, and an FK/NOT NULL
+     * failure becomes a clue string instead of killing the ingest. Those are
+     * the semantics the live path already has; inheriting them is the point.
+     *
+     * The writer is intentionally NOT constructed as a property: it is
+     * stateful (per-table column-listing and primary-key caches) and this
+     * class's constructor is pinned to exactly ['events', 'logger'] by
+     * InjectableClockTest. So it is built per call, which is what the mirror
+     * seam does too.
+     *
+     * @param  array<string, mixed>  $payload  the wire message object
+     * @param  array<string, mixed>  $parentRow  the row just written to $table
+     */
+    private function writeChildrenFromCatalog(
+        string $table,
+        int $accountId,
+        array $payload,
+        array $parentRow,
+    ): void {
+        $decomposed = $this->decomposer()->decomposeChildren($table, $accountId, $parentRow, $payload);
+        foreach ($decomposed['clues'] as $clue) {
+            $this->clue($clue);
+        }
+
+        $rows = [];
+        foreach ($decomposed['rows'] as $row) {
+            if ($row['table'] === $table) {
+                continue; // the parent — written above, by this class
+            }
+
+            $rows[] = $row;
+        }
+
+        if ($rows === []) {
+            return;
+        }
+
+        $written = (new MirrorFactWriter)->write(DB::connection(), $rows);
+        foreach ($written['fkClues'] as $clue) {
+            $this->clue($clue);
+        }
+
+        foreach ($written['unmappedClues'] as $clue) {
+            $this->clue($clue);
+        }
+    }
+
+    /**
+     * The catalog-derived child decomposer, built once per process.
+     *
+     * Built from the COMMITTED artifacts, the same construction
+     * `MirrorIngesterFactory::build()` and the chunk decomposer use, so this
+     * path cannot serve a stale or hand-maintained child list. Memoised
+     * because `TlParser::parseFile()` re-reads and re-parses the whole scheme
+     * — doing that per message would make backfill quadratic in the file.
+     *
+     * Resolved through `Schema\SchemaArtifacts` rather than the Laravel
+     * `SchemaArtifacts` facade wrapper: this class is plain-PHP constructible
+     * (bin/standalone-smoke.php constructs it with no container), and the
+     * package-relative locator is the one that resolves in a vendor install.
+     * `self::$decomposer` is set only on success, so a failed build is retried
+     * rather than cached as a broken instance.
+     */
+    private function decomposer(): MirrorFactDecomposer
+    {
+        if (self::$decomposer instanceof MirrorFactDecomposer) {
+            return self::$decomposer;
+        }
+
+        $scheme = TlParser::parseFile(self::schemePath());
+        $catalog = MirrorCatalog::load(SchemaArtifacts::path('mirror-catalog.json'), $scheme);
+
+        return self::$decomposer = new MirrorFactDecomposer(new MirrorTableResolver($catalog, $scheme), $catalog);
+    }
+
+    /**
+     * The layer-227 scheme file this package ships.
+     *
+     * `schema/sources/TL_telegram_v227.tl` sits at the PACKAGE ROOT, not under
+     * `src/Schema/schema/sources/` (measured: `src/Schema/schema/sources/`
+     * holds api/mtproto/botapi sources and no TL_telegram_v227), which is why
+     * this resolves it from the package root the same way
+     * `Laravel\SchemaArtifacts::TL_RELATIVE` does — as a constant, not as a
+     * second hand-maintained path list.
+     */
+    private static function schemePath(): string
+    {
+        return dirname(__DIR__, 3).'/schema/sources/TL_telegram_v227.tl';
     }
 
     /**
