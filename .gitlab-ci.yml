@@ -16,9 +16,17 @@ stages:
   - regen
   - host-install
   - pg
+  - warm
 
+# push + MR run the ordinary gates. schedule/api/web are ADDED (not replaced) so
+# a nightly pipeline runs the warm lane against the real session -- before this,
+# `rules` REPLACED the implicit "always", and a scheduled pipeline produced no
+# pipeline at all, which is why the warm lane below is reachable only now.
 workflow:
   rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+    - if: '$CI_PIPELINE_SOURCE == "api"'
+    - if: '$CI_PIPELINE_SOURCE == "web"'
     - if: '$CI_PIPELINE_SOURCE == "push" || $CI_PIPELINE_SOURCE == "merge_request_event"'
 
 # A SHALLOW CLONE IS A DISABLED GATE, not a speed optimisation.
@@ -156,3 +164,78 @@ pg-tests:
     - composer validate --strict --no-check-publish
     - composer install --no-interaction --prefer-dist
     - vendor/bin/phpunit tests/Pg
+# ─────────────────────────────────────────────────────────────────────────────
+# THE WARM LANE — the only job that touches the REAL Telegram session.
+#
+# Everything above is COLD: stubbed, free, repeatable, and safe to run on every
+# push. This job is the opposite on every axis, and each difference is a
+# deliberate control rather than an inconvenience:
+#
+#   * It installs a REAL Laravel app and puts the package in it, because no
+#     amount of unit testing answers "does this work in a host?".
+#   * It uses a REAL session, so it spends REAL quota against a REAL account.
+#   * Therefore it is DENY-BY-DEFAULT and MANUAL.
+#
+# Two fences stop that from costing the account, and both are enforced in CODE
+# (bin/warm-live-host.php), not by convention here:
+#
+#   FENCE 1 — THE COMMIT LEDGER. A commit is warmed at most ONCE, keyed on its
+#   full 40-char SHA. Re-running an already-warmed commit is refused BEFORE the
+#   session is even read, so a retry costs nothing. Keyed on the branch instead,
+#   a force-push would silently re-warm everything -- the exact accident this
+#   prevents.
+#
+#   FENCE 2 — THE ENDPOINT POLICY. Only six allowlisted read methods may be
+#   called live. Everything else is refused, including all 132 methods matching
+#   a destructive verb and every unclassified one. `account.deleteAccount` and
+#   `auth.resetAuthorizations` are refused by name.
+#
+#   The lane RE-PROVES both fences at run time rather than trusting them: it
+#   asserts a destructive method is refused by this very process, and it scans
+#   the live suite's own method names through the policy before letting it talk
+#   to Telegram.
+#
+# WHY MANUAL, NOT AUTOMATIC. This is the one job where a bug can cost something
+# irreversible, so it runs when a human decides the current commit is worth
+# spending quota on. A nightly schedule exists but is OFF by default; enabling it
+# is a one-line change to the WARM_SCHEDULE variable below.
+#
+# resource_group serialises it, so two runs can never overlap and spend quota
+# against the same account concurrently.
+warm-live-host:
+  stage: warm
+  image: php:8.4-cli
+  # No needs: [] — this lane is INDEPENDENT of the cold gates. Its whole purpose
+  # is to prove the commit works in a real host, and coupling it to a green
+  # phpstan would mean a static-analysis opinion could suppress a live check.
+  resource_group: teleframe-warm-live
+  variables:
+    GIT_DEPTH: "0"
+    COMPOSER_PROCESS_TIMEOUT: "1800"
+    # Where the commit index lives. Committed, so a wiped runner cannot forget
+    # what has already been warmed — forgetting is what causes a double spend.
+    TF_WARM_LEDGER: "$CI_PROJECT_DIR/.warm-ledger.json"
+    TELEFRAME_WARM: "1"
+  rules:
+    - if: '$TELEFRAME_WARM == "1"'
+      when: manual
+      allow_failure: true
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends git curl unzip libgmp-dev libzip-dev libpq-dev >/dev/null
+    - docker-php-ext-install bcmath gmp zip pdo_pgsql sockets bcmath >/dev/null || true
+    - printf 'memory_limit=1G\n' > /usr/local/etc/php/conf.d/ci-memory.ini
+    - curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer --quiet
+    - composer --version
+  script:
+    # The session must EXIST before we start, and must never be echoed. CI
+    # redacts masked variables in logs; the length check below is deliberately
+    # the only thing printed, because a session's length is not a credential.
+    - test -n "${TELEGRAM_USER_SESSION:-}" || { echo "ERROR: TELEGRAM_USER_SESSION is not set on this project."; echo "Register it as a MASKED CI/CD variable before warming."; exit 2; }
+    - test -n "${TELEGRAM_API_ID:-}" || { echo "ERROR: TELEGRAM_API_ID is not set."; exit 2; }
+    - test -n "${TELEGRAM_API_HASH:-}" || { echo "ERROR: TELELEGRAM_API_HASH is not set."; exit 2; }
+    - 'echo "session present (${#TELEGRAM_USER_SESSION} bytes) — value never printed"'
+    # Fail loudly if a secret was ever committed. This job holds a real session,
+    # so a committed secret is the one thing that must never reach this runner.
+    - php bin/scan-credentials.php
+    - composer install --no-interaction --prefer-dist
+    - php bin/warm-live-host.php

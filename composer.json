@@ -69,7 +69,10 @@
             "MeRezaRezaei\\Teleframe\\Laravel\\": "src/Laravel/",
             "MeRezaRezaei\\Teleframe\\Schema\\": "src/Schema/",
             "MeRezaRezaei\\Teleframe\\": "src/Teleframe/"
-        }
+        },
+        "classmap": [
+            "config/"
+        ]
     },
     "autoload-dev": {
         "psr-4": {

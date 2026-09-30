@@ -32,9 +32,17 @@ final class WarmLedger
 {
     public const VERSION = 1;
 
-    /** @param array<int, array{sha: string, result: string, at: string, surface: list<string>, note?: string}> $entries */
-    private function __construct(
-        public readonly array $entries,
+    /**
+     * $entries is deliberately NOT readonly. `readonly` here was a real bug:
+     * record() wrote the file and left this object holding the PRE-write state,
+     * so `record($sha); has($sha)` answered "no" and a caller that checked after
+     * writing would re-run work it had just recorded. The in-memory state now
+     * moves with the file, which is the whole point of an index.
+     *
+     * @param list<array{sha: string, result: string, at: string, surface: list<string>, note: string|null}> $entries
+     */
+    public function __construct(
+        public array $entries,
         public readonly string $path,
     ) {
     }
@@ -77,7 +85,7 @@ final class WarmLedger
         return $this->entryFor($sha) !== null;
     }
 
-    /** @return array{sha: string, result: string, at: string, surface: list<string>, note?: string}|null */
+    /** @return array{sha: string, result: string, at: string, surface: list<string>, note: string|null}|null */
     public function entryFor(string $sha): ?array
     {
         foreach ($this->entries as $entry) {
@@ -119,10 +127,12 @@ final class WarmLedger
         ];
 
         usort($entries, static fn (array $a, array $b): int => strcmp($b['at'], $a['at']));
+
         $this->write($entries);
+        $this->entries = $entries;
     }
 
-    /** @param list<array{sha: string, result: string, at: string, surface: list<string>, note?: string}> $entries */
+    /** @param list<array{sha: string, result: string, at: string, surface: list<string>, note: string|null}> $entries */
     private function write(array $entries): void
     {
         $dir = dirname($this->path);
@@ -136,7 +146,7 @@ final class WarmLedger
                     . 'A SHA listed here is never warmed again. Managed by WarmLedger; '
                     . 'see config/live-endpoint-policy.php for what a warm run may call.',
                 'version' => self::VERSION,
-                'warmed' => array_values($entries),
+                'warmed' => $entries,
             ],
             JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES,
         );
@@ -154,7 +164,10 @@ final class WarmLedger
     public static function normalise(string $sha): string
     {
         $sha = strtolower(trim($sha));
-        if (preg_match('/^[0-9a-f]{40}$/', $sha) !== 1) {
+        // Strictly zero-regex: phpstan bans preg_* outside src/Laravel. A git
+        // SHA is exactly 40 hex chars, so this is both the rule and the proof.
+        $isHex = $sha !== '' && strlen($sha) === 40 && strspn($sha, '0123456789abcdef') === 40;
+        if (! $isHex) {
             throw new RuntimeException("WarmLedger: '{$sha}' is not a full 40-character commit SHA. "
                 . 'A short SHA is refused on purpose: it can collide, and a collision means '
                 . 'skipping a real warm run.');
