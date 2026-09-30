@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Ingest;
 
 use Illuminate\Support\Facades\DB;
+use Psr\Log\LoggerInterface;
 
 /**
  * Tokenizer + writer for the tf_message_search inverted index.
@@ -56,6 +57,28 @@ use Illuminate\Support\Facades\DB;
  * wildcard moved from the front of the pattern to the back, where an index can
  * follow it. See MessageSearchQuery for the plan assertion that proves it.
  *
+ * THE TOKEN BUDGET, AND WHY IT IS NOT SYMMETRIC
+ *
+ * A cap on tokens per message is necessary (it bounds the row budget of one
+ * message and the IN-list of one query) and the constant below is derived from
+ * Telegram's own 4096-character message limit rather than picked. What the cap
+ * must NEVER do is apply itself silently to a search query, and the two sides
+ * are therefore NOT symmetric:
+ *
+ *   - the WRITER truncates at MAX_TOKENS and LOGS that it did;
+ *   - the READER refuses a query past MAX_TOKENS outright, via an exception.
+ *
+ * An earlier revision of this file claimed the opposite — that the cap was
+ * "applied to BOTH sides, which is symmetric: a query is rejected past the same
+ * bound, so the two can never disagree about which tokens exist". No query was
+ * ever rejected: MessageSearchQuery only ever refused an EMPTY token list, and a
+ * 40-term query was quietly reduced to 32 and then executed. Because the AND is
+ * `HAVING COUNT(DISTINCT token) = count($tokens)`, those 8 dropped terms were
+ * 8 dropped CONSTRAINTS, so a message carrying only w1..w32 matched a query
+ * demanding w1..w40. A claimed safety property that the code did not implement
+ * is worse than no claim, which is why this note now describes what the two
+ * sides actually do. See MessageSearchQuery for the reader half.
+ *
  * TOKENIZATION IS DELIBERATELY ASCII-SEPARATOR-ONLY
  *
  * Zero-regex is enforced over src/Teleframe, so the tokenizer is strtr() over a
@@ -106,15 +129,32 @@ final class MessageSearchIndexer
     }
 
     /**
-     * Upper bound on tokens indexed per message and required per query.
+     * Upper bound on tokens indexed per message.
      *
-     * A pathological paste (a 50k-character message) would otherwise write
-     * thousands of rows for one message and make a search query's IN-list
-     * unbounded. The cap is applied to BOTH sides, which is symmetric: a query
-     * is rejected past the same bound, so the two can never disagree about
-     * which tokens exist.
+     * DERIVED, NOT GUESSED. The cap exists to bound the row budget of one
+     * message and the IN-list of one query, and the honest bound is the one
+     * Telegram itself imposes: a message is at most 4096 characters, and the
+     * cheapest possible packing of DISTINCT tokens into a message is one
+     * character per token plus one separator ("a b c d" = 2 characters per
+     * token), so 4096 characters cannot carry more than 4096/2 = 2048 tokens.
+     *
+     * 2048 is therefore the provable ceiling of any message Telegram can
+     * deliver, and that is the value here. The consequence is the point: on
+     * every legitimate message the tokenizer returns the COMPLETE token set
+     * and the truncation branch is unreachable. A 109-word paragraph indexes
+     * all 109 words (under the previous 32-token cap it indexed 32, leaving
+     * 55% of the text unsearchable forever).
+     *
+     * The previous value was 32, which is not a pathological-paste guard — it
+     * is below the word count of an ordinary sentence-and-a-half — and it was
+     * applied silently on BOTH sides of the search, which turned a bound into
+     * a correctness bug (see MessageSearchQuery for the reader half).
+     *
+     * The row budget this bounds: 2048 rows of at most MAX_TOKEN_BYTES each,
+     * against a tf_message_search that already holds an unbounded number of
+     * rows per (account_id, id). No migration is needed and none is implied.
      */
-    private const MAX_TOKENS = 32;
+    public const MAX_TOKENS = 2048;
 
     /**
      * Messages longer than this are indexed by their leading slice only.
@@ -134,14 +174,44 @@ final class MessageSearchIndexer
      * matches on them), so the two can never drift into indexing a different
      * token set than the one that is searched for.
      *
+     * The two sides use the LIMIT differently, and deliberately so:
+     *
+     *   - the WRITER passes the cap (the default) and accepts truncation,
+     *     because a message that exists must still be indexed by the words it
+     *     does have. It reports the truncation rather than hiding it.
+     *   - the READER passes null (UNBOUNDED) and enforces the cap itself, by
+     *     refusing the query. Truncating a query is the one operation that
+     *     makes the result mean something other than what was asked: the
+     *     multi-term AND is `HAVING COUNT(DISTINCT token) = count($tokens)`,
+     *     so dropping terms drops constraints and returns messages that do not
+     *     satisfy the query. The reader must therefore never call this with the
+     *     cap — see MessageSearchQuery::search.
+     *
+     * @param  int|null  $limit  maximum distinct tokens, or null for unbounded
      * @return list<string>
      */
-    public static function tokenize(string $text): array
+    public static function tokenize(string $text, ?int $limit = self::MAX_TOKENS): array
+    {
+        return self::tokenizeWithReport($text, $limit)['tokens'];
+    }
+
+    /**
+     * tokenize(), plus the fact of whether the limit actually bit.
+     *
+     * The truncation is returned rather than only logged so a caller that
+     * needs the fact (a backfill reporting on coverage, a test asserting the
+     * bound) can read it directly instead of inferring it from a row count.
+     *
+     * @param  int|null  $limit  maximum distinct tokens, or null for unbounded
+     * @return array{tokens: list<string>, truncated: bool}
+     */
+    public static function tokenizeWithReport(string $text, ?int $limit = self::MAX_TOKENS): array
     {
         $folded = mb_strtolower($text, 'UTF-8');
         $spaced = strtr($folded, self::separators());
 
         $tokens = [];
+
         foreach (explode(' ', $spaced) as $word) {
             if ($word === '') {
                 continue;
@@ -156,15 +226,40 @@ final class MessageSearchIndexer
             // index row. INSERT is not an upsert, so a duplicate would be a
             // primary-key violation rather than a wasted row.
             $tokens[$token] = true;
-            if (count($tokens) >= self::MAX_TOKENS) {
-                break;
-            }
         }
 
         /** @var list<string> $out */
         $out = array_keys($tokens);
 
-        return $out;
+        // The limit is applied AFTER de-duplication, not during the walk, for
+        // two reasons. First, it is the only correct place to apply it: cutting
+        // mid-walk measures the limit in words seen rather than in distinct
+        // tokens, so a message padded with repeats would lose real tokens to
+        // the cap. Second, it makes the truncated/not-truncated distinction
+        // exact — reaching the limit on the final word of the text loses
+        // nothing, and a mid-walk break cannot tell that case from a real drop.
+        //
+        // Collecting first costs one pass over a token set that is itself
+        // bounded by the text length, so the memory is proportional to input
+        // the caller already holds.
+        $truncated = $limit !== null && count($out) > $limit;
+        if ($truncated) {
+            $out = array_slice($out, 0, $limit);
+        }
+
+        return ['tokens' => $out, 'truncated' => $truncated];
+    }
+
+    /**
+     * @param  LoggerInterface|null  $logger  receives a warning when a message's
+     *                                     token set is truncated. Nullable and
+     *                                     silent by default, matching the
+     *                                     package-wide PSR-3 seam (NullLogger
+     *                                     when unconfigured), so this class
+     *                                     stays plain-PHP constructible.
+     */
+    public function __construct(private readonly ?LoggerInterface $logger = null)
+    {
     }
 
     /**
@@ -174,11 +269,29 @@ final class MessageSearchIndexer
      * message body is editable: a message edited from "cats" to "dogs" must lose
      * the "cats" rows or it stays findable by its former text forever.
      *
+     * If the token set had to be cut to MAX_TOKENS, a warning is logged
+     * naming the account, the message id and the kept count. The cut is
+     * unreachable for any message Telegram can deliver (see MAX_TOKENS), so
+     * this fires only for host-supplied text beyond Telegram's own limit —
+     * but it fires LOUDLY, because the alternative is a word that is silently
+     * unsearchable with no way for the caller to tell that from a word that is
+     * simply not in the message.
+     *
      * @return int the number of token rows now present
      */
     public function index(int $accountId, int $id, string $text): int
     {
-        $tokens = self::tokenize($text);
+        $report = self::tokenizeWithReport($text, self::MAX_TOKENS);
+        $tokens = $report['tokens'];
+
+        if ($report['truncated']) {
+            $this->logger?->warning('message search index truncated: words past the token cap are unsearchable', [
+                'account_id' => $accountId,
+                'id' => $id,
+                'tokens_indexed' => count($tokens),
+                'max_tokens' => self::MAX_TOKENS,
+            ]);
+        }
 
         DB::table('tf_message_search')
             ->where('account_id', $accountId)

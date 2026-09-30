@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Ingest\Queries;
 
 use Illuminate\Support\Facades\DB;
+use MeRezaRezaei\Teleframe\Core\Exceptions\TelegramException;
 use MeRezaRezaei\Teleframe\Ingest\MessageSearchIndexer;
 
 /**
@@ -54,8 +55,34 @@ use MeRezaRezaei\Teleframe\Ingest\MessageSearchIndexer;
  * trailing-wildcard support that the implementation never had; the claim was
  * removed rather than left as a promise the code does not keep.
  *
- * See MessageSearchIndexer for the tokenizer and the ingest-side population, and
- * for why FULLTEXT/triggers were rejected in favour of one portable mechanism.
+ * THE TOKEN BUDGET: REFUSED, NOT TRUNCATED
+ *
+ * A message may not be indexed by more than MessageSearchIndexer::MAX_TOKENS
+ * distinct tokens, and that bound is derived from Telegram's own 4096-character
+ * message limit (see the constant for the derivation), so a message the
+ * operator could actually receive is always indexed in full.
+ *
+ * A QUERY past the same bound is REFUSED with a TelegramException. It is not
+ * truncated, and the reason is specific to this file. The multi-term AND is
+ *
+ *     GROUP BY id HAVING COUNT(DISTINCT token) = count($tokens)
+ *
+ * so the token list is not a filter over the index — it IS the constraint. Drop
+ * terms from it and the query stops being the predicate the caller wrote: a
+ * 40-term AND executed as a 32-term AND returns messages failing 8 of their 40
+ * constraints, indistinguishable from correct results. An earlier revision
+ * tokenized the query with the SAME capped tokenizer the writer used, and
+ * MessageSearchIndexer's docblock claimed that was "symmetric" because "a query
+ * is rejected past the same bound". Nothing was ever rejected. This file
+ * refused only an EMPTY token list, so a 40-term query was quietly reduced to 32
+ * and executed. A false positive is the more dangerous of the two failure modes
+ * available here: the writer's cap produced misses, which read as "nothing
+ * found", whereas this produced wrong ANSWERS that read as right ones. Hence a
+ * loud exception rather than a silent reduction.
+ *
+ * See MessageSearchIndexer for the tokenizer, the ingest-side population, the
+ * bound's derivation, and why FULLTEXT/triggers were rejected in favour of one
+ * portable mechanism.
  */
 final class MessageSearchQuery
 {
@@ -71,11 +98,25 @@ final class MessageSearchQuery
      * matching, because arbitrary substring matching is the unindexable scan
      * this change exists to remove.
      *
+     * THROWS: TelegramException when the query carries more than
+     * MessageSearchIndexer::MAX_TOKENS distinct tokens. This is the one case
+     * where the method departs from "returns rows or returns []", and it is
+     * deliberate — see the class docblock section on the token budget.
+     *
      * @return array<int, object>
      */
     public function search(int $accountId, string $query, ?int $peerId = null, ?int $peerType = null, int $limit = 50): array
     {
-        $tokens = MessageSearchIndexer::tokenize($query);
+        // UNBOUNDED on purpose. The cap is enforced two lines below by an
+        // explicit refusal, NOT by letting the tokenizer quietly cut the list:
+        // the AND below is `HAVING COUNT(DISTINCT token) = count($tokens)`, so a
+        // truncated token list is a truncated CONSTRAINT list, and the query
+        // would return messages that do not satisfy what was asked. That is a
+        // false positive, and it is the more dangerous of the two failure modes
+        // here — the writer's old silent cap produced misses, which look like
+        // "the search found nothing", whereas this produces wrong ANSWERS that
+        // look exactly like right ones.
+        $tokens = MessageSearchIndexer::tokenize($query, null);
 
         // An empty or separator-only query tokenizes to nothing. Returning []
         // rather than emitting an unbounded IN-list (which would match every
@@ -83,6 +124,25 @@ final class MessageSearchQuery
         // answer: there is no term to search for.
         if ($tokens === []) {
             return [];
+        }
+
+        // A query past the cap is REFUSED, not truncated. The alternative —
+        // executing a 40-term AND as a 32-term AND — returned messages failing
+        // 8 of 40 constraints with no signal to the caller, which for a host
+        // that hands these rows to an AI answering messages is a confidently
+        // wrong answer. An exception is the one outcome that cannot be mistaken
+        // for a successful search. MAX_TOKENS is 2048, the provable token
+        // ceiling of a 4096-character message, so a human-typed query can never
+        // reach this; it fires only on programmatic input built from a message
+        // longer than Telegram itself allows.
+        if (count($tokens) > MessageSearchIndexer::MAX_TOKENS) {
+            throw new TelegramException(sprintf(
+                'search query carries %d distinct tokens, above the %d-token ceiling; '
+                .'refusing rather than dropping constraints, because a truncated AND returns '
+                .'messages that do not match the query',
+                count($tokens),
+                MessageSearchIndexer::MAX_TOKENS
+            ));
         }
 
         // Subquery: ids carrying EVERY query token, not any of them.
