@@ -69,7 +69,7 @@ variables:
     # peaks around 235M (it fatals in guzzlehttp/psr7 Stream inside
     # AwsSdkS3GatewayTest at 128M), so raise it before anything runs rather
     # than letting a container default decide whether the gate passes.
-    - printf 'memory_limit=1G\n' > /usr/local/etc/php/conf.d/ci-memory.ini
+    - 'printf "memory_limit=1G\n" > /usr/local/etc/php/conf.d/ci-memory.ini'
     - php -r 'printf("memory_limit=%s\n", ini_get("memory_limit"));'
     - curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer --quiet
     - composer --version
@@ -223,16 +223,16 @@ warm-live-host:
   before_script:
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends git curl unzip libgmp-dev libzip-dev libpq-dev >/dev/null
     - docker-php-ext-install bcmath gmp zip pdo_pgsql sockets bcmath >/dev/null || true
-    - printf 'memory_limit=1G\n' > /usr/local/etc/php/conf.d/ci-memory.ini
+    - 'printf "memory_limit=1G\n" > /usr/local/etc/php/conf.d/ci-memory.ini'
     - curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer --quiet
     - composer --version
   script:
     # The session must EXIST before we start, and must never be echoed. CI
     # redacts masked variables in logs; the length check below is deliberately
     # the only thing printed, because a session's length is not a credential.
-    - test -n "${TELEGRAM_USER_SESSION:-}" || { echo "ERROR: TELEGRAM_USER_SESSION is not set on this project."; echo "Register it as a MASKED CI/CD variable before warming."; exit 2; }
-    - test -n "${TELEGRAM_API_ID:-}" || { echo "ERROR: TELEGRAM_API_ID is not set."; exit 2; }
-    - test -n "${TELEGRAM_API_HASH:-}" || { echo "ERROR: TELELEGRAM_API_HASH is not set."; exit 2; }
+    - 'test -n "${TELEGRAM_USER_SESSION:-}" || { echo "ERROR: TELEGRAM_USER_SESSION is not set on this project."; echo "Register it as a MASKED CI/CD variable before warming."; exit 2; }'
+    - 'test -n "${TELEGRAM_API_ID:-}" || { echo "ERROR: TELEGRAM_API_ID is not set."; exit 2; }'
+    - 'test -n "${TELEGRAM_API_HASH:-}" || { echo "ERROR: TELELEGRAM_API_HASH is not set."; exit 2; }'
     - 'echo "session present (${#TELEGRAM_USER_SESSION} bytes) — value never printed"'
     # Fail loudly if a secret was ever committed. This job holds a real session,
     # so a committed secret is the one thing that must never reach this runner.
