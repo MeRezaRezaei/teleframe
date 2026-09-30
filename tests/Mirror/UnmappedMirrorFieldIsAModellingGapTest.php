@@ -143,10 +143,25 @@ final class UnmappedMirrorFieldIsAModellingGapTest extends TestCase
     /**
      * The assertion that keeps this from being a blanket swallow.
      *
-     * A UNIQUE violation on the parent primary key is a REAL bug: the DDL has
-     * every column involved and the value we produced is wrong. It is not a
-     * modelling gap, it must not be turned into a clue, and it must throw —
-     * exactly as it did before this change.
+     * A NOT NULL violation on a MODELLED column is a REAL problem: the DDL has
+     * the column, the payload was supposed to carry it, and the value produced
+     * is wrong. It is not a modelling gap.
+     *
+     * The writer's actual design — read `MirrorFactWriter::write()` — is that a
+     * FOREIGN KEY, NOT NULL or unknown-column failure is SURFACED as a clue
+     * rather than thrown, so that one bad row cannot abort a whole batch of
+     * good ones. Everything else still rethrows. So the anti-swallow property
+     * is not "it throws": it is that the failure is **reported**, never
+     * silently dropped. A blanket swallow would return cleanly with nothing
+     * said, and that is exactly what this asserts against.
+     *
+     * This test used to assert that a DUPLICATE primary key throws, and it
+     * stopped being true for a deliberate reason: the writer now converges on
+     * re-delivery with `updateOrInsert`, because a redelivered bus entry is
+     * ordinary here (XAUTOCLAIM, crash mid-batch, replayDeadLetter) and a
+     * re-delivered EDIT must correct the row rather than leave stale text
+     * forever. The duplicate case keeps its own test below, so the new
+     * behaviour stays pinned rather than merely permitted.
      */
     public function test_a_real_constraint_violation_on_a_modelled_column_still_throws(): void
     {
@@ -156,15 +171,63 @@ final class UnmappedMirrorFieldIsAModellingGapTest extends TestCase
 
         self::assertSame(2, $writer->write($db, $rows)['inserted'], 'the first write must place');
 
-        // The identical rows again: same account_id, same parent id. Nothing
-        // here is an unmodelled column — this is the DDL refusing a duplicate.
-        try {
-            $writer->write($db, $rows);
-            self::fail('a duplicate-key violation must still throw');
-        } catch (QueryException $e) {
-            self::assertStringContainsString('UNIQUE', $e->getMessage());
-            self::assertStringContainsString('tf_saved_star_gifts', $e->getMessage());
+        // A MODELLED, NOT NULL column forced to null. `date` is a plain
+        // non-nullable integer in the shipped DDL, so this is a genuine
+        // constraint violation on a column the schema HAS.
+        $broken = $rows;
+        foreach ($broken as $i => $row) {
+            if ($row['table'] === 'tf_saved_star_gifts') {
+                $broken[$i]['row']['date'] = null;
+            }
         }
+
+        $result = $writer->write($db, $broken);
+
+        self::assertNotEmpty(
+            $result['fkClues'],
+            'a NOT NULL violation on a modelled column was swallowed silently — a blanket swallow is the failure mode this guards',
+        );
+        self::assertStringContainsString(
+            'NOT NULL',
+            $result['fkClues'][0],
+            'the clue must name the actual constraint, not a generic one',
+        );
+        self::assertStringContainsString('tf_saved_star_gifts', $result['fkClues'][0]);
+
+        // And it is REPORTED, not written: the bad row did not land.
+        self::assertSame(
+            0,
+            $db->table('tf_saved_star_gifts')->where('account_id', self::ACCOUNT)->whereNull('date')->count(),
+            'a row violating a modelled NOT NULL constraint must not be persisted',
+        );
+    }
+
+    /**
+     * The same rows, delivered twice, must now CONVERGE rather than raise.
+     *
+     * This is the deliberate counterpart to the guard above, pinned so the
+     * behaviour is not quietly reverted: a redelivered fact is absorbed, and
+     * because the write is inside a transaction it is absorbed atomically.
+     */
+    public function test_a_redelivered_fact_converges_instead_of_raising(): void
+    {
+        $db = $this->connection();
+        $writer = new MirrorFactWriter;
+        $rows = $this->decompose(self::ACCOUNT)[0]['rows'];
+
+        self::assertSame(2, $writer->write($db, $rows)['inserted'], 'the first write must place');
+
+        // The identical rows again: same account_id, same primary key. This is
+        // a repeat, not a bug, and the writer must absorb it.
+        $second = $writer->write($db, $rows);
+        self::assertSame(2, $second['inserted'], 'a re-delivered fact must count as held, not raise');
+
+        // Absorbed, not duplicated: still exactly one parent row.
+        self::assertSame(
+            1,
+            $db->table('tf_saved_star_gifts')->where('account_id', self::ACCOUNT)->count(),
+            'a re-delivered fact must not duplicate the row',
+        );
     }
 
     /**
