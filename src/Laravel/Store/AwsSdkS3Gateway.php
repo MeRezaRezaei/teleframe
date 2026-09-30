@@ -37,6 +37,27 @@ final class AwsSdkS3Gateway implements S3GatewayContract
         return $this;
     }
 
+    /**
+     * Introspection seam: the RESOLVED configuration, after the
+     * provider's `??` fallbacks have been applied.
+     *
+     * This exists because endpoint/region/bucket used to be LITERALS in
+     * the S3GatewayContract binding, so "is it configurable?" was
+     * unanswerable — there was no way to assert a configured value
+     * against a value the code had baked in. Reading it back is the only
+     * place the configured chain and the shipped defaults can both be
+     * checked. Deliberately NOT on S3GatewayContract: a transport-agnostic
+     * gateway seam has no configuration to expose, and adding it would
+     * force every implementation (the hot-cache double included) to
+     * grow a method nothing in production calls.
+     *
+     * @return array{endpoint: string, region: string, key: string, secret: string, bucket: string, use_path_style: bool}
+     */
+    public function config(): array
+    {
+        return $this->config;
+    }
+
     public function get(string $key): string|false
     {
         try {

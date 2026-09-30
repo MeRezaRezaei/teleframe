@@ -72,6 +72,7 @@ use MeRezaRezaei\Teleframe\Laravel\Services\TeleframeAuthService;
 use MeRezaRezaei\Teleframe\Laravel\Services\TeleframeClient;
 use MeRezaRezaei\Teleframe\Laravel\Store\AwsSdkS3Gateway;
 use MeRezaRezaei\Teleframe\Laravel\Store\MinioHotCache;
+use MeRezaRezaei\Teleframe\Laravel\Store\S3DurableVault;
 use MeRezaRezaei\Teleframe\Laravel\Store\S3GatewayContract;
 use MeRezaRezaei\Teleframe\Realtime\CentrifugoBridge;
 use MeRezaRezaei\Teleframe\Realtime\HttpCentrifugoBridge;
@@ -383,16 +384,18 @@ class TeleframeServiceProvider extends ServiceProvider
             );
         });
 
-        // Backup vault factory (Phase 2, Task 6): callable(string $setId):
+// Backup vault factory (Phase 2, Task 6): callable(string $setId):
         // VaultInterface for teleframe:backup. Driver-aware — 'telegram'
         // (the DEFAULT) reuses the backfill SCOPE_RESOLVER_KEY seam (shared
         // daemon.accounts registry, AccountWorker::buildLiveScope) to build
-        // the real channel-backed TelegramVault, while 'memory' shares one
-        // InMemoryVault per set for the process: an OFFLINE TEST double that
-        // persists nothing. It is no longer the shipped default — a backup
-        // that reports success and stores nothing must never be what a
-        // default install gets; BackupCommand refuses a `run` against it
-        // unless teleframe.backup.allow_volatile_vault acknowledges it.
+        // the real channel-backed TelegramVault, 's3' adapts the resolved
+        // S3GatewayContract into a durable S3 tier (Cycle 38 — Goal D), while
+        // 'memory' shares one InMemoryVault per set for the process: an
+        // OFFLINE TEST double that persists nothing. It is no longer the
+        // shipped default — a backup that reports success and stores
+        // nothing must never be what a default install gets; BackupCommand
+        // refuses a `run` against it unless
+        // teleframe.backup.allow_volatile_vault acknowledges it.
         $this->app->bind(BackupCommand::VAULT_FACTORY_KEY, static function ($app): callable {
             // ONE secret for ONE vault, resolved HERE — at bind time, before
             // any vault exists — so a disagreement between the two accepted
@@ -415,8 +418,30 @@ class TeleframeServiceProvider extends ServiceProvider
                     return $app->make($key);
                 }
 
+                if ($driver === 's3') {
+                    // The S3 OBJECT GATEWAY as a DURABLE backup tier (Cycle 38
+                    // — Goal D, verbatim 2026-09-24:40 "THE S3 IS GOOD and it
+                    // should treat telegram as a backup storage"). Until this
+                    // branch existed the gateway's ONLY consumer in the whole
+                    // package was the tstore HOT CACHE — which is evictable by
+                    // definition and therefore not a backup — so the operator's
+                    // S3 was unreachable from `teleframe:backup` however the
+                    // class was written.
+                    //
+                    // The gateway comes from the CONTAINER, not from a private
+                    // new: one resolved gateway per host (the same binding the
+                    // hot cache uses), so `teleframe.tstore.cache=minio` and
+                    // `teleframe.backup.driver=s3` address ONE bucket and the
+                    // endpoint/region/bucket are configured in exactly one
+                    // place (teleframe.tstore.s3).
+                    /** @var S3GatewayContract $gateway */
+                    $gateway = $app->make(S3GatewayContract::class);
+
+                    return new S3DurableVault($setId, $gateway);
+                }
+
                 if ($driver !== 'telegram') {
-                    throw new RuntimeException("unknown backup driver \"{$driver}\" — expected memory|telegram.");
+                    throw new RuntimeException("unknown backup driver \"{$driver}\" — expected memory|telegram|s3.");
                 }
 
                 $accountId = (int) ($config->get('teleframe.backup.account') ?? 0);
@@ -673,14 +698,27 @@ class TeleframeServiceProvider extends ServiceProvider
             throw new RuntimeException("unknown tstore cache driver \"{$cache}\" — expected memory|minio.");
         });
 
-        $this->app->bind(S3GatewayContract::class, static function (): S3GatewayContract {
+        $this->app->bind(S3GatewayContract::class, static function ($app): S3GatewayContract {
+            /** @var ConfigRepository $config */
+            $config = $app->make('config');
+
+            // endpoint/region/bucket are CONFIGURATION, not literals
+            // (Cycle 38 — Goal D). They used to be hardcoded here — endpoint
+            // 'http://127.0.0.1:9010', bucket 'teleframe-tstore' — while only
+            // the credentials were env-driven, so a host that read the
+            // operator's "THE S3 IS GOOD" and pointed at real S3 got a client
+            // that dialled LOCALHOST MinIO and failed at first use. The config
+            // defaults are exactly those literals, so nothing changes for a
+            // host that configures nothing.
+            $s3 = $config->get('teleframe.tstore.s3');
+
             return new AwsSdkS3Gateway([
-                'endpoint' => 'http://127.0.0.1:9010',
-                'region' => 'us-east-1',
-                'bucket' => 'teleframe-tstore',
-                'key' => (string) env('TELEFRAME_TSTORE_MINIO_KEY', 'minioadmin'),
-                'secret' => (string) env('TELEFRAME_TSTORE_MINIO_SECRET', 'minioadmin'),
-                'use_path_style' => true,
+                'endpoint' => (string) ($s3['endpoint'] ?? 'http://127.0.0.1:9010'),
+                'region' => (string) ($s3['region'] ?? 'us-east-1'),
+                'bucket' => (string) ($s3['bucket'] ?? 'teleframe-tstore'),
+                'key' => (string) ($s3['key'] ?? 'minioadmin'),
+                'secret' => (string) ($s3['secret'] ?? 'minioadmin'),
+                'use_path_style' => (bool) ($s3['use_path_style'] ?? true),
             ]);
         });
 

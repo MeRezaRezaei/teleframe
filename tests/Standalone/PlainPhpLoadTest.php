@@ -27,6 +27,8 @@ use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
 use MeRezaRezaei\Teleframe\Laravel\Http\Middleware\ScopeTelegramReadOnly;
 use MeRezaRezaei\Teleframe\Laravel\Services\ReadOnlyScope;
 use MeRezaRezaei\Teleframe\Laravel\Services\ReadOnlyVaultDispatch;
+use MeRezaRezaei\Teleframe\Laravel\Store\S3DurableVault;
+use MeRezaRezaei\Teleframe\Laravel\Store\S3GatewayContract;
 use MeRezaRezaei\Teleframe\Passport\CachePendingLoginRegistry;
 use MeRezaRezaei\Teleframe\Passport\MemoryBindingWriter;
 use MeRezaRezaei\Teleframe\Passport\MemoryPendingLoginRegistry;
@@ -70,6 +72,7 @@ use MeRezaRezaei\Teleframe\Teleframe;
 use MeRezaRezaei\Teleframe\Testing\FakeDispatcher;
 use MeRezaRezaei\Teleframe\Tests\Support\ArrayCache;
 use MeRezaRezaei\Teleframe\Tests\Support\ArrayContainer;
+use MeRezaRezaei\Teleframe\Tests\Laravel\Store\FakeS3Gateway;
 use MeRezaRezaei\Teleframe\Tests\Support\ArrayRedis;
 use PHPUnit\Framework\TestCase;
 use Psr\SimpleCache\CacheInterface;
@@ -675,6 +678,77 @@ final class PlainPhpLoadTest extends TestCase
         self::assertFalse($fingerprint->allowsNull());
         self::assertFalse($fingerprint->isOptional());
         self::assertFalse($fingerprint->isDefaultValueAvailable());
+    }
+
+    /**
+     * The phpunit mirror of the bin/standalone-smoke.php check of the same
+     * name — the smoke file's header requires this file to stay in lockstep
+     * with it, and `Laravel\Store\S3DurableVault` is the durable backup tier
+     * that arrived this cycle. It must construct with NO container, NO
+     * secret and NO MinIO, because the gateway is an injected
+     * `S3GatewayContract`: a constructor that resolved a client or read a
+     * credential would open a network call on `php artisan list`.
+     *
+     * Against `FakeS3Gateway` (this repo's existing in-memory double, already
+     * used by the S3 tier suite) the manifest/chunk round-trip is proved with
+     * the two properties that are NOT visible from construction alone:
+     *
+     *  1. CIPHERTEXT ADDRESSING. A chunk is stored under its CIPHERTEXT hash,
+     *     while the manifest records the PLAINTEXT content address, and a
+     *     reader resolves one to the other. So the object KEY must never
+     *     carry the plaintext hash, and `getChunk()` must be called with the
+     *     plaintext address the manifest holds.
+     *  2. LOUD ABSENCE. A missing chunk throws instead of returning an empty
+     *     string — an empty chunk would decrypt to nothing and be restored
+     *     as a silently truncated file.
+     */
+    public function test_the_s3_durable_vault_constructs_and_round_trips_a_manifest_and_chunk_offline(): void
+    {
+        $gateway = new FakeS3Gateway;
+        $vault = new S3DurableVault('smoke-set', $gateway);
+
+        self::assertInstanceOf(S3DurableVault::class, $vault);
+        self::assertInstanceOf(S3GatewayContract::class, $vault->gateway());
+        self::assertSame($gateway, $vault->gateway(), 'the vault writes through the injected gateway, never a private one');
+
+        $plainHash = hash('sha256', 'plaintext');
+        $wireHash = hash('sha256', 'ciphertext');
+        $vault->putChunk($wireHash, 'ciphertext');
+
+        $vault->putManifest(json_encode([
+            'generation' => 1,
+            'created' => '2026-09-24T00:00:00+00:00',
+            'files' => [['name' => 'smoke.bin', 'size' => 3]],
+            'chunk_hashes' => [$plainHash],
+            'wire_chunks' => [$wireHash => $plainHash],
+        ], JSON_THROW_ON_ERROR));
+
+        $keys = array_keys($gateway->listAsMap());
+
+        self::assertCount(0, array_filter(
+            $keys,
+            static fn (string $key): bool => ! str_starts_with($key, 'teleframe-backup/smoke-set/'),
+        ), 'every object is namespaced under the backup set — no stray key escapes the prefix');
+        self::assertContains('teleframe-backup/smoke-set/chunks/'.$wireHash, $keys);
+        self::assertNotContains(
+            $plainHash,
+            array_map(static fn (string $key): string => basename($key), $keys),
+            'the plaintext hash must be invisible in the object NAME',
+        );
+
+        $latest = $vault->getLatestManifest();
+
+        self::assertNotNull($latest);
+        self::assertSame(1, $latest['generation']);
+        self::assertSame('ciphertext', $vault->getChunk($plainHash), 'a reader resolves the PLAINTEXT address the manifest records');
+
+        $missingRefused = false;
+        try {
+            $vault->getChunk(hash('sha256', 'absent'));
+        } catch (\RuntimeException) {
+            $missingRefused = true;
+        }
+        self::assertTrue($missingRefused, 'a missing chunk is a loud RuntimeException, never an empty string');
     }
 }
 

@@ -545,6 +545,42 @@ return [
         |   DIFFERENT values across the backup key and this alias. */
         'passphrase' => env('TELEFRAME_TSTORE_PASSPHRASE', ''),
         'cache' => env('TELEFRAME_TSTORE_CACHE', 'memory'),
+        /* S3 OBJECT STORAGE (Cycle 38 — Goal D, verbatim 2026-09-24:40 "THE S3
+           IS GOOD" and 2026-09-27:628 "we must get ready for first version
+           usage").
+
+           These three were LITERALS in the provider's S3GatewayContract binding
+           while only the credentials were env-driven — so a host that read the
+           operator's line and pointed at real S3 received a client dialling
+           LOCALHOST MinIO, failing only at first use, and a custom S3 endpoint
+           was unreachable by configuration at all. The defaults below are the
+           exact literals that were there before, so an unconfigured host
+           behaves byte-identically.
+
+           They drive TWO consumers, which is the point: the tstore hot cache
+           (teleframe.tstore.cache=minio) AND the durable backup tier
+           (teleframe.backup.driver=s3 — see S3DurableVault). The endpoint is
+           blank-safe: set it to real AWS/B2/Backblaze and the same gateway
+           serves both, so "the S3 is good" means what the operator said.
+
+           LEAVE endpoint AT THE DEFAULT only for a local MinIO on 127.0.0.1.
+           An empty endpoint string is NOT "use the cloud default" — it is an
+           address that cannot be dialled, and it fails at first use like the
+           literal did. For real S3, set the region explicitly too: us-east-1
+           is MinIO's default, not AWS's. */
+        's3' => [
+            'endpoint' => env('TELEFRAME_TSTORE_S3_ENDPOINT', 'http://127.0.0.1:9010'),
+            'region' => env('TELEFRAME_TSTORE_S3_REGION', 'us-east-1'),
+            'bucket' => env('TELEFRAME_TSTORE_S3_BUCKET', 'teleframe-tstore'),
+            'key' => env('TELEFRAME_TSTORE_MINIO_KEY', 'minioadmin'),
+            'secret' => env('TELEFRAME_TSTORE_MINIO_SECRET', 'minioadmin'),
+            // Path-style addressing. MinIO on 127.0.0.1 ignores virtual hosts,
+            // and it is the shipped default's transport. Real AWS supports
+            // path-style too, so a host that does NOT need virtual-host style
+            // (which requires a bucket name that is a valid DNS label) can
+            // leave this alone.
+            'use_path_style' => (bool) env('TELEFRAME_TSTORE_S3_PATH_STYLE', true),
+        ],
         'cache_ttl_seconds' => (int) env('TELEFRAME_TSTORE_CACHE_TTL', 600),
         'cache_max_bytes' => (int) env('TELEFRAME_TSTORE_CACHE_MAX_BYTES', 67108864),
         /* INERT (dead-config audit 2026-09-27: read by NOTHING). The channel

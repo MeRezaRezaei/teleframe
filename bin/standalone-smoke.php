@@ -72,6 +72,8 @@ use MeRezaRezaei\Teleframe\Laravel\Services\ReadOnlyScope;
 use MeRezaRezaei\Teleframe\Laravel\Services\ReadOnlyVaultDispatch;
 use MeRezaRezaei\Teleframe\Laravel\Services\RelayFactory;
 use MeRezaRezaei\Teleframe\Laravel\Services\RelaySessionResolver;
+use MeRezaRezaei\Teleframe\Laravel\Store\S3DurableVault;
+use MeRezaRezaei\Teleframe\Laravel\Store\S3GatewayContract;
 use MeRezaRezaei\Teleframe\Passport\AuthorizationExporter;
 use MeRezaRezaei\Teleframe\Passport\AuthorizationFormService;
 use MeRezaRezaei\Teleframe\Passport\AuthorizationImporter;
@@ -475,6 +477,51 @@ final class SmokeSpawner implements ProcessSpawnerContract
                 $this->handles[$id]['exitCode'] = $exitCode;
             }
         }
+    }
+}
+
+/**
+ * Minimal in-memory S3GatewayContract double — the same flat key => bytes
+ * contract tests/Laravel/Store/FakeS3Gateway.php ships (a test-only class the
+ * production-deps-only smoke harness does not autoload), so the durable vault
+ * can be proved offline with no MinIO, no AWS credentials and no network.
+ */
+final class SmokeS3Gateway implements S3GatewayContract
+{
+    /** @var array<string, string> */
+    private array $objects = [];
+
+    public function get(string $key): string|false
+    {
+        return $this->objects[$key] ?? false;
+    }
+
+    public function put(string $key, string $bytes): void
+    {
+        $this->objects[$key] = $bytes;
+    }
+
+    public function delete(string $key): void
+    {
+        unset($this->objects[$key]);
+    }
+
+    public function list(): array
+    {
+        $found = [];
+        foreach ($this->objects as $key => $bytes) {
+            $found[] = ['key' => $key, 'size' => strlen($bytes)];
+        }
+
+        return $found;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function listAsMap(): array
+    {
+        return $this->objects;
     }
 }
 
@@ -966,6 +1013,56 @@ $checks = [
             && $status['backup-dump'] === 'skipped (null schedule driver)'
             && $status['backup-watchdog-check'] === 'skipped (null schedule driver)'
             && str_contains($scheduler->describe(), 'Schedule driver: null');
+    },
+
+    // Laravel\Store (Cycle 38 — Goal D): the S3 DURABLE backup tier is
+    // plain-PHP constructible with no container, no secret and no MinIO, and
+    // its manifest/chunk round-trip works against an in-memory gateway.
+    'Laravel\Store\S3DurableVault constructs and round-trips a manifest + chunk offline' => static function (): bool {
+        $gateway = new SmokeS3Gateway;
+        $vault = new S3DurableVault('smoke-set', $gateway);
+
+        // A chunk is named by its CIPHERTEXT hash, never by the plaintext
+        // content address the manifest records, so the object key must not
+        // leak the plaintext hash.
+        $plainHash = hash('sha256', 'plaintext');
+        $wireHash = hash('sha256', 'ciphertext');
+        $vault->putChunk($wireHash, 'ciphertext');
+
+        $manifest = json_encode([
+            'generation' => 1,
+            'created' => '2026-09-24T00:00:00+00:00',
+            'files' => [['name' => 'smoke.bin', 'size' => 3]],
+            'chunk_hashes' => [$plainHash],
+            'wire_chunks' => [$wireHash => $plainHash],
+        ], JSON_THROW_ON_ERROR);
+        $vault->putManifest($manifest);
+
+        $keys = array_keys($gateway->listAsMap());
+        $namespaced = array_filter($keys, static fn (string $k): bool => str_starts_with($k, 'teleframe-backup/smoke-set/'));
+        $chunkKey = array_values(array_filter($keys, static fn (string $k): bool => str_contains($k, '/chunks/')))[0] ?? null;
+        $latest = $vault->getLatestManifest();
+
+        return $vault instanceof S3DurableVault
+            && $vault->gateway() === $gateway
+            && count($namespaced) === count($keys)
+            && $chunkKey === 'teleframe-backup/smoke-set/chunks/'.$wireHash
+            // The plaintext hash must be invisible in the object NAME.
+            && ! in_array($plainHash, array_map(static fn (string $k): string => basename($k), $keys), true)
+            // A reader resolves the PLAINTEXT address the manifest records.
+            && $latest !== null
+            && $latest['generation'] === 1
+            && $vault->getChunk($plainHash) === 'ciphertext'
+            // A missing chunk is a loud RuntimeException, never an empty string.
+            && (static function () use ($vault): bool {
+                try {
+                    $vault->getChunk(hash('sha256', 'absent'));
+                } catch (RuntimeException) {
+                    return true;
+                }
+
+                return false;
+            })();
     },
 
     // App (bot/user app framework — 2026-09-24 design §2/§3/§9): every

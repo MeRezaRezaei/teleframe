@@ -277,7 +277,7 @@ final class BackupCommandTest extends TestCase
         config()->set('teleframe.backup.driver', 'ftp');
 
         $this->artisan('teleframe:backup', ['action' => 'status'])
-            ->expectsOutput('unknown backup driver "ftp" — expected memory|telegram.')
+            ->expectsOutput('unknown backup driver "ftp" — expected memory|telegram|s3.')
             ->assertExitCode(1);
     }
 
