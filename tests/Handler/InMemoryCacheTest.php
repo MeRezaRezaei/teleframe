@@ -165,14 +165,14 @@ final class InMemoryCacheTest extends TestCase
         self::assertFalse($this->cache->has('c'));
     }
 
-    public function test_set_with_int_ttl_accepts_and_ignores_ttl(): void
+    public function test_set_with_int_ttl_honours_a_window_still_live(): void
     {
         self::assertTrue($this->cache->set('key', 'value', 60));
         self::assertSame('value', $this->cache->get('key'));
         self::assertTrue($this->cache->has('key'));
     }
 
-    public function test_set_with_date_interval_ttl_accepts_and_ignores_ttl(): void
+    public function test_set_with_date_interval_ttl_honours_a_window_still_live(): void
     {
         $ttl = new DateInterval('PT60S');
 
@@ -180,7 +180,7 @@ final class InMemoryCacheTest extends TestCase
         self::assertSame('value', $this->cache->get('key'));
     }
 
-    public function test_set_multiple_with_ttl_accepts_and_ignores_ttl(): void
+    public function test_set_multiple_with_ttl_honours_a_window_still_live(): void
     {
         self::assertTrue($this->cache->setMultiple(['a' => 1, 'b' => 2], 60));
         self::assertSame(1, $this->cache->get('a'));
