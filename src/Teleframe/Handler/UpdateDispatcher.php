@@ -9,6 +9,7 @@ use MeRezaRezaei\Teleframe\Handler\Middleware\ReplayDedup;
 use Psr\Container\ContainerInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
+use Illuminate\Database\Eloquent\Model;
 use Psr\SimpleCache\CacheInterface;
 use Throwable;
 
@@ -42,7 +43,13 @@ use Throwable;
  * still owns the time-bounded cross-run window; this guard is the
  * in-process guarantee on top of it, and it deliberately does NOT dedupe the
  * event path on the payload hash (the same mass-drop reasoning as
- * ``Middleware/ReplayDedup.php:38-53``).
+ * ``Middleware/ReplayDedup.php:38-53``). A frame that carries NO per-message
+ * identity at all — a standalone ``TfUpdate``, whose real key is the shared
+ * ``(account_id, 0, 0)`` slot every seq-less update of that constructor
+ * overwrites — is forwarded WITHOUT being recorded, because a key that is
+ * constant per (account, constructor) would starve the handler after the first
+ * event. See ``forwardKey()`` for the full argument and the reproducing key
+ * shapes.
  *
  * A handler/middleware failure is logged at error level (NullLogger by
  * default = silent) and ALWAYS rethrown; the optional ``$deadLetter`` seam
@@ -127,10 +134,12 @@ final class UpdateDispatcher
 
         $terminal = function (Update $frame) use ($handler, $arg): mixed {
             $key = $this->forwardKey($frame);
-            if (isset($this->forwarded[$key])) {
+            if ($key !== null && isset($this->forwarded[$key])) {
                 return null; // already forwarded once this processing run
             }
-            $this->rememberForwarded($key);
+            if ($key !== null) {
+                $this->rememberForwarded($key);
+            }
 
             $context = new TelegramContext($frame);
             $delegate = $this->resolve($handler->handler);
@@ -426,18 +435,65 @@ final class UpdateDispatcher
      * only a re-delivery of the identical row collapses. The bus path keeps
      * its payload-hash identity, and a modelless frame falls back to a
      * serialization of the payload.
+     *
+     * A NULL RETURN MEANS "THIS ROW HAS NO PER-MESSAGE IDENTITY" and the guard
+     * deliberately does not dedupe it (see the dispatcher's terminal). This is
+     * the second half of the same defect, and it is NOT hypothetical: asking
+     * the model for its real composite key instead of the Eloquent stand-in is
+     * NECESSARY BUT NOT SUFFICIENT. ``TfUpdate`` overrides
+     * ``$primaryKey = 'account_id'`` because composite keys have no Eloquent
+     * equivalent (TfUpdate.php:32, and its own docblock at :14-17), and its
+     * real key ``childKey()`` is ``(account_id, seq, position)``. But the
+     * standalone (non-container) write path calls
+     * ``UpdateIngestor::writeUpdate($payload, $accountId, $ctor)`` with the
+     * default ``$seq = 0, $position = 0`` (UpdateIngestor.php:532, called at
+     * :319), so EVERY standalone update of a given (account, constructor) is
+     * stored at the SAME key ``(account_id, 0, 0)``. Verified by execution:
+     * two distinct ``updateUserStatus`` events both yield ``7-0-0``. The
+     * distinguishing facts (user_id, status) live in CHILD tables, which
+     * ``getAttributes()`` never sees, so the attribute hash is identical too
+     * and the escape hatch above cannot help either. The container path
+     * (``writeUpdateContainer``) DOES thread a real seq/position per member,
+     * which is exactly why 1ee8738d's tests pass — they exercise the
+     * container path and never the standalone one.
+     *
+     * So the rule is: dedupe the event path only when the row's real key
+     * actually distinguishes rows, and forward WITHOUT deduping when it does
+     * not. Over-forwarding is the recoverable direction (ReplayDedup and the
+     * ingestor's own upsert still stand between a genuine duplicate and a
+     * double handler run); a constant key is the direction that silently
+     * starves a handler forever. ``TfMessage`` has a real per-message id and
+     * still collapses on re-delivery, which is asserted both ways in
+     * ``tests/Handler/UpdateDispatcherEventIdentityTest.php``.
+     *
+     * The NULL-identity branch below is also why the modelless event frame is
+     * NOT allowed to fall through to ``'u:'.updateId()``: over the same
+     * ``['_'] => ctor`` row that key is the constant that was just removed
+     * here, so the code SHAPE would re-arm this exact bug on any refactor. It
+     * is currently unreachable (``Update::fromMirror`` always sets the model;
+     * the only other ``new Update(...)`` on an event frame is
+     * ``MenuRouter::frame()``, whose dispatch returns null earlier because the
+     * array carries no ``callback_query``) — so returning null changes no
+     * reachable behavior, it only removes the landmine.
+     *
+     * @return null|string the forward identity, or null when the frame
+     *                     carries none and must not be deduped
      */
-    private function forwardKey(Update $update): string
+    private function forwardKey(Update $update): ?string
     {
         $model = $update->model;
-        if ($update->source === 'event' && $model !== null) {
-            $key = $model->getKey();
-            $identity = $key !== null
-                ? (string) $key
-                : 'new#'.sha1(serialize($model->getAttributes()));
+        if ($update->source === 'event') {
+            // Modelless event frame: see above — never key it on updateId().
+            if ($model === null) {
+                return null;
+            }
 
-            return 'm:'.$update->accountId.':'.$model::class.'#'.$identity
-                .':'.sha1(serialize($model->getAttributes()));
+            $key = $this->eventRowKey($model);
+
+            return $key === null
+                ? null
+                : 'm:'.$update->accountId.':'.$model::class.'#'.$key
+                    .':'.sha1(serialize($model->getAttributes()));
         }
 
         if ($update->array !== []) {
@@ -458,6 +514,62 @@ final class UpdateDispatcher
         }
 
         return 'e:'.$update->accountId.':'.$update->source.':'.($update->ts ?? '');
+    }
+
+    /**
+     * The real identity of a mirrored root row, or null when the row does not
+     * have one.
+     *
+     * Asks the model for its COMPOSITE key where it publishes one
+     * (``TfUpdate::childKey()`` → ``(account_id, seq, position)``), because the
+     * Eloquent scalar ``getKey()`` is only a stand-in on those models. A
+     * composite key is only accepted when it actually DISCRIMINATES: a key
+     * whose every non-scope component is zero (``(account_id, 0, 0)``) is the
+     * shared standalone slot that every seq-less update of that constructor
+     * overwrites, so it identifies the SLOT and not the update, and returning
+     * it would mass-drop exactly as the old constant did.
+     *
+     * A model with no ``childKey()`` (``TfMessage``) falls back to its scalar
+     * key, which IS per-row there. A model with neither is a legacy Tl* row
+     * and is keyed on its attribute hash, which is constant per constructor
+     * for an update-shaped frame — so that case also declines to dedupe.
+     *
+     * @param  Model  $model  the mirrored root, always an Eloquent model
+     */
+    private function eventRowKey(Model $model): ?string
+    {
+        // childKey() is not on TfMirrorModel — it is published per model that
+        // owns child fact tables (TfUpdate, TfUser, …), so this is a genuine
+        // capability check, not a redundant one.
+        if (method_exists($model, 'childKey')) {
+            $parts = $model->childKey();
+            $discriminating = false;
+            foreach ($parts as $column => $value) {
+                // The account scope is not a discriminator: it is already a
+                // component of the enclosing key, and it is never zero for a
+                // real row.
+                if ((string) $column === 'account_id') {
+                    continue;
+                }
+                if ((int) $value !== 0) {
+                    $discriminating = true;
+                }
+            }
+
+            return $discriminating ? implode('-', array_map('strval', $parts)) : null;
+        }
+
+        // No childKey(): the scalar key is the real identity (tf_messages is
+        // keyed (account_id, id)). A zero key is no identity at all.
+        $key = $model->getKey();
+        if ($key !== null && (int) $key !== 0) {
+            return (string) $key;
+        }
+
+        // No key at all: an unsaved/legacy row. Hashing the attributes would be
+        // a per-constructor constant on the update path, which is the defect,
+        // so decline to dedupe rather than invent one.
+        return null;
     }
 
     /** Record a forwarded identity, evicting the oldest entry past the cap. */
