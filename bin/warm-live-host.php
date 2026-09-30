@@ -245,6 +245,55 @@ final class WarmRun
         }
         $this->line('   package installed into the host (copied, not symlinked)');
 
+        // THE CREDENTIAL HANDOFF, and it is a REAL bug the first warm run found.
+        //
+        // The first run reached the live suite with the session present, and every
+        // MTProto call still died with "Telegram API ID and API Hash are required".
+        // The cause is that Laravel's env() resolves through Dotenv against
+        // $_ENV/$_SERVER, and variables handed to proc_open as a process
+        // environment do not reliably populate $_ENV (PHP's default
+        // variables_order is "GPCS" — no E). So the credentials were genuinely in
+        // scope for the process and genuinely invisible to the framework.
+        //
+        // The fix is the faithful one rather than the clever one: write them into
+        // the HOST's .env, which is exactly what the host-install gate already
+        // tells a real customer to do ("Set TELEGRAM_API_ID / TELEGRAM_API_HASH in
+        // .env before any MTProto call"). A warm lane that sidestepped the
+        // documented onboarding path would be testing a configuration no customer
+        // will ever use.
+        //
+        // The value is never echoed: the file is written from the process
+        // environment and its existence is the only thing reported.
+        $hostEnv = HOST_ROOT . '/.env';
+        $existing = is_file($hostEnv) ? (string) file_get_contents($hostEnv) : '';
+        $pair = [
+            'TELEGRAM_API_ID' => (string) getenv('TELEGRAM_API_ID'),
+            'TELEGRAM_API_HASH' => (string) getenv('TELEGRAM_API_HASH'),
+            'TELEGRAM_USER_SESSION' => (string) getenv('TELEGRAM_USER_SESSION'),
+        ];
+        foreach ($pair as $key => $value) {
+            if ($value === '') {
+                throw new RuntimeException("{$key} is empty; the lane cannot hand it to the host");
+            }
+            // Match on the key at line start, so an existing entry is replaced
+            // rather than duplicated -- a second TELEGRAM_API_HASH later in the
+            // file would silently win depending on which one Dotenv reads.
+            // Zero-regex (phpstan bans preg_* here): a line-oriented rewrite,
+            // since a .env is lines and a duplicate key would silently win
+            // depending on which one Dotenv reads.
+            $lines = explode("\n", $existing);
+            $replaced = false;
+            foreach ($lines as $i => $line) {
+                if (str_starts_with($line, $key . '=')) {
+                    $lines[$i] = $key . '=' . $value;
+                    $replaced = true;
+                }
+            }
+            $existing = $replaced ? implode("\n", $lines) : rtrim($existing, "\n") . "\n{$key}={$value}\n";
+        }
+        file_put_contents($hostEnv, ltrim($existing, "\n"), LOCK_EX);
+        $this->line('   credentials written into the host .env (values never echoed)');
+
         $this->claim('the package is present in the host vendor tree', function (): string {
             $path = HOST_ROOT . '/vendor/merezarezaei/teleframe/src/Teleframe/Teleframe.php';
             $this->assertTrue(is_file($path), 'vendor copy of the package is missing');
