@@ -504,12 +504,24 @@ final class BackupCommand extends Command
      * file, seals the CHUNKS only; the index would then be written under a key
      * this process does not have and the set could never be read back. Say so
      * here rather than letting the vault throw from four frames down.
+     *
+     * EVERY DURABLE TIER IS COVERED, NOT JUST TELEGRAM (Cycle 39 — Goal F).
+     * This returned early for every driver but `telegram`, so an operator
+     * running `--driver=s3` with no passphrase was told NOTHING while that
+     * method's own docblock stated as a universal fact that the index is
+     * sealed. On this tier the unsealed index is not merely a disclosure
+     * limit, it is a write primitive: the `generation` S3DurableVault ranks
+     * "latest" by is a bare int an injector into the bucket can set to
+     * PHP_INT_MAX. `memory` stays the one exempt driver, and it is exempt
+     * because it is process-local — nothing outlives the run that wrote it,
+     * so there is no index for a later process to read back.
      */
     private function assertManifestSecretConfigured(): void
     {
         $config = $this->getLaravel()->make('config');
 
-        if ((string) ($config->get('teleframe.backup.driver') ?? '') !== 'telegram') {
+        $driver = (string) ($config->get('teleframe.backup.driver') ?: 'telegram');
+        if ($driver === 'memory') {
             return;
         }
 
@@ -519,7 +531,7 @@ final class BackupCommand extends Command
         }
 
         throw new RuntimeException(
-            'backup driver "telegram" needs the vault passphrase in CONFIG (TELEFRAME_BACKUP_PASSPHRASE -> '
+            "backup driver \"{$driver}\" needs the vault passphrase in CONFIG (TELEFRAME_BACKUP_PASSPHRASE -> "
             .'teleframe.backup.passphrase): it seals the manifest index, which every later process — a restore from a '
             .'fresh shell, a cron prune — must be able to read back. A --passphrase-file or hidden prompt seals the '
             .'chunks only, so the set would be written and then be unreadable.',

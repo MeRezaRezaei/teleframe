@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Laravel\Store;
 
 use MeRezaRezaei\Teleframe\Backup\TelegramVault;
+use MeRezaRezaei\Teleframe\Backup\VaultCrypto;
 use MeRezaRezaei\Teleframe\Backup\VaultInterface;
 use RuntimeException;
 
@@ -53,11 +54,22 @@ use RuntimeException;
  * ORDERING, AND WHY IT IS NOT "NEWEST WRITE WINS": the gateway's
  * `list()` is a flat key listing with no ordering guarantee, and unlike a
  * Telegram channel there is no message id to lean on. Manifests are
- * therefore ranked by the SEALED `generation` inside the body, with ties
- * broken on the newest post — the same rule `TelegramVault` uses, and
- * the reason is identical: a rollback must not become truth. The
- * post-ordering sequence in the key exists only to break those ties and
- * to make the newest-post failure loud.
+ * therefore ranked by the `generation` inside the body, with ties broken on
+ * the newest post — the same rule `TelegramVault` uses, and the reason is
+ * identical: a rollback must not become truth. The post-ordering sequence in
+ * the key exists only to break those ties and to make the newest-post
+ * failure loud.
+ *
+ * THE `generation` IS A WRITE PRIMITIVE, SO IT IS ONLY HONEST WHEN SEALED.
+ * The ranking above is only as trustworthy as the body it ranks. An
+ * UNSEALED manifest is attacker-writable: a manifest injected into the
+ * bucket with `generation => PHP_INT_MAX` is read back as 9223372036854775807
+ * by a FRESH process, permanently pinning "latest" to that content for the
+ * life of the set, with no exception and no log line. That was not a
+ * disclosure limit, it was a write primitive, and it is why sealing is not
+ * optional decoration here. With a passphrase configured the body is
+ * AEAD-sealed, so `generation` cannot be forged without the secret and the
+ * ranking is exactly as trustworthy as on the Telegram tier.
  *
  * FAULT BEHAVIOUR IS THE OPPOSITE OF THE HOT CACHE, DELIBERATELY.
  * `MinioHotCache` swallows a down gateway because a cold cache must fall
@@ -68,26 +80,34 @@ use RuntimeException;
  * string. Only the S3 client's own miss-or-error `false` is interpreted,
  * and only as a miss.
  *
- * MANIFEST CONFIDENTIALITY — AN HONEST LIMIT, NOT AN OVERLOOK. Unlike
- * `TelegramVault`, a manifest here is stored as the plaintext JSON
- * `BackupRunner` hands over, not AEAD-sealed. Two reasons, and the second
- * is the real one: (a) `VaultInterface` requires sealing only from
- * implementations that "talk to an untrusted channel", and an S3 bucket
- * is a private, credentialed namespace rather than a channel with an
- * audience that is handed an access hash; (b) sealing needs the set
- * PASSPHRASE at the vault, and this constructor deliberately takes no
- * secret so that the gateway is reachable as a plain-PHP-constructible
- * tier (the same reason `S3DurableVault` needs no DI graph to exist).
- * The consequence is stated plainly: a manifest in this bucket reveals
- * the file tree, the per-file chunk order and the Argon2id salt to anyone
- * who can list it. The CHUNKS remain sealed — that is BackupRunner's
- * job and it is unaffected. Closing this properly means threading
- * `teleframe.backup.passphrase` in and wrapping `putManifest`/
- * `openManifest` in `VaultCrypto::encryptChunk`/
- * `VaultCrypto::deriveManifestKey($setId, $passphrase)` exactly as
- * `TelegramVault::openManifest` does; that change is NOT made here
- * because it would break the frozen round-trip contract, which posts a
- * manifest with no passphrase available.
+ * MANIFEST CONFIDENTIALITY, STATED AS WHAT IS ACTUALLY TRUE (Cycle 39 —
+ * Goal F). The manifest body is AEAD-SEALED — `VaultCrypto::encryptChunk`
+ * under `VaultCrypto::deriveManifestKey($setId, $passphrase)`, the identical
+ * pair `TelegramVault::putManifest` uses — WHENEVER the vault is
+ * constructed with a passphrase, which is what the container's vault factory
+ * now does for `--driver=s3` using the `teleframe.backup.passphrase` it had
+ * already resolved. That matters for more than secrecy: an unsealed body
+ * carries a FORGEABLE `generation`, and the ranking above is a write
+ * primitive rather than a disclosure. The chunk bodies were always sealed;
+ * now the index is too.
+ *
+ * THE PASSPHRASE IS OPTIONAL, AND WHAT THAT MEANS IS EXACTLY THIS: a vault
+ * constructed WITHOUT one stores and reads plaintext JSON, unchanged — the
+ * behaviour the pre-existing eight tests in S3DurableTierTest pin, and the
+ * behaviour that keeps this tier plain-PHP-constructible with no secret in
+ * hand. In that mode the `generation` is a bare, forgeable int and the
+ * bucket's own integrity is the only thing standing behind "latest"; the
+ * CHUNKS are still sealed either way. An operator running a set on the
+ * unsealed mode is trusting the bucket, exactly as the class docblock used
+ * to say in the negative.
+ *
+ * SEALING IS A ONE-WAY SWITCH PER SET, STATED PLAINLY: when a passphrase is
+ * configured, a manifest object that does not decrypt is UNREADABLE and is
+ * never re-interpreted as plaintext JSON, because accepting a plaintext body
+ * as a legacy fallback would hand back the exact forgery the seal closes.
+ * So a set whose manifests were written unsealed must be read with the same
+ * (no) passphrase it was written with, and turning sealing on later does not
+ * retroactively protect the objects already in the bucket.
  */
 final class S3DurableVault implements VaultInterface
 {
@@ -100,15 +120,33 @@ final class S3DurableVault implements VaultInterface
     /** Manifest post-ordering: a zero-padded integer so the key sorts as a number. */
     private const SEQUENCE_WIDTH = 16;
 
+    /**
+     * How many slots putManifest will try to CLAIM before giving up. Each
+     * loss means a concurrent writer took that slot inside our list()→put()
+     * window, so the next attempt legitimately re-reads the listing and
+     * takes the following slot; a writer that keeps losing to live writers
+     * is a real fault, not something to spin on forever.
+     */
+    private const MANIFEST_SLOT_ATTEMPTS = 5;
+
     /** Highest manifest generation this instance has accepted (rollback tripwire, TelegramVault's rule). */
     private int $highestGeneration = 0;
 
     /** @var array<string, string>|null plaintext sha256 → ciphertext sha256 (the manifest's wire_chunks) */
     private ?array $wireChunkMap = null;
 
+    /**
+     * @param  string|null  $manifestPassphrase  the set passphrase the manifest INDEX is sealed
+     *                                           under (VaultCrypto::deriveManifestKey, exactly as
+     *                                           TelegramVault does). OPTIONAL, and null means
+     *                                           the pre-existing plaintext behaviour, unchanged:
+     *                                           the gateway stays reachable as a plain-PHP-
+     *                                           constructible tier with no secret in hand.
+     */
     public function __construct(
         private readonly string $setId,
         private readonly S3GatewayContract $gateway,
+        private readonly ?string $manifestPassphrase = null,
     ) {}
 
     /** The gateway this vault writes through — the container's, never a private one. */
@@ -168,13 +206,57 @@ final class S3DurableVault implements VaultInterface
         return $names;
     }
 
+    /**
+     * PUBLISH A MANIFEST INTO A SLOT THIS CALLER ACTUALLY OWNS.
+     *
+     * `S3GatewayContract` is put/get/delete/list — there is NO
+     * compare-and-set primitive in this seam, so the old
+     * read-the-listing-take-max+1 write was a read-then-write race: two
+     * concurrent runs (which the Redis per-set lock does NOT prevent —
+     * `BackupRunner` deliberately proceeds UNLOCKED when the lock is
+     * unavailable) picked the same sequence, the second `put` overwrote the
+     * first, and a whole generation vanished while both runs reported
+     * success. The contract needs no new method: put, then READ BACK the
+     * slot and check the bytes are ours. A writer that lost the race sees
+     * someone else's bytes, and takes the next slot. The seal (when one is
+     * configured) is applied ONCE outside the loop precisely so every retry
+     * writes the identical blob and the read-back comparison is an exact
+     * byte equality rather than a coin flip on fresh AEAD nonces.
+     */
     public function putManifest(string $json): string
     {
-        $sequence = $this->nextManifestSequence();
-        $this->gateway->put(self::manifestKey($this->setId, $sequence), $json);
-        $this->wireChunkMap = null; // the next manifest rewrites the address book
+        $stored = $this->sealManifest($json);
 
-        return (string) $sequence;
+        for ($attempt = 0; $attempt < self::MANIFEST_SLOT_ATTEMPTS; $attempt++) {
+            $sequence = $this->nextManifestSequence();
+            $key = self::manifestKey($this->setId, $sequence);
+
+            // Step 1 — was the slot still FREE when we got here? Our listing
+            // may be stale (another writer's put can land between its list()
+            // and ours), and writing over a live manifest is the loss this
+            // whole method exists to prevent: the previous occupant's whole
+            // generation would vanish and its writer would never know.
+            if ($this->gateway->get($key) !== false) {
+                continue;
+            }
+
+            // Step 2 — take it, and do not clobber the store while doing so.
+            $this->gateway->put($key, $stored);
+
+            // Step 3 — did WE win the slot? A writer that raced us has
+            // already replaced our bytes, and "latest" must not silently
+            // become a manifest this run never wrote.
+            if ($this->gateway->get($key) === $stored) {
+                $this->wireChunkMap = null; // the next manifest rewrites the address book
+
+                return (string) $sequence;
+            }
+        }
+
+        throw new RuntimeException(
+            "could not claim a manifest slot for backup set {$this->setId} after ".self::MANIFEST_SLOT_ATTEMPTS
+            .' attempts: every candidate sequence was taken by a concurrent writer between the listing and the write',
+        );
     }
 
     /**
@@ -301,15 +383,17 @@ final class S3DurableVault implements VaultInterface
 
     /**
      * THE ONE place manifests are read: fetch every manifest object for
-     * this set and rank them by the SEALED generation. Ties break on the
-     * NEWEST post (highest sequence), which is the only recency signal
-     * this transport has.
+     * this set and rank them by the `generation` in the body — sealed, and
+     * therefore unforgeable, whenever this vault holds a passphrase. Ties
+     * break on the NEWEST post (highest sequence), which is the only
+     * recency signal this transport has.
      *
-     * An unreadable post (not JSON) is SKIPPED and its sequence collected
-     * into $unreadableIds, with ONE exception: the newest post, which
-     * fails loud. That post IS the current state, so an unreadable one is
-     * a real fault and must not be papered over by promoting an older
-     * generation to "latest".
+     * An unreadable post (not JSON, or not decryptable under the configured
+     * passphrase) is SKIPPED and its sequence collected into
+     * $unreadableIds, with ONE exception: the newest post, which fails
+     * loud. That post IS the current state, so an unreadable one is a real
+     * fault and must not be papered over by promoting an older generation
+     * to "latest".
      *
      * @param  list<int>  $unreadableIds
      * @return list<array{data: array<string, mixed>, generation: int, sequence: int}> newest generation first
@@ -339,10 +423,13 @@ final class S3DurableVault implements VaultInterface
                 continue; // listed but unreadable: nothing to present, nothing to report as content
             }
 
-            $decoded = json_decode($bytes, true);
+            $decoded = $this->openManifest($bytes);
             if (! is_array($decoded)) {
                 if ($sequence === $newest) {
-                    throw new RuntimeException('latest manifest payload is not valid JSON');
+                    throw new RuntimeException(
+                        'latest manifest payload is not readable: it is neither JSON (unsealed mode) '
+                        .'nor a blob sealed under this set\'s manifest passphrase (sealed mode)',
+                    );
                 }
                 $unreadableIds[] = $sequence;
 
@@ -412,6 +499,63 @@ final class S3DurableVault implements VaultInterface
     private static function generationOf(array $manifest): int
     {
         return is_int($manifest['generation'] ?? null) ? $manifest['generation'] : 0;
+    }
+
+    /**
+     * Seal a manifest body when a passphrase is configured, otherwise hand
+     * the plaintext JSON over unchanged (the optional-passphrase contract).
+     * The result is what lands in the bucket, and therefore what the slot
+     * claim in putManifest() compares on read-back.
+     */
+    private function sealManifest(string $json): string
+    {
+        $key = $this->manifestSealKey();
+
+        return $key === null ? $json : VaultCrypto::encryptChunk($key, $json);
+    }
+
+    /**
+     * One stored object → its manifest array. With a passphrase the object
+     * is AEAD-sealed and a body that does not decrypt is UNREADABLE — never
+     * re-interpreted as plaintext JSON, because that fallback would restore
+     * the very forgery the seal exists to close. Without one the object is
+     * the JSON itself, and a non-JSON body is unreadable exactly as before.
+     *
+     * @return array<string, mixed>|null null = unreadable (see readManifests' newest-post rule)
+     */
+    private function openManifest(string $stored): ?array
+    {
+        $key = $this->manifestSealKey();
+        if ($key !== null) {
+            try {
+                $stored = VaultCrypto::decryptChunk($key, $stored);
+            } catch (RuntimeException) {
+                return null;
+            }
+        }
+
+        $decoded = json_decode($stored, true);
+
+        return is_array($decoded) ? $decoded : null;
+    }
+
+    /**
+     * The manifest INDEX's AEAD key, or null when this vault holds no
+     * passphrase. The NULL case is not TelegramVault's behaviour and is
+     * deliberately different: TelegramVault THROWS without a secret because
+     * its channel is untrusted by construction, whereas this tier is
+     * plain-PHP-constructible with no secret in hand and that is part of its
+     * contract. What null costs is stated in the class docblock: the stored
+     * body is plaintext, so `generation` is a forgeable write primitive and
+     * the bucket's own integrity is all that backs "latest".
+     */
+    private function manifestSealKey(): ?string
+    {
+        if ($this->manifestPassphrase === null || $this->manifestPassphrase === '') {
+            return null;
+        }
+
+        return VaultCrypto::deriveManifestKey($this->setId, $this->manifestPassphrase);
     }
 
     /**

@@ -300,4 +300,398 @@ final class S3DurableTierTest extends TestCase
         self::assertInstanceOf(S3DurableVault::class, $vault, 'driver=s3 must resolve an S3 durable tier');
         self::assertSame($gateway, $vault->gateway(), 'and it must be the CONTAINER\'s gateway, not a private one');
     }
+
+    // ── CYCLE 39 GOAL F: the manifest index is SEALED, and the seal is what
+    //    makes `generation` unforgeable rather than merely private ──────────
+
+    /**
+     * THE BACKWARD-COMPATIBILITY HALF, stated as a test because it is a
+     * contract: the manifest passphrase is OPTIONAL, and a vault built
+     * without one behaves EXACTLY as before — the object in the bucket IS the
+     * JSON `BackupRunner` handed over, and it reads back. This is what keeps
+     * the tier plain-PHP-constructible with no secret in hand (the committed
+     * standalone smoke harness constructs it that way), and it is why the
+     * four existing tests above still describe a supported configuration.
+     *
+     * Before Goal F's provider wiring this test could not distinguish "not
+     * sealed" from "sealed and broken", because the constructor took no
+     * passphrase at all; it now pins the unsealed mode on purpose.
+     */
+    public function test_a_vault_without_a_passphrase_keeps_the_plaintext_manifest_behaviour(): void
+    {
+        $gateway = new FakeS3Gateway;
+        $vault = new S3DurableVault('set-a', $gateway);
+
+        $json = (string) json_encode(['generation' => 4, 'files' => [], 'created' => '2026-09-30T00:00:00+00:00']);
+        $vault->putManifest($json);
+
+        self::assertSame(
+            [$json],
+            array_values($gateway->listAsMap()),
+            'with no passphrase the stored object IS the plaintext JSON, unchanged',
+        );
+        self::assertSame(4, $vault->getLatestManifest()['generation'], 'and it round-trips');
+    }
+
+    /**
+     * THE FIX, part (a): with a passphrase the bytes in the bucket are NOT
+     * plaintext JSON. Asserted on the RAW stored object, not on a decrypt
+     * round trip, because a round trip passes just as happily when nothing
+     * was ever sealed.
+     */
+    public function test_a_sealed_manifest_is_not_stored_as_plaintext_json(): void
+    {
+        $gateway = new FakeS3Gateway;
+        $vault = new S3DurableVault('set-a', $gateway, 'a passphrase with real entropy');
+
+        $json = (string) json_encode([
+            'generation' => 1,
+            'files' => [['path' => '/etc/teleframe/secret.env', 'size' => 12]],
+            'created' => '2026-09-30T00:00:00+00:00',
+        ]);
+        $vault->putManifest($json);
+
+        $stored = array_values($gateway->listAsMap())[0];
+
+        self::assertNotSame($json, $stored, 'the stored bytes are not the JSON that was handed over');
+        self::assertStringNotContainsString('secret.env', $stored, 'the file tree never reaches the bucket');
+        self::assertStringNotContainsString('"generation"', $stored, 'nor the generation counter that orders the set');
+        self::assertFalse(
+            is_array(json_decode($stored, true)),
+            'the stored object does not even decode as JSON — it is sealed, not plaintext: '
+                .json_last_error_msg().' in '.var_export(substr($stored, 0, 32), true),
+        );
+        self::assertNotSame(
+            JSON_ERROR_NONE,
+            json_last_error(),
+            'and the decode itself FAILED — a bare `null` literal or empty string would decode without error, which is why the is_array() check above is the load-bearing one',
+        );
+        self::assertSame(
+            strlen($json) + SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_HEADERBYTES + SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_ABYTES,
+            strlen($stored),
+            'the sealed object is EXACTLY the secretstream envelope of the plaintext — '
+                .SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_HEADERBYTES.'B salt header + plaintext + '
+                .SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_ABYTES.'B MAC — so nothing else is stored',
+        );
+    }
+
+    /**
+     * THE FIX, part (b): sealing is not a write-only change. The very same
+     * bytes must come back out of a FRESH process (a cron prune, an incident
+     * restore), and a full BackupRunner → Restorer round trip through the
+     * sealed index must still restore the file byte for byte.
+     */
+    public function test_a_sealed_manifest_still_restores_a_real_backup(): void
+    {
+        $gateway = new FakeS3Gateway;
+        $passphrase = 'a passphrase with real entropy';
+        $source = (string) tempnam(sys_get_temp_dir(), 'tf-s3-sealed-');
+        $restoreTo = sys_get_temp_dir().'/tf-s3-sealed-restore-'.bin2hex(random_bytes(6));
+        file_put_contents($source, 'sealed index, unsealed outcome');
+
+        try {
+            $report = BackupRunner::run(
+                ['paths' => [$source], 'set' => 'set-a', 'chunk_size' => 64],
+                new S3DurableVault('set-a', $gateway, $passphrase),
+                $passphrase,
+            );
+            self::assertGreaterThan(0, $report['uploaded']);
+
+            // A FRESH vault, as a later process would build it.
+            unlink($source);
+            $restored = Restorer::restore(
+                new S3DurableVault('set-a', $gateway, $passphrase),
+                $passphrase,
+                $restoreTo,
+            );
+
+            self::assertSame(1, $restored['files']);
+            self::assertSame(
+                'sealed index, unsealed outcome',
+                (string) file_get_contents($restoreTo.'/'.basename($source)),
+                'the sealed index led the restore to the right chunks',
+            );
+        } finally {
+            if (is_file($source)) {
+                unlink($source);
+            }
+            @unlink($restoreTo.'/'.basename($source));
+            @rmdir($restoreTo);
+        }
+    }
+
+    /**
+     * THE FIX, part (c) — THE ONE THAT MATTERS, because the unsealed index was
+     * not only a disclosure but a WRITE PRIMITIVE. S3DurableVault ranks
+     * "latest" by the `generation` inside the body, so with a plaintext body
+     * anyone who can put an object in the bucket chooses the ranking key: a
+     * manifest injected with generation => PHP_INT_MAX is read back as
+     * 9223372036854775807 by a fresh process and pins the set to that content
+     * for the life of the set. Under a passphrase the injected object is
+     * unreadable and simply cannot compete.
+     */
+    public function test_a_tampered_generation_cannot_reorder_a_sealed_set(): void
+    {
+        $gateway = new FakeS3Gateway;
+        $passphrase = 'a passphrase with real entropy';
+
+        $writer = new S3DurableVault('set-a', $gateway, $passphrase);
+        $writer->putManifest((string) json_encode(['generation' => 5, 'files' => []]));
+
+        // The attacker: a raw object write into the free slot between two
+        // real manifests, no vault, no key — exactly what "can list the
+        // bucket" is enough to do.
+        $gateway->put(
+            'teleframe-backup/set-a/manifests/'.str_pad('2', 16, '0', STR_PAD_LEFT),
+            (string) json_encode(['generation' => PHP_INT_MAX, 'files' => []]),
+        );
+        $writer->putManifest((string) json_encode(['generation' => 6, 'files' => []]));
+
+        // A FRESH process reading the set.
+        $reader = new S3DurableVault('set-a', $gateway, $passphrase);
+
+        self::assertSame(
+            6,
+            $reader->getLatestManifest()['generation'],
+            'the injected generation must not become the ordering key',
+        );
+        self::assertSame(
+            [6, 5],
+            array_map(static fn (array $row): int => $row['generation'], $reader->listManifests(10)),
+            'and an object that is not a manifest under this passphrase is not a readable generation at all',
+        );
+    }
+
+    /**
+     * The same injection into the NEWEST slot, where the class's own rule is
+     * to fail LOUD rather than paper over the fault. Either outcome is a
+     * refusal — the assertion is the security property itself: the injected
+     * generation never becomes the ordering key, and a forged object is
+     * never silently promoted by demoting a real one.
+     */
+    public function test_a_tampered_generation_at_the_newest_slot_is_never_promoted(): void
+    {
+        $gateway = new FakeS3Gateway;
+        $passphrase = 'a passphrase with real entropy';
+
+        $writer = new S3DurableVault('set-a', $gateway, $passphrase);
+        $writer->putManifest((string) json_encode(['generation' => 5, 'files' => []]));
+
+        $gateway->put(
+            'teleframe-backup/set-a/manifests/'.str_pad('2', 16, '0', STR_PAD_LEFT),
+            (string) json_encode(['generation' => PHP_INT_MAX, 'files' => []]),
+        );
+
+        $reader = new S3DurableVault('set-a', $gateway, $passphrase);
+
+        $seen = null;
+        try {
+            $seen = $reader->getLatestManifest()['generation'] ?? null;
+        } catch (\RuntimeException) {
+            $seen = 'refused';
+        }
+
+        self::assertNotSame(
+            PHP_INT_MAX,
+            $seen,
+            'the injected generation must never become "latest", by any path',
+        );
+    }
+
+    // ── CYCLE 39 GOAL E: putManifest must not lose a generation ────────────
+
+    /**
+     * THE RACE, WITH A DOUBLE THAT CAN ACTUALLY PRODUCE IT. `FakeS3Gateway`
+     * has no interleaving hook, so a concurrency test written against it
+     * passes VACUOUSLY — that is exactly why the pre-fix suite could not see
+     * this bug. `InterleavingS3Gateway` fires a rival writer from inside
+     * another writer's own list→write window, at the sequence that writer
+     * just chose, which is what a second `teleframe:backup` run looks like
+     * when both processes listed the bucket before either wrote.
+     *
+     * The rival lands AFTER our listing (so our listing is stale and points
+     * at a slot that is no longer free) and BEFORE our write, which is the
+     * window a free-slot re-read closes: the old code wrote over a live
+     * manifest and that writer's whole generation was destroyed, silently,
+     * with both runs reporting success.
+     *
+     * The assertion in both directions is the same and is the one that
+     * matters: a real backup run's manifest must still be there afterwards.
+     */
+    public function test_a_concurrent_manifest_writer_cannot_destroy_our_generation(): void
+    {
+        $gateway = new InterleavingS3Gateway;
+        $vault = new S3DurableVault('set-a', $gateway);
+
+        $vault->putManifest((string) json_encode(['generation' => 1, 'files' => []]));
+
+        // The rival, writing generation 9 from another host, into the very
+        // slot we are about to choose — with a listing that predates us.
+        $rival = (string) json_encode(['generation' => 9, 'files' => []]);
+        $gateway->onManifestGet(function (int $sequence) use ($gateway, $rival): void {
+            $gateway->writeManifestRaw($sequence, $rival);
+        });
+        $ours = (string) json_encode(['generation' => 2, 'files' => []]);
+        $ourSlot = $vault->putManifest($ours);
+
+        $stored = [];
+        foreach ($gateway->listAsMap() as $key => $bytes) {
+            if (str_contains($key, '/manifests/')) {
+                $stored[] = $bytes;
+            }
+        }
+
+        self::assertContains(
+            $rival,
+            $stored,
+            "the rival's manifest must survive ours — neither run may erase the other",
+        );
+        self::assertContains(
+            $ours,
+            $stored,
+            'and our own generation must be published rather than dropped',
+        );
+        self::assertSame(3, (int) $ourSlot, 'we skipped the occupied slot instead of writing over it');
+    }
+
+    /**
+     * The same race from the other side: the rival lands AFTER our put, so our
+     * own bytes are the ones that get replaced. Claiming the slot means
+     * verifying it, not assuming it.
+     */
+    public function test_a_manifest_writer_yields_the_slot_it_actually_lost(): void
+    {
+        $gateway = new InterleavingS3Gateway;
+        $vault = new S3DurableVault('set-a', $gateway);
+
+        $gateway->onManifestPut(function (int $sequence) use ($gateway): void {
+            $gateway->writeManifestRaw($sequence, (string) json_encode(['generation' => 9, 'files' => []]));
+        });
+        $ours = (string) json_encode(['generation' => 2, 'files' => []]);
+        $ourSlot = $vault->putManifest($ours);
+
+        self::assertSame(2, (int) $ourSlot, 'the lost slot is skipped, not reused');
+        self::assertContains($ours, array_values($gateway->listAsMap()), 'our manifest is re-published one slot on');
+
+        // A reader sees three manifests, newest generation first, with nothing
+        // silently missing from the middle.
+        $reader = new S3DurableVault('set-a', $gateway);
+        self::assertSame(
+            [9, 2],
+            array_map(
+                static fn (array $row): int => $row['generation'],
+                $reader->listManifests(10),
+            ),
+        );
+    }
+}
+
+/**
+ * A gateway double that can RUN A SECOND WRITER MID-FLIGHT — the one thing
+ * `FakeS3Gateway` structurally cannot do, and the reason the pre-fix suite
+ * had no concurrency coverage at all.
+ *
+ * It shares one flat key => bytes store, and fires a hook from inside
+ * `put()` (after) or just before it (before), handing the hook the SEQUENCE
+ * the writer under test just chose. That is the real race: two processes
+ * that both listed the bucket before either of them wrote, so the rival's
+ * choice of slot is a stale but entirely legitimate one.
+ */
+final class InterleavingS3Gateway implements S3GatewayContract
+{
+    /** @var array<string, string> */
+    private array $objects = [];
+
+    /** @var (callable(int): void)|null */
+    private $afterPut;
+
+    /** @var (callable(int): void)|null */
+    private $onGet;
+
+    public function onManifestPut(callable $hook): void
+    {
+        $this->afterPut = $hook;
+    }
+
+    /**
+     * Fire the hook inside the first get() of a manifest slot — i.e. between
+     * the writer's list() and its write(), which is precisely the window
+     * `putManifest` has to defend.
+     */
+    public function onManifestGet(callable $hook): void
+    {
+        $this->onGet = $hook;
+    }
+
+    /** A rival writer's raw object write, straight into the store. */
+    public function writeManifestRaw(int $sequence, string $bytes): void
+    {
+        $this->objects[$this->manifestKeyFor($sequence)] = $bytes;
+    }
+
+    public function get(string $key): string|false
+    {
+        $sequence = $this->sequenceIn($key);
+        $hook = $this->onGet;
+        if ($sequence !== null && $hook !== null) {
+            $this->onGet = null; // one shot: a hook that re-armed would recurse
+            $hook($sequence);
+        }
+
+        return $this->objects[$key] ?? false;
+    }
+
+    public function put(string $key, string $bytes): void
+    {
+        $this->objects[$key] = $bytes;
+
+        $sequence = $this->sequenceIn($key);
+        $hook = $this->afterPut;
+        if ($sequence !== null && $hook !== null) {
+            $this->afterPut = null;
+            $hook($sequence);
+        }
+    }
+
+    public function delete(string $key): void
+    {
+        unset($this->objects[$key]);
+    }
+
+    public function list(): array
+    {
+        $found = [];
+        foreach ($this->objects as $key => $bytes) {
+            $found[] = ['key' => $key, 'size' => strlen($bytes)];
+        }
+
+        return $found;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function listAsMap(): array
+    {
+        return $this->objects;
+    }
+
+    private function manifestKeyFor(int $sequence): string
+    {
+        return 'teleframe-backup/set-a/manifests/'.str_pad((string) $sequence, 16, '0', STR_PAD_LEFT);
+    }
+
+    private function sequenceIn(string $key): ?int
+    {
+        if (! str_contains($key, '/manifests/')) {
+            return null;
+        }
+
+        $bare = substr($key, (int) strrpos($key, '/') + 1);
+        if ($bare === '' || strspn($bare, '0123456789') !== strlen($bare)) {
+            return null;
+        }
+
+        return (int) $bare;
+    }
 }

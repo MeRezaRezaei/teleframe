@@ -434,10 +434,23 @@ class TeleframeServiceProvider extends ServiceProvider
                     // `teleframe.backup.driver=s3` address ONE bucket and the
                     // endpoint/region/bucket are configured in exactly one
                     // place (teleframe.tstore.s3).
+                    //
+                    // THE PASSPHRASE IS HANDED IN, NOT DISCARDED (Cycle 39 —
+                    // Goal F). The closure captured `$passphrase` for the
+                    // telegram branch and threw it away here, on the line
+                    // above, leaving the manifest INDEX unsealed on the one
+                    // tier where that is not merely a disclosure limit: the
+                    // `generation` this tier ranks "latest" by lived as a
+                    // bare int in plaintext JSON, so a manifest injected with
+                    // generation=PHP_INT_MAX pinned the set for good. Null
+                    // here stays meaningful — a host with no passphrase gets
+                    // the old plaintext behaviour, not a throw — but an
+                    // operator who HAS a secret now gets the same sealed
+                    // index the Telegram tier has always had.
                     /** @var S3GatewayContract $gateway */
                     $gateway = $app->make(S3GatewayContract::class);
 
-                    return new S3DurableVault($setId, $gateway);
+                    return new S3DurableVault($setId, $gateway, $passphrase);
                 }
 
                 if ($driver !== 'telegram') {
@@ -1070,7 +1083,17 @@ class TeleframeServiceProvider extends ServiceProvider
         $primary = (string) ($config->get('teleframe.backup.passphrase') ?: '');
         $legacy = (string) ($config->get('teleframe.tstore.passphrase') ?: '');
 
-        if ($primary !== '' && $legacy !== '' && ! hash_equals($primary, $legacy)) {
+        // The two-key refusal is about the LEGACY KEY still being able to
+        // disagree, and that is a property of the telegram tier alone: there
+        // the vault is built by scope and the manifest index is sealed under
+        // this resolver's return value while `teleframe.tstore.passphrase` is
+        // the OTHER accepted source of the same secret. On driver=s3 the
+        // factory passes this same return value straight into
+        // S3DurableVault and tstore.passphrase is never consulted by the
+        // backup path, so a disagreement there describes no split-key vault
+        // that could exist — refusing it would be refusing a coherent host.
+        if ((string) ($config->get('teleframe.backup.driver') ?: 'telegram') === 'telegram'
+            && $primary !== '' && $legacy !== '' && ! hash_equals($primary, $legacy)) {
             throw new RuntimeException(
                 'refusing to build a backup vault: teleframe.backup.passphrase (TELEFRAME_BACKUP_PASSPHRASE) and its '
                 .'legacy alias teleframe.tstore.passphrase (TELEFRAME_TSTORE_PASSPHRASE) are both set to DIFFERENT '
