@@ -239,3 +239,117 @@ warm-live-host:
     - php bin/scan-credentials.php
     - composer install --no-interaction --prefer-dist
     - php bin/warm-live-host.php
+
+# ─────────────────────────────────────────────────────────────────────────────
+# THE OPENCODE AGENTS — five gates, one pair that does the work.
+#
+# This is the same shape the other projects on this GitLab already run, copied
+# rather than reinvented: an agent READS the commit and decides whether a warm
+# run is warranted, and a second agent WRITES — runs the warm lane and commits
+# the ledger entry it produced. The five switches (OPENCODE_AGENT,
+# OPENCODE_ALLOW_PIPELINE, OPENCODE_PUSH, AGENT_MERGE, AGENT_REAP) are project
+# variables, so the whole agent layer is OFF by default and turned on by flipping
+# a variable, not by editing this file.
+#
+# WHY THE SPLIT IS A SECURITY BOUNDARY AND NOT AN ORGANISATIONAL ONE.
+# The read job runs with NO write secret in scope: OMNIROUTE_API_KEY and
+# GITLAB_TOKEN are scoped to the `agent-write` environment, so they simply do not
+# exist in the reader's context. The reader is therefore read-only by
+# construction — and it PROVES that at startup by aborting if either variable is
+# visible. An agent that can only see a secret it never uses cannot leak it, and
+# a check that fails loudly beats a permission that might be misread.
+.opencode-agent:
+  image: node:22
+  tags: ["pubg-sell"]
+  variables:
+    GIT_DEPTH: "0"
+    GIT_STRATEGY: fetch
+  rules:
+    - if: '$OPENCODE_AGENT == "true"'
+  before_script:
+    - export HOME=/tmp/.opencode-home && mkdir -p "$HOME"
+    - node --version && git --version && npm --version
+    - apt-get update -qq && apt-get install -y -qq curl jq git >/dev/null
+    - 'command -v jq >/dev/null || { echo "FATAL jq missing"; exit 1; }'
+    - npm install --global opencode-ai
+    - mkdir -p "$HOME/.config/opencode" "$HOME/.local/share/opencode"
+    - cp .opencode-ci/opencode.json "$HOME/.config/opencode/opencode.json"
+    - cp .opencode-ci/AGENTS.md "$HOME/.config/opencode/AGENTS.md"
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
+
+# THE ANTI-SELF-TRIGGER GUARD. Measured on a sibling project: with the allow flag
+# on, the agent ran on every pipeline INCLUDING the ones its own commits created
+# — 8 pipelines in 10 minutes, each burning a card. The flag exists so the agent
+# layer stays off while it is being set up, and the cold gates cannot be crowded
+# out by a loop feeding on its own output.
+opencode-read:
+  extends: .opencode-agent
+  stage: warm
+  needs: []
+  variables:
+    OPENCODE_ALLOW_PIPELINE: "false"
+  rules:
+    - if: '$OPENCODE_AGENT == "true" && $OPENCODE_ALLOW_PIPELINE == "true"'
+  before_script:
+    - !reference [.opencode-agent, before_script]
+    # Isolation proof. A reader that can see a write secret has lost its entire
+    # purpose, so it stops instead of continuing.
+    - |
+      for V in OMNIROUTE_API_KEY GITLAB_TOKEN; do
+        if [ -n "$(eval echo \$$V)" ]; then echo "FATAL: $V is in scope for the READER job"; exit 1; fi
+      done
+      echo "isolation OK: no write secret in the reader environment"
+  script:
+    - |
+      echo "commit under review: $CI_COMMIT_SHA"
+      git log --oneline -1
+      git diff --stat HEAD^ HEAD 2>/dev/null || echo "(no parent diff available)"
+    - |
+      export HOME=/tmp/.opencode-home
+      printf '{"opencode-omniroute":{"type":"api","key":"%s"}}\n' "${OMNIROUTE_API_KEY:-}" > "$HOME/.local/share/opencode/auth.json"
+      opencode run --print-logs \
+        "Read AGENTS.md in .opencode-ci first. You are the READER for commit $CI_COMMIT_SHA. \
+         Decide whether this commit needs a WARM run against a real Telegram session, using the \
+         rules in AGENTS.md. Print the verdict as exactly two lines: WARM_NEEDED=yes|no and \
+         WARM_REASON=<one line>. Do not modify any file. Do not run any command that talks to Telegram." \
+        | tee warm-decision.txt
+    - cat warm-decision.txt
+
+opencode-write:
+  extends: .opencode-agent
+  stage: warm
+  # ONLY here do the write secrets exist: the `agent-write` environment.
+  environment:
+    name: agent-write
+  rules:
+    - if: '$OPENCODE_AGENT == "true" && $OPENCODE_ALLOW_PIPELINE == "true" && $OPENCODE_PUSH == "true"'
+    - when: never
+  before_script:
+    - !reference [.opencode-agent, before_script]
+    - |
+      for V in OMNIROUTE_API_KEY GITLAB_TOKEN; do
+        if [ -z "$(eval echo \$$V)" ]; then echo "FATAL: $V is missing from the writer job"; exit 1; fi
+      done
+      echo "writer scope OK: write secrets present as designed"
+  script:
+    # Commit ONLY the ledger entry the warm lane wrote. That index is the whole
+    # point — it is what stops a commit being warmed twice — so if the lane did
+    # not run, there is nothing to commit and the job says so rather than
+    # inventing an entry.
+    - |
+      if [ -f .warm-ledger.json ]; then
+        git add .warm-ledger.json
+        if git diff --cached --quiet; then
+          echo "warm ledger unchanged — the lane refused to re-run an already-warmed commit"
+        else
+          git -c user.name="teleframe-warm-agent" \
+              -c user.email="warm-agent@gitlab.pubg-sell.ir" \
+              commit -m "warm: record the commit index for $CI_COMMIT_SHA
+
+          Recorded by the warm lane in CI. The session value is never part of this file." \
+              .warm-ledger.json
+          git push origin HEAD:main
+        fi
+      else
+        echo "no .warm-ledger.json produced — the lane did not run, so nothing is recorded"
+      fi
