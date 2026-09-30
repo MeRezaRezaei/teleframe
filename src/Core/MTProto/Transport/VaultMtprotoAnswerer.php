@@ -162,26 +162,46 @@ final class VaultMtprotoAnswerer
         $phase = 'handshake';
         $authKey = null;
 
-        try {
-            $frame = $this->nextFrame($link, $buffer);
-            if ($frame === null) {
-                return;
-            }
+        // The budgets are armed BEFORE the DH handshake, not after it: the
+        // handshake is exactly the phase an unauthenticated-but-ticketed peer
+        // controls, so it must be bounded by the same caps as the session.
+        $startedAt = time();
+        $emptyReads = 0;
 
-            // Endpoint-session dial: the first envelope is a transparent DH
-            // message (auth_key_id zero). Seat a relay-local key through
-            // ServerDhHandshake — the browser's own fresh per-connection
-            // session, minted against OUR endpoint. The vault authKey never
-            // leaves the server, so there is no seeded (already-encrypted)
-            // dial path by construction.
+        try {
+            // Endpoint-session dial: every envelope of this phase is a
+            // transparent DH message (auth_key_id zero). Seat a relay-local key
+            // through ServerDhHandshake — the browser's own fresh
+            // per-connection session, minted against OUR endpoint. The vault
+            // authKey never leaves the server, so there is no seeded
+            // (already-encrypted) dial path by construction.
+            //
+            // The FIRST read lives INSIDE this loop, not before it. The
+            // handshake is the phase a ticketed peer controls most directly, so
+            // a peer that redeems a ticket and then goes silent — before or
+            // after its req_pq_multi — must meet the same caps as the session.
+            // Both budgets are checked BEFORE every read, so termination never
+            // depends on the peer saying anything.
             $handshake = new ServerDhHandshake($this->rsaPrivateKeyPem, $this->logger);
-            $this->serveTransparent($link, $handshake, $frame);
-            while ($handshake->state() !== 'seated') {
-                $frame = $this->nextFrame($link, $buffer);
+            while (true) {
+                if ($this->handshakeBudgetSpent($startedAt, $emptyReads)) {
+                    return;
+                }
+
+                $frame = $this->nextFrame($link, $buffer, $emptyReads);
                 if ($frame === null) {
                     return;
                 }
+                if ($frame === '') {
+                    // Read window expired with no frame: loop back so the gate
+                    // above re-reads the empty-read counter.
+                    continue;
+                }
+
                 $this->serveTransparent($link, $handshake, $frame);
+                if ($handshake->state() === 'seated') {
+                    break;
+                }
             }
 
             $authKey = (string) $handshake->authKey();
@@ -189,10 +209,8 @@ final class VaultMtprotoAnswerer
             $session = null;
             $phase = 'session';
 
-            $startedAt = time();
             $served = 0;
             $bytes = 0;
-            $emptyReads = 0;
 
             while (true) {
                 // Every budget is checked BEFORE the read, so the loop's
@@ -226,6 +244,9 @@ final class VaultMtprotoAnswerer
                 if ($frame === null) {
                     return;
                 }
+                if ($frame === '') {
+                    continue;
+                }
 
                 $served++;
                 $bytes += strlen($frame);
@@ -257,6 +278,35 @@ final class VaultMtprotoAnswerer
         } finally {
             $link->close();
         }
+    }
+
+    /**
+     * The handshake-phase budget gate. The DH exchange runs BEFORE any
+     * session budget was armed, so without this a peer that redeems a real
+     * relay ticket, sends a valid req_pq_multi and then goes silent holds a
+     * PHP process and its socket open for ever.
+     */
+    private function handshakeBudgetSpent(int $startedAt, int $emptyReads): bool
+    {
+        if (time() - $startedAt >= self::MAX_LIFETIME_S) {
+            $this->logger->info('teleframe.mtproto.answerer.budget_lifetime', [
+                'phase' => 'handshake',
+                'empty_reads' => $emptyReads,
+            ]);
+
+            return true;
+        }
+
+        if ($emptyReads >= self::MAX_EMPTY_READS) {
+            $this->logger->info('teleframe.mtproto.answerer.budget_wedged', [
+                'phase' => 'handshake',
+                'empty_reads' => $emptyReads,
+            ]);
+
+            return true;
+        }
+
+        return false;
     }
 
     /**
@@ -521,14 +571,19 @@ final class VaultMtprotoAnswerer
 
     /**
      * Returns the next complete abridged frame by draining the link's
-     * decrypted stream into $buffer, or null when the connection is over.
+     * decrypted stream into $buffer.
      *
      * @param  string  $buffer  in/out partial-frame carry
+     * @return string|null the frame payload, '' when the read window expired
+     *                     with nothing buffered (the caller's
+     *                     MAX_EMPTY_READS cap decides whether that is fatal),
+     *                     or null when the connection is over
      */
     /**
-     * @param  int  $emptyReads  consecutive 5s read timeouts so far; the
-     *                             serve loop caps it so a silent peer cannot
-     *                             hold the connection for ever
+     * @param  int|null  $emptyReads  consecutive 5s read timeouts so far (by
+     *                                 ref, incremented/reset here); the serve
+     *                                 loops cap it so a silent peer cannot
+     *                                 hold the connection for ever
      */
     private function nextFrame(WebSocketObfuscated2Link $link, string &$buffer, ?int &$emptyReads = null): ?string
     {
@@ -543,12 +598,17 @@ final class VaultMtprotoAnswerer
                 return null;
             }
             if ($chunk === '') {
-                // A 5s read timeout lands here. Unbounded, that is a peer
-                // pinning a process for ever; the caller caps the count.
+                // A 5s read timeout lands here. RETURN, never `continue`:
+                // looping back into parseFrame() would re-read inside this
+                // method, so the caller's MAX_EMPTY_READS cap (and the
+                // handshake-phase lifetime gate) would never be reachable —
+                // the very wedge these budgets exist to close. Returning ''
+                // hands the decision back to the caller, which caps it.
                 if ($emptyReads !== null) {
                     $emptyReads++;
                 }
-                continue;
+
+                return '';
             }
             if ($emptyReads !== null) {
                 $emptyReads = 0;
