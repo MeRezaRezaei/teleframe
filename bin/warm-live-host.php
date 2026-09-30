@@ -35,8 +35,12 @@ declare(strict_types=1);
  */
 
 require __DIR__ . '/../vendor/autoload.php';
-require __DIR__ . '/../config/live-endpoint-policy.php';
-require __DIR__ . '/../config/warm-ledger.php';
+
+// LiveEndpointPolicy and WarmLedger come from the composer classmap (config/).
+// They are deliberately NOT required here: a require alongside a classmap
+// double-declares the class, and CI found that the hard way -- a fatal
+// "Cannot declare class WarmLedger, because the name is already in use" that
+// only appears once something else has already loaded it.
 
 const EXIT_OK = 0;
 const EXIT_FAILED = 1;

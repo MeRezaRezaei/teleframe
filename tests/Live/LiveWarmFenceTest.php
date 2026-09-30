@@ -4,9 +4,6 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\TestCase;
 
-require_once __DIR__.'/../../config/live-endpoint-policy.php';
-require_once __DIR__.'/../../config/warm-ledger.php';
-
 /**
  * THE TWO CONTROLS THAT PROTECT THE REAL SESSION.
  *
