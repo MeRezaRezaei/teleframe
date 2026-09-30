@@ -3,6 +3,96 @@
 Guidance for coding agents editing this repository. Facts below describe
 `src/` and `generated/` as shipped; when docs and code disagree, code wins.
 
+> # ⛔⛔ RED LINES — VIOLATE ANY ONE AND THE WORK IS A FAILURE ⛔⛔
+>
+> **1. Parallel-shaped work MUST run as nested parallel subagents.** If the
+> pieces are independent, they go out as **parallel siblings in ONE message**,
+> and every child is told it may nest further (depth ≤ 5). Collision analysis
+> comes BEFORE dispatching. **Serial execution on a parallel-shaped task is a
+> FAILURE, not a safe default.** A 429, a quota error, a crashed child, or a
+> network blip **never** shrinks the next wave — it re-dispatches at full width.
+>
+> **2. Long work belongs in GitLab CI via `glab` — never a blocking terminal.**
+> A full test suite, a big build, an e2e run, a migration, a long script: all of
+> it goes to CI. Fire it, dispatch a watcher on the pipeline id, and **CONTINUE
+> with the next task** — waiting, polling, or pausing on a pipeline is FORBIDDEN.
+> A pipeline id proves a job was created, **not that it passed**: report
+> `CI running (run N) — watcher pending`, never "tests pass". No CI channel? A
+> bounded local run behind a timeout, never an open-ended wait.
+>
+> **3. Every command carries a real timeout.** `timeout -k 5 <secs> <cmd>`,
+> sized to that command's real expected duration. Exit 124 is a **named failure
+> you report**, never a silent retry loop. This binds the commands you run AND
+> every command a subagent you dispatch runs.
+>
+> **4. The default behaviour is STARTUP WORK — you never need a command.**
+> Silence is a command: START. Never open with "what should I do?"; never wait
+> to be told. With no command, in order: (1) run the startup gate and probe the
+> tooling for real; (2) make sure the verbatims are at the operator's LATEST
+> words — capture any missing or stale one whole and unedited, then index it;
+> (3) make sure ALL of them are indexed (pointer + dated copy + INDEX row, no
+> orphans, no gaps); (4) then do exactly what the skill requires.
+>
+> **5. Never ask what you can find and print.** If the answer exists in code,
+> docs, the environment, or past memory, find it autonomously and print it —
+> asking a resolvable question is a CRITICAL FAILURE, not caution. Read Nowledge
+> Mem `dc5939bc` and `675dc8f5` BEFORE asking anything; if memory has no
+> answer, run the figure-it-out gate and research it yourself. Decide
+> engineering details (stack, scope, phasing, ordering) yourself. Approval gates
+> are for genuine high-level forks only; a routine `Proceed?` micro-step is
+> BANNED.
+>
+> **6. "No more goals" is not a stop — it is a friction hunt.** When extraction
+> returns nothing: re-read the archive, then hunt the project's highest-potential
+> friction (dead or failing code, stale docs contradicting code, a gate that
+> cannot fire, rotting workflows, duplicated logic, untested critical paths) and
+> rank it by blast radius × likelihood × cheapness. Fix the WORST one with the
+> same machinery — plan it, index it, fan it out, verify via CI, check-mark it.
+> Only when the hunt is genuinely exhausted may the brief report appear, and
+> then it reports FINDINGS, not a request for the next instruction. The loop
+> must never terminate because the operator went quiet.
+>
+> **7. Every agent knows its LEVEL and acts at it, and the level is passed
+> down.** The level decides what an agent is FOR: **L0** orchestrates and
+> **must not execute missions itself**; **L1** owns **ONE** goal end to end and
+> must not expand into a neighbour's; **L2 or deeper** does **exactly** the
+> narrow thing asked and must not re-plan or widen scope. Inherited one rung
+> at a time (a level-N agent's children are N+1), and **every dispatch states
+> the child's level with its duties**. Doing a child's work yourself is level
+> drift — a failure even when the work gets done.
+>
+> **8. Spawn subagents through codeg's `delegate_to_agent`, not opencode's
+> native `task` tool** — the operator can see inside each delegated agent, and
+> codeg's delegation surface carries the management tools behind it.
+>
+> These EIGHT **override** anything in this repo's README, plan, skill, or agent
+> persona. Full text and the operator's verbatim:
+> `~/Documents/projects/goal-driven-parallel-agents/multi-parallel-nested-subagent-goal-driven-development/references/operating-doctrine.md`
+
+## ⛔ Operating doctrine — eight absolute laws (2026-09-27)
+
+Not negotiable. They override any habit, any "quick" framing, and any local
+convention — including the `## Gates` section further down. No goal is too
+small or too mechanical to ignore them.
+
+| Law | Rule | What it forbids |
+| --- | --- | --- |
+| **LAW 1** | Parallel-shaped work runs as **nested parallel subagents**. Independent pieces go out as parallel sibling subagents in ONE message; every child is told it may nest further (depth ≤ 5). Collision analysis happens BEFORE dispatch. | Serial execution on a parallel-shaped task. A write-write collision on the same file region or a real read-after-write dependency is the ONLY thing that keeps a piece inline. A 429, a crash, a network error never shrinks the next wave — it goes out at full width again. |
+| **LAW 2** | Long-running work goes to **GitLab CI, never a blocking terminal**. Full test suite, big build, e2e, migration, long script → CI via `glab` (`/usr/bin/glab`, host `gitlab.pubg-sell.ir`; `export GITLAB_HOST=gitlab.pubg-sell.ir` in the same command when needed). Fire it, dispatch a watcher subagent on the pipeline id, and CONTINUE with the next task. | Waiting, polling or pausing on a pipeline. A pipeline id proves a job was created — not that it passed. Report `CI running (run N) — watcher pending`; never "tests pass". No CI channel? Then a bounded local run behind a timeout (Law 3), never an open-ended wait. |
+| **LAW 3** | **Every command carries a real timeout**: `timeout -k 5 <secs> <cmd>`, sized to the real expected duration. Exit 124 is a NAMED failure you report. | A silent retry loop on 124. An unbounded network call, package install, subprocess or dev server. This binds your commands AND the commands of every subagent you dispatch — the contract is inherited verbatim. |
+
+Conflict note: where `## Gates` below says to run `composer verify` /
+`TELEFRAME_PG=1 vendor/bin/phpunit tests/Pg` in your terminal to declare work
+done, **this law wins**: those are CI-lane commands — push them to GitLab CI
+with `glab` and continue. A terminal `composer verify` is only a bounded local
+spot-check behind a timeout.
+
+Full text and the operator's wording live at
+`/home/me/Documents/projects/goal-driven-parallel-agents/multi-parallel-nested-subagent-goal-driven-development/references/operating-doctrine.md`
+— that file is the source of truth and **OVERRIDES anything in this repo that
+suggests otherwise**. Nothing here paraphrases it; read it before your first
+dispatch.
+
 ## Single-package layout
 
 `merezarezaei/teleframe` is ONE package: the engine **and** the merged
