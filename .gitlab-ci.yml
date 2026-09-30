@@ -205,6 +205,16 @@ pg-tests:
 warm-live-host:
   stage: warm
   image: php:8.4-cli
+  # THE SESSION LIVES HERE AND NOWHERE ELSE. Scoping the variables to this
+  # environment is what keeps a real Telegram session out of the cold jobs --
+  # which is not tidiness. The cold verify jobs assert UNCONFIGURED behaviour
+  # ("an unconfigured transport must refuse loud on first use"), and when these
+  # variables were scoped '*' every job could see them, the transport stopped
+  # being unconfigured, and that test went red for a reason that had nothing to
+  # do with the code. It also meant a real session sat in the scope of every test
+  # run that does not need one.
+  environment:
+    name: warm-live
   # No needs: [] — this lane is INDEPENDENT of the cold gates. Its whole purpose
   # is to prove the commit works in a real host, and coupling it to a green
   # phpstan would mean a static-analysis opinion could suppress a live check.
