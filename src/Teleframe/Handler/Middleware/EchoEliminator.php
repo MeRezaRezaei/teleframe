@@ -19,6 +19,38 @@ use Psr\SimpleCache\CacheInterface;
  * ``onOwn: true`` (route-level escape hatch, Q2c) — terminates the chain
  * before any user handler runs. The mirror stays truth-complete: this
  * middleware sits at route level, never at ingest.
+ *
+ * BOTH INTAKE ROUTES, OR NEITHER (2026-09-30 fix, the reason this note
+ * exists). This guard read its two ids ONLY from ``$update->array``. That is
+ * correct on the bus path, where the transport payload carries them, and it
+ * was ACCIDENTALLY wrong on the event path: ``Update::fromMirror()`` built a
+ * ``['_'] => ctor`` row with no ids, so ``lookup()`` returned null and the
+ * middleware fell through to ``$next($update)`` on every event frame — a
+ * silent no-op on the SHIPPED default intake (``UpdateStoredHandler``,
+ * registered by ``TeleframeServiceProvider:965``). ``ReplayDedup:38-53`` and
+ * ``UpdateDispatcher::forwardKey()`` both SKIP the event path deliberately
+ * and say so in dated comments; this one skipped it by accident and said
+ * nothing, which is the third instance of that shape the audit found.
+ *
+ * The fix is upstream, in ``Update::fromMirror()``, which now copies the two
+ * ids into the identity row from the model's already-hydrated attributes.
+ * Deliberately NOT done here: reaching into ``$update->model``'s CHILD
+ * relations. ``random_id`` is not on the echo's root at all (the mirror only
+ * stores it on the unrelated ``updateActionMessage`` child), so a child-column
+ * fallback would cost a query per event dispatch to fetch a value that is
+ * usually absent — and it would put mirror-schema knowledge in a route-level
+ * middleware. ``tests/Handler/EchoEliminatorEventPathTest.php`` is the
+ * executable form of this paragraph, and it asserts the OTHER direction too:
+ * a non-echo frame, a foreign-account frame, and an id-less frame must all
+ * still reach the handler. Over-eliminating is a starved handler, the same
+ * harm as the mass-drop this middleware's neighbours were fixed for.
+ *
+ * WHAT IT STILL CANNOT SEE, honestly: a row that carries no id at all — a
+ * standalone ``TfUpdate`` root has none, and a legacy ``Tl*`` row may not
+ * either. Such a frame is forwarded, because dropping it would starve the
+ * handler forever. For the common own-send case ingest still catches it by
+ * the ``out`` flag; the residual exposure is an ``act_on`` own send arriving
+ * on a constructor whose root has no id to match on.
  */
 final class EchoEliminator
 {

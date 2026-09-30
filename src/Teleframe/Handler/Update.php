@@ -107,6 +107,43 @@ final class Update
      * payload. A row with no `constructor` attribute at all (the legacy Tl*
      * models) degrades to '' and keeps matching the `*` catch-all — nothing
      * regresses for the old shape.
+     *
+     * THE ROW ALSO CARRIES THE TWO SEND IDS (2026-09-30, echo-eliminator
+     * defect). The row used to be `['_'] => ctor` and nothing else, so
+     * `EchoEliminator` — which reads its evidence ONLY from this array — found
+     * `random_id` and `msg_id` both `''`, `lookup()` returned null, and the
+     * pipeline's single route-level loop guard fell through to `$next()` on
+     * EVERY event frame. The guard was blind on the SHIPPED default intake
+     * (`UpdateStoredHandler`, registered by `TeleframeServiceProvider:965`).
+     * Ingest's `SelfOriginatedClassifier` papers over the common case via the
+     * `out` flag, but its own documented escape hatch
+     * (`SelfOriginatedClassifier.php:66-70`) lets a peer rule `act_on` an own
+     * send through as an ordinary input — and into a feedback loop.
+     *
+     * They are read from the model's ALREADY-HYDRATED attributes
+     * (`getAttributes()`, never `getAttribute()`), so this is not a query:
+     * a missing key is simply absent, which is honest — most rows genuinely
+     * carry no `random_id`, because MTProto only ever hands one to the sender
+     * and the mirror only stores it on the `updateActionMessage` child
+     * (`TfUpdateAction`), which is a different constructor from the message
+     * echo being eliminated. `msg_id` falls back to the root's own `id`,
+     * which for a curated message root IS the Telegram message id: the mirror
+     * keys `tf_messages` on `(account_id, peer_type, peer_id, id)` (see
+     * `TfMessage`'s own docblock) and the send path already folds an `id`
+     * result into `msg_id` (`AppRuntime::rememberSend`, :404-411), so the two
+     * sides of the registry agree by construction.
+     *
+     * WHY THIS AND NOT A FALLBACK INSIDE THE MIDDLEWARE: `updateId()` DOES
+     * change for event frames now, and that is safe precisely because its
+     * event-path consumers refuse to use it — `ReplayDedup:38-53` returns
+     * before the `updateId()` key, and `UpdateDispatcher::forwardKey()` keys
+     * the event path on the mirrored model and returns before the
+     * `$array !== []` branch that calls it. Neither is silently re-armed,
+     * because both carry the dated comment saying so. `constructor()` is
+     * untouched, `HandlerMatcher` reads only the constructor string, and the
+     * extra keys are inert to `ValidatedUpdate` (path-specific rules) and to
+     * `fieldValue()`, where a handler declaring a `msg_id` argument now simply
+     * receives it on this path too.
      */
     public static function fromMirror(Model $model, int $accountId, ?int $ts = null): self
     {
@@ -117,15 +154,55 @@ final class Update
             }
         }
 
-        $constructor = (string) ($model->getAttribute('constructor') ?? '');
+        // Raw hydrated attributes — never a relation, never a query. Coerced
+        // because a legacy or mocked model need not honour the array return.
+        $attributes = $model->getAttributes();
+        if (! is_array($attributes)) {
+            $attributes = [];
+        }
+
+        $constructor = (string) ($attributes['constructor'] ?? '');
+        $row = $constructor === '' ? [] : ['_' => $constructor];
+
+        $randomId = self::identityScalar($attributes, 'random_id');
+        if ($randomId !== '') {
+            $row['random_id'] = $randomId;
+        }
+
+        $msgId = self::identityScalar($attributes, 'msg_id');
+        if ($msgId === '') {
+            $msgId = self::identityScalar($attributes, 'id');
+        }
+
+        if ($msgId !== '') {
+            $row['msg_id'] = $msgId;
+        }
 
         return new self(
-            $constructor === '' ? [] : ['_' => $constructor],
+            $row,
             $accountId,
             'event',
             $ts,
             false,
             $model,
         );
+    }
+
+    /**
+     * One identity value as a non-empty string, or '' when the hydrated row
+     * does not carry it. `0` is kept — it is a legal MTProto id, and dropping
+     * it would silently narrow the registry rather than widen the risk.
+     *
+     * @param array<string, mixed> $attributes
+     */
+    private static function identityScalar(array $attributes, string $key): string
+    {
+        $value = $attributes[$key] ?? null;
+
+        if ($value === null || is_array($value) || is_object($value) || is_resource($value)) {
+            return '';
+        }
+
+        return (string) $value;
     }
 }
