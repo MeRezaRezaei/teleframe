@@ -41,6 +41,13 @@ namespace MeRezaRezaei\Teleframe\Tests\Config;
  * was ADDED (tstore.reference_policy) — the cold-copy posture shipped by
  * f5628079 was unreachable from config until this pass. The five that remain
  * DEAD are the Redis wire keys, kept dead ON PURPOSE: see DEAD's docblock.
+ *
+ * WHAT CHANGED 2026-09-30 (fifth pass, Cycle 38 — Goal D): the S3 durable-vault
+ * tier added a teleframe.tstore.s3.* block to the config file, and all six keys
+ * landed here as READ on one reader. Declared surface 162 -> 168, READ
+ * 152 -> 158. The coverage test caught them UNCLASSIFIED first, in GitLab
+ * pipeline 810, which is this registry refusing to let a new declaration join
+ * the dead-config class unnoticed.
  */
 final class ConfigKeyRegistry
 {
@@ -62,7 +69,7 @@ final class ConfigKeyRegistry
     public const CLASS_READ_CONDITIONAL = 'READ-CONDITIONAL';
 
     /**
-     * READ — 152 keys, each with a proven reader.
+     * READ — 158 keys, each with a proven reader.
      *
      * @var list<string>
      */
@@ -223,6 +230,37 @@ final class ConfigKeyRegistry
         'teleframe.tstore.schedules',
         'teleframe.tstore.schedules_dsn',
         'teleframe.tstore.schedules_namespace',
+        // Added 2026-09-30 with the S3 durable-vault tier (Cycle 38 — Goal D),
+        // which promoted the S3 block from literals to CONFIG. Caught
+        // UNCLASSIFIED by DeclaredKeyCoverageTest in GitLab pipeline 810, which
+        // is the mechanism working rather than a chore.
+        //
+        // READ, and read as one block: TeleframeServiceProvider.php:726 does
+        //   $s3 = $config->get('teleframe.tstore.s3');
+        // and :729-734 index each leaf straight into the AwsSdkS3Gateway
+        // constructor — the (B) parent-block-plus-leaf-index shape that
+        // DeadKeyRegressionTest::readersOf() counts as a reader. Nothing is
+        // folded into boolean algebra and nothing is discarded, so this is
+        // READ and not READ_BUT_IGNORED.
+        //
+        // Not READ_CONDITIONAL either, and the amqp.* rows above are the
+        // precedent: those are read only inside `if ($driver === 'amqp')` and
+        // are still READ. The block is consumed whenever the S3GatewayContract
+        // is resolved, which is a resolution-time posture, not a sibling-key
+        // gate on the reader.
+        //
+        // Downstream, every one of the six reaches behaviour, not just the
+        // constructor: AwsSdkS3Gateway::client() :121-130 passes region,
+        // endpoint, use_path_style, key and secret to the S3Client, and
+        // get/put/delete/list (:64-107) all read $this->config['bucket'].
+        // Consumers are MinioHotCache (the TStore hot cache) and the new
+        // S3DurableVault backup tier.
+        'teleframe.tstore.s3.bucket',
+        'teleframe.tstore.s3.endpoint',
+        'teleframe.tstore.s3.key',
+        'teleframe.tstore.s3.region',
+        'teleframe.tstore.s3.secret',
+        'teleframe.tstore.s3.use_path_style',
         'teleframe.user_session',
         'teleframe.vault.default_account',
         'teleframe.webhook_require_secret',

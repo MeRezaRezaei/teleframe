@@ -142,11 +142,20 @@ final class DeclaredKeyCoverageTest extends TestCase
      * 0 READ-BUT-IGNORED + 5 READ_CONDITIONAL. The new key is READ: the
      * provider's runningInConsole() block reads it to decide whether to
      * register the schedule.
+     *
+     * 2026-09-30 (fifth pass, Cycle 38 — Goal D): six keys added for the S3
+     * durable-vault tier, so 168 declared keys = 158 READ + 5 DEAD +
+     * 0 READ-BUT-IGNORED + 5 READ_CONDITIONAL. All six are READ and all six
+     * share one reader, the S3GatewayContract binding in
+     * TeleframeServiceProvider (see the block comment in ConfigKeyRegistry::READ).
+     * The declared count moved 162 -> 168 because the S3 block was added to
+     * the config file earlier today; the coverage test caught all six
+     * UNCLASSIFIED first, which is the mechanism doing its job.
      */
     public function test_the_registry_still_covers_the_whole_declared_surface(): void
     {
-        self::assertCount(162, ConfigKeyRegistry::declaredKeys());
-        self::assertCount(152, ConfigKeyRegistry::READ);
+        self::assertCount(168, ConfigKeyRegistry::declaredKeys());
+        self::assertCount(158, ConfigKeyRegistry::READ);
         self::assertCount(5, ConfigKeyRegistry::DEAD);
         self::assertCount(0, ConfigKeyRegistry::READ_BUT_IGNORED);
         self::assertCount(5, ConfigKeyRegistry::READ_CONDITIONAL);
