@@ -154,12 +154,19 @@ final class Update
             }
         }
 
-        // Raw hydrated attributes — never a relation, never a query. Coerced
-        // because a legacy or mocked model need not honour the array return.
-        $attributes = $model->getAttributes();
-        if (! is_array($attributes)) {
-            $attributes = [];
-        }
+        // Raw hydrated attributes — never a relation, never a query.
+        //
+        // The type is declared `array<string, mixed>`, so PHPStan is RIGHT that
+        // this is an array. It is kept anyway, and that is a deliberate
+        // disagreement rather than an oversight: Eloquent's contract is a
+        // PHPDoc promise that a MOCK is free to violate, and two existing tests
+        // do exactly that — `UpdateValueObjectsTest` stubs `TlAnchorModel` and
+        // its `getAttributes()` yields null. Dropping the guard makes
+        // `fromMirror` fatal on such a model instead of degrading to an empty
+        // row, so the honest form of this code is to coerce and say why.
+        /** @var mixed $rawAttributes */
+        $rawAttributes = $model->getAttributes();
+        $attributes = is_array($rawAttributes) ? $rawAttributes : [];
 
         $constructor = (string) ($attributes['constructor'] ?? '');
         $row = $constructor === '' ? [] : ['_' => $constructor];
