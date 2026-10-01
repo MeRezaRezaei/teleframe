@@ -94,13 +94,54 @@ variables:
     - composer --version
 
 cache:
-  key: "$CI_COMMIT_REF_SLUG"
+  # Project-namespaced and lockfile-keyed, NOT a bare $CI_COMMIT_REF_SLUG.
+  #
+  # A ref-slug key minted a BRAND NEW cache directory per branch, so
+  # ~/.composer/cache was re-downloaded from scratch on every fresh branch and
+  # never shared between them. The slug also carried no project name, so the key
+  # space collided with the other CI projects sharing this one bare-metal runner —
+  # and cache collisions between projects serve each other the wrong packages.
+  #
+  # This repository is a LIBRARY and .gitignore excludes composer.lock, so the
+  # `files:` list resolves to nothing today and GitLab falls back to the static
+  # `prefix` — one shared, project-namespaced directory for every branch. That
+  # is the intended outcome. The `files:` entry is kept so the key starts
+  # tracking the real lockfile the moment the project commits one.
+  key:
+    files:
+      - composer.lock
+    prefix: "teleframe"
   paths:
     - ~/.composer/cache/
+
+# `interruptible` and `concurrent` are JOB keywords, not top-level globals — GitLab
+# rejects them at the root with "jobs concurrent config should implement the
+# script:, run:, or trigger: keyword", which is a lint failure that costs every
+# pipeline. `default:` is the supported way to set a job keyword for the whole
+# pipeline, so that is where they go.
+#
+# interruptible: a newer pipeline supersedes an older one on the same branch, so
+# the older run is wasted runner time. Jobs that mutate state (host-install,
+# warm-live-host) opt out explicitly below.
+default:
+  interruptible: true
+
+# No pipeline-wide concurrency cap is set on purpose. `concurrent` limits ONE
+# job's parallel instances; the thing that needs a cap here is the RUNNER, which
+# is shared with six other projects and is already governed by the runner's own
+# global limit. Adding a root-level `concurrent` would be the lint error above,
+# not a limit. host-install carries a resource_group because two of ITS runs
+# racing each other is a real failure mode; teleframe merely competing with its
+# neighbours is the runner's problem, and the honest fix is more runners.
 
 credential-guard:
   stage: guard
   image: php:8.4-cli
+  # Bounded: GIT_DEPTH: 0 clones the FULL history and
+  # bin/scan-credentials.php walks all of it. Measured 20s on pipeline 957.
+  # An unbounded job here hangs forever instead of failing visibly.
+  timeout: 15m
+
   # MEASURED — pipeline #923, job 2875 (commit c8854461). This job died with
   #     E: You don't have enough free space in /var/cache/apt/archives/.
   # at exit 100 BEFORE a single line of the project's own verification ran.
@@ -147,6 +188,13 @@ verify:8.3:
   <<: *php-setup
   stage: verify
   image: php:8.3-cli
+  # Bounded + one retry. Measured 362s on pipeline 957. The file header
+  # records pipeline #275 dying at 74% on composer's own 300s process timeout —
+  # a runner-speed coin flip, not a package defect. One retry absorbs a genuine
+  # transient stall before it is called a failure.
+  timeout: 45m
+  retry: 1
+
   script:
     - composer validate --strict --no-check-publish
     - composer install --no-interaction --prefer-dist
@@ -156,6 +204,9 @@ verify:8.4:
   <<: *php-setup
   stage: verify
   image: php:8.4-cli
+  timeout: 45m
+  retry: 1
+
   script:
     - composer validate --strict --no-check-publish
     - composer install --no-interaction --prefer-dist
@@ -165,6 +216,8 @@ regen-idempotence:
   <<: *php-setup
   stage: regen
   image: php:8.4-cli
+  timeout: 30m
+
   script:
     - composer install --no-interaction --prefer-dist
     - php bin/regenerate --out=/tmp/regen-a
@@ -195,6 +248,20 @@ host-install:
   <<: *php-setup
   stage: host-install
   image: php:8.4-cli
+  # Measured 73s on pipeline 957. The job builds a throwaway laravel/laravel
+  # host and installs this package into it, so its floor is a network install —
+  # a slow mirror must not read as a hang, and a real hang must not hold a
+  # runner slot for ever.
+  timeout: 45m
+  # This job MUTATES A HOST: cancelling it mid-flight can leave the throwaway
+  # host half-built. It therefore opts out of the top-level `interruptible: true`
+  # — an interrupted host proves nothing about the package.
+  interruptible: false
+  # Serialise against every other host-install in this project. Seven CI
+  # projects share one bare-metal runner; without this, two host-install jobs run
+  # concurrently, race on the same machine's package/host state, and produce
+  # failures that read like package bugs but are not.
+  resource_group: teleframe-host-install
   script:
     - composer install --no-interaction --prefer-dist
     - php bin/prove-host-install.php
@@ -203,6 +270,8 @@ pg-tests:
   <<: *php-setup
   stage: pg
   image: php:8.4-cli
+  timeout: 30m
+
   services:
     - name: postgres:17
       alias: postgres
@@ -261,6 +330,14 @@ pg-tests:
 warm-live-host:
   stage: warm
   image: php:8.4-cli
+  # Bounded even though this lane is `when: never`. It is kept correct for the
+  # day it is ever re-enabled: a live MTProto call against a real session must
+  # not be able to sit on a runner past the point where its session is still
+  # worth anything. 30m is generous for six allowlisted read methods.
+  timeout: 30m
+  # Mutates the warm ledger and spends real quota against a real account —
+  # never interrupt it halfway through a live call.
+  interruptible: false
   # THE SESSION LIVES HERE AND NOWHERE ELSE. Scoping the variables to this
   # environment is what keeps a real Telegram session out of the cold jobs --
   # which is not tidiness. The cold verify jobs assert UNCONFIGURED behaviour
@@ -397,6 +474,10 @@ warm-live-host:
 opencode-read:
   extends: .opencode-agent
   stage: warm
+  # Bounded: this runs a MODEL, so its ceiling is the most variable in the
+  # pipeline. Measured 49s once the credential was wired. A wedged model call
+  # must fail visibly rather than occupy the runner until GitLab's 1h default.
+  timeout: 20m
   needs: []
   environment:
     name: agent-read
@@ -436,6 +517,7 @@ opencode-read:
 opencode-write:
   extends: .opencode-agent
   stage: warm
+  timeout: 20m
   # ONLY here do the write secrets exist: the `agent-write` environment.
   environment:
     name: agent-write
@@ -536,6 +618,9 @@ opencode-verify:
   # Fires only when an EARLIER job failed. On an all-green pipeline this job is
   # not created, so it costs nothing even with the variable switched on.
   when: on_failure
+  # An unattended model call on someone else's red pipeline. Bounded hard:
+  # this job only becomes interesting when something else is already failing.
+  timeout: 20m
   environment:
     name: agent-verify
   rules:
@@ -664,6 +749,9 @@ opencode-verify:
 # not be able to red the pipeline that publishes it.
 mirror-github:
   stage: mirror
+  # Bounded: a push that hangs is a stuck runner holding a credential helper
+  # that carries a write token. 10m is far more than a fast-forward needs.
+  timeout: 10m
   image: alpine/git:latest
   environment:
     name: mirror-github
