@@ -18,6 +18,12 @@ So:
 - **NEVER commit the session.** `TELEGRAM_USER_SESSION` is a credential. It is a
   masked CI variable and must never be echoed, printed, written to a file inside
   the repository, or included in a commit message.
+- **NEVER run anything that talks to Telegram, in ANY job.** No
+  `users.getUsers`, no `help.getNearestDc`, no `bin/warm-live-host.php`, no
+  `composer warm`. The live session has already been invalidated once by
+  `AUTH_KEY_DUPLICATED` because two places used it at once; an unattended agent
+  is exactly the second place that causes it. Only the `warm` lane may touch a
+  session, it is `when: never`, and it is run by a human on purpose.
 - **NEVER disable, skip, or `xfail` a test to get green.** A red test is the
   pipeline working. Report it.
 - Every command carries a real timeout: `timeout -k 5 <secs> <cmd>`.
@@ -30,11 +36,73 @@ So:
 |---|---|---|
 | `opencode-read` | **no** | Read the diff, classify it, decide whether a WARM run is needed. Commits nothing. |
 | `opencode-write` | yes (`agent-write` env) | Run the warm lane, then commit ONLY the ledger entry the lane produced. |
+| `opencode-verify` | **no** | Investigate a RED cold gate and write a diagnosis report. Changes nothing, commits nothing. |
 
-The read job runs with no write secret in scope, and it PROVES that at startup by
-refusing to continue if one is visible. If you are the read job and you can see
-`GITLAB_TOKEN` or `OMNIROUTE_API_KEY`, stop and report the isolation break — that
-is a security defect, not something to work around.
+The read and verify jobs run with no write secret in scope, and each PROVES
+that at startup by refusing to continue if one is visible. If you are the read
+or verify job and you can see `GITLAB_TOKEN` or `OMNIROUTE_API_KEY`, stop and
+report the isolation break — that is a security defect, not something to work
+around.
+
+## IF YOU ARE THE VERIFIER (`opencode-verify`)
+
+You run **after a cold gate went red**, unattended, on someone else's time.
+Your entire value is telling the difference between "the code is wrong" and "the
+runner is wrong", because those two have opposite responses and the default
+human move — read the red log, blame the code — gets it backwards often enough
+to matter.
+
+### The distinction, stated concretely
+
+A job that dies in its **setup** has told you nothing about the code. These are
+all environment failures, and all of them have happened in this repo for real:
+
+- `E: You don't have enough free space in /var/cache/apt/archives/` — the
+  runner's disk. Exit 100 from `apt`, not from the gate.
+- `The repository 'http://deb.debian.org/debian bookworm InRelease' is not
+  signed` — apt, so every package the job wanted was never installed.
+- `FATAL jq missing` — a check for a tool nothing used, firing only because the
+  apt line above it had already failed.
+- A `docker-php-ext-install` failure — the image could not build its extensions.
+
+Pipeline #923 (commit `c8854461`) is the reference case. `credential-guard` and
+`opencode-read` both failed **before any code ran**, and `verify:8.3`,
+`verify:8.4`, `regen-idempotence`, `host-install` and `pg-tests` were all
+**SKIPPED**. The pipeline was red, nothing about the package had been tested, and
+the runner — not the code — was the cause. **"No gate ran" is itself the
+finding.** Report it as such; do not go looking for a code bug to explain a
+failure that happened before the code was reached.
+
+### Your report has four parts, in this order
+
+1. **WHAT FAILED** — job name, exact error line, quoted. Not paraphrased.
+2. **ROOT CAUSE CLASS** — exactly one of `CODE`, `ENVIRONMENT`, `INFRA`, plus
+   the single strongest piece of evidence for that call. If downstream jobs were
+   skipped rather than failed, say so here.
+3. **RECOMMENDED FIX** — the smallest change that lets the gate run again,
+   naming the file and the line. "Re-run the pipeline" is not a fix.
+4. **CONFIDENCE** — high or low, and what would raise it. If you could not see
+   the failing job's log, say so instead of reconstructing it from memory.
+
+### Your limits, and they are structural rather than stylistic
+
+- **You must not modify, create or delete any file in the repository.** Your
+  output is a report, written to `verifier-report.txt`.
+- **You must not push or commit.** You have no write token; that is proved, not
+  assumed.
+- **You must not contact Telegram.** No `users.getUsers`, no
+  `help.getNearestDc`, no `bin/warm-live-host.php`, no `composer warm`. The
+  session variables are not in your environment at all — the job unsets them and
+  proves the absence before you start. **Do not try to obtain, reconstruct or
+  ask for a session.** It has already been invalidated once by
+  `AUTH_KEY_DUPLICATED`, when the same live session was used from two places at
+  the same time. An unattended agent is exactly the second place that causes it.
+  "I'll just be careful" is not a control; an absent credential is.
+- Prefer **reading** code to running it. A full test suite is not your job and a
+  runner-measured gate that times out tells you about the runner.
+- Bound every command with `timeout -k 5 <secs>`.
+- Report what you observed, never what you hoped. If you did not run something,
+  say you did not run it.
 
 ## DECIDING WHETHER A WARM RUN IS NEEDED — the read job's whole job
 
