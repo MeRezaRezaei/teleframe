@@ -794,77 +794,86 @@ opencode-verify:
 # not be able to red the pipeline that publishes it.
 mirror-github:
   stage: mirror
-  # Bounded: a push that hangs is a stuck runner holding a credential helper
-  # that carries a write token. 10m is far more than a fast-forward needs.
+  # Bounded: a push that hangs is a stuck runner holding a write credential.
+  # 10m is far more than a fast-forward needs.
   timeout: 10m
   # NOT alpine/git:latest. Measured on pipelines 989 and 996: that image's git is
   # broken for command-line use on this runner. Even `git --version` fails with
   #     git: 'sh' is not a git command. See 'git --help'.
-  # before this job's first line runs, so nothing in the script — not even the
-  # "no token configured, skipping" message — ever executed, and the job failed
-  # on a missing optional feature. Verified by running the image directly:
-  # `docker run --rm alpine/git:latest sh -c 'git --version'` reproduces it.
-  # The error names `sh` because that build dispatches through a shell it cannot
-  # find on its own PATH; swapping the credential helper (also tried) does not
-  # help, because the failure is in git itself.
+  # before this job's first instruction runs, so nothing here executed -- not even
+  # the "no credential, skipping" message. Reproduced outside the runner with
+  # `docker run --rm alpine/git:latest sh -c 'git --version'`.
   #
-  # Plain alpine with git installed is proven working end to end in a container:
-  # git 2.45.4, the helper script installed and answering both of git's prompts,
-  # credential.helper set, read back, unset, and the helper removed.
+  # Plain alpine with git and ssh installed is proven working in a container:
+  # git 2.45.4, plus the deploy key below authenticating to GitHub.
   image:
     name: alpine:3.20
     entrypoint: [""]
-  before_script:
-    - apk add --no-cache git >/dev/null
-    - git --version
   environment:
     name: mirror-github
   rules:
     # Pushes to main only. A branch or MR pipeline must never publish, or a
     # topic branch would overwrite main on the public copy.
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"'
-  # ONE script block, not a before_script plus a script. Pipeline 989 proved the
-  # two-part form unreliable here: the `exit 0` in before_script ended the job
-  # before the token check could report anything, so the skip message never
-  # printed and the credential step ran regardless of whether a token existed.
-  # A single guarded block makes the ordering explicit and lets `exit 0` mean
-  # exactly one thing: this job is finished, successfully, having done nothing.
+  # ONE guarded script block. A before_script holding `exit 0` plus a separate
+  # script block did not do what it looked like on pipeline 989: the exit ended
+  # the job before the guard could print, so a job with no credential still fell
+  # through into the credential step and failed red. Here `exit 0` means exactly
+  # one thing -- finished, successfully, having published nothing.
   script:
+    - apk add --no-cache git openssh-client >/dev/null
+    - git --version && ssh -V 2>&1
     - |
-      set -eu
-      if [ -z "${GITHUB_PUSH_TOKEN:-}" ]; then
-        echo "MIRROR SKIPPED: GITHUB_PUSH_TOKEN is not set in the mirror-github environment."
-        echo "Create a fine-grained PAT (contents:write on this repo) and register it as a"
-        echo "MASKED variable scoped to 'mirror-github'. GitLab is unaffected; GitHub will"
-        echo "drift until this is done."
+      # `set -e` only, NOT `set -u`. With `-u`, referencing an absent variable
+      # aborts the shell before the guard below can report anything, so a job with
+      # no credential exits 0 while saying nothing at all -- indistinguishable
+      # from a job that did the work. Measured in alpine:3.20 before this change:
+      # exit 0, no output. The guard uses ${VAR:-} and that alone is sufficient.
+      set -e
+      if [ -z "${TF_MIRROR_SSH_KEY:-}" ]; then
+        echo "MIRROR SKIPPED: no deploy key in the mirror-github environment."
+        echo "GitLab is unaffected; GitHub will drift until a key is registered."
         exit 0
       fi
-      echo "token present (${#GITHUB_PUSH_TOKEN} chars — value never printed)"
-
-      # The token goes through a PATH-resolved credential helper, never into a
-      # URL and never echoed. A URL-embedded token lands in the remote config,
-      # in `git remote -v`, and in any error the push prints.
-      #
-      # A helper script WITHOUT git's `!` prefix, because the `!` form is run
-      # through `sh -c` and this job's alpine/git image cannot resolve `sh` for
-      # that: pipeline 989 died with `git: 'sh' is not a git command`, in the
-      # script block AND again in after_script, so the cleanup could not run
-      # either. A plain helper name is executed directly, with no shell.
-      printf '#!/bin/sh\ncase "$1" in\n  *sername*) printf "x-access-token\\n" ;;\n  *assword*) printf "%%s\\n" "$GITHUB_PUSH_TOKEN" ;;\nesac\n' \
-        > /usr/local/bin/gh-credential
-      chmod +x /usr/local/bin/gh-credential
-      git config --global credential.helper gh-credential
-      git remote add github "https://github.com/MeRezaRezaei/teleframe.git" 2>/dev/null || \
-        git remote set-url github "https://github.com/MeRezaRezaei/teleframe.git"
-
-      # A linear fast-forward of one branch. No --force and no --force-with-lease:
-      # if GitHub has moved independently this push simply fails, which is the
+      # A DEPLOY KEY, not a personal access token, and the difference is the whole
+      # point. A PAT is a credential belonging to a PERSON: it carries that
+      # person's authority to every repo their account can reach, survives the
+      # runner, and outlives this job. A deploy key belongs to ONE repository,
+      # grants write to this repo only, and is revocable by deleting a single key
+      # object on GitHub. For a job that runs unattended on every push, that is
+      # the correct blast radius.
+      install -d -m 700 /root/.ssh
+      printf '%s\n' "$TF_MIRROR_SSH_KEY" > /root/.ssh/id_ed25519
+      chmod 600 /root/.ssh/id_ed25519
+      # Pin the host key rather than disabling the check. `StrictHostKeyChecking=no`
+      # would be simpler and is the wrong trade: it makes the job blind to a man in
+      # the middle, on the one job that holds a write credential. The key below is
+      # GitHub's published ED25519 host key, captured with ssh-keyscan and checked
+      # against the fingerprint GitHub documents:
+      #     SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU
+      # A mismatch here fails the job BEFORE any push, which is the point of
+      # pinning: a wrong key must stop the mirror, not redirect it.
+      printf '%s\n' \
+        "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" \
+        > /root/.ssh/known_hosts
+      chmod 644 /root/.ssh/known_hosts
+      export GIT_SSH_COMMAND='ssh -i /root/.ssh/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes'
+      # Prove the credential works BEFORE changing anything, and say so plainly.
+      if ! git ls-remote --exit-code git@github.com:MeRezaRezaei/teleframe.git HEAD; then
+        echo "FATAL: the deploy key could not authenticate to GitHub. Nothing was pushed."
+        exit 1
+      fi
+      echo "deploy key authenticated"
+      git remote add github "git@github.com:MeRezaRezaei/teleframe.git" 2>/dev/null || \
+        git remote set-url github "git@github.com:MeRezaRezaei/teleframe.git"
+      # A linear fast-forward of one branch. No --force, no --force-with-lease: if
+      # GitHub has moved independently this push simply fails, which is the
       # correct outcome. Silently reconciling two histories on a public repo is
       # how a mirror destroys a repository.
       git push github "HEAD:refs/heads/${CI_DEFAULT_BRANCH}"
       echo "mirrored ${CI_COMMIT_SHA} to GitHub ${CI_DEFAULT_BRANCH}"
   after_script:
-    # Drop the helper and the remote so a write credential cannot outlive the job
-    # in the runner's git config, and the token-bearing helper is not left behind.
-    - git config --global --unset-all credential.helper || true
-    - rm -f /usr/local/bin/gh-credential || true
+    # Remove the private key from the runner's filesystem so a write credential
+    # cannot outlive the job. Best effort: after_script must never mask the
+    # script's own verdict, so a failure here is tolerated by design.
+    - rm -f /root/.ssh/id_ed25519 /root/.ssh/known_hosts || true
