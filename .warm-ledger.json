@@ -3,6 +3,17 @@
     "version": 1,
     "warmed": [
         {
+            "sha": "80743eb7ef9ea4108799bcc3dc5c912109b0d9f2",
+            "result": "failed",
+            "at": "2026-10-01T09:28:05+00:00",
+            "surface": [
+                "bin/test-e2e.php",
+                "host-install",
+                "live-policy"
+            ],
+            "note": "git status in the package is clean: the warm lane dirtied the package repo:  M bin/warm-local.sh\n"
+        },
+        {
             "sha": "766dc917dec66d06b42c3eb20ee4bb210a2a9b38",
             "result": "passed",
             "at": "2026-10-01T09:19:40+00:00",
