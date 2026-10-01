@@ -20,7 +20,28 @@ extract fields with `([a-z_0-9]+):(flags\d*\.\d+\?)?([A-Za-z_][A-Za-z_0-9<>.]*)`
 
 ## 1. Scale
 
-- constructors carrying at least one reference: **201**
+- constructors carrying at least one reference: see the CORRECTION below — the figure
+  originally given here (201) does NOT reproduce and was definition-dependent.
+
+**CORRECTION to the count (found by re-verification, 2026-10-01).** This section
+originally read "constructors carrying at least one reference: **201**". Re-running the
+recipe under other reasonable definitions does not reproduce it:
+
+| definition of "an entity type" | count |
+|---|---|
+| non-primitive types only, `Vector` excluded | 553 |
+| generics allowed | 655 |
+| flag-conditional references only | **209** |
+| hand-listed entity set used in this document | 191 |
+
+The recipe parsed 1303 constructors but never defined what counts as an entity type, so
+the headline number was an artifact of one unstated choice. 201 is not reproducible and is
+withdrawn. The three entity tables in section 3 are unaffected: they are exact, because
+they name their constructors rather than counting them.
+
+For the count the models stage actually needs, see
+`ingest-stage-1-record.md` — it also corrects the companion-table denominator from 36 to
+**35** (36 `Schema::create('tf_messages…')` calls includes `tf_messages` itself).
 
 ## 2. Method -> return type
 
