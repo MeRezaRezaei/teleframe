@@ -1,0 +1,17 @@
+{
+    "_comment": "Index of commits already warmed against a REAL Telegram session. A SHA listed here is never warmed again. Managed by WarmLedger; see config/live-endpoint-policy.php for what a warm run may call.",
+    "version": 1,
+    "warmed": [
+        {
+            "sha": "766dc917dec66d06b42c3eb20ee4bb210a2a9b38",
+            "result": "passed",
+            "at": "2026-10-01T09:19:40+00:00",
+            "surface": [
+                "bin/test-e2e.php",
+                "host-install",
+                "live-policy"
+            ],
+            "note": null
+        }
+    ]
+}

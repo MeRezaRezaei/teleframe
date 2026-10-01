@@ -179,13 +179,26 @@ esac
 
 if [ -f "$LEDGER" ]; then
     cd "$PACKAGE_ROOT" || die "cannot cd to package root" 4
-    if git diff --quiet -- .warm-ledger.json 2>/dev/null && git diff --cached --quiet -- .warm-ledger.json 2>/dev/null; then
-        printf 'warm-local: ledger unchanged — the lane refused to re-warm an already-warmed commit\n'
+    # `git diff` alone is not enough to decide whether the ledger CHANGED, for
+    # two reasons that both bit during development:
+    #   * an untracked ledger is invisible to `git diff`, so the very first run --
+    #     the one that creates the file and records the first commit -- reported
+    #     "unchanged" and refused to commit a ledger that was brand new;
+    #   * the file being staged makes the working-tree diff read as clean even
+    #     when the staged content is new.
+    # `git status --porcelain` on the path answers both correctly, because it
+    # reports untracked files as their own state.
+    if [ -z "$(git status --porcelain -- .warm-ledger.json 2>/dev/null)" ]; then
+        printf 'warm-local: ledger unchanged — nothing new to record\n'
     else
         git add .warm-ledger.json
+        # The message names the commit UNDER TEST, never `git rev-parse HEAD`.
+        # HEAD has already moved past it: the lane recorded its entry, and this
+        # commit is the record of that. A ledger commit naming HEAD would claim
+        # to have warmed a commit that did not exist when the test ran.
         git -c user.name="teleframe-warm-agent" \
             -c user.email="warm-agent@gitlab.pubg-sell.ir" \
-            commit -m "warm: record $(git rev-parse HEAD) in the commit ledger
+            commit -m "warm: record ${WARM_TARGET_SHA} in the commit ledger
 
 Recorded by bin/warm-local.sh on the operator's machine. The lane is disabled in
 CI on purpose: running the live session from the runner invalidated it once via
