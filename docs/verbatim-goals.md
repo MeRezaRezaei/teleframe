@@ -3772,3 +3772,52 @@ The probe was also **correct** on the Goal J lane, which sat at `status: running
     counted but never downloaded via `getFile`, `SecureData.data` is never decrypted,
     and there is no `setPassportDataErrors`. For a package the operator intends to
     use Passport in across many apps, that is the honest "not flawless" remainder.
+
+## Cycle — History is NOT in MySQL: the ingest path has never landed a row (2026-10-01)
+
+- [ ] **PROVEN BROKEN: the whole-Telegram-history ingest writes nothing to MySQL.
+      `tf_messages` has 0 rows and every `tf_*` mirror table is empty, after live
+      backfill runs against the real account.** Operator, verbatim: *"think insted of
+      nust talking the full history of telegram suposed to be ingetsted in mysql"*.
+
+  **What WORKS, proven live against account 1724372757 ("Ana"):**
+  - `contacts.resolveUsername` → `BotFather` id 93372553, `is_bot: true`
+  - `users.getUsers` + `inputUserSelf` → id 1724372757, first_name Ana
+  - `teleframe:backfill --discover` → **enumerated real channels** (e.g. 1935159859
+    top_message 3301235; 1501923836 top_message 2943613) with correct
+    `FLOOD_WAIT` back-off. **Dialog discovery is fully working.**
+  - `messages.getHistory` with a peer that carries `access_hash` → **returned 5 real
+    messages** (ids 12409–12413, correct dates) from channel 1915503741. **The
+    Telegram read path works end to end.**
+
+  **What is BROKEN, and the exact cause:**
+  - `php artisan teleframe:backfill --account=... --peer=<id>` ends
+    `{messages:0, status:dead, reason:fetch_failed}` for EVERY peer.
+  - `BackfillWorker::process()` catches bare `Throwable` (BackfillWorker.php:117) and
+    records only `fetch_failed`, so the real error is invisible. Reproduced by hand:
+    a bare numeric peer reaches the wire with **no `access_hash`**, and
+    `UserAccountScope::normalizePeer()` (UserAccountScope.php:569) is a **no-op** —
+    `return $peer;`. Telegram then rejects it.
+  - `UserAccountScope::getHistory()` (line 178) sends a CORRECT 8-field param set
+    (`offset_id/offset_date/add_offset/limit/max_id/min_id/hash`), so the method call
+    is not at fault. `DialogDiscovery` correctly builds
+    `['_'=>'inputPeerChannel','channel_id'=>…,'access_hash'=>…]`. **The code knows how
+    to do this; the command-line peer form does not carry the hash.**
+  - Net: history only lands via `--full`/`--discover`, and `--full` on the real
+    account dies in `StreamSocket: EOF while reading` after flood-waiting through
+    every dialog.
+  - **`messages.getSavedDialogs` reports `inserted:100` and persists NOTHING** — no
+    `tf_*` table gains a row. That counter is the most misleading line in the output:
+    it looks like ingest worked.
+
+  **Also required, and not yet done:** the account was not registered before this.
+  `telegram_accounts` had 0 rows and `tf_daemon.accounts` pointed at
+  `TF_DAEMON_ACCOUNT_ID` defaulting to `1`, so backfill refused with
+  "no teleframe.daemon.accounts entry". Registered live: `TF_DAEMON_ACCOUNT_ID=1724372757`
+  plus `TELEFRAME_PASSPORT_ENABLED=true` and `TELEFRAME_PASSPORT_ANONYMOUS_LOGIN=true`
+  in teleframe-app/.env.
+
+  **Acceptance:** `SELECT COUNT(*) FROM tf_messages` is non-zero after a bounded
+  backfill, with rows whose `message_id` matches ids Telegram actually returned.
+  A green cursor ledger with an empty `tf_messages` does NOT satisfy this — that is
+  exactly the state being fixed.
