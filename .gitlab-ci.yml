@@ -226,10 +226,22 @@ warm-live-host:
     # what has already been warmed — forgetting is what causes a double spend.
     TF_WARM_LEDGER: "$CI_PROJECT_DIR/.warm-ledger.json"
     TELEFRAME_WARM: "1"
+  # OFF. Not "off for now" -- off because of what it cost.
+  #
+  # Running this from the runner uses the SAME Telegram session the owner's live
+  # app uses, and Telegram invalidates a session used from two places at once
+  # (AUTH_KEY_DUPLICATED: "Concurrent usage of the current session from multiple
+  # connections was detected, the current session was invalidated by the server
+  # for security reasons"). Four CI runs left the stored session reading back as
+  # AUTH_KEY_UNREGISTERED. A warm lane that destroys the credential it is meant
+  # to verify is worse than no warm lane.
+  #
+  # The verification now runs LOCALLY, where the operator controls when it
+  # happens and nothing else is holding the session:
+  #     composer warm
+  # See the `warm` script in composer.json.
   rules:
-    - if: '$TELEFRAME_WARM == "1"'
-      when: manual
-      allow_failure: true
+    - when: never
   before_script:
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends git curl unzip libgmp-dev libzip-dev libpq-dev >/dev/null
     - docker-php-ext-install bcmath gmp zip pdo_pgsql sockets bcmath >/dev/null || true

@@ -92,7 +92,9 @@
             "@test",
             "@stan",
             "@smoke"
-        ]
+        ],
+        "warm": "@php bin/warm-live-host.php",
+        "e2e": "@php bin/test-e2e.php"
     },
     "archive": {
         "exclude": [
