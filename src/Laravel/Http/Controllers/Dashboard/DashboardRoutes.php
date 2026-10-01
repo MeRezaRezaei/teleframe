@@ -92,6 +92,11 @@ final class DashboardRoutes
             // the terminal the switch returns).
             $router->post('accounts/{id}/switch', [RelaySwitchController::class, 'store'])->whereNumber('id')->name('teleframe.accounts.switch');
 
+            // The `/tg` browser view: the relay-managed vault accounts as a chat list,
+            // with the account switch (above) in the middle. Server-rendered, no build
+            // step; the patched-client relay seam stays on `Route::telegramWeb()`.
+            $router->get('tg', [TgController::class, 'show'])->name('teleframe.tg');
+
             // Operations: recent + failed work (ingest strike ledger,
             // dead-letter stream, stream backlog) as JSON — the Horizon-style
             // failed-jobs view the package's own supervisor feeds.
