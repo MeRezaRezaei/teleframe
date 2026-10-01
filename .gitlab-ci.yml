@@ -296,19 +296,25 @@ opencode-read:
   extends: .opencode-agent
   stage: warm
   needs: []
-  variables:
-    OPENCODE_ALLOW_PIPELINE: "false"
+  environment:
+    name: agent-read
   rules:
     - if: '$OPENCODE_AGENT == "true" && $OPENCODE_ALLOW_PIPELINE == "true"'
   before_script:
     - !reference [.opencode-agent, before_script]
-    # Isolation proof. A reader that can see a write secret has lost its entire
-    # purpose, so it stops instead of continuing.
+    # Isolation proof, and it is about the WRITE TOKEN ONLY. Measured: asserting
+    # on OMNIROUTE_API_KEY too made the reader unauthenticated -- the LLM key is
+    # scoped to agent-write, so opencode died with "Authentication required" and
+    # the reader never read anything. A reader needs to be ABLE to think; what it
+    # must never hold is the ability to WRITE. So it gets its own read-scoped key
+    # (OMNIROUTE_API_KEY_READ, scope agent-read) and is proven to be blind to the
+    # GitLab write token, which stays scoped to agent-write alone.
     - |
-      for V in OMNIROUTE_API_KEY GITLAB_TOKEN; do
+      for V in GITLAB_TOKEN; do
         if [ -n "$(eval echo \$$V)" ]; then echo "FATAL: $V is in scope for the READER job"; exit 1; fi
       done
-      echo "isolation OK: no write secret in the reader environment"
+      test -n "${OMNIROUTE_API_KEY_READ:-}" || { echo "FATAL: the reader has no LLM credential"; exit 1; }
+      echo "isolation OK: no write token in the reader environment; read-scoped LLM key present"
   script:
     - |
       echo "commit under review: $CI_COMMIT_SHA"
@@ -316,7 +322,7 @@ opencode-read:
       git diff --stat HEAD^ HEAD 2>/dev/null || echo "(no parent diff available)"
     - |
       export HOME=/tmp/.opencode-home
-      printf '{"opencode-omniroute":{"type":"api","key":"%s"}}\n' "${OMNIROUTE_API_KEY:-}" > "$HOME/.local/share/opencode/auth.json"
+      printf '{"opencode-omniroute":{"type":"api","key":"%s"}}\n' "${OMNIROUTE_API_KEY_READ:-}" > "$HOME/.local/share/opencode/auth.json"
       opencode run --print-logs \
         "Read AGENTS.md in .opencode-ci first. You are the READER for commit $CI_COMMIT_SHA. \
          Decide whether this commit needs a WARM run against a real Telegram session, using the \
