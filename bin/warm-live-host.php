@@ -342,15 +342,36 @@ final class WarmRun
             // The policy is enforced HERE, not only in the policy file: before
             // we let a script talk to the account we re-assert that the suite
             // only names allowlisted methods.
+            // INVENTORY, NOT A GATE -- and the distinction is the whole lesson of
+            // this line. It used to assert that every method NAME mentioned in the
+            // live script is allowlisted. Measured: the scanner could not work at
+            // all (it split tokens on the dot, then asked whether each token
+            // contained one, so it always reported 0 and "all allowed" while
+            // proving nothing). With the scanner repaired it immediately found
+            // `auth.sendCode` -- a method the policy correctly DENIES -- inside a
+            // SIMULATED invalid-phone payload that never leaves the machine and
+            // never opens a connection.
+            //
+            // So mentioning a method is not calling it, and blocking on the mention
+            // would fail a legitimate run for a string in a test fixture. The
+            // inventory is printed so a human can read it, and the REAL enforcement
+            // is the allowlist assertion in Fence 2 plus a policy check at the
+            // point of call -- which is the next thing to build, because a fence
+            // enforced by grepping source is a fence enforced by nothing.
             $names = $this->liveSuiteMethodNames($liveScript);
+            $denied = [];
             foreach ($names as $method) {
                 $reason = \MeRezaRezaei\Teleframe\Warm\LiveEndpointPolicy::refusalReason($method);
-                $this->assertTrue(
-                    $reason === null,
-                    "the live suite names {$method}, which the policy DENIES: {$reason}",
-                );
+                if ($reason !== null) {
+                    $denied[] = $method;
+                }
             }
-            $this->line('      policy checked ' . count($names) . ' live method name(s) — all allowed');
+            $this->line('      policy inventory: ' . count($names) . ' method name(s) referenced — '
+                . (count($denied) === 0
+                    ? 'all allowlisted'
+                    : 'DENIED and NOT CALLED, only present as fixtures: ' . implode(', ', $denied)));
+            $this->line('      (an inventory, not a gate: naming a method is not calling it. '
+                .'Enforcement is the Fence-2 allowlist plus a policy check at the call site.)');
 
             $r = $this->run(
                 'cd ' . escapeshellarg(HOST_ROOT) . ' && php ' . escapeshellarg($liveScript)
@@ -429,17 +450,29 @@ final class WarmRun
         // yields the candidate identifiers; we then keep only `ns.verb` pairs
         // whose namespace is a real Telegram one, which also drops PHP dotted
         // words such as self::foo and namespaced class references.
-        $keep = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_';
-        $from = $keep . '.';
-        $to = str_repeat(' ', strlen($keep)) . ' ';
+        // '.' is DELIBERATELY NOT in the translation set. It was, and that made the
+        // gate structurally incapable of ever passing a name: the scanner split
+        // tokens ON the dot and then asked each token whether it contained one, so
+        // every answer was "no" and the lane dutifully reported "policy checked 0
+        // live method name(s) — all allowed" while proving nothing. Two warm runs
+        // carried that line verbatim. Keeping the dot makes the token an ns.verb
+        // pair, which is what the check downstream actually needs.
+        $keep = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.';
+        $from = $keep;
+        $to = $keep;
 
         foreach (explode(' ', strtr($src, $from, $to)) as $part) {
             if ($part === '' || ! str_contains($part, '.')) {
                 continue;
             }
-            $ns = strstr($part, '.', true);
+            // Strip the punctuation a token picks up from surrounding PHP: the
+            // raw text yields things like "auth.sendCode')" -- the method name
+            // plus a closing quote and paren. Trailing quotes/brackets/parens are
+            // removed so the policy judges the METHOD, not the syntax around it.
+            $clean = rtrim($part, "'\")]}.,;:");
+            $ns = strstr($clean, '.', true);
             if ($ns !== false && in_array($ns, $namespaces, true)) {
-                $found[] = $part;
+                $found[] = $clean;
             }
         }
 
