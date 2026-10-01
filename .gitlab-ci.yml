@@ -288,6 +288,51 @@ pg-tests:
   script:
     - composer validate --strict --no-check-publish
     - composer install --no-interaction --prefer-dist
+    # ── FENCE: WAIT FOR POSTGRES TO ACCEPT CONNECTIONS ──────────────────────
+    # Measured failure, pipeline 968 (commit 2c5e82e3): 11 tests, 0 assertions,
+    # 11 errors, every one of them
+    #     SQLSTATE[08006] connection to server at "postgres" (172.17.0.7),
+    #     port 5432 failed: Connection refused
+    # on BOTH IPv4 and the IPv6 address. The container had an IP and a port, so
+    # the service was scheduled and reachable — it simply was not listening yet.
+    # `docker-php-ext-install pdo_pgsql` above takes tens of seconds, and GitLab
+    # considers a service "ready" when its container starts, not when its
+    # postmaster accepts TCP. The suite therefore races initialisation, and
+    # pipeline 957 had passed 90 seconds earlier on the same code.
+    #
+    # A gate that flips on how fast a container boots is not a gate, it is a
+    # coin. This is the same shape as the CI failures this file already records
+    # (apt running out of disk, an unsigned Debian repo) except that this one is
+    # ours rather than the runner's, so it is ours to fix.
+    #
+    # The check is a real connection attempt, not a port probe: postgres can hold
+    # the port open while initialising the data directory, and only a successful
+    # authenticated connection proves it can serve these tests. Bounded at 60s,
+    # which is generous for a warm volume and short enough to fail visibly.
+    - |
+      php -r '
+        $deadline = time() + 60;
+        $dsn = sprintf("pgsql:host=%s;port=%s;dbname=%s",
+            getenv("TELEFRAME_PG_HOST"), getenv("TELEFRAME_PG_PORT"), getenv("TELEFRAME_PG_DATABASE"));
+        $attempt = 0;
+        while (time() < $deadline) {
+            $attempt++;
+            try {
+                new PDO($dsn, getenv("TELEFRAME_PG_USER"), getenv("TELEFRAME_PG_PASSWORD"),
+                    [PDO::ATTR_TIMEOUT => 3, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+                echo "postgres ready after {$attempt} attempt(s)\n";
+                exit(0);
+            } catch (Throwable $e) {
+                fwrite(STDERR, "  attempt {$attempt}: not ready yet\n");
+                sleep(2);
+            }
+        }
+        fwrite(STDERR, "FATAL: postgres never became ready within 60s.\n");
+        fwrite(STDERR, "The service container started but never accepted an authenticated\n");
+        fwrite(STDERR, "connection. That is a service/runner problem, not a package failure --\n");
+        fwrite(STDERR, "no test was executed.\n");
+        exit(1);
+      '
     - vendor/bin/phpunit tests/Pg
 # ─────────────────────────────────────────────────────────────────────────────
 # THE WARM LANE — the only job that touches the REAL Telegram session.
