@@ -19,10 +19,37 @@ use MeRezaRezaei\Teleframe\Laravel\Services\TeleframeClient;
 use MeRezaRezaei\Teleframe\Core\Types\InputUser;
 
 $env = file_exists(__DIR__ . '/../.env') ? parse_ini_file(__DIR__ . '/../.env') : [];
-$session = $env['TELEGRAM_USER_SESSION'] ?? getenv('TELEGRAM_USER_SESSION');
-$apiId = (int)($env['TELEGRAM_API_ID'] ?? getenv('TG_API_ID') ?: 0);
-$apiHash = (string)($env['TELEGRAM_API_HASH'] ?? getenv('TG_API_HASH') ?: '');
-$botToken = $env['TELEGRAM_BOT_TOKEN'] ?? getenv('TELEGRAM_BOT_TOKEN');
+
+// Each credential is looked up under ITS OWN name first, and only then under the
+// historical TG_* alias. The bug this replaces read TELEGRAM_API_ID out of the
+// .env but fell back to getenv('TG_API_ID') -- a DIFFERENT name -- so the api id
+// silently resolved to 0 in any environment that supplies the documented
+// TELEGRAM_API_ID, while the hash (which did use its own name) resolved fine. The
+// visible symptom was every MTProto call dying with "Telegram API ID and API Hash
+// are required", which reads like a configuration problem and is in fact a
+// misspelled fallback. Two warm runs failed on it before it was found here.
+$resolve = static function (array $env, string $name, string $alias = ''): string {
+    if (isset($env[$name]) && $env[$name] !== '') {
+        return (string) $env[$name];
+    }
+    $fromEnv = getenv($name);
+    if ($fromEnv !== false && $fromEnv !== '') {
+        return $fromEnv;
+    }
+    if ($alias !== '') {
+        $aliasValue = getenv($alias);
+        if ($aliasValue !== false && $aliasValue !== '') {
+            return $aliasValue;
+        }
+    }
+
+    return '';
+};
+
+$session = $resolve($env, 'TELEGRAM_USER_SESSION');
+$apiId = (int) $resolve($env, 'TELEGRAM_API_ID', 'TG_API_ID');
+$apiHash = $resolve($env, 'TELEGRAM_API_HASH', 'TG_API_HASH');
+$botToken = $resolve($env, 'TELEGRAM_BOT_TOKEN');
 
 echo "=======================================================\n";
 echo " Teleframe Low-Level End-to-End Live Verification\n";
