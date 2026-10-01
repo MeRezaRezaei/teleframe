@@ -830,7 +830,7 @@ mirror-github:
       # from a job that did the work. Measured in alpine:3.20 before this change:
       # exit 0, no output. The guard uses ${VAR:-} and that alone is sufficient.
       set -e
-      if [ -z "${TF_MIRROR_SSH_KEY:-}" ]; then
+      if [ -z "${TF_MIRROR_SSH_KEY_ENV:-}" ]; then
         echo "MIRROR SKIPPED: no deploy key in the mirror-github environment."
         echo "GitLab is unaffected; GitHub will drift until a key is registered."
         exit 0
@@ -855,7 +855,7 @@ mirror-github:
       # form is unusable, fail with the ACTUAL error instead of "Permission
       # denied", which is what a key-format problem looks like from the far side
       # and is actively misleading when diagnosing it.
-      printf '%s\n' "$TF_MIRROR_SSH_KEY" > /root/.ssh/id_ed25519
+      printf '%s\n' "$TF_MIRROR_SSH_KEY_ENV" > /root/.ssh/id_ed25519
       chmod 600 /root/.ssh/id_ed25519
       if ! ssh-keygen -y -f /root/.ssh/id_ed25519 >/dev/null 2>/tmp/keyerr; then
         echo "FATAL: the deploy key did not arrive intact. ssh-keygen says:"
