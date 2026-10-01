@@ -797,7 +797,26 @@ mirror-github:
   # Bounded: a push that hangs is a stuck runner holding a credential helper
   # that carries a write token. 10m is far more than a fast-forward needs.
   timeout: 10m
-  image: alpine/git:latest
+  # NOT alpine/git:latest. Measured on pipelines 989 and 996: that image's git is
+  # broken for command-line use on this runner. Even `git --version` fails with
+  #     git: 'sh' is not a git command. See 'git --help'.
+  # before this job's first line runs, so nothing in the script — not even the
+  # "no token configured, skipping" message — ever executed, and the job failed
+  # on a missing optional feature. Verified by running the image directly:
+  # `docker run --rm alpine/git:latest sh -c 'git --version'` reproduces it.
+  # The error names `sh` because that build dispatches through a shell it cannot
+  # find on its own PATH; swapping the credential helper (also tried) does not
+  # help, because the failure is in git itself.
+  #
+  # Plain alpine with git installed is proven working end to end in a container:
+  # git 2.45.4, the helper script installed and answering both of git's prompts,
+  # credential.helper set, read back, unset, and the helper removed.
+  image:
+    name: alpine:3.20
+    entrypoint: [""]
+  before_script:
+    - apk add --no-cache git >/dev/null
+    - git --version
   environment:
     name: mirror-github
   rules:
