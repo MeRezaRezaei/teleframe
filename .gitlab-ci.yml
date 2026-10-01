@@ -804,8 +804,15 @@ mirror-github:
     # Pushes to main only. A branch or MR pipeline must never publish, or a
     # topic branch would overwrite main on the public copy.
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"'
-  before_script:
+  # ONE script block, not a before_script plus a script. Pipeline 989 proved the
+  # two-part form unreliable here: the `exit 0` in before_script ended the job
+  # before the token check could report anything, so the skip message never
+  # printed and the credential step ran regardless of whether a token existed.
+  # A single guarded block makes the ordering explicit and lets `exit 0` mean
+  # exactly one thing: this job is finished, successfully, having done nothing.
+  script:
     - |
+      set -eu
       if [ -z "${GITHUB_PUSH_TOKEN:-}" ]; then
         echo "MIRROR SKIPPED: GITHUB_PUSH_TOKEN is not set in the mirror-github environment."
         echo "Create a fine-grained PAT (contents:write on this repo) and register it as a"
@@ -813,21 +820,32 @@ mirror-github:
         echo "drift until this is done."
         exit 0
       fi
-  script:
-    # The token is passed as a credential helper, never interpolated into a URL
-    # or echoed. A URL-embedded token lands in the remote config, in `git remote
-    # -v` output, and in any error message the push prints.
-    - |
-      git config --global credential.helper '!f() { echo username=x-access-token; echo "password=$GITHUB_PUSH_TOKEN"; }; f'
+      echo "token present (${#GITHUB_PUSH_TOKEN} chars — value never printed)"
+
+      # The token goes through a PATH-resolved credential helper, never into a
+      # URL and never echoed. A URL-embedded token lands in the remote config,
+      # in `git remote -v`, and in any error the push prints.
+      #
+      # A helper script WITHOUT git's `!` prefix, because the `!` form is run
+      # through `sh -c` and this job's alpine/git image cannot resolve `sh` for
+      # that: pipeline 989 died with `git: 'sh' is not a git command`, in the
+      # script block AND again in after_script, so the cleanup could not run
+      # either. A plain helper name is executed directly, with no shell.
+      printf '#!/bin/sh\ncase "$1" in\n  *sername*) printf "x-access-token\\n" ;;\n  *assword*) printf "%%s\\n" "$GITHUB_PUSH_TOKEN" ;;\nesac\n' \
+        > /usr/local/bin/gh-credential
+      chmod +x /usr/local/bin/gh-credential
+      git config --global credential.helper gh-credential
       git remote add github "https://github.com/MeRezaRezaei/teleframe.git" 2>/dev/null || \
         git remote set-url github "https://github.com/MeRezaRezaei/teleframe.git"
-    # Idempotent and force-safe. `--force-with-lease` is not used: this is a
-    # linear fast-forward of one branch, and if GitHub has moved independently
-    # the push simply fails, which is the correct outcome — silently reconciling
-    # two histories on a public repo is how a mirror destroys a repository.
-    - git push github "HEAD:refs/heads/${CI_DEFAULT_BRANCH}"
-    - |
+
+      # A linear fast-forward of one branch. No --force and no --force-with-lease:
+      # if GitHub has moved independently this push simply fails, which is the
+      # correct outcome. Silently reconciling two histories on a public repo is
+      # how a mirror destroys a repository.
+      git push github "HEAD:refs/heads/${CI_DEFAULT_BRANCH}"
       echo "mirrored ${CI_COMMIT_SHA} to GitHub ${CI_DEFAULT_BRANCH}"
   after_script:
-    # Drop the helper so the token cannot outlive the job in any shell or cache.
+    # Drop the helper and the remote so a write credential cannot outlive the job
+    # in the runner's git config, and the token-bearing helper is not left behind.
     - git config --global --unset-all credential.helper || true
+    - rm -f /usr/local/bin/gh-credential || true
