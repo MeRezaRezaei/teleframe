@@ -22,6 +22,10 @@ stages:
   # themselves so it cannot be attached to a single gate and forgotten when a
   # new gate is added.
   - agent-verify
+  # The mirror runs LAST, after everything including the verifier: a green
+  # pipeline should publish, and nothing should be published while a gate is
+  # still red.
+  - mirror
 
 # push + MR run the ordinary gates. schedule/api/web are ADDED (not replaced) so
 # a nightly pipeline runs the warm lane against the real session -- before this,
@@ -624,3 +628,73 @@ opencode-verify:
     paths:
       - verifier-report.txt
     expire_in: 30 days
+
+# ─────────────────────────────────────────────────────────────────────────────
+# THE MIRROR — GitLab is the source of truth, GitHub is a copy.
+#
+# GitHub Actions was switched off on 2026-09-25 (billing blocked runners), which
+# left GitLab as the only place anything ran. But the package's public face is
+# GitHub: that is where it is installed from and where tags are cut. So the two
+# had to stop drifting, and they HAD been drifting — at the time this job was
+# written GitHub was 12 commits behind, including every fix to the pipeline
+# itself. A mirror that exists only in the file is not a mirror.
+#
+# WHY IT IS LAST, AND WHY IT NEEDS THE PIPELINE GREEN. Publishing is the one
+# irreversible thing this pipeline does, so it is deliberately the thing most
+# constrained. It runs in its own `mirror` stage AFTER every gate including the
+# verifier, and GitLab only creates the job when the pipeline has no failure, so
+# a red commit cannot reach GitHub. Mirroring red commits would make the public
+# copy worse, not better.
+#
+# WHY THE CREDENTIAL IS SCOPED, NOT GLOBAL. `GITHUB_PUSH_TOKEN` lives in the
+# `mirror-github` environment ONLY. It is deliberately invisible to the cold
+# gates, to opencode-read, and to opencode-verify — three of which run agents
+# with a model that can execute shell commands. A publish token in the same
+# environment as a code-reading agent is a credential one prompt injection away
+# from an attacker, and the whole point of the read/verify isolation proof
+# already in this file is that an agent cannot see a write credential. The
+# mirror keeps that property rather than quietly breaking it for convenience.
+#
+# The token is a FINE-GRAINED PAT with `contents: write` on this repo and
+# nothing else. Create it at GitHub → Settings → Developer settings → Personal
+# access tokens → Fine-grained tokens, then register it in GitLab as a MASKED
+# variable scoped to the `mirror-github` environment. Until that exists this job
+# SKIPS ITSELF with an explanatory message rather than failing the pipeline —
+# an unconfigured mirror is a missing feature, not a broken build, and it must
+# not be able to red the pipeline that publishes it.
+mirror-github:
+  stage: mirror
+  image: alpine/git:latest
+  environment:
+    name: mirror-github
+  rules:
+    # Pushes to main only. A branch or MR pipeline must never publish, or a
+    # topic branch would overwrite main on the public copy.
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"'
+  before_script:
+    - |
+      if [ -z "${GITHUB_PUSH_TOKEN:-}" ]; then
+        echo "MIRROR SKIPPED: GITHUB_PUSH_TOKEN is not set in the mirror-github environment."
+        echo "Create a fine-grained PAT (contents:write on this repo) and register it as a"
+        echo "MASKED variable scoped to 'mirror-github'. GitLab is unaffected; GitHub will"
+        echo "drift until this is done."
+        exit 0
+      fi
+  script:
+    # The token is passed as a credential helper, never interpolated into a URL
+    # or echoed. A URL-embedded token lands in the remote config, in `git remote
+    # -v` output, and in any error message the push prints.
+    - |
+      git config --global credential.helper '!f() { echo username=x-access-token; echo "password=$GITHUB_PUSH_TOKEN"; }; f'
+      git remote add github "https://github.com/MeRezaRezaei/teleframe.git" 2>/dev/null || \
+        git remote set-url github "https://github.com/MeRezaRezaei/teleframe.git"
+    # Idempotent and force-safe. `--force-with-lease` is not used: this is a
+    # linear fast-forward of one branch, and if GitHub has moved independently
+    # the push simply fails, which is the correct outcome — silently reconciling
+    # two histories on a public repo is how a mirror destroys a repository.
+    - git push github "HEAD:refs/heads/${CI_DEFAULT_BRANCH}"
+    - |
+      echo "mirrored ${CI_COMMIT_SHA} to GitHub ${CI_DEFAULT_BRANCH}"
+  after_script:
+    # Drop the helper so the token cannot outlive the job in any shell or cache.
+    - git config --global --unset-all credential.helper || true
