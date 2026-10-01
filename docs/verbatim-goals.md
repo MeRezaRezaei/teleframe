@@ -3735,3 +3735,40 @@ The probe was also **correct** on the Goal J lane, which sat at `status: running
 - **`UpdateIngestor::writeUpdate` still collapses every standalone `update*` onto `(account_id, 0, 0)`** and purges the prior occupant's facts. This is the structural reason `TfUpdate` has no identity, and it is the real fix for Goal I — the dispatcher fix declines to dedupe rather than deduping wrongly.
 - **Prefix-scoped `S3GatewayContract::list()`** — measured at 55.6 ms per call with 50k objects in the bucket, which is the SHIPPED configuration since the backup tier shares the hot cache's binding.
 - **The generation high-water mark is not durable** and the tripwire does not fire in-process on an equal-generation rollback.
+
+## Cycle — Passport hot test: the live run exists, and it needs a bot (2026-10-01)
+
+- [ ] **Complete the live Passport run against a real bot from the owner's dedicated
+      Telegram account.** Operator, verbatim: *"you should have used one of bots in my
+      dedicated telegram account for this work to make sure passport is working since
+      i am going to use this passport in a lot of my apps and it must work
+      flawlessly."*
+  - **The live run already happened and is recorded** —
+    `docs/evidence/passport-hot-test-2026-10-01.md`. `GET /api/passport/start` with a
+    real Sanctum token returns **HTTP 200 and a live one-time nonce** (900s, and a
+    second call mints a different one). This is the FIRST live passport run in the
+    project's history, so V1.5's standing claim *"no live run has EVER existed"* is
+    now false for the start/attach path.
+  - **What blocks completion is an INPUT, not code.** The live response carries
+    `"bot_id":0` and `"telegram_url":null`. `PassportConfig::botId()` returns
+    `config['bot_id'] ?? 0`. Passport is a BOT feature: Telegram's `requestPassport`
+    carries a `bot_id`, and with none there is no `telegram.org` URL to send the user
+    to, so the flow cannot be completed by any test.
+  - **Nothing in the app supplies one.** `telegram_accounts` has 0 rows; the app's
+    `.env` has no `TELEGRAM_BOT_TOKEN` and no `TELEGRAM_BOT_API_ID`/`_HASH`; the
+    package's `BotMap` only wraps bots that are already registered with a
+    `BotClient`. **Telegram has no API to list the bots an account owns** — bots are
+    created via @BotFather and their token is issued once, to the creator. So this
+    cannot be discovered programmatically and must come from the operator.
+  - **Acceptance when the bot exists:** register it (`TELEGRAM_BOT_TOKEN`, or a
+    `telegram_accounts` row of `type = bot`), set `teleframe.passport.bot_id` and
+    `bot_username`, then re-run the same Dusk suite and confirm `telegram_url` is a
+    real `https://telegram.org/?start=...` link, that the browser follows it, and that
+    Telegram returns an authorization form. A human must accept the terms, so the
+    assertion is "the redirect is issued and Telegram answers", not "a login
+    completed".
+  - **Still open regardless of the bot:** the DOCUMENT surface is unimplemented —
+    `front_side`/`reverse_side`/`selfie`/`translation`/`files` are reached and
+    counted but never downloaded via `getFile`, `SecureData.data` is never decrypted,
+    and there is no `setPassportDataErrors`. For a package the operator intends to
+    use Passport in across many apps, that is the honest "not flawless" remainder.
