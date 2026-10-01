@@ -3,6 +3,17 @@
     "version": 1,
     "warmed": [
         {
+            "sha": "2c7e63480ddb2a41ef43c9b42f5708485760fde5",
+            "result": "passed",
+            "at": "2026-10-01T10:23:56+00:00",
+            "surface": [
+                "bin/test-e2e.php",
+                "host-install",
+                "live-policy"
+            ],
+            "note": null
+        },
+        {
             "sha": "a4893a3131b56e33ccddba3ad9cf4c50d1b0aa8c",
             "result": "passed",
             "at": "2026-10-01T10:20:15+00:00",
