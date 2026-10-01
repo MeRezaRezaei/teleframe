@@ -34,3 +34,38 @@ prematurely. The schema is the mechanism that PROVES integrity — a full mirror
 NF5 means any foreign key that fails during ingest is a clue that the ingest path
 is wrong, which is the whole point of building it that way first. Decreasing the
 level afterwards is the *plan*, not a retreat from it.
+
+## The version model, and a second correction from the operator
+
+Later the same day, correcting the agent's own framing:
+
+> the web is not v 3 we have v1 and we want to relase v2 the v2 full requiremets
+> are inside verbatims
+
+**There are only two versions in this project, and v3 is not one of them.** The
+agent had said "the official view belongs to version two, and v2 behaviour is
+current in this app", implying a third version existed beyond it. It does not.
+Verified rather than assumed: `grep -rniE "\bv3\b|version three" docs/` returns
+only an unrelated subagent audit filename (`V3 verbatim QC audit`) and no version
+statement anywhere in the project.
+
+The real model, in the operator's words:
+
+- **v1 is the six-capability "Version One readiness" set**, recorded in
+  `docs/verbatim-goals.md` under *"ok i am going to add another verbatim for now
+  i need a version of this package to be ready and it must only have these things
+  that i am about to say and they are"*. Six rows, V1.1 through V1.6:
+  notification/logger core, Telegram as permanent backup storage, Laravel DB
+  auto-dump + hash backup, mtproto-all, Telegram Passport, and the bot/user app
+  framework. The verbatim that scopes it: *"i want the package verson one to be
+  ready as soon as posible"*.
+- **The official Telegram Web view is v2**, and is blocked in v1 by the
+  `TELEGRAM_WEB_ENABLED` flag. It is the first thing v2 turns on, not a v3 item.
+- **v2's full requirements are the six capabilities, completed.** That is what
+  "release v2" means: not a new feature list, but the v1 set finished — most of
+  which is currently capped on evidence that no live Telegram run has yet
+  produced.
+
+So the sequencing the operator is holding is: finish the six capabilities with
+real evidence, and the official view unlocks as part of that release rather than
+before it.
