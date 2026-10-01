@@ -143,23 +143,47 @@ fi
 printf 'warm-local: session loaded (%d bytes decoded — value never printed)\n' "${#TELEGRAM_USER_SESSION}"
 printf 'warm-local: ledger %s\n' "$LEDGER"
 
-# THE COMMIT UNDER TEST, captured BEFORE anything can move HEAD.
+# THE COMMIT UNDER TEST — resolved to the nearest commit that is not
+# ledger-only, BEFORE anything can move HEAD.
 #
-# This exists because of a defect that quietly disarmed Fence 1. The lane keys
-# its "already warmed" check on the full 40-char SHA of the current HEAD, and the
-# ledger used to be committed immediately afterwards. Committing moves HEAD, so
-# the NEXT run was always looking at a brand-new SHA that the ledger had never
-# seen, and the fence therefore never fired. Measured: three consecutive runs,
-# three ledger commits, zero refusals — the guard the owner asked for ("we don't
-# want to do one warm twice... preventing the real session from being destroyed")
-# was structurally unreachable, while looking entirely present in the code.
+# This exists because of a defect that quietly disarmed Fence 1 twice. The lane
+# keys its "already warmed" check on a full 40-char SHA, and recording a warm run
+# COMMITS the ledger — which moves HEAD. So the next run looked at a brand-new
+# SHA the ledger had never seen, and the fence never fired. Measured: two
+# consecutive runs on IDENTICAL code (the commits differ only in .warm-ledger.json)
+# each performed a full warm run and each re-spent quota against the real account.
+# The guard the owner asked for — "we don't want to do one warm twice...
+# preventing the real session from being destroyed" — was present in the code,
+# visible in the comments, and unreachable in fact.
 #
-# The target is captured here, once, and it is the commit the lane will warm. The
-# ledger entry therefore names the commit that was actually tested rather than
-# whichever commit happened to be checked out when the record was written.
+# Pinning the SHA (the first attempt) is necessary but NOT sufficient: it stops
+# the ledger entry from naming the wrong commit, yet the run AFTER the ledger
+# commit still starts from the new HEAD. So the target is walked back over any
+# commit whose only change is the ledger itself. Those commits carry no code, so
+# the code they point at is exactly the code that was already warmed — which is
+# precisely the situation the fence exists to catch.
+#
+# `git log --format=%H` is walked newest-first, stopping at the first commit that
+# touched anything other than the ledger.
+resolve_target_sha() {
+    local sha changed
+    for sha in $(git log --format=%H -n 50); do
+        changed="$(git show --pretty=format: --name-only "$sha" 2>/dev/null \
+                    | grep -v '^[[:space:]]*$' | grep -vxF '.warm-ledger.json' || true)"
+        if [ -n "$changed" ]; then
+            printf '%s' "$sha"
+            return 0
+        fi
+    done
+    git rev-parse HEAD
+}
+
 cd "$PACKAGE_ROOT" || die "cannot cd to package root" 4
-WARM_TARGET_SHA="$(git rev-parse HEAD)"
+WARM_TARGET_SHA="$(resolve_target_sha)"
 printf 'warm-local: commit under test %s\n' "$WARM_TARGET_SHA"
+if [ "$WARM_TARGET_SHA" != "$(git rev-parse HEAD)" ]; then
+    printf 'warm-local: HEAD is a ledger-only commit; the code under test is the commit above\n'
+fi
 
 # Mismatch 3 — the lane writes the ledger; commit it so Fence 1 survives.
 #
