@@ -119,4 +119,94 @@ final class TfMessage extends TfMirrorModel
     {
         return $this->hasOne(TfMessageSuggestedPost::class, 'id', 'id');
     }
+
+    public function replyMarkupRows(): HasMany
+    {
+        return $this->hasMany(TfMessageReplyMarkupRows::class, 'id', 'id');
+    }
+
+    public function guestchatViaFrom(): HasOne
+    {
+        return $this->hasOne(TfMessageGuestchatViaFrom::class, 'id', 'id');
+    }
+
+    public function restrictionReasons(): HasMany
+    {
+        return $this->hasMany(TfMessageRestrictionReason::class, 'id', 'id');
+    }
+
+    public function richMessage(): HasOne
+    {
+        return $this->hasOne(TfMessageRichMessage::class, 'id', 'id');
+    }
+
+    public function editDate(): HasOne
+    {
+        return $this->hasOne(TfMessageEditDate::class, 'id', 'id');
+    }
+
+    public function effect(): HasOne
+    {
+        return $this->hasOne(TfMessageEffect::class, 'id', 'id');
+    }
+
+    public function fromBoostsApplied(): HasOne
+    {
+        return $this->hasOne(TfMessageFromBoostsApplied::class, 'id', 'id');
+    }
+
+    public function fromRank(): HasOne
+    {
+        return $this->hasOne(TfMessageFromRank::class, 'id', 'id');
+    }
+
+    public function groupedId(): HasOne
+    {
+        return $this->hasOne(TfMessageGroupedId::class, 'id', 'id');
+    }
+
+    public function paidMessageStars(): HasOne
+    {
+        return $this->hasOne(TfMessagePaidMessageStars::class, 'id', 'id');
+    }
+
+    public function postAuthor(): HasOne
+    {
+        return $this->hasOne(TfMessagePostAuthor::class, 'id', 'id');
+    }
+
+    public function quickReplyShortcutId(): HasOne
+    {
+        return $this->hasOne(TfMessageQuickReplyShortcutId::class, 'id', 'id');
+    }
+
+    public function reportDeliveryUntilDate(): HasOne
+    {
+        return $this->hasOne(TfMessageReportDeliveryUntilDate::class, 'id', 'id');
+    }
+
+    public function scheduleRepeatPeriod(): HasOne
+    {
+        return $this->hasOne(TfMessageScheduleRepeatPeriod::class, 'id', 'id');
+    }
+
+    public function summaryFromLanguage(): HasOne
+    {
+        return $this->hasOne(TfMessageSummaryFromLanguage::class, 'id', 'id');
+    }
+
+    public function ttlPeriod(): HasOne
+    {
+        return $this->hasOne(TfMessageTtlPeriod::class, 'id', 'id');
+    }
+
+    public function viaBotId(): HasOne
+    {
+        return $this->hasOne(TfMessageViaBotId::class, 'id', 'id');
+    }
+
+    public function viaBusinessBotId(): HasOne
+    {
+        return $this->hasOne(TfMessageViaBusinessBotId::class, 'id', 'id');
+    }
 }

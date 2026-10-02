@@ -68,4 +68,9 @@ final class TfMessageService extends TfMirrorModel
     {
         return $this->hasOne(TfMessageServiceTtlPeriod::class, 'id', 'id');
     }
+
+    public function savedPeer(): HasOne
+    {
+        return $this->hasOne(TfMessageServiceSavedPeerId::class, 'id', 'id');
+    }
 }
