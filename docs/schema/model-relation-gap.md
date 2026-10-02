@@ -327,47 +327,45 @@ will produce orphans in 32 tables with no error.
 
 ### 5a. Declared companion tables with no Eloquent model
 
-**19 message-domain tables have no model.** Verified by direct file existence check
-(`/home/me/Documents/projects/teleframe/src/Teleframe/Mirror/Models/<Class>.php`):
+**CORRECTION (2026-10-01). The figure "19 message-domain tables have no model" is
+stale and is withdrawn.** A lane dispatched to build the first missing model found
+`TfMessageFromId` already existed, committed in `1e113af5` ("feat(messages):
+hand-authored NF5 mirror surface for the messages domain (Task 3)").
 
-| companion table | expected class | queries it unblocks |
+A SECOND correction, to my own first correction: I initially wrote that the "142 call
+sites" figure was also stale. That was a misreading on my part. **142 is the
+`belongsTo(` count across `src/Teleframe/Mirror/Models/` — verified: exactly 142
+occurrences — not a count of `TfMessageFromId` references.** Only 3 files reference
+`TfMessageFromId`, and one of those is its own definition. §5b's "284 relations /
+142 `belongsTo`" figures are therefore CORRECT and stand. The error was in
+conflating two different numbers while trying to correct a third.
+
+**The real number, measured across the whole domain rather than the messages slice:**
+
+| measure | count | how |
 |---|---|---|
-| `tf_messages_reply_markup_rows` | `TfMessageReplyMarkupRows` | button layout render; **1** — and it is a structural blocker (§3 row 17) |
-| `tf_messages_reply_markup_rows_buttons` | `TfMessageReplyMarkupRowsButtons` | button click target, `url`/`data`/`callback_data`; **1** |
-| `tf_messages_from_boosts_applied` | `TfMessageFromBoostsApplied` | boost-sent indicator; **1** |
-| `tf_messages_from_rank` | `TfMessageFromRank` | admin rank badge; **1** |
-| `tf_messages_via_bot_id` | `TfMessageViaBotId` | "sent via @bot" attribution; **1** |
-| `tf_messages_via_business_bot_id` | `TfMessageViaBusinessBotId` | business-bot attribution; **1** |
-| `tf_messages_guestchat_via_from` | `TfMessageGuestchatViaFrom` | guest-chat invite origin; **1** |
-| `tf_messages_edit_date` | `TfMessageEditDate` | "edited at"; **1** |
-| `tf_messages_post_author` | `TfMessagePostAuthor` | signed-post author; **1** |
-| `tf_messages_grouped_id` | `TfMessageGroupedId` | album grouping; **1** |
-| `tf_messages_ttl_period` | `TfMessageTtlPeriod` | self-destruct timer; **1** |
-| `tf_messages_quick_reply_shortcut_id` | `TfMessageQuickReplyShortcutId` | shortcut resolution; **1** |
-| `tf_messages_effect` | `TfMessageEffect` | message effect; **1** |
-| `tf_messages_report_delivery_until_date` | `TfMessageReportDeliveryUntilDate` | delivery state; **1** |
-| `tf_messages_paid_message_stars` | `TfMessagePaidMessageStars` | paid-message badge; **1** |
-| `tf_messages_schedule_repeat_period` | `TfMessageScheduleRepeatPeriod` | repeating post; **1** |
-| `tf_messages_summary_from_language` | `TfMessageSummaryFromLanguage` | translation summary; **1** |
-| `tf_messages_restriction_reason` | `TfMessageRestrictionReason` | per-reason restriction list; **1** |
-| `tf_messages_service_saved_peer_id` | `TfMessageServiceSavedPeerId` | service-message saved peer; **1** |
+| `tf_*` tables declared in `src/Laravel/Migrations/` | **264** | `Schema::create('tf_…')` across all migrations |
+| Mirror models on disk | **218** | files in `src/Teleframe/Mirror/Models/` |
+| of those, tables a model actually binds via `$table` | **217** | resolved per model file |
+| **declared tables with NO model** | **47** | set difference |
 
-**Recommended order, by queries unblocked per unit of work:**
+So the gap is **47 tables, not 19** — and the earlier figure was not merely stale but
+scoped to a slice, which made it read as a total. That is the exact error this
+project's own goals file warns about: a partial measurement presented as a complete
+one. The first 10 of the 47 are all `tf_dialog_filters*` and `tf_accounts`.
 
-1. **`tf_messages_reply_markup_rows` + `_buttons`** (2 models). Highest value by a wide
-   margin: the only *structural* defect in the list (§3 row 17), they are the only
-   **two-level nested** tables in the schema and therefore the only place a relation needs
-   `position` **and** `parent_position`, and they are entirely unqueryable today.
-2. **`tf_messages_from_boosts_applied` + `_from_rank`** (2 models). Both hang off the
-   `from` peer — the same peer as `tf_messages_from_id`, so the author-facing read path
-   (§3 row 1) gains two fields per query instead of three.
-3. **The remaining 15**, in any order. Each is a single `hasOne` on an existing `TfMessage`
-   and mechanically identical.
+Two consequences the models stage must respect:
 
-**Do not** generate these as 19 independent classes. They are 3 shapes repeated:
-`(account_id, id)`, `(account_id, id, position)`, and — for the buttons table alone —
-`(account_id, id, position)` **plus an out-of-PK `parent_position`**. Generate from the
-migration column sets and add the missing `parent_position` to the buttons PK first.
+1. **Do not rebuild what exists.** 217 tables are already bound. A build list
+   generated from the old figure would have re-created `TfMessageFromId` and hit a
+   fatal redeclare.
+2. **The build list must be regenerated from the real 47**, not patched from the old
+   19. `docs/schema/model-build-order.md` is the place that list is made.
+
+Also recorded: `tf_messages_from_id` has 4 columns and **no FK** to `tf_messages`,
+while `tf_messages_media` and `tf_messages_entities` do get one
+(`2026_09_14_299999_create_tf_foreign_keys.php:47,54`). The messages domain declares
+zero inline child FKs of its own.
 
 ### 5b. Relations that must be added (the real gap)
 
