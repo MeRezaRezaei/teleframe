@@ -64,6 +64,16 @@ final class BackfillCommand extends Command
     public const CURSOR_STORE_KEY = 'teleclient.backfill.cursor-store';
 
     /**
+     * The NAMED reason a bare `--peer=<id>` is refused, and the string the
+     * operator greps for. It exists because the alternative was silent: the
+     * bare id reached `messages.getHistory` with no access_hash, Telegram
+     * answered CHANNEL_INVALID/USER_ID_INVALID, and every such run reported
+     * the same opaque `fetch_failed` — so a run that could never have
+     * succeeded looked identical to a run that hit a rate limit.
+     */
+    public const PEER_UNRESOLVED = 'peer_without_access_hash';
+
+    /**
      * The ACCOUNT-SCOPED collection methods the backfill run dials, in call
      * order. Exact names, allow-list shape, and the reason each is here is in
      * mirrorAccountCollections()'s docblock; the list is deliberately NOT read
@@ -91,7 +101,7 @@ final class BackfillCommand extends Command
 
     protected $signature = 'teleframe:backfill
         {--account= : Telegram account id (tenant) the history lands under}
-        {--peer=* : Peer to backfill (repeatable: "@username", numeric id, "-100...")}
+        {--peer=* : Peer to backfill (repeatable: "@username", numeric id, "-100..."). A NUMERIC id is resolved to the access_hash the account already holds in the mirror, or refused before any request is spent — prefer --full}
         {--full : Discover EVERY dialog and backfill each down to message id 1}
         {--discover : Enumerate and print every dialog, then stop (no crawl, no writes)}
         {--state : Print the account update state (updates.getState) first}
@@ -120,6 +130,47 @@ final class BackfillCommand extends Command
             return self::FAILURE;
         }
 
+        /**
+         * @var array<string, int|string|array<string, mixed>> $inputPeers peer key => getHistory peer argument
+         */
+        $inputPeers = [];
+        /** @var list<string> $keys */
+        $keys = $peers;
+
+        // THE ACCEPTANCE BLOCKER, resolved BEFORE the run spends a single
+        // request. `--peer=<id>` is a documented form (:94) and was collected
+        // verbatim, so a bare id flowed to the wire with no access_hash and
+        // Telegram rejected it — five attempts, zero messages, forever. Each
+        // unresolvable peer is now REFUSED with a named, actionable reason and
+        // dropped from the queue; a run with nothing left to crawl fails here
+        // rather than after the account-profile fetch has already cost five
+        // requests proving nothing.
+        $peerForId = $this->mirrorPeerLookup($accountId);
+        $refused = [];
+
+        foreach ($peers as $peer) {
+            try {
+                $inputPeers[$peer] = self::resolvePeerArgument($peer, $peerForId);
+            } catch (RuntimeException $e) {
+                $refused[] = $peer;
+                $this->error($e->getMessage());
+            }
+        }
+
+        if ($refused !== []) {
+            $keys = array_values(array_diff($keys, $refused));
+
+            if ($keys === [] && ! $full && ! $discoverOnly) {
+                $this->error(sprintf(
+                    '%s: no crawlable peer remains (%d refused) — nothing to do.',
+                    self::PEER_UNRESOLVED,
+                    count($refused),
+                ));
+
+                return self::FAILURE;
+            }
+        }
+
         $scope = $this->resolveScope()($accountId);
 
         $this->mirrorAccountProfile($accountId, $scope);
@@ -128,11 +179,6 @@ final class BackfillCommand extends Command
         if ((bool) $this->option('state')) {
             $this->reportState($scope);
         }
-
-        /** @var array<string, int|string|array<string, mixed>> $inputPeers peer key => getHistory peer argument */
-        $inputPeers = [];
-        /** @var list<string> $keys */
-        $keys = $peers;
 
         if ($full || $discoverOnly) {
             $discovery = new DialogDiscovery;
@@ -168,6 +214,158 @@ final class BackfillCommand extends Command
         }
 
         return $this->runQueue($accountId, $keys, $inputPeers, $scope, $full);
+    }
+
+    /**
+     * Turn one `--peer` argument into the peer `messages.getHistory` is
+     * allowed to receive — or refuse it, by name, before a request is spent.
+     *
+     * WHY THE COLLECTOR, NOT `UserAccountScope::normalizePeer()`: that method
+     * is `protected`, synchronous, and on the send path of NINE methods
+     * (getHistory among them). A hidden RPC inside it would fire an
+     * un-requestable lookup on every call of every one of them, so the
+     * resolution lives here — where the operator typed the id, where the
+     * account's mirror rows are addressable, and where refusing is free
+     * because nothing has been dialled yet.
+     *
+     * THE THREE SHAPES:
+     *  - an ARRAY peer is already constructed and already correct (that is
+     *    exactly what `--full` produces at :153 and what DialogDiscovery
+     *    builds), so it is returned BYTE-IDENTICAL and the lookup is never
+     *    consulted. This is the additive guarantee: the new step can only
+     *    ever leave a resolved peer alone, never rewrite a good one.
+     *  - a NUMERIC id (negative = channel/broadcast, positive = user or basic
+     *    group) carries no hash of its own and MUST be resolved.
+     *  - anything else (a bare `@username`, for instance) is returned
+     *    unchanged. That form is still unresolvable without an extra RPC and
+     *    is deliberately out of scope here; what is NOT out of scope is that
+     *    it is not silently rewritten into something wrong.
+     *
+     * REFUSAL IS NOT A FALLBACK — it is the outcome that makes the failure
+     * legible. Dialling a hashless peer spends up to MAX_ATTEMPTS requests to
+     * learn something this process already knows, and reports it as
+     * `fetch_failed`, the same string every other rejection produces.
+     *
+     * @param  callable(int $peerId): (array<string, mixed>|null)  $peerForId
+     *         the account's mirror index; null means "this account holds no
+     *         usable hash for that id"
+     *
+     * @return int|string|array<string, mixed>
+     *
+     * @throws RuntimeException named self::PEER_UNRESOLVED, with the action
+     *                          that would have worked
+     */
+    public static function resolvePeerArgument(int|string|array $peer, callable $peerForId): int|string|array
+    {
+        if (is_array($peer)) {
+            return $peer; // already constructed: never re-derived, never touched
+        }
+
+        // `false` from FILTER_VALIDATE_INT casts to 0, and 0 is a safe "not an id"
+        // sentinel: `PeerShapeTool::normalize()` and `DialogDiscovery::entry()`
+        // both treat peer id 0 as unusable, so no real peer can collide with it.
+        $peerId = is_int($peer) ? $peer : (int) filter_var($peer, FILTER_VALIDATE_INT);
+
+        if ($peerId === 0) {
+            return $peer; // not a numeric id (@username, a label): untouched
+        }
+
+        $resolved = $peerForId($peerId);
+
+        if (! is_array($resolved) || (string) ($resolved['_'] ?? '') === '') {
+            throw new RuntimeException(sprintf(
+                '%s: --peer=%d cannot be crawled — this account holds no access_hash for peer id %d in '
+                .'tf_channels / tf_users_access_hash / tf_chats, and Telegram rejects a hashless peer '
+                .'(CHANNEL_INVALID / USER_ID_INVALID). No request was spent. Crawl it with `--full`, which '
+                .'discovers dialogs that already carry their hashes (:153), or run `--discover` first to see '
+                .'the peer ids this account can actually reach.',
+                self::PEER_UNRESOLVED,
+                $peerId,
+                $peerId,
+            ));
+        }
+
+        return $resolved;
+    }
+
+    /**
+     * The account's own mirror index of peer id → a fetchable inputPeer, read
+     * from the SHIPPED columns dialog discovery already fills. No network, no
+     * extra request: `tf_channels.access_hash` and
+     * `tf_users_access_hash.access_hash` are written by every dialogs page the
+     * mirror has ever seen, so for any peer the account has actually met, the
+     * hash is already in the database.
+     *
+     * The three shapes mirror `DialogDiscovery::entry()` exactly, because that
+     * is the construction proven to work on the wire:
+     *
+     *  - id < 0  → `inputPeerChannel` + hash from `tf_channels`.
+     *  - id > 0  → `inputPeerUser` + hash from `tf_users_access_hash`.
+     *  - id > 0, no user row, but a `tf_chats` row → `inputPeerChat`. A basic
+     *    group needs NO hash by design — that is the wire shape, not a gap —
+     *    so this case is resolvable, and refusing it would be wrong.
+     *
+     * A row that EXISTS with a zero/empty hash is NOT resolvable and must not
+     * fall through to the chat branch: a user fact row with no hash means the
+     * hash is unknown, and `inputPeerChat` would then name a different peer
+     * entirely.
+     *
+     * Scoped by `account_id` throughout: an access_hash is per-account state,
+     * and reading another tenant's would be reading another account's data.
+     *
+     * @return callable(int): (array<string, mixed>|null)
+     */
+    private function mirrorPeerLookup(int $accountId): callable
+    {
+        $db = $this->getLaravel()->make('db')->connection();
+
+        return static function (int $peerId) use ($db, $accountId): ?array {
+            if ($peerId < 0) {
+                $row = $db->table('tf_channels')
+                    ->where('account_id', $accountId)
+                    ->where('id', $peerId)
+                    ->first(['id', 'access_hash']);
+
+                $hash = $row === null ? null : self::usableHash($row->access_hash ?? null);
+
+                return $hash === null
+                    ? null
+                    : ['_' => 'inputPeerChannel', 'channel_id' => $peerId, 'access_hash' => $hash];
+            }
+
+            $user = $db->table('tf_users_access_hash')
+                ->where('account_id', $accountId)
+                ->where('id', $peerId)
+                ->first(['id', 'access_hash']);
+
+            if ($user !== null) {
+                $hash = self::usableHash($user->access_hash ?? null);
+
+                return $hash === null
+                    ? null
+                    : ['_' => 'inputPeerUser', 'user_id' => $peerId, 'access_hash' => $hash];
+            }
+
+            $isBasicGroup = $db->table('tf_chats')
+                ->where('account_id', $accountId)
+                ->where('id', $peerId)
+                ->exists();
+
+            return $isBasicGroup ? ['_' => 'inputPeerChat', 'chat_id' => $peerId] : null;
+        };
+    }
+
+    /**
+     * A hash is usable when it is present AND non-zero. Both mirror columns
+     * are `bigInteger` with a 0 default, and 0 is exactly the value that
+     * means "Telegram has not told us this peer's hash" — sending it is worse
+     * than sending nothing, because it looks resolved.
+     */
+    private static function usableHash(mixed $value): ?string
+    {
+        $hash = is_scalar($value) ? trim((string) $value) : '';
+
+        return ($hash === '' || $hash === '0') ? null : $hash;
     }
 
     /**
@@ -245,6 +443,18 @@ final class BackfillCommand extends Command
 
         $ingester = $this->resolveIngester()($accountId);
 
+        /**
+         * @var list<string> $ingestFailures one line per batch the writer
+         *        REFUSED to store, carrying its own reason. The default writer
+         *        reports `['stored' => 0, 'reason' => …]` when a batch throws;
+         *        that value used to be discarded here (`$ingester($batch);`),
+         *        so a run that fetched pages and wrote NOTHING still exited 0
+         *        with "messages:N" in its summary — which is precisely how
+         *        `SELECT COUNT(*) FROM tf_messages` stayed 0 with no error
+         *        anywhere.
+         */
+        $ingestFailures = [];
+
         $messages = 0;
         $requests = 0;
         $done = 0;
@@ -272,8 +482,19 @@ final class BackfillCommand extends Command
             $result = $worker->process(
                 $peer,
                 fn (int $offsetId, int $limit): array => $this->fetchPage($scope, $target, $offsetId, $limit),
-                static function (array $batch) use ($ingester): void {
-                    $ingester($batch); // the default writer reports per batch; the worker only needs delivery
+                static function (array $batch) use ($ingester, &$ingestFailures): void {
+                    // The worker's onBatch is `void`, so the writer's report is
+                    // read HERE and carried out in $ingestFailures rather than
+                    // returned — otherwise the only signal that a page was
+                    // never persisted dies at this call boundary. The seam's
+                    // declared type is `array<string, mixed>`, so `reason` is
+                    // always addressable once the writer publishes it.
+                    $report = $ingester($batch);
+                    $reason = trim((string) ($report['reason'] ?? ''));
+
+                    if ($reason !== '') {
+                        $ingestFailures[] = sprintf('%d message(s): %s', count($batch), $reason);
+                    }
                 },
                 $start,
             );
@@ -283,13 +504,21 @@ final class BackfillCommand extends Command
             $status = $result['status'];
             $cursors[$peer] = $result['offset_id'];
 
+            // The reason is PART of the line, not a debug channel: this line is the whole
+            // diagnosis an operator gets for a dead peer, and it used to print
+            // `status:dead` alone — five identical lines for a peer Telegram
+            // could not resolve. Printed only when there IS one, so a clean
+            // `status:done` line stays clean.
+            $reason = (string) ($result['reason'] ?? '');
+
             $this->line(sprintf(
-                '%s {messages:%d, requests:%d, offset_id:%d, status:%s}',
+                '%s {messages:%d, requests:%d, offset_id:%d, status:%s%s}',
                 $peer,
                 $result['messages'],
                 $result['requests'],
                 $result['offset_id'],
                 $result['status'],
+                $reason === '' ? '' : ', reason:'.$reason,
             ));
 
             if ($result['status'] === 'done') {
@@ -384,6 +613,20 @@ final class BackfillCommand extends Command
             $dead,
             $queue->counts()['pending'],
         ));
+
+        if ($ingestFailures !== []) {
+            // A fetched page that was never written is a failed run, not a
+            // quiet one. Reported per-batch and failed loudly, because the
+            // operator's criterion is `SELECT COUNT(*) FROM tf_messages` and
+            // "messages:N" in the summary counts FETCHED, not stored.
+            $this->error(sprintf(
+                'ingest: %d batch(es) were NOT stored — %s',
+                count($ingestFailures),
+                implode(' | ', array_slice($ingestFailures, 0, 3)),
+            ));
+
+            return self::FAILURE;
+        }
 
         return self::SUCCESS;
     }

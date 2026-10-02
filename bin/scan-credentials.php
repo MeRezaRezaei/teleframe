@@ -23,6 +23,22 @@ declare(strict_types=1);
 //      8 x 150-char split no longer passes. A qualifying fragment must still
 //      contain a contiguous chunk of >= max(32, min/2) chars, so a file of
 //      many short tokens cannot accumulate into a false positive.
+//      `-` AND `_` ARE ALPHABET CHARACTERS (2026-10-02). They were not, and
+//      that made a whole class of credential structurally invisible: Pyrogram's
+//      and Telethon's `StringSession` both emit `base64.urlsafe_b64encode(...)`,
+//      so `-`/`_` are not decoration on a session string, they ARE the session
+//      string. With them absent they were hard breaks identical to a newline,
+//      and a committed 468-char url-safe blob of 351 random bytes scanned
+//      CLEAN while the byte-identical payload in standard base64 scanned FAIL —
+//      the same guard, the same length, opposite verdicts, on exactly the
+//      credential shape this script exists to catch.
+//      Both encodings are RANDOM bytes, so `-` and `_` occur in url-safe base64
+//      at rate 2/64 per character, the substitutions for `+` and `/`. Over the
+//      468 characters of a Telegram session string that is ~14.6 occurrences:
+//      the chance a real one contains none is (62/64)^468 ~ 4.5e-7, so the
+//      widened alphabet costs no real coverage.
+//      Widening ALPHABET is not by itself sufficient and was not safe alone —
+//      see IDENTIFIER and $encoded below for the shape test it forced.
 //   3. BINARY FILES ARE SCANNED, up to --binary-prefix bytes (default 1 MiB).
 //      They are no longer skipped wholesale, and a binary tail past the
 //      prefix is counted and reported rather than quietly ignored.
@@ -123,7 +139,14 @@ declare(strict_types=1);
 //   --quiet              suppress the clean/summary lines only
 //   exit 0 = clean · 1 = findings · 2 = usage error · 3 = scan incomplete
 
-const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+// `-` and `_` are the url-safe substitutions for base64's `+` and `/`, so they
+// belong to the alphabet for the same reason those two do: Pyrogram's and
+// Telethon's `StringSession` both emit `base64.urlsafe_b64encode(...)`, which
+// is what a Telegram session string ACTUALLY is. Excluding them made `-`/`_`
+// hard breaks identical to a newline, and a committed url-safe session string
+// therefore scanned clean while the identical payload in standard base64
+// failed — see the header, section 2, for the measured proof.
+const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/-_';
 
 /**
  * "Transparent" characters: a fragment boundary that does not break a run for
@@ -136,12 +159,49 @@ const TRANSPARENT = " \t\n\r\v\f\"'`\\,;:()[]{}<>|="
     ."\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f";
 
 /**
+ * The shape of an IDENTIFIER, not of encoded data: lowercase letters, digits,
+ * `_` and `-`, and nothing else.
+ *
+ * This exists because widening ALPHABET with `-`/`_` had a measured, real false
+ * positive, and the mechanism is worth stating exactly. Before the widening,
+ * every `_` inside a snake_case name was a chunk boundary, so a file's
+ * identifier chunks were short, numerous, and pushed over FRAG_MAX_CHUNKS.
+ * With `_` now a run character they merge into ONE chunk — and
+ * `test_prune_scans_all_250_messages_and_prunes_orphans_beyond_the_old_100_cap`
+ * (75 chars, 22 distinct, digits from `250` and `100`) became a 75-char SOLID
+ * chunk. Two sibling 64-char lowercase-hex constants (distinct: 3) were solid
+ * under the old alphabet too. 64 + 64 + 75 = 203: three chars over --min=200,
+ * which made tests/Backup/PrunePaginationTest.php red. The ceiling that used to
+ * reject it had been defeated by the alphabet change itself, because the
+ * alphabet change is what collapsed the group from 27 chunks to 18.
+ *
+ * A statistical discriminator is NOT available here and was rejected on
+ * purpose: distinct-character count and Shannon entropy both separate these
+ * shapes cleanly, but they also reject `FakeTelegramSession1` repeated — the
+ * fixture every fragmented-run regression pin in this suite is built from, and
+ * a shape no real credential has. Rewriting those pins to satisfy an entropy
+ * gate would replace a measured rule with an unmeasured one.
+ *
+ * The structural rule costs nothing real. A base64 chunk of >= 50 chars built
+ * from random bytes contains a character outside lowercase+digits+`-`+`_` with
+ * probability 1 - (37/64)^50 ~ 1 - 3e-11: an uppercase letter, a `+` or a `/`
+ * appear in any real chunk. So this rejects identifiers and keeps credentials.
+ */
+const IDENTIFIER = 'abcdefghijklmnopqrstuvwxyz0123456789_-';
+
+/**
  * A fragmented run may be at most this many chunks. A split credential is a
  * handful of pieces; a generated PHP file's use-import block glues 66 of them
  * (class names carrying an embedded crc32, e.g.
  * TlMessagesSearchResultsCalendarSearchReB1534ec0e56fChats) and that must not
  * read as one. Measured on this repo: the real 2026-09-14 exposure is 12
  * chunks, an 8 x 150 split is 8, the generated-model false positive is 66.
+ *
+ * This ceiling was calibrated against the OLD alphabet, and widening that
+ * alphabet (2026-10-02, `-` and `_`) changed the piece-count scale: the same
+ * identifier list that read as 27 chunks now reads as 18, so it passed under
+ * the ceiling instead of being rejected by it. That is why the ceiling alone
+ * no longer carries the false-positive load, and why IDENTIFIER exists.
  */
 const FRAG_MAX_CHUNKS = 24;
 
@@ -579,15 +639,30 @@ if ($baselinePath !== '' && is_file($baselinePath)) {
  * @return array{0: int, 1: int, 2: int, 3: int} [contiguous, its offset, fragmented, its offset]
  */
 // A >= $floor chunk counts toward a fragmented run only if it contains a
-// DIGIT, i.e. it is encoded data rather than an identifier. Measured on this
-// repo: without the digit test, generated PHP class names —
+// DIGIT and is not an IDENTIFIER (see the IDENTIFIER constant for the measured
+// reason, and for the alternatives that were rejected on purpose).
+//
+// The digit test alone: without it, generated PHP class names —
 // 'ChannelAdminLogEventActionChangeAvailableReactionsData', 51 chars of pure
 // letters, dozens per file — accumulate past the threshold and the guard
 // fails on src/Schema/Generated/. A base64 run of >= 50 characters contains no
 // digit with probability (54/64)^50 ~ 1.4%, and a fragmented run needs several
 // such chunks to add up, so the test costs almost no real coverage.
-// The chunk is passed to strpbrk and dropped; it is never stored or printed.
-$encoded = static fn (string $chunk): bool => strpbrk($chunk, '0123456789') !== false;
+//
+// The identifier test alone: needed only because ALPHABET now contains `-`
+// and `_` (2026-10-02). Widening them merged snake_case identifiers into long
+// digit-bearing chunks and turned one test file red at 203 solid chars.
+// Identifier-shaped chunks are words; base64 of random bytes is not.
+//
+// The chunk is passed to strspn/strpbrk and dropped; it is never stored or
+// printed.
+$encoded = static function (string $chunk): bool {
+    if (strpbrk($chunk, '0123456789') === false) {
+        return false; // no digit: an identifier, not encoded data
+    }
+
+    return strspn($chunk, IDENTIFIER) !== strlen($chunk); // not purely identifier-shaped
+};
 
 $scan = static function (string $data, bool $fragment) use ($min, $encoded): array {
     $len = strlen($data);

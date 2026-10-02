@@ -41,6 +41,13 @@ use MeRezaRezaei\Teleframe\Ingest\MessageSearchIndexer;
  * (measured — see the arm below), and error text is a per-driver guess.
  * Asking the DDL is exact and identical on sqlite, MySQL and Postgres.
  *
+ * ## The third degradation arm: a row that cannot cover its LIVE KEY is skipped.
+ *
+ * Not raised, and not stored either. `placeRow()` returns a clue instead of
+ * placing, and `inserted` stays honest about a row the mirror does not hold.
+ * The reasoning — and the measured `tf_dialogs` default(0) that made a bare
+ * insert write a dialog keyed on a nonexistent peer — is in `placeRow()`.
+ *
  * ## Why a re-delivery is NOT a raise, and why a wrong value still is.
  *
  * The bus is at-least-once, and three SHIPPED mechanisms produce a second
@@ -177,7 +184,21 @@ final class MirrorFactWriter
             }
 
             try {
-                $this->placeRow($db, $table, $row, $keys);
+                // A null return means the row was PLACED; a string means it was
+                // deliberately declined (it could not cover its live primary
+                // key) and the string is the clue to report. Declining is not
+                // an error, so it is counted as neither `inserted` nor
+                // `unmapped`: `inserted` is what callers advance a watermark on
+                // and the mirror does not hold this row, and the DDL is not
+                // missing anything, so there is no unmapped field either.
+                $declined = $this->placeRow($db, $table, $row, $keys);
+
+                if ($declined !== null) {
+                    $fkClues[] = $declined;
+
+                    continue;
+                }
+
                 $inserted++;
                 $this->indexSearchRow($db, $table, $row);
             } catch (QueryException $e) {
@@ -287,15 +308,57 @@ final class MirrorFactWriter
      * The mirror's own primaries are composite `(account_id, id)`, which is why
      * the key is a list and not a single column.
      *
-     * A table with no discoverable primary key, or a row that does not carry
-     * every key column, falls back to a bare insert — so a table the schema
-     * builder cannot introspect keeps its previous (raising) behaviour rather
-     * than silently writing a row that can never be addressed again.
+     * A table with no discoverable primary key still bare-inserts, because
+     * there is no identity to fabricate and none to violate. A row that CANNOT
+     * cover its live primary key does NOT: see the long note below — that row
+     * is skipped and reported, never written under an invented key.
+     *
+     * ## WHY A BARE INSERT HERE IS A LIE, and not a harmless fallback
+     *
+     * The bare insert used to be this method's answer to an uncoverable key.
+     * It looks safe and is not, and the reason it looks safe is the exact
+     * reason it is dangerous: whether it fails depends on a COLUMN DEFAULT
+     * that has nothing to do with correctness.
+     *
+     * Measured against the real shipped migration
+     * `2026_09_14_200004_create_tf_dialogs_tables.php`, `tf_dialogs` is
+     * `primary(['account_id','peer_type','peer_id'])` and BOTH peer columns are
+     * `NOT NULL` **with `->default(0)`**. So a `dialog` whose payload carries
+     * no `peer` cannot be upserted — and cannot be refused either. The insert
+     * SUCCEEDS, and the mirror acquires a dialog keyed on a peer that does not
+     * exist: `peer_type=0, peer_id=0`. Meanwhile the decomposer's own clue in
+     * the ledger reads "peer column 'peer' missing from payload — cannot place
+     * the fact", because `MirrorFactDecomposer` deliberately refuses to write
+     * 0/0 for an unresolvable peer "instead of silently writing 0/0 into the
+     * mirror". The two halves of this codebase contradicted each other, and the
+     * column default won, one layer down.
+     *
+     * `tf_channel_participants` hid this for months: same missing key column,
+     * but `channel_id` carries no default, so the NOT NULL violation raised
+     * and `write()` caught it into a clue. The row was refused BY ACCIDENT —
+     * by a default, not by a decision. Any table whose key column gains a
+     * default silently flips from "degrades" to "stores a lie".
+     *
+     * And a fabricated key is not merely unaddressable, it is ACTIVELY HOSTILE:
+     * every later peerless dialog collapses onto the same `(account_id,0,0)`
+     * and the SECOND one raises `UniqueConstraintViolation` on the very key
+     * that was invented for it. `write()` classifies FK, NOT NULL and
+     * unknown-column only, so a UNIQUE violation re-raises out of the loop and
+     * takes the entire ingest transaction — and every unrelated row queued
+     * behind it — with it. One missing peer on one dialog is not a per-row
+     * problem.
+     *
+     * So the row is SKIPPED, and the skip is returned as a clue rather than
+     * thrown: `placeRow()` returns the sentence to report, or null when it
+     * placed. Skipping keeps the rest of the batch alive, and `write()` does
+     * not increment `inserted` for a row the mirror does not hold — that count
+     * is what callers advance a watermark and emit an event on.
      *
      * @param  array<string, int|string|null>  $row
      * @param  array<string, list<string>|null>  $keys  per-table primary key cache, by reference
+     * @return string|null the skip clue when the row could not be placed, null when it was
      */
-    private function placeRow(ConnectionInterface $db, string $table, array $row, array &$keys): void
+    private function placeRow(ConnectionInterface $db, string $table, array $row, array &$keys): ?string
     {
         if (! isset($keys[$table])) {
             $keys[$table] = $this->primaryKeyColumns($db, $table);
@@ -304,25 +367,38 @@ final class MirrorFactWriter
         $primary = $keys[$table];
 
         if ($primary === null) {
+            // No discoverable identity at all: there is nothing to fabricate and
+            // nothing to violate, so a bare insert stays legitimate here and the
+            // insert still raises whatever the table really objects to.
             $db->table($table)->insert($row);
 
-            return;
+            return null;
         }
 
         $key = [];
+        $uncovered = [];
         foreach ($primary as $column) {
             if (! array_key_exists($column, $row)) {
-                // A row missing part of its own key cannot be addressed on a
-                // later delivery, so an upsert would be a lie. Bare insert.
-                $db->table($table)->insert($row);
+                // Collected rather than returned on first miss: the operator
+                // reading the ledger needs the WHOLE uncovered set, and one
+                // clue per row is the per-row budget this writer works to.
+                $uncovered[] = $column;
 
-                return;
+                continue;
             }
 
             $key[$column] = $row[$column];
         }
 
+        if ($uncovered !== []) {
+            return "{$table}: row cannot cover its primary key (".implode(', ', $primary).')'
+                .' — uncovered key columns: '.implode(', ', $uncovered)
+                .' — row skipped, not stored under a fabricated key';
+        }
+
         $db->table($table)->updateOrInsert($key, $row);
+
+        return null;
     }
 
     /**

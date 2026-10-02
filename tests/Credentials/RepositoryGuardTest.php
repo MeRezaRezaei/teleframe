@@ -124,18 +124,79 @@ final class RepositoryGuardTest extends TestCase
     {
         // The strongest available statement that nothing leaked: no line of the
         // guard's own output is itself a credential-shaped run.
+        //
+        // The oracle is the guard's OWN ALPHABET, read out of its source, because
+        // the question being asked is "would the guard classify its own output as
+        // a finding?" — and that question only means anything against the
+        // alphabet the guard actually walks. It used to be a hardcoded copy, and
+        // on 2026-10-02 that was the second half of a real defect: `-` and `_`
+        // were added to the guard's alphabet (they are base64url, which is what
+        // a Pyrogram/Telethon StringSession IS) and this copy was left narrow, so
+        // the oracle and the guard silently disagreed about what a run was.
+        // test_the_guards_alphabet_admits_the_url_safe_characters pins the
+        // widening itself, so deriving the oracle here cannot make this vacuous.
+        $alphabet = self::guardAlphabet();
+        $limit = 128;
+
+        // 128, not the old 64, and not the guard's own --min of 200. Measured on
+        // this repo's real output (three configurations, all lines): the longest
+        // run the guard prints is 66, and it is a path —
+        // `history@docs/verbatim/2026-09-14-nf5-schema-remediation-and-progress-rally.md`
+        // — which glues into one run only because `-` and `/` are both alphabet
+        // characters. 128 keeps ~2x headroom over that and ~3.6x under a real
+        // 468-char session string. Widening past it needs a new measurement, not
+        // a new guess.
         foreach ([self::guard_run(), self::guard_run(['--history=0']), self::guard_run(['--history-baseline=none'])] as $r) {
             foreach (explode("\n", $r['all']) as $line) {
                 $longest = 0;
                 $i = 0;
                 $len = strlen($line);
                 while ($i < $len) {
-                    $n = strspn($line, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/', $i);
+                    $n = strspn($line, $alphabet, $i);
                     $longest = max($longest, $n);
-                    $i += $n + max(1, strcspn($line, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/', $i));
+                    $i += $n + max(1, strcspn($line, $alphabet, $i));
                 }
-                self::assertLessThan(64, $longest, 'a guard output line is credential-shaped: '.$line);
+                self::assertLessThan($limit, $longest, 'a guard output line is credential-shaped: '.$line);
             }
         }
+    }
+
+    public function test_the_guards_alphabet_admits_the_url_safe_characters(): void
+    {
+        // The blindness this pair of tests exists over: `-` and `_` are base64url,
+        // and base64url IS the shape of a Telegram session string (Pyrogram and
+        // Telethon both emit `base64.urlsafe_b64encode(...)`). While they were
+        // hard breaks, identical to a newline, a committed url-safe session
+        // scanned CLEAN while the byte-identical payload in standard base64
+        // scanned FAIL — same guard, same length, opposite verdicts.
+        //
+        // Pinned here, literally, so that nothing downstream can re-narrow the
+        // alphabet — including the oracle derived from it in the test above.
+        $alphabet = self::guardAlphabet();
+
+        self::assertStringContainsString('-', $alphabet, 'base64url dash is alphabet, not a hard break');
+        self::assertStringContainsString('_', $alphabet, 'base64url underscore is alphabet, not a hard break');
+        self::assertStringContainsString('+', $alphabet);
+        self::assertStringContainsString('/', $alphabet);
+        self::assertSame(
+            count(array_unique(str_split($alphabet))),
+            strlen($alphabet),
+            'the alphabet carries no duplicate character, so strspn cannot double-count a run'
+        );
+    }
+
+    /** The guard's own ALPHABET constant, read out of its source. Regex-free. */
+    private static function guardAlphabet(): string
+    {
+        $source = (string) file_get_contents(self::guard());
+        $at = strpos($source, "const ALPHABET = '");
+
+        self::assertIsInt($at, 'the guard must still declare ALPHABET as a single-quoted literal');
+        $from = $at + strlen("const ALPHABET = '");
+        $to = strpos($source, "'", $from);
+
+        self::assertIsInt($to, 'the ALPHABET literal must be terminated');
+
+        return substr($source, $from, $to - $from);
     }
 }

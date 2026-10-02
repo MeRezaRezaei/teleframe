@@ -6,6 +6,7 @@ namespace MeRezaRezaei\Teleframe\Backfill;
 
 use Closure;
 use MeRezaRezaei\Teleframe\Core\Exceptions\Rpc\FloodWaitException;
+use MeRezaRezaei\Teleframe\Core\Exceptions\Rpc\RpcErrorException;
 use Throwable;
 
 /**
@@ -30,6 +31,13 @@ final class BackfillWorker
 
     /** Consecutive failed fetches (flood or generic) before a run goes dead (mirrors FetchQueue::MAX_ATTEMPTS). */
     public const MAX_ATTEMPTS = 5;
+
+    /**
+     * Ceiling on the detail folded into a failure reason, so
+     * `fetch_failed: <detail>` stays inside the `varchar(255)` of
+     * `tf_backfill_cursors.reason` even with the 13-char prefix.
+     */
+    private const REASON_DETAIL_LIMIT = 180;
 
     private readonly int $requestBudget;
 
@@ -114,12 +122,12 @@ final class BackfillWorker
                 }
 
                 continue; // retry the same offset after the wait
-            } catch (Throwable) {
+            } catch (Throwable $e) {
                 $requests++;
                 $failStreak++;
 
                 if ($failStreak >= self::MAX_ATTEMPTS) {
-                    return $this->result($messages, $requests, $offsetId, 'dead', 'fetch_failed');
+                    return $this->result($messages, $requests, $offsetId, 'dead', self::failureReason($e));
                 }
 
                 continue; // gradual: retry, budget still ticks
@@ -140,6 +148,39 @@ final class BackfillWorker
         }
 
         return $this->result($messages, $requests, $offsetId, 'budget', 'request_budget_exhausted');
+    }
+
+    /**
+     * A reason an operator can ACT on, not a category they can only guess at.
+     *
+     * The bare constant this replaces ('fetch_failed') is why the live
+     * hashless-peer run stayed undiagnosable for as long as it did: the wire
+     * error name that distinguishes CHANNEL_INVALID (a peer Telegram cannot
+     * resolve, i.e. no access_hash) from CHAT_WRITE_FORBIDDEN (a peer it can)
+     * lived on the exception, one line above a `return` that discarded it.
+     * Every failure then reported identically, so "the peer had no hash" and
+     * "the account may not read that chat" became the same report.
+     *
+     * An `RpcErrorException` is reduced to its TYPED WIRE NAME
+     * (`rpcErrorMessage`, populated by RpcExceptionResolver) because that is
+     * the only stable, greppable identity the failure has — its `getMessage()`
+     * also carries a doc hint and a method name that vary per call site. Any
+     * other throwable keeps its class and message, which is still strictly
+     * more than the constant.
+     *
+     * BOUNDED ON PURPOSE. This string is persisted verbatim into
+     * `tf_backfill_cursors.reason`, a `varchar(255)`, by the command layer; an
+     * unbounded exception message would overflow the ledger it exists to
+     * explain. No regex is used (src/Teleframe/ is zero-regex): instanceof and
+     * mb_substr are enough.
+     */
+    private static function failureReason(Throwable $e): string
+    {
+        $detail = $e instanceof RpcErrorException
+            ? mb_substr($e->rpcErrorMessage, 0, self::REASON_DETAIL_LIMIT)
+            : mb_substr($e::class.': '.$e->getMessage(), 0, self::REASON_DETAIL_LIMIT);
+
+        return $detail === '' ? 'fetch_failed' : 'fetch_failed: '.$detail;
     }
 
     /**

@@ -16,6 +16,7 @@ use MeRezaRezaei\Teleframe\Tests\Support\SleepRecorder;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
 use RuntimeException;
+use Throwable;
 
 /**
  * THE INGEST CONTRACT. Ingest has never landed a row: `SELECT COUNT(*) FROM
@@ -62,9 +63,13 @@ use RuntimeException;
  * because it is the private seam (:646) that turns a getHistory answer into the
  * worker's page list. Nothing here can accidentally read a session string.
  *
- * WHERE A TEST IS SKIPPED, it is because the DESIRED behaviour does not exist
- * yet, and the skip message names the exact line that must change. No test in
- * this file asserts the current broken behaviour as if it were correct.
+ * NO TEST IS SKIPPED. Both defects this file was written to expose — the
+ * hashless `--peer=<id>` reaching the wire, and the discarded exception behind
+ * the constant `fetch_failed` — are fixed and are now enforced here as gates.
+ * The measured lines quoted above are the PRE-FIX state and are kept as the
+ * record of what was wrong; `BackfillCommand::resolvePeerArgument()` is the
+ * collector-side resolution, and `BackfillWorker` folds the throwable's
+ * identity into the recorded reason.
  */
 final class HistoryIngestContractTest extends TestCase
 {
@@ -163,55 +168,125 @@ final class HistoryIngestContractTest extends TestCase
     }
 
     /**
-     * DESIRED, NOT YET TRUE — skipped on purpose.
+     * THE ACCEPTANCE BLOCKER, NOW A GATE.
      *
-     * The defect: `--peer=-1001234567890` is documented as a supported form
-     * (BackfillCommand.php:94) and is collected verbatim at :112-115, so it
-     * reaches fetchPage() (:646) as a bare int. normalizePeer() is a no-op
-     * (:569), so a bare int reaches the wire as a bare int, with no
-     * access_hash, and Telegram rejects it. The backfill then reports dead and
-     * zero messages forever.
+     * `--peer=-1001234567890` is documented as a supported form
+     * (BackfillCommand.php:94) and collected verbatim, so it used to reach
+     * fetchPage() (:646) as a bare int. normalizePeer() is a no-op (:569), so
+     * the bare int reached the wire with no access_hash and Telegram rejected
+     * it — the run reported dead, zero messages, forever.
      *
-     * The desired behaviour: a bare id must never leave this process as a bare
-     * id. Either it is resolved to a peer carrying an access_hash, or it is
-     * refused loudly before any request is spent. Either way the run must not
-     * look like a generic fetch failure.
+     * The behaviour pinned here is the production seam itself: handle()
+     * collects `--peer`, resolves it through `BackfillCommand::resolvePeerArgument()`
+     * into `$inputPeers`, and `:269` reads `$inputPeers[$peer] ?? $peer` — so
+     * the value that goes on the wire IS what is asserted, not a re-derivation.
      *
-     * TO MAKE THIS PASS, change src/Core/Services/UserAccountScope.php:569-571
-     * (normalizePeer must resolve or reject a bare id) and/or
-     * src/Laravel/Console/BackfillCommand.php:112-115 (the --peer collector
-     * must not admit a hashless form as if it were usable).
+     * The lookup passed in is the mirror index the command builds from the
+     * shipped `tf_channels` / `tf_users_access_hash` / `tf_chats` rows (the
+     * same hashes DialogDiscovery reads out of a dialogs page), so the shape
+     * asserted here is the shape that reaches Telegram in production.
      */
     public function test_a_bare_numeric_peer_never_reaches_the_wire_without_an_access_hash(): void
     {
-        self::markTestSkipped(
-            'SKIPPED — a real defect, not yet fixed. The assertion below is the DESIRED behaviour and '
-            .'FAILS against the shipped code. Cause: UserAccountScope::normalizePeer() is a no-op '
-            .'(src/Core/Services/UserAccountScope.php:569-571, `return $peer;`), so the bare id collected '
-            .'from --peer (src/Laravel/Console/BackfillCommand.php:94 documents `--peer=<id>`, collected '
-            .'verbatim at :112-115) is sent to the wire with no access_hash and Telegram rejects it — which '
-            .'is why tf_messages stayed empty. TO MAKE THIS PASS, change '
-            .'src/Core/Services/UserAccountScope.php:569-571 (resolve or reject a bare id) and/or '
-            .'src/Laravel/Console/BackfillCommand.php:112-115 (do not admit a hashless --peer as usable).',
-        );
-
         $scope = new FakeUserScope;
 
-        // The documented command-line form, exactly as handle() collects it.
-        $scope->getHistory('-1001234567890', 50, 0);
-
-        $peer = $scope->calls[0]['params']['peer'] ?? null;
+        $resolved = BackfillCommand::resolvePeerArgument(
+            '-1001234567890',
+            static fn (int $peerId): ?array => [
+                '_' => 'inputPeerChannel',
+                'channel_id' => $peerId,
+                'access_hash' => '99887766554433221100',
+            ],
+        );
 
         self::assertIsArray(
-            $peer,
+            $resolved,
             'a bare --peer=<id> must not be sent to Telegram as a bare id: it carries no access_hash and is '
             .'always rejected. It must be resolved to a peer array with a hash, or refused before the request.',
         );
         self::assertArrayHasKey(
             'access_hash',
-            $peer,
+            $resolved,
             'the resolved peer must carry an access_hash, or messages.getHistory rejects it '
             .'(compare DialogDiscovery.php:165-174, which builds the hash correctly).',
+        );
+
+        // And the RESOLVED value — not the bare id — is what the wire receives.
+        $this->fetchPage($scope, $resolved, 0, 50);
+
+        $onTheWire = $scope->calls[0]['params']['peer'] ?? null;
+
+        self::assertIsArray($onTheWire, 'the resolved peer must reach getHistory as an array, not the raw --peer string');
+        self::assertArrayHasKey('access_hash', $onTheWire, 'the hash must survive resolution AND reach the wire');
+        self::assertSame(-1001234567890, $onTheWire['channel_id'] ?? null, 'resolution must not rewrite the id');
+    }
+
+    /**
+     * The other half of the contract, and the half that costs the operator
+     * nothing: a bare id the account has NO hash for must be refused BEFORE a
+     * request is spent. Refusing is not a fallback — it is the outcome that
+     * stops the run from reporting a generic fetch failure five times for a
+     * peer that could never have succeeded.
+     *
+     * `$scope->calls` staying empty is the assertion that makes this a gate
+     * rather than a message: a refusal that still dialled would spend a
+     * request on a peer already known to be unresolvable.
+     */
+    public function test_an_unresolvable_numeric_peer_is_refused_before_any_request_is_spent(): void
+    {
+        $scope = new FakeUserScope;
+
+        $refusal = null;
+
+        try {
+            BackfillCommand::resolvePeerArgument('-1001234567890', static fn (): ?array => null);
+        } catch (Throwable $e) {
+            $refusal = $e;
+        }
+
+        self::assertInstanceOf(
+            RuntimeException::class,
+            $refusal,
+            'a numeric --peer the account has no access_hash for must be REFUSED, not dialled as a bare id',
+        );
+        self::assertStringContainsString(
+            BackfillCommand::PEER_UNRESOLVED,
+            (string) $refusal?->getMessage(),
+            'the refusal must carry a named reason an operator can grep for, not prose',
+        );
+        self::assertStringContainsString(
+            '--full',
+            (string) $refusal?->getMessage(),
+            'the refusal must be ACTIONABLE: --full already carries access hashes (BackfillCommand.php:153)',
+        );
+        self::assertSame(
+            [],
+            $scope->calls,
+            'no request may be spent on a peer already known to be unresolvable',
+        );
+    }
+
+    /**
+     * ADDITIVE, NOT REPLACING. An array peer — the shape DialogDiscovery
+     * builds and `--full` feeds in — must survive the new resolution step
+     * BYTE-IDENTICAL, and the mirror index must not even be consulted for it:
+     * the shipped hashes are already correct and re-deriving them could only
+     * lose them. The lookup throws if called, which is what proves "not even
+     * consulted" rather than merely "consulted and agreed".
+     */
+    public function test_an_array_peer_argument_passes_through_byte_identical_without_a_lookup(): void
+    {
+        $resolved = BackfillCommand::resolvePeerArgument(
+            self::CHANNEL_PEER,
+            static function (): array {
+                throw new RuntimeException('the mirror index must not be consulted for an array peer');
+            },
+        );
+
+        self::assertSame(
+            self::CHANNEL_PEER,
+            $resolved,
+            'an array peer is already constructed and already correct: it must pass through untouched',
         );
     }
 
@@ -244,36 +319,18 @@ final class HistoryIngestContractTest extends TestCase
     }
 
     /**
-     * DESIRED, NOT YET TRUE — skipped on purpose.
+     * NOW A GATE. The defect was real: BackfillWorker::process() caught a bare
+     * `Throwable` and returned the constant 'fetch_failed', discarding the
+     * exception — the only carrier of the wire error name. Every hashless peer
+     * and every genuine RPC error therefore produced the IDENTICAL report,
+     * which is exactly why the live run could not be diagnosed.
      *
-     * The defect: BackfillWorker::process() catches a bare `Throwable` at
-     * src/Teleframe/Backfill/BackfillWorker.php:117 and returns the constant
-     * 'fetch_failed' at :122. The exception — the only carrier of the wire
-     * error name — is discarded. Every hashless peer and every genuine RPC
-     * error therefore produce the IDENTICAL report, which is exactly why the
-     * live run could not be diagnosed.
-     *
-     * The desired behaviour: the recorded reason must be sufficient to tell a
-     * missing access_hash from a genuine RPC error. A reason of
-     * 'fetch_failed' is not sufficient, and neither is any other constant.
-     *
-     * TO MAKE THIS PASS, change src/Teleframe/Backfill/BackfillWorker.php:117
-     * and :122 — catch the exception by variable and fold its identity into the
-     * recorded reason (at minimum `$e->getMessage()`, and for an
-     * RpcErrorException its `rpcErrorMessage`).
+     * The reason now folds the exception's identity in, so the wire error name
+     * survives into both the console line and the persisted
+     * `tf_backfill_cursors.reason`.
      */
     public function test_the_recorded_fetch_failure_reason_can_distinguish_a_missing_access_hash(): void
     {
-        self::markTestSkipped(
-            'SKIPPED — a real defect, not yet fixed. The assertion below is the DESIRED behaviour and FAILS '
-            .'against the shipped code. Cause: BackfillWorker::process() catches a bare `Throwable` at '
-            .'src/Teleframe/Backfill/BackfillWorker.php:117 and returns the constant string "fetch_failed" at '
-            .':122, discarding the exception that carries the wire error name. Every hashless peer therefore '
-            .'reports identically to every genuine RPC error, which is exactly why the live run could not be '
-            .'diagnosed. TO MAKE THIS PASS, change src/Teleframe/Backfill/BackfillWorker.php:117 and :122 — '
-            .'bind the exception and fold its identity into the recorded reason.',
-        );
-
         $worker = new BackfillWorker(100, 3600, new SleepRecorder);
 
         // What Telegram actually answers when the peer has no access_hash.

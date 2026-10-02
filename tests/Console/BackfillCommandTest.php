@@ -102,10 +102,20 @@ final class BackfillCommandTest extends IngestTestCase
 
     public function test_permanent_fetch_failure_reports_dead(): void
     {
-        $this->bindScope(new ScriptedHistoryScope(['chat' => new RuntimeException('no history for you')]));
+        // FIVE explicit throws, one per attempt. The old script was a single
+        // Throwable in place of the per-peer step LIST, so `$script[$peer][0]`
+        // raised `Error: Cannot use object of type RuntimeException as array`
+        // — the test was passing on an accident, and its claimed reason
+        // ("no history for you") never reached the worker even once.
+        $alwaysFails = array_fill(0, 5, new RuntimeException('no history for you'));
+        $this->bindScope(new ScriptedHistoryScope(['chat' => $alwaysFails]));
 
         $this->artisan('teleframe:backfill', ['--account' => 7, '--peer' => ['chat'], '--budget' => 10])
-            ->expectsOutput('chat {messages:0, requests:5, offset_id:0, status:dead}')
+            // The full line, deliberately: the reason is now PART of the report,
+            // because `status:dead` with no reason is what made the live run
+            // undiagnosable — five identical `fetch_failed` lines for a peer
+            // Telegram could not resolve.
+            ->expectsOutput('chat {messages:0, requests:5, offset_id:0, status:dead, reason:fetch_failed: RuntimeException: no history for you}')
             ->expectsOutput('backfill account=7 {messages:0, requests:5, status:dead} — 0 done, 1 dead, 0 queued')
             ->assertExitCode(0);
     }
@@ -301,6 +311,230 @@ final class BackfillCommandTest extends IngestTestCase
         );
     }
 
+    // ---------------------------------------------------------------------
+    // The acceptance blocker: a bare `--peer=<id>` must never reach the wire.
+    // ---------------------------------------------------------------------
+
+    /**
+     * THE HAPPY PATH THAT WAS IMPOSSIBLE. `--peer=-1001234567890` is the form
+     * the operator typed; the account had already met that channel (dialog
+     * discovery wrote its access_hash), so the hash is in `tf_channels`. The
+     * run must now put the RESOLVED peer on the wire — and the crawl must
+     * actually land a row, which is the operator's criterion.
+     */
+    public function test_a_numeric_peer_is_resolved_from_the_shipped_mirror_hash_before_the_wire(): void
+    {
+        DB::table('tf_channels')->insert([
+            'account_id' => 7, 'id' => -1001234567890, 'constructor' => 'channel', 'access_hash' => 998877665544332211,
+        ]);
+
+        $scope = new ScriptedHistoryScope([
+            'inputPeerChannel' => [
+                [['id' => 12413, '_' => 'message', 'message' => 'chan', 'date' => 1_700_000_013, 'out' => false, 'peer_id' => ['_' => 'peerChannel', 'channel_id' => -1001234567890]]],
+                [],
+            ],
+        ]);
+        $this->bindScope($scope);
+
+        $this->artisan('teleframe:backfill', ['--account' => 7, '--peer' => ['-1001234567890'], '--budget' => 10])
+            ->assertExitCode(0);
+
+        self::assertSame(
+            '998877665544332211',
+            (string) ($scope->peersSeen[0]['access_hash'] ?? ''),
+            'the peer that reached messages.getHistory must carry the access_hash the mirror already held',
+        );
+        self::assertSame(
+            'inputPeerChannel',
+            (string) ($scope->peersSeen[0]['_'] ?? ''),
+            'the peer must be an inputPeerChannel, not the bare id',
+        );
+        self::assertSame(
+            1,
+            DB::table('tf_messages')->where('account_id', 7)->where('id', 12413)->count(),
+            'the resolved peer must let the crawl land the row the operator is chasing',
+        );
+    }
+
+    /**
+     * THE REFUSAL. Same command line, but the account has never met that peer,
+     * so no hash exists. The run must refuse BY NAME, exit non-zero, and spend
+     * ZERO requests — `$scope->calls` is empty because the refusal happens
+     * before `resolveScope()` even dials the account-profile mirror.
+     *
+     * Before this, the bare id went to the wire and the run burned five
+     * attempts to learn something this process already knew.
+     */
+    public function test_a_numeric_peer_the_account_cannot_resolve_is_refused_before_any_request(): void
+    {
+        $scope = new ScriptedHistoryScope([]);
+        $this->bindScope($scope);
+
+        $this->artisan('teleframe:backfill', ['--account' => 7, '--peer' => ['-1001234567890']])
+            // ONE substring per write: Laravel's buffered-output mock consumes
+            // one expectation per doWrite, so two expectations cannot both be
+            // satisfied by the single error line. The actionable half of this
+            // message (`--full`) is pinned in HistoryIngestContractTest, where
+            // the message itself is produced.
+            ->expectsOutputToContain(BackfillCommand::PEER_UNRESOLVED)
+            ->assertExitCode(1);
+
+        self::assertSame([], $scope->calls, 'a refused peer must cost zero requests — including the profile mirror');
+        self::assertSame(0, DB::table('tf_messages')->where('account_id', 7)->count());
+    }
+
+    /**
+     * A BASIC GROUP needs no access_hash by design — `inputPeerChat` is the
+     * wire shape, not a gap — so refusing it would be a false refusal. A
+     * `tf_chats` row is what makes a positive id resolvable as one.
+     */
+    public function test_a_basic_group_peer_resolves_to_input_peer_chat_without_a_hash(): void
+    {
+        DB::table('tf_chats')->insert([
+            'account_id' => 7, 'id' => 4242, 'constructor' => 'chat',
+        ]);
+
+        $scope = new ScriptedHistoryScope([
+            'inputPeerChat' => [
+                [['id' => 9, '_' => 'message', 'message' => 'group', 'date' => 1_700_000_009, 'out' => false, 'peer_id' => ['_' => 'peerChat', 'chat_id' => 4242]]],
+                [],
+            ],
+        ]);
+        $this->bindScope($scope);
+
+        $this->artisan('teleframe:backfill', ['--account' => 7, '--peer' => ['4242'], '--budget' => 10])
+            ->assertExitCode(0);
+
+        self::assertSame('inputPeerChat', (string) ($scope->peersSeen[0]['_'] ?? ''));
+        self::assertArrayNotHasKey('access_hash', $scope->peersSeen[0] ?? [], 'inputPeerChat carries no hash on the wire — that is the correct shape');
+        self::assertSame(1, DB::table('tf_messages')->where('account_id', 7)->where('id', 9)->count());
+    }
+
+    /**
+     * TENANCY. An access_hash is per-account state. A hash another tenant
+     * holds is not evidence THIS account can resolve the peer, and reading
+     * across the tenancy would be reading another account's data.
+     */
+    public function test_a_hash_known_only_to_another_account_is_still_refused(): void
+    {
+        DB::table('tf_channels')->insert([
+            'account_id' => 99, 'id' => -1001234567890, 'constructor' => 'channel', 'access_hash' => 998877665544332211,
+        ]);
+
+        $scope = new ScriptedHistoryScope([]);
+        $this->bindScope($scope);
+
+        $this->artisan('teleframe:backfill', ['--account' => 7, '--peer' => ['-1001234567890']])
+            ->expectsOutputToContain(BackfillCommand::PEER_UNRESOLVED)
+            ->assertExitCode(1);
+
+        self::assertSame([], $scope->calls, 'another account\'s hash must not unlock this account\'s crawl');
+    }
+
+    /**
+     * A row that EXISTS with a zero hash means "Telegram has not told us",
+     * which is worse than no row at all — and it must NOT fall through to the
+     * basic-group branch, because `inputPeerChat` would name a different peer.
+     */
+    public function test_a_user_row_with_a_zero_hash_is_refused_rather_than_treated_as_a_group(): void
+    {
+        DB::table('tf_users_access_hash')->insert(['account_id' => 7, 'id' => 555, 'access_hash' => 0]);
+        DB::table('tf_chats')->insert(['account_id' => 7, 'id' => 555, 'constructor' => 'chat']);
+
+        $scope = new ScriptedHistoryScope([]);
+        $this->bindScope($scope);
+
+        $this->artisan('teleframe:backfill', ['--account' => 7, '--peer' => ['555']])
+            ->expectsOutputToContain(BackfillCommand::PEER_UNRESOLVED)
+            ->assertExitCode(1);
+
+        self::assertSame([], $scope->calls);
+    }
+
+    /**
+     * ADDITIVE. A non-numeric `--peer` (a label, a `@username`) is untouched
+     * by the new resolution step — it is neither refused nor rewritten, and
+     * in particular it is not turned into an `inputPeerChat` it never was.
+     */
+    public function test_a_non_numeric_peer_argument_is_passed_through_unchanged(): void
+    {
+        $scope = new ScriptedHistoryScope([
+            'chat' => [
+                [['id' => 30, '_' => 'message', 'message' => 'm30', 'date' => 1_700_000_030, 'out' => false, 'peer_id' => ['_' => 'peerUser', 'user_id' => 5]]],
+                [],
+            ],
+        ]);
+        $this->bindScope($scope);
+
+        $this->artisan('teleframe:backfill', ['--account' => 7, '--peer' => ['chat'], '--budget' => 10])
+            ->assertExitCode(0);
+
+        self::assertSame('chat', (string) ($scope->peersSeen[0] ?? ''), 'a non-numeric peer must reach the scope byte-identical');
+        self::assertSame(1, DB::table('tf_messages')->where('account_id', 7)->where('id', 30)->count());
+    }
+
+    // ---------------------------------------------------------------------
+    // A fetched page that was never written must not be a quiet success.
+    // ---------------------------------------------------------------------
+
+    /**
+     * THE DISCARDED RETURN. The default writer's report used to be thrown
+     * away at `$ingester($batch);`, so a batch that stored NOTHING still
+     * produced a clean exit 0 and a `messages:N` summary — which is exactly
+     * how `SELECT COUNT(*) FROM tf_messages` could stay 0 with no error
+     * anywhere. A reported failure must now surface AND fail the run, while
+     * the fetch loop itself still survives (the writer must not kill it).
+     */
+    public function test_a_batch_the_writer_refused_is_surfaced_and_fails_the_run(): void
+    {
+        $scope = new ScriptedHistoryScope([
+            'chat' => [
+                [['id' => 31, '_' => 'message', 'message' => 'm31', 'date' => 1_700_000_031, 'out' => false, 'peer_id' => ['_' => 'peerUser', 'user_id' => 5]]],
+                [],
+            ],
+        ]);
+        $this->bindScope($scope);
+        $this->app->bind(
+            BackfillCommand::INGESTER_KEY,
+            static fn (): callable => static fn (int $accountId): callable => static fn (array $batch): array => [
+                'stored' => 0,
+                'root' => null,
+                'reason' => 'RuntimeException: the writer refused this batch',
+            ],
+        );
+
+        $this->artisan('teleframe:backfill', ['--account' => 7, '--peer' => ['chat'], '--budget' => 10])
+            // One substring spanning both halves of the single error line: the
+            // count of unwritten batches AND the writer's own reason, which is
+            // the part the old `$ingester($batch);` threw away.
+            ->expectsOutputToContain('1 batch(es) were NOT stored — 1 message(s): RuntimeException: the writer refused this batch')
+            ->assertExitCode(1);
+
+        self::assertNotSame([], $scope->historyCalls, 'a failing writer must NOT kill the fetch loop');
+        self::assertSame(0, DB::table('tf_messages')->where('account_id', 7)->count());
+    }
+
+    /**
+     * The DEFAULT writer must publish a `reason` key at all — `null` on
+     * success. Its absence is what let the command discard the return with
+     * nothing to report, so the key's existence is the load-bearing part.
+     */
+    public function test_the_default_writer_publishes_a_reason_key(): void
+    {
+        $ingester = $this->app->make(BackfillCommand::INGESTER_KEY);
+        self::assertIsCallable($ingester);
+
+        $report = $ingester(7)([[
+            'id' => 77, '_' => 'message', 'message' => 'm77', 'date' => 1_700_000_077, 'out' => false,
+            'peer_id' => ['_' => 'peerUser', 'user_id' => 5],
+        ]]);
+
+        self::assertIsArray($report);
+        self::assertArrayHasKey('reason', $report, 'the writer must always publish a reason field the command can read');
+        self::assertNull($report['reason'], 'a successful batch has no reason');
+        self::assertSame(1, $report['stored']);
+    }
+
     private function bindScope(UserAccountScope $scope): void
     {
         $this->app->instance(BackfillCommand::SCOPE_RESOLVER_KEY, static fn (): UserAccountScope => $scope);
@@ -321,8 +555,15 @@ final class BackfillCommandTest extends IngestTestCase
  */
 final class ScriptedHistoryScope extends FakeUserScope
 {
-    /** @var list<array{int, int}> */
+    /** @var list<array<int, int>> */
     public array $historyCalls = [];
+
+    /**
+     * @var list<mixed> the `peer` param exactly as it arrived on the wire —
+     *         whatever the command handed to getHistory, unmodified. This is
+     *         the only place the access_hash resolution is observable.
+     */
+    public array $peersSeen = [];
 
     /** @var array<string, mixed> the updates.state answer */
     public array $state = ['_' => 'updates.state', 'pts' => 0, 'qts' => 0, 'date' => 0, 'seq' => 0];
@@ -346,6 +587,11 @@ final class ScriptedHistoryScope extends FakeUserScope
 
     public function call(string $method, array $params = []): array
     {
+        // Record EVERY dialled method, exactly as FakeUserScope does. Without
+        // this, $scope->calls is always empty for this double — which made
+        // "a refused peer spends zero requests" pass VACUOUSLY.
+        $this->calls[] = ['method' => $method, 'params' => $params];
+
         return match ($method) {
             'messages.getHistory' => $this->history($params),
             'messages.getDialogs' => $this->dialogs($params),
@@ -360,6 +606,7 @@ final class ScriptedHistoryScope extends FakeUserScope
         $this->historyCalls[] = [(int) ($params['offset_id'] ?? 0), (int) ($params['limit'] ?? 0)];
 
         $rawPeer = $params['peer'] ?? '';
+        $this->peersSeen[] = $rawPeer;
         $peer = is_array($rawPeer) ? (string) ($rawPeer['_'] ?? 'peer') : (string) $rawPeer;
 
         $step = $this->script[$peer][$this->cursors[$peer] ?? 0]

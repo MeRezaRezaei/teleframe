@@ -335,9 +335,18 @@ class TeleframeServiceProvider extends ServiceProvider
                             'users' => [],
                         ], $accountId);
 
-                        return ['stored' => count($messages), 'root' => $root->getKey()];
-                    } catch (Throwable) {
-                        return ['stored' => 0]; // v1 report-only: a failing batch never kills the fetch loop
+                        return ['stored' => count($messages), 'root' => $root->getKey(), 'reason' => null];
+                    } catch (Throwable $e) {
+                        // The reason is REPORTED, not swallowed. This callable's
+                        // return used to be discarded outright
+                        // (BackfillCommand.php:275, `$ingester($batch);`), so a
+                        // batch that wrote nothing produced the same silent run
+                        // as a batch that wrote every row — and tf_messages
+                        // stayed empty with no error anywhere. The command now
+                        // reads this return and fails the run; it still does
+                        // NOT let a failing batch kill the fetch loop, which is
+                        // the behaviour the catch was originally there for.
+                        return ['stored' => 0, 'root' => null, 'reason' => $e::class.': '.$e->getMessage()];
                     }
                 };
             };

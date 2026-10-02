@@ -71,6 +71,27 @@ final class MirrorFactWriterUnplaceableKeyDegradesTest extends TestCase
     /** Messages migration — ships a table whose PK every row fully carries. */
     private const MESSAGES_MIGRATION = __DIR__.'/../../src/Laravel/Migrations/2026_09_14_200010_create_tf_messages_tables.php';
 
+    /**
+     * Dialogs migration — ships `primary(['account_id','peer_type','peer_id'])`
+     * where BOTH peer columns are `->default(0)`.
+     *
+     * That default is what makes this table the sharp instance of the defect:
+     * the missing key columns are NOT NULL, so the row cannot be refused by the
+     * driver — it is ACCEPTED and written keyed on zeros. `tf_channel_participants`
+     * above gets away with the same missing column only because `channel_id`
+     * happens to carry no default, so the NOT NULL violation is what stops it.
+     * Two halves of the same codebase, two different fates, decided by a
+     * column default nobody looked at.
+     */
+    private const DIALOGS_MIGRATION = __DIR__.'/../../src/Laravel/Migrations/2026_09_14_200004_create_tf_dialogs_tables.php';
+
+    /** A `dialog` exactly as the wire decodes it: no `peer`, hence no peer columns. */
+    private const PEERLESS_DIALOG = [
+        '_' => 'dialog',
+        'top_message' => 5,
+        'unread_count' => 0,
+    ];
+
     private const TL = __DIR__.'/../../schema/sources/TL_telegram_v227.tl';
 
     private const CATALOG = __DIR__.'/../../src/Schema/schema/mirror-catalog.json';
@@ -193,7 +214,134 @@ final class MirrorFactWriterUnplaceableKeyDegradesTest extends TestCase
     }
 
     /**
-     * The upsert still converges on redelivery — the writer's one
+     * The DEFAULTED key column: the writer must refuse to fabricate 0/0.
+     *
+     * Every other degradation case in this file is stopped by the DDL — a NOT
+     * NULL column with no default raises, and the raise is caught into a clue.
+     * `tf_dialogs` is the case the DDL does NOT stop: `peer_type` and
+     * `peer_id` are both NOT NULL **with `->default(0)`**, so the bare insert
+     * SUCCEEDS and the mirror acquires a dialog keyed on a peer that does not
+     * exist. Measured against the real shipped migration before the writer
+     * changed: `inserted=1`, one row stored at `peer_type=0, peer_id=0`, and a
+     * decomposer clue sitting in the ledger reading "cannot place the fact".
+     *
+     * The clue is the tell. The decomposer goes out of its way NOT to write
+     * 0/0 for a peer — `MirrorFactDecomposer` returns early with "peer not
+     * resolvable … instead of silently writing 0/0 into the mirror" — and the
+     * column default then does precisely that, one layer down, behind a clue
+     * that says the opposite happened. A row the writer cannot address is not
+     * a partial row; it is a row that can never be updated, never be found,
+     * and never be re-delivered over. So it is skipped, and skipped means
+     * NOT COUNTED: `inserted` is what callers use to advance a watermark and
+     * emit an event, and inflating it with a row the mirror does not hold is
+     * how a mirror starts lying about what it knows.
+     *
+     * All three consequences are asserted separately, because each can fail
+     * alone: the count, the stored row, and the clue.
+     */
+    public function test_a_dialog_whose_key_columns_carry_a_default_is_skipped_not_stored_under_zeros(): void
+    {
+        $previous = \Illuminate\Container\Container::getInstance();
+
+        try {
+            $db = ShippedStoreSchema::capsuleFor(self::DIALOGS_MIGRATION)->getConnection();
+            $fact = $this->decompose('tf_dialogs', self::PEERLESS_DIALOG);
+            $row = $this->ownRow($fact, 'tf_dialogs');
+
+            // Preconditions, asserted rather than assumed: the fixture is only
+            // evidence if the decomposer really did refuse to invent the peer
+            // AND really did emit the row anyway. Both halves must hold — the
+            // decomposer clues and emits, and the writer is the last chance to
+            // degrade it, because only the writer knows the LIVE key.
+            self::assertContains(
+                "tf_dialogs: peer column 'peer' missing from payload — cannot place the fact",
+                $fact['clues'],
+                'this fixture only proves anything if the peer really is absent',
+            );
+            self::assertIsArray($row, 'the decomposer must emit the tf_dialogs row');
+            self::assertArrayNotHasKey('peer_type', $row, 'the peer type half must be absent, not zero');
+            self::assertArrayNotHasKey('peer_id', $row, 'the peer id half must be absent, not zero');
+
+            $write = (new MirrorFactWriter)->write($db, $fact['rows']);
+
+            self::assertSame(
+                0,
+                $write['inserted'],
+                'a skipped row must not be counted as inserted — inserted is what advances a watermark',
+            );
+            self::assertSame(
+                0,
+                $db->table('tf_dialogs')->count(),
+                'no row may land for a fact whose declared key cannot be covered',
+            );
+
+            // The clue must be a NEW kind of sentence, not the NOT NULL one: an
+            // operator reading the ledger has to be able to tell "the DDL's key
+            // cannot be filled from this payload" apart from "the payload lacked
+            // a required field". So it names the table, the declared key, and
+            // exactly which key columns went uncovered.
+            self::assertCount(1, $write['fkClues'], 'a skipped row degrades to exactly one per-row clue');
+            self::assertSame([], $write['unmappedClues'], 'nothing about the DDL is unmapped here');
+            $clue = $write['fkClues'][0];
+            self::assertStringContainsString('tf_dialogs', $clue, 'the clue must name the table');
+            self::assertStringContainsString('account_id, peer_type, peer_id', $clue, 'the clue must name the declared primary key');
+            self::assertStringContainsString('peer_type, peer_id', $clue, 'the clue must name the uncovered key columns');
+            self::assertStringNotContainsString('NOT NULL', $clue, 'a defaulted key column never raises NOT NULL — the clue must not borrow that wording');
+        } finally {
+            ShippedStoreSchema::restoreFacadeApplication($previous);
+        }
+    }
+
+    /**
+     * The SECOND peerless dialog must degrade exactly like the first.
+     *
+     * This is the blast radius of the case above, and it is why fabricating the
+     * key is worse than losing the row. Once the first peerless dialog has been
+     * stored at `(account_id, 0, 0)`, the second one collides on the very
+     * primary key that was fabricated for it: SQLite raises
+     * `UniqueConstraintViolation: tf_dialogs.account_id, peer_type, peer_id`.
+     * `write()` classifies FK, NOT NULL and unknown-column only — a UNIQUE
+     * violation is none of those, so it re-raises straight out of the loop and
+     * takes the WHOLE ingest transaction with it, along with every row queued
+     * behind this one. One missing peer on one dialog is not a per-row problem.
+     *
+     * The two payloads differ in a real column (`top_message`), so they are two
+     * genuinely distinct facts and the fabricated key is the ONLY reason they
+     * cannot both be stored. That isolates the property under test.
+     */
+    public function test_a_second_peerless_dialog_degrades_instead_of_raising_a_unique_violation(): void
+    {
+        $previous = \Illuminate\Container\Container::getInstance();
+
+        try {
+            $db = ShippedStoreSchema::capsuleFor(self::DIALOGS_MIGRATION)->getConnection();
+
+            $first = $this->ownRow($this->decompose('tf_dialogs', ['_' => 'dialog', 'top_message' => 5, 'unread_count' => 0]), 'tf_dialogs');
+            $second = $this->ownRow($this->decompose('tf_dialogs', ['_' => 'dialog', 'top_message' => 6, 'unread_count' => 1]), 'tf_dialogs');
+
+            self::assertIsArray($first);
+            self::assertIsArray($second);
+            self::assertSame(5, $first['top_message']);
+            self::assertSame(6, $second['top_message'], 'two distinct facts — the fabricated key is the only thing in common');
+
+            // The assertion: this call RETURNS. Before the writer changed it
+            // raised UniqueConstraintViolation out of the ingest loop.
+            $write = (new MirrorFactWriter)->write($db, [
+                ['table' => 'tf_dialogs', 'row' => $first],
+                ['table' => 'tf_dialogs', 'row' => $second],
+            ]);
+
+            self::assertSame(0, $write['inserted'], 'neither peerless row may be counted');
+            self::assertSame(0, $db->table('tf_dialogs')->count(), 'neither peerless row may be stored');
+            self::assertCount(2, $write['fkClues'], 'each unplaceable row reports its own clue, and neither raises');
+            self::assertSame([], $write['unmappedClues']);
+        } finally {
+            ShippedStoreSchema::restoreFacadeApplication($previous);
+        }
+    }
+
+    /**
+     * The upsert still converges on re-delivery — the writer's one
      * non-negotiable property, which no guard may cost it.
      *
      * The bus is at-least-once, so the same fact arriving twice MUST land once.

@@ -98,7 +98,21 @@ final class BackfillWorkerTest extends TestCase
         $result = $worker->process('@peer', $fetch, $onBatch);
 
         self::assertSame('dead', $result['status']);
-        self::assertSame('fetch_failed', $result['reason']);
+        // STRICTER than the constant this used to assert: the prefix is still
+        // pinned (a consumer keying on `fetch_failed` keeps working), AND the
+        // exception's identity is now folded in — which is the whole point,
+        // since a discarded reason is what made a hashless peer and a
+        // write-forbidden chat indistinguishable.
+        self::assertStringStartsWith(
+            'fetch_failed: ',
+            (string) $result['reason'],
+            'the recorded reason must keep its stable prefix',
+        );
+        self::assertStringContainsString(
+            'RuntimeException: boom',
+            (string) $result['reason'],
+            'the recorded reason must carry the throwable identity, not just a category',
+        );
         self::assertSame(5, $result['requests']);
         self::assertSame(0, $result['messages']);
         self::assertCount(5, $fetch->calls, 'exactly five attempts, no sixth');

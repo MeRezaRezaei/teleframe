@@ -7,9 +7,11 @@ namespace MeRezaRezaei\Teleframe\Tests\Schema;
 use MeRezaRezaei\Teleframe\Schema\Generator\TlParser;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorCatalog;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorFactDecomposer;
+use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorFactWriter;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTable;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableEntry;
+use MeRezaRezaei\Teleframe\Tests\Store\ShippedStoreSchema;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -72,15 +74,44 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
      * as a CLOSED set by
      * `test_the_set_of_tables_whose_shipped_key_a_row_cannot_cover_is_exactly_the_measured_allow_list`.
      *
-     * Two shapes, both union stores:
+     * Every entry is now ONE shape: a union store whose shipped PK names a
+     * synthetic id the DDL has and no constructor carries —
+     * `tf_message_actions` (`message_action_id`), `tf_message_entities`
+     * (`message_entity_id`), `tf_message_medias` (`message_media_id`),
+     * `tf_reactions` (`reaction_id`), `tf_saved_reaction_tags`
+     * (`saved_reaction_tag_id`), `tf_todo_lists` (`todo_list_id`).
      *
-     *   - a synthetic id the DDL names but no constructor carries —
-     *     `tf_message_actions` (`message_action_id`), `tf_message_entities`
-     *     (`message_entity_id`), `tf_message_medias` (`message_media_id`),
-     *     `tf_reactions` (`reaction_id`), `tf_saved_reaction_tags`
-     *     (`saved_reaction_tag_id`), `tf_todo_lists` (`todo_list_id`);
-     *   - a split peer the payload carries whole, as `peer` —
-     *     `tf_dialogs` and `tf_saved_dialogs` (`peer_type` + `peer_id`).
+     * `tf_dialogs` and `tf_saved_dialogs` were in this list until 2026-10-02
+     * and were WRONG. They are the two peer-keyed tables, and a peer key is
+     * two columns (`peer_type` + `peer_id`) filled from ONE payload field
+     * (`peer`) by `MirrorFactDecomposer::fillPeerHalf()`, which the oracle
+     * below did not model — so the two healthy tables were pinned as broken.
+     * Measured against the shipped migration and the real decomposer, both
+     * place with zero write clues on a payload carrying a real peer. They are
+     * gone because they are now correctly seen as FILLABLE, which is right for
+     * the oracle; it does NOT mean the peer-key class is free of hazards. See
+     * the DDL-default warning immediately below.
+     *
+     * ## WHY A DDL DEFAULT IS NOT PROTECTION — `tf_dialogs` was nearly one
+     *
+     * These six declare their synthetic key `NOT NULL` with NO default, so a
+     * bare insert fails loudly: the fact is dropped and a clue is reported.
+     * That is bad but HONEST. `tf_dialogs` declared `peer_type`/`peer_id` with
+     * `->default(0)` instead
+     * (`src/Laravel/Migrations/2026_09_14_200004_create_tf_dialogs_tables.php`
+     * lines 53-54), and a bare insert therefore SUCCEEDS at
+     * `(account_id, 0, 0)` — measured, see
+     * `test_a_peer_keyed_table_with_a_ddl_default_would_corrupt_silently_not_drop_loudly`.
+     * The allow-list does not describe that corruption surface, and it is not
+     * meant to: it describes tables that never PLACE. A table whose key column
+     * carries a DDL default is not protected by the NOT NULL drop, so any
+     * future regression in a peer-keyed or default-keyed table surfaces as
+     * silent 0/0 rows rather than a clue.
+     *
+     * The fix for that hazard is at the source, in `placeRow()`, which another
+     * lane owns — NOT a runtime guard here, and not an extra allow-list entry
+     * (a correctly-placing table does not belong in a set of tables that
+     * cannot place). No guard is added for it in this file on purpose.
      *
      * Distinct from `CONTEXT_KEY_TABLES`: there the key column IS a real
      * base/ctor column and only the ENCLOSING context is missing, so the
@@ -89,12 +120,10 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
      * @var array<string, list<string>>
      */
     private const UNPLACEABLE_KEY_TABLES = [
-        'tf_dialogs' => ['peer_type', 'peer_id'],
         'tf_message_actions' => ['message_action_id'],
         'tf_message_entities' => ['message_entity_id'],
         'tf_message_medias' => ['message_media_id'],
         'tf_reactions' => ['reaction_id'],
-        'tf_saved_dialogs' => ['peer_type', 'peer_id'],
         'tf_saved_reaction_tags' => ['saved_reaction_tag_id'],
         'tf_todo_lists' => ['todo_list_id'],
     ];
@@ -147,7 +176,7 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
             $table = $resolver->resolveAll([$tfName])[0];
 
             foreach ($table->keyColumns as $col) {
-                if ($this->isFillable($entry, $scheme, $col)) {
+                if ($this->isFillable($entry, $table, $scheme, $col)) {
                     continue;
                 }
                 // Context-free union stores keyed by a synthetic id are the
@@ -199,11 +228,17 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
      *
      * The list is measured, not guessed. Each entry is a union store whose
      * shipped PK names a synthetic id (`message_action_id`, `reaction_id`, …)
-     * or a split-peer pair (`peer_type`/`peer_id`) that the constructor does
-     * not carry. At runtime these degrade gracefully — the decomposer emits a
-     * `keying column ... missing from payload` clue and the row does not place.
-     * That is the documented behaviour of the curated dial, NOT a silent drop,
-     * and each is a real open gap rather than a naming fix.
+     * that the constructor does not carry. At runtime these degrade gracefully —
+     * the decomposer emits a `keying column ... missing from payload` clue and
+     * the row does not place. That is the documented behaviour of the curated
+     * dial, NOT a silent drop, and each is a real open gap rather than a
+     * naming fix.
+     *
+     * This set describes tables that never PLACE. It is not a register of every
+     * key-hazard in the catalog — a table whose key column carries a DDL default
+     * can be inserted with a 0/0 key and corrupt silently while still placing,
+     * and no membership here says anything about that. The default-key hazard
+     * is recorded on the constant itself.
      *
      * @see self::CONTEXT_KEY_TABLES for the separate class whose key IS
      *       fillable by name but whose PK needs context propagation.
@@ -218,7 +253,7 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
             $table = $resolver->resolveAll([$tfName])[0];
 
             foreach ($table->keyColumns as $col) {
-                if ($this->isFillable($entry, $scheme, $col)) {
+                if ($this->isFillable($entry, $table, $scheme, $col)) {
                     continue;
                 }
                 $unfillable[$tfName][] = $col;
@@ -304,6 +339,154 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
     }
 
     /**
+     * The regression that motivated the peer branch in `isFillable()`: the two
+     * peer-keyed tables were pinned in `UNPLACEABLE_KEY_TABLES` as broken when
+     * they place perfectly. This asserts it end to end — real decomposer, real
+     * writer, real shipped migration — so a future oracle that forgets the peer
+     * pair again fails HERE first, with a symptom a reader can believe.
+     *
+     * A peer key is two columns from one payload field, so the assertion is on
+     * BOTH halves landing with the wire's own peer: `peer_type` is the
+     * canonical enum (1=user, 2=chat, 3=channel) and `peer_id` the id Telegram
+     * supplied. Zero clues, zero write clues.
+     */
+    public function test_a_peer_keyed_table_places_its_whole_key_pair_with_no_clue(): void
+    {
+        $db = $this->shippedSchema(
+            self::PACKAGE_ROOT.'/src/Laravel/Migrations/2026_09_14_200004_create_tf_dialogs_tables.php',
+        );
+        [$catalog, $resolver] = $this->pipeline();
+        $decomposer = new MirrorFactDecomposer($resolver, $catalog);
+
+        // TL 852 `dialog` — the peer arrives whole, as `peer`.
+        $fact = $decomposer->decompose('tf_dialogs', 1, [
+            '_' => 'dialog',
+            'peer' => ['_' => 'peerUser', 'user_id' => 777],
+            'top_message' => 0,
+            'read_inbox_max_id' => 0,
+            'read_outbox_max_id' => 0,
+            'unread_count' => 0,
+            'unread_mentions_count' => 0,
+            'unread_reactions_count' => 0,
+            'unread_poll_votes_count' => 0,
+        ]);
+
+        $row = null;
+        foreach ($fact['rows'] as $r) {
+            if ($r['table'] === 'tf_dialogs') {
+                $row = $r['row'];
+            }
+        }
+
+        self::assertIsArray($row, 'no tf_dialogs row was decomposed');
+        self::assertSame([], $fact['clues'], 'a dialog carrying a real peer must place with no clue at all');
+        self::assertSame(1, (int) ($row['peer_type'] ?? 0), 'peer_type must carry the canonical user enum (1)');
+        self::assertSame(777, (int) ($row['peer_id'] ?? 0), 'peer_id must carry the id the wire supplied');
+
+        $write = (new MirrorFactWriter)->write($db, [['table' => 'tf_dialogs', 'row' => $row]]);
+        self::assertSame(1, $write['inserted'], 'the dialog row must place into the shipped DDL');
+        self::assertSame([], $write['fkClues'], 'the dialog row must place with no write clue at all');
+
+        $stored = $db->table('tf_dialogs')->where('account_id', 1)->where('peer_type', 1)->where('peer_id', 777)->first();
+        self::assertNotNull($stored, 'the row must be addressable on the peer pair that IS its primary key');
+    }
+
+    /**
+     * WHY `tf_dialogs` LEAVING the allow-list is not the same as `tf_dialogs`
+     * BEING SAFE — the difference is a DDL default, measured here.
+     *
+     * Every table still in `UNPLACEABLE_KEY_TABLES` declares its synthetic key
+     * `NOT NULL` with NO default, so a bare insert fails loudly: the fact is
+     * dropped and a clue is reported. Bad, but honest. `tf_dialogs` declares
+     * `peer_type`/`peer_id` with `->default(0)`, so the same bare insert
+     * SUCCEEDS at `(account_id, 0, 0)` — a dialog fact silently written against
+     * a peer nobody has. That is the shape of the hazard, asserted so the
+     * difference cannot be forgotten when the next table is classified.
+     *
+     * Deliberately NOT a runtime guard, and deliberately NOT an allow-list
+     * entry: the behavioural fix belongs in `placeRow()`, which another lane
+     * owns. This test reads the SHIPPED DDL for the defaults (stable) rather
+     * than the write path's current behaviour (being changed), so it stays true
+     * across that fix instead of pinning the bug it is about to remove.
+     */
+    public function test_a_peer_keyed_table_with_a_ddl_default_would_corrupt_silently_not_drop_loudly(): void
+    {
+        $db = $this->shippedSchema(
+            self::PACKAGE_ROOT.'/src/Laravel/Migrations/2026_09_14_200004_create_tf_dialogs_tables.php',
+            self::PACKAGE_ROOT.'/src/Laravel/Migrations/2026_09_14_200050_create_tf_misc_tables.php',
+            self::PACKAGE_ROOT.'/src/Laravel/Migrations/2026_09_29_000100_create_tf_mirror_gap_tables.php',
+        );
+
+        // The allow-list's shape: NOT NULL, no default → a bare insert RAISES.
+        foreach (self::UNPLACEABLE_KEY_TABLES as $tfName => $cols) {
+            foreach ($cols as $col) {
+                self::assertNull(
+                    $this->columnDefault($db, $tfName, $col),
+                    "{$tfName}.{$col} declares a DDL default, so this table is NOT protected by the NOT NULL drop — "
+                    .'reclassify it: a table with a default can be inserted at a 0/0 key and corrupt silently',
+                );
+            }
+        }
+
+        // tf_dialogs' shape: defaulted on the peer halves → the same insert SUCCEEDS.
+        self::assertSame(
+            '0',
+            $this->columnDefault($db, 'tf_dialogs', 'peer_type'),
+            'tf_dialogs.peer_type must still default to 0 — that default is the documented hazard',
+        );
+
+        // And the consequence, measured against the real shipped DDL: a dialog
+        // row inserted without its peer key lands at (account_id, 0, 0) instead
+        // of being rejected. Written through a plain insert so the assertion is
+        // about the DDL, not about placeRow()'s current behaviour.
+        $db->table('tf_dialogs')->insert(['account_id' => 1, 'constructor' => 'dialog', 'top_message' => 0]);
+        $corrupt = $db->table('tf_dialogs')->where('account_id', 1)->where('peer_type', 0)->where('peer_id', 0)->first();
+        self::assertNotNull(
+            $corrupt,
+            'tf_dialogs must still accept a key-less row at (account_id,0,0) — if this starts failing the DDL '
+            .'gained NOT NULL protection and the hazard this documents is gone',
+        );
+    }
+
+    /**
+     * The declared DEFAULT of one shipped column, or null when it has none.
+     * Read from the running schema rather than the migration source: the point
+     * is what the DATABASE will do with an absent value.
+     */
+    private function columnDefault(\Illuminate\Database\Connection $db, string $table, string $column): ?string
+    {
+        foreach ($db->select('PRAGMA table_info('.$db->getPdo()->quote($table).')') as $info) {
+            $info = (array) $info;
+            if (($info['name'] ?? null) !== $column) {
+                continue;
+            }
+
+            return $info['dflt_value'] === null ? null : trim((string) $info['dflt_value'], "'\"");
+        }
+
+        return null;
+    }
+
+    /**
+     * Build a real in-memory sqlite schema from real shipped migrations, and
+     * put the container/facade state back afterwards — this suite is otherwise
+     * filesystem-only and must not leak sqlite into its neighbours.
+     *
+     * @param  list<string>  $migrations
+     */
+    private function shippedSchema(string ...$migrations): \Illuminate\Database\Connection
+    {
+        $previous = \Illuminate\Container\Container::getInstance();
+        $capsule = ShippedStoreSchema::capsuleFor(...$migrations);
+
+        try {
+            return $capsule->getConnection();
+        } finally {
+            ShippedStoreSchema::restoreFacadeApplication($previous);
+        }
+    }
+
+    /**
      * @return array{0: MirrorCatalog, 1: MirrorTableResolver, 2?: \MeRezaRezaei\Teleframe\Schema\Generator\Model\TlScheme}
      */
     private function pipeline(bool $withScheme = false): array
@@ -333,14 +516,26 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
 
     /**
      * True when the decomposer can source this key from the payload: it is a
-     * declared base column, a parameter of one of the entry's constructors, or
-     * an EXPRESSED DERIVATION (`keyFrom`) whose path resolves to one of those.
+     * declared base column, a parameter of one of the entry's constructors, an
+     * EXPRESSED DERIVATION (`keyFrom`) whose path resolves to one of those, or
+     * one half of a PEER PAIR filled by `MirrorFactDecomposer::fillPeerHalf()`.
      *
      * The derivation half matters: `tf_bot_infos.id` and
      * `tf_saved_star_gifts.id` are neither base columns nor ctor params, and
      * before the derivation existed that was exactly the defect.
+     *
+     * The peer-pair half matters for the same reason, one rung deeper. A peer
+     * key is TWO columns (`peer_type` + `peer_id`) filled from ONE payload
+     * field (`peer`), and the decomposer's `fillPeerHalf()` reaches it BEFORE
+     * the ordinary key lookup — on the column's `peer` flag, not on the column
+     * name matching a payload field. So `peer_type` is fillable even though no
+     * constructor carries a param named `peer_type`. Without this branch the
+     * oracle mis-models the decomposer and pins the two peer-keyed tables as
+     * broken. The condition is read from the RESOLVED table's own column flags
+     * and derived by the same stem/candidate arithmetic `fillPeerHalf()` uses,
+     * so the next peer-keyed table is classified correctly rather than by name.
      */
-    private function isFillable(MirrorTableEntry $entry, \MeRezaRezaei\Teleframe\Schema\Generator\Model\TlScheme $scheme, string $col): bool
+    private function isFillable(MirrorTableEntry $entry, MirrorTable $table, \MeRezaRezaei\Teleframe\Schema\Generator\Model\TlScheme $scheme, string $col): bool
     {
         foreach ($entry->base as [$name]) {
             if ($name === $col) {
@@ -348,6 +543,15 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
             }
         }
         $tlType = $scheme->types()[$entry->tlType] ?? null;
+
+        // fillPeerHalf() path: a peer-flagged column is filled from the single
+        // peer field, and it is only reachable when the payload actually
+        // carries that field. Mirror the decomposer's own probe: derive the
+        // stem from the column name, then accept any of its candidate
+        // spellings being a real constructor parameter.
+        if ($this->isPeerColumn($table, $col) && $this->hasCtorParamNamed($tlType, $this->peerCandidates($col))) {
+            return true;
+        }
 
         $source = $entry->keySource($col);
         if (! str_contains($source, '.')) {
@@ -375,6 +579,61 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
         }
 
         return null;
+    }
+
+    /**
+     * True when the RESOLVED table declares this column as a peer column
+     * (`MirrorColumn::$peer`), which is the flag `fillPeerHalf()` dispatches
+     * on. Read from the resolver rather than re-derived from the catalog, so
+     * the oracle and the decomposer cannot disagree about which columns are
+     * peer columns.
+     */
+    private function isPeerColumn(MirrorTable $table, string $col): bool
+    {
+        foreach ($table->columns as $column) {
+            if ($column->name === $col) {
+                return $column->peer;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The payload field names `fillPeerHalf()` probes for a peer column,
+     * derived with the decomposer's OWN arithmetic: strip `_type`/`_id` off the
+     * column name to get the field stem, then — for the `peer` stem only —
+     * accept the `peer_id` spelling too, because the wire spells that field
+     * both ways (`Message.peer_id`, `Dialog.peer`, `SavedDialog.peer`).
+     *
+     * @return list<string>
+     */
+    private function peerCandidates(string $col): array
+    {
+        $isType = str_ends_with($col, '_type');
+        $field = $isType ? substr($col, 0, -5) : substr($col, 0, -3);
+
+        return $field === 'peer' ? ['peer', 'peer_id'] : [$field, $field === 'peer_id' ? 'peer' : $field];
+    }
+
+    /**
+     * True when any constructor of the type carries a param under one of these
+     * names — i.e. the payload CAN carry a peer field the decomposer would
+     * find. `fillPeerHalf()` also normalizes an already-canonical
+     * `['_type'|'type', '_id'|'id']` pair, so a carrier name is the right
+     * question: without one on the wire there is nothing to normalize.
+     *
+     * @param  list<string>  $names
+     */
+    private function hasCtorParamNamed(?object $tlType, array $names): bool
+    {
+        foreach ($names as $name) {
+            if ($this->isCtorParam($tlType, $name)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** True when any constructor of the type carries a param of this name. */

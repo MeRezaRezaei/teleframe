@@ -3907,3 +3907,151 @@ suites are green**, and treat "CI green" as unverified for any commit not yet pu
 **GATES (all run by me, not inherited):** full suite `3850 tests / 43089 assertions /
 0 failures / 18 skipped` · phpstan `[OK] No errors` · credential guard `PASS` (2 receipted
 baseline exposures, SEC-3 still open and still the operator's alone).
+
+## Cycle 40 — extraction fan-out (2026-10-02, post-revival)
+
+**Master goal re-asserted** after `get_goal` returned "No active goal" — an INCIDENT per
+brain Step 0 (the session ended with no plugin goal). Re-put verbatim from the skill text.
+
+**Registry (L0 first action):** L0 orchestrator, rung EXTRACT, parent = crashed
+session ses_f0dcce6e4ffejhK, artifact = this file, started 2026-10-02, tree clean at
+`a490e5fe`.
+
+**4 extraction lanes dispatched IN ONE STEP, `DO NOT NEST`, all disjoint (read-only, no
+file ownership — collision-free by construction):**
+- `02bbb8a2` (L2) — the 8 UNPLACEABLE_KEY_TABLES: real loss or silent corruption? Rank by
+  blast radius. Settles drop-vs-corrupt-write in `placeRow()`'s bare-insert fallback.
+- `d9b21531` (L2) — the NEXT "gate that cannot fire". Three were fixed in `a490e5fe`;
+  calibrate on those three, do not re-report them. Wants mutation proofs, not suspicions.
+- `43732bf2` (L2) — the operator's loudest open goal: history not landing in MySQL. Is the
+  recorded breakage still true, and if so what is the exact line where a fetched message
+  is dropped?
+- `c844e782` (L2) — SEC-3 quantified (refs + blobs + a runbook the operator can run) and the
+  design call I left open on the vacuous test. Read-only; writes the runbook, does NOT run it.
+
+None may touch live Telegram, read `.env`, or run a live gate. Live gates stay opt-in.
+
+## Cycle 40 — extraction results (4 lanes, all collected, key claims verified by me)
+
+**Goal extracted — THE TOP ONE. `placeRow()` silently corrupts `tf_dialogs`.**
+PROVEN by me directly against the real shipped migration, not merely read:
+
+    ROW KEYS: account_id,constructor,top_message,unread_count,pinned,unread_mark,view_forum_as_messages
+    CLUES: ["tf_dialogs: peer column 'peer' missing from payload — cannot place the fact", x2]
+    inserted=1  fkClues=[]      rows in tf_dialogs: 1
+      STORED: peer_type=0 peer_id=0 top_message=5
+
+The clue says **"cannot place the fact"** and the row **PLACES ANYWAY**, at `(account_id,0,0)`,
+because `tf_dialogs.peer_type`/`.peer_id` are declared `->default(0)`
+(`2026_09_14_200004_create_tf_dialogs_tables.php:53-54`) and `placeRow()`'s bare-insert
+fallback (`MirrorFactWriter.php:317`) then supplies the 0. `MirrorFactDecomposer.php:344-350`
+explicitly refuses to write 0/0 "instead of silently writing 0/0 into the mirror" — and the
+DDL default does exactly that one layer down. The two halves of the codebase contradict.
+
+Second, worse half, also proven: a SECOND peerless dialog raises
+`UniqueConstraintViolation: tf_dialogs.account_id, peer_type, peer_id`, which
+`write()` does not classify (not FK / NOT NULL / unknown-column) so it **re-raises and aborts
+the whole ingest transaction**. So the corruption is not even stable — it is a
+land-once-then-crash-everything path.
+
+**Lane 02bbb8a2 also found the allow-list I shipped yesterday is HALF WRONG**, verified by me:
+`tf_dialogs` and `tf_saved_dialogs` are in `UNPLACEABLE_KEY_TABLES` but both place fine — the
+test's own `isFillable()` oracle models only base-column / ctor-param / `keyFrom` and does not
+model the decomposer's 4th source, `fillPeerHalf()`. The real count is 6, not 8. **I shipped
+a gate that pins two healthy tables as broken.** The 6 genuine ones drop loudly (NOT NULL, no
+default) rather than corrupting — so the danger is specifically the `->default(0)` tables.
+
+**Lane 43732bf2 corrected a STALE ledger claim:** "getSavedDialogs reports inserted:100 and
+persists NOTHING" is FALSE. It persists 100 rows into `tf_saved_dialogs`; it can never reach
+`tf_messages` because the catalog declares no `sources` edge for `tf_messages`. The ingest
+path is PROVEN working offline (`BackfillCommandTest` asserts `COUNT(*) tf_messages = 1`).
+The one real blocker on the operator's acceptance criterion is the bare `--peer=<id>`
+carrying no `access_hash` — `BackfillCommand.php:269`.
+
+**Lane c844e782 corrected SEC-3 in two ways, both verified by me:** the "three origin branches"
+DO NOT EXIST (only `main` on each remote); the exposure is reached via **11 TAGS**, and
+3 of them are GitHub-only. And the leaked value is a Laravel `Crypt::encrypt()` envelope
+(AES-256-GCM ciphertext), not a raw session — `APP_KEY` was never committed. That lowers the
+repo-only risk but does NOT lower the consequence: ciphertext + the operator's `APP_KEY`
+(= live session) still means revocation first, rewrite second.
+
+## Cycle 40 — CRITICAL, proven by me directly: the credential guard is blind to url-safe base64
+
+`bin/scan-credentials.php:126` — `ALPHABET` = `[A-Za-z0-9+/]`. `-` and `_` are in neither
+`ALPHABET` nor `TRANSPARENT`, so they are HARD BREAKS. Pyrogram's and Telethon's
+`StringSession` both emit `base64.urlsafe_b64encode(...)` — **that is the shape of a Telegram
+session string**, which is the one credential this guard was written for (its own header says
+a real session reached git on 2026-09-14).
+
+**My proof, run in an isolated repo (never inside the real one — the guard walks its parent):**
+
+    url-safe base64, 351 random bytes -> 468 chars, committed:
+        credential-guard: clean (...)                       EXIT=0     <- THE BUG
+    IDENTICAL payload, standard base64 alphabet:
+        credential-guard: FAIL — credential-shaped material found   EXIT=1     <- the control
+
+Same guard, same length, opposite verdict. Every commit in this repo has been unguarded
+against the exact incident that created the guard. Note the two receipted exposures were
+caught only because surrounding SQLSTATE punctuation glued them into a `fragmented, 1143
+chars` run — a session string alone on a line, in config, or in a commit message is invisible.
+
+Fix dispatched as `12f42b35`: add `-_` to `ALPHABET`, widen the matching oracle in
+`RepositoryGuardTest` (hardcodes the same alphabet — predicted breakage), add a REAL-scanner
+url-safe fixture, and reason explicitly about the false-positive trade (snake_case runs
+getting longer). A guard that cries wolf is as bad as one that is blind.
+
+## Cycle 40 — fix wave COMPLETE (4 lanes, all collected, every claim re-verified by me)
+
+**1. `placeRow()` no longer fabricates a key — `2a7b16a6`.** An unaddressable row is now
+SKIPPED with a named clue instead of bare-inserted under zeros. Verified by my own probe:
+`inserted=0 fkClues=["tf_dialogs: row cannot cover its primary key (account_id, peer_type,
+peer_id) — uncovered key columns: peer_type, peer_id — row skipped, not stored under a
+fabricated key"]`, `rows in tf_dialogs: 0`, and the second peerless dialog no longer raises.
+
+**2. The allow-list is corrected to 6, and the oracle GENERALISES — `db81ac95`.**
+`isFillable()` now models the decomposer's fourth key source (the peer pair) by reading
+`MirrorColumn::$peer` off the resolved table and reproducing `fillPeerHalf()`'s own
+arithmetic. **Zero table names in the branch** — a third peer-keyed table classifies itself.
+Proven load-bearing: deleting one entry fails with the exact diff. It also found an asymmetry
+I had missed and I verified it — `tf_saved_dialogs.peer_type` is `default(0)` but
+`peer_id` is NOT (2026_09_14_200050:55-56), so it is only HALF exposed; a fix that merely
+dropped the default on `peer_type` would leave it still corruptible.
+
+**3. The credential guard now sees url-safe base64 — `12f42b35`.** The naive one-character
+fix was INSUFFICIENT and the lane proved it rather than assuming: widening `ALPHABET` alone
+turned the real repo RED on `tests/Backup/PrunePaginationTest.php` (a snake_case identifier
+whose chunk count fell under `FRAG_MAX_CHUNKS` once `_` stopped being a break, summing 203
+chars against `--min=200`). Fixed properly with a structural rule (`IDENTIFIER`: encoded data
+has a digit AND is not purely identifier-shaped), costing ~3e-11 on real chunks.
+`ScanRunner::fakeRun()` is `[A-Za-z0-9]`-only and could never have caught this — which is
+precisely how the gap survived a suite full of credential fixtures; new fixtures use
+`random_bytes()` and hit the REAL scanner. `RepositoryGuardTest`'s oracle now DERIVES the
+guard's alphabet (it would have gone red: the guard's own output contains a 66-char run).
+Honest limit recorded, not papered over: an all-lowercase-digit-dash blob is not counted as
+encoded data in the fragmented pass (~1.4e-11).
+My own re-verification: the url-safe payload that scanned `clean EXIT=0` before now scans
+`FAIL EXIT=1`; the real repo is still `clean, EXIT=0`; `.credential-guard-baseline` untouched
+(empty diff); `grep -c preg_ bin/scan-credentials.php` → 0.
+
+**4. The operator's acceptance blocker is addressed — `51e907d9`.** A bare `--peer=<id>` is
+now resolved from the shipped mirror columns (`tf_channels` / `tf_users_access_hash` /
+`tf_chats`) or REFUSED with a named reason and "No request was spent". Resolution happens
+before `resolveScope()`, so a refused peer costs nothing. Array peers pass through
+byte-identical. The wire error name now survives into the console line and the cursor
+ledger (`fetch_failed: <RpcErrorName|Class: message>`, bounded to 180 chars for
+`tf_backfill_cursors.reason varchar(255)`). The provider's `['stored'=>0]` return, previously
+computed and DISCARDED, is now read and turns a refused batch into a failing exit.
+Both previously-skipped contract tests are un-skipped and green.
+Mutation-proven: with the refusal removed, the hashless id reaches the scope **5x**.
+**And it found a second vacuous gate while testing its own fix** — `ScriptedHistoryScope::call()`
+overrode `FakeUserScope::call()` without recording into `$calls`, so "a refused peer spends
+zero requests" was passing VACUOUSLY. Fixed, which is what makes 0-vs-10 load-bearing.
+
+**GATES (mine, not inherited):** full suite `3870 tests / 43198 assertions / 0 failures /
+16 skipped` (skips 18 -> 16) · phpstan level 5 `[OK] No errors` · credential guard
+`PASS ... EXIT=0` on the real repo · standalone smoke `EXIT=0` (placeRow's signature changed
+and it is on a plain-PHP construction path).
+
+**Explicitly NOT claimed:** the operator's acceptance criterion (`SELECT COUNT(*) FROM
+tf_messages` non-zero after a bounded backfill) still needs a REAL account. Everything above
+is provable offline and is proven offline.
