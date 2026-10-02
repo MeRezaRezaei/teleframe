@@ -1,0 +1,326 @@
+<?php
+
+declare(strict_types=1);
+
+namespace MeRezaRezaei\Teleframe\Tests\Console;
+
+use MeRezaRezaei\Teleframe\Backfill\MemoryCursorStore;
+use MeRezaRezaei\Teleframe\Core\Services\UserAccountScope;
+use MeRezaRezaei\Teleframe\Laravel\Console\BackfillCommand;
+use MeRezaRezaei\Teleframe\Tests\Ingest\IngestTestCase;
+
+/**
+ * `teleframe:backfill --discover` PERSISTS the access_hashes it discovers.
+ *
+ * THE DEFECT THIS SUITE EXISTS FOR. `messages.getDialogs` answers with the
+ * whole page: the dialogs, AND the companion `users` / `chats` vectors that
+ * carry each peer's `access_hash`. `DialogDiscovery::accessHashIndex()` reads
+ * those hashes, builds a fetchable InputPeer out of each one, and the command
+ * then handed every one of them to a sink closure that ONLY printed:
+ *
+ *     function (array $entry): void { $this->line(sprintf('discovered %s …')); }
+ *
+ * So a live `--discover` printed real peers —
+ *
+ *     discovered channel:1915503741 {3:1915503741, top_message:12424}
+ *     discovered user:8329480050    {1:8329480050,  top_message:103356}
+ *
+ * — and left `tf_channels = 0, tf_users_access_hash = 0, tf_chats = 0`. The
+ * hashes Telegram had just handed over were read into memory and dropped. That
+ * is not a cosmetic loss: `mirrorPeerLookup()` (BackfillCommand:318) resolves
+ * `--peer=<id>` from exactly those tables, so while they stay empty EVERY
+ * numeric `--peer` is refused with `peer_without_access_hash`, and the
+ * operator's own documented escape hatch is the run that refills them.
+ *
+ * WHY THE SINK, NOT THE DISCOVERY: `DialogDiscovery` is right. Peer shapes,
+ * `top_message`, the getDialogs cursor and the FLOOD_WAIT retry all work, and
+ * the live output proves it. The page is already decoded and in hand when the
+ * sink runs, so persisting it costs ZERO extra requests — discarding it was the
+ * whole bug. Rewriting the walker to write would have coupled a pure,
+ * transport-free pager to the database for no gain.
+ *
+ * WHY THE MIRROR ROUTE, NOT `UpdateIngestor`: the dialogs/channels/users facts
+ * are mirror-surface facts, and `src/Schema/schema/mirror-catalog.json` already
+ * DECLARES the edges that carry them —
+ *
+ *     tf_dialogs <- messages.dialogs.dialogs
+ *     tf_chats   <- messages.dialogs.chats
+ *     tf_users   <- messages.dialogs.users   (access_hash is a 1:1 CHILD, so
+ *                                               it lands in tf_users_access_hash)
+ *
+ * — so `MirrorNestedSourceWalker` finds them and
+ * `MirrorIngesterFactory::buildResultRoute()` writes them. The seam already
+ * existed and was already proven; it was simply never handed this page.
+ * `UpdateIngestor::ingest()` is the wrong door here, and cannot be made the
+ * right one from this file: its generic `messages`-list branch
+ * (UpdateIngestor.php:322) resolves to `writeEnvelope()`, which iterates the
+ * `messages` members and writes message rows ONLY — it never reads `users` or
+ * `chats`, so an envelope carrying only those vectors stores NOTHING at all.
+ * The task brief assumed that seam handled the companion vectors; the code
+ * says otherwise, and this suite pins what actually lands.
+ *
+ * The route is the UNGATED one on purpose. `buildResultMirror()` applies
+ * `MirrorResultPolicy` first, and this suite must not depend on an admission
+ * list another file owns: narrow `teleframe.mirror.result_methods`, or a policy
+ * that does not carry `messages.getDialogs`, and the fix silently evaporates —
+ * `--discover` prints peers again and stores nothing, with no error anywhere.
+ * `buildResultRoute()` is documented as the write seam "a caller that has
+ * already decided to mirror holds the decision itself", and this caller HAS
+ * decided, at the fetch, for the account it fetched for.
+ *
+ * WHY THIS SUITE EXECUTES THE SHIPPED MIGRATIONS: `IngestTestCase` runs the
+ * whole curated dial, so tf_dialogs / tf_chats / tf_channels /
+ * tf_users_access_hash exist because the shipped DDL creates them, not because
+ * this file re-typed a column list. Assertions are about ROWS THAT EXIST and
+ * about the VALUE the payload carried — a count alone would pass on a row
+ * holding access_hash 0, which is exactly the "looks resolved but is not"
+ * shape `usableHash()` exists to reject.
+ *
+ * Provenance: the page shape is layer-227 `messages.dialogs`
+ * (schema/sources/TL_telegram_v227.tl:2487 `messages.getDialogs#a0f4cb4f`
+ * returns `messages.Dialogs`; api.tl:286 `messages.dialogs#15ba6c40 dialogs:
+ * Vector<Dialog> messages:Vector<Message> chats:Vector<Chat>
+ * users:Vector<User>`). The peer ids and the expected printed lines mirror the
+ * live output recorded in the goals index (channel 1915503741 top_message
+ * 12424, user 8329480050 top_message 103356), so the fixture is the operator's
+ * own account shape rather than an invented one.
+ */
+final class BackfillDiscoveryPersistTest extends IngestTestCase
+{
+    private const ACCOUNT = 7;
+
+    /**
+     * THE FIX, asserted on the rows: after one `--discover` the access_hash
+     * the page carried is in `tf_users_access_hash`, the user fact is in
+     * `tf_users`, and every dialog is in `tf_dialogs`.
+     *
+     * The VALUE is asserted, not only the count: a row written with
+     * access_hash 0 would satisfy a count-only assertion and still leave every
+     * `--peer` refused, because `usableHash()` treats 0 as "Telegram has not
+     * told us".
+     */
+    public function test_discover_persists_the_access_hashes_it_printed(): void
+    {
+        $scope = $this->bind();
+
+        $this->artisan('teleframe:backfill', ['--account' => self::ACCOUNT, '--discover' => true])
+            ->expectsOutputToContain(sprintf('discovered channel:%d', DiscoveryScope::CHANNEL_ID))
+            ->expectsOutputToContain(sprintf('discovered user:%d', DiscoveryScope::USER_ID))
+            ->assertExitCode(0);
+
+        $db = $this->db();
+
+        self::assertSame(
+            1,
+            (int) $db->table('tf_users_access_hash')->count(),
+            'the companion users vector of the dialogs page carries the user access_hash, and it must land',
+        );
+        self::assertSame(
+            DiscoveryScope::USER_HASH,
+            (string) $db->table('tf_users_access_hash')->where('id', DiscoveryScope::USER_ID)->value('access_hash'),
+            'the VALUE the payload carried — a count alone would pass on a row holding access_hash 0',
+        );
+        self::assertSame(
+            self::ACCOUNT,
+            (int) $db->table('tf_users_access_hash')->value('account_id'),
+            'an access_hash is per-account state; the row must be scoped to the account it was fetched FOR',
+        );
+
+        // The user fact itself, so the child hash is anchored to the parent it
+        // describes rather than floating free of it. The hash is NOT a
+        // `tf_users` column — the shipped DDL puts it on the 1:1 child table
+        // (2026_09_14_200001_create_tf_users_tables.php:104), which is exactly
+        // the table `mirrorPeerLookup()` reads.
+        self::assertSame(
+            1,
+            (int) $db->table('tf_users')->where('id', DiscoveryScope::USER_ID)->count(),
+            'the page\'s companion users vector places the user fact the hash belongs to',
+        );
+        self::assertSame(
+            'Someone',
+            (string) $db->table('tf_users_first_name')->where('id', DiscoveryScope::USER_ID)->value('first_name'),
+            'and the 1:1 children land too (first_name), proving the page went through the declared-edge '
+            .'walk rather than being hand-picked apart by this command',
+        );
+
+        // The page's `dialogs` vector is the third declared edge, so it lands
+        // too: one tf_dialogs row per dialog, keyed on the shipped
+        // (account_id, peer_type, peer_id) primary key.
+        self::assertSame(
+            3,
+            (int) $db->table('tf_dialogs')->count(),
+            'the dialogs vector of the page places one tf_dialogs row per dialog',
+        );
+        self::assertSame(
+            12424,
+            (int) $db->table('tf_dialogs')->where('peer_id', DiscoveryScope::CHANNEL_ID)->value('top_message'),
+            'the channel dialog keeps the top_message the printed line already showed',
+        );
+
+        // ONE page fetched, and the walk still ends where it used to: the fix
+        // is a sink, not an extra request and not a second pagination pass.
+        self::assertSame(1, $scope->dialogsPages, 'persisting the page must cost no extra request');
+    }
+
+    /**
+     * `tf_chats` now RECEIVES rows, and that changes what a `tf_chats` row
+     * MEANS. The catalog's entry admits `chat`, `chatEmpty`, `chatForbidden`,
+     * `channel` and `channelForbidden` alike, so existence in that table never
+     * meant "basic group" — it meant "a peer fact", and only now is it ever
+     * populated.
+     *
+     * `mirrorPeerLookup()`'s third branch answers `inputPeerChat` for a
+     * positive id with no user row. Applied to a `channel` row that names a
+     * DIFFERENT PEER on the wire — a megogroup sent as a basic group, which
+     * Telegram answers `CHAT_ID_INVALID` to, spending a budgeted request to
+     * learn nothing. Before this fix the branch was accidentally safe because
+     * nothing ever wrote the table; persisting the page removes that accident,
+     * so the branch must be gated on the constructor it actually requires.
+     *
+     * BOTH directions are pinned, because a gate that refuses everything would
+     * pass a test that only asserted the refusal.
+     */
+    public function test_a_channel_row_is_not_mistaken_for_a_basic_group(): void
+    {
+        $db = $this->db();
+
+        $this->bind();
+        $this->artisan('teleframe:backfill', ['--account' => self::ACCOUNT, '--discover' => true])
+            ->assertExitCode(0);
+
+        self::assertSame(
+            'channel',
+            (string) $db->table('tf_chats')->where('id', DiscoveryScope::CHANNEL_ID)->value('constructor'),
+            'precondition: the channel landed in tf_chats as a channel, which is the row the gate must read',
+        );
+
+        // NEGATIVE: the channel id has no usable access_hash (tf_channels is
+        // never written by any shipped route), so it must be the honest
+        // refusal — never dialled as an inputPeerChat.
+        $this->artisan('teleframe:backfill', [
+            '--account' => self::ACCOUNT,
+            '--peer' => (string) DiscoveryScope::CHANNEL_ID,
+            '--no-persist' => true,
+        ])->expectsOutputToContain(BackfillCommand::PEER_UNRESOLVED)
+            ->assertExitCode(1);
+
+        // POSITIVE: a real basic group carries no hash BY DESIGN and is
+        // addressable, so refusing it would be its own defect.
+        self::assertSame(
+            'chat',
+            (string) $db->table('tf_chats')->where('id', DiscoveryScope::CHAT_ID)->value('constructor'),
+            'precondition: the basic group landed with the basic-group constructor',
+        );
+
+        $this->artisan('teleframe:backfill', [
+            '--account' => self::ACCOUNT,
+            '--peer' => (string) DiscoveryScope::CHAT_ID,
+            '--no-persist' => true,
+        ])->doesntExpectOutputToContain(BackfillCommand::PEER_UNRESOLVED)
+            ->assertExitCode(0);
+    }
+
+    /**
+     * WHY PERSIST AT ALL, asserted end to end through the public surface.
+     *
+     * Before the fix a numeric `--peer` was refused with
+     * `peer_without_access_hash` because `mirrorPeerLookup()` reads
+     * `tf_channels` / `tf_users_access_hash` and both were empty — and the
+     * refusal message tells the operator to crawl with `--full`. So after
+     * `--discover` the SAME numeric id must now resolve, with the hash the
+     * discovery page carried, and the run must get past the refusal.
+     */
+    public function test_a_numeric_peer_becomes_crawlable_after_one_discover_run(): void
+    {
+        $this->bind();
+
+        $this->artisan('teleframe:backfill', ['--account' => self::ACCOUNT, '--discover' => true])
+            ->assertExitCode(0);
+
+        // A SECOND account stays empty on purpose: the tables are scoped by
+        // account_id, and an access_hash is per-account state. Reading another
+        // tenant's hash would be reading another account's data.
+        $this->artisan('teleframe:backfill', [
+            '--account' => self::ACCOUNT + 1,
+            '--peer' => (string) DiscoveryScope::USER_ID,
+            '--no-persist' => true,
+        ])->expectsOutputToContain(BackfillCommand::PEER_UNRESOLVED)
+            ->assertExitCode(1);
+
+        // Same id, the account that discovered it: resolved, so the run
+        // proceeds past the refusal instead of failing on it.
+        $this->artisan('teleframe:backfill', [
+            '--account' => self::ACCOUNT,
+            '--peer' => (string) DiscoveryScope::USER_ID,
+            '--no-persist' => true,
+        ])->doesntExpectOutputToContain(BackfillCommand::PEER_UNRESOLVED)
+            ->assertExitCode(0);
+    }
+
+    /**
+     * THE CONTRACT `--discover` NOW HAS, pinned deliberately rather than left
+     * to the help text.
+     *
+     * It is no longer "no writes", and that is the deliberate call: the page
+     * was ALREADY fetched and decoded, so persisting it spends no request and
+     * makes `--peer=<id>` usable for the next run — which is the whole reason
+     * the refusal exists. The half that stays read-only is the half the help
+     * text still promises: no CRAWL. `getHistory` is never dialled, so no
+     * message row is written and no history budget is spent.
+     *
+     * A test that only asserted "tf_messages is 0" would be satisfied by a
+     * `--discover` that also crawled nothing at all, so the request side is
+     * asserted too: the run must dial `messages.getDialogs` and NOTHING else
+     * on the history path.
+     */
+    public function test_discover_still_crawls_nothing(): void
+    {
+        $scope = $this->bind();
+
+        $this->artisan('teleframe:backfill', ['--account' => self::ACCOUNT, '--discover' => true])
+            ->assertExitCode(0);
+
+        $methods = array_column($scope->calls, 'method');
+
+        self::assertContains('messages.getDialogs', $methods, 'discovery must still fetch the dialogs');
+        self::assertNotContains('messages.getHistory', $methods, '--discover is documented as no crawl');
+        self::assertSame(
+            0,
+            (int) $this->db()->table('tf_messages')->count(),
+            'no history page is fetched, so no message row may exist',
+        );
+    }
+
+
+    /**
+     * The cursor and ingester seams are container doubles so the CRAWL
+     * contributes nothing; the dialogs page itself is NOT a seam and is routed
+     * through the real mirror write path, because the defect is precisely that
+     * nothing was ever routed.
+     */
+    private function bind(): DiscoveryScope
+    {
+        $scope = new DiscoveryScope;
+
+        $this->app->instance(BackfillCommand::SCOPE_RESOLVER_KEY, static fn (): UserAccountScope => $scope);
+        $this->app->bind(
+            BackfillCommand::INGESTER_KEY,
+            static fn (): callable => static fn (int $accountId): callable => static fn (array $batch): array => ['ingested' => 0],
+        );
+        $this->app->bind(
+            BackfillCommand::CURSOR_STORE_KEY,
+            static fn (): callable => static fn (int $accountId): MemoryCursorStore => new MemoryCursorStore,
+        );
+
+        return $scope;
+    }
+
+    /**
+     * The app's OWN migrated connection — `IngestTestCase` ran the curated dial
+     * on it, and the command and the mirror route both resolve it.
+     */
+    private function db(): \Illuminate\Database\Connection
+    {
+        return $this->app->make('db')->connection();
+    }
+}

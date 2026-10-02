@@ -42,6 +42,20 @@ use Throwable;
  * the invocation. Durable cross-run cursors remain the Phase 4
  * persistence story (docs/bus.md).
  *
+ * DISCOVERY STORES WHAT IT READS. `messages.getDialogs` hands this account
+ * the `access_hash` of every peer it can reach, on the page's companion
+ * `users` / `chats` vectors — and that page was being read, hashed, turned
+ * into fetchable InputPeers, printed, and then DROPPED. A live `--discover`
+ * printed real peers and left `tf_channels = 0, tf_users_access_hash = 0,
+ * tf_chats = 0`, so every numeric `--peer` stayed refused with
+ * `peer_without_access_hash` from the very run that had just held the answer
+ * in memory. Each fetched dialogs page therefore now goes through the mirror
+ * RESULT route (`dialogsPagePersister()`), whose declared catalog edges are
+ * already the ones this page carries. It costs no extra request — the page was
+ * already decoded — and `--discover` stays crawl-free, which is the half of
+ * its contract that is still a promise: no `messages.getHistory`, no
+ * `tf_messages` row.
+ *
  * Transports are container seams (mirrors IngestCommand): SCOPE_RESOLVER_KEY
  * binds callable(int $accountId): UserAccountScope, INGESTER_KEY binds
  * callable(int): callable(list<messages>): array — tests swap both.
@@ -99,11 +113,34 @@ final class BackfillCommand extends Command
      */
     private const COLLECTION_LIMIT = 100;
 
+    /**
+     * BARE wire constructor of a dialogs page => the QUALIFIED spelling that
+     * `mirror-catalog.json` keys its declared edges under, for the two ctors
+     * `messages.getDialogs` can answer with.
+     *
+     * Both spellings of both ctors are listed, which is what makes the lookup
+     * IDEMPOTENT: a page that already arrives qualified — what every fixture
+     * and every alternate decoding does — resolves to itself instead of being
+     * prefixed a second time or dropped for not matching.
+     *
+     * This is a MAP of the ctors this command fetches, not a "prefix anything
+     * unprefixed with `messages.`" rule. An unknown or empty constructor stays
+     * unknown, so the caller keeps skipping it exactly as it did before.
+     *
+     * @var array<string, string>
+     */
+    private const DIALOGS_CTOR_BY_WIRE_TYPE = [
+        'dialogs' => 'messages.dialogs',
+        'messages.dialogs' => 'messages.dialogs',
+        'dialogsSlice' => 'messages.dialogsSlice',
+        'messages.dialogsSlice' => 'messages.dialogsSlice',
+    ];
+
     protected $signature = 'teleframe:backfill
         {--account= : Telegram account id (tenant) the history lands under}
         {--peer=* : Peer to backfill (repeatable: "@username", numeric id, "-100..."). A NUMERIC id is resolved to the access_hash the account already holds in the mirror, or refused before any request is spent — prefer --full}
         {--full : Discover EVERY dialog and backfill each down to message id 1}
-        {--discover : Enumerate and print every dialog, then stop (no crawl, no writes)}
+        {--discover : Enumerate and print every dialog, then stop — no crawl, no message read. The access_hashes each page carries ARE stored (tf_dialogs / tf_chats / tf_users_access_hash), so a later --peer=<id> can resolve}
         {--state : Print the account update state (updates.getState) first}
         {--budget=25 : Per-run request budget — the headroom rule halves it}
         {--no-persist : Keep cursors in memory only (explicit opt-out: progress is LOST on exit)}
@@ -181,9 +218,17 @@ final class BackfillCommand extends Command
         }
 
         if ($full || $discoverOnly) {
+            $persistPage = $this->dialogsPagePersister($accountId);
+
             $discovery = new DialogDiscovery;
             $discovered = $discovery->discover(
-                fn (int $offsetDate, int $offsetId, array $offsetPeer, int $limit): array => $this->fetchDialogsPage($scope, $offsetDate, $offsetId, $offsetPeer, $limit),
+                function (int $offsetDate, int $offsetId, array $offsetPeer, int $limit) use ($scope, $persistPage): array {
+                    $page = $this->fetchDialogsPage($scope, $offsetDate, $offsetId, $offsetPeer, $limit);
+
+                    $persistPage($page);
+
+                    return $page;
+                },
                 function (array $entry): void {
                     $this->line(sprintf(
                         'discovered %s {%d:%d, top_message:%d}',
@@ -203,7 +248,7 @@ final class BackfillCommand extends Command
             $this->info(sprintf('discovered %d dialog(s) for account=%d', count($discovered), $accountId));
 
             if ($discoverOnly && ! $full) {
-                return self::SUCCESS; // preview only: no crawl, no writes
+                return self::SUCCESS; // preview only: the peers are printed and their hashes stored, but nothing is crawled
             }
         }
 
@@ -301,14 +346,29 @@ final class BackfillCommand extends Command
      *
      *  - id < 0  → `inputPeerChannel` + hash from `tf_channels`.
      *  - id > 0  → `inputPeerUser` + hash from `tf_users_access_hash`.
-     *  - id > 0, no user row, but a `tf_chats` row → `inputPeerChat`. A basic
-     *    group needs NO hash by design — that is the wire shape, not a gap —
-     *    so this case is resolvable, and refusing it would be wrong.
+     *  - id > 0, no user row, but a `tf_chats` row whose CONSTRUCTOR is `chat`
+     *    → `inputPeerChat`. A basic group needs NO hash by design — that is the
+     *    wire shape, not a gap — so this case is resolvable, and refusing it
+     *    would be wrong.
      *
      * A row that EXISTS with a zero/empty hash is NOT resolvable and must not
      * fall through to the chat branch: a user fact row with no hash means the
      * hash is unknown, and `inputPeerChat` would then name a different peer
      * entirely.
+     *
+     * THE CHAT BRANCH IS CONSTRUCTOR-GATED, and it has to be. It used to read
+     * a bare `tf_chats` row as "this is a basic group", which was true only
+     * while that table was never written by anything. It now is: a persisted
+     * `messages.getDialogs` page puts every peer there, CHANNELS INCLUDED —
+     * the catalog's `tf_chats` entry admits the `channel` and `channelForbidden`
+     * constructors alongside `chat`, so one row of `constructor = 'channel'` is
+     * a MEGAGROUP that needs an `access_hash`, not a basic group that does not.
+     * Answering `inputPeerChat` for it would name a DIFFERENT PEER on the wire
+     * and get `CHAT_ID_INVALID` back — a wrong-peer request bought with a
+     * request the run had budget for. Only `chat` is a basic group
+     * (TL_telegram_v227.tl `chat#41fbf7e5`); `chatEmpty` and `chatForbidden`
+     * carry no usable peer either, so every non-`chat` constructor stays the
+     * honest refusal it was before.
      *
      * Scoped by `account_id` throughout: an access_hash is per-account state,
      * and reading another tenant's would be reading another account's data.
@@ -346,12 +406,17 @@ final class BackfillCommand extends Command
                     : ['_' => 'inputPeerUser', 'user_id' => $peerId, 'access_hash' => $hash];
             }
 
-            $isBasicGroup = $db->table('tf_chats')
+            // `constructor`, not just existence: `tf_chats` carries the basic
+            // group `chat` AND every channel (`channel`, `channelForbidden`),
+            // and only the first is addressable as an inputPeerChat.
+            $chat = $db->table('tf_chats')
                 ->where('account_id', $accountId)
                 ->where('id', $peerId)
-                ->exists();
+                ->first(['id', 'constructor']);
 
-            return $isBasicGroup ? ['_' => 'inputPeerChat', 'chat_id' => $peerId] : null;
+            return $chat !== null && (string) $chat->constructor === 'chat'
+                ? ['_' => 'inputPeerChat', 'chat_id' => $peerId]
+                : null;
         };
     }
 
@@ -924,6 +989,176 @@ final class BackfillCommand extends Command
                 sleep($wait);
             }
         }
+    }
+
+    /**
+     * The sink that STORES one `messages.getDialogs` page instead of dropping
+     * it. This is the whole defect, closed.
+     *
+     * WHAT WAS WRONG: the page is the ONLY place Telegram hands this account
+     * the `access_hash` of every peer it can reach — it rides the companion
+     * `users` / `chats` vectors, and `DialogDiscovery::accessHashIndex()`
+     * reads exactly those. The sink closure consumed a page's peer ENTRIES
+     * and printed them, and the page's hashes were discarded with the array.
+     * A live run printed
+     *
+     *     discovered channel:1915503741 {3:1915503741, top_message:12424}
+     *     discovered user:8329480050    {1:8329480050,  top_message:103356}
+     *
+     * and left `tf_channels = 0, tf_users_access_hash = 0, tf_chats = 0`. The
+     * run was not useless, it was INVISIBLE: `mirrorPeerLookup()` below
+     * resolves a numeric `--peer` from precisely those tables, so the operator
+     * read a list of crawlable ids and was then refused each of them with
+     * `peer_without_access_hash` — from a run that had held the answer in
+     * memory a moment earlier.
+     *
+     * WHY THE MIRROR RESULT ROUTE, REUSED, NOT A NEW WRITER: the catalog
+     * already declares every edge this page carries
+     * (src/Schema/schema/mirror-catalog.json):
+     *
+     *     tf_dialogs <- messages.dialogs.dialogs
+     *     tf_chats   <- messages.dialogs.chats
+     *     tf_users   <- messages.dialogs.users    (access_hash is a 1:1 child,
+     *                                                 so it lands as
+     *                                                 tf_users_access_hash)
+     *
+     * `MirrorNestedSourceWalker` walks those declared edges and
+     * `MirrorResultIngester` writes them — the identical triple
+     * `MirrorIngesterFactory::build()` uses for bus updates, and the identical
+     * route `mirrorAccountProfile()` / `mirrorAccountCollections()` below use
+     * for RPC results. One write path, already proven against the real catalog
+     * and the real shipped DDL.
+     *
+     * WHY NOT `UpdateIngestor::ingest()` (the seam the history pages use):
+     * that route has no surface for this payload. Its generic branch
+     * (UpdateIngestor.php:322) fires on a LIST under `messages`, resolves to
+     * `writeEnvelope()`, and `writeEnvelope()` iterates that list writing
+     * MESSAGE rows only — it never reads `users` or `chats` at all. A page
+     * carrying only the companion vectors therefore stores nothing through it,
+     * which is why the vectors have to go to the mirror route instead.
+     *
+     * WHY THE UNGATED ROUTE: `buildResultMirror()` would apply
+     * `MirrorResultPolicy` first, and this command must not depend on an
+     * admission list it does not own — an operator who narrows
+     * `teleframe.mirror.result_methods`, or a policy that simply does not
+     * carry `messages.getDialogs`, would silently take the fix away again and
+     * `--discover` would go back to printing peers and storing nothing, with no
+     * error anywhere. `buildResultRoute()` is documented as the write seam for
+     * "a caller that has already decided to mirror holds the decision itself",
+     * and this caller HAS: it fetched this page for `$accountId` on a run the
+     * operator asked for, and throwing the facts away was the bug. The decision
+     * is made HERE, where the fetch happened, rather than in a list of method
+     * names that governs unrelated RPC results too. It stays scoped to the
+     * discovery fetch — nothing else in this command reaches it.
+     *
+     * WHY IT CANNOT COST AN EXTRA REQUEST: it runs on the array
+     * `fetchDialogsPage()` already returned. The walk's pagination, its
+     * FLOOD_WAIT retry and its page limit are untouched — `DialogDiscovery`
+     * still fetches exactly the pages it fetched before, and still prints
+     * exactly the lines it printed before.
+     *
+     * WHY A WRITE FAILURE WARNS AND CONTINUES: the same rule the profile and
+     * collection fetches follow. A discovery run whose mirror write fails has
+     * still learned what the account can reach, and printing that is worth
+     * more than aborting a walk over a storage problem — the hashes will land
+     * on the next run, and the warning says so by name.
+     *
+     * WHY THE CTOR IS QUALIFIED FIRST: the wire and the catalog spell the same
+     * page DIFFERENTLY, and nothing else in the stack reconciles them.
+     * `messages.getDialogs` returns `messages.Dialogs`, but the decoded result
+     * object carries the BARE type `'dialogs'` — the `messages.` prefix is a
+     * TL scheme NAMESPACE, and it is not part of what the codec hands back.
+     * The catalog, meanwhile, keys every edge of this page by the qualified
+     * spelling (`mirror-catalog.json`: `ctor: messages.dialogs`,
+     * `ctor: messages.dialogsSlice`), and `MirrorNestedSourceWalker::walk()`
+     * does one exact lookup — `nestedSourcesFor((string) $node['_'])` — with no
+     * fallback of any kind. So a bare `'dialogs'` MISSED every declared edge,
+     * the walk returned zero facts, and the guard below rejected the page
+     * before the route was even called: 103 dialogs discovered and printed,
+     * zero `stored dialogs page` lines, `tf_dialogs` / `tf_users` /
+     * `tf_users_access_hash` / `tf_chats` all still 0. Nothing errored,
+     * because nothing had failed — a page routed to a lookup that cannot match
+     * is indistinguishable, from the output, from a page with no facts. The
+     * asymmetry is invisible from either side, which is why it survived a green
+     * suite: every fixture spelled the constructor the way the CATALOG does.
+     *
+     * @return callable(array<string, mixed>): void
+     */
+    private function dialogsPagePersister(int $accountId): callable
+    {
+        // Built ONCE per run, not per page: it parses the shipped TL scheme
+        // and loads the catalog, and discovery can walk thousands of pages.
+        $route = MirrorIngesterFactory::buildResultRoute();
+
+        return function (array $page) use ($route, $accountId): void {
+            $ctor = self::qualifyDialogsCtor((string) ($page['_'] ?? ''));
+
+            // `messages.dialogsNotModified` carries no dialogs/users/chats at
+            // all — it is the walk's terminal page — and any other shape has no
+            // declared facts either. Handing it to the route would be a call
+            // that provably writes nothing. The guard therefore reads the
+            // QUALIFIED ctor, which is the only spelling that says anything
+            // about facts: a shape that does not resolve to one of the two
+            // dialogs ctors is skipped, whichever way it was spelled.
+            if ($ctor === null) {
+                return;
+            }
+
+            // ONLY `_` DIFFERS, and it differs for the walk, not for the page.
+            // `$page` arrives BY VALUE, so this assignment is local to the
+            // closure: the caller's page — the one `DialogDiscovery` reads its
+            // peers and its pagination from — keeps the bare constructor that
+            // actually came off the wire, and every row payload the walker
+            // builds is assembled from the members below `_`, unchanged.
+            $page['_'] = $ctor;
+
+            try {
+                $written = $route($page, $accountId);
+            } catch (Throwable $e) {
+                $this->warn(sprintf(
+                    'mirror: messages.getDialogs page NOT stored for account=%d (%s) — --peer=<id> stays '
+                    .'unresolvable until a later run stores it; discovery continues',
+                    $accountId,
+                    $e->getMessage(),
+                ));
+
+                return;
+            }
+
+            if ($written['inserted'] > 0) {
+                $this->line(sprintf(
+                    'stored dialogs page account=%d {facts:%d}',
+                    $accountId,
+                    $written['inserted'],
+                ));
+            }
+
+            foreach ($written['fkClues'] as $clue) {
+                $this->components->warn("mirror FK clue: {$clue}");
+            }
+            foreach ($written['unmappedClues'] as $clue) {
+                $this->components->warn("mirror unmapped field: {$clue}");
+            }
+        };
+    }
+
+    /**
+     * The dialogs page's `_` mapped to the spelling the catalog declares its
+     * edges under, or null when the page declares no facts.
+     *
+     * WHY A MAP AND NOT A SUFFIX RULE: the bare form is not derivable from the
+     * qualified one by stripping, because `dialogsSlice` is not `dialogs` plus
+     * anything — it is a second ctor that happens to share a prefix. And a
+     * general "add `messages.` to any unprefixed ctor" rule would sweep in
+     * ctors this command never fetches, converting the caller's skip into a
+     * route call that provably writes nothing. Returning null for those is the
+     * honest answer, and it is what `messages.dialogsNotModified` — a real
+     * scheme name, a terminal page, and a page with no `users` / `chats` on it
+     * — gets.
+     */
+    private static function qualifyDialogsCtor(string $ctor): ?string
+    {
+        return self::DIALOGS_CTOR_BY_WIRE_TYPE[$ctor] ?? null;
     }
 
     /**

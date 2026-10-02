@@ -60,7 +60,11 @@ namespace MeRezaRezaei\Teleframe\Ingest;
  * rule over the same catalog: `payments.getSavedStarGifts` and
  * `payments.getStarsStatus`, `account.getBusinessChatLinks`,
  * `messages.getSavedDialogs` and `messages.getAllStickers`, each admitted for
- * the nested parent its result carries. The allow-list shape follows
+ * the nested parent its result carries, plus `messages.getDialogs` — the
+ * ACCOUNT's dialog page, not the saved one — admitted for the three nested
+ * parents its result carries (`messages.dialogs.dialogs` → `tf_dialogs`,
+ * `.users` → `tf_users`, `.chats` → `tf_chats`), the page that is the only
+ * ordinary source of a peer `access_hash`. The allow-list shape follows
  * src/Laravel/Services/ReadOnlyVaultDispatch::READ_ONLY_METHODS.
  */
 final class MirrorResultPolicy
@@ -81,6 +85,7 @@ final class MirrorResultPolicy
         'payments.getStarsStatus',       // → payments.starsStatus → history/subscriptions → tf_stars_transactions / tf_stars_subscriptions
         'account.getBusinessChatLinks',  // → account.businessChatLinks → links → tf_business_chat_links
         'messages.getSavedDialogs',      // → messages.savedDialogs → dialogs → tf_saved_dialogs
+        'messages.getDialogs',           // → messages.dialogs → dialogs/users/chats → tf_dialogs / tf_users (access_hash) / tf_chats
     ];
 
     /**

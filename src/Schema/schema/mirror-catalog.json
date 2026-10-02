@@ -320,6 +320,16 @@
    "channel",
    "channelForbidden"
   ],
+  "sources": [
+   {
+    "ctor": "messages.dialogs",
+    "field": "chats"
+   },
+   {
+    "ctor": "messages.dialogsSlice",
+    "field": "chats"
+   }
+  ],
   "base": [
    [
     "id",
@@ -374,6 +384,16 @@
   "ctors": [
    "dialog",
    "dialogFolder"
+  ],
+  "sources": [
+   {
+    "ctor": "messages.dialogs",
+    "field": "dialogs"
+   },
+   {
+    "ctor": "messages.dialogsSlice",
+    "field": "dialogs"
+   }
   ],
   "base": [
    [
@@ -1644,6 +1664,16 @@
   "ctors": [
    "userEmpty",
    "user"
+  ],
+  "sources": [
+   {
+    "ctor": "messages.dialogs",
+    "field": "users"
+   },
+   {
+    "ctor": "messages.dialogsSlice",
+    "field": "users"
+   }
   ],
   "base": [
    [

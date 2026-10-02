@@ -32,7 +32,29 @@ final class BackfillCommandTest extends IngestTestCase
             ->assertExitCode(1);
     }
 
-    public function test_discover_only_enumerates_dialogs_without_writing(): void
+    /**
+     * RENAMED DELIBERATELY, 2026-10-02. This was
+     * `test_discover_only_enumerates_dialogs_without_writing`, and the name
+     * asserted a contract the code never had: `--discover` DID write — no, it
+     * did not write anything AT ALL, which was the defect. The page carried
+     * every peer this account can reach plus their `access_hash`, and the sink
+     * printed the peers and dropped the hashes, leaving `tf_users_access_hash`
+     * empty and every numeric `--peer` refused with
+     * `peer_without_access_hash` by the very run that had just held the answer
+     * in memory.
+     *
+     * The two assertions below were never wrong and are now the whole of what
+     * `--discover` still promises: it writes NO MESSAGES and it CRAWLS NO
+     * HISTORY. What it additionally writes is the page's peer facts and their
+     * hashes, at no extra request — see
+     * `BackfillDiscoveryPersistTest` for the rows and the values.
+     *
+     * So the old title was wrong twice over: it promised "no writes" (false,
+     * and the falseness was the bug), and renaming it is what stops the next
+     * reader from "restoring" the read-only behaviour as if it were a
+     * regression.
+     */
+    public function test_discover_only_enumerates_dialogs_and_stores_no_history(): void
     {
         $scope = new ScriptedHistoryScope([]);
         $scope->dialogPages = [[
@@ -50,7 +72,7 @@ final class BackfillCommandTest extends IngestTestCase
             ->expectsOutput('discovered 1 dialog(s) for account=7')
             ->assertExitCode(0);
 
-        self::assertSame(0, DB::table('tf_messages')->where('account_id', 7)->count(), '--discover never writes');
+        self::assertSame(0, DB::table('tf_messages')->where('account_id', 7)->count(), '--discover never writes a MESSAGE');
         self::assertSame([], $scope->historyCalls, '--discover never crawls history');
     }
 

@@ -20,6 +20,10 @@ use MeRezaRezaei\Teleframe\Schema\Mirror\Ddl\MirrorColumn;
  * - every row carries (account_id, telegram-supplied key...) — we never invent
  *   identity (telegram-reliance invariant, cycle 1);
  * - booleans store 0/1; peer shapes expand to {field}_type / {field}_id;
+ * - `bytes` values are HEX-ENCODED before they land: they arrive as raw
+ *   binary, every bytes column ships as TEXT, and MySQL strict mode rejects
+ *   binary in a TEXT column — which, inside the ingest transaction, took the
+ *   whole page down. See `encodeBytes()`;
  * - a constructor the catalog does not know, or a payload that cannot fill a
  *   keying/peer column, is reported as an ingest clue — NOT swallowed.
  *
@@ -27,6 +31,102 @@ use MeRezaRezaei\Teleframe\Schema\Mirror\Ddl\MirrorColumn;
  */
 final class MirrorFactDecomposer
 {
+    /**
+     * Shipped mirror tables that declare a BARE, defaultless `constructor`
+     * column which `MirrorTable::$constructor` does not account for.
+     *
+     * ## The defect this list exists for
+     *
+     * The resolver sets `MirrorTable::$constructor` only when the ctor set can
+     * VARY (`count($ctors) > 1`), because on a UNION table the discriminator is
+     * what says which member is stored. That gate answers "can this ctor vary?",
+     * not "does the column exist?" — and the shipped DDL, hand-authored per
+     * domain, disagrees on exactly these eight tables. `ChatBannedRights` is a
+     * SINGLE ctor, so the resolver says "no discriminator", while
+     * `2026_09_14_200002_create_tf_chats_tables.php:125` says
+     * `$table->text('constructor');` — NOT NULL, no default.
+     *
+     * The row therefore carried no `constructor` key, and MySQL strict answered
+     * 1364 "Field 'constructor' doesn't have a default value". Live, against the
+     * operator's own account, on the first `messages.getDialogs` page:
+     *
+     *     insert into `tf_chats_default_banned_rights`
+     *       (`account_id`, `id`, `view_messages`, `send_message…
+     *
+     * and because the mirror write is wrapped in `$db->transaction(...)`
+     * (`MirrorIngesterFactory::buildResultRoute()`) that ONE row rolled back the
+     * whole page — which is exactly the observed shape: `tf_users` landed (its
+     * entry does carry a discriminator), `tf_chats` stayed at 0. Nothing about
+     * "the child row forgot its constructor" is visible until MySQL refuses the
+     * insert, so it has to be written down here or rediscovered live.
+     *
+     * ## Why a curated list and not a rule
+     *
+     * Measured against the real resolver and the real migration set, not
+     * reasoned about:
+     *
+     *  - 264 `tf_*` tables ship; 84 declare a `constructor` column, 12 of those
+     *    declare it WITH `->default('')` (so they cannot raise 1364) and 72 bare.
+     *  - Of the direct children `childRow()` actually walks, exactly these eight
+     *    ship a bare discriminator that no other rule fills.
+     *
+     * Every STRUCTURAL alternative was tried against that same resolver and each
+     * one admits at least 22 tables that must NOT gain the column, because
+     * `MirrorFactWriter` would drop it and report an "is not in the shipped DDL"
+     * unmapped clue per row — noise in the one ledger the operator reads to find
+     * what the mirror is not modelling:
+     *
+     *  - "is the child's wire field an object?" admits `tf_messages_replies`,
+     *    `tf_users_restriction_reason`, `tf_todo_lists_title` (…22 tables), all
+     *    of which ship no discriminator column;
+     *  - "does the child carry no column named after its own wire field?" admits
+     *    the same 22;
+     *  - "does the payload item carry its own `_`?" admits the same 22 again.
+     *
+     * A blanket "always write the ctor" would additionally name 12 tables that
+     * declare `constructor` WITH a default and 180 that declare no such column,
+     * so it is rejected on evidence, not on taste. The shipped DDL is the only
+     * exact authority and it is hand-authored, which makes a curated list the
+     * honest shape of the answer — and
+     * `tests/Mirror/BareDiscriminatorColumnTest::test_the_curated_list_is_exactly_the_set_the_shipped_ddl_demands`
+     * recomputes this set from the migration files and the real resolver on every
+     * run, so the list cannot drift: a new bare column, or a table whose DDL gains
+     * a default, is a red test rather than a stale constant.
+     *
+     * ## Provenance, per entry
+     *
+     *  - `tf_chats_admin_rights`, `tf_chats_default_banned_rights`
+     *      2026_09_14_200002_create_tf_chats_tables.php — `ChatAdminRights` /
+     *      `ChatBannedRights`, both single-ctor, both flag-bools + `until_date`.
+     *  - `tf_dialogs_notify_settings`
+     *      2026_09_14_200004_create_tf_dialogs_tables.php — `PeerNotifySettings`.
+     *  - `tf_messages_service`, `tf_messages_reply_markup_rows`
+     *      2026_09_14_200010_create_tf_messages_tables.php — `MessageService` and
+     *      `ReplyMarkupRow`, both single-ctor; the row table is depth-2 today
+     *      (`childRow()` does not recurse) and is listed anyway so the value is
+     *      right the moment recursion lands.
+     *  - `tf_sticker_sets`
+     *      2026_09_14_200023_create_tf_sticker_sets_tables.php — `StickerSet`,
+     *      whose sibling scalar stores (`…_installed_date`, `…_thumb_version`)
+     *      declare the column WITH a default and are deliberately NOT here.
+     *  - `tf_users_stories_max_id` (`RecentStory`) and `tf_users_usernames`
+     *      (`Username`, positioned)
+     *      2026_09_14_200001_create_tf_users_tables.php — while the sibling
+     *      `tf_users_restriction_reason` ships no column at all.
+     *
+     * @var list<string>
+     */
+    private const BARE_DISCRIMINATOR_TABLES = [
+        'tf_chats_admin_rights',
+        'tf_chats_default_banned_rights',
+        'tf_dialogs_notify_settings',
+        'tf_messages_reply_markup_rows',
+        'tf_messages_service',
+        'tf_sticker_sets',
+        'tf_users_stories_max_id',
+        'tf_users_usernames',
+    ];
+
     public function __construct(
         private readonly MirrorTableResolver $resolver,
         private readonly MirrorCatalog $catalog,
@@ -55,13 +155,15 @@ final class MirrorFactDecomposer
         }
 
         $table = $this->resolver->resolveAll([$tfName])[0];
-        // The discriminator column exists only when the ctor set can actually
-        // vary (>1 ctor). Writing it unconditionally puts a column the shipped
-        // DDL does not have into the row, and the insert dies with "no column
-        // named constructor" — the same silent-never-places class of defect as
-        // an unfillable key, one step downstream of it.
+        // The discriminator column exists when the ctor set can vary (>1 ctor),
+        // OR when this table is one of the few whose hand-authored shipped DDL
+        // declares a bare `constructor` anyway — see BARE_DISCRIMINATOR_TABLES
+        // for the whole 1364 story. Writing it for any OTHER table would put a
+        // column the shipped DDL does not have into the row; the writer drops
+        // such a column, but reports it as an unmodelled field, which floods the
+        // clue ledger with noise instead of fixing anything.
         $row = ['account_id' => $accountId];
-        if ($table->constructor !== '') {
+        if ($table->constructor !== '' || in_array($tfName, self::BARE_DISCRIMINATOR_TABLES, true)) {
             $row['constructor'] = $ctor;
         }
         $clues = [];
@@ -217,6 +319,25 @@ final class MirrorFactDecomposer
         $row = ['account_id' => $accountId];
         if ($child->constructor !== '') {
             $row['constructor'] = (string) ($item['_'] ?? $child->constructor);
+        } elseif (in_array($child->tfName, self::BARE_DISCRIMINATOR_TABLES, true)) {
+            // The shipped DDL declares a BARE discriminator this table's model
+            // never accounted for, so the row must carry a value or MySQL strict
+            // answers 1364 and the whole page's transaction rolls back.
+            //
+            // The child's OWN ctor wins: naming the union member that produced
+            // the row is exactly what a discriminator is for
+            // (`chatBannedRights`, `username`, `notifySettings`). The parent's
+            // ctor is the fallback and is never empty — `decompose()` checked it
+            // against the catalog's ctor list before any child was reached. An
+            // EMPTY string is deliberately never written: a blank discriminator
+            // satisfies neither MySQL nor a reader, so when neither ctor is
+            // nameable the column is left off and the insert fails visibly —
+            // the same "never fabricate" choice `placeRow()` makes for a primary
+            // key it cannot cover.
+            $ctor = (string) ($item['_'] ?? ($parentPayload['_'] ?? ''));
+            if ($ctor !== '') {
+                $row['constructor'] = $ctor;
+            }
         }
 
         foreach ($child->columns as $column) {
@@ -359,7 +480,13 @@ final class MirrorFactDecomposer
             return (int) $value;
         }
         if (is_string($value)) {
-            return $value;
+            // `bytes` is the one TL type that is NOT text, and this is the one
+            // place that knows it. See encodeBytes() for why the mirror stores
+            // it as hex; the short form is that a bytes column ships as TEXT
+            // and raw binary in a TEXT column is rejected outright by MySQL in
+            // strict mode, which aborts the whole ingest transaction — one
+            // photo on a page rolls back every row on it.
+            return $column->hex ? $this->encodeBytes($value) : $value;
         }
         if (is_bool($value)) {
             return (int) $value;
@@ -368,5 +495,83 @@ final class MirrorFactDecomposer
         $clues[] = "{$tfName}: column '{$field}' got an uncastable value (type ".get_debug_type($value).')';
 
         return null;
+    }
+
+    /**
+     * Encode a TL `bytes` value for the shipped TEXT column that holds it.
+     *
+     * ## The defect this closes
+     *
+     * A TL `bytes` field arrives from the decoder as a RAW BINARY PHP string,
+     * but every bytes column in the shipped DDL is declared TEXT — e.g.
+     * `tf_chats_photo.stripped_thumb` at
+     * `src/Laravel/Migrations/2026_09_14_200002_create_tf_chats_tables.php`:
+     * `$table->text('stripped_thumb')`. MySQL in strict mode refuses binary in
+     * a TEXT column (SQLSTATE 1366, "Incorrect string value"), and because the
+     * mirror write is wrapped in `$db->transaction(...)`
+     * (`MirrorIngesterFactory::buildResultRoute()`) that single failure rolled
+     * back every OTHER row on the page too — observed live as `tf_users`
+     * landing while `tf_chats` stayed at 0.
+     *
+     * So the bytes/text distinction is NOT cosmetic and the next reader must
+     * not "simplify" it away: `stripped_thumb` and `title` are both TEXT
+     * columns, and only one of them may be written as it arrived.
+     *
+     * ## Why HEX, and not base64
+     *
+     * Not a preference — three artefacts of this repo already decided it and
+     * they agree:
+     *
+     *  1. NF5 §8 (`docs/superpowers/specs/2026-09-11-telegram-mirror-schema-nf5-design.md`)
+     *     states it for the 79 bytes fields in the mirror: "stored hex-encoded
+     *     as plain VARCHAR … the MTProto serialization layer calls `hex2bin()`
+     *     … No binary column, no base64 bloat — hex is exactly 2× the bytes,
+     *     reversible with one stdlib call."
+     *  2. `MirrorColumn::$hex` and `MirrorTable::$hexColumns` are already named
+     *     for hex, and `MirrorTableResolver::isBytesBaseField()` says so in its
+     *     own docblock: "stored as hex-encoded VARCHAR/TEXT (NF5 §8) — the
+     *     column must carry the hex marker so ingest encodes". THIS method is
+     *     the "so ingest encodes" half that was never written.
+     *  3. The base64 note on the generated DTOs
+     *     (`src/Schema/Generated/Data/Types/ChatPhotoData.php` — "bytes params
+     *     carried as base64 strings") is a docblock annotation on a different
+     *     layer. No `base64_encode()` anywhere in the repo encodes a mirror
+     *     value; the real call sites are `SessionData` (wire transport),
+     *     `TelegramVault` (sealed blobs) and `CallbackData` (callback payload).
+     *     Following it would have left `hexColumns` a lie.
+     *
+     * ## Exactly once, never conditionally
+     *
+     * There is deliberately NO "does this already look encoded?" guard, because
+     * such a guard cannot be written safely: the base64 and hex alphabets are
+     * subsets of arbitrary binary. The bytes `41 42` are the ASCII string
+     * `"AB"`, which is valid hex, and `2f 39 41` is `"/9A"`, which is valid
+     * base64 — so a heuristic would leave THAT raw binary in the column,
+     * reinstating the very MySQL 1366 above, but only for payloads that happen
+     * to look encoded. Data-dependent, rare, invisible.
+     *
+     * Encoding unconditionally is also the only LOSSLESS choice: an
+     * already-encoded input would come out as `hex(hex(x))`, which is
+     * inelegant but perfectly decodable, whereas skipping a value that was not
+     * encoded destroys it.
+     *
+     * ## The round trip
+     *
+     * `bin2hex()` here is the ONLY encode; `hex2bin()` at the MTProto call
+     * site (NF5 §8) is the only decode. `tests/Mirror/MirrorBytesColumnEncodingTest.php`
+     * pins both directions against the real shipped migration.
+     *
+     * ## Already-stored data
+     *
+     * On MySQL strict, any row that carried raw binary was never written (the
+     * transaction rolled back), so there is nothing to migrate. A lenient
+     * driver would have stored raw binary in a TEXT column; re-ingesting from
+     * Telegram repairs those rows idempotently by primary key, which is
+     * preferable to a blanket back-fill — `hex2bin()` on an already-hex value
+     * is a corruption, so no safe automatic migration exists.
+     */
+    private function encodeBytes(string $bytes): string
+    {
+        return bin2hex($bytes);
     }
 }

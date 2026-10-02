@@ -4098,3 +4098,149 @@ EOF's name.** Dispatched as `e5c3c15b` to distinguish them via `stream_get_meta_
 with a bounded deadline (an unbounded retry would convert a timeout into a hang) and an
 explicit constraint to preserve the read()/readExact() asymmetry that prevents MTProto frame
 desync.
+
+## Cycle 42 — the live run, and a gate the tests could not see
+
+**`--discover` now works on the wire** (after `3ede9fc5`): 103 real dialogs discovered with
+correct top_message ids and flood-wait backoff handled, where before it died at the first
+idle response. **But nothing persisted** — `tf_dialogs/tf_users/tf_users_access_hash/tf_chats`
+all 0.
+
+**Three catalog-level gaps, found by two lanes independently and verified by me:**
+1. `MirrorResultPolicy::DEFAULT_METHODS` (:76-84) listed `messages.getSavedDialogs` — the
+   SAVED dialogs — and omitted `messages.getDialogs`. Added.
+2. `mirror-catalog.json` declared no `sources` edge for the dialogs page, and
+   `MirrorNestedSourceWalker` "never guesses an edge" (:74). Added
+   `messages.dialogs`/`messages.dialogsSlice` → `dialogs`/`users`/`chats`. Sources 14 → 17.
+3. No call site: the discovery sink only PRINTED. `BackfillCommand` now routes each page
+   through `buildResultRoute()` and prints `stored dialogs page account=N {facts:M}`.
+
+**The correction that matters most — my own brief was wrong, and the lane said so.**
+I asserted the page would ride `UpdateIngestor::ingest()`. It cannot: the generic branch
+(:322) fires on a list under `messages` and `writeEnvelope()` writes MESSAGE ROWS ONLY —
+`users`/`chats` appear nowhere in that file. An envelope carrying only the companion vectors
+stores nothing. The page was routed to the seam that actually owns those facts instead.
+
+**A latent bug my own earlier fix would have introduced.** `mirrorPeerLookup()` read ANY
+`tf_chats` row as "this is a basic group" — safe only because nothing ever wrote that table.
+Once discovery persists, channels land there too, so a megogroup would have been answered
+`inputPeerChat`: a wrong-peer request bought with budgeted requests. Now constructor-gated
+on `chat#41fbf7e5`; every other constructor gets the honest refusal.
+
+**A pre-existing test asserted the bug in its NAME.** `test_discover_only_enumerates_dialogs_without_writing`
+— its assertions (`tf_messages === 0`, no history calls) were never wrong and still hold, but
+a test named "without_writing" on a command that now writes is how the next reader restores
+the bug as a regression. Renamed, with the reasoning in the docblock.
+
+**AND THE REAL ONE — a gate the test suite could not see, found by ME against the live app.**
+I called the result route with a realistic page:
+
+    '_' => 'dialogs'          → {"inserted":0, ...}      ← what the wire actually returns
+    '_' => 'messages.dialogs' → {"inserted":4, ...}      ← what the catalog is keyed by
+
+`MirrorNestedSourceWalker::walk()` (:68) reads `$node['_']` and looks up
+`nestedSourcesFor($ctor)`. Every catalog edge is keyed by the QUALIFIED ctor
+(`messages.savedDialogs`, `messages.dialogs`), but a decoded result object carries the BARE
+type `'dialogs'` — the `messages.` namespace prefix is not part of the result. So the lookup
+misses, zero facts, nothing stored. And `dialogsPagePersister()`'s own guard
+(`$ctor !== 'messages.dialogs'`) returned early, so not even the `stored dialogs page` line
+printed.
+
+**The suite passed anyway** because `tests/Console/DiscoveryScope.php:66` builds its fixture as
+`'_' => 'messages.dialogs'` — the qualified form. The tests modelled the catalog's own
+convention rather than the wire's, so 4 green tests asserted a path the real server never
+produces. This is the deepest instance yet of the class this repo keeps hitting: a gate
+faithful to an internal convention, blind to the actual input. Fix dispatched; the test must
+use the BARE wire shape or it will protect the bug again.
+
+## Cycle 42 continued — LIVE, row by row, to the acceptance criterion
+
+The live run is now producing real rows, one defect at a time. Measured against the real
+account, in order:
+
+1. **`tf_users_access_hash=1`, `access_hash=55123789…`** — a REAL Telegram hash persisted.
+   The end-to-end path works.
+2. **`SQLSTATE 1366 Incorrect string value … for column 'stripped_thumb'`.** TL `bytes` is
+   carried as RAW BINARY and the DDL declares `text`
+   (`2026_09_14_200002:76`). MySQL strict rejects it, and because the write is wrapped in
+   `$db->transaction(...)` the WHOLE PAGE rolls back — which is exactly why `tf_chats` stayed
+   0 while `tf_users` landed. **THE SCHEMA ALREADY KNEW:** `MirrorTable::$hexColumns` is
+   documented *"Column names stored as hex (bytes fields)"*, `MirrorTableResolver` computes it
+   TWICE (`:114`, `:620`), `MirrorColumn::$hex` is set at `:339`, and
+   `isBytesBaseField()`'s own docblock says *"the column must carry the hex marker SO INGEST
+   ENCODES"*. **`grep -rn hexColumns src/ tests/` → four hits: the declaration and the two
+   computations. NOTHING READS IT.** The concept shipped; the implementation never did.
+   Fixed as `bin2hex()`, which three artefacts of this repo already mandate: NF5 §8
+   (`docs/superpowers/specs/2026-09-11-telegram-mirror-schema-nf5-design.md:172` — "stored
+   hex-encoded … No binary column, no base64 bloat"), the `hex` naming, and
+   `Naming.php:303`. The generated data classes' "bytes carried as base64 strings" is a DTO
+   annotation, NOT a persistence convention — `grep -rn base64_encode src/` finds no mirror
+   call site at all. Encoding is unconditional and never detected: a "does this look encoded?"
+   heuristic cannot be written safely, because hex and base64 alphabets are subsets of
+   arbitrary binary (`41 42` is both the bytes and the string "AB").
+
+3. **`SQLSTATE 1364 Field 'constructor' doesn't have a default value`** on
+   `tf_chats_default_banned_rights`. **49 shipped tables** declare a bare, defaultless
+   `$table->text('constructor')` — I enumerated them. The decomposer only sets the column
+   when the entry carries a discriminator (`:68-69`), so a CHILD table row never gets it and
+   MySQL refuses the insert.
+
+**A methodological note worth more than any single fix.** Every one of these was invisible to
+the suite and visible only against the live account — and the suite was not merely
+incomplete, it was GREEN. `DiscoveryScope::page()` built its fixture as
+`'_' => 'messages.dialogs'` (qualified) while the wire returns `'messages.dialogsSlice'`/
+`'dialogs'` (bare), so four green tests asserted a path the real server never produces. This
+is now the third time in two cycles that a gate was faithful to an INTERNAL CONVENTION and
+blind to the actual input: the credential guard's alphabet, `PortabilityScanner`'s PHP
+spellings, and now the walker's ctor namespace. The pattern is the thing to watch.
+
+## Cycle 42 — ACCEPTANCE CRITERION MET, LIVE, against the operator's real account
+
+**`php artisan teleframe:backfill --account=1724372757 --discover` — 48 pages stored, 891
+facts each, ZERO errors.** The database now holds, from real Telegram:
+
+    tf_dialogs           = 103     (real peer_type/peer_id/top_message, e.g. peer_id=1232026269 top=38826515)
+    tf_users             =  91
+    tf_users_access_hash =  91     (real signed 64-bit hashes, e.g. -7424575095435594625)
+    tf_chats             = 157     (real discriminators: chatForbidden)
+    tf_chats_photo       = 121     (bytes now hex-encoded, so the page stores instead of dying)
+
+**`--peer` now reaches the wire and names its own failure** — the whole point of the
+visibility fix:
+
+    8329480050 {messages:0, requests:5, offset_id:0, status:dead, reason:fetch_failed: PEER_ID_INVALID}
+
+Previously every peer reported the same opaque `fetch_failed`. Now the wire error name
+survives. (That particular peer is a USER whose id Telegram rejects for history — the
+diagnosis is only possible BECAUSE the error is no longer swallowed.)
+
+**Four defects stood between the operator's criterion and a live row, all now fixed:**
+1. the walker's ctor namespace (`dialogs` vs `messages.dialogs`) — a gate faithful to an
+   internal convention, blind to the wire;
+2. the result route never being CALLED for the dialogs page (the sink only printed);
+3. the policy + catalog declaring no edge for `messages.getDialogs`;
+4. two schema-shape defects the wire exposed one at a time — raw TL `bytes` into a `TEXT`
+   column, and a bare defaultless `constructor` on 49 tables — each of which killed the WHOLE
+   page transaction rather than one row.
+
+**The `access_hash` hypothesis was REFUTED by measurement, and that matters.** I told the
+lane the column was wrong (`bigInteger` for an 8-byte hash). It measured instead: TL `long`
+decodes via `unpack('P')` to a signed 64-bit PHP int — 200000 random longs gave 50.0%
+negative — so every possible value already fits a signed BIGINT. **The column is correct as
+shipped and a TEXT/hex migration would have been WRONG**: `access_hash` is a `long`, not
+`bytes`, so hex-encoding it would turn every lookup into a string compare and lose the index.
+It declined to spend a ship-dial slot on a non-defect, and said why. Recorded hazard: the
+stored value is the signed projection, so re-serialising needs `& 0xFFFFFFFFFFFFFFFF`.
+
+**`--peer` for a CHANNEL is still refused, and the reason is structural, not a bug I left.**
+`mirrorPeerLookup()` reads `tf_channels` for negative ids — but **`tf_channels` is not a
+catalog table** (`'tf_channels' in mirror-catalog.json` → `False`) and nothing in `src/`
+writes it. The `channel` ctor routes to `tf_chats`, which has no `access_hash` column (the
+one at `200002:89` is on `tf_chats_migrated_to`). So a channel hash has nowhere to land on the
+curated surface. My refusal is honest and costs zero requests; closing it needs a catalog/DDL
+decision — a new table, against the 32-migration ship-dial ceiling. That is the next goal, and
+it is a DECISION, not a lane.
+
+**`tf_messages` is still 0 — correctly.** `--discover` returns before any crawl by contract;
+`tf_messages` is written by the crawl via the `messages.messages` envelope. Next step is
+`--full` or a resolved `--peer`; the criterion is NOT yet met and I am not claiming it is.
