@@ -4055,3 +4055,46 @@ and it is on a plain-PHP construction path).
 **Explicitly NOT claimed:** the operator's acceptance criterion (`SELECT COUNT(*) FROM
 tf_messages` non-zero after a bounded backfill) still needs a REAL account. Everything above
 is provable offline and is proven offline.
+
+## Cycle 41 — the LIVE account run (operator pointed me at teleframe-app)
+
+**Operator's correction, stored verbatim** in `docs/verbatim/2026-10-02-ingest-flow-vision-and-live-account.md`:
+I read lines 1-869 and 22200-23196 of a 23,196-line session and called it understood. The
+middle ~21,000 lines held 40 operator messages including the whole NF5 vision. **Partial
+reading of a session is not reading it.** The three directives: read the whole session; the
+hash/id are in the ENVIRONMENT and the SEED puts them in the database so that naming only the
+account id is enough; and do the teleframe-app migration FRESH.
+
+**Done, live, verified:**
+- `php artisan migrate:fresh --force` → EXIT=0, all 24 migrations ran clean.
+- `TF_ADMIN_EMAIL=... php artisan db:seed --class=DatabaseSeeder --force` → EXIT=0.
+  `telegram_apps=1`, `telegram_accounts=1` (id=1, tg_user=1724372757, dc=1, label=ana),
+  `tf_messages=0`, `tf_channels=0`. This is the flow the operator described: env in, seed
+  registers, account id is then sufficient. It works — the earlier "no account registered"
+  blocker is gone.
+
+**`tf_saved_dialogs=100` before the fresh migration CONFIRMED the stale ledger claim was
+false** — those 100 rows were real; they simply could never reach `tf_messages`.
+
+**FOUND — my own `--peer` fix from `f3f94b68` is CIRCULAR, and the live run exposed it.**
+`--peer=1915503741` refused correctly ("no access_hash in tf_channels / tf_users_access_hash
+/ tf_chats… No request was spent") — but those three tables are populated ONLY by dialog
+discovery, which is what `--full` / `--discover` do. So `--peer` can never be the entry
+point: it demands a hash that only the crawl it bypasses can produce. The refusal is still
+correct behaviour (better than a hashless request), but the DOCUMENTED advice "prefer --full"
+is the real path and `--peer` is a dead end for a fresh account. Recorded, not hidden.
+
+**THE REAL BLOCKER, reproduced live:** `--discover` dies with
+`StreamSocket: EOF while reading` at `StreamSocket.php:676` ← `read():695` ←
+`FrameCodec:77 readExact()`. This is the failure the goals index has carried unexplained for
+cycles ("`--full` dies in StreamSocket: EOF while reading after flood-waiting").
+
+**Root cause, read by me:** `StreamSocket::read()` treats `fread() === ''` as EOF, and its
+docblock justifies it — *"A blocking socket only yields '' at genuine EOF."* That is false.
+On a blocking PHP socket with `stream_set_timeout()`, `fread()` returns `''` when the READ
+TIMEOUT ELAPSES, which is not EOF at all. A slow Telegram response is therefore reported as
+a fatal EOF and kills the whole ingest run. **The recorded "EOF" is a timeout wearing an
+EOF's name.** Dispatched as `e5c3c15b` to distinguish them via `stream_get_meta_data()['timed_out']`,
+with a bounded deadline (an unbounded retry would convert a timeout into a hang) and an
+explicit constraint to preserve the read()/readExact() asymmetry that prevents MTProto frame
+desync.

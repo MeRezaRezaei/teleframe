@@ -6,6 +6,7 @@ namespace MeRezaRezaei\Teleframe\Core\MTProto\Transport;
 
 use Psr\Log\LoggerInterface;
 use RuntimeException;
+use Throwable;
 
 /**
  * Standard PHP Stream Socket Transport for Telegram MTProto.
@@ -41,6 +42,36 @@ class StreamSocket
 
     /** Never hand stream_socket_client a non-positive timeout. */
     private const MIN_CONNECT_TIMEOUT_SECONDS = 0.001;
+
+    /**
+     * Wall-clock budget for ONE read() call's retry loop: how long an idle-but-open
+     * connection is ridden out before it is reported as a timeout rather than an
+     * EOF. Long enough to absorb a slow answer or a flood-wait on a real DC, short
+     * enough that a genuinely wedged peer fails the caller in half a minute instead
+     * of hanging it. See read() for the bound's exact worst case.
+     */
+    private const READ_RETRY_BUDGET_SECONDS = 30.0;
+
+    /**
+     * Log event for a spent read budget. Distinct from read_failed, which is what a
+     * genuine EOF logs, so the two causes stay separable in the ledger instead of
+     * both arriving as "EOF while reading".
+     */
+    public const READ_TIMEOUT_EVENT = 'teleframe.mtproto.socket.read_timeout';
+
+    /**
+     * Stable message prefix for a spent read budget. isReadTimeout() matches on it,
+     * so it is part of this class's contract: changing it silently disables every
+     * caller's ability to tell a timeout from a closed connection.
+     */
+    private const READ_TIMEOUT_PREFIX = 'StreamSocket: read timed out';
+
+    /**
+     * Pause before re-reading when the previous attempt returned immediately rather
+     * than having waited out a stream read timeout, so a non-blocking or idle-peer
+     * stream cannot turn the retry loop into a CPU spin.
+     */
+    private const READ_RETRY_BACKOFF_MICROSECONDS = 20000;
 
     /**
      * Builds the SSL context options for the target stream.
@@ -646,6 +677,15 @@ class StreamSocket
     }
 
     /**
+     * Formats a budget for a message without PHP's locale-dependent float printing:
+     * 30.0 stays "30", 1.5 stays "1.5".
+     */
+    private static function seconds(float $budget): string
+    {
+        return rtrim(rtrim(sprintf('%.3F', $budget), '0'), '.');
+    }
+
+    /**
      * Read UP TO $length bytes — never fewer, never more, and NOT necessarily
      * exactly $length.
      *
@@ -656,27 +696,133 @@ class StreamSocket
      * classic MTProto frame desync — the length prefix says 4 KB, the caller
      * receives 900 bytes, and every frame after it is garbage.
      *
-     * That is why this method is a single read and readExact() is the loop:
-     * callers that need a precise count MUST use readExact(). This method
-     * exists for the "take whatever has arrived" case, and the asymmetry is
-     * deliberate — do not use it to frame a message.
+     * That is why this method returns the result of ONE read and readExact() is
+     * the loop: callers that need a precise count MUST use readExact(). This
+     * method exists for the "take whatever has arrived" case, and the asymmetry
+     * is deliberate — do not use it to frame a message, and do not "fix" a short
+     * read by looping and accumulating here.
      *
-     * A blocking socket only yields '' at genuine EOF, so an empty result is
-     * reported as EOF rather than retried.
+     * AN EMPTY READ IS NOT NECESSARILY AN EOF, AND NEITHER IS AN EMPTY RETURN
+     * VALUE. On this PHP (measured on both a unix socket pair and a TCP loopback
+     * socket, blocked with stream_set_timeout()) a read that yields NOTHING comes
+     * back in one of these three shapes, and only ONE of them is a closed peer:
+     *
+     *   fread() === false, timed_out=true, eof=false
+     *       The READ TIMEOUT elapsed with no bytes available. This is an IDLE but
+     *       healthy connection, and it is what a real Telegram DC produces
+     *       routinely: a slow answer, a flood-wait, one segment lost to a
+     *       retransmit. (Note the shape: a timeout is a FALSE, not an empty
+     *       string — code that only tests `=== ''` misses every one of them.)
+     *   fread() === '', eof=true, timed_out=false
+     *       Genuine EOF: the peer closed. PHP clears `timed_out` on this read, so a
+     *       timeout latched by an earlier attempt can never mask a later close.
+     *   fread() === false, timed_out=false
+     *       A hard read error — the read FAILED (it can even report eof=true while
+     *       failing, so this is classified before the EOF shape, never as one).
+     *
+     * Reading the first shape as an EOF is what made live ingest runs die with
+     * "EOF while reading" while the connection was still perfectly usable:
+     * Client::call() treats any transport RuntimeException as a dead connection and
+     * evicts it. So a timeout is retried until a wall-clock budget is spent, and
+     * only then raised — as a distinguishable error (see isReadTimeout()), never as
+     * an EOF. A genuine EOF and a hard read error both raise on the first read:
+     * neither can improve by being read again.
+     *
+     * THE RETRY IS BOUNDED, and that is load-bearing. An unbounded retry here
+     * would trade a fatal error for a silent hang, which is worse than the defect
+     * it fixes: a wedged ingest process is indistinguishable from a slow one. The
+     * budget bounds the total wall clock of ONE read() call; because a single
+     * blocking fread() cannot be interrupted early, the worst case is the budget
+     * plus at most one stream read timeout.
+     *
+     * THE RETRY CANNOT DESYNC. It only ever re-issues a read that returned ZERO
+     * bytes (a read that times out consumed nothing), and it re-requests the same
+     * remaining count — so no byte is dropped and none is duplicated. Continuing a
+     * frame across a timeout is exactly what readExact()'s loop already does.
      *
      * @param  resource  $socket
+     * @param  float|null  $retryBudgetSeconds  wall-clock budget for this call's
+     *                                          retry loop; null uses the shipped
+     *                                          default. Tests pass a small value.
      */
-    public static function read($socket, int $length, ?LoggerInterface $logger = null): string
+    public static function read($socket, int $length, ?LoggerInterface $logger = null, ?float $retryBudgetSeconds = null): string
     {
-        $chunk = @fread($socket, $length);
-        if ($chunk === false || $chunk === '') {
-            $logger?->error('teleframe.mtproto.socket.read_failed', [
-                'length' => $length,
-            ]);
-            throw new RuntimeException('StreamSocket: EOF while reading');
-        }
+        $budget = $retryBudgetSeconds ?? self::READ_RETRY_BUDGET_SECONDS;
+        $deadline = microtime(true) + $budget;
 
-        return $chunk;
+        while (true) {
+            $chunk = @fread($socket, $length);
+            if ($chunk !== false && $chunk !== '') {
+                return $chunk;
+            }
+
+            $meta = @stream_get_meta_data($socket);
+            $timedOut = ! empty($meta['timed_out']);
+
+            if ($chunk === false && ! $timedOut) {
+                // The read FAILED, it did not merely come up empty. Classified
+                // before the EOF shape on purpose: a failing read can report
+                // eof=true too, and calling that a closed connection would be a
+                // second lie about the same empty result.
+                $logger?->error('teleframe.mtproto.socket.read_failed', [
+                    'length' => $length,
+                    'cause' => 'read_error',
+                ]);
+
+                throw new RuntimeException("StreamSocket: read failed while reading {$length} bytes");
+            }
+
+            if ($chunk === '' && ! empty($meta['eof'])) {
+                // The peer closed. Retrying this cannot help, so it raises at once.
+                $logger?->error('teleframe.mtproto.socket.read_failed', [
+                    'length' => $length,
+                    'cause' => 'eof',
+                ]);
+
+                throw new RuntimeException('StreamSocket: EOF while reading');
+            }
+
+            // A timeout (or a transient zero-byte read on a stream that reports no
+            // eof and no timeout — a non-blocking socket, a TLS mid-frame hiccup):
+            // the socket is open and the peer has nothing to say YET.
+            if (microtime(true) >= $deadline) {
+                $logger?->error(self::READ_TIMEOUT_EVENT, [
+                    'length' => $length,
+                    'budget_seconds' => $budget,
+                    'socket_open' => true,
+                ]);
+
+                throw new RuntimeException(sprintf(
+                    'StreamSocket: read timed out after %ss waiting for %d bytes — the socket is still open, '
+                    .'the peer has not closed it',
+                    self::seconds($budget),
+                    $length
+                ));
+            }
+
+            // Nothing to read and nothing timed out — a transient zero-byte read, or a
+            // NON-BLOCKING socket with no data yet. That shape returns instantly, so
+            // without a pause the retry would spin on the CPU for the whole budget. The
+            // timed-out path needs no pause: it already waited a full stream timeout.
+            if (! $timedOut) {
+                usleep(self::READ_RETRY_BACKOFF_MICROSECONDS);
+            }
+        }
+    }
+
+    /**
+     * Is $error the read-timeout this class raises when a retry budget is spent?
+     *
+     * A caller can therefore tell a TIMEOUT (an open but idle connection — retry or
+     * drop, but the bytes may still be coming) from a closed connection, which is
+     * the distinction the historic "EOF while reading" message destroyed. This is a
+     * stable predicate over the message prefix rather than a dedicated exception
+     * class: PSR-4 gives one class per file, and the transport's exception classes
+     * live outside the file this behaviour belongs to.
+     */
+    public static function isReadTimeout(Throwable $error): bool
+    {
+        return str_starts_with($error->getMessage(), self::READ_TIMEOUT_PREFIX);
     }
 
     /**
@@ -684,7 +830,8 @@ class StreamSocket
      *
      * This is the method to use for framing. It loops because a single socket
      * read may legitimately return less than asked; see read() for why that
-     * matters on this wire.
+     * matters on this wire. Each read() inside the loop is itself bounded, so
+     * this loop terminates on an idle peer instead of hanging on it.
      *
      * @param  resource  $socket
      */
