@@ -409,7 +409,30 @@ return new class extends Migration
             $table->bigInteger('user_id')->default(0);
             $table->integer('max_quantity')->default(0);
             $table->text('copy_text')->default(DB::raw("('')"));
-            $table->primary(['account_id', 'id', 'position']);
+            // A button's identity is THREE coordinates, not two: `position` is its
+            // index within a row, `parent_position` says WHICH row of
+            // tf_messages_reply_markup_rows it hangs under, and `account_id` is the
+            // tenant. Declaring only (account_id, id, position) let two buttons that
+            // share a position under one row collide -- which is what Telegram emits
+            // for an ordinary one-button-per-row keyboard, every row's lone button
+            // at position 0.
+            //
+            // The failure was silent and worse than a lost row. MirrorFactWriter
+            // derives its upsert key from the LIVE primary key
+            // (MirrorFactWriter.php:301,335-342) specifically so it never guesses,
+            // so it asked this table, was told three columns, and issued
+            // updateOrInsert for button #2 -- overwriting button #1's text, data and
+            // url instead of inserting. Declared DDL and live DDL agreed with each
+            // other and were both wrong: no migrate-time signal, no startup signal,
+            // no SQLSTATE.
+            //
+            // The key is named explicitly because Laravel's generated name would be
+            // 84 characters and MySQL/Postgres silently truncate identifiers at 64.
+            // dropPrimary() needs no name on any driver.
+            $table->primary(
+                ['account_id', 'id', 'position', 'parent_position'],
+                'tf_reply_markup_buttons_pkey'
+            );
         });
     }
 
