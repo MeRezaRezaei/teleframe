@@ -15,6 +15,7 @@ use MeRezaRezaei\Teleframe\Mirror\Models\TfChannelParticipant;
 use MeRezaRezaei\Teleframe\Mirror\Models\TfMessage;
 use MeRezaRezaei\Teleframe\Mirror\Models\TfMessageEntity;
 use MeRezaRezaei\Teleframe\Mirror\Models\TfMessageMedia;
+use MeRezaRezaei\Teleframe\Mirror\Models\TfMessageReplyMarkupRows;
 use MeRezaRezaei\Teleframe\Tests\Ingest\IngestTestCase;
 
 /**
@@ -34,6 +35,12 @@ use MeRezaRezaei\Teleframe\Tests\Ingest\IngestTestCase;
  *    constraining (one FK cannot branch on peer_type; the curated media table
  *    has no document/photo FK columns) — enforced in app code instead, see the
  *    299999 migration docblock.
+ *  - tf_messages_reply_markup_rows_buttons → tf_messages_reply_markup_rows is
+ *    declared on THREE legs (account_id, id, parent_position), not one:
+ *    parent_position is not unique within a message, so the shared message key
+ *    half is pinned alongside it. That is the same id leg
+ *    TfMessageReplyMarkupRows::buttons() adds to its own where() clause, and it
+ *    is what the composite buttons primary key (widened in 200010) forces.
  *
  * Runs the full UpdateIngestor::migrationPaths() dial on sqlite :memory: with
  * PRAGMA foreign_keys = ON, so the FK proof is behavioral, not source-parsed.
@@ -58,6 +65,12 @@ final class RelationIntegrityTest extends IngestTestCase
         ['child' => 'tf_messages_media', 'fk' => ['account_id', 'id'], 'parent' => 'tf_messages', 'action' => 'CASCADE', 'model' => TfMessage::class, 'relation' => 'media'],
         // message 1:N entities vector child → content message (child→parent cascade).
         ['child' => 'tf_messages_entities', 'fk' => ['account_id', 'id'], 'parent' => 'tf_messages', 'action' => 'CASCADE', 'model' => TfMessage::class, 'relation' => 'entities'],
+        // keyboard button → its positioned markup row (child→parent cascade). The
+        // FK carries THREE legs, not one: parent_position alone is not unique
+        // within a message, so the shared message key half (account_id, id) is
+        // pinned alongside it — the same id leg TfMessageReplyMarkupRows::buttons()
+        // adds to its own where() clause.
+        ['child' => 'tf_messages_reply_markup_rows_buttons', 'fk' => ['account_id', 'id', 'parent_position'], 'parent' => 'tf_messages_reply_markup_rows', 'action' => 'CASCADE', 'model' => TfMessageReplyMarkupRows::class, 'relation' => 'buttons'],
         // channel participant → channel (canonical peer ref, RESTRICT).
         ['child' => 'tf_channel_participants', 'fk' => ['account_id', 'channel_id'], 'parent' => 'tf_channels', 'action' => 'RESTRICT'],
     ];
@@ -137,6 +150,25 @@ final class RelationIntegrityTest extends IngestTestCase
         self::assertSame('id', $entities->getForeignKeyName(), 'TfMessage::entities() foreign key must be the shared message key half');
         self::assertSame('id', $entities->getLocalKeyName());
         self::assertSame('tf_messages_entities', $entities->getRelated()->getTable());
+
+        // The button relation is the one whose key is NOT a single column: it
+        // joins the row's `position` to the button's `parent_position` and then
+        // pins the shared message id leg. Both halves are asserted against the
+        // FK below, so the relation and the declared constraint cannot drift
+        // apart — the buttons table's own `position` must never appear as a
+        // parent-side leg.
+        $row = new TfMessageReplyMarkupRows(['account_id' => self::ACCOUNT, 'id' => 5, 'position' => 2]);
+        $buttons = $row->buttons();
+        self::assertInstanceOf(HasMany::class, $buttons);
+        self::assertSame('parent_position', $buttons->getForeignKeyName(), 'the button side of the relation must be parent_position, never the button\'s own position');
+        self::assertSame('position', $buttons->getLocalKeyName(), 'the row side of the relation must be the row\'s position');
+        self::assertSame('tf_messages_reply_markup_rows_buttons', $buttons->getRelated()->getTable());
+
+        $buttonFk = $this->foreignKeys('tf_messages_reply_markup_rows_buttons');
+        self::assertCount(1, $buttonFk, 'tf_messages_reply_markup_rows_buttons must carry exactly one cross-domain FK');
+        self::assertSame(['account_id', 'id', 'parent_position'], $buttonFk[0]['columns'], 'the FK must carry the id leg as well as parent_position, or it is not unique within a message');
+        self::assertSame('tf_messages_reply_markup_rows', $buttonFk[0]['foreign_table']);
+        self::assertSame('CASCADE', strtoupper((string) $buttonFk[0]['on_delete']), 'a positioned vector child cascades with its parent row, exactly as entities cascade with their message');
 
         foreach (self::BELONGS_TO_SIDE as $childClass => [$parentClass, $method]) {
             $child = new $childClass(['account_id' => self::ACCOUNT, 'id' => 5]);
@@ -238,6 +270,71 @@ final class RelationIntegrityTest extends IngestTestCase
         self::assertSame(0, DB::table('tf_messages')->count());
         self::assertSame(0, DB::table('tf_messages_media')->count(), 'media must cascade with its message');
         self::assertSame(0, DB::table('tf_messages_entities')->count(), 'entities must cascade with their message');
+    }
+
+    public function test_orphan_button_without_markup_row_is_rejected(): void
+    {
+        $this->expectException(QueryException::class);
+        DB::table('tf_messages_reply_markup_rows_buttons')->insert([
+            'account_id' => self::ACCOUNT,
+            'id' => 404,
+            'position' => 0,
+            'parent_position' => 0,
+            'constructor' => 'keyboardButton',
+        ]);
+    }
+
+    public function test_markup_row_delete_cascades_to_its_buttons(): void
+    {
+        DB::table('tf_messages_reply_markup_rows')->insert([
+            'account_id' => self::ACCOUNT,
+            'id' => 91,
+            'position' => 0,
+            'constructor' => 'keyboardButtonRow',
+        ]);
+        DB::table('tf_messages_reply_markup_rows')->insert([
+            'account_id' => self::ACCOUNT,
+            'id' => 91,
+            'position' => 1,
+            'constructor' => 'keyboardButtonRow',
+        ]);
+        // Both rows carry a lone button at position 0 — the ordinary
+        // one-button-per-row keyboard, which is the shape the composite primary
+        // key on the buttons table exists to survive. Under the widened key both
+        // coexist; the FK must not have narrowed it back.
+        DB::table('tf_messages_reply_markup_rows_buttons')->insert([
+            'account_id' => self::ACCOUNT,
+            'id' => 91,
+            'position' => 0,
+            'parent_position' => 0,
+            'constructor' => 'keyboardButton',
+            'text' => 'first row',
+        ]);
+        DB::table('tf_messages_reply_markup_rows_buttons')->insert([
+            'account_id' => self::ACCOUNT,
+            'id' => 91,
+            'position' => 0,
+            'parent_position' => 1,
+            'constructor' => 'keyboardButton',
+            'text' => 'second row',
+        ]);
+
+        self::assertSame(2, DB::table('tf_messages_reply_markup_rows')->count());
+        self::assertSame(2, DB::table('tf_messages_reply_markup_rows_buttons')->count(), 'one-button-per-row keyboards must coexist, not overwrite');
+
+        DB::table('tf_messages_reply_markup_rows')
+            ->where('account_id', self::ACCOUNT)
+            ->where('id', 91)
+            ->where('position', 0)
+            ->delete();
+
+        self::assertSame(1, DB::table('tf_messages_reply_markup_rows')->count());
+        self::assertSame(1, DB::table('tf_messages_reply_markup_rows_buttons')->count(), 'only the deleted row\'s button may cascade away');
+
+        $survivor = DB::table('tf_messages_reply_markup_rows_buttons')->first();
+        self::assertNotNull($survivor);
+        self::assertSame(1, (int) $survivor->parent_position);
+        self::assertSame('second row', $survivor->text);
     }
 
     public function test_participant_orphan_without_channel_is_rejected(): void

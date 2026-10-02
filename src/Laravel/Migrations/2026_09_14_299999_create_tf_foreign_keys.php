@@ -17,6 +17,24 @@ use Illuminate\Support\Facades\Schema;
  *      id IS the parent message id, mirroring the share-model layout).
  *  - tf_messages_entities (account_id, id)  → tf_messages  CASCADE —
  *      message 1:N entities vector child, same inline key shape.
+ *  - tf_messages_reply_markup_rows_buttons (account_id, id, parent_position)
+ *      → tf_messages_reply_markup_rows (account_id, id, position) CASCADE —
+ *      keyboard-button child of a positioned markup row. The button carries
+ *      the message key half INLINE (account_id, id) exactly as the entities
+ *      child does, and adds parent_position because a button's real parent is
+ *      the ROW it hangs under: `parent_position` is matched against the row's
+ *      `position`, while the button's own `position` is only its index WITHIN
+ *      that row and must never be joined here — position alone is not unique
+ *      within a message, which is why the id leg is pinned alongside it.
+ *      CASCADE (not RESTRICT) for the same reason the entities child
+ *      cascades: this is a POSITIONED VECTOR CHILD of the message fact, not a
+ *      canonical peer ref. RESTRICT is reserved on this file for the peer case
+ *      (participants → channels), where the child names an independently
+ *      identified entity that must not be vanished out from under its rows;
+ *      there is no such entity here — a button row has no life outside its
+ *      markup row, and pruning that row must take its buttons with it, or a
+ *      re-delivered message with a shorter keyboard would leave the dropped
+ *      buttons orphaned under a re-placed row.
  *  - tf_channel_participants (account_id, channel_id) → tf_channels
  *      (account_id, id) RESTRICT — the participant's channel is a canonical
  *      peer ref; RESTRICT (not cascade) keeps a participant channel from
@@ -57,6 +75,22 @@ return new class extends Migration
                 ->cascadeOnDelete();
         });
 
+        Schema::table('tf_messages_reply_markup_rows_buttons', function (Blueprint $table) {
+            // Named explicitly for the same reason the buttons primary key is
+            // named in 2026_09_14_200010: Laravel's generated name for this
+            // composite would be
+            // tf_messages_reply_markup_rows_buttons_account_id_id_parent_position_foreign
+            // — 74 characters — and MySQL/Postgres silently truncate
+            // identifiers at 64, which would mangle the constraint the very
+            // RelationalIntegrityTest relies on to find it by name. dropForeign()
+            // below must be handed this same string, because it cannot
+            // regenerate the truncated default.
+            $table->foreign(['account_id', 'id', 'parent_position'], 'tf_reply_markup_buttons_row_fk')
+                ->references(['account_id', 'id', 'position'])
+                ->on('tf_messages_reply_markup_rows')
+                ->cascadeOnDelete();
+        });
+
         Schema::table('tf_channel_participants', function (Blueprint $table) {
             $table->foreign(['account_id', 'channel_id'])
                 ->references(['account_id', 'id'])
@@ -69,6 +103,10 @@ return new class extends Migration
     {
         Schema::table('tf_channel_participants', function (Blueprint $table) {
             $table->dropForeign(['account_id', 'channel_id']);
+        });
+
+        Schema::table('tf_messages_reply_markup_rows_buttons', function (Blueprint $table) {
+            $table->dropForeign('tf_reply_markup_buttons_row_fk');
         });
 
         Schema::table('tf_messages_entities', function (Blueprint $table) {
