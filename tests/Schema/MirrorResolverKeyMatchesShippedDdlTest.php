@@ -65,6 +65,40 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
         'tf_channel_participants',
     ];
 
+    /**
+     * Tables whose shipped primary key names a coordinate the decomposed row
+     * CANNOT carry, so their facts degrade to a per-row keying clue instead of
+     * placing. Measured against the shipped catalog on 2026-10-02 and asserted
+     * as a CLOSED set by
+     * `test_the_set_of_tables_whose_shipped_key_a_row_cannot_cover_is_exactly_the_measured_allow_list`.
+     *
+     * Two shapes, both union stores:
+     *
+     *   - a synthetic id the DDL names but no constructor carries —
+     *     `tf_message_actions` (`message_action_id`), `tf_message_entities`
+     *     (`message_entity_id`), `tf_message_medias` (`message_media_id`),
+     *     `tf_reactions` (`reaction_id`), `tf_saved_reaction_tags`
+     *     (`saved_reaction_tag_id`), `tf_todo_lists` (`todo_list_id`);
+     *   - a split peer the payload carries whole, as `peer` —
+     *     `tf_dialogs` and `tf_saved_dialogs` (`peer_type` + `peer_id`).
+     *
+     * Distinct from `CONTEXT_KEY_TABLES`: there the key column IS a real
+     * base/ctor column and only the ENCLOSING context is missing, so the
+     * oracle reads it as fillable. Here the column is absent outright.
+     *
+     * @var array<string, list<string>>
+     */
+    private const UNPLACEABLE_KEY_TABLES = [
+        'tf_dialogs' => ['peer_type', 'peer_id'],
+        'tf_message_actions' => ['message_action_id'],
+        'tf_message_entities' => ['message_entity_id'],
+        'tf_message_medias' => ['message_media_id'],
+        'tf_reactions' => ['reaction_id'],
+        'tf_saved_dialogs' => ['peer_type', 'peer_id'],
+        'tf_saved_reaction_tags' => ['saved_reaction_tag_id'],
+        'tf_todo_lists' => ['todo_list_id'],
+    ];
+
     public function test_every_catalog_table_ships_the_key_the_resolver_writes(): void
     {
         [$catalog, $resolver] = $this->pipeline();
@@ -132,6 +166,77 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
             $unfillable,
             'the set of tables whose resolver key the payload can never fill has grown — '
             .'a key needs an expressed derivation (keyFrom) or a real base column / ctor parameter',
+        );
+    }
+
+    /**
+     * THE STATIC GATE for the defect class a runtime guard cannot catch.
+     *
+     * The claim "the shipped DDL under-declares a table's identity" has two
+     * independent halves, and only ONE of them is per-row:
+     *
+     *   - "the shipped `primary([...])` is not the key the resolver writes" is
+     *     STATIC — catalog versus migration. Asserted by
+     *     `test_every_catalog_table_ships_the_key_the_resolver_writes`.
+     *   - "the row the decomposer builds cannot cover that key" is a fact
+     *     about the CATALOG entry's key derivation, and it is also static.
+     *
+     * Someone once tried to assert the second half inside
+     * `MirrorFactWriter::placeRow()`, per row, at runtime. It was wrong for two
+     * measured reasons: it false-fired on `tf_bot_infos` and
+     * `tf_saved_star_gifts` (whose `id` arrives via an expressed `keyFrom`
+     * derivation, so a row legitimately lacks `id` under its own name), and it
+     * threw a non-`QueryException` from inside `write()`'s loop, aborting the
+     * whole batch instead of degrading to a per-row clue. The runtime
+     * degradation contract is pinned in
+     * `tests/Ingest/MirrorFactWriterUnplaceableKeyDegradesTest.php`; this is
+     * where the STATIC half lives.
+     *
+     * So the set below is asserted EQUAL to a closed, measured allow-list.
+     * That direction is the point: it fails when a table JOINS the set (a new
+     * unfillable key is a regression) as well as when one leaves it (a fixed
+     * table must be re-classified rather than silently forgotten).
+     *
+     * The list is measured, not guessed. Each entry is a union store whose
+     * shipped PK names a synthetic id (`message_action_id`, `reaction_id`, …)
+     * or a split-peer pair (`peer_type`/`peer_id`) that the constructor does
+     * not carry. At runtime these degrade gracefully — the decomposer emits a
+     * `keying column ... missing from payload` clue and the row does not place.
+     * That is the documented behaviour of the curated dial, NOT a silent drop,
+     * and each is a real open gap rather than a naming fix.
+     *
+     * @see self::CONTEXT_KEY_TABLES for the separate class whose key IS
+     *       fillable by name but whose PK needs context propagation.
+     */
+    public function test_the_set_of_tables_whose_shipped_key_a_row_cannot_cover_is_exactly_the_measured_allow_list(): void
+    {
+        [$catalog, $resolver, $scheme] = $this->pipeline(withScheme: true);
+
+        $unfillable = [];
+        foreach ($catalog->tableNames() as $tfName) {
+            $entry = $catalog->table($tfName);
+            $table = $resolver->resolveAll([$tfName])[0];
+
+            foreach ($table->keyColumns as $col) {
+                if ($this->isFillable($entry, $scheme, $col)) {
+                    continue;
+                }
+                $unfillable[$tfName][] = $col;
+            }
+        }
+        ksort($unfillable);
+
+        $allowList = self::UNPLACEABLE_KEY_TABLES;
+        ksort($allowList);
+
+        self::assertSame(
+            $allowList,
+            $unfillable,
+            'the set of catalog tables whose shipped primary key a decomposed row cannot cover '
+            .'has changed: a NEW entry means a table whose facts degrade to keying clues and never '
+            .'place (add an expressed keyFrom derivation, or widen the allow-list with a reason); a '
+            .'MISSING entry means a table was fixed and should be re-classified rather than left '
+            .'floating in an allow-list that no longer describes reality.',
         );
     }
 

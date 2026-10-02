@@ -3821,3 +3821,89 @@ The probe was also **correct** on the Goal J lane, which sat at `status: running
   backfill, with rows whose `message_id` matches ids Telegram actually returned.
   A green cursor ledger with an empty `tf_messages` does NOT satisfy this — that is
   exactly the state being fixed.
+
+## Session revival — ses_f0dcce6e4ffejhK (revived 2026-10-02, crashed 11:39)
+
+**Registry (first action on revival, before any work):**
+agent id: L0 revival session (codeg, open_code) | level: L0 orchestrator | rung: VERIFY
+parent: crashed session ses_f0dcce6e4ffejhK | artifact: this file + the two fixes below
+started: 2026-10-02 | first action: git status + registry read
+
+**Residue inherited, verified not trusted:** `src/Schema/Mirror/MirrorFactWriter.php`
+(modified, PK guard) + `tests/Ingest/MirrorFactWriterPrimaryKeyGuardTest.php` (new,
+untracked), from lane `1abe4b27` which was RUNNING when the session aborted. Commit
+`bae3ffff` was committed but NOT pushed.
+
+**Finding 1 — the "regression" that killed the session was NOT REAL.**
+The dead session's last words were that widening
+`tf_messages_reply_markup_rows_buttons`'s PK to include `parent_position` would make
+"every button row die". Verified: `parent_position` is emitted nowhere in `src/`, but
+that is because the table has **NO WRITER AT ALL** — it is absent from
+`src/Schema/schema/mirror-catalog.json` (36 catalogued tables, not this one) and no
+resolver/decomposer entry produces rows for it. A guard cannot fire on a table nothing
+writes, and no row can die because no row is ever produced. The guard lane's own
+docblock claim that the widening "lost 100% of button rows" is **unverifiable and
+almost certainly fabricated** — it was written into shipped source.
+
+**Finding 2 — but the guard is genuinely BROKEN, for a different reason.**
+It false-fires on two healthy tables. Measured: `tf_bot_infos` and
+`tf_saved_star_gifts` both raise `MirrorSchemaException`, because their keys arrive via
+the expressed `keyFrom` derivation and the row legitimately does not carry the raw key
+column on every path. The raise also sits OUTSIDE `write()`'s `QueryException` catch, so
+it aborts the whole ingest batch instead of degrading to the clue the pipeline already
+has. Net: it converts a tested graceful path into a batch-killing throw — strictly worse
+than the silent drop it claims to fix.
+
+**Finding 3 — a real gate defect, in the pushed work.** `PortabilityScanner` (which
+lives inside `tests/Schema/MySqlDialPortabilityTest.php`) only recognises a FK name
+written as `->name(...)`. It is blind to Laravel's equally legal second-argument form
+`$table->foreign([...], 'name')`, which `2026_09_14_299999_create_tf_foreign_keys.php:88`
+uses. So the scanner computed the 74-char AUTO name for an explicitly-named constraint and
+failed `test_foreign_key_names_stay_within_64_chars`. The migration is right; **the gate
+is blind.** Same class as the repo's other "gate that cannot fire" defects.
+
+**Decision (self-made, recorded per doctrine):** the under-declared-PK condition is a
+STATIC fact about a table (catalog `keyColumns` vs shipped `primary([...])`), not a
+per-row fact, so it belongs in the static cross-check that already exists —
+`tests/Schema/MirrorResolverKeyMatchesShippedDdlTest.php` — and NOT in the hot write
+path. A runtime guard cannot distinguish "DDL under-declares this identity" from "this
+payload did not carry the key", and guessing wrong kills ingest.
+
+**Wave dispatched on revival (2 lanes, `DO NOT NEST` — the crashed session's own lesson
+that nesting 4 lanes produced 19 processes and 0 files):**
+- `403bca53` (L2) — owns `tests/Schema/MySqlDialPortabilityTest.php` ONLY: teach
+  `PortabilityScanner` the second-argument FK-name form. Disjoint.
+- `d1fde492` (L2) — owns `MirrorFactWriter.php` + `MirrorResolverKeyMatchesShippedDdlTest.php`
+  + the repurposed `tests/Ingest/MirrorFactWriter*` test: revert the false-firing runtime
+  guard, strip the fabricated docblock, move the real coverage to the static cross-check.
+Collision analysis done first: no file is claimed by both lanes.
+
+**Finding 4 — the unpushed commit would have broken CI, and CI never saw it.**
+`bae3ffff` is committed but NOT pushed. GitLab `main` is green through `1267` at
+`ca3d976a` — the commit immediately before it. So the `MySQL-1059` failure lives only in
+the local tree and has never been through CI. The crashed session committed it without
+running `tests/Schema`. Rule for the revival: **push only after the local blast-radius
+suites are green**, and treat "CI green" as unverified for any commit not yet pushed.
+
+**Revival wave COMPLETE — 2 lanes, both collected, all verified by me independently.**
+- `403bca53` shipped a fix that is SHARPER than the briefed one: the scanner had TWO
+  defects, not one. It did not merely miss `foreign([...],'name')` — `foreignKeyColumns()`
+  also folded the trailing constraint name into the COLUMN list, which is why the phantom
+  read `..._parent_position_tf_reply_markup_buttons_row_fk_foreign`. Both fixed, pinned in
+  both directions, and proven load-bearing by a mutation check (disabling the new helper
+  turns 2 tests red).
+- `d1fde492` reverted the false-firing guard (writer now byte-identical to HEAD), repurposed
+  the test into `MirrorFactWriterUnplaceableKeyDegradesTest.php` pinning the GRACEFUL
+  degradation the throw destroyed, and added the real static gate.
+- **Third defect found by lane 2 and CONFIRMED by me:** `test_no_table_ships_a_key_the_payload_can_never_fill`
+  is VACUOUS — its condition is inverted (`if (! in_array($tfName, CONTEXT_KEY_TABLES)) continue;`),
+  so it only ever records a table already in the allow-list and can never fire on a new
+  offender. It claimed to guard a class it structurally cannot detect. The new
+  `test_the_set_of_tables_whose_shipped_key_a_row_cannot_cover_is_exactly_the_measured_allow_list`
+  is the non-vacuous replacement: it records EVERY offender and asserts the set equals a
+  measured 8-entry allow-list. The vacuous one is left in place, not deleted — deciding
+  whether those 8 union stores should ship at all is a design call, not a lane's.
+
+**GATES (all run by me, not inherited):** full suite `3850 tests / 43089 assertions /
+0 failures / 18 skipped` · phpstan `[OK] No errors` · credential guard `PASS` (2 receipted
+baseline exposures, SEC-3 still open and still the operator's alone).

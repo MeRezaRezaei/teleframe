@@ -137,6 +137,38 @@ final class MySqlDialPortabilityTest extends TestCase
         self::assertStringContainsString('MySQL-3780', $joined, 'signed account_id was not flagged');
         self::assertStringContainsString('MySQL-1059', $joined, 'over-long FK name was not flagged');
         self::assertStringContainsString('MySQL-1170', $joined, 'TEXT column in PRIMARY KEY was not flagged');
+
+        // MySQL-1059 must read the second-argument spelling of an explicit
+        // name (foreign($columns, $name)) in BOTH directions. Recognising the
+        // form is only half the fix; failing to recognise it produced a false
+        // positive on a correct shipped migration, so that exact case is
+        // pinned here and would otherwise rot back in silence.
+        self::assertStringContainsString(
+            'fk_second_argument_explicit_name_over_sixty_four_chars_threshold_abcdefghijklmnop',
+            $joined,
+            'over-long SECOND-ARGUMENT foreign() name was not flagged',
+        );
+        self::assertStringNotContainsString(
+            'fk_tfrl_overflow_named',
+            $joined,
+            'short SECOND-ARGUMENT foreign() name was falsely flagged',
+        );
+
+        // The absence above is also load-bearing as a COUNT: the scanner
+        // that did not understand the second argument emitted FOUR MySQL-1059
+        // violations for this dial instead of three, the extra one being the
+        // 22-char name above reported as a 101-char 'auto' name. Asserting the
+        // number keeps the false positive from returning silently, since its
+        // message names the invented auto name, not the real one.
+        $identifierViolations = array_values(array_filter(
+            $violations,
+            static fn (string $message): bool => str_contains($message, 'MySQL-1059'),
+        ));
+        self::assertCount(
+            3,
+            $identifierViolations,
+            "expected exactly 3 over-long FK names in the fake dial:\n".implode("\n", $identifierViolations),
+        );
     }
 
     /**
@@ -186,6 +218,15 @@ final class MySqlDialPortabilityTest extends TestCase
                         $table->integer('id');
                         $table->foreign(['account_id', 'id', 'position', 'seq', 'flag'])
                             ->references(['account_id', 'id']);           // MySQL-1059: auto name way past 64
+
+                        // Same columns, but the name is the SECOND argument of
+                        // foreign(). The auto name above is 85 chars; this
+                        // constraint is 22. It must NOT be flagged — this is
+                        // the exact false positive that made the shipped gate
+                        // reject a correct migration, so it is pinned in both
+                        // directions alongside the positive case below.
+                        $table->foreign(['account_id', 'id', 'position', 'seq', 'flag'], 'fk_tfrl_overflow_named')
+                            ->references(['account_id', 'id']);
                     });
 
                     Schema::table('tf_explicit', function (Blueprint $table) {
@@ -193,6 +234,14 @@ final class MySqlDialPortabilityTest extends TestCase
                             ->references(['account_id', 'id'])
                             ->on('parents')
                             ->name('fk_really_long_explicit_name_over_sixty_four_chars_threshold_abcdefghijklmnopqrstuvwxyz');
+
+                        // MySQL-1059 via the SECOND-argument spelling: the rule
+                        // must still fire when the explicit name itself is
+                        // over 64 chars, or teaching the scanner the form
+                        // would have silently disarmed it.
+                        $table->foreign(['account_id', 'id'], 'fk_second_argument_explicit_name_over_sixty_four_chars_threshold_abcdefghijklmnop')
+                            ->references(['account_id', 'id'])
+                            ->on('parents');
                     });
                 }
             };
@@ -308,11 +357,27 @@ final class PortabilityScanner
             return;
         }
 
-        $nameArgument = self::nameArgument($stmt);
-        if ($nameArgument !== null) {
-            $explicit = self::evaluateNameArgument($nameArgument, $currentTable);
-            if ($explicit !== null && strlen($explicit) > self::MYSQL_IDENTIFIER_LIMIT) {
-                $out[] = self::at($fkLine + 1, "[MySQL-1059] explicit FK name '{$explicit}' exceeds ".self::MYSQL_IDENTIFIER_LIMIT.' chars');
+        // An explicit name may be spelled two legal ways, and a name passed
+        // in EITHER form means no auto name is generated — so both must be
+        // collected here, or a correctly-named constraint falls through to
+        // the auto-name branch below and is flagged for a name MySQL never
+        // sees.
+        $rawNames = [];
+        $chained = self::nameArgument($stmt);
+        if ($chained !== null) {
+            $rawNames[] = $chained;
+        }
+        $secondArgument = self::foreignSecondArgument($stmt);
+        if ($secondArgument !== null) {
+            $rawNames[] = $secondArgument;
+        }
+
+        if ($rawNames !== []) {
+            foreach ($rawNames as $raw) {
+                $explicit = self::evaluateNameArgument($raw, $currentTable);
+                if ($explicit !== null && strlen($explicit) > self::MYSQL_IDENTIFIER_LIMIT) {
+                    $out[] = self::at($fkLine + 1, "[MySQL-1059] explicit FK name '{$explicit}' exceeds ".self::MYSQL_IDENTIFIER_LIMIT.' chars');
+                }
             }
 
             return;
@@ -332,7 +397,17 @@ final class PortabilityScanner
             return [];
         }
 
-        $inner = trim(substr($line, $pos + strlen('->foreign(')));
+        $inner = self::parenArgument($line, $pos + strlen('->foreign('));
+        if ($inner === null) {
+            return [];
+        }
+
+        // Only the FIRST argument is the column list. Reading past it would
+        // fold a trailing constraint name into the columns and corrupt the
+        // auto-name the rule computes.
+        $parts = self::splitTopLevelArguments($inner);
+        $inner = trim($parts[0] ?? '');
+
         if ($inner === '') {
             return [];
         }
@@ -359,6 +434,100 @@ final class PortabilityScanner
         }
 
         return self::parenArgument($stmt, $pos + strlen('->name('));
+    }
+
+    /**
+     * The SECOND legal spelling of an explicit FK name: the second argument
+     * of foreign() itself — `foreign(['a','b'], 'fk_x')` and
+     * `foreign('col', 'fk_x')`.
+     *
+     * This is not a stylistic alternative, it is the same contract: the
+     * framework declares `Blueprint::foreign($columns, $name = null)` and
+     * forwards $name into `indexCommand('foreign', ...)`, which resolves
+     * `$index = $index ?: $this->createIndexName($type, $columns)`
+     * (Blueprint.php:1790). A non-null $name short-circuits that, so no
+     * auto name is ever produced — which is why the real dial's
+     * 2026_09_14_299999_create_tf_foreign_keys.php:88 was reported as
+     * carrying a 101-char "auto" name while it actually declares a 30-char
+     * one. Both the array form and the single-column string form are read.
+     *
+     * @return string|null the raw second argument, or null when absent/blank.
+     */
+    private static function foreignSecondArgument(string $stmt): ?string
+    {
+        $pos = strpos($stmt, '->foreign(');
+        if ($pos === false) {
+            return null;
+        }
+
+        $args = self::parenArgument($stmt, $pos + strlen('->foreign('));
+        if ($args === null) {
+            return null;
+        }
+
+        $parts = self::splitTopLevelArguments($args);
+        if (count($parts) < 2) {
+            return null;
+        }
+
+        $name = trim($parts[1]);
+
+        return $name === '' ? null : $name;
+    }
+
+    /**
+     * Split a raw argument list on top-level commas only. A comma nested in
+     * a `[...]` array, a `(...)` call, or a quoted literal is data, not a
+     * separator — without this, `foreign(['a','b'], 'name')` splits into
+     * three pieces and the name is lost, which is the blind spot all over
+     * again.
+     *
+     * @return list<string>
+     */
+    private static function splitTopLevelArguments(string $args): array
+    {
+        $parts = [];
+        $current = '';
+        $depth = 0;
+        $quote = null;
+        $len = strlen($args);
+
+        for ($i = 0; $i < $len; $i++) {
+            $c = $args[$i];
+
+            if ($quote !== null) {
+                $current .= $c;
+                if ($c === '\\' && $i + 1 < $len) {
+                    $current .= $args[++$i];
+
+                    continue;
+                }
+                if ($c === $quote) {
+                    $quote = null;
+                }
+
+                continue;
+            }
+
+            if ($c === "'" || $c === '"') {
+                $quote = $c;
+            } elseif ($c === '[' || $c === '(') {
+                $depth++;
+            } elseif ($c === ']' || $c === ')') {
+                $depth--;
+            } elseif ($c === ',' && $depth === 0) {
+                $parts[] = $current;
+                $current = '';
+
+                continue;
+            }
+
+            $current .= $c;
+        }
+
+        $parts[] = $current;
+
+        return $parts;
     }
 
     /**
