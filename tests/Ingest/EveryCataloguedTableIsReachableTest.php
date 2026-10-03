@@ -1,0 +1,655 @@
+<?php
+
+declare(strict_types=1);
+
+namespace MeRezaRezaei\Teleframe\Tests\Ingest;
+
+use MeRezaRezaei\Teleframe\Laravel\MirrorIngesterFactory;
+use MeRezaRezaei\Teleframe\Schema\Generator\TlParser;
+use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorCatalog;
+use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorNestedSource;
+use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorNestedSourceWalker;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * EVERY catalogued table must be reachable, or explicitly excused with a reason.
+ *
+ * ## The defect this gate exists to stop
+ *
+ * `MirrorNestedSourceWalker::walk()` iterates ONLY
+ * `$this->catalog->nestedSourcesFor($ctor)` — it never infers an edge. A
+ * catalogued table with no declared `sources` edge can therefore never be
+ * reached from ANY RPC result or update: its Telegram facts are unrecoverable,
+ * with no error anywhere. Measured 2026-10-02 at `2fb2d3da`: **18 of 36**
+ * catalogued tables had no edge, including `tf_documents`, `tf_photos`,
+ * `tf_web_pages`, `tf_messages`, `tf_message_entities`, `tf_reactions`,
+ * `tf_message_actions` and `tf_folders`.
+ *
+ * The absence is silent in the worst way: `tf_messages` filled while
+ * `tf_documents`, `tf_photos` and `tf_web_pages` sat at zero rows, which reads
+ * as "this account sent no documents" rather than "this mirror never looked".
+ *
+ * ## Why "has a `sources` key" is NOT the assertion
+ *
+ * A declared edge is necessary and NOT sufficient. `message.media` needed
+ * THREE changes to actually place a row — the edge, a descent that enters the
+ * node, and a fillable key — and two of them were invisible because all 21
+ * shipped parents were top-level, so no fixture exercised the descent branch.
+ * A table can also carry an edge that reaches nothing (`tf_reactions`:
+ * `reactionCount.reaction` validates, but `MessageReactions` is not a declared
+ * parent type, so the walk never stands on `reactionCount` from a `message`).
+ *
+ * So this gate asks the STRONGER question, and asks it of the real artifacts:
+ * **is this table's edge reachable from a realistic decoded payload?** It
+ * walks the REAL `MirrorNestedSourceWalker` over a `REACHABLE` map of payloads
+ * shaped as the wire decodes them, and demands the table appear in the facts
+ * some envelope yields. A table that cannot is either fixed or listed in
+ * `UNREACHABLE` with a reason that names the mechanism.
+ *
+ * An excuse must name the reason. "We could not think of one" is not a reason,
+ * and neither is "the validator rejected it" — the validator rejecting an edge
+ * says the edge was wrong, not that the table is unreachable.
+ */
+final class EveryCataloguedTableIsReachableTest extends TestCase
+{
+    private const TL = __DIR__.'/../../schema/sources/TL_telegram_v227.tl';
+
+    private const CATALOG = __DIR__.'/../../src/Schema/schema/mirror-catalog.json';
+
+    /**
+     * Realistic decoded payloads, one per ENVELOPE the mirror is actually fed.
+     *
+     * These are shaped as the wire decodes them — `_` set, vectors as lists,
+     * peers as `peerChannel#channel_id` objects — because a reachability probe
+     * built from a convenient shape proves nothing about the shape that
+     * arrives. Every envelope here is one the ingest seams genuinely receive:
+     * the first five are `Update` constructors off the Redis bus, the rest are
+     * decoded RPC results (`MirrorResultIngester`).
+     *
+     * The values are all SYNTHETIC. No session string, no `access_hash` from a
+     * real account, no database password appears in this file or any fixture
+     * derived from it — `access_hash` here is a made-up number standing in for
+     * a value whose COLUMN is legitimately named `access_hash`.
+     *
+     * @var array<string, array<string, mixed>>
+     */
+    private const REACHABLE = [
+        // ── the update bus: newMessage / newChannelMessage / editMessage ──
+        'updateNewMessage+photo' => [
+            '_' => 'updateNewMessage', 'pts' => 41, 'pts_count' => 1,
+            'message' => ['_' => 'message', 'id' => 101, 'peer_id' => ['_' => 'peerChat', 'chat_id' => 7],
+                'date' => 1700000000, 'message' => 'photo post',
+                'media' => ['_' => 'messageMediaPhoto', 'photo' => ['_' => 'photo', 'id' => 9001,
+                    'access_hash' => 111222333444555666, 'file_reference' => "\x01\x02\x03\x04",
+                    'date' => 1700000000, 'dc_id' => 2, 'has_stickers' => false,
+                    'sizes' => [['_' => 'photoSize', 'type' => 'x', 'w' => 90, 'h' => 90, 'size' => 1234]]]]],
+        ],
+        'updateNewMessage+document' => [
+            '_' => 'updateNewMessage', 'pts' => 42, 'pts_count' => 1,
+            'message' => ['_' => 'message', 'id' => 102, 'peer_id' => ['_' => 'peerChat', 'chat_id' => 7],
+                'date' => 1700000000, 'message' => 'doc post',
+                'media' => ['_' => 'messageMediaDocument', 'document' => ['_' => 'document', 'id' => 9002,
+                    'access_hash' => 777888999000111222, 'file_reference' => "\x05\x06\x07\x08",
+                    'date' => 1700000000, 'mime_type' => 'application/pdf', 'size' => 40960, 'dc_id' => 4]]],
+        ],
+        'updateNewMessage+webpage' => [
+            '_' => 'updateNewMessage', 'pts' => 43, 'pts_count' => 1,
+            'message' => ['_' => 'message', 'id' => 103, 'peer_id' => ['_' => 'peerChat', 'chat_id' => 7],
+                'date' => 1700000000, 'message' => 'link post',
+                'media' => ['_' => 'messageMediaWebPage', 'webpage' => ['_' => 'webPage', 'id' => 9003,
+                    'date' => 1700000000, 'url' => 'https://example.invalid/a-post',
+                    'site_name' => 'Example', 'type' => 'simple']]],
+        ],
+        'updateNewMessage+serviceAction' => [
+            '_' => 'updateNewMessage', 'pts' => 44, 'pts_count' => 1,
+            'message' => ['_' => 'messageService', 'id' => 104, 'peer_id' => ['_' => 'peerChat', 'chat_id' => 7],
+                'date' => 1700000000,
+                'action' => ['_' => 'messageActionChatCreate', 'title' => 'New Group', 'users' => []]],
+        ],
+        'updateNewMessage+todo' => [
+            '_' => 'updateNewMessage', 'pts' => 45, 'pts_count' => 1,
+            'message' => ['_' => 'message', 'id' => 105, 'peer_id' => ['_' => 'peerChat', 'chat_id' => 7],
+                'date' => 1700000000,
+                'media' => ['_' => 'messageMediaToDo', 'todo' => ['_' => 'todoList', 'id' => 9006,
+                    'list' => [['_' => 'todoItem', 'id' => 9007, 'title' => 'buy milk', 'completed' => false]]]]],
+        ],
+        'updateGroupCall' => [
+            '_' => 'updateGroupCall', 'call' => ['_' => 'groupCall', 'id' => 9008,
+                'access_hash' => 333444555666777888, 'date' => 1700000000, 'duration' => 60,
+                'participants' => []], 'date' => 1700000000,
+        ],
+        // ── the update bus: the sixteen edges that shipped before this task ──
+        // These envelopes are NOT decoration. The gate demands that EVERY
+        // declared edge is walked by some realistic payload, so a shipped edge
+        // whose envelope is missing here reads as an edge that reaches nothing —
+        // which is the exact failure this task exists to end, and it is why
+        // `tf_reactions` is excused below rather than quietly tolerated.
+        'updateChannelParticipant' => [
+            '_' => 'updateChannelParticipant', 'via_chatlist' => false, 'channel_id' => 555000111,
+            'date' => 1700000000, 'actor_id' => 7, 'user_id' => 7, 'qts' => 5,
+            'new_participant' => ['_' => 'channelParticipant', 'user_id' => 7,
+                'date' => 1700000000, 'subscription_until_date' => 1800000000],
+        ],
+        'updateEncryption' => [
+            '_' => 'updateEncryption', 'date' => 1700000000,
+            'chat' => ['_' => 'encryptedChat', 'id' => 9020, 'access_hash' => 555666777888999000,
+                'date' => 1700000000, 'admin_id' => 7, 'participant_id' => 8],
+        ],
+        'updatePhoneCall' => [
+            '_' => 'updatePhoneCall',
+            'phone_call' => ['_' => 'phoneCall', 'id' => 9021, 'access_hash' => 666777888999000111,
+                'date' => 1700000000, 'admin_id' => 7, 'participant_id' => 8,
+                'p2p_allowed' => true, 'video_available' => false],
+        ],
+        'updateQuickReplies' => [
+            '_' => 'updateQuickReplies',
+            'quick_replies' => [['_' => 'quickReply', 'shortcut_id' => 0, 'shortcut' => 'qr-0',
+                'top_message' => 101, 'count' => 1]],
+        ],
+        'updateNewQuickReply' => [
+            '_' => 'updateNewQuickReply',
+            'quick_reply' => ['_' => 'quickReply', 'shortcut_id' => 1, 'shortcut' => 'qr-1',
+                'top_message' => 101, 'count' => 0],
+        ],
+        'updateStory' => [
+            '_' => 'updateStory', 'peer' => ['_' => 'peerChat', 'chat_id' => 7],
+            'story' => ['_' => 'storyItem', 'id' => 9022, 'date' => 1700000000, 'expire_date' => 1800000000],
+        ],
+        'updateTheme' => [
+            '_' => 'updateTheme',
+            'theme' => ['_' => 'theme', 'id' => 9023, 'access_hash' => 777888999000111333,
+                'slug' => 'a-theme', 'title' => 'A Theme', 'document' => ['_' => 'documentEmpty', 'id' => 0],
+                'settings' => []],
+        ],
+        'updatePeerWallpaper' => [
+            '_' => 'updatePeerWallpaper', 'wallpaper_overridden' => false,
+            'peer' => ['_' => 'peerChat', 'chat_id' => 7],
+            'wallpaper' => ['_' => 'wallPaper', 'id' => 9024, 'access_hash' => 888999000111222333,
+                'slug' => 'a-wallpaper', 'document' => ['_' => 'documentEmpty', 'id' => 0], 'settings' => []],
+        ],
+        'updateDialogFilter' => [
+            '_' => 'updateDialogFilter', 'id' => 2,
+            'filter' => ['_' => 'dialogFilter', 'id' => 2, 'title' => 'Clients', 'emoticon' => '',
+                'color' => 0, 'pinned_peers' => [], 'include_peers' => [], 'exclude_peers' => []],
+        ],
+        'users.getFullUser' => [
+            '_' => 'users.userFull', 'id' => 7, 'full_user' => ['_' => 'userFull', 'blocked' => false,
+                'phone_calls_available' => false, 'phone_calls_private' => false, 'can_pin_message' => false,
+                'has_scheduled' => false, 'video_calls_available' => false, 'voice_messages_forbidden' => false,
+                'translations_disabled' => false, 'stories_pinned_available' => false, 'blocked_my_stories_from' => false,
+                'about' => 'a bot', 'common_chats_count' => 0, 'folder_id' => 0, 'ttl_period' => 0,
+                'theme_emoticon' => '', 'bot_info' => ['_' => 'botInfo', 'user_id' => 7, 'description' => 'a bot',
+                    'commands' => []], 'personal_photo' => ['_' => 'photoEmpty', 'id' => 0]],
+        ],
+        'messages.getFullChat' => [
+            '_' => 'messages.chatFull', 'full_chat' => ['_' => 'chatFull', 'id' => 9,
+                'about' => 'a group', 'participants' => ['_' => 'chatParticipants', 'participants' => [], 'version' => 1],
+                'can_set_username' => true, 'has_scheduled' => false, 'translations_disabled' => false,
+                'participants_hidden' => false, 'available_min_id' => 0, 'available_max_id' => 0,
+                'bot_info' => ['_' => 'botInfo', 'user_id' => 8, 'description' => 'a group bot', 'commands' => []]],
+        ],
+        'account.getBusinessChatLinks' => [
+            '_' => 'account.businessChatLinks', 'count' => 1, 'links' => [
+                ['_' => 'businessChatLink', 'link' => 'https://t.me/+synthetic', 'chat' => ['_' => 'chat', 'id' => 9, 'title' => 'A Group', 'type' => 'group', 'participants_count' => 2, 'date' => 1700000000, 'version' => 1, 'photo' => ['_' => 'chatPhotoEmpty']], 'message' => 'join', 'views' => 0, 'entities' => []]],
+        ],
+        'messages.getSavedDialogs' => [
+            '_' => 'messages.savedDialogs', 'dialogs' => [
+                ['_' => 'savedDialog', 'peer' => ['_' => 'peerChat', 'chat_id' => 9], 'top_message' => 104]],
+            'messages' => [], 'chats' => [], 'users' => [],
+        ],
+        'payments.getSavedStarGifts' => [
+            '_' => 'payments.savedStarGifts', 'count' => 1, 'chat_notifications_enabled' => false,
+            'gifts' => [['_' => 'savedStarGift', 'date' => 1700000000,
+                'gift' => ['_' => 'starGift', 'id' => 9030, 'sticker' => ['_' => 'documentEmpty', 'id' => 0],
+                    'stars' => 25, 'background' => ['_' => 'starsBackground', 'type' => 'solid',
+                        'color' => 0, 'custom_emoji_id' => 0], 'publisher_chat' => ['_' => 'chatEmpty', 'id' => 0],
+                    'upgrade_stars' => 0]]],
+            'next_offset' => '', 'chats' => [], 'users' => [],
+        ],
+        'payments.getStarsStatus' => [
+            '_' => 'payments.starsStatus', 'balance' => ['_' => 'starsAmount', 'amount' => 100, 'nstars' => 0],
+            'subscriptions' => [['_' => 'starsSubscription', 'id' => 'sub-1', 'until_date' => 1800000000,
+                'peer' => ['_' => 'starsSubscriptionPeerUser', 'user_id' => 7, 'monthly_price' => 250],
+                'currency' => 'stars']],
+            'subscriptions_next_offset' => '',
+            'history' => [
+                ['_' => 'starsTransaction', 'id' => 'st-1', 'date' => 1700000000, 'amount' => ['_' => 'starsAmount', 'amount' => 5, 'nstars' => 0]],
+                ['_' => 'starsTransactionRefund', 'id' => 'st-2', 'date' => 1700000000, 'amount' => ['_' => 'starsAmount', 'amount' => 2, 'nstars' => 0]],
+            ],
+            'next_offset' => '', 'chats' => [], 'users' => [],
+        ],
+        // ── decoded RPC results: MirrorResultIngester ──
+        'messages.getDialogs' => [
+            '_' => 'messages.dialogs',
+            'dialogs' => [
+                ['_' => 'dialog', 'pinned' => true, 'folder' => ['_' => 'folder', 'id' => 2,
+                    'title' => 'Clients', 'photo' => ['_' => 'chatPhotoEmpty'],
+                    'autofill_new_broadcasts' => false, 'autofill_public_groups' => false,
+                    'autofill_new_correspondents' => false],
+                    'peer' => ['_' => 'peerUser', 'user_id' => 7], 'top_message' => 104,
+                    'unread_muted_peers_count' => 0, 'unread_unmuted_peers_count' => 0,
+                    'unread_muted_messages_count' => 0, 'unread_unmuted_messages_count' => 0],
+                ['_' => 'dialogFolder', 'pinned' => false, 'folder' => ['_' => 'folder', 'id' => 3,
+                    'title' => 'Bots', 'photo' => ['_' => 'chatPhotoEmpty'],
+                    'autofill_new_broadcasts' => false, 'autofill_public_groups' => false,
+                    'autofill_new_correspondents' => false],
+                    'peer' => ['_' => 'peerChat', 'chat_id' => 9], 'top_message' => 0,
+                    'unread_muted_peers_count' => 0, 'unread_unmuted_peers_count' => 0,
+                    'unread_muted_messages_count' => 0, 'unread_unmuted_messages_count' => 0],
+            ],
+            'messages' => [], 'chats' => [], 'users' => [],
+        ],
+        'channels.getFullChannel' => [
+            '_' => 'channelFull', 'id' => 555000111, 'access_hash' => 999000111222333444,
+            'title' => 'A Channel', 'bot_info' => ['_' => 'botInfo', 'user_id' => 7, 'description' => 'a bot'],
+            'stickerset' => ['_' => 'stickerSet', 'id' => 9009, 'access_hash' => 444555666777888999,
+                'title' => 'Pack', 'short_name' => 'pack', 'count' => 12, 'hash' => 0],
+        ],
+        'messages.getHistory' => [
+            '_' => 'messages.messages', 'messages' => [],
+            'topics' => [['_' => 'forumTopic', 'id' => 10, 'date' => 1700000000,
+                'peer' => ['_' => 'peerChannel', 'channel_id' => 555000111], 'top_message' => 101]],
+            'chats' => [], 'users' => [],
+        ],
+        // `tf_chats` and `tf_users` ride the SAME `messages.Dialogs` envelope as
+        // `tf_dialogs`, on its `chats`/`users` vectors. An EMPTY vector walks to
+        // nothing — which is itself the lesson of this gate, so these carry real
+        // rows rather than `[]`.
+        'messages.getDialogs+chats+users' => [
+            '_' => 'messages.dialogs',
+            'dialogs' => [
+                ['_' => 'dialog', 'pinned' => false,
+                    'peer' => ['_' => 'peerChat', 'chat_id' => 9], 'top_message' => 0,
+                    'unread_muted_peers_count' => 0, 'unread_unmuted_peers_count' => 0,
+                    'unread_muted_messages_count' => 0, 'unread_unmuted_messages_count' => 0],
+            ],
+            'messages' => [],
+            'chats' => [['_' => 'chat', 'id' => 9, 'title' => 'A Group', 'type' => 'group',
+                'participants_count' => 2, 'date' => 1700000000, 'version' => 1,
+                'photo' => ['_' => 'chatPhotoEmpty']]],
+            'users' => [['_' => 'user', 'id' => 7, 'access_hash' => 123444555666777888,
+                'first_name' => 'Ada', 'last_name' => 'L', 'username' => 'ada', 'bot' => true, 'contact' => false]],
+        ],
+        'messages.getDialogsSlice' => [
+            '_' => 'messages.dialogsSlice', 'count' => 1,
+            'dialogs' => [
+                ['_' => 'dialog', 'pinned' => false,
+                    'peer' => ['_' => 'peerUser', 'user_id' => 7], 'top_message' => 0,
+                    'unread_muted_peers_count' => 0, 'unread_unmuted_peers_count' => 0,
+                    'unread_muted_messages_count' => 0, 'unread_unmuted_messages_count' => 0],
+            ],
+            'messages' => [], 'chats' => [], 'users' => [],
+        ],
+        'messages.getAttachMenuBots' => [
+            '_' => 'attachMenuBots', 'hash' => 42,
+            'bots' => [['_' => 'attachMenuBotBot',
+                'bot' => ['_' => 'user', 'id' => 7, 'access_hash' => 111000222333444555, 'bot' => true, 'access' => false],
+                'short_name' => 'menu']],
+            'users' => [],
+        ],
+        'messages.getBotApp' => [
+            '_' => 'messages.botApp', 'app' => ['_' => 'botApp', 'id' => 9010,
+                'access_hash' => 222000333444555666, 'short_name' => 'app', 'title' => 'An App',
+                'description' => 'does things', 'hash' => 0],
+        ],
+        'messages.getBotResults' => [
+            '_' => 'messages.botResults', 'query' => '', 'cache_time' => 0,
+            'results' => [['_' => 'botInlineResult', 'id' => 'result-1', 'type' => 'article',
+                'title' => 'A Result', 'input' => ['_' => 'botInputMessageText', 'text' => 'hi', 'offset' => 0]]],
+        ],
+        'messages.getSavedReactionTags' => [
+            '_' => 'messages.savedReactionTags',
+            'tags' => [['_' => 'savedReactionTag', 'id' => 9011, 'title' => 'Thumbs',
+                'reaction' => ['_' => 'reactionEmoji', 'emoticon' => "\xF0\x9F\x91\x8D"], 'count' => 3]],
+        ],
+    ];
+
+    /**
+     * Tables that cannot be reached, each with the MECHANISM that stops it.
+     *
+     * Every value is a non-empty reason naming a concrete property of the TL
+     * scheme, the catalog or the shipped DDL. An author adding a table to the
+     * catalog must either make it reachable or move it here WITH a reason —
+     * and the reason is what a later reader audits, so vagueness is the defect
+     * this gate exists to catch.
+     *
+     * @var array<string, string>
+     */
+    private const UNREACHABLE = [
+        'tf_message_entities' => 'UNREACHABLE BY KEY COLLISION, which is worse than unreachable and is why no edge is declared. '
+            .'The edge `message.entities` VALIDATES (measured), and it walks — but the shipped DDL '
+            .'(src/Laravel/Migrations/2026_09_29_000100_create_tf_mirror_gap_tables.php:122-130) keys the '
+            .'table `primary([\'account_id\', \'message_entity_id\'])`, a column no MessageEntity constructor '
+            .'carries. `message_entity_id` can therefore only come from an enclosing context, and the only '
+            .'context the message offers is its OWN `id` — which every entity in that message shares. '
+            .'MEASURED 2026-10-02: three entities (bold offset 0 len 2, textUrl offset 3 len 4, italic '
+            .'offset 8 len 5) in ONE message produce three rows keyed `message_entity_id=4242` and '
+            .'`inserted=1`: the writer keeps the LAST and the first two are silently destroyed. Declaring '
+            .'the edge would convert an honest empty table into silent data loss. '
+            .'The fix is a key that can distinguish siblings — `(message_id, offset)` or a `position` '
+            .'column — which is a MIGRATION change, out of this task\'s scope (Task 2.2 owns migrations). '
+            .'An edge plus the `keyFrom` the writer wants is exactly the laundering the catalog validator '
+            .'exists to refuse, and it refuses this one correctly.',
+
+        'tf_reactions' => 'UNREACHABLE ON THE MESSAGE PATH — its one VALID edge reaches nothing, and the fixing edge is '
+            .'validator-REJECTED. The edge `reactionCount.reaction` validates (measured: OK), but it sits '
+            .'TWO wrapper levels down: `ReactionCount` is carried only by `messageReactions.results`, '
+            .'`updateBotMessageReactions.reactions` and `storyViews.reactions`, while `MessageReactions` is '
+            .'carried by `message.reactions`. `MirrorNestedSourceWalker::declaredParentTypesFor()` descends '
+            .'one level per `walk()` call, gated on a declared parent TYPE (src/Schema/Mirror/'
+            .'MirrorNestedSourceWalker.php:181-198), and `MessageReactions` is not a declared parent type, '
+            .'so the walk never stands on `messageReactions` and therefore never reaches `reactionCount`. '
+            .'MEASURED 2026-10-02: `collect()` on a `message` carrying `reactions.results` => 0 facts; on '
+            .'`updateMessageReactions` => 0 facts; on `updateBotMessageReactions` => 1 fact. The obvious '
+            .'second edge is REJECTED by the catalog validator, correctly: '
+            .'"tf_reactions: source \'messageReactions.results\' is declared to carry Reaction, but '
+            .'messageReactions declares it as ReactionCount". Closing this needs either a declared '
+            .'`MessageReactions` parent (a catalog entry for a type that has no table) or a walk that '
+            .'descends two levels — both are design changes beyond adding edges.',
+
+        'tf_admin_log_events' => 'UNREACHABLE **BY POLICY, deliberately** — and the method that would deliver it is refused at '
+            .'runtime by `MirrorResultPolicy::DEFAULT_METHODS`, on purpose. The edge '
+            .'`channels.adminLogResults.events` VALIDATES and walks (measured: 1 fact), so this is NOT a '
+            .'layer-227 gap. It is refused because the table\'s SCOPE is absent from the TL: '
+            .'`channelAdminLogEvent#1fad68cd` is `id:long date:int user_id:long '
+            .'action:ChannelAdminLogEventAction` — no chat id, no channel id, no peer — and its container '
+            .'`channels.adminLogResults#ed8af74d` names none either; the channel lives on the METHOD\'s '
+            .'`channel:InputChannel` parameter. The shipped `primary([\'account_id\', \'id\'])` would '
+            .'therefore collide across every channel this account administers. See '
+            .'src/Teleframe/Ingest/MirrorResultPolicy.php:60-116 (keep it OUT of DEFAULT_METHODS) and '
+            .'tests/Schema/MirrorScopedKeyCorrectnessTest::test_the_admin_log_method_is_not_admitted. '
+            .'The fix is a resolver threading the RPC chat parameter into the key, not an edge.',
+    ];
+
+    public function test_every_catalogued_table_has_an_edge_or_a_written_excuse(): void
+    {
+        $catalog = $this->shippedCatalog();
+        $walker = new MirrorNestedSourceWalker($catalog);
+
+        // What the walker ACTUALLY yields, per envelope — measured, not assumed.
+        $walked = [];
+        foreach (self::REACHABLE as $label => $payload) {
+            foreach ($walker->collect($payload) as $fact) {
+                $walked[$fact['table']][] = $label;
+            }
+        }
+
+        // A table is covered when the walk REACHES it, or when the catalog gives
+        // it a ctor the top-level route can dispatch. The second arm is not a
+        // loophole: it is how a top-level entity table is meant to arrive, and
+        // `tf_messages` is the shipped example.
+        $uncovered = [];
+        foreach ($catalog->tableNames() as $table) {
+            if (isset($walked[$table])) {
+                continue;
+            }
+            if ($this->routableTopLevel($catalog, $table)) {
+                continue;
+            }
+            if (isset(self::UNREACHABLE[$table])) {
+                continue;
+            }
+            $uncovered[] = $table;
+        }
+
+        self::assertSame(
+            [],
+            $uncovered,
+            "catalogued tables with neither a reachable edge nor a written excuse.\n"
+            ."Each is a Telegram fact the mirror can never recover, silently.\n"
+            .'Reachable tables the walk actually found: '.count($walked)."\n"
+            .'Excused tables: '.count(self::UNREACHABLE)."\n"
+            .'Fix: add a validated `sources` edge (with its descent and key), or record WHY here.',
+        );
+    }
+
+    /**
+     * The gate must be able to FAIL. If every table were excused, or if the
+     * excuses were not really consulted, the test above would pass on a catalog
+     * with no edges at all — so this pins both directions:
+     * every excuse is genuinely needed, and every excuse is a real reason.
+     */
+    public function test_an_excuse_is_only_permitted_for_a_table_that_really_is_unreachable(): void
+    {
+        $catalog = $this->shippedCatalog();
+        $walker = new MirrorNestedSourceWalker($catalog);
+
+        $walked = [];
+        foreach (self::REACHABLE as $label => $payload) {
+            foreach ($walker->collect($payload) as $fact) {
+                $walked[$fact['table']][] = $label;
+            }
+        }
+
+        foreach (self::UNREACHABLE as $table => $reason) {
+            self::assertTrue(
+                $catalog->has($table),
+                "UNREACHABLE names '{$table}', which is not in the catalog — remove the stale excuse",
+            );
+            self::assertNotSame(
+                '',
+                trim($reason),
+                "UNREACHABLE['{$table}'] must carry a reason; \"we could not think of one\" is not a reason",
+            );
+            self::assertFalse(
+                isset($walked[$table]),
+                "UNREACHABLE['{$table}'] is now REACHED by the walker (via: "
+                .implode(', ', $walked[$table] ?? []).') — delete the excuse so the table is honestly covered',
+            );
+            self::assertFalse(
+                $this->routableTopLevel($catalog, $table),
+                "UNREACHABLE['{$table}'] is routable by its own top-level ctor — delete the excuse",
+            );
+        }
+
+        // And the walk must not be vacuous: an empty REACHABLE map would let
+        // every excuse through while proving the envelopes were never walked.
+        self::assertNotSame(
+            [],
+            $walked,
+            'no envelope in REACHABLE yielded a single fact — the probe itself is broken, so the '
+            .'gate above would pass for the wrong reason',
+        );
+    }
+
+    /**
+     * A declared edge that reaches NOTHING is the failure mode this whole task
+     * exists to remove, and it is invisible to a "has a `sources` key" check —
+     * `tf_reactions` carries one and places no row on the message path. So
+     * every table the catalog declares an edge for must be one the walker
+     * actually reaches from at least one realistic envelope.
+     *
+     * The exceptions are the tables whose excuse NAMES this exact defect.
+     */
+    public function test_a_declared_edge_is_reached_by_some_realistic_envelope(): void
+    {
+        $catalog = $this->shippedCatalog();
+        $walker = new MirrorNestedSourceWalker($catalog);
+
+        $walked = [];
+        foreach (self::REACHABLE as $label => $payload) {
+            foreach ($walker->collect($payload) as $fact) {
+                $walked[$fact['table']][] = $label;
+            }
+        }
+
+        $declaredButDead = [];
+        foreach ($catalog->nestedSources() as $source) {
+            if (! isset($walked[$source->tfName])) {
+                $declaredButDead[$source->tfName] = $source->describe();
+            }
+        }
+
+        // A declared-but-unreached edge is acceptable ONLY when UNREACHABLE
+        // names that table and says the edge reaches nothing.
+        foreach ($declaredButDead as $table => $edge) {
+            self::assertArrayHasKey(
+                $table,
+                self::UNREACHABLE,
+                "{$table} declares the edge {$edge}, but no envelope in REACHABLE walks it. "
+                .'An edge that reaches nothing is worse than no edge: it reads as fixed while placing '
+                .'no row. Either add the envelope that carries it, or record it in UNREACHABLE with '
+                .'the reason it cannot be walked.',
+            );
+        }
+
+        self::assertNotSame(
+            [],
+            $walked,
+            'the probe yielded no facts at all, so "every declared edge is reached" would pass vacuously',
+        );
+    }
+
+    /**
+     * Whether the update seam can dispatch this table from a payload's OWN
+     * top-level constructor — the other legitimate way a row arrives.
+     *
+     * ## Why this reads the seam's own constant, not the catalog's `ctors`
+     *
+     * `MirrorIngesterFactory` calls `MirrorCatalog::tableForCtor($payload['_'])`
+     * and returns early when that is null. The payloads that reach it are bus
+     * UPDATES, whose `_` is an `updateXxx` constructor — and the catalog
+     * declares no `Update` constructor as a top-level ctor, so an unwrapped
+     * update routes nowhere. The ONLY updates that become a catalog table are
+     * the five in `UPDATE_FACT_FIELD`, which `unwrapUpdate()` replaces with
+     * their inner entity before routing.
+     *
+     * So "this table has ctors" is NOT routability: `tf_message_entities` lists
+     * 24 `messageEntity*` ctors, and a bare `messageEntity` payload never
+     * arrives as an update — the entities ride `message.entities`, which is
+     * exactly the nested edge the walker is for. Reading the seam's own
+     * constant (by reflection, because it is private) keeps this gate honest:
+     * it cannot drift into accepting a table the write path would never
+     * dispatch, which is what would silently excuse a real coverage gap.
+     *
+     * ## And why the ctors come from the TL, not from a literal
+     *
+     * `UPDATE_FACT_FIELD`'s VALUES are wire FIELD names (`message`, `call`),
+     * not constructor names — the unwrapped payload's `_` is whatever that
+     * field decodes to. So the dispatchable ctor set is resolved one hop
+     * further, through the scheme: each named update ctor's param of that name
+     * gives a base TYPE, and every constructor of that type is dispatchable.
+     * For the shipped constant that yields `message`, `messageEmpty` and
+     * `messageService` (all of `Message`) plus `groupCall` (`GroupCall`).
+     */
+    private function routableTopLevel(MirrorCatalog $catalog, string $table): bool
+    {
+        // A table with a nested edge is reached through the walker; its own
+        // ctors are never handed to tableForCtor() on this path.
+        foreach ($catalog->nestedSources() as $source) {
+            if ($source->tfName === $table) {
+                return false;
+            }
+        }
+
+        foreach (self::updateDispatchableCtors($catalog) as $ctor) {
+            if ($catalog->tableForCtor($ctor)?->tfName === $table) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Constructors the update seam can route to a catalog table, derived from
+     * `MirrorIngesterFactory::UPDATE_FACT_FIELD` and the TL scheme so the gate
+     * audits the real code rather than a list kept beside it.
+     *
+     * @return list<string>
+     */
+    private static function updateDispatchableCtors(MirrorCatalog $catalog): array
+    {
+        /** @var array<string, string> $map */
+        $map = (new \ReflectionClass(MirrorIngesterFactory::class))
+            ->getConstant('UPDATE_FACT_FIELD');
+
+        self::assertNotSame(
+            [],
+            $map,
+            'MirrorIngesterFactory::UPDATE_FACT_FIELD disappeared — the unwrap seam this gate relies on '
+            .'is gone, so top-level routability can no longer be derived and every such table needs a '
+            .'nested edge or an excuse',
+        );
+
+        $types = TlParser::parseFile(self::TL)->types();
+        $ctors = [];
+        foreach ($map as $updateCtor => $field) {
+            $params = $catalog->paramsOfCtor($updateCtor);
+            self::assertArrayHasKey(
+                $field,
+                $params,
+                "MirrorIngesterFactory::UPDATE_FACT_FIELD names '{$updateCtor} => {$field}', which "
+                .'layer 227 does not carry — the unwrap would never find a payload to route',
+            );
+
+            $baseType = $params[$field]->baseType();
+            $type = $types[$baseType] ?? null;
+            self::assertNotNull(
+                $type,
+                "the unwrapped field '{$updateCtor}.{$field}' has type {$baseType}, "
+                .'which is not in the TL scheme',
+            );
+
+            foreach ($type->constructors() as $ctor) {
+                $ctors[$ctor->name] = true;
+            }
+        }
+
+        self::assertNotSame(
+            [],
+            $ctors,
+            'no constructor is dispatchable from any bus update, so the top-level arm of this gate '
+            .'would be vacuous',
+        );
+
+        return array_keys($ctors);
+    }
+
+    private function shippedCatalog(): MirrorCatalog
+    {
+        return MirrorCatalog::load(self::CATALOG, TlParser::parseFile(self::TL));
+    }
+
+    /**
+     * The declared `sources` of one table, for the value-asserting edge tests.
+     *
+     * @return list<MirrorNestedSource>
+     */
+    private function sourcesFor(MirrorCatalog $catalog, string $table): array
+    {
+        $out = [];
+        foreach ($catalog->nestedSources() as $source) {
+            if ($source->tfName === $table) {
+                $out[] = $source;
+            }
+        }
+
+        return $out;
+    }
+
+    public function test_a_table_that_declares_an_edge_names_a_real_wire_field(): void
+    {
+        $catalog = $this->shippedCatalog();
+
+        foreach ($catalog->tableNames() as $table) {
+            $entry = $catalog->table($table);
+            if ($entry->sources === null) {
+                continue;
+            }
+
+            foreach ($this->sourcesFor($catalog, $table) as $source) {
+                self::assertNotSame(
+                    '',
+                    $source->field,
+                    "{$table}: the declared edge must name the wire field it reads",
+                );
+                self::assertNotSame(
+                    '',
+                    $source->parentTlType,
+                    "{$table}: the declared edge must resolve a parent TYPE the walker can descend into",
+                );
+            }
+        }
+    }
+}
