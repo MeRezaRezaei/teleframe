@@ -644,8 +644,11 @@ final class UpdateIngestor
         // and its record commit together or not at all.
         //
         // Why the two cannot fight: the purge is scoped to `tf_messages*` and
-        // `tf_message_search`, keyed (account_id, id). This update's rows are
-        // `tf_updates*`, keyed (account_id, seq, position). The key spaces do
+        // `tf_message_search`, keyed by the message's peer-scoped key
+        // (account_id, peer_type, peer_id, id) — widened 2026-10-03, because
+        // Telegram numbers message ids per chat and (account_id, id) names a
+        // different dialog's message. This update's rows are `tf_updates*`,
+        // keyed (account_id, seq, position). The key spaces do
         // not overlap, so no row this update just wrote — including the
         // `tf_updates_messages` child rows that RECORD the deleted ids, which
         // are the audit trail of the delete — can be purged by its own side

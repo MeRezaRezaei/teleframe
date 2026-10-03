@@ -11,12 +11,29 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TfChildModel;
 /**
  * 1:1 child of tf_messages (message.media payload, MessageMedia union,
  * 19 ctors), constructor-discriminated flattened union.
+ *
+ * ## WHY THIS TABLE CARRIES TWO PAIRS OF PEER COLUMNS
+ *
+ * `peer_type`/`peer_id` (both `->default(0)`) are a peer INSIDE the media
+ * payload — several `MessageMedia` constructors ship one
+ * (`messageMediaWebPage.peer`, `messageMediaStory.peer`, …). They belong to the
+ * payload, NOT to the enclosing message, and they are 0 for the ordinary
+ * messageMediaPhoto / messageMediaDocument rows.
+ *
+ * `message_peer_type`/`message_peer_id` are the ENCLOSING MESSAGE's scope, and
+ * are what the FK declares (`2026_09_14_299999_create_tf_foreign_keys.php:81-85`)
+ * against the parent's unprefixed `peer_type`/`peer_id`. Every relation on this
+ * model that crosses into the message scope must use the PREFIXED pair.
+ *
+ * @property int $message_peer_type the enclosing message's peer discriminator (1=user, 2=chat, 3=channel)
+ * @property int $message_peer_id the enclosing message's peer id (signed)
+ * @property int $peer_type a peer INSIDE the media payload; 0 for most rows
+ * @property int $peer_id that payload peer's id; 0 for most rows
  */
 final class TfMessageMedia extends TfChildModel
 {
-    use ResolvesMessagePeerScope;
-
     use AccountScoped;
+    use ResolvesMessagePeerScope;
 
     protected $table = 'tf_messages_media';
 
@@ -27,6 +44,8 @@ final class TfMessageMedia extends TfChildModel
     protected $casts = [
         'account_id' => 'integer',
         'id' => 'integer',
+        'message_peer_type' => 'integer',
+        'message_peer_id' => 'integer',
         'spoiler' => 'boolean',
         'live_photo' => 'boolean',
         'nopremium' => 'boolean',
@@ -77,9 +96,20 @@ final class TfMessageMedia extends TfChildModel
      * same cross-dialog collapse the primary key was widened to end, one level
      * up in the ORM. `account_id` is still supplied by the AccountScope global
      * scope, exactly as before.
+     *
+     * The peer legs constrain the PARENT's `peer_type`/`peer_id` — a belongsTo
+     * filters `tf_messages` — but take their VALUES from this table's PREFIXED
+     * `message_peer_*` columns, because this table's own `peer_type`/`peer_id`
+     * are the media PAYLOAD's peer (see the class docblock and
+     * `2026_09_14_200012:28-36`). Pinning the payload peer here — as the code
+     * did until 2026-10-03 — compared 0 (every ordinary media row) against the
+     * message's peer, so the relation resolved to NOTHING rather than to the
+     * wrong message. `RelationIntegrityTest::
+     * test_the_media_relation_resolves_to_its_seeded_message` proves it resolves
+     * now, against a real row.
      */
     public function message(): BelongsTo
     {
-        return $this->pinPeerScopeBelongsTo($this->belongsTo(TfMessage::class, 'id', 'id'));
+        return $this->pinMessagePeerScopeBelongsTo($this->belongsTo(TfMessage::class, 'id', 'id'));
     }
 }

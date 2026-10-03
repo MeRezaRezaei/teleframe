@@ -33,7 +33,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
  * ## THE TL CITATION THAT SETTLES WHERE `peer_type` COMES FROM
  *
  * `message#7600b9d3` carries `id:int` AND `peer_id:Peer` in the SAME
- * constructor (`src/Schema/schema/sources/api_full.tl:124`, and `:125` for
+ * constructor (`src/Schema/schema/sources/api_full.tl:121`, and `:122` for
  * `messageService#7a800e0a`). The field is typed `Peer`, NOT `long`:
  *
  * ```

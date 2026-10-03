@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Mirror\Models;
 
-use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasOneOrMany;
 
@@ -55,6 +54,8 @@ use Illuminate\Database\Eloquent\Relations\HasOneOrMany;
  *
  * @property int $peer_type the peer discriminator: 1=user, 2=chat, 3=channel
  * @property int $peer_id the peer id Telegram supplied (signed: chats and channels are negative)
+ * @property int $message_peer_type the ENCLOSING MESSAGE's peer discriminator — present only on `TfMessageMedia`, the one table that owns the short names for its own payload peer
+ * @property int $message_peer_id the ENCLOSING MESSAGE's peer id — same caveat
  */
 trait ResolvesMessagePeerScope
 {
@@ -124,6 +125,54 @@ trait ResolvesMessagePeerScope
     {
         $relation->where('peer_type', $this->peer_type);
         $relation->where('peer_id', $this->peer_id);
+
+        return $relation;
+    }
+
+    /**
+     * Pin the peer legs onto a `belongsTo` back to the enclosing message, for
+     * the ONE table that spells the message's scope with a `message_` PREFIX.
+     *
+     * ## WHY THIS IS A SEPARATE METHOD, AND WHY IT READS DIFFERENT COLUMNS
+     *
+     * `tf_messages_media` owns `peer_type`/`peer_id` for a peer carried INSIDE
+     * the `MessageMedia` union payload — several media constructors ship one
+     * (`messageMediaWebPage.peer`, `messageMediaStory.peer`, …) and the columns
+     * are `->default(0)`. The ENCLOSING MESSAGE's scope on that table is
+     * therefore the PREFIXED pair `message_peer_type`/`message_peer_id`
+     * (`2026_09_14_200012:28-36`), and the FK declares exactly those four
+     * columns (`2026_09_14_299999:81-85`).
+     *
+     * So the two methods differ in WHERE THEY READ THE VALUE FROM, which is the
+     * half that is easy to get wrong and which WAS:
+     *
+     *  - the LEG COLUMNS are always the parent's `peer_type`/`peer_id`, because
+     *    a `belongsTo` constrains the PARENT table. They are written qualified
+     *    so that is unmistakable rather than inferred from the base query;
+     *  - the leg VALUES come from the CHILD's attribute — `$this->peer_*` on an
+     *    ordinary child, `$this->message_peer_*` on the media table.
+     *
+     * `pinPeerScopeBelongsTo()` here read `$this->peer_*`, which on the media
+     * table is the PAYLOAD peer and is 0 on every ordinary media row, so
+     * `$media->message` matched `tf_messages` rows whose peer was 0 and — since
+     * no message is stored at 0/0 — resolved to NOTHING at all. That is the
+     * exact silent failure `RelationIntegrityTest::
+     * test_the_media_relation_resolves_to_its_seeded_message` now proves absent.
+     *
+     * A boolean parameter would have been the wrong shape: the differing half is
+     * the attribute READ, and a flag invites the caller to pass the wrong one
+     * with no compiler help. Two methods, one per convention, keeps each call
+     * site unarguable.
+     *
+     * @template TRelation of BelongsTo<*, *>
+     *
+     * @param  TRelation  $relation  built by the caller (`$this->belongsTo(...)`)
+     * @return TRelation the same instance, with the two peer legs pinned to the PREFIXED values
+     */
+    private function pinMessagePeerScopeBelongsTo(BelongsTo $relation): BelongsTo
+    {
+        $relation->where('tf_messages.peer_type', $this->message_peer_type);
+        $relation->where('tf_messages.peer_id', $this->message_peer_id);
 
         return $relation;
     }

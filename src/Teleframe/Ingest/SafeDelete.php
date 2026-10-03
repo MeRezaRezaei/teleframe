@@ -53,10 +53,24 @@ final class SafeDelete
      *    UpdateIngestor::deleteUpdateChildren() purges 17 `tf_updates_*`
      *    children with a PHP list, for the same reason.
      *
-     * `tf_messages_media` and `tf_messages_entities` DO cascade (299999).
-     * They are listed anyway: a cascade is a property of the host's FK
-     * enforcement, which sqlite leaves off by default, and a purge that is
-     * correct only when enforcement happens to be on is not correct.
+     * `tf_messages_entities` DOES cascade (299999) and is listed anyway: a
+     * cascade is a property of the host's FK enforcement, which sqlite leaves
+     * off by default, and a purge that is correct only when enforcement happens
+     * to be on is not correct.
+     *
+     * ## `tf_messages_media` IS DELIBERATELY NOT IN THIS LIST
+     *
+     * It is the one message table that does NOT spell the enclosing message's
+     * scope `peer_type`/`peer_id`: those two columns already belong to a peer
+     * carried INSIDE the `MessageMedia` union payload, so the message's own
+     * scope is the PREFIXED pair `message_peer_type`/`message_peer_id`
+     * (`2026_09_14_200012_create_tf_message_medias_tables.php:28-36`). Listing
+     * it here made the shared predicate delete it on the WRONG columns — the
+     * media payload's own peer — which silently destroyed the media rows of
+     * every OTHER dialog whose payload happened to carry that peer. That is
+     * precisely the cross-dialog damage the peer-scoped predicate exists to
+     * prevent, reintroduced one table down. It is deleted once, correctly, by
+     * the explicit prefixed-predicate call after this loop.
      *
      * @var list<string>
      */
@@ -72,7 +86,6 @@ final class SafeDelete
         'tf_messages_fwd_from',
         'tf_messages_grouped_id',
         'tf_messages_guestchat_via_from',
-        'tf_messages_media',
         'tf_messages_paid_message_stars',
         'tf_messages_post_author',
         'tf_messages_quick_reply_shortcut_id',
@@ -184,13 +197,21 @@ final class SafeDelete
             $deleted += $scope(DB::table($parent))->delete();
         }
 
-        // The child tables are keyed by the SAME peer-scoped key as the parents
-        // (Task 2.2 widened all of them together), so the one predicate reaches
-        // every part of the message.
+        // The child tables here are keyed by the SAME peer-scoped key as the
+        // parents, spelled `peer_type`/`peer_id` (Task 2.2 widened all of them
+        // together), so the one predicate reaches every part of the message.
         foreach (self::MESSAGE_CHILD_TABLES as $child) {
             $scope(DB::table($child))->delete();
         }
 
+        // `tf_messages_media` is the ONE exception and is deliberately absent
+        // from the loop above: it spells the enclosing message's scope
+        // `message_peer_type`/`message_peer_id`, because its own `peer_type`/
+        // `peer_id` carry a peer inside the `MessageMedia` payload. Applying the
+        // short-name predicate to it would delete the media rows of every OTHER
+        // dialog whose payload happens to carry the same peer — the exact
+        // cross-dialog damage this method's peer scoping exists to prevent.
+        // Deleted ONCE here, on the declared FK columns.
         $scope(DB::table('tf_messages_media'), 'message_peer_type', 'message_peer_id')->delete();
 
         // Drop the derived search rows too. They are an index over a row that

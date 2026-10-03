@@ -128,6 +128,18 @@ return new class extends Migration
             // WIDENED rather than left narrow: keeping it at (account_id, id)
             // would have preserved the original bug, because `index()`'s
             // delete-then-insert addressed every dialog's tokens for one id.
+            //
+            // It was briefly DELETED rather than widened (2026-10-03, Task 2.2
+            // fix round 1 — the migration edit that widened the primary key
+            // dropped this index and nothing re-added it, leaving the comment
+            // above describing an object the schema no longer had). Without it,
+            // `MessageSearchIndexer::index()`'s delete and `forget()`'s delete —
+            // both `WHERE account_id AND peer_type AND peer_id AND id` — had no
+            // supporting index at all and full-scanned the largest derived table
+            // on every message write and every delete. The four legs are the
+            // peer-scoped message key the writers actually address, in exactly
+            // that order, so the predicate is an index seek rather than a scan.
+            $table->index(['account_id', 'peer_type', 'peer_id', 'id'], 'tf_message_search_message_idx');
         });
 
         // Existing hosts already hold millions of tf_messages rows that the

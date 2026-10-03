@@ -49,7 +49,7 @@ use PHPUnit\Framework\TestCase;
  * decision, the contrast is asserted as a MEASUREMENT of both schemas — the
  * repo's established deferral shape (`tf_stars_subscriptions` /
  * `SCOPE_AWAITING_MIGRATION`) — rather than as a permanently red assertion that
- * would take the whole 3,983-test suite down with it.
+ * would take the whole suite down with it.
  *
  * The shipped-side assertion turns RED the moment the DDL is re-keyed. That is
  * the point: the pin cannot be left quietly stale, because whoever lands the
@@ -79,7 +79,7 @@ use PHPUnit\Framework\TestCase;
  *
  * A Task 2.1 reviewer read `message.peer_id` as a bare `long` and concluded
  * `peer_type` had no payload source; a relay repeated it. Both were wrong.
- * `api_full.tl:124` declares it `peer_id:Peer`, and `Peer` is a THREE-way
+ * `api_full.tl:121` declares it `peer_id:Peer`, and `Peer` is a THREE-way
  * union at `api_full.tl:73-75` (`peerUser` / `peerChat` / `peerChannel`).
  * The discriminator IS the constructor name Telegram sent, so
  * `"scoped_by": ["peer_type","peer_id"]` names two real columns and not a
@@ -117,11 +117,11 @@ final class MirrorScopedKeyCorrectnessTest extends TestCase
      * THIS IS THE DEFECT, WRITTEN DOWN. It is asserted, not restated, because
      * the alternative — asserting the correct key — is a test that cannot be
      * written while the DDL is wrong: it would have to be red, and a red test
-     * here takes 3,983 tests with it. Asserting the wrong key loudly is the
-     * repo's own deferral shape (see `MirrorScopedKeyDeclarationTest`'s
-     * `tf_stars_subscriptions` exemption) and it has the property that matters:
-     * **the day someone fixes the DDL this goes red**, so the pin cannot be
-     * left quietly stale.
+     * here takes every test in the suite with it. Asserting the wrong key
+     * loudly is the repo's own deferral shape (see
+     * `MirrorScopedKeyDeclarationTest`'s `tf_stars_subscriptions` exemption) and
+     * it has the property that matters: **the day someone fixes the DDL this
+     * goes red**, so the pin cannot be left quietly stale.
      *
      * @var list<string>
      */
@@ -205,11 +205,6 @@ final class MirrorScopedKeyCorrectnessTest extends TestCase
         );
     }
 
-    /**
-     * Group 3 — the scope is ABSENT from `todoList`, so no key change can be
-     * made without inventing a value.
-     *
-     * @return array{0: list<string>}
     /**
      * Group 3 — the scope is ABSENT from `todoList`, so no key change can be
      * made without inventing a value.

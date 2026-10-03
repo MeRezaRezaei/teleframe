@@ -389,6 +389,12 @@ final class MirrorTableResolver
     }
 
     /**
+     * Resolve a Vector field's element type into a positioned 1:N child.
+     *
+     * Object elements union-decompose with a `position` ordinal; scalar
+     * elements (Vector<long>, Vector<string>, ...) become a positioned child
+     * holding a single `value` column so no element data is dropped.
+     *
      * ## WHY `position` IS INTEGER AND NOT TINYINT
      *
      * `position` is the ORDINAL of an element inside a Telegram vector, so its
@@ -401,29 +407,34 @@ final class MirrorTableResolver
      * `Message.restriction_reason` (`Vector<RestrictionReason>`), and a
      * message carrying more than 127 of either is ordinary, not exotic — a
      * long post split into per-word entities crosses it easily. So did the
-     * overflow, SILENTLY and only on MySQL/InnoDB: in strict mode the insert
-     * fails (MySQL 1264 "Out of range value"), and `MirrorFactWriter` classifies
-     * 1264 as a VALUE fault and turns it into a `valueClue` — so the message
-     * row places, its 128th entity does not, and the only symptom is one line
-     * in a ledger nobody reads as "this message has 300 entities". In
-     * non-strict mode it is worse: the ordinal is CLAMPED to 127, so elements
-     * 128..N all land at position 127 and overwrite each other under the
-     * (parent key, position) key — a silent data loss with no clue at all.
+     * overflow, and it failed in TWO OPPOSITE directions:
+     *
+     *  - **Non-strict MySQL/InnoDB** — the SILENT one. The ordinal is CLAMPED
+     *    to 127, so elements 128..N all land at position 127 and overwrite each
+     *    other under the (parent key, position) key. No error, no clue, no
+     *    exception: a message with 300 entities mirrors 127 of them and says
+     *    nothing about the missing 173.
+     *  - **Strict mode** — the LOUD one, and it is worse than a clamp because it
+     *    takes the whole write with it. MySQL raises 1264 "Out of range value",
+     *    which is NOT in `MirrorFactWriter::VALUE_NOT_STORABLE_MYSQL_CODES`
+     *    (`[1265, 1364, 1366, 1406]` — measured at `MirrorFactWriter.php:284`),
+     *    so `MirrorFactWriter` does not downgrade it to a `valueClue`: it falls
+     *    through to `else { throw $e; }` (`MirrorFactWriter.php:472`) and the
+     *    exception propagates out of the fact write. The message row does not
+     *    place at all — not "the message row places, its 128th entity does not".
      *
      * The SQLite logic suite cannot see either failure: SQLite has no TINYINT,
      * does not enforce `VARCHAR(n)`, and stores any integer in any declared
      * integer column. That gap is why the divergence survived — the resolver and
      * the DDL disagreed about a column's width and no SQLite run could tell.
-     * All three sites that minted a `position` are widened here together, since
+     * All three sites that mint a `position` are widened here together, since
      * a resolver that is right on one vector shape and wrong on the other two
      * is the same defect with extra steps.
-     */
-    /**
-     * Resolve a Vector field's element type into a positioned 1:N child.
      *
-     * Object elements union-decompose with a `position` ordinal; scalar
-     * elements (Vector<long>, Vector<string>, ...) become a positioned child
-     * holding a single `value` column so no element data is dropped.
+     * 1264 is deliberately NOT added to the value-fault constant: making a
+     * 128-entity message a one-line clue instead of a raised exception is a
+     * real policy decision about what a host should do, and it is not this
+     * comment's to make. The fix belongs here, at the width.
      *
      * @param  list<string>  $parentKeyCols
      */
@@ -853,7 +864,7 @@ final class MirrorTableResolver
      * for a `peer`-named field. `TLDecoder::decodeValue()` routes any named type
      * that is not a primitive through `decodeObject()`, and `Peer` is a declared
      * constructor type (`peerUser#59511722` / `peerChat#36c6019a` /
-     * `peerChannel#a2a5371e`, TL_telegram_v227.tl:73-75), so a `peer_id:Peer`
+     * `peerChannel#a2a5371e`, `src/Schema/schema/sources/api_full.tl:73-75`), so a `peer_id:Peer`
      * field decodes to exactly the nested object `fillPeerHalf()` reads.
      *
      * ## WHY `peer_id` IS FLAGGED NOW, AND WHY IT WAS NOT FLAGGED BEFORE

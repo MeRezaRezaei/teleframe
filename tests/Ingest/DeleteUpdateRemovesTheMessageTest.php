@@ -6,7 +6,6 @@ namespace MeRezaRezaei\Teleframe\Tests\Ingest;
 
 use Illuminate\Container\Container;
 use Illuminate\Database\Connection;
-use Illuminate\Support\Facades\DB;
 use MeRezaRezaei\Teleframe\Ingest\SafeDelete;
 use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
 use MeRezaRezaei\Teleframe\Schema\Eloquent\PeerShapeTool;
@@ -403,8 +402,7 @@ final class DeleteUpdateRemovesTheMessageTest extends TestCase
     /**
      * Mirror a real message through the real ingestor, so the row and the
      * search tokens under test are rows the production write path produced.
-     */
-    /**
+     *
      * The peer the seeded message lives in.
      *
      * FIXTURE CORRECTION (2026-10-03, Task 2.2). This used to be hardcoded to
@@ -505,10 +503,28 @@ final class DeleteUpdateRemovesTheMessageTest extends TestCase
                 }
             }
 
-            $db->table($table)->updateOrInsert(
-                ['account_id' => self::ACCOUNT, 'id' => self::MESSAGE_ID],
-                $row,
-            );
+            // The address MUST be the peer-scoped key these tables are keyed by,
+            // not the (account_id, id) of the pre-widening dialect. With one
+            // seeded peer the two coincide, so a wrong address is invisible —
+            // but the moment this fixture seeds a SECOND dialog it would
+            // silently update the wrong dialog's row instead of inserting a new
+            // one, and the whole class's "the purge removes exactly this
+            // message's parts" claim would be testing a collapsed address
+            // space. Writing on the real key is what makes the C1 cross-dialog
+            // survival test meaningful.
+            $where = ['account_id' => self::ACCOUNT, 'id' => self::MESSAGE_ID];
+            foreach (['peer_type' => $peerType, 'peer_id' => $peerId] as $col => $value) {
+                if (array_key_exists($col, $row)) {
+                    $where[$col] = $value;
+                }
+            }
+            foreach (['message_peer_type' => $peerType, 'message_peer_id' => $peerId] as $col => $value) {
+                if (array_key_exists($col, $row)) {
+                    $where[$col] = $value;
+                }
+            }
+
+            $db->table($table)->updateOrInsert($where, $row);
             $seeded[] = $table;
         }
 

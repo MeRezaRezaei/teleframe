@@ -39,8 +39,10 @@ use Psr\Log\LoggerInterface;
  *
  * WHAT THE INDEX SERVES
  *
- * tf_message_search is (account_id, id, token) rows. A query is tokenized by the
- * SAME tokenizer, and a message matches when it carries EVERY query token
+ * tf_message_search is (account_id, token, peer_type, peer_id, id) rows: one
+ * per token of one message, each carrying the message's own peer-scoped key so
+ * two dialogs' message 5 cannot collide. A query is tokenized by the SAME
+ * tokenizer, and a message matches when it carries EVERY query token
  * (AND, not OR). That is the whole contract, and it is the contract the only
  * caller needs: search for "quick brown" must find "the quick brown fox", which
  * a column-anchored prefix index cannot do, because the phrase starts at the
