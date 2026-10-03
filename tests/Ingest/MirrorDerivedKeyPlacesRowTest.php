@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Tests\Ingest;
 
+use Illuminate\Database\ConnectionInterface;
 use MeRezaRezaei\Teleframe\Schema\Generator\TlParser;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorCatalog;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorFactDecomposer;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorFactWriter;
+use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorSchemaException;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver;
 use MeRezaRezaei\Teleframe\Tests\Store\ShippedStoreSchema;
 use PHPUnit\Framework\TestCase;
@@ -36,8 +38,17 @@ use PHPUnit\Framework\TestCase;
  * Every test here runs the write path TWICE against the same shipped schema:
  * once with the pre-fix catalog (the real catalog JSON with the `key`/`keyFrom`
  * fields stripped — the byte-derived "before", not a hand-copy) and once with
- * the shipped catalog. The first run must DROP the row; the second must LAND
- * it. A test that only proves the happy path proves nothing about the defect.
+ * the shipped catalog. The first run must FAIL LOUDLY and place nothing; the
+ * second must LAND the row. A test that only proves the happy path proves
+ * nothing about the defect.
+ *
+ * WHAT THE "FIRST RUN MUST FAIL LOUDLY" MEANS CHANGED on 2026-10-03, and both
+ * shapes are asserted below for the two entries because they are NOT the same
+ * defect. For `tf_saved_star_gifts` (non-empty `base`) the failure is still the
+ * downstream clue — rule 4's name-only fabrication is kept for a measured
+ * reason (see `MirrorTableResolver::deriveKeyColumns()`). For `tf_bot_infos`
+ * (EMPTY `base`) it is now a THROW at derive time: rule 5 was FABRICATE→THROW,
+ * which removed the last place the resolver invented an identity out of nothing.
  *
  * Provenance: src/Laravel/Migrations/2026_09_14_200041_create_tf_bots_tables.php
  * (tf_bot_infos), 2026_09_14_200040_create_tf_stars_business_tables.php
@@ -79,19 +90,96 @@ final class MirrorDerivedKeyPlacesRowTest extends TestCase
 
     private const ACCOUNT = 7;
 
+    /**
+     * WHY THIS NOW ASSERTS A THROW INSTEAD OF A FABRICATED COLUMN.
+     *
+     * `tf_bot_infos` has an EMPTY `base` and, before this suite's fix, no
+     * `key`. That put it on the resolver's LAST rule, and that rule used to
+     * return `["bot_info_id"]` — a column the heuristic SYNTHESISED from the
+     * table name, not one any constructor carries. The measurement is right
+     * above in BOT_INFO_PAYLOAD: a `botInfo` decodes to `user_id`,
+     * `has_preview_medias` and `description`, and `bot_info_id` is nowhere in
+     * it. Nothing on the wire can ever fill it, so EVERY row routed to that key
+     * was unrecoverable — the fact could not be placed, and the only trace was
+     * a clue pointing at a column that does not exist in the payload. That is
+     * the mechanism by which fabricated keys drop rows: the resolver invents a
+     * key, the store cannot fill it, and the row vanishes somewhere far
+     * downstream of the catalog edit that caused it.
+     *
+     * So rule 5 was changed to THROW (`deriveKeyColumns()`), and this test is
+     * the pin for that behaviour change. The old expectation — assert the
+     * invented column name shows up in the clue, assert nothing placed — was
+     * ENCODING the defect, so it is not deleted or weakened: the two guarantees
+     * it carried are both carried forward and one is strictly STRONGER.
+     *
+     *   old: the row does not place, and the failure names `bot_info_id`.
+     *   new: the row still does not place (kept, asserted against the shipped
+     *        schema), AND the run now ABORTS at derive time rather than
+     *        fabricating a key at all (new), AND the message is actionable
+     *        without opening the resolver (new).
+     *
+     * The AFTER half below is untouched and still green: with the declaration
+     * present, the very same payload lands under the declared key. That is the
+     * point — the throw is a demand for a declaration, not a rejection of the
+     * table.
+     */
     public function test_bot_info_row_places_under_its_derived_key(): void
     {
-        // BEFORE — the pre-fix catalog cannot fill its key, so the row never places.
+        // BEFORE — the pre-fix catalog cannot express an identity, and the
+        // resolver refuses rather than inventing one.
         $preFix = ShippedStoreSchema::capsuleFor(self::BOTS_MIGRATION)->getConnection();
-        $before = $this->write($preFix, $this->catalogWithoutDerivedKeys(), 'tf_bot_infos', self::BOT_INFO_PAYLOAD);
+        $message = $this->loudFailureOn(
+            $preFix,
+            $this->catalogWithoutDerivedKeys(),
+            'tf_bot_infos',
+            self::BOT_INFO_PAYLOAD,
+        );
+
+        // Actionable WITHOUT reading the resolver: the table, the constructor
+        // whose payload was searched, the column the heuristic used to invent,
+        // and the two declarations that would fix it.
+        self::assertStringContainsString(
+            'tf_bot_infos',
+            $message,
+            'the message must name the table, or an engineer cannot tell which entry to fix',
+        );
+        self::assertStringContainsString(
+            'BotInfo',
+            $message,
+            'the message must name the constructor — it is what says which payload was searched for the key',
+        );
+        self::assertStringContainsString(
+            "'bot_info_id'",
+            $message,
+            'the message must name the column the heuristic used to invent, so the old key is greppable '
+            .'and the engineer can see the wire has no such field',
+        );
+        self::assertStringContainsString(
+            '"key"',
+            $message,
+            'the message must name the declaration that fixes it',
+        );
+        self::assertStringContainsString(
+            'keyFrom',
+            $message,
+            'the message must name the field that says where each key value comes from — that is the '
+            .'half of the fix an engineer would otherwise have to re-derive (here: user_id)',
+        );
+        self::assertStringContainsString(
+            'scoped_by',
+            $message,
+            'the message must name the field that carries the enclosing scope, the alternative fix',
+        );
+
+        // The guarantee the old test carried, KEPT and not traded for the throw:
+        // the pre-fix catalog still places NOTHING. Fabricating a key and then
+        // failing to fill it is precisely how a row is lost, so "no row under
+        // an invented key" is the property, and the throw is only how it is now
+        // reached. Asserted on the shipped schema, not a stub.
         self::assertSame(
             0,
             $preFix->table('tf_bot_infos')->count(),
-            'with the pre-fix catalog the botInfo row must NOT place — otherwise this test proves nothing',
-        );
-        self::assertContains(
-            "tf_bot_infos: keying column 'bot_info_id' missing from payload — cannot place the fact",
-            $before['clues'],
+            'with the pre-fix catalog the botInfo row must NOT place — a fabricated key is how rows get dropped',
         );
 
         // AFTER — the shipped catalog, derived key and all, on its own schema:
@@ -205,7 +293,7 @@ final class MirrorDerivedKeyPlacesRowTest extends TestCase
     /**
      * Run the real write path for one table and report what happened.
      *
-     * @param  \Illuminate\Database\ConnectionInterface  $db
+     * @param  ConnectionInterface  $db
      * @param  array<string, mixed>  $payload
      * @return array{clues: list<string>, fkClues: list<string>, inserted: int}
      */
@@ -216,6 +304,34 @@ final class MirrorDerivedKeyPlacesRowTest extends TestCase
         $write = (new MirrorFactWriter)->write($db, $fact['rows']);
 
         return ['clues' => $fact['clues'], 'fkClues' => $write['fkClues'], 'inserted' => $write['inserted']];
+    }
+
+    /**
+     * Run the real write path and return the message of the LOUD failure it
+     * produced, failing the test if it produced none.
+     *
+     * The point of the helper is that "loud" is asserted, not assumed: a
+     * resolver that quietly fabricated a key again would let this suite go
+     * green by never throwing, so a missing exception is itself a failure and
+     * not a skip. Nothing is swallowed except the throw itself — it is
+     * re-surfaced as a value so every clause of it can be asserted.
+     *
+     * @param  ConnectionInterface  $db
+     * @param  array<string, mixed>  $payload
+     */
+    private function loudFailureOn($db, MirrorCatalog $catalog, string $tfName, array $payload): string
+    {
+        try {
+            $this->write($db, $catalog, $tfName, $payload);
+        } catch (MirrorSchemaException $e) {
+            return $e->getMessage();
+        }
+
+        self::fail(
+            "deriving a key for {$tfName} with no identity and no 'key'/'scoped_by' must fail loudly — "
+            .'a silent run here means the resolver fabricated a key again, and a fabricated key is how '
+            .'rows get dropped'
+        );
     }
 
     private function shippedCatalog(): MirrorCatalog
