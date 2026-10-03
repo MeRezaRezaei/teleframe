@@ -118,12 +118,20 @@ final class ShipDialGoldenTest extends TestCase
         // 2026_10_02_000500_create_tf_ingest_clues_table.php is the durable
         // ledger of what the mirror FAILED to store: the four clue buckets
         // (decomposer coverage clues, fkClues, unmappedClues, valueClues) were
-        // computed by the mirror and then discarded by four layers on the way to
-        // the console, so no coverage gap was recorded anywhere and the gate
-        // announced "Integrity OK" beside its own gap list. It is LOCAL/APP
+        // computed by the mirror and then discarded by TWO layers on the way to
+        // the console — MEASURED, not guessed, and the two are
+        // `MirrorIngesterFactory::build()`'s `ingest()` call and
+        // `MirrorIngesterFactory::ingestNestedSources()` — so no coverage gap
+        // was recorded anywhere and the gate announced "Integrity OK" beside its
+        // own gap list. It is LOCAL/APP
         // state, deliberately NOT a mirror-catalog table — no `constructor`
         // discriminator, no `->foreign()`, appended rather than upserted — so no
         // catalog-name assertion can see it and only this ratchet guards it.
+        // The count is repeated in THREE carriers on purpose — this comment, the
+        // migration's own docblock and MySqlDialPortabilityTest — because in
+        // this codebase a comment's job is to carry the measurement and a wrong
+        // count is worse than no count: one stale carrier is enough to send the
+        // next reader looking for two discard sites that do not exist.
         self::assertLessThanOrEqual(34, $files, 'curated dial must stay under 35 migrations total');
     }
 

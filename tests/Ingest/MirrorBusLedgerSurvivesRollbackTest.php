@@ -5,8 +5,11 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Tests\Ingest;
 
 use Illuminate\Support\Facades\DB;
+use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
 use MeRezaRezaei\Teleframe\Laravel\MirrorIngesterFactory;
+use Psr\Log\AbstractLogger;
 use RuntimeException;
+use Stringable;
 
 /**
  * THE BUS PATH'S LEDGER MUST SURVIVE THE ROLLBACK IT EXISTS TO EXPLAIN.
@@ -58,6 +61,21 @@ final class MirrorBusLedgerSurvivesRollbackTest extends IngestTestCase
     private const ACCOUNT = 42;
 
     private const RAISE_MARKER = 'simulated write fault (rollback under test)';
+
+    /**
+     * The CHILD table whose inserts the value-fault case faults: `from_rank` is
+     * a direct child of `tf_messages`, declared `$table->text('from_rank')` with
+     * NO default and NO nullable
+     * (src/Laravel/Migrations/2026_09_14_200010_create_tf_messages_tables.php:141-146).
+     * A row that covers the whole `(account_id, id)` key but omits it therefore
+     * reaches the INSERT and is refused — the operator's live 1364.
+     */
+    private const CHILD_FAULT_TABLE = 'tf_messages_from_rank';
+
+    /** MySQL ER_BAD_NULL_ERROR — "Field 'x' doesn't have a default value". */
+    private const CHILD_DRIVER_CODE = 1364;
+
+    private const CHILD_DRIVER_MESSAGE = "Field 'from_rank' doesn't have a default value";
 
     /**
      * The clue accumulated before the raise survives the raise, the rollback and
@@ -167,6 +185,150 @@ final class MirrorBusLedgerSurvivesRollbackTest extends IngestTestCase
     }
 
     /**
+     * A VALUE FAULT ON A CHILD ROW IS FORWARDED ON THE PUBLIC INGEST PATH.
+     *
+     * ## THE DEFECT THIS EXISTS FOR (fix round 1/5 finding B6, pinned here in round 2)
+     *
+     * `UpdateIngestor::writeChildrenFromCatalog()` forwarded `fkClues` and
+     * `unmappedClues` to the PSR-3 `clue()` seam and DROPPED `valueClues`
+     * entirely — the same bucket, dropped at the same kind of hop, for the same
+     * reason: the loop was simply never written. Round 1 added the loop, and
+     * proved only that the suite stayed green. That is a DIFFERENT statement
+     * from "the loop forwards the bucket", and an unpinned forwarding claim is
+     * how this bug class recurs — so this case exists to fail if the loop is
+     * deleted again.
+     *
+     * ## WHY THE FAULT IS INJECTED AT THE CONNECTION, NOT FAKED IN THE FIXTURE
+     *
+     * Same seam and same accounting as the two tests above: the real insert runs
+     * against the real shipped DDL and only a failure the database actually
+     * raised is re-reported with a MySQL driver code. `from_rank` is a CHILD
+     * column of `tf_messages` (`text NOT NULL`, no default —
+     * 2026_09_14_200010_create_tf_messages_tables.php:141-146) and the payload
+     * gives it the OBJECT a TL `long` decodes into, which is the real shape of
+     * this fault and makes the decomposer omit the column so the database
+     * genuinely refuses the row. The parent `tf_messages` row still lands, so
+     * the assertion below is about the CHILD and not about a whole-entry drop.
+     *
+     * ## WHY IT LIVES IN THIS FILE
+     *
+     * Because this is the third bucket-hop the project has lost at this
+     * boundary, and the file is already the harness that drives a mirror write
+     * through a real shipped schema with a real driver fault on one row. A
+     * second harness would have been a second thing to keep in sync.
+     */
+    public function test_a_value_fault_on_a_child_row_is_forwarded_and_not_dropped(): void
+    {
+        $connection = $this->faultFromRankInserts();
+
+        $notices = [];
+        (new UpdateIngestor(logger: new ChildValueFaultClueLog($notices)))
+            ->ingest(self::childValueFaultPayload(), self::ACCOUNT);
+
+        // Preconditions, so this cannot pass vacuously: the child insert was
+        // really attempted and really refused, it left nothing half-written, and
+        // the parent row landed — so the clue below is about a CHILD row on a
+        // successfully written entry, not about an entry that failed wholesale.
+        self::assertSame(
+            1,
+            $connection->injectedFaults(),
+            'precondition: the child row really was inserted and really was refused, so a value clue really exists to forward',
+        );
+        self::assertSame(
+            0,
+            (int) DB::table(self::CHILD_FAULT_TABLE)->count(),
+            'precondition: the refused child row left nothing half-written behind it',
+        );
+        self::assertSame(
+            1,
+            (int) DB::table('tf_messages')->count(),
+            'precondition: the parent row still landed — a per-row value fault degrades, it does not drop the entry',
+        );
+
+        // THE ASSERTION: the bucket was forwarded, as a value clue, naming the
+        // table whose row was refused and the driver code that refused it.
+        $values = array_values(array_filter(
+            $notices,
+            static fn (string $line): bool => str_contains($line, 'value does not fit its column'),
+        ));
+
+        self::assertCount(
+            1,
+            $values,
+            'a value fault on a CHILD row must be reported to the clue seam — with the forwarding loop deleted, '
+            .'the row is silently absent from the mirror and nothing says why',
+        );
+        self::assertStringStartsWith(
+            self::CHILD_FAULT_TABLE.': ',
+            $values[0],
+            'the clue must name the table whose row was refused, off its "{$table}: …" prefix',
+        );
+        self::assertStringContainsString(
+            'driver code '.self::CHILD_DRIVER_CODE,
+            $values[0],
+            'the forwarded clue is the clue STRING, so the reader learns which fault it was',
+        );
+
+        // AND THE BUCKETS STAY DISTINCT — a value fault must not be filed under
+        // the relationship axis, which sends the next reader to the wrong graph.
+        self::assertSame(
+            [],
+            array_values(array_filter(
+                $notices,
+                static fn (string $line): bool => str_contains($line, 'FOREIGN KEY constraint failed'),
+            )),
+            'a value fault is NOT a relationship fault — the buckets must not be conflated on the public path either',
+        );
+    }
+
+    /**
+     * Make the app's DEFAULT connection the fault-injecting one, so the
+     * `DB::connection()` inside `writeChildrenFromCatalog()` — which hands the
+     * child rows to `MirrorFactWriter` — is the connection that reports the MySQL
+     * code.
+     *
+     * The PDO is the one `IngestTestCase` already migrated, so the shipped DDL is
+     * present and the rewrite touches only the offending child table's inserts.
+     */
+    private function faultFromRankInserts(): MysqlFaultInjectingConnection
+    {
+        $manager = $this->app->make('db');
+        $pdo = $manager->connection()->getPdo();
+
+        $manager->extend(
+            'sqlite',
+            static fn (): MysqlFaultInjectingConnection => new MysqlFaultInjectingConnection(
+                $pdo,
+                self::CHILD_FAULT_TABLE,
+                self::CHILD_DRIVER_CODE,
+                self::CHILD_DRIVER_MESSAGE,
+            ),
+        );
+
+        $manager->purge('ingest');
+
+        return $manager->connection();
+    }
+
+    /**
+     * One message whose `from_rank` CHILD column carries an object where the
+     * shipped `NOT NULL` text column is declared.
+     *
+     * @return array<string, mixed>
+     */
+    private static function childValueFaultPayload(): array
+    {
+        return [
+            '_' => 'message',
+            'id' => 21,
+            'peer_id' => ['_' => 'peerChat', 'chat_id' => 444000555],
+            'date' => 3,
+            'message' => 'child value fault',
+            'from_rank' => ['_' => 'accountPassword', 'has_recovery' => true],
+        ];
+    }
+
+    /**
      * One entry: a top-level `message` whose `media` child carries a constructor
      * the catalog does not know.
      *
@@ -188,5 +350,34 @@ final class MirrorBusLedgerSurvivesRollbackTest extends IngestTestCase
             'message' => 'hi',
             'media' => ['_' => 'messageMediaBogus'],
         ];
+    }
+}
+
+/**
+ * The PSR-3 seam `UpdateIngestor::clue()` writes to, captured.
+ *
+ * It exists because the engine is SILENT BY DEFAULT: `clue()` calls
+ * `$this->logger?->notice($message)`, so with no logger injected every clue in
+ * this file's third test is discarded by the exact `?->` the defect lived
+ * behind. Injecting a logger is therefore not a convenience here — it is the
+ * only way the forwarding loop's output is observable at all.
+ *
+ * `notice` is the level `clue()` uses, and it is recorded verbatim rather than
+ * stringified through a formatter, so the assertions read the clue string the
+ * production code built.
+ */
+final class ChildValueFaultClueLog extends AbstractLogger
+{
+    /** @param list<string> $lines */
+    public function __construct(private array &$lines) {}
+
+    /**
+     * @param  mixed  $level
+     * @param  string|Stringable  $message
+     * @param  array<mixed>  $context
+     */
+    public function log($level, $message, array $context = []): void
+    {
+        $this->lines[] = (string) $message;
     }
 }
