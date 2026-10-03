@@ -11,6 +11,7 @@ use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorCatalog;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorFactDecomposer;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorFactWriter;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorNestedSourceWalker;
+use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTable;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver;
 use MeRezaRezaei\Teleframe\Tests\Store\ShippedStoreSchema;
 use PHPUnit\Framework\TestCase;
@@ -29,10 +30,14 @@ use PHPUnit\Framework\TestCase;
  * there, then applied anyway to `tf_stars_subscriptions`.
  *
  * `makeChildPkCols()` copies a parent's key columns onto every child, so the
- * declaration widened the PK of all FOUR children at once
- * (`_pricing`, `_chat_invite_hash`, `_title`, `_photo`). The parent still placed —
- * its own DDL has `peer_type`/`peer_id` columns, indexed — but every child named
- * a key column its table does not have, and the writer emitted, per child:
+ * declaration widened the PK of all FIVE tables resolved beneath it at once
+ * (`_pricing`, `_chat_invite_hash`, `_title`, `_photo`, `_invoice_slug`). Only
+ * four of those come from the entry's `children` list; `_pricing` comes from the
+ * BASE field `pricing`, whose `FK→` shape `resolveTable()` decomposes into a
+ * table exactly as it does for a `children` entry — so the blast radius is five
+ * tables, and each named a key column its table does not have. The parent still
+ * placed — its own DDL has `peer_type`/`peer_id` columns, indexed — while every
+ * one of the five emitted, per table:
  *
  *   tf_stars_subscriptions_pricing: column 'peer_type' is not in the shipped DDL
  *   — field not modelled, skipped
@@ -65,7 +70,8 @@ use PHPUnit\Framework\TestCase;
  * writes.
  *
  * Provenance: src/Schema/schema/mirror-catalog.json (`tf_stars_subscriptions`,
- * base[1] = the curated peer pair, four children);
+ * base[1] = the curated peer pair, FOUR `children`; MEASURED 2026-10-03 as FIVE
+ * tables resolved beneath it, the fifth coming from the base field `pricing`);
  * schema/sources/api.tl:1968,1970 (`starsSubscriptionPricing#5416d58 period:int
  * amount:long`, `starsSubscription#2e6eab1a ... id:string peer:Peer
  * until_date:int pricing:StarsSubscriptionPricing chat_invite_hash:flags.3?string
@@ -83,7 +89,7 @@ final class StarSubscriptionKeyingLeavesNoModellingGapTest extends TestCase
 
     private const TL = self::PACKAGE_ROOT.'/schema/sources/TL_telegram_v227.tl';
 
-    /** The shipped stars domain — parent and all four children. */
+    /** The shipped stars domain — the parent, its base-field fact and four `children`. */
     private const MIGRATION = self::PACKAGE_ROOT.'/src/Laravel/Migrations/2026_09_14_200040_create_tf_stars_business_tables.php';
 
     private const ACCOUNT = 11;
@@ -91,20 +97,52 @@ final class StarSubscriptionKeyingLeavesNoModellingGapTest extends TestCase
     private const SUBSCRIPTION_ID = 'sub-alpha';
 
     /**
-     * The four child tables whose PRIMARY KEY a `scoped_by` on the parent
-     * silently widens. Named explicitly because they are the whole blast
-     * radius: the parent places either way, so only these four can report the
-     * modelling gap.
+     * THE BLAST RADIUS — every table `MirrorTableResolver` resolves BENEATH
+     * `tf_stars_subscriptions`, DERIVED from the shipped catalog at test time
+     * rather than transcribed here, so a catalog change moves every assertion
+     * here with it instead of leaving a stale list behind.
      *
-     * @var list<string>
+     * MEASURED 2026-10-03 (Task 2.1 round 2) against the shipped entry, which
+     * declares four `children` (`chat_invite_hash`, `title`, `photo`,
+     * `invoice_slug`) and a BASE field `pricing` shaped `FK→StarsSubscriptionPricing`:
+     * FIVE tables come out.
+     *
+     * The fifth is the point. `resolveTable()` turns a base field into a child
+     * table on its SHAPE — `isFactShape()` accepts `FK→` and `1:N` — exactly as
+     * it does for a `children` entry, so `pricing` is a base field in the JSON
+     * and `tf_stars_subscriptions_pricing` in the resolved tree. Calling the
+     * list "the four child tables" therefore both undercounted the blast radius
+     * and mislabelled one member of it.
+     *
+     * Each of the five names a key column its shipped `primary()` lacks, so each
+     * emits BOTH clues (`peer_type` and `peer_id`): TEN, two per table. Measured
+     * with the reverted `scoped_by` re-added — see
+     * `test_the_reverted_catalog_edit_is_what_would_break_the_write`, which
+     * asserts all ten, per table, from this same derived set.
+     *
+     * @return list<string>
      */
-    private const STAR_CHILD_TABLES = [
-        'tf_stars_subscriptions_chat_invite_hash',
-        'tf_stars_subscriptions_invoice_slug',
-        'tf_stars_subscriptions_photo',
-        'tf_stars_subscriptions_pricing',
-        'tf_stars_subscriptions_title',
-    ];
+    private function blastRadiusTables(): array
+    {
+        $catalog = MirrorCatalog::load(self::CATALOG, $this->scheme());
+        $parent = (new MirrorTableResolver($catalog, $this->scheme()))
+            ->resolveAll(['tf_stars_subscriptions'])[0];
+
+        $tables = array_values(array_map(
+            static fn (MirrorTable $child): string => $child->tfName,
+            $parent->children,
+        ));
+        sort($tables);
+
+        self::assertNotSame(
+            [],
+            $tables,
+            'the stars entry resolved to NO child tables — the blast radius below would be vacuous, '
+            .'so a derivation change must not pass as a green control',
+        );
+
+        return $tables;
+    }
 
     /**
      * A real `payments.starsStatus` result, transcribed from the TL scheme:
@@ -151,7 +189,7 @@ final class StarSubscriptionKeyingLeavesNoModellingGapTest extends TestCase
 
     /**
      * THE GATE. No modelling gap, no matter how the parent is keyed, and the
-     * parent plus all four flag-gated children place with real values.
+     * parent plus every table beneath it place with real values.
      */
     public function test_a_stars_status_write_leaves_no_unmapped_column(): void
     {
@@ -170,13 +208,13 @@ final class StarSubscriptionKeyingLeavesNoModellingGapTest extends TestCase
         self::assertSame(
             [],
             $this->fkCluesFor($written['fkClues'], 'tf_stars_subscriptions'),
-            'the parent and its four children must decompose whole; an fkClue here means a NOT NULL '
+            'the parent and every table beneath it must decompose whole; an fkClue here means a NOT NULL '
             .'the payload did not satisfy and this test is measuring the wrong thing',
         );
 
         // The VALUE, not a row count: a count assertion would pass against a
-        // table holding zero rows. The parent row is what the four children key
-        // on, so it must carry the peer scope the wire sent.
+        // table holding zero rows. The parent row is what every table beneath it
+        // keys on, so it must carry the peer scope the wire sent.
         $parent = $db->table('tf_stars_subscriptions')->where('account_id', self::ACCOUNT)->first();
 
         self::assertNotNull($parent, 'tf_stars_subscriptions placed no row for the mirrored subscription');
@@ -184,7 +222,7 @@ final class StarSubscriptionKeyingLeavesNoModellingGapTest extends TestCase
         self::assertSame(9002, (int) $parent->peer_id, 'the nested StarsSubscription.peer must reach the peer_id column');
         self::assertSame(1, (int) $parent->peer_type, 'peer_type 1 = peerUser, from the real nested Peer');
 
-        foreach (self::STAR_CHILD_TABLES as $child) {
+        foreach ($this->blastRadiusTables() as $child) {
             self::assertSame(
                 1,
                 (int) $db->table($child)->where('account_id', self::ACCOUNT)->count(),
@@ -205,9 +243,16 @@ final class StarSubscriptionKeyingLeavesNoModellingGapTest extends TestCase
      *
      * The SAME payload, the SAME shipped schema, the SAME writer — against the
      * shipped catalog with `"scoped_by": ["peer_type","peer_id"]` added back to
-     * `tf_stars_subscriptions`. The four children must then report the modelling
-     * gap, which is what makes the assertion above a real gate rather than a
-     * statement that nothing writes.
+     * `tf_stars_subscriptions`. Every table beneath it must then report the
+     * modelling gap, which is what makes the assertion above a real gate rather
+     * than a statement that nothing writes.
+     *
+     * MEASURED 2026-10-03 (Task 2.1 round 2): TEN clues over FIVE tables, two
+     * per table. The loop below walks the DERIVED blast radius, so it covers
+     * `invoice_slug` — which the previous hand-written four-field loop omitted,
+     * and which emits both clues like the rest. An under-asserting control whose
+     * own docblock overstated its count is worse than no control: it looks like
+     * the boundary was measured.
      */
     public function test_the_reverted_catalog_edit_is_what_would_break_the_write(): void
     {
@@ -224,17 +269,28 @@ final class StarSubscriptionKeyingLeavesNoModellingGapTest extends TestCase
             .'the children PKs (the reason for the revert is stale and must be re-measured)',
         );
 
-        // Named per child, because "some clue appeared" is not the finding: the
-        // blast radius is that the PARENT still places and only the children
-        // degrade, which is why a parent-only assertion missed this entirely.
-        foreach (['pricing', 'chat_invite_hash', 'title', 'photo'] as $field) {
+        // Asserted per table, because "some clue appeared" is not the finding: the
+        // blast radius is that the PARENT still places and only the tables below
+        // it degrade, which is why a parent-only assertion missed this entirely.
+        $blast = $this->blastRadiusTables();
+        foreach ($blast as $table) {
             self::assertNotSame(
                 [],
-                $this->fkCluesFor($written['unmappedClues'], 'tf_stars_subscriptions_'.$field),
-                "tf_stars_subscriptions_{$field} must report the gap when the parent's key is widened — "
+                $this->fkCluesFor($written['unmappedClues'], $table),
+                "{$table} must report the gap when the parent's key is widened — "
                 .'its shipped primary() is (account_id, id) and carries neither peer_type nor peer_id',
             );
         }
+
+        // Both halves of the widened key, on every table of the blast radius: the
+        // per-table assertion above proves each table is named by at least one
+        // clue, and this proves no table is named by only one of the two columns.
+        self::assertSame(
+            2 * count($blast),
+            count($written['unmappedClues']),
+            'the control must see BOTH unmodelled columns on EVERY table of the blast radius — '
+            .'one clue per table is a half-measurement of the same regression',
+        );
 
         self::assertSame(
             [],

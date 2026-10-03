@@ -28,16 +28,19 @@ use PHPUnit\Framework\TestCase;
  *
  * MEASURED (2026-10-03, Task 2.1 round 1), the surface this test covers is
  * exactly:
- *  - 2 of 36 catalog entries have `base[0]` = `id` while ANOTHER base field
- *    declares the curated peer-pair shape `peer_type TINYINT + peer_id BIGINT`:
- *    `tf_messages` (base field `peer_id`) and `tf_stars_subscriptions` (base
- *    field `peer`). Both were keyed on a bare `id`, and both are peer-scoped in
- *    the wire. NEITHER declares `scoped_by` today: `makeChildPkCols()` inherits
+ *  - 2 of the 36 entries IN THE JSON FILE (`src/Schema/schema/mirror-catalog.json`)
+ *    have `base[0]` = `id` while ANOTHER base field declares the curated
+ *    peer-pair shape `peer_type TINYINT + peer_id BIGINT`: `tf_messages` (base
+ *    field `peer_id`) and `tf_stars_subscriptions` (base field `peer`). Both
+ *    were keyed on a bare `id`, and both are peer-scoped in the wire. NEITHER
+ *    declares `scoped_by` today: `makeChildPkCols()` inherits
  *    a parent's key onto every child, so declaring the scope on either widens
- *    the PRIMARY KEY of all of its children (30 and 4 respectively) at once —
+ *    the PRIMARY KEY of all of the tables resolved beneath it (30 and 5
+ *    respectively) at once —
  *    columns that live in migrations, which this lane does not own. Measured, a
- *    declaration on `tf_stars_subscriptions` made all four children emit
- *    "column 'peer_id' is not in the shipped DDL — field not modelled, skipped",
+ *    declaration on `tf_stars_subscriptions` made all FIVE tables resolved
+ *    beneath it emit "column 'peer_id' is not in the shipped DDL — field not
+ *    modelled, skipped" — TEN clues, two per table,
  *    and since Task 1.2 made `unmappedClues` fail a run, `teleframe:ingest:gate`
  *    and backfill then FAIL for any account carrying a `payments.starsStatus`.
  *    Task 2.2's Phase A adds the children's columns FIRST, then widens the
@@ -47,6 +50,26 @@ use PHPUnit\Framework\TestCase;
  *    pins the exempt set so a new offender turns red, and
  *    `tests/Schema/StarSubscriptionKeyingLeavesNoModellingGapTest.php` is the
  *    gate that would catch the same edit again.
+ *
+ * ## THE TWO COUNTS USE DIFFERENT BASES — read the basis next to the number
+ *
+ * The two numbers in this class are NOT the same measurement, and a reader
+ * cannot tell that from either one alone:
+ *
+ *  | number | basis | what it counts |
+ *  |---|---|---|
+ *  | 2 of 36 | the JSON FILE, 36 entries | peer-scoped + undeclared, as authored |
+ *  | 3 of 37 | the LOADED catalog, 37 entries | the same predicate, after load |
+ *
+ * Both MEASURED 2026-10-03 (round 2) by running the predicate over each basis.
+ * The extra entry is `tf_messages_service`, which `MirrorCtorSplitter` DERIVES
+ * from `tf_messages` on every load and never appears in the JSON — so it is a
+ * real entry with the same shape, not a third offender, and the exempt-set pin
+ * at `test_the_child_bearing_exempt_set_is_exactly_the_measured_one` lists
+ * three because it runs against the loaded catalog. That pin also filters on
+ * `children !== []`, which every one of the three has; the predicate above
+ * (peer pair + undeclared, with or without children) is what yields 2-of-36 and
+ * 3-of-37.
  *  - `tf_forum_topics` and `tf_stars_transactions` ALSO carry a ctor param
  *    named `peer`, and are DELIBERATELY not required to declare a scope --
  *    `forumTopic.peer` is the topic AUTHOR, not the forum (NF5 plan priority 6),
@@ -339,6 +362,12 @@ final class MirrorScopedKeyDeclarationTest extends TestCase
      * `tf_messages_service` appears alongside `tf_messages` because
      * `MirrorCtorSplitter` DERIVES it from `tf_messages` on every load, so it
      * is a real entry with the same shape, not a third offender.
+     *
+     * THE BASIS OF THE NUMBER BELOW: this test walks the LOADED catalog, so its
+     * set is "3 of the 37 loaded entries" — the class docblock's "2 of 36" is
+     * the same predicate over the JSON FILE, which has 36 and never names
+     * `tf_messages_service`. Both MEASURED 2026-10-03 (round 2); neither count
+     * is an estimate and neither is interchangeable with the other.
      */
     public function test_the_child_bearing_exempt_set_is_exactly_the_measured_one(): void
     {

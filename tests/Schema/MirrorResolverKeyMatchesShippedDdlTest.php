@@ -173,9 +173,12 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
      * useful property is not "zero divergence today" but that a divergence
      * cannot appear unremarked. A NEW name means some entry started resolving a
      * key its shipped primary() does not carry — the exact failure Task 2.1
-     * round 1 measured on `tf_stars_subscriptions`, whose four CHILD tables
-     * inherited the widened key and emitted "column 'peer_id' is not in the
-     * shipped DDL — field not modelled, skipped". A MISSING name is not
+     * round 1 measured on `tf_stars_subscriptions`: declaring its scope widened
+     * the key of all FIVE tables `MirrorTableResolver` resolves beneath it (four
+     * `children` entries plus the BASE field `pricing`, whose `FK→` shape
+     * decomposes into a table as well), and each emitted both "column 'peer_id'
+     * is not in the shipped DDL — field not modelled, skipped" and the same for
+     * `peer_type` — TEN clues, two per table. A MISSING name is not
      * possible while the set is empty; a Task 2.2 that widens a parent key and
      * its children in one migration adds nothing here, which is the point.
      *
@@ -183,9 +186,9 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
      * is peer-scoped for real (`starsSubscription.peer` is a whole nested
      * `Peer`, so `id` alone is not an identity across peers), but `makeChildPkCols()`
      * copies a parent's key onto every child, so declaring the scope widened the
-     * PRIMARY KEY of all four children at once — columns that live in migrations
-     * this lane does not own. Task 2.2's Phase A adds them to the children
-     * FIRST, then widens the parent "in one migration".
+     * PRIMARY KEY of all five tables resolved beneath it at once — columns that
+     * live in migrations this lane does not own. Task 2.2's Phase A adds them to
+     * the children FIRST, then widens the parent "in one migration".
      *
      * `tf_messages` must not be added here either, for the same reason with 30
      * children. `MirrorCatalog`'s gate exempts entries whose key is inherited by
@@ -214,10 +217,18 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
                 continue;
             }
 
-            // See SCOPE_AWAITING_MIGRATION: the resolver half of the exempted
-            // table is already correct (Task 2.1 declared the scope); the
-            // migration half is Task 2.2's file. The list is asserted in full
-            // below so the set cannot quietly grow.
+            // See SCOPE_AWAITING_MIGRATION. The set is EMPTY today: nothing in
+            // the shipped catalog declares `scoped_by`, so this skip currently
+            // matches nothing and the comparison below is unconditional. That
+            // is the honest state, not an omission — the declaration was tried
+            // and reverted in round 1 as a proven regression. A name belongs
+            // here only because the ENCLOSING-scope declaration is correct on
+            // the resolver side while the migration lags: a table's children's
+            // columns and PRIMARY KEYS are Task 2.2's to add, atomically with
+            // the parent that `makeChildPkCols()` would widen. Naming the
+            // table is what keeps that divergence VISIBLE instead of silent —
+            // an unnamed divergence would just be a red test and a revert. The
+            // set is asserted in full below so it cannot quietly grow.
             if (in_array($table->tfName, self::SCOPE_AWAITING_MIGRATION, true)) {
                 continue;
             }
@@ -274,8 +285,9 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
             $awaiting,
             'the set of tables whose resolver key disagrees with its shipped primary() has changed. '
             .'A NEW entry means a catalog edit widened a key past the DDL — measured 2026-10-03, '
-            ."declaring scoped_by on 'tf_stars_subscriptions' made all four of its CHILD tables emit "
-            ."'column not in the shipped DDL' clues, because makeChildPkCols() inherits the parent key. "
+            ."declaring scoped_by on 'tf_stars_subscriptions' made all FIVE of the tables resolved "
+            ."beneath it emit 'column not in the shipped DDL' clues (ten clues, two per table), "
+            .'because makeChildPkCols() inherits the parent key. '
             .'Name it here only if the divergence is intentional and Task 2.2 owns the migration.',
         );
     }
