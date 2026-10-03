@@ -46,17 +46,41 @@ namespace MeRezaRezaei\Teleframe\Schema\Mirror;
  * load — the parent type must exist and at least one of its constructors must
  * carry that field with exactly this table's TL type — so a declaration can
  * never paper over a field the payload cannot carry.
+ *
+ * `$scopedBy` (added 2026-10-03) is the DECLARED ENCLOSING SCOPE, and it
+ * exists because `key` states a whole identity and could not express the one
+ * shape that is both the most common and the most damaging: an `id` that is
+ * only unique INSIDE a scope. Telegram numbers messages PER CHAT, so
+ * `(account_id, id)` is not an identity at all — but the column is named `id`,
+ * and `deriveKeyColumns()` rule 1 reads `base[0]` by NAME and "never asks what
+ * scope Telegram scopes it to". `scoped_by` is that question, answered in the
+ * data: a list of BASE COLUMN NAMES forming the enclosing scope, resolved by
+ * the same rule `$key` is. When set, `deriveKeyColumns()` returns
+ * `[...$scopedBy, ...$naturalKey]`, which also stops the fabrication branch
+ * from firing.
+ *
+ * It is deliberately a separate field rather than an extension of `key`:
+ * `key` REPLACES the derivation and is validated against the constructor,
+ * while `scoped_by` PREFIXES a derived key and is validated against `base`. An
+ * entry that has both has said two things, and `key` — the whole identity —
+ * wins, so `scoped_by` is then redundant rather than contradictory.
+ *
+ * MEASURED on the shipped catalog 2026-10-03: 2 of 36 entries needed it —
+ * `tf_messages` (base field `peer_id`) and `tf_stars_subscriptions` (base field
+ * `peer`). Both shipped a bare `id` key while declaring the curated peer-pair
+ * shape `peer_type TINYINT + peer_id BIGINT` in the very next base field.
  */
 final class MirrorTableEntry
 {
     /**
-     * @param list<string> $ctors
-     * @param list<array{string,string}> $base
-     * @param list<string> $bools
-     * @param list<array{string,string}> $children
-     * @param list<string>|null $key explicit PK columns; null = derive from `base[0]` by name
-     * @param array<string,string>|null $keyFrom key column => dot-path into the payload that SUPPLIES it
-     * @param list<array{parentLabel:string,field:string,ctor?:string,type?:string,context:list<string>}>|null $sources declared nested sources
+     * @param  list<string>  $ctors
+     * @param  list<array{string,string}>  $base
+     * @param  list<string>  $bools
+     * @param  list<array{string,string}>  $children
+     * @param  list<string>|null  $key  explicit PK columns; null = derive from `base[0]` by name
+     * @param  list<string>|null  $scopedBy  base column names forming the enclosing scope; prefixes the derived key
+     * @param  array<string,string>|null  $keyFrom  key column => dot-path into the payload that SUPPLIES it
+     * @param  list<array{parentLabel:string,field:string,ctor?:string,type?:string,context:list<string>}>|null  $sources  declared nested sources
      */
     public function __construct(
         public readonly string $tfName,
@@ -66,6 +90,7 @@ final class MirrorTableEntry
         public readonly array $bools,
         public readonly array $children,
         public readonly ?array $key = null,
+        public readonly ?array $scopedBy = null,
         public readonly ?array $keyFrom = null,
         public readonly ?array $sources = null,
     ) {}

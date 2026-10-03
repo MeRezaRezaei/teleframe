@@ -64,6 +64,83 @@ final class MirrorCatalog
     }
 
     /**
+     * The base field, AFTER `base[0]`, that declares an enclosing peer scope —
+     * i.e. whose shape expands into peer-FLAGGED columns (the curated
+     * `peer_type TINYINT + peer_id BIGINT` pair).
+     *
+     * Detected by decomposing the declared shape and reading the resulting
+     * column flags rather than by matching the shape STRING, so the catalog
+     * convention cannot drift out from under the gate.
+     */
+    private function declaredPeerScopeField(MirrorTableEntry $e): ?string
+    {
+        foreach ($e->base as $index => [$name, $shape]) {
+            if ($index === 0) {
+                // base[0] IS the key by the catalog's own invariant; the peer
+                // branch of the derivation already reads it.
+                continue;
+            }
+            $resolved = MirrorFieldDecomposer::fromShape($shape, $name);
+            if ($resolved === null) {
+                continue;
+            }
+            foreach ($resolved as $column) {
+                if ($column->peer) {
+                    return $name;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The base field whose shape expands into this column, or null when no
+     * declared shape produces it.
+     *
+     * A `scoped_by` column is very often NOT a base column NAME: the curated
+     * peer pair is declared once as `["peer_id","peer_type TINYINT + peer_id
+     * BIGINT"]` and expands to `peer_type` + `peer_id`, so `peer_type` has no
+     * base name of its own while being perfectly fillable (it is the type half
+     * `MirrorFactDecomposer::fillPeerHalf()` writes). Validating against base
+     * NAMES alone would refuse the only scope the curated dial actually uses.
+     */
+    private function baseFieldProducing(MirrorTableEntry $e, string $col): ?string
+    {
+        foreach ($e->base as [$name, $shape]) {
+            foreach (MirrorFieldDecomposer::fromShape($shape, $name) ?? [] as $produced) {
+                if ($produced->name === $col) {
+                    return $name;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The entry's OWN constructors that carry a param under this name, for an
+     * error message an engineer can act on without reading the resolver.
+     *
+     * @return list<string>
+     */
+    private function ctorsCarrying(MirrorTableEntry $e, string $field): array
+    {
+        $type = $this->schemes[$e->tlType] ?? null;
+        if ($type === null) {
+            return [];
+        }
+        $carriers = [];
+        foreach ($type->constructors() as $ctor) {
+            if (isset($ctor->params()[$field])) {
+                $carriers[] = $ctor->name;
+            }
+        }
+
+        return $carriers;
+    }
+
+    /**
      * Assert an expressed key derivation is a path the wire actually carries.
      *
      * Two shapes are derivable, and only two:
@@ -206,6 +283,9 @@ final class MirrorCatalog
                 // Optional explicit PK (Cycle 31, second finding). Absent on
                 // every pre-existing entry, so the historical derivation stands.
                 isset($e['key']) ? array_values(array_map('strval', (array) $e['key'])) : null,
+                // Optional declared enclosing scope: base column names that
+                // prefix the derived key (2026-10-03).
+                isset($e['scoped_by']) ? array_values(array_map('strval', (array) $e['scoped_by'])) : null,
                 // Optional expressed key derivation: key column => payload
                 // dot-path that supplies it (2026-09-29).
                 isset($e['keyFrom']) ? array_map('strval', (array) $e['keyFrom']) : null,
@@ -318,6 +398,29 @@ final class MirrorCatalog
             }
         }
 
+        // A declared `scoped_by` must name columns the decomposer can actually
+        // FILL, by the same honesty rule `key` obeys one arm above. A scope the
+        // payload cannot supply is the fabrication this field exists to end, in
+        // a new shape: without this arm an author could silence the gate below
+        // with columns no row will ever carry.
+        foreach ($e->scopedBy ?? [] as $col) {
+            if (in_array($col, array_column($e->base, 0), true)) {
+                continue;
+            }
+            if ($this->baseFieldProducing($e, $col) !== null) {
+                continue;
+            }
+            if ($this->isCtorParam($e, $col) || isset($e->keyFrom[$col])) {
+                continue;
+            }
+            throw new MirrorSchemaException(
+                "{$e->tfName}: scoped_by '{$col}' is neither a base column nor a parameter of any "
+                ."constructor of {$e->tlType} — the write path can never fill it"
+            );
+        }
+
+        $this->assertScopeDeclared($e);
+
         // Every derivation must target a declared key column, and its path
         // must be resolvable against the TL scheme: `param`, or
         // `fkField.param` where the field is declared `FK→Type` and `param` is
@@ -345,6 +448,88 @@ final class MirrorCatalog
                 }
             }
         }
+    }
+
+    /**
+     * THE SCOPE GATE — the load-time failure that stops the next regeneration
+     * from re-creating a wrong key.
+     *
+     * The name heuristic's rule 1 trusts `base[0] = id` and "never asks what
+     * scope Telegram scopes it to". When an entry ALSO declares an enclosing
+     * peer scope in a later base field, the scope is not hidden in the protocol
+     * — it is written down in the entry, two fields below the identity, and the
+     * derivation still ignores it. Telegram numbers messages PER CHAT, so a bare
+     * `id` key is not an identity: two chats both hold a message numbered 1 and
+     * they collide on the account's own primary key.
+     *
+     * Failing at LOAD is the point. Left alone, the next `teleframe:regenerate`
+     * re-derives the bare `id` and the wrong key returns, however carefully the
+     * migrations were patched — which is exactly why this facility has to exist
+     * BEFORE the migrations are widened.
+     *
+     * ## WHY THE TRIGGER IS THE DECLARED SHAPE, NOT A CTOR PARAM NAMED `peer`
+     *
+     * Measured on the shipped catalog 2026-10-03: four entries have
+     * `base[0] = id` and a constructor carrying a `peer`-ish param, and only
+     * TWO are peer-scoped. `tf_forum_topics`'s `forumTopic.peer` is the topic
+     * AUTHOR rather than the forum (NF5 plan priority 6), and
+     * `StarsTransaction.peer` is an `FK→StarsTransactionPeer` child table. A
+     * ctor-param predicate would demand a `scoped_by` from both, and the only
+     * value either could honestly give does not exist — so the gate would push
+     * the dial toward a lie to satisfy itself. Keying on the declared
+     * `peer_type TINYINT + peer_id BIGINT` BASE SHAPE is derivable from the
+     * entry alone and is always resolvable into a real `scoped_by`.
+     */
+    private function assertScopeDeclared(MirrorTableEntry $e): void
+    {
+        // An explicit `key` states the WHOLE identity — scope included — so
+        // there is nothing left to declare. Same exemption `keyFrom` needs:
+        // a derivation is an expressed route to the scope column.
+        if ($e->key !== null || $e->scopedBy !== null) {
+            return;
+        }
+
+        $first = $e->base[0] ?? null;
+        if ($first === null || $first[0] !== 'id') {
+            return;
+        }
+
+        $scopeField = $this->declaredPeerScopeField($e);
+        if ($scopeField === null) {
+            return;
+        }
+
+        // A key is INHERITED by every child table (`makeChildPkCols()` copies
+        // the parent's key columns onto each one), so declaring a scope here is
+        // not one table's change: it widens every child's PRIMARY KEY as well,
+        // and no catalog edit can move those columns atomically with the
+        // parent's because they live in migrations this layer does not own.
+        //
+        // Measured 2026-10-03 on `tf_messages`, whose 30 children make exactly
+        // that a broken intermediate state: declaring `scoped_by` there widened
+        // every child's PK to include a `peer_id` column the shipped child DDL
+        // does not have, the writer emitted "column 'peer_id' is not in the
+        // shipped DDL — field not modelled, skipped" per child, and because the
+        // ingest GATE treats a modelling-gap clue as a run failure the baseline
+        // went from 596 green to 24 red. The declaration is correct and Task 2.2
+        // owns it (its Phase A adds the columns to the ~29 children FIRST, then
+        // widens the parent — "in one migration"). Forcing it here would
+        // manufacture that broken state and then forbid fixing it.
+        if ($e->children !== []) {
+            return;
+        }
+
+        $carriers = $this->ctorsCarrying($e, $scopeField);
+        $carriedBy = $carriers === [] ? 'no constructor of '.$e->tlType : "'".implode("', '", $carriers)."'";
+
+        throw new MirrorSchemaException(
+            "{$e->tfName}: base[0] 'id' ignores the enclosing scope its own base declares — "
+            ."base field '{$scopeField}' expands into the peer pair "
+            ."(peer_type TINYINT + peer_id BIGINT) and is carried by {$carriedBy}, so 'id' is only "
+            .'unique inside that scope. Declare '
+            .'"scoped_by":["peer_type","peer_id"] (or an explicit "key" stating the whole identity); '
+            .'deriving the key from base[0] alone re-creates a key that collides across peers.'
+        );
     }
 
     /**

@@ -159,6 +159,45 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
         'tf_todo_lists' => ['todo_list_id'],
     ];
 
+    /**
+     * Tables whose RESOLVER key is correct and whose SHIPPED DDL is not yet —
+     * a named, dated, one-entry divergence between two artifacts this plan
+     * fixes in sequence.
+     *
+     * Added 2026-10-03 by Task 2.1. `tf_stars_subscriptions` now declares
+     * `scoped_by: ["peer_type","peer_id"]`
+     * (`src/Schema/schema/mirror-catalog.json`), so `deriveKeyColumns()` returns
+     * the real identity — the wire carries `StarsSubscription.peer` as a whole
+     * nested Peer, and `id` alone is not an identity across peers. The shipped
+     * `primary(['account_id','id'])` is what Task 2.2 widens, in a migration
+     * this lane is forbidden to touch. Its four children inherit the widened
+     * key, so Task 2.2's Phase A applies here too.
+     *
+     * `tf_messages` is NOT on this list and must not be added to it. It is the
+     * same defect with 30 children, and declaring the scope there is only safe
+     * atomically with the children's migrations — measured, see
+     * `MirrorCatalog::assertScopeDeclared()`. `MirrorCatalog`'s gate exempts
+     * entries whose key is inherited by children for exactly that reason, so
+     * `tf_messages` still resolves to the bare `id` and stays consistent with its
+     * shipped DDL until Task 2.2 moves both in one migration.
+     *
+     * The set is pinned rather than the skip deleted, because the useful
+     * property is not "zero divergence" today — it is that the divergence is
+     * exactly this table and no second can join it unremarked. A SECOND name
+     * means a new undeclared scope slipped through the load gate; a MISSING
+     * name means Task 2.2 landed and this constant should be deleted.
+     *
+     * Distinct from `CONTEXT_KEY_TABLES` (key fillable, PK needs context
+     * propagation through the write path) and from
+     * `UNPLACEABLE_KEY_TABLES` (key column absent from the payload): here the
+     * resolver emits a key the payload DOES carry, and only the migration lags.
+     *
+     * @var list<string>
+     */
+    private const SCOPE_AWAITING_MIGRATION = [
+        'tf_stars_subscriptions',
+    ];
+
     public function test_every_catalog_table_ships_the_key_the_resolver_writes(): void
     {
         [$catalog, $resolver] = $this->pipeline();
@@ -167,6 +206,14 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
         $mismatched = [];
         foreach ($resolver->resolveAll($catalog->tableNames()) as $table) {
             if (in_array($table->tfName, self::CONTEXT_KEY_TABLES, true)) {
+                continue;
+            }
+
+            // See SCOPE_AWAITING_MIGRATION: the resolver half of these three is
+            // already correct (Task 2.1 declared the scope); the migration half
+            // is Task 2.2's file. The list is asserted in full below so the set
+            // cannot quietly grow.
+            if (in_array($table->tfName, self::SCOPE_AWAITING_MIGRATION, true)) {
                 continue;
             }
 
@@ -183,6 +230,41 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
             $mismatched,
             'catalog table(s) ship a primary key that is not the one MirrorTableResolver writes: '
             .json_encode($mismatched),
+        );
+    }
+
+    /**
+     * The counterpart to the skip above: the three exempted tables must be
+     * exempted for the MEASURED reason and no other. If Task 2.2 widens their
+     * migrations this test fails with a message that says to delete the
+     * constant, rather than the skip quietly becoming a permanent blind spot.
+     */
+    public function test_the_scope_awaiting_migration_set_is_exactly_the_measured_one(): void
+    {
+        [$catalog, $resolver] = $this->pipeline();
+        $shipped = $this->shippedPrimaryKeys();
+
+        $awaiting = [];
+        foreach ($resolver->resolveAll($catalog->tableNames()) as $table) {
+            if (in_array($table->tfName, self::CONTEXT_KEY_TABLES, true)) {
+                continue;
+            }
+            if ($this->expectedKey($table) === ($shipped[$table->tfName] ?? null)) {
+                continue;
+            }
+            $awaiting[] = $table->tfName;
+        }
+        sort($awaiting);
+
+        $expected = self::SCOPE_AWAITING_MIGRATION;
+        sort($expected);
+
+        self::assertSame(
+            $expected,
+            $awaiting,
+            'the set of tables whose resolver key is correct but whose shipped PK is not has changed. '
+            .'A NEW entry means a table declares a scope its migration has not caught up with. '
+            .'A MISSING entry means Task 2.2 widened that migration — delete SCOPE_AWAITING_MIGRATION.',
         );
     }
 

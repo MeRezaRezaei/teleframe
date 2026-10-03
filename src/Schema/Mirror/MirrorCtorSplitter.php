@@ -16,7 +16,9 @@ use MeRezaRezaei\Teleframe\Schema\Generator\Model\TlScheme;
 final class MirrorCtorSplitter
 {
     private const MESSAGE_TYPE = 'Message';
+
     private const SPLIT_CTOR = 'messageService';
+
     private const TARGET = 'tf_messages_service';
 
     public function __construct(private readonly TlScheme $scheme) {}
@@ -25,7 +27,7 @@ final class MirrorCtorSplitter
     public function apply(array $catalog): array
     {
         $src = $this->ctor();
-        if ($src === null || !isset($catalog['tf_messages'])) {
+        if ($src === null || ! isset($catalog['tf_messages'])) {
             return $catalog;
         }
 
@@ -65,13 +67,66 @@ final class MirrorCtorSplitter
                 || in_array($name, $baseNames, true)) {
                 continue;
             }
-            $service['children'][] = [$name, 'FK→' . $param->baseType()];
+            $service['children'][] = [$name, 'FK→'.$param->baseType()];
         }
 
         $out[self::TARGET] = $service;
         $out['tf_messages']['ctors'] = array_values(array_filter($parent['ctors'], fn (string $c) => $c !== self::SPLIT_CTOR));
 
+        // The declared scope travels with the mechanical split (see
+        // inheritedScopedBy()): tf_messages_service is derived from
+        // tf_messages, so a scope declared on the parent and dropped here would
+        // leave the derived table keyed on a bare `id`.
+        $inherited = $this->inheritedScopedBy($parent, $service['base']);
+        if ($inherited !== null) {
+            $out[self::TARGET]['scoped_by'] = $inherited;
+        }
+
         return $out;
+    }
+
+    /**
+     * The declared `scoped_by` the split entry inherits, or null.
+     *
+     * The split re-derives `tf_messages_service` MECHANICALLY from
+     * `tf_messages`, so a scope declared on the parent must travel with it or
+     * the derived table silently re-derives the narrow bare-`id` key the parent
+     * just declared against — the same defect one file over, re-created by the
+     * generator, which is what `scoped_by` exists to prevent.
+     *
+     * Only the columns whose SOURCE base field survived the ctor filter are
+     * inherited: a `messageService` does not carry every `message` base field,
+     * and a scope column nothing fills is the fabrication all over again.
+     * Returns null when nothing survives, so the entry simply declares no scope
+     * (an empty list would be an error, and `scoped_by: []` must not be
+     * mistaken for "declared").
+     *
+     * @param  list<array{string,string}>  $serviceBase  the split entry's own base
+     * @param  array<string,array>  $parent
+     * @return list<string>|null
+     */
+    private function inheritedScopedBy(array $parent, array $serviceBase): ?array
+    {
+        if (! isset($parent['scoped_by'])) {
+            return null;
+        }
+
+        $serviceFields = array_column($serviceBase, 0);
+        $kept = [];
+        foreach ((array) $parent['scoped_by'] as $column) {
+            foreach ($parent['base'] as [$name, $shape]) {
+                if (! in_array($name, $serviceFields, true)) {
+                    continue;
+                }
+                foreach (MirrorFieldDecomposer::fromShape($shape, $name) ?? [] as $produced) {
+                    if ($produced->name === $column) {
+                        $kept[] = $column;
+                    }
+                }
+            }
+        }
+
+        return array_values(array_unique($kept)) === [] ? null : array_values(array_unique($kept));
     }
 
     private function ctor(): ?TlConstructor
@@ -80,6 +135,7 @@ final class MirrorCtorSplitter
         if ($msg === null) {
             return null;
         }
+
         return $msg->constructors()[self::SPLIT_CTOR] ?? null;
     }
 }

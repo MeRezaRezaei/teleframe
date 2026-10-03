@@ -51,6 +51,7 @@ final class MirrorTableResolver
         foreach ($parentTfNames as $tfName) {
             $parents[] = $this->resolveTable($tfName);
         }
+
         return $parents;
     }
 
@@ -115,15 +116,16 @@ final class MirrorTableResolver
             booleanColumns: $this->findBoolCols($columns),
         );
         $this->tables[$tfName] = $table;
+
         return $table;
     }
 
     /**
      * Derive key column names from a catalog entry's base shape.
      *
-     * The FIRST base column decides the scope (mirrors the catalog's own
-     * invariant: base[0] is 'id' or 'peer'):
-     *  1. base[0] = 'id'     → ['id'] (tf_messages, tf_users, tf_todo_items, ...)
+     * The FIRST base column decides the natural key (mirrors the catalog's own
+     * invariant: base[0] is the table's identity):
+     *  1. base[0] = 'id'     → ['id'] (tf_users, tf_chats, tf_todo_items, ...)
      *  2. base[0] = 'peer'   → the expanded peer discriminator columns
      *     (peer_type/peer_id — tf_dialogs, tf_folders, tf_saved_dialogs).
      *  3. base[0] ends in '_id' → the entry's natural key, used directly
@@ -131,9 +133,28 @@ final class MirrorTableResolver
      *     tf_channel_participants.user_id).
      *  4. Any other base[0]   → no self-identifying natural key (structural
      *     stores like tf_todo_lists whose real identity is contextual):
-     *     synthetic `{singular}_id` from the table name.
-     *  5. Empty base          → synthetic `{singular}_id` (tf_message_medias,
-     *     tf_message_entities — union stores keyed by context, see spec §41).
+     *     synthetic `{singular}_id` from the table name. UNCHANGED — see
+     *     `deriveNaturalKey()` for the measurement that rejected the obvious
+     *     "just use base[0]" alternative.
+     *  5. Empty base          → THROWS. There is nothing at all to fall back
+     *     on, so the historical `{singular}_id` was a column invented from the
+     *     TABLE NAME — put in the DDL, filled by no payload, and left to fail
+     *     (or land on a default) far downstream of the catalog edit that caused
+     *     it. MEASURED on the shipped catalog 2026-10-03: this branch is
+     *     reached by NO shipped entry — both entries with an empty base
+     *     (tf_bot_infos, tf_message_medias) already declare an explicit `key` —
+     *     so the throw is armed and silent today.
+     *
+     * ## WHAT THE HEURISTIC STILL CANNOT SEE, AND `scoped_by` EXISTS FOR IT
+     *
+     * Rule 1 trusts the NAME `id` and never asks what scope Telegram scopes it
+     * to. Telegram numbers messages PER CHAT, so `(account_id, id)` is not an
+     * identity — and no rule here can recover the peer from a column name. A
+     * DECLARED `scoped_by` sits ABOVE all of them, because being able to see
+     * the scope is precisely what the heuristic cannot do.
+     *
+     * @throws MirrorSchemaException
+     *                               when the entry has no discoverable identity and declares none.
      */
     private function deriveKeyColumns(MirrorTableEntry $entry): array
     {
@@ -141,12 +162,31 @@ final class MirrorTableResolver
         // finding). The catalog's own invariant calls `base[0]` the table's
         // identity regardless of its NAME, so a curated table keyed on a real
         // but un-named identity (`link`, `title`) cannot be recovered by the
-        // name heuristic below — it would fabricate `{singular}_id`, a column
-        // the payload can never fill.
+        // name heuristic below — it would fall through to a name the entry does
+        // not even declare, a column the payload can never fill.
         if ($entry->key !== null) {
             return $entry->key;
         }
 
+        // A declared enclosing scope PREFIXES the derived key, and it must sit
+        // above the name heuristic: the heuristic's whole failure is that it
+        // cannot see the scope. With `scoped_by` set, rule 5 below is
+        // unreachable — a base with no `base[0]` is still scoped, so the scope
+        // IS the identity and no fabrication is involved.
+        if ($entry->scopedBy !== null) {
+            return [...$entry->scopedBy, ...$this->deriveNaturalKey($entry)];
+        }
+
+        return $this->deriveNaturalKey($entry);
+    }
+
+    /**
+     * Rules 1-5: the COLUMN-NAME derivation, with no scope awareness.
+     *
+     * @return list<string>
+     */
+    private function deriveNaturalKey(MirrorTableEntry $entry): array
+    {
         if ($entry->base !== []) {
             $first = $entry->base[0];
             if ($first[0] === 'id' || $first[0] === 'peer') {
@@ -156,6 +196,7 @@ final class MirrorTableResolver
                         return array_map(static fn (MirrorColumn $c) => $c->name, $expanded);
                     }
                 }
+
                 return [$first[0]];
             }
             // T5e: a non-generic `*_id` base field (shortcut_id, bot_id, user_id)
@@ -164,9 +205,41 @@ final class MirrorTableResolver
             if (str_ends_with($first[0], '_id')) {
                 return [$first[0]];
             }
+
+            // Rule 4: NO self-identifying natural key. The entry's `base[0]` is
+            // a structural/contextual field, not an identity — `tf_todo_lists`
+            // opens with `title`, `tf_reactions` with `emoticon` — and its real
+            // identity is the ENCLOSING message plus a position. The historical
+            // derivation synthesised `{singular}_id` here, and that is KEPT, for
+            // a measured reason: 2026-10-03, replacing it with the declared
+            // `base[0]` was tried and REJECTED against the shipped DDL, because
+            // every such column is FILLABLE (they are real base columns) and so
+            // it would pass the fillability oracle while being a worse key —
+            // `tf_reactions` would collapse `reactionEmpty` and `reactionPaid`
+            // onto one `emoticon NOT NULL` row. A loud drop degrades to a clue;
+            // a fillable wrong key corrupts silently. The honest fix is a real
+            // key, which is Task 2.2 (`tf_todo_lists`) and Task 3.x (the
+            // vector-fed union stores) — not a different fabrication.
+            $raw = $this->singularizeParentTf($entry->tfName);
+
+            return ["{$raw}_id"];
         }
-        $raw = $this->singularizeParentTf($entry->tfName);
-        return ["{$raw}_id"];
+
+        // Rule 5: FABRICATE → THROW (2026-10-03).
+        //
+        // The old return was `["{$this->singularizeParentTf($tfName)}_id"]`, and
+        // it is the reason `singularizeParentTf()` is still here: it invented a
+        // column no payload can carry, put it in the DDL, and left the row to
+        // fail (or, where the DDL has a default, to land on the default) far
+        // downstream of the catalog edit that caused it. A table with no
+        // discoverable identity and no declaration is a catalog bug, and it is
+        // now a loud one — naming the two things that would fix it.
+        throw new MirrorSchemaException(
+            "{$entry->tfName}: base is empty and no 'key' or 'scoped_by' is declared, so there is no "
+            ."identity to derive — the heuristic used to invent '{$this->singularizeParentTf($entry->tfName)}_id' here, "
+            .'a column no '.$entry->tlType.' payload carries. Declare "key" (the columns the shipped DDL keys on, '
+            .'with "keyFrom" saying where each value comes from) or "scoped_by" (the enclosing scope).'
+        );
     }
 
     /** True when the shape's expanded column names already exist among the key columns. */
@@ -181,6 +254,7 @@ final class MirrorTableResolver
                 return true;
             }
         }
+
         return false;
     }
 
@@ -199,22 +273,24 @@ final class MirrorTableResolver
         $suffixes = ['_medias' => '_media', '_actions' => '_action', '_entities' => '_entity'];
         foreach ($suffixes as $from => $to) {
             if (str_ends_with($raw, $from)) {
-                return substr($raw, 0, -strlen($from)) . $to;
+                return substr($raw, 0, -strlen($from)).$to;
             }
         }
         if (str_ends_with($raw, 's') && strlen($raw) > 1) {
             return substr($raw, 0, -1);
         }
+
         return $raw;
     }
 
     /**
-     * @param list<string> $parentKeyCols
+     * @param  list<string>  $parentKeyCols
      */
     private function resolveChildField(string $parentTf, string $fieldName, string $shape, array $parentKeyCols): ?MirrorTable
     {
         if (str_starts_with($shape, 'FK→')) {
             $targetType = substr($shape, 5);
+
             return $this->resolveFkTarget($parentTf, $fieldName, $targetType, $parentKeyCols);
         }
         if ($shape === '1:N child') {
@@ -228,6 +304,7 @@ final class MirrorTableResolver
         }
         $columns = $this->makeChildPkCols($parentKeyCols);
         $columns = array_merge($columns, $resolved);
+
         return $this->makeChildTable($childTfName, $parentKeyCols, $columns, parentTf: $parentTf);
     }
 
@@ -235,8 +312,9 @@ final class MirrorTableResolver
      * Resolve a child field and append it to the parent's child list, skipping
      * duplicates (same tfName = same parent+field already materialized).
      *
-     * @param list<string> $parentKeyCols
-     * @param list<MirrorTable> $children
+     * @param  list<string>  $parentKeyCols
+     * @param  list<MirrorTable>  $children
+     *
      * @param-out list<MirrorTable> $children
      */
     private function appendChild(string $parentTf, string $fieldName, string $shape, array $parentKeyCols, array &$children): void
@@ -248,7 +326,7 @@ final class MirrorTableResolver
     }
 
     /**
-     * @param list<string> $parentKeyCols
+     * @param  list<string>  $parentKeyCols
      */
     private function resolveFkTarget(string $parentTf, string $fieldName, string $targetType, array $parentKeyCols): ?MirrorTable
     {
@@ -279,7 +357,7 @@ final class MirrorTableResolver
     /**
      * Resolve a 1:N vector child field from the TL scheme.
      *
-     * @param list<string> $parentKeyCols
+     * @param  list<string>  $parentKeyCols
      */
     private function resolveVectorChild(string $parentTf, string $fieldName, array $parentKeyCols): ?MirrorTable
     {
@@ -290,6 +368,7 @@ final class MirrorTableResolver
         if ($tlType === null) {
             return null;
         }
+
         return $this->resolveVectorFromType($tlType, $parentTf, $fieldName, $parentKeyCols);
     }
 
@@ -300,7 +379,7 @@ final class MirrorTableResolver
      * elements (Vector<long>, Vector<string>, ...) become a positioned child
      * holding a single `value` column so no element data is dropped.
      *
-     * @param list<string> $parentKeyCols
+     * @param  list<string>  $parentKeyCols
      */
     private function resolveVectorFromType(TlType $parentTlType, string $parentTf, string $fieldName, array $parentKeyCols): ?MirrorTable
     {
@@ -317,27 +396,30 @@ final class MirrorTableResolver
                 $columns[] = new MirrorColumn('position', MirrorColumnType::TinyInt);
                 $columns[] = (new MirrorColumn('value_type', MirrorColumnType::TinyInt, peer: true));
                 $columns[] = (new MirrorColumn('value_id', MirrorColumnType::BigInt, peer: true));
+
                 return $this->makeChildTable($childTfName, $parentKeyCols, $columns, positioned: true, parentTf: $parentTf);
             }
             // Scalar vector → positioned child with one `value` column.
             $columns = $this->makeChildPkCols($parentKeyCols);
             $columns[] = new MirrorColumn('position', MirrorColumnType::TinyInt);
             $columns[] = $this->scalarValueColumn($elementType);
+
             return $this->makeChildTable($childTfName, $parentKeyCols, $columns, positioned: true, parentTf: $parentTf);
         }
+
         return $this->unionDecompose($childTfName, $elementTlType, $parentKeyCols, $parentTf, positioned: true, allowInputCtor: $this->catalog->has($parentTf));
     }
 
     private function scalarValueColumn(string $elementType): MirrorColumn
     {
         return match ($elementType) {
-            'int'     => new MirrorColumn('value', MirrorColumnType::Integer),
-            'long'    => new MirrorColumn('value', MirrorColumnType::BigInt),
-            'double'  => new MirrorColumn('value', MirrorColumnType::Double),
+            'int' => new MirrorColumn('value', MirrorColumnType::Integer),
+            'long' => new MirrorColumn('value', MirrorColumnType::BigInt),
+            'double' => new MirrorColumn('value', MirrorColumnType::Double),
             'bool', 'True' => new MirrorColumn('value', MirrorColumnType::Boolean),
-            'string'  => new MirrorColumn('value', MirrorColumnType::String),
-            'bytes'   => new MirrorColumn('value', MirrorColumnType::String, hex: true),
-            default   => new MirrorColumn('value', MirrorColumnType::String),
+            'string' => new MirrorColumn('value', MirrorColumnType::String),
+            'bytes' => new MirrorColumn('value', MirrorColumnType::String, hex: true),
+            default => new MirrorColumn('value', MirrorColumnType::String),
         };
     }
 
@@ -354,7 +436,7 @@ final class MirrorTableResolver
      * A real `constructor` TEXT column discriminates the stored variant (>1 ctor).
      * Bare `flags`/`flags2` bitmask params are dropped (never stored).
      *
-     * @param list<string> $parentKeyCols
+     * @param  list<string>  $parentKeyCols
      */
     private function unionDecompose(
         string $childTfName,
@@ -395,7 +477,7 @@ final class MirrorTableResolver
             $columns[] = new MirrorColumn($constructor, MirrorColumnType::String);
         }
 
-        $colMap  = [];
+        $colMap = [];
         $children = [];
         foreach ($columns as $c) {
             $colMap[$c->name] = true;
@@ -406,16 +488,17 @@ final class MirrorTableResolver
 
         $result = $this->makeChildTable($childTfName, $parentKeyCols, $columns, $children, $positioned, $parentTf);
         array_pop($this->unionStack);
+
         return $result;
     }
 
     /**
      * Fold one ctor's params into the union column/child sets (deduplicated by name).
      *
-     * @param list<string> $parentKeyCols
-     * @param array<string,true> $colMap
-     * @param list<MirrorColumn> $columns
-     * @param list<MirrorTable> $children
+     * @param  list<string>  $parentKeyCols
+     * @param  array<string,true>  $colMap
+     * @param  list<MirrorColumn>  $columns
+     * @param  list<MirrorTable>  $children
      */
     private function unionParams(
         TlType $tlType,
@@ -432,6 +515,7 @@ final class MirrorTableResolver
             }
             if ($param->baseType() === 'Peer') {
                 $this->foldPeerParam($param, $colMap, $columns);
+
                 continue;
             }
             switch ($param->kind()) {
@@ -482,6 +566,7 @@ final class MirrorTableResolver
                 return true;
             }
         }
+
         return false;
     }
 
@@ -495,7 +580,8 @@ final class MirrorTableResolver
      * carries the `position` ordinal and must win over the 1:1 form, so a
      * positioned replacement supersedes an existing non-positioned sibling.
      *
-     * @param list<MirrorTable> $children
+     * @param  list<MirrorTable>  $children
+     *
      * @param-out list<MirrorTable> $children
      */
     private function mergeChild(MirrorTable $nested, array &$children): void
@@ -507,6 +593,7 @@ final class MirrorTableResolver
             if ($nested->positioned && ! $child->positioned) {
                 $children[$i] = $nested;
             }
+
             return;
         }
         $children[] = $nested;
@@ -520,19 +607,21 @@ final class MirrorTableResolver
                 return true;
             }
         }
+
         return false;
     }
 
     /**
-     * @param array<string,true> $colMap
-     * @param list<MirrorColumn> $columns
+     * @param  array<string,true>  $colMap
+     * @param  list<MirrorColumn>  $columns
+     *
      * @param-out array<string,true> $colMap
      * @param-out list<MirrorColumn> $columns
      */
     private function foldPeerParam(TlParam $param, array &$colMap, array &$columns): void
     {
         $type = new MirrorColumn("{$param->name}_type", MirrorColumnType::TinyInt, peer: true);
-        $id   = new MirrorColumn("{$param->name}_id", MirrorColumnType::BigInt, peer: true);
+        $id = new MirrorColumn("{$param->name}_id", MirrorColumnType::BigInt, peer: true);
         foreach ([$type, $id] as $col) {
             if (! isset($colMap[$col->name])) {
                 $colMap[$col->name] = true;
@@ -542,8 +631,9 @@ final class MirrorTableResolver
     }
 
     /**
-     * @param array<string,true> $colMap
-     * @param list<MirrorColumn> $columns
+     * @param  array<string,true>  $colMap
+     * @param  list<MirrorColumn>  $columns
+     *
      * @param-out array<string,true> $colMap
      * @param-out list<MirrorColumn> $columns
      */
@@ -569,19 +659,29 @@ final class MirrorTableResolver
         foreach ($entry->base as [$name, $shape]) {
             if ($name === $col) {
                 $resolved = MirrorFieldDecomposer::fromShape($shape, $col);
-                if ($resolved !== null && $resolved !== []) {
-                    return $resolved[0]->type;
+                // Match BY NAME inside the expansion, never by position: a
+                // peer-pair field expands to [peer_type TINYINT, peer_id BIGINT],
+                // so taking element 0 types the `peer_id` half as TINYINT. That
+                // was latent while a peer pair was only ever a key via
+                // `base[0] = 'peer'` (tf_dialogs.peer_id was typed TINYINT here
+                // while the shipped DDL says BIGINT); a `scoped_by` naming
+                // `peer_id` directly makes the mistype load-bearing.
+                foreach ($resolved ?? [] as $column) {
+                    if ($column->name === $col) {
+                        return $column->type;
+                    }
                 }
             }
         }
         if (str_ends_with($col, '_type')) {
             return MirrorColumnType::TinyInt;
         }
+
         return MirrorColumnType::BigInt;
     }
 
     /**
-     * @param list<string> $parentKeyCols
+     * @param  list<string>  $parentKeyCols
      * @return list<MirrorColumn>
      */
     private function makeChildPkCols(array $parentKeyCols): array
@@ -590,13 +690,14 @@ final class MirrorTableResolver
         foreach ($parentKeyCols as $col) {
             $cols[] = new MirrorColumn($col, str_ends_with($col, '_type') ? MirrorColumnType::TinyInt : MirrorColumnType::BigInt);
         }
+
         return $cols;
     }
 
     /**
-     * @param list<MirrorColumn> $columns
-     * @param list<MirrorTable>  $children
-     * @param list<string>       $parentKeyCols
+     * @param  list<MirrorColumn>  $columns
+     * @param  list<MirrorTable>  $children
+     * @param  list<string>  $parentKeyCols
      */
     private function makeChildTable(
         string $tfName,
@@ -629,13 +730,14 @@ final class MirrorTableResolver
                 return 'constructor';
             }
         }
+
         return '';
     }
 
     /**
      * Find the param with a given name across all constructors of a type.
      *
-     * @param array<string, TlConstructor> $constructors
+     * @param  array<string, TlConstructor>  $constructors
      */
     private function findParam(array $constructors, string $name): ?TlParam
     {
@@ -644,13 +746,14 @@ final class MirrorTableResolver
                 return $ctor->params()[$name];
             }
         }
+
         return null;
     }
 
     /**
      * Build base columns for a parent table from its catalog entry.
      *
-     * @param list<string> $keyCols
+     * @param  list<string>  $keyCols
      * @return list<MirrorColumn>
      */
     private function buildBaseColumns(MirrorTableEntry $entry, array $keyCols, string $constructor): array
@@ -658,9 +761,15 @@ final class MirrorTableResolver
         $columns = [];
         $columns[] = new MirrorColumn('account_id', MirrorColumnType::BigInt);
         // T4c: peer-key scope marks key columns as peer so findPeerCols finds them.
-        $isPeerKey = $entry->base !== [] && $entry->base[0][0] === 'peer';
+        // A `scoped_by` declaration is peer-keyed whenever the base field it
+        // names expands into peer-FLAGGED columns — which is the whole point of
+        // declaring it. Without the flag, `MirrorFactDecomposer` skips
+        // `fillPeerHalf()` and looks for a payload field literally named
+        // `peer_type`, which no constructor carries: tf_messages ships `peer_id`
+        // and nothing else, so the declared scope would be an unfillable key.
+        $peerCols = $this->peerKeyColumns($entry);
         foreach ($keyCols as $col) {
-            $columns[] = new MirrorColumn($col, $this->keyType($entry, $col), peer: $isPeerKey);
+            $columns[] = new MirrorColumn($col, $this->keyType($entry, $col), peer: isset($peerCols[$col]));
         }
         if ($constructor !== '') {
             $columns[] = new MirrorColumn($constructor, MirrorColumnType::String);
@@ -680,7 +789,55 @@ final class MirrorTableResolver
         foreach ($entry->bools as $bool) {
             $columns[] = new MirrorColumn($bool, MirrorColumnType::Boolean);
         }
+
         return $columns;
+    }
+
+    /**
+     * Which key columns are PEER columns — the flag
+     * `MirrorFactDecomposer::fillPeerHalf()` dispatches on.
+     *
+     * `fillPeerHalf()` reads the value as a NESTED peer (`is_array($value)`,
+     * then `PeerShapeTool::normalize()`), so the flag is only correct for the
+     * base field that arrives WHOLE. The curated dial spells that two ways and
+     * the spelling, not the TL type, is what discriminates:
+     *
+     *  - a base field named `peer` carries a nested Peer
+     *    (`Dialog.peer`, `SavedDialog.peer`, `StarsSubscription.peer`) — flag it;
+     *  - a base field named `peer_id` carries a BARE `long`
+     *    (`Message.peer_id`, and the `from_id`/`saved_peer_id`/`fwd_from`
+     *    family) — do NOT flag it, because the ordinary payload lookup already
+     *    fills it and `fillPeerHalf()` would go looking for a nested array the
+     *    wire never sends.
+     *
+     * The TL scheme CANNOT be used to tell these apart: `Message.peer_id` is
+     * declared `peer_id:Peer` and `StarsSubscription.peer` is declared `peer:Peer`
+     * — identical as far as `baseType()` is concerned — yet flagging the first
+     * was measured to BREAK a row that placed perfectly, yielding "peer column
+     * 'peer' missing from payload — cannot place the fact".
+     *
+     * Naming `peer` is therefore a strict EXTENSION of the historical rule,
+     * which flagged exactly the entries whose `base[0]` was `peer`: this still
+     * flags every table flagged before, and additionally covers a `scoped_by`
+     * that names the pair's columns over a `peer` field (tf_stars_subscriptions).
+     *
+     * @return array<string,true>
+     */
+    private function peerKeyColumns(MirrorTableEntry $entry): array
+    {
+        $peerCols = [];
+        foreach ($entry->base as [$name, $shape]) {
+            if ($name !== 'peer') {
+                continue;
+            }
+            foreach (MirrorFieldDecomposer::fromShape($shape, $name) ?? [] as $column) {
+                if ($column->peer) {
+                    $peerCols[$column->name] = true;
+                }
+            }
+        }
+
+        return $peerCols;
     }
 
     /**
@@ -695,11 +852,12 @@ final class MirrorTableResolver
             return false;
         }
         $param = $this->findParam($tlType->constructors(), $fieldName);
+
         return $param !== null && $param->baseType() === 'bytes';
     }
 
     /**
-     * @param list<MirrorColumn> $columns
+     * @param  list<MirrorColumn>  $columns
      * @return list<array{kind:string, name:string}>
      */
     private function findPeerCols(array $columns): array
@@ -711,7 +869,7 @@ final class MirrorTableResolver
     }
 
     /**
-     * @param list<MirrorColumn> $columns
+     * @param  list<MirrorColumn>  $columns
      * @return list<string>
      */
     private function findHexCols(array $columns): array
@@ -723,7 +881,7 @@ final class MirrorTableResolver
     }
 
     /**
-     * @param list<MirrorColumn> $columns
+     * @param  list<MirrorColumn>  $columns
      * @return list<string>
      */
     private function findBoolCols(array $columns): array
