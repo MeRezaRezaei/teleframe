@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Tests\Console;
 
+use Illuminate\Database\Connection;
 use MeRezaRezaei\Teleframe\Backfill\MemoryCursorStore;
 use MeRezaRezaei\Teleframe\Core\Services\UserAccountScope;
 use MeRezaRezaei\Teleframe\Laravel\Console\BackfillCommand;
@@ -169,16 +170,25 @@ final class BackfillDiscoveryPersistTest extends IngestTestCase
      * meant "basic group" — it meant "a peer fact", and only now is it ever
      * populated.
      *
-     * `mirrorPeerLookup()`'s third branch answers `inputPeerChat` for a
-     * positive id with no user row. Applied to a `channel` row that names a
-     * DIFFERENT PEER on the wire — a megogroup sent as a basic group, which
-     * Telegram answers `CHAT_ID_INVALID` to, spending a budgeted request to
-     * learn nothing. Before this fix the branch was accidentally safe because
-     * nothing ever wrote the table; persisting the page removes that accident,
-     * so the branch must be gated on the constructor it actually requires.
+     * `mirrorPeerLookup()`'s third branch answers `inputPeerChat` for a peer
+     * classified as a group. Applied to a `channel` row that names a DIFFERENT
+     * PEER on the wire — a megigroup sent as a basic group, which Telegram
+     * answers `CHAT_ID_INVALID` to, spending a budgeted request to learn
+     * nothing. Before the peer_type rewrite the branch was accidentally safe
+     * because nothing ever wrote the table; persisting the page removes that
+     * accident, so the branch must be gated on the constructor it actually
+     * requires.
      *
-     * BOTH directions are pinned, because a gate that refuses everything would
-     * pass a test that only asserted the refusal.
+     * THIS ASSERTION CHANGED DIRECTION, 2026-10-02, and the old version was
+     * pinning a defect. It asserted the discovered channel stays REFUSED — which
+     * was true only because `mirrorPeerLookup()` branched on the SIGN of the id:
+     * `DialogDiscovery` reports channels POSITIVE (`{3:1915503741, …}`), so
+     * `$peerId < 0` was never true and the channel branch was dead code. The
+     * channel's `access_hash` was sitting in `tf_chats_access_hash` and the run
+     * refused it anyway. The channel now resolves AS A CHANNEL, which is what
+     * makes this a real test of the gate: the peer reaches the wire, so the
+     * constructor it arrived with is observable, and it is `inputPeerChannel` —
+     * never the `inputPeerChat` that would have named a different peer.
      */
     public function test_a_channel_row_is_not_mistaken_for_a_basic_group(): void
     {
@@ -194,15 +204,37 @@ final class BackfillDiscoveryPersistTest extends IngestTestCase
             'precondition: the channel landed in tf_chats as a channel, which is the row the gate must read',
         );
 
-        // NEGATIVE: the channel id has no usable access_hash (tf_channels is
-        // never written by any shipped route), so it must be the honest
-        // refusal — never dialled as an inputPeerChat.
+        // The channel RESOLVES, and as a channel: `tf_dialogs.peer_type = 3` is
+        // what says so, not the sign of the id. The resolved peer is read off
+        // the recorded `messages.getHistory` call, so this is a statement about
+        // the wire and not about a log line.
+        $scope = $this->bind();
+
         $this->artisan('teleframe:backfill', [
             '--account' => self::ACCOUNT,
-            '--peer' => (string) DiscoveryScope::CHANNEL_ID,
+            '--peer' => [(string) DiscoveryScope::CHANNEL_ID],
             '--no-persist' => true,
-        ])->expectsOutputToContain(BackfillCommand::PEER_UNRESOLVED)
-            ->assertExitCode(1);
+        ])->assertExitCode(0);
+
+        $channel = null;
+        foreach ($scope->calls as $call) {
+            if ($call['method'] === 'messages.getHistory') {
+                $channel = $call['params']['peer'] ?? null;
+            }
+        }
+
+        self::assertSame(
+            'inputPeerChannel',
+            (string) (is_array($channel) ? ($channel['_'] ?? '') : ''),
+            'a megogroup must go out as a channel: inputPeerChat would name a different peer on the wire '
+            .'and buy a CHAT_ID_INVALID with a budgeted request',
+        );
+        self::assertSame(
+            DiscoveryScope::CHANNEL_HASH,
+            (string) (is_array($channel) ? ($channel['access_hash'] ?? '') : ''),
+            'with the hash the discovery page itself carried — asserted as a VALUE, so a peer with the right '
+            .'constructor and no hash cannot pass',
+        );
 
         // POSITIVE: a real basic group carries no hash BY DESIGN and is
         // addressable, so refusing it would be its own defect.
@@ -291,7 +323,6 @@ final class BackfillDiscoveryPersistTest extends IngestTestCase
         );
     }
 
-
     /**
      * The cursor and ingester seams are container doubles so the CRAWL
      * contributes nothing; the dialogs page itself is NOT a seam and is routed
@@ -319,7 +350,7 @@ final class BackfillDiscoveryPersistTest extends IngestTestCase
      * The app's OWN migrated connection — `IngestTestCase` ran the curated dial
      * on it, and the command and the mirror route both resolve it.
      */
-    private function db(): \Illuminate\Database\Connection
+    private function db(): Connection
     {
         return $this->app->make('db')->connection();
     }

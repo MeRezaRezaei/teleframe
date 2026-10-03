@@ -49,6 +49,38 @@ class Client
      */
     public const KEEPALIVE_IDLE_SECONDS = 45.0;
 
+    /**
+     * How many times ONE request may be put on the wire before a READ TIMEOUT is
+     * treated as a dead connection. Two = the original plus exactly ONE resend.
+     *
+     * WHY TWO, and not "retry until it answers": an unbounded ladder on a DC that
+     * is merely slow converts a bounded failure into a silent hang, and a hung
+     * ingest process is indistinguishable from a working one. Each attempt is
+     * itself bounded by StreamSocket's read budget, so the worst case for one
+     * call() is two budgets plus at most one stream read timeout each — a number
+     * an operator can reason about. It also matches the ladder the connection
+     * itself already uses for a bad_server_salt resend (EncryptedConnection's
+     * own two-attempt loop), so "at most two attempts, second one carries a
+     * fresh msg_id/seq_no" is a single, house-wide convention rather than two.
+     *
+     * A resend is safe on this wire because the request body is rebuilt from the
+     * SAME ($constructor, $args) — every idempotency token it carries (notably
+     * messages.sendMessage's random_id) is therefore unchanged, which is exactly
+     * what makes an MTProto resend de-duplicable server-side.
+     */
+    public const READ_TIMEOUT_MAX_ATTEMPTS = 2;
+
+    /**
+     * Log event for "the transport timed out and the request is going on the
+     * wire again, unchanged, on the same open socket".
+     *
+     * It exists so a retried timeout is never filed under the terminal
+     * teleframe.mtproto.rpc.failed record. The operator's question when an
+     * ingest run gets slow is always the same — did the DC go away, or was it
+     * just slow — and with a single event for both, the ledger cannot answer it.
+     */
+    public const READ_TIMEOUT_RETRY_EVENT = 'teleframe.mtproto.rpc.read_timeout.retry';
+
     protected ?array $proxyConfig = null;
 
     /**
@@ -265,7 +297,11 @@ class Client
      * @return array<string, mixed>
      *
      * @throws InvalidArgumentException when the method is not encodable (unknown to TLRegistry) — in BOTH modes
-     * @throws RuntimeException on malformed params (pre-I/O; connection kept) or transport/protocol failures (connection evicted)
+     * @throws RuntimeException on malformed params (pre-I/O; connection kept), or on a transport/protocol
+     *                          failure (connection evicted). A READ TIMEOUT is the one transport failure
+     *                          that is NOT a dead connection: it is retried once on the same cached
+     *                          socket first (READ_TIMEOUT_MAX_ATTEMPTS), so only a second consecutive
+     *                          timeout — or any other cause — evicts.
      */
     public function call(string $method, array $params = []): array
     {
@@ -312,28 +348,40 @@ class Client
         // which encodes the same fields — so this pass is validation-only.
         TLEncoder::encodeObject($method, $params);
 
-        try {
-            $conn = $this->ensureConnection();
-            $idle = $conn->idleSeconds();
-            if ($idle > self::KEEPALIVE_IDLE_SECONDS) {
-                $this->logger->debug('teleframe.mtproto.keepalive', [
-                    'idle_seconds' => (int) $idle,
-                ]);
-                $conn->ping(); // lazy keepalive: keep the socket past the ~60s server idle kill
-            }
+        // The transport block is a BOUNDED LADDER, not a single shot: a read
+        // timeout is retried once on the same cached connection (see
+        // shouldRetryOnCachedConnection() for why a timeout is not a dead peer).
+        for ($attempt = 1; ; $attempt++) {
+            try {
+                $conn = $this->ensureConnection();
+                $idle = $conn->idleSeconds();
+                if ($idle > self::KEEPALIVE_IDLE_SECONDS) {
+                    $this->logger->debug('teleframe.mtproto.keepalive', [
+                        'idle_seconds' => (int) $idle,
+                    ]);
+                    $conn->ping(); // lazy keepalive: keep the socket past the ~60s server idle kill
+                }
 
-            return $conn->call($method, $params);
-        } catch (TelegramException $e) {
-            throw $e; // RPC-level error: the connection stays usable
-        } catch (RuntimeException $e) {
-            // Transport/protocol failure: the cached connection is dead — evict, rethrow.
-            $this->logger->error('teleframe.mtproto.rpc.failed', [
-                'method' => $method,
-                'error' => $e->getMessage(),
-                'exception' => get_class($e),
-            ]);
-            $this->close();
-            throw $e;
+                return $conn->call($method, $params);
+            } catch (TelegramException $e) {
+                throw $e; // RPC-level error: the connection stays usable
+            } catch (RuntimeException $e) {
+                if ($this->shouldRetryOnCachedConnection($e, $attempt, ['method' => $method])) {
+                    continue;
+                }
+
+                // Anything else — a closed peer, a hard read error, a protocol
+                // failure, or a second consecutive timeout — means the cached
+                // connection is finished: evict, rethrow.
+                $this->logger->error('teleframe.mtproto.rpc.failed', [
+                    'method' => $method,
+                    'attempt' => $attempt,
+                    'error' => $e->getMessage(),
+                    'exception' => get_class($e),
+                ]);
+                $this->close();
+                throw $e;
+            }
         }
     }
 
@@ -352,7 +400,10 @@ class Client
      *
      * @throws InvalidArgumentException when a method is not encodable (unknown to TLRegistry) — in BOTH modes
      * @throws TelegramException on rpc_error
-     * @throws RuntimeException on bounds violations/malformed params (pre-I/O; connection kept) or transport/protocol failures (connection evicted)
+     * @throws RuntimeException on bounds violations/malformed params (pre-I/O; connection kept), or on a
+     *                          transport/protocol failure (connection evicted). A READ TIMEOUT is
+     *                          retried once on the same cached connection first, exactly as in
+     *                          call() — see READ_TIMEOUT_MAX_ATTEMPTS.
      */
     public function callMany(array $requests): array
     {
@@ -398,45 +449,114 @@ class Client
         }
         EncryptedConnection::assertBatchWithinBounds($bodies);
 
-        try {
-            $conn = $this->ensureConnection();
-            $idle = $conn->idleSeconds();
-            if ($idle > self::KEEPALIVE_IDLE_SECONDS) {
-                $this->logger->debug('teleframe.mtproto.keepalive', [
-                    'idle_seconds' => (int) $idle,
+        for ($attempt = 1; ; $attempt++) {
+            try {
+                $conn = $this->ensureConnection();
+                $idle = $conn->idleSeconds();
+                if ($idle > self::KEEPALIVE_IDLE_SECONDS) {
+                    $this->logger->debug('teleframe.mtproto.keepalive', [
+                        'idle_seconds' => (int) $idle,
+                    ]);
+                    $conn->ping(); // lazy keepalive before the batched round-trip
+                }
+
+                if (! $conn->isInited()) {
+                    // First-call semantics as today: the leading request establishes
+                    // the layer via call()'s invokeWithLayer wrap; the rest ride one
+                    // container. A single-request callMany degenerates to call().
+                    //
+                    // $bodies is COPIED rather than unset in place, because a read
+                    // timeout re-enters this whole block: the resend must be the same
+                    // batch, and mutating the caller's body map would silently shrink
+                    // the retry. (On such a resend the connection is inited by now, so
+                    // the retry legitimately takes the single-container branch — the
+                    // layer is already established.)
+                    $remaining = $bodies;
+                    $firstKey = array_key_first($remaining);
+                    $results = [$firstKey => $conn->call($requests[$firstKey]['method'], $requests[$firstKey]['params'])];
+                    unset($remaining[$firstKey]);
+
+                    return $results + $conn->callBatch($remaining);
+                }
+
+                return $conn->callBatch($bodies);
+            } catch (TelegramException $e) {
+                // RPC-level error: a batch rpc_error is raised only AFTER every
+                // sibling rpc_result has been drained (EncryptedConnection
+                // defers it), so no stale frame is left on the stream — the
+                // connection stays usable, do not evict. Typed semantics
+                // (FLOOD_WAIT / MIGRATE) are preserved by the rethrow.
+                throw $e;
+            } catch (RuntimeException $e) {
+                if ($this->shouldRetryOnCachedConnection($e, $attempt, ['count' => count($requests)])) {
+                    continue;
+                }
+
+                // Anything else — a closed peer, a hard read error, a protocol
+                // failure, or a second consecutive timeout — means the cached
+                // connection is finished: evict, rethrow.
+                $this->logger->error('teleframe.mtproto.rpc.failed', [
+                    'count' => count($requests),
+                    'attempt' => $attempt,
+                    'error' => $e->getMessage(),
+                    'exception' => get_class($e),
                 ]);
-                $conn->ping(); // lazy keepalive before the batched round-trip
+                $this->close();
+                throw $e;
             }
-
-            if (! $conn->isInited()) {
-                // First-call semantics as today: the leading request establishes
-                // the layer via call()'s invokeWithLayer wrap; the rest ride one
-                // container. A single-request callMany degenerates to call().
-                $firstKey = array_key_first($bodies);
-                $results = [$firstKey => $conn->call($requests[$firstKey]['method'], $requests[$firstKey]['params'])];
-                unset($bodies[$firstKey]);
-
-                return $results + $conn->callBatch($bodies);
-            }
-
-            return $conn->callBatch($bodies);
-        } catch (TelegramException $e) {
-            // RPC-level error: a batch rpc_error is raised only AFTER every
-            // sibling rpc_result has been drained (EncryptedConnection
-            // defers it), so no stale frame is left on the stream — the
-            // connection stays usable, do not evict. Typed semantics
-            // (FLOOD_WAIT / MIGRATE) are preserved by the rethrow.
-            throw $e;
-        } catch (RuntimeException $e) {
-            // Transport/protocol failure: the cached connection is dead — evict, rethrow.
-            $this->logger->error('teleframe.mtproto.rpc.failed', [
-                'count' => count($requests),
-                'error' => $e->getMessage(),
-                'exception' => get_class($e),
-            ]);
-            $this->close();
-            throw $e;
         }
+    }
+
+    /**
+     * Should this transport failure be answered by putting the request on the
+     * wire AGAIN, unchanged, on the SAME cached connection?
+     *
+     * A read timeout is the one transport failure that is not evidence of a dead
+     * connection — it is evidence of an IDLE one. StreamSocket says so in the
+     * message it raises ("the socket is still open, the peer has not closed it")
+     * and exposes it as a predicate precisely for this caller. Evicting on it
+     * threw away the retry StreamSocket had just bought: the next call paid a
+     * fresh handshake against a DC that had merely been slow.
+     *
+     * Three conditions must ALL hold, and each one is a different way this could
+     * otherwise become a lie:
+     *
+     *   - it IS a read timeout (isReadTimeout, not a re-derived message test):
+     *     a genuine EOF or a hard read error is a CLOSED peer, and reading a
+     *     closed socket again cannot succeed — it can only convert a prompt
+     *     failure into a hang.
+     *   - attempts remain (READ_TIMEOUT_MAX_ATTEMPTS): the ladder is bounded, so
+     *     a DC that missed two consecutive read budgets fails the call instead of
+     *     holding the caller for ever. Two misses is not "slow", it is gone.
+     *   - something is cached to retry ON ($conn !== null): a timeout raised
+     *     while DIALLING has no open socket behind it, so there is nothing to
+     *     keep and no reason to pretend. That case falls through to the ordinary
+     *     eviction, which is a no-op on an empty cache.
+     *
+     * Logging the retry is a side effect of saying yes, deliberately: the retried
+     * timeout must be visible as its own event so it never disappears into the
+     * terminal 'rpc.failed' record.
+     *
+     * @param  array<string, mixed>  $context  the caller's own log context (method or count)
+     */
+    private function shouldRetryOnCachedConnection(RuntimeException $e, int $attempt, array $context): bool
+    {
+        if (! StreamSocket::isReadTimeout($e)) {
+            return false;
+        }
+
+        if ($attempt >= self::READ_TIMEOUT_MAX_ATTEMPTS || $this->conn === null) {
+            return false;
+        }
+
+        $this->logger->warning(self::READ_TIMEOUT_RETRY_EVENT, array_merge($context, [
+            'attempt' => $attempt,
+            'max_attempts' => self::READ_TIMEOUT_MAX_ATTEMPTS,
+            'timeout' => $e->getMessage(),
+            'socket_open' => true,
+        ]));
+
+        return true;
     }
 
     /**

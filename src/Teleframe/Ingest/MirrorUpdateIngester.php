@@ -49,6 +49,7 @@ final class MirrorUpdateIngester
      *     clues: list<string>,
      *     fkClues: list<string>,
      *     unmappedClues: list<string>,
+     *     valueClues: list<string>,
      *     emitted: bool,
      * }
      */
@@ -77,6 +78,11 @@ final class MirrorUpdateIngester
             'clues' => $fact['clues'],
             'fkClues' => $write['fkClues'],
             'unmappedClues' => $write['unmappedClues'],
+            // This return REBUILDS a narrower array rather than forwarding
+            // write()'s, so write()'s fourth key — valueClues, the "value does
+            // not fit the column the DDL gives it" axis — must be named here
+            // too or it is silently dropped by this layer.
+            'valueClues' => $write['valueClues'],
             'emitted' => $emitted,
         ];
     }

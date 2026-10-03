@@ -308,7 +308,7 @@ final class BackfillCommandTest extends IngestTestCase
     public function test_attempts_accumulate_across_invocations_until_dead_lettered(): void
     {
         // A scope whose every getHistory throws: each run records one failure.
-        $failing = ['chat' => [new FloodWaitException(0, "FLOOD_WAIT_0", 420)]];
+        $failing = ['chat' => [new FloodWaitException(0, 'FLOOD_WAIT_0', 420)]];
         $scope = new ScriptedHistoryScope($failing);
         $this->bindScope($scope);
 
@@ -320,7 +320,7 @@ final class BackfillCommandTest extends IngestTestCase
         // Feed the ledger four more failures across further runs; the fifth
         // must dead-letter rather than resetting.
         for ($run = 2; $run <= 5; $run++) {
-            $s = new ScriptedHistoryScope(['chat' => [new FloodWaitException(0, "FLOOD_WAIT_0", 420)]]);
+            $s = new ScriptedHistoryScope(['chat' => [new FloodWaitException(0, 'FLOOD_WAIT_0', 420)]]);
             $this->bindScope($s);
             $this->artisan('teleframe:backfill', ['--account' => 7, '--peer' => ['chat'], '--budget' => 50])
                 ->assertExitCode(0);
@@ -338,27 +338,48 @@ final class BackfillCommandTest extends IngestTestCase
     // ---------------------------------------------------------------------
 
     /**
-     * THE HAPPY PATH THAT WAS IMPOSSIBLE. `--peer=-1001234567890` is the form
-     * the operator typed; the account had already met that channel (dialog
-     * discovery wrote its access_hash), so the hash is in `tf_channels`. The
-     * run must now put the RESOLVED peer on the wire — and the crawl must
-     * actually land a row, which is the operator's criterion.
+     * THE HAPPY PATH. The account met that channel and dialog discovery stored
+     * the whole peer — the dialog (`tf_dialogs`, `peer_type = 3`), the chat
+     * fact, and the channel's flag-gated `access_hash`. The run must put the
+     * RESOLVED peer on the wire — and the crawl must actually land a row, which
+     * is the operator's criterion.
+     *
+     * THE FIXTURE USED TO LIE, and the lie is the defect. It seeded
+     * `tf_chats_access_hash` with a NEGATIVE id and nothing else, which the
+     * lookup's `$peerId < 0` branch happily answered — a shape no shipped
+     * write path can produce, because `DialogDiscovery` stores channels with
+     * their POSITIVE MTProto ids (`discovered channel:1232026269 {3:1232026269,
+     * …}`). So the fixture proved a resolution no real `--peer` could ever
+     * reach, while the real one was refused. It is seeded here the way the
+     * mirror actually writes it: positive id, `peer_type = 3`, `constructor =
+     * 'channel'`.
+     *
+     * Identity comes from `tf_dialogs.peer_type`, never from the sign — see
+     * `BackfillPeerIdentityTest` for the whole argument, including why a
+     * wrong-peer answer costs a budgeted request.
      */
     public function test_a_numeric_peer_is_resolved_from_the_shipped_mirror_hash_before_the_wire(): void
     {
-        DB::table('tf_channels')->insert([
-            'account_id' => 7, 'id' => -1001234567890, 'constructor' => 'channel', 'access_hash' => 998877665544332211,
+        DB::table('tf_dialogs')->insert([
+            'account_id' => 7, 'peer_type' => 3, 'peer_id' => 1234567890,
+            'constructor' => 'channel', 'top_message' => 12413,
+        ]);
+        DB::table('tf_chats')->insert([
+            'account_id' => 7, 'id' => 1234567890, 'constructor' => 'channel',
+        ]);
+        DB::table('tf_chats_access_hash')->insert([
+            'account_id' => 7, 'id' => 1234567890, 'access_hash' => 998877665544332211,
         ]);
 
         $scope = new ScriptedHistoryScope([
             'inputPeerChannel' => [
-                [['id' => 12413, '_' => 'message', 'message' => 'chan', 'date' => 1_700_000_013, 'out' => false, 'peer_id' => ['_' => 'peerChannel', 'channel_id' => -1001234567890]]],
+                [['id' => 12413, '_' => 'message', 'message' => 'chan', 'date' => 1_700_000_013, 'out' => false, 'peer_id' => ['_' => 'peerChannel', 'channel_id' => 1234567890]]],
                 [],
             ],
         ]);
         $this->bindScope($scope);
 
-        $this->artisan('teleframe:backfill', ['--account' => 7, '--peer' => ['-1001234567890'], '--budget' => 10])
+        $this->artisan('teleframe:backfill', ['--account' => 7, '--peer' => ['1234567890'], '--budget' => 10])
             ->assertExitCode(0);
 
         self::assertSame(
@@ -439,8 +460,8 @@ final class BackfillCommandTest extends IngestTestCase
      */
     public function test_a_hash_known_only_to_another_account_is_still_refused(): void
     {
-        DB::table('tf_channels')->insert([
-            'account_id' => 99, 'id' => -1001234567890, 'constructor' => 'channel', 'access_hash' => 998877665544332211,
+        DB::table('tf_chats_access_hash')->insert([
+            'account_id' => 99, 'id' => -1001234567890, 'access_hash' => 998877665544332211,
         ]);
 
         $scope = new ScriptedHistoryScope([]);
@@ -582,8 +603,8 @@ final class ScriptedHistoryScope extends FakeUserScope
 
     /**
      * @var list<mixed> the `peer` param exactly as it arrived on the wire —
-     *         whatever the command handed to getHistory, unmodified. This is
-     *         the only place the access_hash resolution is observable.
+     *                  whatever the command handed to getHistory, unmodified. This is
+     *                  the only place the access_hash resolution is observable.
      */
     public array $peersSeen = [];
 

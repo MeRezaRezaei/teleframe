@@ -94,19 +94,27 @@ final class IngestGateCommand extends Command
             $watermark->put($accountId, $report['state']);
         }
 
-        $this->table(
-            ['fact', 'value'],
-            [
-                ['account', $accountId],
-                ['prior pts', $prior['pts'] ?? '—'],
-                ['new pts', $report['state']['pts']],
-                ['rows', $report['rows']],
-                ['inserted', $report['inserted']],
-                ['clues', count($report['clues'])],
-                ['fk clues', count($report['fkClues'])],
-                ['unmapped fields', count($report['unmappedClues'])],
-            ],
-        );
+        $rows = [
+            ['account', $accountId],
+            ['prior pts', $prior['pts'] ?? '—'],
+            ['new pts', $report['state']['pts']],
+            ['rows', $report['rows']],
+            ['inserted', $report['inserted']],
+            ['clues', count($report['clues'])],
+            ['fk clues', count($report['fkClues'])],
+            ['unmapped fields', count($report['unmappedClues'])],
+        ];
+
+        // The value bucket is APPENDED ONLY WHEN NON-EMPTY, deliberately. A
+        // healthy run's output must stay byte-for-byte what it has always
+        // been, and an unconditional `value clues: 0` row would change every
+        // clean run forever to say nothing. The presence of the row IS the
+        // signal; a value fault is a per-row degradation, not a gate failure.
+        if ($report['valueClues'] !== []) {
+            $rows[] = ['value clues', count($report['valueClues'])];
+        }
+
+        $this->table(['fact', 'value'], $rows);
 
         foreach ($report['clues'] as $clue) {
             $this->warn("  clue: {$clue}");
@@ -119,6 +127,15 @@ final class IngestGateCommand extends Command
             // TL field. The fact is a modelling gap in the schema, not a
             // broken ingest path, so it must not be conflated with FK clues.
             $this->warn("  unmapped field: {$clue}");
+        }
+        foreach ($report['valueClues'] as $clue) {
+            // Its own label, never folded into the FK list: a value fault means
+            // the VALUE does not fit the column the DDL gives it (MySQL
+            // 1265/1364/1366/1406, Postgres 22001) — a column-shape problem.
+            // Filing it as "FK constraint failed" sends the next reader to the
+            // relationship graph instead of the column. Reported, never a
+            // failure, exactly like unmappedClues.
+            $this->warn("  value clue: {$clue}");
         }
 
         if ($report['fkClues'] !== []) {

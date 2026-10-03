@@ -85,7 +85,20 @@ final class ShipDialGoldenTest extends TestCase
         // table a real host owns — and NO index can serve a leading '%', so the
         // only way to make message search sublinear was a new table, not a new
         // index on the old one.
-        self::assertLessThanOrEqual(32, $files, 'curated dial must stay under 33 migrations total');
+        // Raised 32 -> 33 (2026-09-29, the channel access-hash store):
+        // 2026_09_29_000400_create_tf_chats_access_hash_table.php, the 1:1
+        // child of tf_chats carrying `access_hash` — the flag-gated union fact
+        // only `channel`/`channelForbidden` have on the wire
+        // (schema/sources/api.tl:102-105), modelled on the existing
+        // tf_users_access_hash. It is a REAL catalogued table whose absence made
+        // BackfillCommand::mirrorPeerLookup() read `tf_channels`, a table that
+        // is not in the catalog and that nothing writes, so every
+        // `--peer=<channel>` was refused as hashless. Same class of defect as
+        // 30 -> 31 and 31 -> 32: the resolver synthesizes the child name from
+        // the catalog entry, so the catalog-name assertion cannot see it, while
+        // MirrorFactDecomposer::decomposeChildren() writes a row for it on the
+        // first dialogs page carrying a channel.
+        self::assertLessThanOrEqual(33, $files, 'curated dial must stay under 34 migrations total');
     }
 
     public function test_shipped_subset_contains_curated_domains(): void

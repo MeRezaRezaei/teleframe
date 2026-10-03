@@ -45,6 +45,7 @@ final class MirrorChunkSync
      *     clues: list<string>,
      *     fkClues: list<string>,
      *     unmappedClues: list<string>,
+     *     valueClues: list<string>,
      * }
      */
     public function sync(ConnectionInterface $db, int $accountId, ChunkFetcher $fetcher, ?array $priorState = null): array
@@ -68,6 +69,11 @@ final class MirrorChunkSync
             'clues' => $factRows['clues'],
             'fkClues' => $write['fkClues'],
             'unmappedClues' => $write['unmappedClues'],
+            // This return REBUILDS a narrower array rather than forwarding
+            // write()'s, so write()'s fourth key — valueClues, the "value does
+            // not fit the column the DDL gives it" axis — must be named here
+            // too or the gate loses every value fault on the chunk.
+            'valueClues' => $write['valueClues'],
         ];
     }
 }

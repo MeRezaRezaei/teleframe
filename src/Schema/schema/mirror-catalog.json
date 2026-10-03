@@ -366,6 +366,10 @@
   ],
   "children": [
    [
+    "access_hash",
+    "BIGINT NOT NULL"
+   ],
+   [
     "migrated_to",
     "FK\u2192InputChannel"
    ],

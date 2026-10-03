@@ -87,6 +87,23 @@ final class MySqlDialPortabilityTest extends TestCase
     // leading-wildcard LIKE that no index can serve — a full scan of the whole
     // message history on every search. A new TABLE was required (not a new
     // index on tf_messages) because a B-tree cannot serve a leading '%'.
+    // Raised 32 -> 33 (2026-09-29, the channel access-hash store):
+    // 2026_09_29_000400_create_tf_chats_access_hash_table.php. A REAL
+    // catalogued table, added for the same reason 30 -> 31 was: a child that
+    // MirrorTableResolver SYNTHESIZES from a catalog entry but which no
+    // migration created, so the ingest path wrote into a table that did not
+    // exist on a host whose `php artisan migrate` had returned green.
+    // `tf_chats_access_hash` is synthesized from `tf_chats`' new child entry
+    // `["access_hash","BIGINT NOT NULL"]` — the flag-gated union fact
+    // `channel`/`channelForbidden` carry and `chatEmpty`/`chat`/`chatForbidden`
+    // do not (schema/sources/api.tl:102-105), mirroring `tf_users_access_hash`
+    // exactly. Without it `BackfillCommand::mirrorPeerLookup()` had only a
+    // `tf_channels` table to read for a negative peer id, and `tf_channels` is
+    // NOT a catalog table and is written by nothing — so every real
+    // `--peer=<channel>` was refused with `peer_without_access_hash` even after
+    // a live `--discover` had stored 157 chats. The bound moves WITH the
+    // migration, which is what this pin exists to force into the open; it is
+    // never dropped to keep the number still.
     //
     // None of the four anti-patterns apply to it, by construction:
     //   - MySQL-1101: it has no TEXT column at all.
@@ -96,7 +113,7 @@ final class MySqlDialPortabilityTest extends TestCase
     //   - MySQL-1170: the indexed column is string('token', 255), NOT text —
     //     which is the whole reason it is 255 and not text, since a TEXT column
     //     cannot be part of a MySQL index key.
-    private const CURATED_DIAL_COUNT = 32;
+    private const CURATED_DIAL_COUNT = 33;
 
     public function test_curated_dial_count_is_pinned(): void
     {

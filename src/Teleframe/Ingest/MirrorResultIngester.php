@@ -74,13 +74,19 @@ final class MirrorResultIngester
      *
      * @param  int  $accountId  the account the result was fetched FOR — the mirror's scoping key
      * @param  array<string, mixed>  $result  the decoded RPC result, exactly as the transport returned it
-     * @return array{inserted: int, fkClues: list<string>, unmappedClues: list<string>}
+     * @return array{inserted: int, fkClues: list<string>, unmappedClues: list<string>, valueClues: list<string>}
      */
     public function ingest(ConnectionInterface $db, int $accountId, array $result): array
     {
         $inserted = 0;
         $clues = [];
         $unmapped = [];
+        // write() returns a FOURTH key — valueClues, the "this VALUE does not
+        // fit the column the DDL gives it" bucket, distinct from fkClues and
+        // unmappedClues. This layer REBUILDS a narrower array instead of
+        // forwarding the writer's, so the key must be re-added here or every
+        // value fault is dropped on the floor.
+        $values = [];
 
         foreach ($this->walker->collect($result) as $fact) {
             $decomposed = $this->decomposer->decompose($fact['table'], $accountId, $fact['payload']);
@@ -94,8 +100,16 @@ final class MirrorResultIngester
             $inserted += $written['inserted'];
             $clues = [...$clues, ...$written['fkClues']];
             $unmapped = [...$unmapped, ...$written['unmappedClues']];
+            $values = [...$values, ...$written['valueClues']];
         }
 
-        return ['inserted' => $inserted, 'fkClues' => $clues, 'unmappedClues' => $unmapped];
+        // valueClues forwarded last: same axis as its writer-side key, kept out
+        // of fkClues/unmappedClues rather than folded into them.
+        return [
+            'inserted' => $inserted,
+            'fkClues' => $clues,
+            'unmappedClues' => $unmapped,
+            'valueClues' => $values,
+        ];
     }
 }

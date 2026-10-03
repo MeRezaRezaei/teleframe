@@ -48,6 +48,54 @@ use MeRezaRezaei\Teleframe\Ingest\MessageSearchIndexer;
  * The reasoning — and the measured `tf_dialogs` default(0) that made a bare
  * insert write a dialog keyed on a nonexistent peer — is in `placeRow()`.
  *
+ * ## THE FOURTH DEGRADATION ARM: a value that does not FIT ITS COLUMN is skipped.
+ *
+ * Added after this class killed two live ingest pages on the operator's own
+ * account. MySQL raised, per row, and `write()` re-raised both because neither
+ * matched an arm:
+ *
+ *  - **1366** "Incorrect string value '\xCE\xC8...' for column 'stripped_thumb'"
+ *    — a TL `bytes` field decoded as text and aimed at a TEXT column.
+ *  - **1364** "Field 'constructor' doesn't have a default value" — and this one
+ *    is the sharper lesson, because the 1364 message does NOT contain the string
+ *    `NOT NULL`. The NOT NULL arm above matches on that substring, so on MySQL
+ *    it could never have fired: a `constructor` column with a bare defaultless
+ *    declaration was invisible to it.
+ *
+ * WHY THAT IS A PER-ROW FACT AND NOT A WHOLE-BATCH DEFECT, which is the whole
+ * point: one row whose value does not fit its column is a fact about the
+ * DECOMPOSITION of that one row. It says nothing about the connection, the disk
+ * or the transaction. And because `MirrorIngesterFactory::buildResultRoute()`
+ * wraps this write in `$db->transaction(...)`, one such row rolled back the
+ * other twenty queued behind it — while `inserted`, the number every caller
+ * advances a watermark and emits an event on, was never even consulted for the
+ * rows that had landed. A row the mirror does not hold must never be counted as
+ * placed, and a row that cannot be stored must never cost its neighbours.
+ *
+ * WHY THE ARM IS TARGETED RATHER THAN "CATCH EVERYTHING": widening the catch
+ * would hide genuine whole-batch defects — a deadlocked connection, a full
+ * disk, an access-denied user, a serialization failure — as per-row noise, and a
+ * mirror that silently stops ingesting while reporting "one row skipped" is
+ * worse than the crash it replaced. The list below is four MySQL DRIVER codes
+ * and one precise Postgres SQLSTATE, and nothing matches on message text. Every
+ * other failure still re-raises.
+ *
+ * WHY IT GETS ITS OWN BUCKET and is not folded into `fkClues`: the ledger is
+ * read to find what failed and WHY. Recording a binary-encoding fault as
+ * "foreign key constraint failed" is a lie, and it is an expensive one — it
+ * sends the next reader to the relationship graph instead of the column. So the
+ * three buckets name three genuinely different axes:
+ *   `fkClues`       a RELATIONSHIP the mirror does not have (FK / NOT NULL)
+ *   `unmappedClues` the SHIPPED DDL does not MODEL this field at all
+ *   `valueClues`    the VALUE does not fit the column the DDL gives it
+ *
+ * PROVENANCE: the two observed messages and the tables that produced them,
+ * `tf_documents_thumbs.stripped_thumb` (1366) and a defaultless `constructor`
+ * on one of the mirror's forty-nine tables (1364). The tests that pin all of
+ * this are `tests/Ingest/MirrorFactWriterValueNotStorableDegradesTest.php`,
+ * which runs the shipped DDL on sqlite and injects the MySQL driver code at the
+ * connection boundary — the one layer where a real driver supplies its own code.
+ *
  * ## Why a re-delivery is NOT a raise, and why a wrong value still is.
  *
  * The bus is at-least-once, and three SHIPPED mechanisms produce a second
@@ -67,7 +115,10 @@ use MeRezaRezaei\Teleframe\Ingest\MessageSearchIndexer;
  * narrow unknown-column arm does not
  * weaken that: it fires only on the driver codes that MEAN "no such column",
  * and it is a backstop for the (non-Illaravel) connection case, not the
- * primary path.
+ * primary path. The value/column arm above narrows it no further than its own
+ * four driver codes, and
+ * `MirrorFactWriterValueNotStorableDegradesTest::test_an_unclassifiable_error_still_raises`
+ * is what keeps that promise honest.
  *
  * Provenance: src/Laravel/Migrations/2026_09_14_200040_create_tf_stars_business_tables.php
  * (the shipped DDL that lacks the column), src/Schema/schema/sources/api.tl
@@ -122,6 +173,54 @@ final class MirrorFactWriter
     private const SQLITE_UNKNOWN_COLUMN_PHRASES = ['has no column named', 'no such column'];
 
     /**
+     * MySQL DRIVER codes (NOT SQLSTATEs — these live in `errorInfo[1]`) that
+     * mean "the value we produced does not fit the column the DDL gives it".
+     *
+     * Measured against the operator's live account, both of these killed a whole
+     * ingest page:
+     *  - 1366 ER_DATA_TOO_LONG / "Incorrect string value '\xCE\xC8…' for column
+     *    'stripped_thumb'" — a TL `bytes` field decoded as text.
+     *  - 1364 ER_NO_DEFAULT_FOR_FIELD / "Field 'constructor' doesn't have a
+     *    default value". This one is the reason the arm reads CODES and not
+     *    text: 1364's message never mentions `NOT NULL`, so the substring arm
+     *    above could not have seen it on any host.
+     *
+     * 1265 ER_WARN_DATA_OUT_OF_RANGE ("Data truncated for column") and 1406
+     * ER_DATA_TOO_LONG ("Data too long for column") are the two siblings of the
+     * same fact and are included with it; leaving either out would let the
+     * identical defect under a slightly different strict-mode setting re-raise
+     * and take the page down again.
+     *
+     * Deliberately NOT in this list, and the reason is the difference between a
+     * per-row data fault and a modelling gap: 1054 ER_BAD_FIELD_ERROR
+     * (unknown column) and
+     * 1451/1452 (FK) are handled by the other arms, each in its own bucket. 1048
+     * ER_BAD_NULL_ERROR is handled by isNotNullViolation() below, in fkClues.
+     *
+     * @var list<int>
+     */
+    private const VALUE_NOT_STORABLE_MYSQL_CODES = [1265, 1364, 1366, 1406];
+
+    /**
+     * The one SQLSTATE, on the one driver, that means the same thing precisely
+     * enough to classify on text of state rather than of message.
+     *
+     * Postgres reports an over-length string as SQLSTATE `22001`
+     * (`string_data_right_truncation`) with a driver code of `0` — so for this
+     * driver the STATE is the signal and the code is not. `22001` names exactly
+     * this condition and nothing else, which is why it is safe to match while a
+     * phrase like "value too long" would not be.
+     *
+     * SQLite has no arm here and cannot have one: it does not enforce `VARCHAR(n)`
+     * length at all, so there is no such failure to catch, and its SQLSTATE is
+     * `HY000` for every error it ever raises — the same reason
+     * `isUnknownColumn()` needs a sqlite-only phrase fallback above.
+     *
+     * @var list<string>
+     */
+    private const VALUE_NOT_STORABLE_SQLSTATES = ['22001'];
+
+    /**
      * Place a list of decomposed rows into the database.
      *
      * `inserted` counts rows PLACED, and a converged re-delivery counts too:
@@ -135,12 +234,39 @@ final class MirrorFactWriter
      *     inserted: int,
      *     fkClues: list<string>,
      *     unmappedClues: list<string>,
+     *     valueClues: list<string>,
      * }
+     *
+     * ## `valueClues` is a NEW fourth key, and four callers must forward it
+     *
+     * Adding a key is safe — every reader in the repo indexes this array BY KEY
+     * (`$written['fkClues']`), there is no strict destructuring and no whole-array
+     * identity assertion anywhere, so nothing breaks. But four layers REBUILD a
+     * narrower array rather than forwarding, and each of them will silently DROP
+     * `valueClues` until it is taught the key. They are:
+     *
+     *   - `src/Teleframe/Ingest/MirrorResultIngester.php:99`   (returns 3 keys)
+     *   - `src/Teleframe/Ingest/MirrorUpdateIngester.php:78-79`
+     *   - `src/Teleframe/Ingest/MirrorChunkSync.php:69-70`
+     *   - `src/Laravel/MirrorIngesterFactory.php:250-255`      (and `:245` for
+     *     the not-admitted early return)
+     *
+     * which is why the operator-visible surfaces that read those two commands'
+     * output — `Console/IngestGateCommand.php:106-124` and
+     * `Console/BackfillCommand.php:766/856/1136` — print nothing for a
+     * value-clue until they do. Until then a degraded row is still visible as a
+     * LOWER `inserted`, which is the honest signal, but not yet as a named
+     * reason. Those four files were owned elsewhere at the time this key was
+     * added; the ledger is only as good as the last hop that forwards it.
      */
     public function write(ConnectionInterface $db, array $rows): array
     {
         $inserted = 0;
         $fkClues = [];
+        // Its own bucket, not an arm of $fkClues: see the class docblock. The
+        // three buckets are three different axes of failure and merging them
+        // would make the ledger lie about which one happened.
+        $valueClues = [];
         // A clue raised by the search-index hook below, appended to the method's
         // own $unmappedClues and merged into the return. It cannot be a property
         // of its own: write() is re-entrant across batches and a stored clue list
@@ -205,10 +331,35 @@ final class MirrorFactWriter
                 $message = $e->getMessage();
                 if (str_contains($message, 'FOREIGN KEY') || str_contains($message, 'foreign key')) {
                     $fkClues[] = "{$table}: FK constraint failed — {$message}";
-                } elseif (str_contains($message, 'NOT NULL') || str_contains($message, 'not null')) {
+                } elseif ($this->isNotNullViolation($e)
+                    || str_contains($message, 'NOT NULL')
+                    || str_contains($message, 'not null')
+                ) {
                     $fkClues[] = "{$table}: NOT NULL constraint failed (missing required fact data) — {$message}";
                 } elseif ($this->isUnknownColumn($e)) {
                     $unmappedClues[] = "{$table}: row names a column the shipped DDL does not have — row skipped — {$message}";
+                } elseif ($this->isValueNotStorable($e)) {
+                    // Placed here, after the substring arms, without changing
+                    // their order, and the ordering is a no-op rather than a
+                    // coincidence: a 1366/1265/1406/1364 message names a COLUMN
+                    // and never says FOREIGN KEY, NOT NULL or "no such column",
+                    // so the four conditions are disjoint by construction. What
+                    // matters is that this arm comes BEFORE the re-raise and
+                    // AFTER them, never instead of one of them.
+                    //
+                    // It records NOTHING about `inserted`, which is the invariant
+                    // that makes degrading safe: `$inserted++` sits above, INSIDE
+                    // this try, so a raise from `placeRow()` never reaches it. A
+                    // row the mirror does not hold is a row the mirror does not
+                    // hold, and `inserted` is what every caller advances a
+                    // watermark and emits an event on. It is its own bucket
+                    // rather than a `fkClues` entry because the ledger is read to
+                    // find what failed and WHY, and "foreign key constraint
+                    // failed" about a binary-encoding fault is a lie that costs
+                    // the next reader a whole wrong turn.
+                    $driverCode = $e->errorInfo[1] ?? '?';
+                    $valueClues[] = "{$table}: value does not fit its column — data truncation, encoding or missing-default fault"
+                        ." (driver code {$driverCode}) — row skipped, not stored — {$message}";
                 } else {
                     throw $e;
                 }
@@ -218,7 +369,12 @@ final class MirrorFactWriter
         $unmappedClues = [...$unmappedClues, ...$this->unmappedClues];
         $this->unmappedClues = [];
 
-        return ['inserted' => $inserted, 'fkClues' => $fkClues, 'unmappedClues' => $unmappedClues];
+        return [
+            'inserted' => $inserted,
+            'fkClues' => $fkClues,
+            'unmappedClues' => $unmappedClues,
+            'valueClues' => $valueClues,
+        ];
     }
 
     /**
@@ -476,5 +632,78 @@ final class MirrorFactWriter
         }
 
         return false;
+    }
+
+    /**
+     * Does this driver error MEAN "the value does not fit the column it was
+     * aimed at", as opposed to a relationship the mirror lacks, a field the DDL
+     * does not model, or a genuine whole-batch fault?
+     *
+     * ## WHY THIS READS THE DRIVER CODE AND NOT `getCode()`
+     *
+     * MySQL reports 1366/1265/1406/1364 with the SQLSTATE **`HY000`** — the
+     * generic "something went wrong" state — and puts the number that actually
+     * identifies the fault in `PDOException::$errorInfo[1]`. That matters here
+     * more than it usually would, because `HY000` is ALSO the SQLSTATE sqlite
+     * returns for every single error it produces: keying this arm off the state
+     * would either classify nothing (if HY000 were excluded) or classify
+     * everything sqlite ever raises (if it were included).
+     *
+     * `getCode()` is no help either — `QueryException::__construct()` copies
+     * `$previous->getCode()`, which is `0` for a PDO error, not the driver code.
+     *
+     * So: slot 1 for the numeric MySQL codes, slot 0 only where the STATE is
+     * itself specific (Postgres `22001`). No message substring is consulted,
+     * which is what keeps this a targeted arm rather than a loose catch — and
+     * the honesty of that claim is pinned by
+     * `MirrorFactWriterValueNotStorableDegradesTest::test_a_bare_sqlite_constraint_failure_still_raises`,
+     * which asserts sqlite's own generic code `19` is NOT classified.
+     */
+    /**
+     * A genuine NOT NULL violation, matched on the DRIVER CODE rather than on the
+     * message — because MySQL's real one does not say the words the message arm
+     * looks for.
+     *
+     * The substring arm above catches `NOT NULL constraint failed`, which is what
+     * SQLite and MySQL emit when an INSERT names no value for a NOT NULL column.
+     * It does NOT catch MySQL's OTHER not-null failure: **1048**
+     * ER_BAD_NULL_ERROR, "Column 'x' cannot be null", which contains neither
+     * `NOT NULL` nor `not null` as a phrase. That is a real, live gap — a row
+     * carrying an explicit NULL for a NOT NULL column re-raised out of `write()`
+     * and took the whole page's transaction with it, the same blast radius as
+     * the 1366 this file already handles.
+     *
+     * It belongs in `fkClues`, not in `valueClues`: 1048 IS a not-null fault, and
+     * `fkClues` is where the substring arm above already files those.
+     *
+     * @var list<int>
+     */
+    private const NOT_NULL_MYSQL_CODES = [1048];
+
+    private function isNotNullViolation(QueryException $e): bool
+    {
+        $driverCode = $e->errorInfo[1] ?? null;
+
+        // The `is_int` guard is load-bearing for the same reason as below: without
+        // it the string "1048" would match, which is loose matching by another name.
+        return is_int($driverCode) && in_array($driverCode, self::NOT_NULL_MYSQL_CODES, true);
+    }
+
+    private function isValueNotStorable(QueryException $e): bool
+    {
+        $errorInfo = $e->errorInfo;
+        $driverCode = $errorInfo[1] ?? null;
+
+        // MySQL: the driver code is an int. The `is_int` guard is load-bearing,
+        // not decoration — `in_array` without it would let the string "1366"
+        // match, which is loose matching by another name.
+        if (is_int($driverCode) && in_array($driverCode, self::VALUE_NOT_STORABLE_MYSQL_CODES, true)) {
+            return true;
+        }
+
+        $sqlState = $errorInfo[0] ?? null;
+
+        return is_string($sqlState)
+            && in_array($sqlState, self::VALUE_NOT_STORABLE_SQLSTATES, true);
     }
 }

@@ -164,7 +164,7 @@ final class MirrorIngesterFactory
      * itself. `tests/Ingest/MirrorResultRoutePlacesRowTest.php` proves the
      * route against the real catalog and the real shipped migration.
      *
-     * @return callable(array<string, mixed>, int): array{inserted: int, fkClues: list<string>, unmappedClues: list<string>}
+     * @return callable(array<string, mixed>, int): array{inserted: int, fkClues: list<string>, unmappedClues: list<string>, valueClues: list<string>}
      */
     public static function buildResultRoute(): callable
     {
@@ -200,7 +200,7 @@ final class MirrorIngesterFactory
      * has to say which method's result is worth handing it. That decision is
      * `MirrorResultPolicy`, and this callable is where it is applied:
      * `callable(string $method, array $result, int $accountId): array` returns
-     * `{mirrored: bool, inserted: int, fkClues: list<string>, unmappedClues: list<string>}` and writes
+     * `{mirrored: bool, inserted: int, fkClues: list<string>, unmappedClues: list<string>, valueClues: list<string>}` and writes
      * nothing at all for a method the operator has not admitted.
      *
      * WHY THE CALLER STILL SUPPLIES THE ACCOUNT: the transport cannot. The
@@ -230,7 +230,7 @@ final class MirrorIngesterFactory
      * operator override key `teleframe.mirror.result_methods`; the live caller
      * is `src/Laravel/Console/BackfillCommand.php::mirrorAccountProfile()`.
      *
-     * @return callable(string, array<string, mixed>, int): array{mirrored: bool, inserted: int, fkClues: list<string>, unmappedClues: list<string>}
+     * @return callable(string, array<string, mixed>, int): array{mirrored: bool, inserted: int, fkClues: list<string>, unmappedClues: list<string>, valueClues: list<string>}
      */
     public static function buildResultMirror(): callable
     {
@@ -242,7 +242,7 @@ final class MirrorIngesterFactory
                 // Not admitted: the result is dropped whole, loudly in shape
                 // (mirrored=false) rather than by throwing, because a caller
                 // mirroring several methods must not lose the run over one.
-                return ['mirrored' => false, 'inserted' => 0, 'fkClues' => [], 'unmappedClues' => []];
+                return ['mirrored' => false, 'inserted' => 0, 'fkClues' => [], 'unmappedClues' => [], 'valueClues' => []];
             }
 
             $written = $route($result, $accountId);
@@ -252,6 +252,12 @@ final class MirrorIngesterFactory
                 'inserted' => $written['inserted'],
                 'fkClues' => $written['fkClues'],
                 'unmappedClues' => $written['unmappedClues'],
+                // This callable REBUILDS a narrower array rather than forwarding
+                // the route's, so the route's valueClues — the "value does not
+                // fit the column the DDL gives it" axis — must be named here or
+                // it never reaches the caller. The not-admitted branch above
+                // carries the same key empty, so both branches share one shape.
+                'valueClues' => $written['valueClues'],
             ];
         };
     }

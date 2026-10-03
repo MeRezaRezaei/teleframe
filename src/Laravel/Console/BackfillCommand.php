@@ -33,9 +33,31 @@ use Throwable;
  * messages.messages payload under the account's tenancy — plain ingest,
  * deliberately NOT ingestResponse: backfill pages are one-shot history
  * fetches, and the route-dedup key would collapse distinct pages with
- * identical shapes. The ingest write-path keys messages peer-scoped
- * (account_id, peer_type, peer_id, id) so same-id messages from different
- * chats never overwrite each other.
+ * identical shapes.
+ *
+ * KNOWN DEFECT, measured 2026-10-02 — THIS PARAGRAPH USED TO CLAIM THE OPPOSITE
+ * and it was FALSE. It said the ingest write-path "keys messages peer-scoped
+ * (account_id, peer_type, peer_id, id) so same-id messages from different chats
+ * never overwrite each other." It does not. `UpdateIngestor::writeMessage()`
+ * upserts on `['account_id','id']` and the shipped DDL declares
+ * `primary(['account_id','id'])` (2026_09_14_200010:112), while a MESSAGE'S OWN
+ * identity includes its peer — `messages.getHistory` cannot even address an id
+ * without supplying one (api_full.tl:2432), and ids are dense per-dialog
+ * sequences starting at 1.
+ *
+ * So a multi-peer crawl COLLIDES: measured against this account's 103 real
+ * dialogs, a full crawl would address 204,138,975 messages into at most
+ * 38,826,516 distinct ids — 80.98% of history destroyed by overwrite, silently,
+ * with no clue emitted. The same `(account_id,id)` key is on `tf_messages_service`
+ * and all 31 of their child tables, so the parent and its children end up
+ * describing DIFFERENT peers, and the search index is keyed the same way.
+ *
+ * NF5 rests this key on a premise that is factually wrong (spec :94: "duplicates
+ * impossible due to disjoint id spaces guaranteed by Telegram" — no such
+ * guarantee exists). Until the PK is widened peer-scoped, DO NOT read
+ * `SELECT COUNT(*) FROM tf_messages` as a measure of history: its ceiling is
+ * max(top_message)+1, forever. Fix is one migration across 35 tables plus one
+ * line at `UpdateIngestor:386`; it is the operator's call, not a lane's.
  *
  * --full keeps working the queue until it drains (per-pass budget still
  * halves for live-traffic headroom); per-peer resume cursors are held for
@@ -279,8 +301,16 @@ final class BackfillCommand extends Command
      *    builds), so it is returned BYTE-IDENTICAL and the lookup is never
      *    consulted. This is the additive guarantee: the new step can only
      *    ever leave a resolved peer alone, never rewrite a good one.
-     *  - a NUMERIC id (negative = channel/broadcast, positive = user or basic
-     *    group) carries no hash of its own and MUST be resolved.
+     *  - a NUMERIC id carries no hash of its own and MUST be resolved. It does NOT
+     *    carry its peer TYPE either, and this method deliberately does not try to
+     *    work it out: `mirrorPeerLookup()` owns identity, reads it from
+     *    `tf_dialogs.peer_type`, and this method only decides whether the answer
+     *    it got is usable. It used to say, in this docblock, that "negative =
+     *    channel/broadcast, positive = user or basic group" — that was the SAME
+     *    false premise `mirrorPeerLookup()` was acting on, stated in a second
+     *    place, where it would have been found by the next reader to trust it.
+     *    There is no logic here to unify: the knowledge lives in exactly one
+     *    place, and this paragraph now points at it instead of repeating it.
      *  - anything else (a bare `@username`, for instance) is returned
      *    unchanged. That form is still unresolvable without an extra RPC and
      *    is deliberately out of scope here; what is NOT out of scope is that
@@ -292,9 +322,8 @@ final class BackfillCommand extends Command
      * `fetch_failed`, the same string every other rejection produces.
      *
      * @param  callable(int $peerId): (array<string, mixed>|null)  $peerForId
-     *         the account's mirror index; null means "this account holds no
-     *         usable hash for that id"
-     *
+     *                                                                         the account's mirror index; null means "this account holds no
+     *                                                                         usable hash for that id"
      * @return int|string|array<string, mixed>
      *
      * @throws RuntimeException named self::PEER_UNRESOLVED, with the action
@@ -320,7 +349,7 @@ final class BackfillCommand extends Command
         if (! is_array($resolved) || (string) ($resolved['_'] ?? '') === '') {
             throw new RuntimeException(sprintf(
                 '%s: --peer=%d cannot be crawled — this account holds no access_hash for peer id %d in '
-                .'tf_channels / tf_users_access_hash / tf_chats, and Telegram rejects a hashless peer '
+                .'tf_chats_access_hash / tf_users_access_hash / tf_chats, and Telegram rejects a hashless peer '
                 .'(CHANNEL_INVALID / USER_ID_INVALID). No request was spent. Crawl it with `--full`, which '
                 .'discovers dialogs that already carry their hashes (:153), or run `--discover` first to see '
                 .'the peer ids this account can actually reach.',
@@ -336,20 +365,33 @@ final class BackfillCommand extends Command
     /**
      * The account's own mirror index of peer id → a fetchable inputPeer, read
      * from the SHIPPED columns dialog discovery already fills. No network, no
-     * extra request: `tf_channels.access_hash` and
+     * extra request: `tf_chats_access_hash.access_hash` and
      * `tf_users_access_hash.access_hash` are written by every dialogs page the
      * mirror has ever seen, so for any peer the account has actually met, the
      * hash is already in the database.
      *
      * The three shapes mirror `DialogDiscovery::entry()` exactly, because that
-     * is the construction proven to work on the wire:
+     * is the construction proven to work on the wire, and the peer_type each
+     * shape answers for is the one `tf_dialogs` already stores beside it:
      *
-     *  - id < 0  → `inputPeerChannel` + hash from `tf_channels`.
-     *  - id > 0  → `inputPeerUser` + hash from `tf_users_access_hash`.
-     *  - id > 0, no user row, but a `tf_chats` row whose CONSTRUCTOR is `chat`
-     *    → `inputPeerChat`. A basic group needs NO hash by design — that is the
-     *    wire shape, not a gap — so this case is resolvable, and refusing it
-     *    would be wrong.
+     *  - `peer_type = 3` (channel) → `inputPeerChannel` + hash from
+     *    `tf_chats_access_hash`.
+     *  - `peer_type = 1` (user) → `inputPeerUser` + hash from
+     *    `tf_users_access_hash`.
+     *  - `peer_type = 2` (chat), or no dialog row but a `tf_chats` row whose
+     *    CONSTRUCTOR is `chat` → `inputPeerChat`. A basic group needs NO hash by
+     *    design — that is the wire shape, not a gap — so this case is
+     *    resolvable, and refusing it would be wrong.
+     *
+     * IDENTITY IS `peer_type`, NEVER THE SIGN — measured 2026-10-02 against
+     * the operator's own account. This used to branch on `$peerId < 0`, on the
+     * premise that a negative id is a channel. `-100…` is the BOT API's
+     * spelling; MTProto channel ids are POSITIVE, and `DialogDiscovery` stores
+     * and prints them that way (`discovered channel:1232026269 {3:1232026269,
+     * …}`, `tf_dialogs.peer_id = 1232026269`). So that branch was dead code: a
+     * real channel id fell through to the user table, missed, and the run
+     * refused with `peer_without_access_hash` — naming `tf_chats_access_hash`
+     * as a place to look while 127 real rows sat in it.
      *
      * A row that EXISTS with a zero/empty hash is NOT resolvable and must not
      * fall through to the chat branch: a user fact row with no hash means the
@@ -379,9 +421,141 @@ final class BackfillCommand extends Command
     {
         $db = $this->getLaravel()->make('db')->connection();
 
-        return static function (int $peerId) use ($db, $accountId): ?array {
-            if ($peerId < 0) {
-                $row = $db->table('tf_channels')
+        /*
+         * NAMED HELPER — Bot-API spelling to MTProto id.
+         *
+         * An operator types a supergroup the way the Bot API spells it,
+         * `-1001232026269`. Telegram's own ids are POSITIVE, and that is the
+         * only reason this normalisation is safe: a negative int cannot be an
+         * MTProto peer id at all, so the only thing it can be is the borrowed
+         * prefix. Anything that is not `-100` followed by digits is returned
+         * UNCHANGED rather than mangled, so the caller still gets the honest
+         * refusal instead of a fabricated id that happens to match a real peer.
+         *
+         * It is a separate named helper on purpose: this used to be implicit in
+         * `$peerId < 0`, i.e. the same arithmetic that used to decide WHICH
+         * TABLE to read. One helper, one job — "what id does the wire call
+         * this peer" — and it no longer decides what the peer IS.
+         */
+        $mtprotoPeerId = static function (int $rawId): int {
+            if ($rawId >= 0) {
+                return $rawId;
+            }
+
+            $digits = substr((string) $rawId, 4); // strip '-100'
+
+            if ($rawId < -1000000000 && $digits !== '' && ctype_digit($digits)) {
+                return (int) $digits;
+            }
+
+            return $rawId;
+        };
+
+        /*
+         * NAMED HELPER — WHICH KIND OF PEER IS THIS ID?
+         *
+         * Returns 'user' | 'channel' | 'chat' | '' (unknown ⇒ honest refusal).
+         *
+         * THE SIGN IS NOT THE DISCRIMINATOR, and this is the whole fix.
+         * `mirrorPeerLookup()` used to read `$peerId < 0` and call a negative id
+         * a channel. That premise is false on MTProto: `-100…` is the BOT API's
+         * spelling, and `DialogDiscovery` stores and prints channels POSITIVE
+         * (`discovered channel:1232026269 {3:1232026269, …}`, `tf_dialogs.peer_id
+         * = 1232026269`). So `$peerId < 0` was never true for a channel this
+         * command produces: the channel branch was dead code, a real channel id
+         * fell through to the user table, missed, and the run refused a peer
+         * whose `access_hash` was sitting in `tf_chats_access_hash` — while the
+         * refusal message named that very table as a place to look.
+         *
+         * `tf_dialogs` already records the answer per account, at zero request
+         * cost: it is keyed `(account_id, peer_type, peer_id)`, the same triple
+         * `DialogDiscovery::entry()` builds a peer from, and `peer_type` is
+         * Telegram's own enumeration (1 user, 2 chat, 3 channel). So the
+         * database has already classified this id and the lookup READS that
+         * classification instead of re-inferring it from arithmetic.
+         *
+         * SECOND SOURCE, and why it is needed. A peer need not appear in
+         * `tf_dialogs` to be addressable: a basic group the account left long
+         * ago can still be named by a `tf_chats` row with constructor `chat`,
+         * and that is how this branch resolved before the rewrite. So when no
+         * dialog row exists, the CONSTRUCTOR is the identity evidence — a
+         * `chat` / `chatEmpty` / `chatForbidden` / `channel` / `channelForbidden`
+         * value on `tf_chats` says which of the five constructors this id is.
+         * That never lets a user id reach the channel table, because a USER has
+         * no `tf_chats` row by construction.
+         *
+         * ONE EXCEPTION INSIDE IT, and it is load-bearing. A `tf_chats` row
+         * saying `chat` is NOT enough on its own when a `tf_users_access_hash`
+         * row also exists for the same id: the user row is positive evidence
+         * that this id names a user, and a user fact row with an unusable hash
+         * means the hash is UNKNOWN — not that the peer is a group. Falling
+         * through to `inputPeerChat` there would name a different peer on the
+         * wire and buy a CHAT_ID_INVALID with a budgeted request, which is
+         * precisely the failure this command refuses rather than spends.
+         */
+        $peerIdentity = static function (int $peerId) use ($db, $accountId): string {
+            $dialog = $db->table('tf_dialogs')
+                ->where('account_id', $accountId)
+                ->where('peer_id', $peerId)
+                ->first(['peer_type']);
+
+            if ($dialog !== null) {
+                return match ((int) $dialog->peer_type) {
+                    1 => 'user',
+                    2 => 'chat',
+                    3 => 'channel',
+                    default => '',
+                };
+            }
+
+            $ctor = $db->table('tf_chats')
+                ->where('account_id', $accountId)
+                ->where('id', $peerId)
+                ->value('constructor');
+
+            if (! is_scalar($ctor)) {
+                return ''; // no dialog row and no chat fact: nothing claims this id
+            }
+
+            $hasUserRow = $db->table('tf_users_access_hash')
+                ->where('account_id', $accountId)
+                ->where('id', $peerId)
+                ->exists();
+
+            return match ((string) $ctor) {
+                'channel', 'channelForbidden' => 'channel',
+                'chat' => $hasUserRow ? '' : 'chat',
+                // `chatEmpty` / `chatForbidden` carry no usable peer, so they
+                // stay the honest refusal they were before — even with a user
+                // row present, which is ambiguous enough to refuse.
+                default => '',
+            };
+        };
+
+        return static function (int $peerId) use ($db, $accountId, $mtprotoPeerId, $peerIdentity): ?array {
+            $peerId = $mtprotoPeerId($peerId);
+
+            // Resolved ONCE and dispatched on. Calling the classifier again per
+            // branch would re-issue its two or three reads on a path that runs
+            // once per peer per run — and, worse, would leave the branch a
+            // future edit can quietly disagree with.
+            $identity = $peerIdentity($peerId);
+
+            if ($identity === 'channel') {
+                // `tf_chats_access_hash`, NOT `tf_channels`. A CHANNEL peer —
+                // whichever spelling of its id arrived — is a channel, and the
+                // catalog routes the `channel` / `channelForbidden`
+                // constructors to `tf_chats` (mirror-catalog.json: `tf_chats.ctors`)
+                // — there is no `tf_channels` entry in the catalog at all, and
+                // nothing in `src/` writes it, so reading it could only ever
+                // find a row nobody puts there. `access_hash` is a flag-gated
+                // union fact: `chatEmpty` / `chat` / `chatForbidden` do not
+                // carry it on the wire, only `channel` / `channelForbidden` do,
+                // so it lives as its own 1:1 child table — exactly as
+                // `tf_users_access_hash` mirrors `user.access_hash` (spec
+                // docs/superpowers/specs/2026-09-11-telegram-mirror-schema-nf5-design.md:56,
+                // :384 puts all five Chat ctors on `tf_chats`).
+                $row = $db->table('tf_chats_access_hash')
                     ->where('account_id', $accountId)
                     ->where('id', $peerId)
                     ->first(['id', 'access_hash']);
@@ -393,30 +567,52 @@ final class BackfillCommand extends Command
                     : ['_' => 'inputPeerChannel', 'channel_id' => $peerId, 'access_hash' => $hash];
             }
 
-            $user = $db->table('tf_users_access_hash')
-                ->where('account_id', $accountId)
-                ->where('id', $peerId)
-                ->first(['id', 'access_hash']);
+            // A USER is answered from the USER table and from nothing else.
+            // The `match` on identity rather than a fallback chain is the whole
+            // point: reaching here already means this id is not a channel, so
+            // the channel table is not consulted even if it happens to hold a
+            // row for the same number.
+            if ($identity === 'user') {
+                $user = $db->table('tf_users_access_hash')
+                    ->where('account_id', $accountId)
+                    ->where('id', $peerId)
+                    ->first(['id', 'access_hash']);
 
-            if ($user !== null) {
-                $hash = self::usableHash($user->access_hash ?? null);
+                $hash = $user === null ? null : self::usableHash($user->access_hash ?? null);
 
                 return $hash === null
                     ? null
                     : ['_' => 'inputPeerUser', 'user_id' => $peerId, 'access_hash' => $hash];
             }
 
-            // `constructor`, not just existence: `tf_chats` carries the basic
-            // group `chat` AND every channel (`channel`, `channelForbidden`),
-            // and only the first is addressable as an inputPeerChat.
-            $chat = $db->table('tf_chats')
-                ->where('account_id', $accountId)
-                ->where('id', $peerId)
-                ->first(['id', 'constructor']);
+            // A BASIC GROUP is the last branch, and it is gated TWICE on purpose.
+            //
+            //  - `$identity === 'chat'` — the classifier already refused to call
+            //    this a group when a `tf_users_access_hash` row claims the same
+            //    id, and that refusal must not be re-decided here in the weaker
+            //    direction. Without this gate a user row with an unusable hash
+            //    falls straight through to `inputPeerChat` and names a DIFFERENT
+            //    PEER on the wire.
+            //  - the CONSTRUCTOR — `tf_chats` carries the basic group `chat` AND
+            //    every channel (`channel`, `channelForbidden`), and only the
+            //    first is addressable as an inputPeerChat. The gate is
+            //    re-asserted at the point of use as well as at classification,
+            //    because a gate enforced in only one of the two places is a gate
+            //    a future edit can route around.
+            if ($identity === 'chat') {
+                $chat = $db->table('tf_chats')
+                    ->where('account_id', $accountId)
+                    ->where('id', $peerId)
+                    ->first(['id', 'constructor']);
 
-            return $chat !== null && (string) $chat->constructor === 'chat'
-                ? ['_' => 'inputPeerChat', 'chat_id' => $peerId]
-                : null;
+                return $chat !== null && (string) $chat->constructor === 'chat'
+                    ? ['_' => 'inputPeerChat', 'chat_id' => $peerId]
+                    : null;
+            }
+
+            // Unknown identity, or a channel/user whose hash is unusable: the
+            // honest refusal. Nothing has been dialled to learn this.
+            return null;
         };
     }
 
@@ -510,13 +706,13 @@ final class BackfillCommand extends Command
 
         /**
          * @var list<string> $ingestFailures one line per batch the writer
-         *        REFUSED to store, carrying its own reason. The default writer
-         *        reports `['stored' => 0, 'reason' => …]` when a batch throws;
-         *        that value used to be discarded here (`$ingester($batch);`),
-         *        so a run that fetched pages and wrote NOTHING still exited 0
-         *        with "messages:N" in its summary — which is precisely how
-         *        `SELECT COUNT(*) FROM tf_messages` stayed 0 with no error
-         *        anywhere.
+         *                   REFUSED to store, carrying its own reason. The default writer
+         *                   reports `['stored' => 0, 'reason' => …]` when a batch throws;
+         *                   that value used to be discarded here (`$ingester($batch);`),
+         *                   so a run that fetched pages and wrote NOTHING still exited 0
+         *                   with "messages:N" in its summary — which is precisely how
+         *                   `SELECT COUNT(*) FROM tf_messages` stayed 0 with no error
+         *                   anywhere.
          */
         $ingestFailures = [];
 
@@ -769,6 +965,12 @@ final class BackfillCommand extends Command
         foreach ($written['unmappedClues'] as $clue) {
             $this->components->warn("mirror unmapped field: {$clue}");
         }
+        // Own label, never folded into the FK list: a value fault is the VALUE
+        // not fitting the column the DDL gives it (MySQL 1265/1364/1366/1406,
+        // Postgres 22001) — a column-shape problem, not a relationship one.
+        foreach ($written['valueClues'] as $clue) {
+            $this->components->warn("mirror value clue: {$clue}");
+        }
     }
 
     /**
@@ -858,6 +1060,13 @@ final class BackfillCommand extends Command
             }
             foreach ($written['unmappedClues'] as $clue) {
                 $this->components->warn("mirror unmapped field: {$clue}");
+            }
+            // Own label, never folded into the FK list: a value fault is the
+            // VALUE not fitting the column the DDL gives it (MySQL
+            // 1265/1364/1366/1406, Postgres 22001) — a column-shape problem,
+            // not a relationship one. Empty list = silent, as above.
+            foreach ($written['valueClues'] as $clue) {
+                $this->components->warn("mirror value clue: {$clue}");
             }
         }
     }
@@ -1138,6 +1347,13 @@ final class BackfillCommand extends Command
             }
             foreach ($written['unmappedClues'] as $clue) {
                 $this->components->warn("mirror unmapped field: {$clue}");
+            }
+            // Own label, never folded into the FK list: a value fault is the
+            // VALUE not fitting the column the DDL gives it (MySQL
+            // 1265/1364/1366/1406, Postgres 22001) — a column-shape problem,
+            // not a relationship one. Empty list = silent, as above.
+            foreach ($written['valueClues'] as $clue) {
+                $this->components->warn("mirror value clue: {$clue}");
             }
         };
     }
