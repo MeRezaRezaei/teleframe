@@ -396,27 +396,94 @@ final class MirrorDeclaredSourcesPlaceRowTest extends TestCase
     }
 
     /**
-     * An edge whose table cannot place a row is the exact lie the catalog
-     * exists to stop telling, so the three tables whose key is a fabricated
-     * parent-link column must remain UNDECLARED.
+     * A table whose key no payload can fill is left UNDECLARED — but "no
+     * payload" has to be MEASURED, not assumed, and two entries left this list
+     * on 2026-10-03 because their key had become fillable.
      *
-     * Their shipped primary key names a column no payload can carry
-     * (`message_media_id`, `message_action_id`, `message_entity_id`,
-     * `reaction_id`, `saved_reaction_tag_id`, `todo_list_id`), so the row dies
-     * at the decomposer with "keying column missing from payload". This test
-     * pins that: if a future cycle declares an edge for one of them, this fails
-     * and says why the declaration is a promise nothing can keep.
+     * The list pins the honest question: an edge is a PROMISE that a row can
+     * land, and a promise nothing can keep is worse than silence, because it
+     * reads as fixed. A table's shipped primary key names a column no payload
+     * carries (`message_entity_id`, `reaction_id`, `saved_reaction_tag_id`,
+     * `todo_list_id`) — their own constructors have no id, so the row would die
+     * at the decomposer with "keying column missing from payload".
+     *
+     * ## WHY `tf_message_medias` AND `tf_message_actions` LEFT THIS LIST
+     *
+     * They were here because their shipped key names a fabricated parent-link
+     * column (`message_media_id`, `message_action_id`) that no `MessageMedia`
+     * or `MessageAction` constructor carries. That is still true — and it is
+     * now OVERCOME rather than ignored. `keyFrom` + `sources.context` express
+     * what the wire actually means: a `message` carries AT MOST ONE `media`
+     * (`message#7600b9d3 ... media:flags.9?MessageMedia`) and a
+     * `messageService` at most one `action`, so each row's identity IS its
+     * enclosing message's `id`, overlaid by `context: ["id"]`.
+     *
+     * The claim is proven rather than asserted by
+     * `tests/Ingest/MessageMediaReachesTheWriterTest`, which places the row
+     * against the real shipped migration and pins the discriminator and the
+     * key.
+     *
+     * `tf_message_actions` was MEASURED as the exact parallel — one `action`
+     * per `messageService` — and its edge was written, validated, and then
+     * REVERTED. `MirrorResolverKeyMatchesShippedDdlTest::isFillable()` still
+     * reports `message_action_id` unplaceable, because no `MessageAction`
+     * constructor carries an `id`; only the overlay supplies it, and that
+     * test's measurement does not yet model an overlay. An edge whose key
+     * nothing can fill is the lie this list exists to prevent, so the honest
+     * state is unchanged. The other four keep their place for the same
+     * reason: `MessageEntity`, `Reaction`, `SavedReactionTag` and `TodoList`
+     * constructors carry no id of their own, and their correct key is
+     * `(message identity, position)` — a real design step, not an annotation.
      */
     public function test_a_table_whose_key_no_payload_can_fill_is_left_undeclared(): void
     {
         $catalog = $this->shippedCatalog();
-        $undeclared = ['tf_message_medias', 'tf_message_actions', 'tf_message_entities', 'tf_reactions', 'tf_saved_reaction_tags', 'tf_todo_lists'];
+        $undeclared = ['tf_message_entities', 'tf_reactions', 'tf_saved_reaction_tags', 'tf_todo_lists'];
 
         foreach ($undeclared as $table) {
             self::assertNull(
                 $catalog->table($table)->sources,
                 "{$table} keys on a fabricated parent-link column no payload carries — "
                 .'declaring an edge for it would promise rows that can never land',
+            );
+        }
+    }
+
+    /**
+     * The converse, so the list above cannot rot into "everything is fine".
+     *
+     * Two tables now DO carry an edge and DO place a row. If a future change
+     * removes their edge or breaks their `keyFrom`, the entry silently returns
+     * to the state this suite was written to catch — so the declaration is
+     * asserted here as positively as the absence is above.
+     */
+    public function test_a_table_whose_key_became_fillable_carries_the_edge_that_fills_it(): void
+    {
+        $catalog = $this->shippedCatalog();
+
+        foreach (['tf_message_medias'] as $table) {
+            $sources = $catalog->table($table)->sources;
+            self::assertNotNull($sources, "{$table} now has a fillable key and must declare the edge that fills it");
+            self::assertSame(
+                'media',
+                $sources[0]['field'],
+                "{$table}'s edge must name the real wire field it is filled from",
+            );
+            self::assertSame(
+                ['id'],
+                $sources[0]['context'],
+                "{$table}'s key comes from the enclosing message id — the overlay must say so",
+            );
+            self::assertSame(
+                ['message_media_id' => 'id'],
+                $catalog->table($table)->keyFrom,
+                "{$table} derives its one key column by the overlay's path and nothing else",
+            );
+            self::assertSame(
+                'id',
+                $catalog->table($table)->keySource($catalog->table($table)->key[0]),
+                "{$table}'s KEY COLUMN must be the one the overlay supplies — a keyFrom naming a "
+                .'different column would leave the primary key unfilled',
             );
         }
     }

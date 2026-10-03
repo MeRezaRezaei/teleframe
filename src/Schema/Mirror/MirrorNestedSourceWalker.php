@@ -99,9 +99,9 @@ final class MirrorNestedSourceWalker
             }
         }
 
-        // 2. Wrapper descent: this node is not a declared source parent, but one
-        //    of its params may carry one. Only types that are DECLARED source
-        //    parents are followed, so the walk stays bounded by the catalog.
+        // 2. Wrapper descent: one of this node's params may CARRY a declared
+        //    source parent. Only types that are DECLARED source parents are
+        //    followed, so the walk stays bounded by the catalog.
         foreach ($this->declaredParentTypesFor($ctor) as $param) {
             $value = $node[$param->name] ?? null;
             if ($value === null) {
@@ -140,7 +140,41 @@ final class MirrorNestedSourceWalker
     }
 
     /**
-     * Params of this constructor whose TL type is a DECLARED source parent.
+     * Params of this constructor that can LEAD to a declared source parent.
+     *
+     * ## Why the gate used to require the current node to BE a parent
+     *
+     * This method originally opened with
+     *
+     *     foreach ($this->catalog->nestedSources() as $source) {
+     *         if (! isset($source->parentCtorMap[$ctor])) { continue; }
+     *
+     * — i.e. it only ever descended when the node it was standing on was
+     * ITSELF already a declared parent. That is true of every edge the
+     * catalog shipped, and it is exactly why the missing edges looked
+     * unreachable rather than merely undeclared: each of those twenty-one
+     * parents (`updateWebPage`, `payments.starsStatus`, `messages.allStickers`,
+     * …) is a TOP-LEVEL constructor that the ingest path hands to
+     * `collect()` directly, so step 1 above found its facts on the very first
+     * node and the descent was never exercised for them.
+     *
+     * A `message` edge has no such luck. `newMessage` is top-level, but the
+     * backfill and the live `messages.messages` / `messages.chats` envelopes
+     * are NOT — the ingest path hands the walker the ENVELOPE, and the message
+     * is one element of its `messages:Vector<Message>` param. Measured on the
+     * real artifacts: with a VALID, load-validated `{"ctor":"message",
+     * "field":"media"}` edge installed, `collect(messages.messages)` returned
+     * **zero** facts, while `collect(message)` returned the media fact. An edge
+     * into a node the walk cannot enter is worse than no edge, because it
+     * reads as fixed while placing nothing.
+     *
+     * The fix is to descend on the TYPE rather than on the node's identity: any
+     * param whose baseType is a declared source's parentTlType is followed,
+     * whether or not the current node is itself one of its constructors. The
+     * walk stays bounded exactly as before — only catalog-declared types are
+     * followed, and `MAX_DEPTH` still caps the descent — and step 1 still runs
+     * first, so a node that IS a parent keeps finding its own facts before any
+     * descent.
      *
      * @return list<TlParam>
      */
@@ -148,12 +182,9 @@ final class MirrorNestedSourceWalker
     {
         $out = [];
         foreach ($this->catalog->nestedSources() as $source) {
-            if (! isset($source->parentCtorMap[$ctor])) {
-                continue;
-            }
-            // The field the source reads is on THIS ctor; the param that must
-            // be descended is a different field of the same TL type.
             foreach ($this->catalog->paramsOfCtor($ctor) as $param) {
+                // The field the source reads is on THIS ctor; the param that
+                // must be descended is a different field of the same TL type.
                 if ($param->name === $source->field) {
                     continue;
                 }

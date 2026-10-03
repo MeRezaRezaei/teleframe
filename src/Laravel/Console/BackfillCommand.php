@@ -1272,24 +1272,31 @@ final class BackfillCommand extends Command
      * more than aborting a walk over a storage problem — the hashes will land
      * on the next run, and the warning says so by name.
      *
-     * WHY THE CTOR IS QUALIFIED FIRST: the wire and the catalog spell the same
-     * page DIFFERENTLY, and nothing else in the stack reconciles them.
-     * `messages.getDialogs` returns `messages.Dialogs`, but the decoded result
-     * object carries the BARE type `'dialogs'` — the `messages.` prefix is a
-     * TL scheme NAMESPACE, and it is not part of what the codec hands back.
-     * The catalog, meanwhile, keys every edge of this page by the qualified
-     * spelling (`mirror-catalog.json`: `ctor: messages.dialogs`,
-     * `ctor: messages.dialogsSlice`), and `MirrorNestedSourceWalker::walk()`
-     * does one exact lookup — `nestedSourcesFor((string) $node['_'])` — with no
-     * fallback of any kind. So a bare `'dialogs'` MISSED every declared edge,
-     * the walk returned zero facts, and the guard below rejected the page
-     * before the route was even called: 103 dialogs discovered and printed,
-     * zero `stored dialogs page` lines, `tf_dialogs` / `tf_users` /
-     * `tf_users_access_hash` / `tf_chats` all still 0. Nothing errored,
-     * because nothing had failed — a page routed to a lookup that cannot match
-     * is indistinguishable, from the output, from a page with no facts. The
-     * asymmetry is invisible from either side, which is why it survived a green
-     * suite: every fixture spelled the constructor the way the CATALOG does.
+     * WHY THE CTOR IS NORMALISED FIRST: the catalog did not spell every page
+     * the way the wire does, and nothing else in the stack reconciles them.
+     * `messages.getDialogs` returns EITHER `messages.Dialogs` OR
+     * `messages.DialogsSlice` depending on the server's answer, and the
+     * decoded object's `_` is the constructor name the codec resolved:
+     * MEASURED against the shipped TL registry —
+     *     messages.dialogs      -> id 0x15ba6c40 -> nameOf = 'messages.dialogs'
+     *     messages.dialogsSlice -> id 0x71e094f3 -> nameOf = 'messages.dialogsSlice'
+     *     dialogs               -> NOT A REGISTERED CONSTRUCTOR (throws)
+     * So both spellings are real and qualified, and a bare `'dialogs'` never
+     * occurs on the wire. (An earlier version of this comment claimed the
+     * opposite -- that the codec hands back a BARE type and that `messages.`
+     * was only a scheme namespace. MEASURED FALSE, and it explained away the
+     * real defect, so it is corrected here rather than left to mislead.)
+     * The catalog, meanwhile, declared ONLY the `messages.dialogs` edge, and
+     * `MirrorNestedSourceWalker::walk()` does one exact lookup --
+     * `nestedSourcesFor((string) $node['_'])` -- with no fallback of any kind.
+     * So a `dialogsSlice` page MISSED every declared edge, the walk returned
+     * zero facts, and the guard rejected the page before the route was even
+     * called: 103 dialogs discovered and printed, zero `stored dialogs page`
+     * lines, `tf_dialogs` / `tf_users` / `tf_users_access_hash` / `tf_chats`
+     * all still 0. Nothing errored, because nothing had failed -- a page
+     * routed to a lookup that cannot match is indistinguishable, from the
+     * output, from a page with no facts. The asymmetry is invisible from
+     * either side, which is why it survived a green suite.
      *
      * @return callable(array<string, mixed>): void
      */

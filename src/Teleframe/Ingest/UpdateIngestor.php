@@ -192,8 +192,6 @@ final class UpdateIngestor
      * scheme, so a per-message rebuild would make backfill quadratic in the
      * size of that file for no benefit — the artifacts are immutable within a
      * process. See decomposer() for the build.
-     *
-     * @var MirrorFactDecomposer|null
      */
     private static ?MirrorFactDecomposer $decomposer = null;
 
@@ -713,7 +711,25 @@ final class UpdateIngestor
             }
             $ctor = (string) ($item['_'] ?? '');
             if (in_array($ctor, self::MESSAGE_CTORS, true)) {
-                $first ??= $this->writeMessage($item, $accountId, $ctor);
+                // `??=` SHORT-CIRCUITS THE CALL, not just the assignment. When
+                // this read `$first ??= $this->writeMessage(...)`, the page's
+                // SECOND AND EVERY LATER message were never handed to the
+                // writer at all — the left operand was already non-null, so
+                // the right operand was never evaluated.
+                //
+                // MEASURED live against the operator's account: a crawl
+                // reporting `{messages:21, requests:6}` left
+                // `SELECT COUNT(*) FROM tf_messages` at 6 — exactly one row
+                // per REQUEST, not per message. 15 of 21 messages were never
+                // written, and nothing anywhere reported an error: there was
+                // no failure to report, only a call that never happened.
+                //
+                // The call is made unconditionally and `$first` only remembers
+                // the first RESULT. Every member is written; only the first
+                // becomes the returned root — which is what the sibling branch
+                // in `writeUpdate()` already does.
+                $written = $this->writeMessage($item, $accountId, $ctor);
+                $first ??= $written;
             }
         }
 

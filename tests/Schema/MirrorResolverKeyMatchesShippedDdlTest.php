@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Tests\Schema;
 
+use Illuminate\Container\Container;
+use Illuminate\Database\Connection;
+use MeRezaRezaei\Teleframe\Schema\Generator\Model\TlScheme;
 use MeRezaRezaei\Teleframe\Schema\Generator\TlParser;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorCatalog;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorFactDecomposer;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorFactWriter;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTable;
-use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableEntry;
+use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver;
 use MeRezaRezaei\Teleframe\Tests\Store\ShippedStoreSchema;
 use PHPUnit\Framework\TestCase;
 
@@ -119,10 +122,38 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
      *
      * @var array<string, list<string>>
      */
+    /**
+     * Tables whose shipped primary key a decomposed row cannot cover, with the
+     * column that is unreachable.
+     *
+     * Each entry is a TABLE WHOSE FACTS DEGRADE TO KEYING CLUES AND NEVER
+     * PLACE. `tf_message_medias` left this list on 2026-10-03: its key column
+     * `message_media_id` is still not a `MessageMedia` constructor parameter,
+     * but it is now supplied by the `sources.context: ["id"]` overlay —
+     * a `message` carries at most one `media`, so the enclosing message's id
+     * IS the media row's identity. Placement is proven end to end in
+     * `tests/Ingest/MessageMediaReachesTheWriterTest`.
+     *
+     * `tf_message_actions` was MEASURED as parallel — `messageService.action`,
+     * one action per service message — and its `keyFrom` + `sources` were
+     * written, load-validated, and then REVERTED, so it correctly sits in this
+     * list again. `isFillable()` calls `message_action_id` unplaceable: no
+     * `MessageAction` constructor carries an `id` at all, so only a `context`
+     * overlay could supply it, and this measurement does not yet model an
+     * overlay. Declaring an edge nothing can fill is the exact lie this
+     * allow-list exists to prevent, so the unchanged state is the honest one.
+     * It becomes placeable when `isFillable()` learns about a context-supplied
+     * key AND a placement test proves the row lands — both, not one.
+     *
+     * What remains are tables whose key names a column NO payload and NO
+     * overlay can supply: `MessageEntity`, `Reaction`, `SavedReactionTag` and
+     * `TodoList` constructors carry no id of their own, and a correct key for
+     * them is `(message identity, position)` — a real design step, not a
+     * catalog annotation, and the reason this list is not empty by fiat.
+     */
     private const UNPLACEABLE_KEY_TABLES = [
         'tf_message_actions' => ['message_action_id'],
         'tf_message_entities' => ['message_entity_id'],
-        'tf_message_medias' => ['message_media_id'],
         'tf_reactions' => ['reaction_id'],
         'tf_saved_reaction_tags' => ['saved_reaction_tag_id'],
         'tf_todo_lists' => ['todo_list_id'],
@@ -453,7 +484,7 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
      * Read from the running schema rather than the migration source: the point
      * is what the DATABASE will do with an absent value.
      */
-    private function columnDefault(\Illuminate\Database\Connection $db, string $table, string $column): ?string
+    private function columnDefault(Connection $db, string $table, string $column): ?string
     {
         foreach ($db->select('PRAGMA table_info('.$db->getPdo()->quote($table).')') as $info) {
             $info = (array) $info;
@@ -474,9 +505,9 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
      *
      * @param  list<string>  $migrations
      */
-    private function shippedSchema(string ...$migrations): \Illuminate\Database\Connection
+    private function shippedSchema(string ...$migrations): Connection
     {
-        $previous = \Illuminate\Container\Container::getInstance();
+        $previous = Container::getInstance();
         $capsule = ShippedStoreSchema::capsuleFor(...$migrations);
 
         try {
@@ -487,7 +518,7 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
     }
 
     /**
-     * @return array{0: MirrorCatalog, 1: MirrorTableResolver, 2?: \MeRezaRezaei\Teleframe\Schema\Generator\Model\TlScheme}
+     * @return array{0: MirrorCatalog, 1: MirrorTableResolver, 2?: TlScheme}
      */
     private function pipeline(bool $withScheme = false): array
     {
@@ -535,7 +566,7 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
      * and derived by the same stem/candidate arithmetic `fillPeerHalf()` uses,
      * so the next peer-keyed table is classified correctly rather than by name.
      */
-    private function isFillable(MirrorTableEntry $entry, MirrorTable $table, \MeRezaRezaei\Teleframe\Schema\Generator\Model\TlScheme $scheme, string $col): bool
+    private function isFillable(MirrorTableEntry $entry, MirrorTable $table, TlScheme $scheme, string $col): bool
     {
         foreach ($entry->base as [$name]) {
             if ($name === $col) {

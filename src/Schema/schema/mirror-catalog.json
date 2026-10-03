@@ -989,6 +989,21 @@
    "messageMediaToDo",
    "messageMediaVideoStream"
   ],
+  "key": [
+   "message_media_id"
+  ],
+  "keyFrom": {
+   "message_media_id": "id"
+  },
+  "sources": [
+   {
+    "ctor": "message",
+    "field": "media",
+    "context": [
+     "id"
+    ]
+   }
+  ],
   "base": [],
   "bools": [
    "spoiler",

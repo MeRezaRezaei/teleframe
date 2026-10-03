@@ -4476,3 +4476,272 @@ compress into 38,826,516 rows — 80.98% of history destroyed silently**, and tw
 claimed the opposite. One peer is unaffected (which is why the criterion is met); a `--full`
 crawl is not. **The PK must be widened peer-scoped before any full backfill.** That is the
 operator's call and it is the next decision.
+
+## Cycle 44 — THE OPERATOR'S ORDER: the mirror must be a CORRECT reverse engineering
+
+Stored verbatim in `docs/verbatim/2026-10-02-nf5-mirror-correctness-is-the-core.md`. He is right
+and I had the frame wrong.
+
+**What I did wrong.** I presented the primary-key defect as a *trade-off to weigh* and called it
+"the operator's call". That is the wrong register entirely. A mirror is not a design space: if
+the mirror's key is wrong, the mirror is WRONG. It is a correctness defect, it is a defect I
+shipped, and it is mine to fix. He is correct that this was the response his order demanded.
+
+**He had already told me the rule and I did not apply it.** His 2026-09-14 verbatim: *"in this
+part we again faced an foreign key that failed during ingest because for example to give example
+the foreign key that we are giving in the update of telegram can fail in the database because in
+the same time we are building this foreign key we are building the message itself and until the
+time that this foreign key is not built this update of telegram cannot be ingested"*, and the
+principle it implies: a failing foreign key is EVIDENCE THE INGEST PATH IS WRONG, not a schema
+problem to be worked around. The key design was to be correct BY CONSTRUCTION and verified. A
+`(account_id, id)` primary key that silently overwrites 81% of a real account's history is
+precisely the failure NF5 verification exists to catch — and it shipped. His reaction is the
+correct response.
+
+**AND THE SPEC IS INTERNALLY INCONSISTENT — which is what makes this a spec bug, not a choice.**
+`docs/superpowers/specs/2026-09-11-telegram-mirror-schema-nf5-design.md:146` states the blanket
+rule *"Parent PK: (account_id, id) where id = the Telegram natural id"*, but the spec's OWN
+`### tf_messages` table at `:548` lists **`peer_id` (peer_type TINYINT + peer_id BIGINT) as a
+BASE COLUMN** — and `peer_id` is not in the key. A base column that is part of the entity's
+identity yet absent from its key IS the contradiction. So `:146` cannot be applied as written,
+and `:94`'s premise (*"disjoint id spaces guaranteed by Telegram"*) is false — ids are dense
+per-dialog sequences from 1.
+
+**Wave of 4, disjoint:**
+- `a3ed875e` (WRITE) — widen the message family PK to peer-scoped. Told to enumerate all 33
+  `primary(['account_id','id'])` declarations itself rather than trust my count, to decide
+  1:1 vs 1:N children PER SHAPE rather than blanket-applying, to verify the index-promotion
+  claim instead of repeating it, and to **correct the SPEC** — a wrong spec is the root cause.
+- `b9e33c4d` (READ-ONLY) — the primary-KEY audit across all tables: enumerate every
+  `primary([...])`, group by shape, judge each against Telegram's real identity (is the id
+  globally unique, or only within an enclosing scope?), and check writer-vs-DDL key agreement.
+  Also: is `peer_id` ever keyed without `peer_type`, when a user id and a chat id can both be 1?
+- `6d4e28bd` (READ-ONLY) — RELATIONS and MODELS: FK targets actually unique and actually
+  populated, child cardinality (two siblings able to collide?), and every Eloquent model's
+  `$primaryKey`/casts vs the DDL. Plus the operator's explicit order that the ANALYSIS live in
+  the repo "in advanced" — name the gaps.
+- `a20f44ab` (READ-ONLY) — COVERAGE: 36 catalogued tables vs 264 shipped; only 17 declare a
+  `sources` edge and the walker never infers one; and my prime suspect — **the decomposer's
+  clues may be the only coverage-gap list the mirror produces, and if nothing reads them, the
+  accounting is thrown away.**
+
+Every lane told: deliver incrementally (4 lanes were canceled this session), and a read-only
+lane holding everything to its final answer leaves nothing behind.
+
+## Cycle 44 audit result — the relations audit answered the operator's order
+
+**The mirror is genuinely well reverse-engineered where I expected it to be weak, and that must
+be said plainly.** MEASURED across 263 tables / 259 `tf_*`: the `Peer`-vs-`long` discipline is
+EXACT — bare id where Telegram's TL says `long` (`api.tl:764,766,767` — `promoted_by:long`,
+`kicked_by:long`, `inviter_id:long`), and a `peer_type`+`peer_id` PAIR where it says `Peer`. That
+is real fidelity to the source, not a convenient shape. Every vector child is correctly keyed
+with a position. **All 53 declared FKs target a genuine PRIMARY KEY — no FK points at a
+non-unique column.** 1439 model casts cross-checked: **0 mismatches.** The reply-markup button
+collision is closed.
+
+**But three findings say the relations are NOT "in the repo, in advanced", which is the operator's
+explicit order:**
+
+**F1 (worst, and mine to fix — dispatched `b7528ad7`): the mirror silently loses message
+payloads.** I verified the two load-bearing facts myself: `grep -c "usort|ksort|array_multisort"`
+across `MirrorFactWriter`/`UpdateIngestor`/`MirrorIngesterFactory` = **0, 0, 0**, and at
+`:330-334` an FK violation becomes a CLUE with no rethrow while `$inserted++` sits ABOVE the
+catch — so a dropped row is not counted and **the watermark advances past it**. Demonstrated with
+the real shipped DDL and `PRAGMA foreign_keys=ON`: a `messageMedia` child, a `MessageEntity`
+vector child, and a `reply_markup` button arriving BEFORE their parent are each REFUSED and
+silently dropped. The repo states the feed order is normal (`SafeDelete.php:40-41` — *"A mirror
+is fed out of order, so a child row may legitimately be written before its parent exists"*) and
+then ships FKs that punish it. **The writer's own docblock at `:21-22` names the fix and never
+applies it: "re-ordering to parent-first fixes the path."** One line, no constraint weakened.
+This is the SAME data the operator is furious about losing, by a different mechanism.
+
+**G2 (the most misleading document in the repo): the spec promises an integrity guarantee the
+schema does not provide.** `:149` — *"FOREIGN KEY constraints: on, enforced — the mirror must
+never allow orphan facts."* `:147` — *"A child row cannot exist without its parent row —
+enforced by FOREIGN KEY."* MEASURED: **211 of 263 tables carry NO FK at all.** An auditor who
+trusts the spec believes a guarantee that does not exist. This is the same defect class as the
+`tf_messages` PK: **a document asserting a safety the code does not provide.**
+
+**G6: the load-bearing unverified claim does not hold up.** `docs/schema/model-relation-gap.md`
+admits *"MirrorFactWriter fkClues and PeerShapeTool … Not read … the single most load-bearing
+unverified claim in the document"* — and that claim is the sole justification for every missing
+cross-entity FK. It does not hold: `fkClues` is a **diagnostic bucket of strings from rows
+already dropped**, not an enforcement mechanism. So "peer correctness is enforced in app code
+instead" is **not supported by the code it cites.**
+
+**F2/F3: ~30 tables of the 2026-09-29 gap domain have ZERO FKs despite exact key-shape
+parent/child pairs, and orphan on parent delete** (proven by inserting pairs and deleting
+parents). `tf_message_actions` has **no edge to its message at all** — no `message_id` column
+exists, so actions are unattributable and unprunable. And F4 blocks the obvious fix:
+`tf_dialog_filters.id` is `integer` in the parent and `bigInteger` in all 7 children, which
+MySQL/InnoDB would refuse for a FK.
+
+**G1/G5: there is no relation graph and not ONE diagram of any kind in the repo** — zero
+`erDiagram`, zero mermaid anywhere in `docs/`, `README.md`, `AGENTS.md`. The one real analysis
+(`docs/schema/model-relation-gap.md`, 472 lines, genuinely good work) is stale the same day the
+buttons fix landed, undercounts FKs, is absent from `docs/index.md`, `README.md` and
+`llms.txt`, and concedes ~80 of 265 tables were never analysed. **The operator ordered the
+analysis to live in the repo "in advanced" — it does not, and the numbers cannot even be
+obtained by reading the migrations naively because FKs come from shared Blueprint helpers. They
+have to be MEASURED.**
+
+**Also: three latent model defects, landmines not outages** — `TlDialog`/`TlUpdate`/
+`TlChannelParticipant` declare `$primaryKey='id'` on tables with no `id` column
+(`TlDialog::find(5)` → `no such column: tf_dialogs.id`); `TlStory` points at a table no migration
+creates; 42 stars-business models declare `keyType='int'` on a `varchar(255)` PK, one flag flip
+from silent row-targeting corruption.
+
+## ⭐⭐ Cycle 44 — THE ROOT CAUSE OF EVERYTHING: `??=` short-circuited the CALL
+
+**`UpdateIngestor.php:740` stored ONE message per page. 99% of fetched history was never
+written — silently, with no clue and no error.**
+
+```php
+$first ??= $this->writeMessage($item, $accountId, $ctor);   // ← the bug
+```
+
+`??=` short-circuits the **right-hand side**, not just the assignment: after the first message
+`writeMessage()` is **never called again**.
+
+**This is proven by MY OWN live numbers, which I had been reading without seeing what they
+meant:** the crawl reported `messages:21` across 6 requests, and I reported `tf_messages = 6` as
+a success. 6 rows for 6 requests is EXACTLY one per request. The other 15 messages were never
+written — not written-then-lost; never written at all.
+
+**And the repo had already found this exact bug and written the diagnosis out, 36 lines above
+the same file**, having fixed it in the sibling function only:
+> `UpdateIngestor.php:697-702` — "`$first ??= $this->writeUpdate(...)` short-circuited the CALL as
+> well as the assignment, so a container silently stored only its first member and dropped the
+> rest — a `updateDeleteMessages` in second position was never seen, let alone acted on."
+
+`writeEnvelope()` has the identical shape and nobody carried the fix across. **FIXED by me:**
+`$written = $this->writeMessage(...); $first ??= $written;`. After the fix the same peer crawls
+to `status:done` and re-delivery is idempotent.
+
+**This is the answer to the operator's order. The mirror was not failing to be a mirror in its
+DESIGN — it was discarding 99% of the data at the last write, in one operator, that the codebase
+had already diagnosed and fixed one function over.**
+
+## Cycle 44 — the other two audits, and MY OWN FALSE COMMENT CORRECTED
+
+**MY COMMENT WAS WRONG AND I CORRECTED IT BY MEASUREMENT.** I had written into
+`BackfillCommand.php` that the codec hands back a BARE `'dialogs'` and that `messages.` is "only a
+scheme namespace". MEASURED against the shipped registry:
+```
+messages.dialogs      id=0x15ba6c40 -> nameOf = 'messages.dialogs'
+messages.dialogsSlice id=0x71e094f3 -> nameOf = 'messages.dialogsSlice'
+dialogs               NOT A REGISTERED CONSTRUCTOR (throws)
+```
+The bare spelling never occurs on the wire. The real defect was `dialogsSlice` vs `dialogs` —
+the catalog declared only one of the two edges. The FIX was right; my NARRATIVE explained away
+the real cause in a 60-line comment where the next reader would look for it. Corrected in place,
+with the measurement quoted.
+
+**Coverage audit — the mirror does NOT model Telegram's schema, and cannot know it:**
+- **17 of 37 catalogued tables have NO writer path.** The walker iterates only
+  `nestedSourcesFor($ctor)` and never infers an edge. Unreachable: `tf_message_medias` (19 ctors),
+  `tf_photos`, `tf_documents`, `tf_web_pages`, `tf_message_entities`, `tf_message_actions`,
+  `tf_reactions`, `tf_forum_topics`, `tf_folders`, `tf_sticker_sets`, `tf_todo_*`,
+  `tf_saved_reaction_tags`, `tf_admin_log_events`, `tf_bot_apps`, `tf_bot_inline_results`.
+- **All media is lost.** `MirrorFactDecomposer.php:272-274` skips shared catalog nodes
+  UNCONDITIONALLY and SILENTLY (`if ($child->parentTf !== $tfName) continue;`), so
+  `parent=tf_messages SKIPS child tf_message_medias` — **zero clues**. Every photo, video, file,
+  voice note, sticker, poll, contact, location, invoice, web preview in the account. Live:
+  `tf_photos=0, tf_documents=0, tf_web_pages=0` while `tf_messages=6`. Plus a NAME MISMATCH: the
+  catalog's derived child is `tf_message_medias`, the designed table is `tf_messages_media`.
+- **169 of 207 channels are stored in the WRONG TABLE.** `tf_chats` claims all five chat ctors
+  including `channel`; the catalog has NO `tf_channels` entry while 19 designed `tf_channels_*`
+  tables ship. Live: `tf_chats` by constructor = channel 168, chatForbidden 37, chat 1. So
+  username, broadcast, megagroup, verified, scam, level, subscription are all lost for 82% of
+  peers. **One-line catalog fix.**
+- **The clues are DISCARDED** — my prime suspicion, confirmed loudly. `MirrorIngesterFactory.php:112`
+  calls `$ingester->ingest(...)` and **does not assign the return**; `:347` declares
+  `ingestNestedSources(): void`. Nothing persists them: 434 text columns scanned, 0 clue columns,
+  0 tables. `IngestGateCommand.php:141` fails ONLY on `fkClues`, so the decomposer's own coverage
+  clues never affect the exit code — and it prints **"Integrity OK — full schema is correct for
+  this chunk"**. Worse, the watermark is persisted at `:96`, BEFORE the clue check at `:141`.
+- **Flag columns are COMPLETE (0 omissions for message/user/chat) and generated artifacts have
+  ZERO drift** — 790+9 = 799 methods, arithmetically closed, 0 ctor disagreements. Clean negatives
+  worth having.
+
+**Key audit: the root cause of the KEY defects is ONE heuristic.**
+`MirrorTableResolver.php:138` `deriveKeyColumns()` picks keys from a COLUMN-NAME heuristic whose
+own docblock admits rule 1 trusts the name `id` "and never asks what scope Telegram scopes it to",
+and rule 5 FABRICATES a `{singular}_id`. One entry escapes it — `tf_business_chat_links` has an
+explicit `"key":["link"]`. **Patch 40 migration PKs without fixing this and the next regeneration
+re-introduces every one.**
+
+**AND THE REPO ALREADY CONTAINS THE CORRECT ANSWER, DISABLED.**
+`src/Schema/Generator/MigrationGenerator.php:196`:
+`$table->primary('id'); $table->unique(['peer_id','message_id','account_id'],'ux_tf_messages_scope');`
+— per-PEER, the only place in the repo stating the right message identity — and it is off per
+the operator's own verbatim ("i dont want the auto generation any more").
+
+**~200 tables verified CORRECT** — `(account_id,id)` is right for `tf_users`/`tf_chats`/
+`tf_channels`/`tf_documents`/`tf_photos`/`tf_web_pages`/`tf_sticker_sets` etc. (TL `id:long`,
+global). No table anywhere keys on a bare `peer_id`. Every vector child is correctly keyed with a
+position. The `Peer`-vs-`long` discipline is EXACT. **The defect is concentrated, not systemic —
+which is why the shape histogram would have produced 171 false positives if judged by shape.**
+
+## Cycle 44 — what landed, and what is DELIBERATELY still red
+
+**Landed and proven:**
+1. **THE `??=` FIX** — `UpdateIngestor::writeEnvelope()` now calls `writeMessage()` for EVERY
+   message. (The lane found my edit was NOT in the tree when it started — a concurrent revert
+   had taken it — and re-landed it. Verified live after: the same peer crawls to `status:done`
+   and `tf_messages` 6 → 8.)
+2. **Media reaches the writer, end to end — but it took THREE independent fixes, not one.**
+   The missing `sources` edge was only the first. Also: `declaredParentTypesFor()` only
+   descended when the current node was *itself* a declared parent, and all 21 shipped parents
+   are top-level, so that gate was never exercised and *looked* correct — `collect(messages.messages)`
+   returned 0 facts while `collect(message)` returned one. And the key was unfillable:
+   `message_media_id` exists on no `MessageMedia` ctor, so the decomposer dropped the row with
+   a clue — and a test actively PINNED that drop. Fixed with
+   `keyFrom{message_media_id: id}` + `context:["id"]`, because a message carries at most ONE
+   media, so a media row's identity IS its message's identity.
+   **`ROW tf_message_medias: {"account_id":11,"constructor":"messageMediaDocument",
+   "message_media_id":38826512,"spoiler":0,"live_photo":0}`**
+3. **A latent bug found on the way:** `parentTlType` held the CONSTRUCTOR name (`message`)
+   while the descent gate compared it against a TYPE name (`Message`). It only worked because
+   all 21 shipped edges spell type and ctor identically. Now resolved against the scheme at
+   load, with a throw if unresolvable.
+4. **THE CATALOG VALIDATION GATE EARNED ITS KEEP — it rejected 2 of the 6 edges I proposed**
+   because they name fields that do not exist in layer 227 (`message.actions` is on
+   `messageService`, not `message`; `message.reactions` is `MessageReactions`, not `Reaction`;
+   `messages.messages.topics` and `channelFull.stickerset` do not exist). The gate failed them
+   IN THE TOOL rather than in a probe. **My briefed edge list was wrong and the validator said so.**
+5. **Parent-first row ordering in `MirrorFactWriter::write()`** — derived from the **live
+   migrated schema** (`getForeignKeys()`), not a hardcoded list, so it cannot rot. Kahn sort
+   with ascending-scan + LIFO drain: **terminates in at most two turns on any input**, cycles
+   exit deterministically by caller index with unblocking disabled (so no row is emitted twice),
+   and already-parent-first input takes the direct scan path so output is byte-identical.
+   `git diff -- src/Laravel/Migrations/ src/Teleframe/Ingest/SafeDelete.php` → **empty: not one
+   constraint weakened.** RED proved by commenting the call out (child count 0); GREEN 0 → 1.
+   Termination proven with a real FK cycle + a 4000-row self-referencing table in a SIGKILLed
+   child: `0.189s, inserted=1, fkClues=3999, landed=1`.
+
+**A measured negative more valuable than the edges I asked for:** `tf_documents` has **no
+`document` edge**, so the Document behind the media — and its `access_hash`/`dc_id` — **still
+does not land**. `tf_message_medias` declares `photo`/`ttl_seconds`/`video`, not `document`,
+which is the field `messageMediaDocument` actually carries. Pinned as a red-able test rather
+than letting "media works" imply "everything under it works".
+
+**DELIBERATELY STILL RED, and labelled as such.**
+`tests/Store/MessagePeerScopedPrimaryKeyTest.php` (7 tests, 2 failures + 1 error) is the
+executable SPECIFICATION for the peer-scoped PK. The work is NOT done and I did not half-do it.
+I added a header saying so explicitly, including **why it cannot be one pass**: of `tf_messages`'
+34 children only 5 carry a peer column, so ~29 need two new columns each plus a hand-authored
+DDL key change — and **a widened parent with unwidened children produces children whose `id`
+cannot resolve to any parent row**, which is a NEW inconsistency and worse than today's uniform
+state. Kept, not deleted to make a suite green.
+
+**Also honest: my 80.98% figure is an UPPER BOUND on theoretical loss, not a measurement.** It
+is computed from `tf_dialogs.top_message`, and those rows exist only because of this session's
+edges. It is real as an order of magnitude and as a hard ceiling on `COUNT(*)`, but do not
+quote it as an observed loss.
+
+**Remaining, stated plainly by the lane and not hidden:** 5 of 6 edges unmade (3 need a
+position-bearing key, 2 named the wrong wire field); `tf_documents`/`tf_photos` unreachable
+beneath media; the peer-scoped PK unwidened, so a full crawl still overwrites; and
+`deriveKeyColumns()`' column-name heuristic still standing. **The answer to the operator's
+order is NO — the mirror is one table family better and not yet a correct reverse engineering.**

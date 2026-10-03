@@ -22,6 +22,90 @@ use MeRezaRezaei\Teleframe\Ingest\MessageSearchIndexer;
  * re-ordering to parent-first fixes the path. This is the core of the
  * "gradually making the real data happen" loop.
  *
+ * ## ROWS ARE REORDERED PARENT-FIRST, BECAUSE THE OTHERWISE-SILENT BRANCH
+ * OF THIS CLASS IS A PERMANENT, PERMANENTLY-SILENT LOSS OF PAYLOAD.
+ *
+ * Everything below treats a dropped row as a tolerated degradation. That
+ * tolerance is only safe while a dropped row is RARE and VISIBLE. Neither
+ * held, and both failures compounded:
+ *
+ *  1. **A dropped row is not counted.** `$inserted++` sits INSIDE the try,
+ *     above the catch, so a FK violation that the catch turns into a clue
+ *     string never reaches it — correct, and unchanged here. But
+ *  2. **nothing ordered the rows.** Verified, not assumed:
+ *     `grep -c "usort\|ksort\|array_multisort"` over
+ *     `MirrorFactWriter.php`, `UpdateIngestor.php` and
+ *     `MirrorIngesterFactory.php` returns `0 0 0`. The decomposer emits a
+ *     parent and its children as siblings, and NOTHING decides which lands
+ *     first. On a batch shaped `[child, parent]` the child insert raises an
+ *     FK violation, the catch files a clue and RETURNS, and the batch
+ *     continues to the parent, which lands perfectly. Net effect: the
+ *     parent is in the mirror, the child is not, `inserted` never counted
+ *     it, no exception escaped `write()`, and the caller — which advances a
+ *     WATERMARK on `inserted` and re-publishes on it — moved the watermark
+ *     PAST the row that was dropped.
+ *
+ * That is the difference between a ledger entry and data loss. A ledger
+ * entry is retried; a watermark that has advanced past a row is not, and
+ * because the bus is at-least-once over a page boundary rather than a
+ * row boundary, the row is simply never asked for again. The mirror and
+ * Telegram now disagree permanently, and nothing anywhere reports it.
+ *
+ * And this feed's out-of-order arrival is NORMAL, in the repo's own words:
+ * `src/Teleframe/Ingest/SafeDelete.php:40-41` — "A mirror is fed out of
+ * order, so a child row may legitimately be written before its parent
+ * exists; promoting 38 of those to enforced FKs converts a tolerated
+ * out-of-order write into a hard raise on Postgres." That sentence
+ * describes a HOST that had no FKs. This repo ships exactly three
+ * cross-domain enforced FKs
+ * (`2026_09_14_299999_create_tf_foreign_keys.php`), and they land on the
+ * three highest-volume children there are: `tf_messages_media`,
+ * `tf_messages_entities` and `tf_messages_reply_markup_rows_buttons`.
+ * Measured against the real shipped DDL with `PRAGMA foreign_keys=ON`, a
+ * media child, an entities child and a keyboard button each arriving
+ * BEFORE their parent are each refused — and each refusal is invisible.
+ *
+ * So `write()` orders the batch parent-first (`parentFirst()`), and that
+ * is the WHOLE fix. Note what it is NOT, because the tempting version of
+ * this change is the destructive one:
+ *
+ *  - **No constraint was weakened, dropped or deferred.** Not one line of
+ *    DDL changed; the graph below is READ, never edited. Dropping an FK
+ *    would convert the failure from silent-and-rare back into loud-and-
+ *    constant, which is the noise the three curated FKs deliberately are
+ *    not. Ordering loses no integrity guarantee whatsoever — after it, the
+ *    constraint is satisfied rather than avoided.
+ *  - **`inserted` still counts exactly what it counted.** Reordering moves
+ *    no row across the `$inserted++` and adds none. A row that genuinely
+ *    cannot be placed — a cycle, or an FK to a parent that is in no batch
+ *    at all — is still dropped, still uncounted, and still reported as a
+ *    clue. Ordering fixes the ordering fault; it does not paper over a
+ *    missing one.
+ *  - **`placeRow()` and all three clue buckets are untouched.**
+ *
+ * The order is derived from the LIVE SCHEMA, read through Laravel's own
+ * `Builder::getForeignKeys()`, for the reason `columnListing()` and
+ * `primaryKeyColumns()` already give twice in this file: the database is
+ * the only copy of the DDL that cannot drift. Measured, the alternative
+ * sources all undercount or couple to something else —
+ * `mirror-catalog.json`'s `children` is a TL-CONSTRUCTOR field map
+ * (`"FK→MessageMedia"`, `"1:N child"`) and never names a table, and that
+ * file is under active edit by another lane besides; the migration files
+ * are the truth but ship FKs from shared `Blueprint` helpers
+ * (`linkChild`, `participantLink`, `channelUpdateLink`, `differenceLink`,
+ * `factKey`) whose `$table` argument is the only thing that identifies the
+ * CHILD, so a grep for `->foreign(` sees 4 statements and the schema has
+ * far more constraints than that. Reading the migrated schema sees every
+ * one of them, on every driver, including any a host adds itself.
+ *
+ * `parentFirst()` is a Kahn sort with THREE properties this path cannot
+ * trade away, all of them argued in its own docblock: it TERMINATES on a
+ * cyclic graph (the one input where a naive topological sort spins
+ * forever — an unbounded sort would be a worse bug than the loss it fixes),
+ * it is STABLE so already-parent-first input is reproduced byte for byte,
+ * and it is LINEAR, because a re-checked row is re-registered under exactly
+ * one blocking parent and each parent table unblocks its waiters once.
+ *
  * ## The line drawn here: a column the shipped DDL does not have is a
  * MODELLING GAP, not a data error — and it is resolved BEFORE the insert,
  * not by catching it afterwards.
@@ -143,8 +227,6 @@ final class MirrorFactWriter
      * (null) versus "looked, and the host has not migrated tf_message_search"
      * (false). Collapsing them would either re-probe the schema on every single
      * row or permanently disable indexing on a host that migrates mid-run.
-     *
-     * @var MessageSearchIndexer|false|null
      */
     private MessageSearchIndexer|false|null $searchIndex = null;
 
@@ -277,6 +359,18 @@ final class MirrorFactWriter
         $columns = [];
         /** @var array<string, list<string>|null> table => primary key columns, one query per table */
         $keys = [];
+        /** @var array<string, list<string>> table => the parent tables it has FKs to, one query per table */
+        $graph = [];
+
+        // PARENT-FIRST, BEFORE ANY ROW IS PLACED. This is the whole fix for the
+        // silently-dropped-child defect described in the class docblock, and it
+        // is here — above the loop, not inside it — for two reasons. It must see
+        // the WHOLE batch to know which rows are parents of which; and a reorder
+        // that happened per-row could not see the parent that has not been
+        // reached yet, which is the entire problem. `placeRow()` below is
+        // therefore completely unaware that ordering happens, and the three
+        // degradation arms it implements mean exactly what they meant before.
+        $rows = $this->parentFirst($db, $rows, $graph);
 
         foreach ($rows as ['table' => $table, 'row' => $row]) {
             if (! isset($columns[$table])) {
@@ -375,6 +469,307 @@ final class MirrorFactWriter
             'unmappedClues' => $unmappedClues,
             'valueClues' => $valueClues,
         ];
+    }
+
+    /**
+     * Re-order a decomposed batch so every row's parent precedes it.
+     *
+     * Returns the caller's rows UNCHANGED when the batch is trivially ordered,
+     * when no table in it carries a foreign key, or when the schema cannot be
+     * introspected. That fallback is the point: the input order is what shipped
+     * before this method existed, so "I could not see the graph" degrades to
+     * exactly today's behaviour and never to something worse.
+     *
+     * ## WHY A SORT AND NOT A RETRY LOOP
+     *
+     * The tempting alternative is to re-try a row once at the end of the batch,
+     * which is cheaper to write and strictly worse: it only helps when the
+     * parent happens to land in the SAME batch, it turns one insert into two on
+     * every out-of-order row, and — worst — the rows in between still observe
+     * a half-built batch. A sort fixes the batch for every row in it at once.
+     *
+     * ## WHY THE GRAPH IS OVER ROWS AND NOT OVER TABLES
+     *
+     * Over tables would be simpler and would be WRONG in a way that costs real
+     * data. A child row is satisfied by a PARENT ROW, not by a parent table: if
+     * a batch holds two messages and one media child, "put all of tf_messages
+     * before all of tf_messages_media" is a statement about tables that
+     * happens to be harmless, but "put every child of message 2 before message
+     * 1" is a table-level rule with no row-level meaning, and a rule that
+     * cannot be expressed at row level cannot be made STABLE — which is the
+     * property below that keeps already-ordered input byte-identical.
+     *
+     * ## WHY IT TERMINATES — the property an unbounded sort would not have
+     *
+     * A relation graph can contain a cycle, and a naive topological sort on a
+     * cycle does not produce a wrong answer; it produces NO answer, forever,
+     * inside the ingest transaction. That is strictly worse than the bug this
+     * method fixes: a hang takes the page down, whereas the bug loses one row
+     * quietly. So the loop below is bounded by construction rather than by
+     * hope:
+     *
+     *  - the ascending scan `$scan` is monotonically increasing and never
+     *    rewinds, so it visits each of the `$count` rows at most once;
+     *  - a row is emitted at most once, because it is emitted either by the
+     *    scan or by a stack pop, and a row reaches the stack only by being
+     *    dequeued from exactly one `$deferred[$blocker]` bucket;
+     *  - a parent table hands its waiters to the stack only on the transition
+     *    `$remaining[$table] === 0`, which happens once per table.
+     *
+     * The only exit that is not "every row emitted" is the CYCLE EXIT: the scan
+     * is exhausted, the stack is empty, and `$deferred` still holds rows. Those
+     * rows are mutually unorderable — no sequence places all of them after
+     * their parents — so they are emitted in the CALLER'S OWN ascending index
+     * order, deterministically, with no unblocking pass at all (which is what
+     * keeps a row from being emitted twice). Whatever the database then refuses
+     * is refused for the real reason, and lands in `fkClues` exactly as it did
+     * before this method existed. The cycle degrades; it does not hang.
+     *
+     * ## WHY ALREADY-ORDERED INPUT COMES BACK BYTE-FOR-BYTE
+     *
+     * The scan emits a row directly into the output the moment it is placeable,
+     * in ascending index order, and a deferred row is emitted later by a stack
+     * pop. So when the input is already parent-first NOTHING is ever deferred,
+     * the stack is never used, and the output is the input array unchanged.
+     * Stability is therefore not a hope about the algorithm's tie-breaking; it
+     * falls out of placing every already-valid row on the direct path. (A
+     * min-heap over "currently placeable rows" would also be stable, but only
+     * if it is fed correctly — and the direct path cannot get it wrong.)
+     *
+     * ## WHY IT IS LINEAR, not quadratic
+     *
+     * A row registers under exactly ONE blocking parent — the first of its
+     * declared parents that still has un-emitted rows — and is re-checked only
+     * when that one table empties. So the total work is O(rows × parents per
+     * table), with the parents-per-table factor being the FK count on a single
+     * table (one or two, everywhere in the mirror). The naive alternative —
+     * building the full row-to-row edge set — is O(rows²) on a self-referencing
+     * table such as `tf_channel_participants`, whose parent/child link to
+     * itself is shipped by the `participantLink()` Blueprint helper. That is
+     * the shape a hostile input would arrive in, and it is the shape this
+     * avoids.
+     *
+     * @param  list<array{table: string, row: array<string, int|string|null>}>  $rows
+     * @param  array<string, list<string>>  $graph  per-table parent cache, by reference
+     * @return list<array{table: string, row: array<string, int|string|null>}>
+     */
+    private function parentFirst(ConnectionInterface $db, array $rows, array &$graph): array
+    {
+        $count = count($rows);
+        if ($count < 2) {
+            return $rows;
+        }
+
+        /** @var array<string, list<string>> $parents table => the parent tables its rows wait for */
+        $parents = [];
+        /** @var array<string, int> $remaining table => rows of it not yet emitted */
+        $remaining = [];
+        $constrained = false;
+
+        foreach ($rows as $row) {
+            $table = $row['table'];
+            $remaining[$table] = ($remaining[$table] ?? 0) + 1;
+            if (! isset($parents[$table])) {
+                $parents[$table] = $this->parentTables($db, $table, $graph);
+            }
+
+            if ($parents[$table] !== []) {
+                $constrained = true;
+            }
+        }
+
+        // Nothing in this batch carries an FK, so there is no parent to wait
+        // for and no order to fix. Returning here is what keeps the common case
+        // — a facts-only batch, or a host whose schema cannot be introspected —
+        // a pure array copy.
+        if (! $constrained) {
+            return $rows;
+        }
+
+        /** @var list<array{table: string, row: array<string, int|string|null>}> $output */
+        $output = [];
+        /** @var list<int> $stack row indexes that became placeable AFTER the scan passed them */
+        $stack = [];
+        /** @var array<string, list<int>> $deferred parent table => rows blocked on it, ascending */
+        $deferred = [];
+        $scan = 0;
+
+        while (true) {
+            // Pass 1 — drain rows the scan already unblocked. LIFO is deliberate
+            // and is NOT a fairness or ordering claim: it only decides the order
+            // of rows that were all out of place to begin with, which is exactly
+            // the input class this method is free to re-order. `array_pop` keeps
+            // it O(1) per row.
+            while ($stack !== []) {
+                $index = array_pop($stack);
+                $table = $rows[$index]['table'];
+                $output[] = $rows[$index];
+                $remaining[$table]--;
+                if ($remaining[$table] === 0) {
+                    // This table has no un-emitted rows left, so everything
+                    // parked behind it gets one free re-check. Fired once per
+                    // table — the transition above cannot recur.
+                    foreach ($deferred[$table] ?? [] as $waited) {
+                        $stack[] = $waited;
+                    }
+                    unset($deferred[$table]);
+                }
+            }
+
+            // Pass 2 — walk the caller's rows in their own order, emitting each
+            // one the moment no parent row of its table is still outstanding,
+            // and parking the rest behind the first parent that is.
+            //
+            // Pass 2 runs AFTER the drain above, not interleaved with it, and
+            // that is what makes already-ordered input stable: a batch that is
+            // already parent-first never parks anything, so every row takes the
+            // direct path below and lands in the caller's own sequence. Rows
+            // parked here are unblocked by a LATER emission in this same pass and
+            // are drained on the next turn of the loop — which is why the exit
+            // below tests `$stack` BEFORE it tests `$deferred`: a non-empty
+            // stack means there is work in flight, not a cycle.
+            while ($scan < $count) {
+                $table = $rows[$scan]['table'];
+                $blocker = null;
+                foreach ($parents[$table] as $parent) {
+                    if (($remaining[$parent] ?? 0) > 0) {
+                        $blocker = $parent;
+                        break;
+                    }
+                }
+
+                if ($blocker === null) {
+                    // The direct path. This is the branch every row of an
+                    // already-parent-first batch takes, in order, which is why
+                    // that input is reproduced unchanged.
+                    $output[] = $rows[$scan];
+                    $remaining[$table]--;
+                    if ($remaining[$table] === 0) {
+                        foreach ($deferred[$table] ?? [] as $waited) {
+                            $stack[] = $waited;
+                        }
+                        unset($deferred[$table]);
+                    }
+                } else {
+                    $deferred[$blocker][] = $scan;
+                }
+
+                $scan++;
+            }
+
+            // The scan is monotonic and the drain terminates, so this loop runs
+            // at most twice on any input: once to scan, once to drain what the
+            // scan unblocked. There is no third turn, because pass 2 cannot run
+            // again with work left and pass 1 cannot push onto its own stack
+            // without emptying a table first.
+            if ($stack !== []) {
+                continue;
+            }
+
+            // Scan exhausted, stack drained, and rows are STILL parked: the
+            // relation graph they wait on contains a cycle. No ordering of them
+            // satisfies every FK, so they go out in the caller's own order —
+            // deterministically, and with the unblocking pass switched off so
+            // that a row parked behind a table which empties during this drain
+            // cannot be emitted a second time.
+            if ($deferred === []) {
+                break;
+            }
+
+            $stuck = [];
+            foreach ($deferred as $parked) {
+                foreach ($parked as $index) {
+                    $stuck[] = $index;
+                }
+            }
+            sort($stuck); // ascending input index — deterministic for ANY input
+            foreach ($stuck as $index) {
+                $output[] = $rows[$index];
+            }
+
+            return $output;
+        }
+
+        return $output;
+    }
+
+    /**
+     * The parent tables `table` declares foreign keys to, in declaration order
+     * and de-duplicated, or `[]` when the schema cannot say.
+     *
+     * ## WHY THE DATABASE IS ASKED, THREE TIMES OVER IN THIS FILE
+     *
+     * `columnListing()` and `primaryKeyColumns()` already read the DDL rather
+     * than guess at it, for the same reason this method does: the migrated
+     * schema is the only copy that cannot drift from the code. The alternatives
+     * are each measurably wrong here, which is worth recording because they all
+     * look like the cheap option:
+     *
+     *  - **A hardcoded parent-before-child table list.** It is the shape this
+     *    change was most likely to be written as, and it is wrong the day a
+     *    migration adds a FK, in exactly the silent direction — a missed edge
+     *    drops a row without a word. The mirror already has ~45 tables and three
+     *    curated cross-domain FKs over them; the list would be a 45th fact to
+     *    forget.
+     *  - **`grep "->foreign("` over `src/Laravel/Migrations/`.** Undercounts,
+     *    because FKs are emitted from shared `Blueprint` helpers — `linkChild`,
+     *    `participantLink`, `channelUpdateLink`, `differenceLink`, `factKey` —
+     *    whose only statement of WHICH TABLE is the child is the `$table`
+     *    argument at the call site. A grep sees the helper definitions, not the
+     *    call sites, so it under-reports the very edges that matter.
+     *  - **`mirror-catalog.json`'s `children`.** That is a TL-CONSTRUCTOR field
+     *    map — `["media", "FK→MessageMedia"]`, `["entities", "1:N child"]` —
+     *    and it never names a relational table at all, so it cannot be the
+     *    source of a table-level graph without a TL-type-to-table mapping that
+     *    does not exist and is not this change's business to invent.
+     *
+     * `Builder::getForeignKeys()` answers on sqlite, MySQL and Postgres from one
+     * call each, and it answers about the schema THIS connection actually has,
+     * including anything a host's own migration added.
+     *
+     * `[]` is the honest answer for a connection that is not an Illuminate
+     * `Connection`, for a table the driver will not describe, and for a table
+     * that does not exist — all three leave `parentFirst()` returning the
+     * caller's order, which is the behaviour that shipped before it existed.
+     *
+     * @param  array<string, list<string>>  $graph  per-table cache, by reference
+     * @return list<string>
+     */
+    private function parentTables(ConnectionInterface $db, string $table, array &$graph): array
+    {
+        if (isset($graph[$table])) {
+            return $graph[$table];
+        }
+
+        $parents = [];
+
+        if ($db instanceof Connection) {
+            try {
+                foreach ($db->getSchemaBuilder()->getForeignKeys($table) as $foreignKey) {
+                    // `foreign_table` is non-nullable in Laravel's own shape
+                    // and every driver processor that builds this array fills
+                    // it, so it is read straight rather than guarded. The `''`
+                    // arm below is the one that can still arrive: an FK
+                    // declared against no table is not something these drivers
+                    // produce, and a table name of `''` would match nothing in
+                    // `$remaining` anyway, so it is skipped rather than parked
+                    // behind a parent that does not exist.
+                    $parent = $foreignKey['foreign_table'];
+                    // `in_array` rather than a keyed set: the parent list is one
+                    // or two entries long, and declaration order is worth
+                    // keeping because it is what decides WHICH parent a parked
+                    // row waits on — so the order has to be the schema's, not a
+                    // hash's.
+                    if ($parent !== '' && ! in_array($parent, $parents, true)) {
+                        $parents[] = $parent;
+                    }
+                }
+            } catch (QueryException) {
+                $parents = []; // cannot introspect — keep the caller's order
+            }
+        }
+
+        return $graph[$table] = $parents;
     }
 
     /**

@@ -6,6 +6,7 @@ namespace MeRezaRezaei\Teleframe\Schema\Mirror;
 
 use MeRezaRezaei\Teleframe\Schema\Generator\Model\TlParam;
 use MeRezaRezaei\Teleframe\Schema\Generator\Model\TlScheme;
+use MeRezaRezaei\Teleframe\Schema\Generator\Model\TlType;
 
 final class MirrorCatalog
 {
@@ -42,7 +43,7 @@ final class MirrorCatalog
      * `load()`; `fromEntries()` (the in-memory test/consumer path) leaves it
      * empty and the key check then falls back to base columns only.
      *
-     * @var array<string, \MeRezaRezaei\Teleframe\Schema\Generator\Model\TlType>
+     * @var array<string, TlType>
      */
     private array $schemes = [];
 
@@ -83,9 +84,44 @@ final class MirrorCatalog
             if ($this->isCtorParam($e, $segments[0])) {
                 return;
             }
+
+            // THIRD derivable shape, added 2026-10-03: `param` supplied by a
+            // declared `sources` CONTEXT overlay.
+            //
+            // The two shapes above both resolve the value against the entry's
+            // OWN TL type, because both predate nested sources: they describe
+            // a key the payload carries itself. A `sources` edge breaks that
+            // assumption — the walker OVERLAYS the parent's declared `context`
+            // fields onto the nested fact before decomposing it
+            // (`MirrorNestedSourceWalker::walk()`), so a nested fact's key can
+            // legitimately come from the ENCLOSING object.
+            //
+            // This is the shape `tf_message_medias` and `tf_message_actions`
+            // need. Both are context-free union stores whose shipped PK names a
+            // synthetic parent-link column (`message_media_id`,
+            // `message_action_id`) that no `MessageMedia`/`MessageAction`
+            // constructor carries — the value is the enclosing MESSAGE's `id`,
+            // overlaid by `context: ["id"]`. Without this arm both are
+            // unkeyable, and `tests/Ingest/MirrorDeclaredSourcesPlaceRowTest::
+            // test_a_table_whose_key_no_payload_can_fill_is_left_undeclared`
+            // pins them as permanently unreachable.
+            //
+            // It is checked rather than trusted: the field must be declared in
+            // the `context` of one of THIS entry's own sources, and
+            // `assertNestedSources` has already proven (separately, for the
+            // same source) that it is a real parameter of every parent
+            // constructor that edge names. So this arm admits exactly the
+            // values the wire genuinely carries at the moment of ingest, and
+            // nothing else.
+            foreach ($e->sources ?? [] as $source) {
+                if (in_array($segments[0], $source['context'], true)) {
+                    return;
+                }
+            }
+
             throw new MirrorSchemaException(
                 "{$e->tfName}: keyFrom '{$col}' => '{$path}' — '{$segments[0]}' is not a parameter of any "
-                ."constructor of {$e->tlType}"
+                ."constructor of {$e->tlType}, nor a declared context field of any of its sources"
             );
         }
 
@@ -383,7 +419,7 @@ final class MirrorCatalog
 
             $resolved = new MirrorNestedSource(
                 $e->tfName,
-                $source['parentLabel'],
+                $this->tlTypeOfParentLabel($e, $source),
                 $field,
                 $this->paramFor($carriers, $field, $e->tlType),
                 $carriers,
@@ -393,6 +429,69 @@ final class MirrorCatalog
                 $this->nestedSourcesByParentCtor[$ctorName][] = $resolved;
             }
         }
+    }
+
+    /**
+     * The TL TYPE that carries a declared parent, resolved against the scheme.
+     *
+     * ## Why this is not simply `$source['parentLabel']`
+     *
+     * A source names its parent one of two ways, and the two labels are not
+     * the same KIND of name:
+     *
+     *  - `{"type": "UserFull", ...}` — the label IS a TL type name.
+     *  - `{"ctor": "updateChannelParticipant", ...}` — the label is a
+     *    CONSTRUCTOR name. `UserFull`/`PeerNotifySettings`/`PhoneCall` happen
+     *    to be spelled exactly like their own type, so for those two spellings
+     *    coincide and the label could be used as a type directly.
+     *
+     * They do NOT coincide in general: the constructor of `Message` is
+     * `message` and the type is `Message`, `Contact`'s is `contactUser`, and
+     * an update's type is `Update` while each of its ~200 constructors is
+     * `updateXxx`. `parentTlType` is consumed by
+     * `MirrorNestedSourceWalker::declaredParentTypesFor()`, which compares it
+     * against `TlParam::baseType()` — and `baseType()` is ALWAYS a type name.
+     *
+     * ## The defect that produced
+     *
+     * So for every `ctor`-style edge whose constructor is not spelled like its
+     * type, the walker compared `'message'` against `'Message'`, never matched,
+     * and so never descended into any param of that type. Measured: with a
+     * load-validated `{"ctor":"message","field":"media"}` edge installed,
+     * `collect()` on a `messages.messages` envelope returned ZERO facts, while
+     * the same edge on a bare `message` payload returned the fact. The
+     * twenty-one edges that shipped all name types whose spelling matches, so
+     * this never fired for them and the gate looked correct.
+     *
+     * Resolving here — at load, against the scheme already in hand — is the
+     * same provenance discipline `assertNestedSources` and `assertDerivable`
+     * apply to every other claim in the file: if a parent label names no
+     * constructor and no type, this throws rather than storing a label that
+     * can never match.
+     *
+     * @param  array{parentLabel:string,field:string,ctor?:string,type?:string,context:list<string>}  $source
+     */
+    private function tlTypeOfParentLabel(MirrorTableEntry $e, array $source): string
+    {
+        // A `"type"` label is already a type name — used verbatim, exactly as
+        // the walker consumed it before this method existed.
+        if (isset($source['type'])) {
+            return $source['type'];
+        }
+
+        // A `"ctor"` label is a constructor name: find the type that declares it.
+        foreach ($this->schemes as $typeName => $type) {
+            foreach ($type->constructors() as $ctor) {
+                if ($ctor->name === $source['ctor']) {
+                    return $typeName;
+                }
+            }
+        }
+
+        throw new MirrorSchemaException(
+            "{$e->tfName}: source parent constructor '{$source['ctor']}' ({$source['parentLabel']}.{$source['field']}) "
+            .'belongs to no type in the TL scheme — the walker could never descend into it'
+        );
     }
 
     /**
