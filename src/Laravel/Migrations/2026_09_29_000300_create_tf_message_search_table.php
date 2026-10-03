@@ -79,6 +79,23 @@ return new class extends Migration
             $table->string('token', 255);
             $table->integer('id');
 
+            // The peer scope of the message this token came from, and it is here
+            // for the same reason it is on `tf_messages`: Telegram numbers
+            // messages PER CHAT, so message id 5 exists in essentially every
+            // dialog of a real account. An index keyed (account_id, id) made
+            // `index()`'s delete-then-insert wipe every OTHER dialog's tokens for
+            // that id and replace them with this one's — the same silent
+            // overwrite the message table suffered, one derived structure down,
+            // and it hit the SEARCH path rather than the storage path, so nothing
+            // in the message mirror showed it.
+            //
+            // NOT NULL with no default, like every other message key column: an
+            // index row that cannot name its message is not a degraded index row,
+            // it is a wrong one. See
+            // 2026_09_14_200010_create_tf_messages_tables.php.
+            $table->tinyInteger('peer_type');
+            $table->bigInteger('peer_id');
+
             // NO created_at/updated_at. The curated dial is deliberately
             // timestamp-free (InjectableClockTest::test_curated_dial_is_
             // timestamp_free_and_clock_seamless asserts it for tf_messages and
@@ -88,10 +105,29 @@ return new class extends Migration
             // A search index row is even further from being a fact: it is derived
             // and rebuildable, so a timestamp on it would be misleading.
 
-            // Search path: equality on account_id, RANGE over the token prefix.
-            $table->primary(['account_id', 'token', 'id'], 'tf_message_search_pk');
-            // Write/delete path: forget() and index() both address (account_id, id).
-            $table->index(['account_id', 'id'], 'tf_message_search_message_idx');
+            // SEARCH path, and this is the PRIMARY KEY because it is the one the
+            // query is shaped for: equality on `account_id`, then a RANGE over
+            // the token prefix. `MessageSearchQuery` does not constrain the peer
+            // — a search is account-wide — so `token` must sit IMMEDIATELY after
+            // `account_id` for the range scan to stay contiguous.
+            //
+            // Measured, and the reason the peer legs are NOT ahead of the token:
+            // with the key (account_id, peer_type, peer_id, token, id) SQLite
+            // plans `SEARCH tf_message_search USING COVERING INDEX
+            // sqlite_autoindex_tf_message_search_1 (account_id=?)` plus
+            // `USE TEMP B-TREE FOR ORDER BY` — the leading columns are equality
+            // on account_id alone, so the token range is no longer a range at
+            // all and every search sorts. That is the plan
+            // `MessageSearchPlanTest::test_a_wider_index_would_not_change_the_plan`
+            // asserts against.
+            $table->primary(['account_id', 'token', 'peer_type', 'peer_id', 'id'], 'tf_message_search_pk');
+            // WRITE/DELETE path: `index()` and `forget()` both address the WHOLE
+            // peer-scoped message key, which is NOT a prefix of the primary key
+            // — so this second index is load-bearing and is kept, exactly as the
+            // old (account_id, id) index was. What changed is that it is
+            // WIDENED rather than left narrow: keeping it at (account_id, id)
+            // would have preserved the original bug, because `index()`'s
+            // delete-then-insert addressed every dialog's tokens for one id.
         });
 
         // Existing hosts already hold millions of tf_messages rows that the

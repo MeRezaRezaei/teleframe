@@ -106,6 +106,19 @@ final class RichMessageChildPlacesRowTest extends TestCase
     private const EXPECTED_CHILD_ROW = [
         'account_id' => self::ACCOUNT,
         'id' => 4242,
+        // FIXTURE CORRECTION (2026-10-03, Task 2.2). The rich-message row is a
+        // CHILD of the message, and a child cannot exist without its parent, so
+        // its key must be at least as specific as the parent's — and the
+        // parent's is (account_id, peer_type, peer_id, id), because Telegram
+        // numbers messages PER CHAT. The peer legs are not decoration the
+        // decomposer invented: PAYLOAD carries a real `peer_id`, `fillPeerHalf()`
+        // resolves both halves from it, and `decomposeChildren()` copies them
+        // into the child row. Before this change the child row was keyed on
+        // (account_id, id) alone and would have collapsed across dialogs. The
+        // assertion is unchanged; the expectation now matches what the
+        // decomposer really produces.
+        'peer_type' => 1,
+        'peer_id' => 77,
         'rtl' => 1,
         'part' => 0,
     ];

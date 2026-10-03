@@ -75,6 +75,33 @@ final class MirrorResultPolicy
      * payload carrying a constructor the mirror catalog declares as a nested
      * source parent.
      *
+     * ## `channels.getAdminLog` IS DELIBERATELY ABSENT — AND THAT IS NOT ONLY A CATALOG EDGE
+     *
+     * The general rule above would refuse it anyway, because no shipped catalog
+     * entry declares `channels.adminLogResults` as a `sources` parent. But that
+     * is the WEAK reason, and admitting it on the strength of a missing edge
+     * would be wrong: the moment somebody adds that edge, this list goes from
+     * safe to actively wrong with no other signal firing.
+     *
+     * The STRONG reason is structural. `channelAdminLogEvent#1fad68cd`
+     * (`api_full.tl:1116`) is `id:long date:int user_id:long
+     * action:ChannelAdminLogEventAction` — no chat id, no channel id, no peer.
+     * Its container `channels.adminLogResults#ed8af74d` does not name a chat
+     * either; the channel lives on the METHOD's `channel:InputChannel`
+     * parameter. So `tf_admin_log_events`, which ships `primary(['account_id',
+     * 'id'])`, has its SCOPE ABSENT rather than misplaced, and every event in
+     * every channel this account can administer would land on the same key.
+     *
+     * This is not hypothetical bookkeeping: NF5 plan priority 4 exists for
+     * exactly this table. The fix is not a key change — it is a resolver that
+     * threads an RPC's chat parameter into the fact key, which no shipped
+     * resolver does. Until that exists, admitting the method would convert a
+     * latent defect into a live one, and `id:long` being globally unique per
+     * channel is not a defence: it is unique only WITHIN a channel, and the
+     * channel is precisely what is missing.
+     *
+     * Pinned by `MirrorScopedKeyCorrectnessTest::test_the_admin_log_method_is_not_admitted`.
+     *
      * @var list<string>
      */
     public const DEFAULT_METHODS = [

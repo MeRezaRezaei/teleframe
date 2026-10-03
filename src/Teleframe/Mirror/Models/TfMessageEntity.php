@@ -14,6 +14,8 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TfChildModel;
  */
 final class TfMessageEntity extends TfChildModel
 {
+    use ResolvesMessagePeerScope;
+
     use AccountScoped;
 
     protected $table = 'tf_messages_entities';
@@ -40,8 +42,19 @@ final class TfMessageEntity extends TfChildModel
         'day_of_week' => 'boolean',
     ];
 
+    /**
+     * The ENCLOSING MESSAGE, joined on the message's FULL peer-scoped key.
+     *
+     * NOT `('id','id')` any more. Telegram numbers messages PER CHAT — 136 of
+     * one real account's dialogs hold a message with id=1 — so `id` is unique
+     * only WITHIN (account_id, peer_type, peer_id). A belongsTo on `id` alone
+     * resolved to whichever dialog happened to be written last, which is the
+     * same cross-dialog collapse the primary key was widened to end, one level
+     * up in the ORM. `account_id` is still supplied by the AccountScope global
+     * scope, exactly as before.
+     */
     public function message(): BelongsTo
     {
-        return $this->belongsTo(TfMessage::class, 'id', 'id');
+        return $this->pinPeerScopeBelongsTo($this->belongsTo(TfMessage::class, 'id', 'id'));
     }
 }

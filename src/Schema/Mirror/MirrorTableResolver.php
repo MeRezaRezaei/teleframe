@@ -389,6 +389,36 @@ final class MirrorTableResolver
     }
 
     /**
+     * ## WHY `position` IS INTEGER AND NOT TINYINT
+     *
+     * `position` is the ORDINAL of an element inside a Telegram vector, so its
+     * width is a function of the vector's length, and the shipped DDL already
+     * says `integer`. The resolver said `TINYINT`, and MySQL's TINYINT is a
+     * SIGNED 8-bit value — so it tops out at 127.
+     *
+     * That is not a theoretical bound. The vectors carrying a `position` here
+     * include `Message.entities` (`Vector<MessageEntity>`) and
+     * `Message.restriction_reason` (`Vector<RestrictionReason>`), and a
+     * message carrying more than 127 of either is ordinary, not exotic — a
+     * long post split into per-word entities crosses it easily. So did the
+     * overflow, SILENTLY and only on MySQL/InnoDB: in strict mode the insert
+     * fails (MySQL 1264 "Out of range value"), and `MirrorFactWriter` classifies
+     * 1264 as a VALUE fault and turns it into a `valueClue` — so the message
+     * row places, its 128th entity does not, and the only symptom is one line
+     * in a ledger nobody reads as "this message has 300 entities". In
+     * non-strict mode it is worse: the ordinal is CLAMPED to 127, so elements
+     * 128..N all land at position 127 and overwrite each other under the
+     * (parent key, position) key — a silent data loss with no clue at all.
+     *
+     * The SQLite logic suite cannot see either failure: SQLite has no TINYINT,
+     * does not enforce `VARCHAR(n)`, and stores any integer in any declared
+     * integer column. That gap is why the divergence survived — the resolver and
+     * the DDL disagreed about a column's width and no SQLite run could tell.
+     * All three sites that minted a `position` are widened here together, since
+     * a resolver that is right on one vector shape and wrong on the other two
+     * is the same defect with extra steps.
+     */
+    /**
      * Resolve a Vector field's element type into a positioned 1:N child.
      *
      * Object elements union-decompose with a `position` ordinal; scalar
@@ -409,7 +439,7 @@ final class MirrorTableResolver
         if ($elementTlType === null) {
             if ($elementType === 'Peer') {
                 $columns = $this->makeChildPkCols($parentKeyCols);
-                $columns[] = new MirrorColumn('position', MirrorColumnType::TinyInt);
+                $columns[] = new MirrorColumn('position', MirrorColumnType::Integer);
                 $columns[] = (new MirrorColumn('value_type', MirrorColumnType::TinyInt, peer: true));
                 $columns[] = (new MirrorColumn('value_id', MirrorColumnType::BigInt, peer: true));
 
@@ -417,7 +447,7 @@ final class MirrorTableResolver
             }
             // Scalar vector → positioned child with one `value` column.
             $columns = $this->makeChildPkCols($parentKeyCols);
-            $columns[] = new MirrorColumn('position', MirrorColumnType::TinyInt);
+            $columns[] = new MirrorColumn('position', MirrorColumnType::Integer);
             $columns[] = $this->scalarValueColumn($elementType);
 
             return $this->makeChildTable($childTfName, $parentKeyCols, $columns, positioned: true, parentTf: $parentTf);
@@ -486,7 +516,7 @@ final class MirrorTableResolver
         $this->unionStack[] = $typeName;
         $columns = $this->makeChildPkCols($parentKeyCols);
         if ($positioned) {
-            $columns[] = new MirrorColumn('position', MirrorColumnType::TinyInt);
+            $columns[] = new MirrorColumn('position', MirrorColumnType::Integer);
         }
         $constructor = count($ctors) > 1 ? 'constructor' : '';
         if ($constructor !== '') {
@@ -814,28 +844,66 @@ final class MirrorTableResolver
      * `MirrorFactDecomposer::fillPeerHalf()` dispatches on.
      *
      * `fillPeerHalf()` reads the value as a NESTED peer (`is_array($value)`,
-     * then `PeerShapeTool::normalize()`), so the flag is only correct for the
-     * base field that arrives WHOLE. The curated dial spells that two ways and
-     * the spelling, not the TL type, is what discriminates:
+     * then `PeerShapeTool::normalize()`). Both curated spellings of that field
+     * arrive that way — MEASURED, by running the real decomposer against the
+     * real scheme on 2026-10-03: with
+     * `'peer_id' => ['_' => 'peerChannel', 'channel_id' => -1001234567890]`
+     * in the payload, `fillPeerHalf()` resolves BOTH halves of a `peer_id`-named
+     * base field to `[3, -1001234567890]` with zero clues, and the same holds
+     * for a `peer`-named field. `TLDecoder::decodeValue()` routes any named type
+     * that is not a primitive through `decodeObject()`, and `Peer` is a declared
+     * constructor type (`peerUser#59511722` / `peerChat#36c6019a` /
+     * `peerChannel#a2a5371e`, TL_telegram_v227.tl:73-75), so a `peer_id:Peer`
+     * field decodes to exactly the nested object `fillPeerHalf()` reads.
      *
-     *  - a base field named `peer` carries a nested Peer
-     *    (`Dialog.peer`, `SavedDialog.peer`, `StarsSubscription.peer`) — flag it;
-     *  - a base field named `peer_id` carries a BARE `long`
-     *    (`Message.peer_id`, and the `from_id`/`saved_peer_id`/`fwd_from`
-     *    family) — do NOT flag it, because the ordinary payload lookup already
-     *    fills it and `fillPeerHalf()` would go looking for a nested array the
-     *    wire never sends.
+     * ## WHY `peer_id` IS FLAGGED NOW, AND WHY IT WAS NOT FLAGGED BEFORE
      *
-     * The TL scheme CANNOT be used to tell these apart: `Message.peer_id` is
-     * declared `peer_id:Peer` and `StarsSubscription.peer` is declared `peer:Peer`
-     * — identical as far as `baseType()` is concerned — yet flagging the first
-     * was measured to BREAK a row that placed perfectly, yielding "peer column
-     * 'peer' missing from payload — cannot place the fact".
+     * The previous rule flagged only a base field named `peer`, on the measured
+     * ground that flagging `peer_id` "broke a row that placed perfectly". That
+     * measurement was real, and it is also incomplete, because the flag only
+     * ever mattered for a `peer_id` field that was NOT in the key: as an
+     * ordinary base column the expansion was already peer-flagged by
+     * `MirrorFieldDecomposer`, so `fillPeerHalf()` ran on it anyway and filled
+     * it correctly. Nothing ever flagged the KEY path.
      *
-     * Naming `peer` is therefore a strict EXTENSION of the historical rule,
-     * which flagged exactly the entries whose `base[0]` was `peer`: this still
-     * flags every table flagged before, and additionally covers a `scoped_by`
-     * that names the pair's columns over a `peer` field (tf_stars_subscriptions).
+     * It matters now because Task 2.2 declared the scope on `tf_messages`
+     * (`"scoped_by": ["peer_type","peer_id"]`), which promotes exactly those two
+     * columns into the PRIMARY KEY — and a key column that is not peer-flagged
+     * goes down `keyValue()` instead, which looks the column name up as a
+     * top-level payload field. Measured, unflagged, with the real shipped
+     * catalog and the real decomposition of a real `message` payload:
+     *
+     *   - `scoped_by: ["peer_id"]`       → "column 'peer_id' got an uncastable
+     *     value (type array)", `peer_id` null on the row — the raw nested array
+     *     landed in a BIGINT key column and the row could not place at all;
+     *   - `scoped_by: ["peer_type","peer_id"]` → "keying column 'peer_type'
+     *     missing from payload — cannot place the fact".
+     *
+     * Both are the `tf_stars_subscriptions` regression Task 2.1 measured and
+     * reverted, reproduced here on the entry the declaration was actually meant
+     * for. With the `peer_id` spelling flagged, the same measurement returns
+     * keyColumns `["peer_type","peer_id","id"]`, both halves peer-flagged, both
+     * filled by `fillPeerHalf()` to `[3, -1001234567890]`, and ZERO clues — and
+     * the key matches the shipped `primary(['account_id','peer_type','peer_id',
+     * 'id'])` exactly, so `MirrorResolverKeyMatchesShippedDdlTest` records no
+     * divergence and `SCOPE_AWAITING_MIGRATION` stays empty.
+     *
+     * ## WHY NAMING THE FIELD IS STILL THE RIGHT DISCRIMINATOR
+     *
+     * The TL scheme cannot do this job: `Message.peer_id` is declared
+     * `peer_id:Peer` and `StarsSubscription.peer` is declared `peer:Peer` —
+     * identical as far as `baseType()` is concerned — so both spellings must be
+     * named explicitly, and `tf_messages` is the only entry in the shipped
+     * catalog whose base field is named `peer_id` (measured over all 36
+     * entries), which bounds this change to the one entry it is written for.
+     *
+     * CHILDREN ARE DELIBERATELY NOT FLAGGED, and that is not an oversight:
+     * `makeChildPkCols()` builds child key columns unflagged, so a child's
+     * `peer_type`/`peer_id` are copied from the parent ROW rather than being
+     * re-derived from the child item's payload — which is correct, because a
+     * child item (`MessageEntity`, `KeyboardButton`, …) carries no peer of its
+     * own and flagging it would emit "peer column 'peer' missing from payload"
+     * for every child of every message.
      *
      * @return array<string,true>
      */
@@ -843,7 +911,7 @@ final class MirrorTableResolver
     {
         $peerCols = [];
         foreach ($entry->base as [$name, $shape]) {
-            if ($name !== 'peer') {
+            if ($name !== 'peer' && $name !== 'peer_id') {
                 continue;
             }
             foreach (MirrorFieldDecomposer::fromShape($shape, $name) ?? [] as $column) {

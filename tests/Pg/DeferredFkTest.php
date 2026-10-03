@@ -74,8 +74,19 @@ final class DeferredFkTest extends PgTestCase
             'date' => 1724852400,
             'message' => 'canonical peer pair',
         ]);
+        // FIXTURE CORRECTION (2026-10-03, Task 2.2): the from_id row is a
+        // CHILD of the message, so it carries the SAME peer-scoped key the
+        // parent declares — (account_id, peer_type, peer_id, id) — because
+        // Telegram numbers messages PER CHAT and `id` alone names no message.
+        // On Postgres this is the test's sharper half: SQLite lets a NOT NULL
+        // column be left out only in the sense that it raises too, but PG is the
+        // track that actually proves the constraint is real ("null value in
+        // column peer_type ... violates not-null constraint"). The values are
+        // the parent's own; assertions below are unchanged.
         DB::table('tf_messages_from_id')->insert([
             'account_id' => self::ACCOUNT,
+            'peer_type' => PeerShapeTool::PEER_USER,
+            'peer_id' => self::USER_ID,
             'id' => 9001,
             'from_id_type' => PeerShapeTool::PEER_USER,
             'from_id_id' => self::USER_ID,
@@ -112,16 +123,40 @@ final class DeferredFkTest extends PgTestCase
             self::assertStringContainsString($expected['action'], $joined, "{$child} FK on-delete action is {$expected['action']}");
         }
 
-        // The (account_id, id) key shape of the media/entity parents.
+        // The PEER-SCOPED key shape of the media/entity parents.
+        //
+        // RAISED, 2026-10-03 (Task 2.2). This asserted the REFERENCED column
+        // list was (account_id, id), which was the defect: Telegram numbers
+        // messages PER CHAT, so (account_id, id) is not unique on `tf_messages`
+        // across a real account's dialogs, and a constraint built on it cannot
+        // express what it claims to express. The referenced list is now the full
+        // (account_id, peer_type, peer_id, id).
+        //
+        // `tf_messages_media` names the LOCAL legs with a `message_` prefix —
+        // that table already owns peer_type/peer_id for a peer inside its own
+        // payload — while the REFERENCED list stays the parent's unprefixed
+        // pair, because a foreign key matches on the referenced names. Both
+        // halves are asserted, so the disambiguation cannot silently collapse
+        // back into one set of names.
         self::assertStringContainsString(
-            'REFERENCES tf_messages(account_id, id)',
+            'REFERENCES tf_messages(account_id, peer_type, peer_id, id)',
             implode(' ', $byChild['tf_messages_media'] ?? []),
-            'tf_messages_media FK constrains the shared (account_id, id) message key',
+            'tf_messages_media FK must reference the FULL peer-scoped message key',
         );
         self::assertStringContainsString(
-            'REFERENCES tf_messages(account_id, id)',
+            'FOREIGN KEY (account_id, message_peer_type, message_peer_id, id)',
+            implode(' ', $byChild['tf_messages_media'] ?? []),
+            'tf_messages_media FK must constrain the PREFIXED local legs — the table already owns peer_type/peer_id for a peer inside its own payload',
+        );
+        self::assertStringContainsString(
+            'REFERENCES tf_messages(account_id, peer_type, peer_id, id)',
             implode(' ', $byChild['tf_messages_entities'] ?? []),
-            'tf_messages_entities FK constrains the shared (account_id, id) message key',
+            'tf_messages_entities FK must reference the FULL peer-scoped message key',
+        );
+        self::assertStringContainsString(
+            'FOREIGN KEY (account_id, peer_type, peer_id, id)',
+            implode(' ', $byChild['tf_messages_entities'] ?? []),
+            'tf_messages_entities FK must constrain the peer-scoped local legs',
         );
 
         // tf_messages itself holds zero FKs — the polymorphic peer pair is

@@ -22,6 +22,16 @@ return new class extends Migration
         Schema::create('tf_messages_entities', function (Blueprint $table) {
             $table->unsignedBigInteger('account_id');
             $table->integer('id');
+            // Peer scope, carried from the enclosing message. Telegram numbers
+            // messages PER CHAT, so `id` alone is not an identity across a
+            // real account's dialogs; this table is a message child and a
+            // child cannot exist without its parent, so its key must be at
+            // least as specific as (account_id, peer_type, peer_id, id). NOT
+            // NULL with no default on purpose: a zero default would land the
+            // row at (account_id, 0, 0, id) instead of failing loudly. See
+            // 2026_09_14_200010_create_tf_messages_tables.php.
+            $table->tinyInteger('peer_type');
+            $table->bigInteger('peer_id');
             $table->integer('position');
             $table->text('constructor');
             $table->integer('offset');
@@ -40,8 +50,7 @@ return new class extends Migration
             $table->boolean('long_date')->default(false);
             $table->boolean('day_of_week')->default(false);
 
-            $table->primary(['account_id', 'id', 'position']);
-            $table->index(['account_id', 'id']);
+            $table->primary(['account_id', 'peer_type', 'peer_id', 'id', 'position']);
         });
     }
 

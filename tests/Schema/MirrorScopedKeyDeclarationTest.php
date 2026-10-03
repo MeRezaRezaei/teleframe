@@ -28,24 +28,28 @@ use PHPUnit\Framework\TestCase;
  *
  * MEASURED (2026-10-03, Task 2.1 round 1), the surface this test covers is
  * exactly:
- *  - 2 of the 36 entries IN THE JSON FILE (`src/Schema/schema/mirror-catalog.json`)
- *    have `base[0]` = `id` while ANOTHER base field declares the curated
- *    peer-pair shape `peer_type TINYINT + peer_id BIGINT`: `tf_messages` (base
- *    field `peer_id`) and `tf_stars_subscriptions` (base field `peer`). Both
- *    were keyed on a bare `id`, and both are peer-scoped in the wire. NEITHER
- *    declares `scoped_by` today: `makeChildPkCols()` inherits
- *    a parent's key onto every child, so declaring the scope on either widens
- *    the PRIMARY KEY of all of the tables resolved beneath it (30 and 5
- *    respectively) at once —
- *    columns that live in migrations, which this lane does not own. Measured, a
- *    declaration on `tf_stars_subscriptions` made all FIVE tables resolved
- *    beneath it emit "column 'peer_id' is not in the shipped DDL — field not
- *    modelled, skipped" — TEN clues, two per table,
+ *  - AS OF 2026-10-03 (Task 2.2) this is ONE entry, not two. `tf_messages`
+ *    (base field `peer_id`) now DECLARES `"scoped_by":
+ *    ["peer_type","peer_id"]`, because Task 2.2 landed the atomic move the gate
+ *    was deferring: all 36 tables under `tf_messages` gained the peer columns and
+ *    the peer-scoped primary key in the same change, and
+ *    `MirrorTableResolver::peerKeyColumns()` learned to flag the `peer_id`
+ *    spelling so `fillPeerHalf()` still fills BOTH halves of a key column.
+ *    Measured on the real decomposer: keyColumns
+ *    `['peer_type','peer_id','id']`, both halves filled, zero clues, and the
+ *    resolver key equal to the shipped `primary()` — so no divergence had to be
+ *    recorded in `MirrorResolverKeyMatchesShippedDdlTest`.
+ *  - `tf_stars_subscriptions` (base field `peer`) STILL does not declare one, and
+ *    that is a LIVE deferral rather than a historical note.
+ *    `makeChildPkCols()` inherits a parent's key onto every child, so declaring
+ *    the scope there widens the PRIMARY KEY of all FIVE tables resolved beneath
+ *    it at once — columns that live in migrations, which that lane does not own.
+ *    Measured, the declaration made all five emit "column 'peer_id' is not in
+ *    the shipped DDL — field not modelled, skipped" — TEN clues, two per table,
  *    and since Task 1.2 made `unmappedClues` fail a run, `teleframe:ingest:gate`
  *    and backfill then FAIL for any account carrying a `payments.starsStatus`.
- *    Task 2.2's Phase A adds the children's columns FIRST, then widens the
- *    parent — "in one migration". So the correct declaration is DEFERRED, not
- *    wrong: `test_a_scope_deferral_for_a_child_bearing_entry_is_pinned_not_silent`
+ *    So the correct declaration is DEFERRED, not wrong:
+ *    `test_a_scope_deferral_for_a_child_bearing_entry_is_pinned_not_silent`
  *    pins it, `test_the_child_bearing_exempt_set_is_exactly_the_measured_one`
  *    pins the exempt set so a new offender turns red, and
  *    `tests/Schema/StarSubscriptionKeyingLeavesNoModellingGapTest.php` is the
@@ -58,18 +62,16 @@ use PHPUnit\Framework\TestCase;
  *
  *  | number | basis | what it counts |
  *  |---|---|---|
- *  | 2 of 36 | the JSON FILE, 36 entries | peer-scoped + undeclared, as authored |
- *  | 3 of 37 | the LOADED catalog, 37 entries | the same predicate, after load |
+ *  | 2 of 36 → 1 of 36 | the JSON FILE, 36 entries | peer-scoped + undeclared, as authored |
+ *  | 3 of 37 → 1 of 37 | the LOADED catalog, 37 entries | the same predicate, after load |
  *
- * Both MEASURED 2026-10-03 (round 2) by running the predicate over each basis.
- * The extra entry is `tf_messages_service`, which `MirrorCtorSplitter` DERIVES
- * from `tf_messages` on every load and never appears in the JSON — so it is a
- * real entry with the same shape, not a third offender, and the exempt-set pin
- * at `test_the_child_bearing_exempt_set_is_exactly_the_measured_one` lists
- * three because it runs against the loaded catalog. That pin also filters on
- * `children !== []`, which every one of the three has; the predicate above
- * (peer pair + undeclared, with or without children) is what yields 2-of-36 and
- * 3-of-37.
+ * Both bases MEASURED 2026-10-03 (round 2, before Task 2.2), both RE-MEASURED
+ * after it: each dropped by one, because `tf_messages` now declares its scope
+ * and `MirrorCtorSplitter` carries the declaration onto the `tf_messages_service`
+ * it derives on every load. Neither count is an estimate and neither is
+ * interchangeable with the other. The pin at
+ * `test_the_child_bearing_exempt_set_is_exactly_the_measured_one` walks the
+ * LOADED catalog and also filters on `children !== []`.
  *  - `tf_forum_topics` and `tf_stars_transactions` ALSO carry a ctor param
  *    named `peer`, and are DELIBERATELY not required to declare a scope --
  *    `forumTopic.peer` is the topic AUTHOR, not the forum (NF5 plan priority 6),
@@ -359,15 +361,37 @@ final class MirrorScopedKeyDeclarationTest extends TestCase
      * declared peer-pair base field, and `children !== []` — so it is a
      * measurement, not a restatement of this test's expectations.
      *
-     * `tf_messages_service` appears alongside `tf_messages` because
-     * `MirrorCtorSplitter` DERIVES it from `tf_messages` on every load, so it
-     * is a real entry with the same shape, not a third offender.
+     * ## THE SET SHRANK FROM THREE TO ONE ON 2026-10-03 (Task 2.2) — the signal
+     *
+     * It was `['tf_messages', 'tf_messages_service', 'tf_stars_subscriptions']`
+     * and `tf_messages` + `tf_messages_service` are GONE, because Task 2.2
+     * landed what the gate was deferring: `mirror-catalog.json` now declares
+     * `"scoped_by": ["peer_type", "peer_id"]` on `tf_messages`, the messages
+     * migration widened all 36 of its tables to
+     * `primary(['account_id','peer_type','peer_id','id'])` (+ `position` /
+     * `parent_position`), and `MirrorTableResolver::peerKeyColumns()` learned to
+     * flag the `peer_id` spelling so `fillPeerHalf()` still fills both halves of
+     * a key column. Measured on the real decomposer with a real `message`
+     * payload: keyColumns `['peer_type','peer_id','id']`, both halves filled,
+     * ZERO clues, and the resolver key matches the shipped `primary()` exactly
+     * — so `MirrorResolverKeyMatchesShippedDdlTest`'s
+     * `SCOPE_AWAITING_MIGRATION` set stayed EMPTY rather than growing by 36
+     * names. That is the whole point of doing the two halves in one change.
+     * `tf_messages_service` is absent because `MirrorCtorSplitter` derives it
+     * from `tf_messages` and INHERITS the declaration — pinned by
+     * `test_the_mechanically_split_table_inherits_the_declared_scope`.
+     *
+     * `tf_stars_subscriptions` REMAINS, and its presence is still live rather
+     * than historical: the same two halves have not landed for it (Task 2.2
+     * scoped its migration work to the messages domain and the peer-SET tables),
+     * so declaring its scope would still widen the primary key of all five
+     * tables resolved beneath it past their shipped DDL — the exact regression
+     * the constant above documents. A MISSING entry from here still means one
+     * landed and must be deleted from this list.
      *
      * THE BASIS OF THE NUMBER BELOW: this test walks the LOADED catalog, so its
-     * set is "3 of the 37 loaded entries" — the class docblock's "2 of 36" is
-     * the same predicate over the JSON FILE, which has 36 and never names
-     * `tf_messages_service`. Both MEASURED 2026-10-03 (round 2); neither count
-     * is an estimate and neither is interchangeable with the other.
+     * set is "1 of the 37 loaded entries". Both bases were MEASURED
+     * 2026-10-03 (round 2, before Task 2.2) and neither count is an estimate.
      */
     public function test_the_child_bearing_exempt_set_is_exactly_the_measured_one(): void
     {
@@ -393,7 +417,7 @@ final class MirrorScopedKeyDeclarationTest extends TestCase
         sort($exempt);
 
         self::assertSame(
-            ['tf_messages', 'tf_messages_service', 'tf_stars_subscriptions'],
+            ['tf_stars_subscriptions'],
             $exempt,
             'the set of child-bearing, peer-scoped, UNDECLARED entries has changed. '
             .'A NEW entry means a table bypasses the scope gate for the same Task 2.2 reason '

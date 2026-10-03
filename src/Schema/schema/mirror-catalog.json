@@ -682,6 +682,10 @@
    "message",
    "messageService"
   ],
+  "scoped_by": [
+   "peer_type",
+   "peer_id"
+  ],
   "base": [
    [
     "id",

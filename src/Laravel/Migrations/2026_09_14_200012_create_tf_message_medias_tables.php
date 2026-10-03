@@ -25,6 +25,14 @@ return new class extends Migration
         Schema::create('tf_messages_media', function (Blueprint $table) {
             $table->unsignedBigInteger('account_id');
             $table->integer('id');
+            // Peer scope of the ENCLOSING MESSAGE. This table already owns
+            // `peer_type`/`peer_id` for a field INSIDE its own payload (a peer
+            // carried by one of the media union's constructors), so the
+            // message's own scope cannot reuse the short names — hence the
+            // `message_` prefix. Telegram numbers messages PER CHAT, so `id`
+            // alone is not an identity across a real account's dialogs.
+            $table->tinyInteger('message_peer_type');
+            $table->bigInteger('message_peer_id');
             $table->text('constructor');
 
             // messageMediaPhoto / messageMediaDocument / remaining union flags.
@@ -83,12 +91,23 @@ return new class extends Migration
             $table->integer('until_date')->default(0);
             $table->bigInteger('stars_amount')->default(0);
 
-            $table->primary(['account_id', 'id']);
+            $table->primary(['account_id', 'message_peer_type', 'message_peer_id', 'id']);
         });
 
         Schema::create('tf_messages_service_action', function (Blueprint $table) {
             $table->unsignedBigInteger('account_id');
             $table->integer('id');
+            // Peer scope, carried from the enclosing message. Telegram numbers
+            // messages PER CHAT, so `id` alone is not an identity across a real
+            // account's dialogs, and this row is a fact ABOUT one message — so
+            // its key must be at least as specific as its parent's
+            // (account_id, peer_type, peer_id, id). NOT NULL with no default on
+            // purpose: a zero default would land the row at (account_id, 0, 0,
+            // id) instead of failing loudly, which is the silent 0/0 corruption
+            // this widening exists to end. See
+            // 2026_09_14_200010_create_tf_messages_tables.php.
+            $table->tinyInteger('peer_type');
+            $table->bigInteger('peer_id');
             $table->text('constructor');
 
             // Recurring shared bools across the union (flags.?true nodes).
@@ -191,7 +210,7 @@ return new class extends Migration
             $table->bigInteger('bot_id')->default(0);
             $table->integer('months')->default(0);
 
-            $table->primary(['account_id', 'id']);
+            $table->primary(['account_id', 'peer_type', 'peer_id', 'id']);
         });
     }
 

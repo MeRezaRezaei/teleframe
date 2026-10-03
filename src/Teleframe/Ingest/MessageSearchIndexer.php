@@ -252,18 +252,33 @@ final class MessageSearchIndexer
 
     /**
      * @param  LoggerInterface|null  $logger  receives a warning when a message's
-     *                                     token set is truncated. Nullable and
-     *                                     silent by default, matching the
-     *                                     package-wide PSR-3 seam (NullLogger
-     *                                     when unconfigured), so this class
-     *                                     stays plain-PHP constructible.
+     *                                        token set is truncated. Nullable and
+     *                                        silent by default, matching the
+     *                                        package-wide PSR-3 seam (NullLogger
+     *                                        when unconfigured), so this class
+     *                                        stays plain-PHP constructible.
      */
-    public function __construct(private readonly ?LoggerInterface $logger = null)
-    {
-    }
+    public function __construct(private readonly ?LoggerInterface $logger = null) {}
 
     /**
-     * Replace every token row for (accountId, id) with the tokens of $text.
+     * Replace every token row for the PEER-SCOPED message
+     * (accountId, peerType, peerId, id) with the tokens of $text.
+     *
+     * ## WHY THE PEER, AND WHY IT IS A DEFAULTED ARGUMENT RATHER THAN A CHANGE
+     *
+     * The delete below is a REPLACE, not an append, and a replace keyed on
+     * (account_id, id) was the same silent overwrite the message table suffered,
+     * one derived structure down: Telegram numbers messages PER CHAT, so
+     * indexing message 5 of a second dialog DELETED the first dialog's tokens
+     * and left that message unfindable — while `tf_messages` itself kept both
+     * rows and nothing anywhere said so. A peer pair is therefore part of the
+     * index key, and `$peerType`/`$peerId` default to 0 ONLY so an existing
+     * caller cannot break: a 0/0 index row is a real row against no message,
+     * which is why every in-repo caller passes the pair explicitly
+     * (`UpdateIngestor::writeMessage()`, `MirrorFactWriter::indexSearchRow()`).
+     * Search itself is unaffected — `MessageSearchQuery` matches on tokens and
+     * joins back to `tf_messages`, and never constrains the peer, because a
+     * search is account-wide.
      *
      * A replace (delete-then-insert) rather than an append, because the
      * message body is editable: a message edited from "cats" to "dogs" must lose
@@ -279,7 +294,7 @@ final class MessageSearchIndexer
      *
      * @return int the number of token rows now present
      */
-    public function index(int $accountId, int $id, string $text): int
+    public function index(int $accountId, int $id, string $text, int $peerType = 0, int $peerId = 0): int
     {
         $report = self::tokenizeWithReport($text, self::MAX_TOKENS);
         $tokens = $report['tokens'];
@@ -287,6 +302,8 @@ final class MessageSearchIndexer
         if ($report['truncated']) {
             $this->logger?->warning('message search index truncated: words past the token cap are unsearchable', [
                 'account_id' => $accountId,
+                'peer_type' => $peerType,
+                'peer_id' => $peerId,
                 'id' => $id,
                 'tokens_indexed' => count($tokens),
                 'max_tokens' => self::MAX_TOKENS,
@@ -295,6 +312,8 @@ final class MessageSearchIndexer
 
         DB::table('tf_message_search')
             ->where('account_id', $accountId)
+            ->where('peer_type', $peerType)
+            ->where('peer_id', $peerId)
             ->where('id', $id)
             ->delete();
 
@@ -306,6 +325,8 @@ final class MessageSearchIndexer
         foreach ($tokens as $token) {
             $rows[] = [
                 'account_id' => $accountId,
+                'peer_type' => $peerType,
+                'peer_id' => $peerId,
                 'id' => $id,
                 'token' => $token,
             ];
@@ -317,17 +338,49 @@ final class MessageSearchIndexer
     }
 
     /**
-     * Drop the token rows for a deleted message.
+     * Drop the token rows for ONE deleted message — the peer-scoped one, not
+     * every dialog's message with that id.
      *
      * SafeDelete removes the tf_messages row; without this the orphan token rows
      * would keep a deleted message's id matching a search, and the query would
      * join to a row that no longer exists.
      */
-    public function forget(int $accountId, int $id): void
+    public function forget(int $accountId, int $id, int $peerType = 0, int $peerId = 0): void
     {
         DB::table('tf_message_search')
             ->where('account_id', $accountId)
+            ->where('peer_type', $peerType)
+            ->where('peer_id', $peerId)
             ->where('id', $id)
+            ->delete();
+    }
+
+    /**
+     * `forget()` for a SET of message ids in one peer — the shape a delete
+     * update actually arrives in (`updateDeleteMessages` carries
+     * `messages:Vector<int>`, not one id).
+     *
+     * One query rather than a loop, because a delete is the one moment where
+     * per-row round-trips on the largest derived table in the schema are worst:
+     * a bot deleting 200 messages would issue 200 statements against a table
+     * with a full PK scan each.
+     *
+     * @param  list<int>  $messageIds
+     */
+    public function forgetMany(int $accountId, array $messageIds, ?int $peerType = null, ?int $peerId = null): void
+    {
+        if ($messageIds === []) {
+            return;
+        }
+
+        DB::table('tf_message_search')
+            ->where('account_id', $accountId)
+            // A NULL peer means "every dialog" — the over-broad direction, which
+            // is the safe one for a delete: it can remove rows that should have
+            // survived, never rows that should have gone.
+            ->when($peerId !== null, fn ($q) => $q->where('peer_id', $peerId))
+            ->when($peerType !== null, fn ($q) => $q->where('peer_type', $peerType))
+            ->whereIn('id', $messageIds)
             ->delete();
     }
 
@@ -344,31 +397,71 @@ final class MessageSearchIndexer
      * resumable: a host with a million messages runs it repeatedly, and each run
      * continues where the last stopped rather than rescanning from message 1.
      *
+     * The watermark is the WHOLE peer-scoped key, not `id` alone, and the two
+     * extra components are OPTIONAL trailing arguments so the previous
+     * `reindexAccount($accountId, $afterId)` call site keeps working — it starts
+     * at the beginning of the key space either way, which is what a first pass
+     * wants. `lastId` is still reported because callers display it; it is the
+     * `id` component of the new watermark.
+     *
      * @param  int  $afterId  resume watermark; pass 0 for a first pass
      * @return array{messages: int, tokens: int, lastId: int} the new watermark to pass to the next call
      */
-    public function reindexAccount(int $accountId, int $afterId = 0, int $batchSize = 500): array
-    {
+    public function reindexAccount(
+        int $accountId,
+        int $afterId = 0,
+        int $batchSize = 500,
+        int $afterPeerType = 0,
+        int $afterPeerId = 0,
+    ): array {
         $messages = 0;
         $tokens = 0;
         $lastId = $afterId;
 
         do {
+            // Keyset pagination over the FULL peer-scoped key, and the
+            // watermark is the whole key rather than `id`.
+            //
             // Keyset pagination, not LIMIT/OFFSET: OFFSET re-walks every skipped
-            // row, so batch 200 of 200 would cost 200x batch 1. Ordering by the
-            // composite key keeps the walk on the primary-key index.
+            // row, so batch 200 of 200 would cost 200x batch 1.
+            //
+            // Ordering by `id` alone was wrong the moment the key was widened:
+            // `id` repeats across dialogs, so a `where('id','>',$afterId)`
+            // watermark would skip every dialog whose messages all sit at or
+            // below the mark — silently, and on exactly the multi-dialog
+            // accounts this exists to serve. The four nested closures below
+            // spell the lexicographic (peer_type, peer_id, id) "strictly after"
+            // relation; ordering by the same three columns keeps the walk on the
+            // primary-key index.
             $batch = DB::table('tf_messages')
-                ->select(['id', 'message'])
+                ->select(['peer_type', 'peer_id', 'id', 'message'])
                 ->where('account_id', $accountId)
-                ->where('id', '>', $afterId)
-                ->orderBy('id')
+                ->where(function ($q) use ($afterPeerType, $afterPeerId, $afterId): void {
+                    $q->where('peer_type', '>', $afterPeerType)
+                        ->orWhere(function ($q2) use ($afterPeerType, $afterPeerId, $afterId): void {
+                            $q2->where('peer_type', $afterPeerType)
+                                ->where(function ($q3) use ($afterPeerId, $afterId): void {
+                                    $q3->where('peer_id', '>', $afterPeerId)
+                                        // No $afterPeerType here: this branch is
+                                        // already inside `peer_type ==
+                                        // $afterPeerType`, so re-testing it
+                                        // would be dead weight.
+                                        ->orWhere(function ($q4) use ($afterPeerId, $afterId): void {
+                                            $q4->where('peer_id', $afterPeerId)->where('id', '>', $afterId);
+                                        });
+                                });
+                        });
+                })
+                ->orderBy('peer_type')->orderBy('peer_id')->orderBy('id')
                 ->limit($batchSize)
                 ->get();
 
             foreach ($batch as $row) {
+                $afterPeerType = (int) $row->peer_type;
+                $afterPeerId = (int) $row->peer_id;
                 $lastId = (int) $row->id;
                 $afterId = $lastId;
-                $tokens += $this->index($accountId, $lastId, (string) $row->message);
+                $tokens += $this->index($accountId, $lastId, (string) $row->message, $afterPeerType, $afterPeerId);
                 $messages++;
             }
         } while ($batch->count() === $batchSize);

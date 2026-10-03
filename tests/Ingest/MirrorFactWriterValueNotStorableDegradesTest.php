@@ -183,8 +183,18 @@ final class MirrorFactWriterValueNotStorableDegradesTest extends TestCase
                 'the offending row must omit constructor, or nothing refuses it',
             );
 
+            // FIXTURE CORRECTION (2026-10-03, Task 2.2): this survivor is a message
+            // CHILD, so it carries the enclosing message's peer — `tf_messages` and
+            // its children are keyed (account_id, peer_type, peer_id, id[,
+            // position]) because Telegram numbers messages PER CHAT. A row that
+            // could not cover every key column would be reported as an
+            // UNPLACEABLE-KEY clue instead of reaching the VALUE-fault path these
+            // tests are about, masking the thing under test. Every assertion is
+            // unchanged.
             $survivor = [
                 'account_id' => 1,
+                'peer_type' => 1,
+                'peer_id' => 77,
                 'id' => 5,
                 'position' => 0,
                 'constructor' => 'keyboardButtonRow',

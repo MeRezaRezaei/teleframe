@@ -185,7 +185,7 @@ final class MirrorFactWriterUnplaceableKeyDegradesTest extends TestCase
 
             $write = (new MirrorFactWriter)->write($db, [
                 ['table' => 'tf_channel_participants', 'row' => ['account_id' => self::ACCOUNT, 'constructor' => 'channelParticipant', 'user_id' => 55]],
-                ['table' => 'tf_messages_reply_markup_rows', 'row' => ['account_id' => 1, 'id' => 5, 'position' => 0, 'constructor' => 'keyboardButtonRow']],
+                ['table' => 'tf_messages_reply_markup_rows', 'row' => ['account_id' => 1, 'peer_type' => 1, 'peer_id' => 77, 'id' => 5, 'position' => 0, 'constructor' => 'keyboardButtonRow']],
             ]);
 
             self::assertSame(
@@ -356,7 +356,7 @@ final class MirrorFactWriterUnplaceableKeyDegradesTest extends TestCase
             $db = ShippedStoreSchema::capsuleFor(self::MESSAGES_MIGRATION)->getConnection();
             $row = [
                 'table' => 'tf_messages_reply_markup_rows',
-                'row' => ['account_id' => 1, 'id' => 5, 'position' => 0, 'constructor' => 'keyboardButtonRow'],
+                'row' => ['account_id' => 1, 'peer_type' => 1, 'peer_id' => 77, 'id' => 5, 'position' => 0, 'constructor' => 'keyboardButtonRow'],
             ];
 
             $write = (new MirrorFactWriter)->write($db, [$row, $row]);

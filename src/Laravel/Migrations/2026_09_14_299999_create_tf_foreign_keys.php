@@ -11,14 +11,17 @@ use Illuminate\Support\Facades\Schema;
  * table exists, so the whole set applies in one migrate, Pg and sqlite alike.
  *
  * Declared (child key shape verified against the ACTUAL curated migrations):
- *  - tf_messages_media (account_id, id)     → tf_messages  CASCADE —
+ *  - tf_messages_media (account_id, message_peer_type, message_peer_id, id)
+ *                                   → tf_messages  CASCADE —
  *      message 1:1 media child. The parent message key is carried INLINE as
  *      (account_id, id) — there is no separate message_id column (the child
  *      id IS the parent message id, mirroring the share-model layout).
- *  - tf_messages_entities (account_id, id)  → tf_messages  CASCADE —
+ *  - tf_messages_entities (account_id, peer_type, peer_id, id)
+ *                                   → tf_messages  CASCADE —
  *      message 1:N entities vector child, same inline key shape.
- *  - tf_messages_reply_markup_rows_buttons (account_id, id, parent_position)
- *      → tf_messages_reply_markup_rows (account_id, id, position) CASCADE —
+ *  - tf_messages_reply_markup_rows_buttons (account_id, peer_type, peer_id, id,
+ *      parent_position) → tf_messages_reply_markup_rows (account_id, peer_type,
+ *      peer_id, id, position) CASCADE —
  *      keyboard-button child of a positioned markup row. The button carries
  *      the message key half INLINE (account_id, id) exactly as the entities
  *      child does, and adds parent_position because a button's real parent is
@@ -61,16 +64,33 @@ return new class extends Migration
 {
     public function up(): void
     {
+        // The three message FKs below are PEER-SCOPED, and that is not a
+        // stylistic choice: `tf_messages`' primary key is
+        // (account_id, peer_type, peer_id, id) because Telegram numbers messages
+        // per chat, so a foreign key on (account_id, id) no longer names a
+        // UNIQUE index on the parent and the driver rejects it outright
+        // (SQLite: "foreign key mismatch - tf_messages_media referencing
+        // tf_messages"; MySQL 8.4 and Postgres 17 refuse the DDL). Widening the
+        // parent without widening these would have turned the three curated
+        // CASCADE constraints this file exists for into a migrate-time failure.
+        //
+        // `tf_messages_media` is the one place the scope columns need a
+        // `message_` PREFIX: that table already owns `peer_type`/`peer_id` for
+        // a peer carried INSIDE its own payload, one of the MessageMedia union
+        // constructors. Column NAMES need not match across a foreign key — only
+        // the referenced columns must be unique on the parent — so the prefixed
+        // local columns reference the parent's unprefixed ones. See
+        // 2026_09_14_200012_create_tf_message_medias_tables.php.
         Schema::table('tf_messages_media', function (Blueprint $table) {
-            $table->foreign(['account_id', 'id'])
-                ->references(['account_id', 'id'])
+            $table->foreign(['account_id', 'message_peer_type', 'message_peer_id', 'id'], 'tf_messages_media_message_fk')
+                ->references(['account_id', 'peer_type', 'peer_id', 'id'])
                 ->on('tf_messages')
                 ->cascadeOnDelete();
         });
 
         Schema::table('tf_messages_entities', function (Blueprint $table) {
-            $table->foreign(['account_id', 'id'])
-                ->references(['account_id', 'id'])
+            $table->foreign(['account_id', 'peer_type', 'peer_id', 'id'], 'tf_messages_entities_message_fk')
+                ->references(['account_id', 'peer_type', 'peer_id', 'id'])
                 ->on('tf_messages')
                 ->cascadeOnDelete();
         });
@@ -85,8 +105,8 @@ return new class extends Migration
             // RelationalIntegrityTest relies on to find it by name. dropForeign()
             // below must be handed this same string, because it cannot
             // regenerate the truncated default.
-            $table->foreign(['account_id', 'id', 'parent_position'], 'tf_reply_markup_buttons_row_fk')
-                ->references(['account_id', 'id', 'position'])
+            $table->foreign(['account_id', 'peer_type', 'peer_id', 'id', 'parent_position'], 'tf_reply_markup_buttons_row_fk')
+                ->references(['account_id', 'peer_type', 'peer_id', 'id', 'position'])
                 ->on('tf_messages_reply_markup_rows')
                 ->cascadeOnDelete();
         });
@@ -110,11 +130,11 @@ return new class extends Migration
         });
 
         Schema::table('tf_messages_entities', function (Blueprint $table) {
-            $table->dropForeign(['account_id', 'id']);
+            $table->dropForeign('tf_messages_entities_message_fk');
         });
 
         Schema::table('tf_messages_media', function (Blueprint $table) {
-            $table->dropForeign(['account_id', 'id']);
+            $table->dropForeign('tf_messages_media_message_fk');
         });
     }
 };

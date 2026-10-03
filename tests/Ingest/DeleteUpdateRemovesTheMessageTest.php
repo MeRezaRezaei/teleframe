@@ -9,6 +9,7 @@ use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\DB;
 use MeRezaRezaei\Teleframe\Ingest\SafeDelete;
 use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
+use MeRezaRezaei\Teleframe\Schema\Eloquent\PeerShapeTool;
 use MeRezaRezaei\Teleframe\Tests\Store\ShippedStoreSchema;
 use PHPUnit\Framework\TestCase;
 
@@ -208,8 +209,11 @@ final class DeleteUpdateRemovesTheMessageTest extends TestCase
     {
         $db = $this->boot();
         $this->seedAccount($db);
-        $this->mirrorTheMessage($db);
-        $this->seedEveryChildTable($db);
+        // FIXTURE CORRECTION (2026-10-03, Task 2.2): the message must live in
+        // the channel the delete names, because the peer is now part of the
+        // delete predicate — see `mirrorTheMessage()`.
+        $this->mirrorTheMessage($db, ['_' => 'peerChannel', 'channel_id' => 777]);
+        $this->seedEveryChildTable($db, ['_' => 'peerChannel', 'channel_id' => 777]);
 
         $root = (new UpdateIngestor)->ingest([
             '_' => 'updateDeleteChannelMessages',
@@ -225,6 +229,58 @@ final class DeleteUpdateRemovesTheMessageTest extends TestCase
         self::assertSame(0, $this->rowCount($db, 'tf_messages_reactions', self::MESSAGE_ID), 'a channel delete left child rows behind');
         self::assertSame(1, $db->table('tf_updates')
             ->where('account_id', self::ACCOUNT)->where('seq', 0)->where('position', 0)->count());
+    }
+
+    /**
+     * ASSERTION ADDED (2026-10-03, Task 2.2): a delete that names a DIFFERENT
+     * peer must leave the message alone.
+     *
+     * This is the direction the peer-scoped predicate protects, and nothing in
+     * the class asserted it while the delete ignored the peer entirely — the
+     * suite could not have told "the delete worked" from "the delete removed
+     * message 5 from all 136 dialogs that hold one". `updateDeleteChannelMessages`
+     * for a channel the message is not in must delete nothing at all: no row,
+     * no children, no search tokens.
+     */
+    public function test_a_delete_naming_another_peer_leaves_the_message_alone(): void
+    {
+        $db = $this->boot();
+        $this->seedAccount($db);
+        $this->mirrorTheMessage($db, ['_' => 'peerUser', 'user_id' => 55]);
+        $this->seedEveryChildTable($db, ['_' => 'peerUser', 'user_id' => 55]);
+
+        $root = (new UpdateIngestor)->ingest([
+            '_' => 'updateDeleteChannelMessages',
+            'channel_id' => 777,
+            'messages' => [self::MESSAGE_ID],
+            'pts' => 904,
+            'pts_count' => 1,
+        ], self::ACCOUNT);
+
+        self::assertNotNull($root, 'the channel delete stored no fact row — the update itself must still be mirrored');
+
+        // Counts are MEASURED before the delete rather than hardcoded: the
+        // tokenizer emits one row per distinct token, so "how many token rows
+        // does this message have" is a property of the message text, not a
+        // constant this test should be asserting.
+        $tokens = $this->rowCount($db, 'tf_message_search', self::MESSAGE_ID);
+        self::assertGreaterThan(0, $tokens, 'the seeded message was never indexed, so this test would prove nothing');
+
+        self::assertSame(
+            1,
+            $this->rowCount($db, 'tf_messages', self::MESSAGE_ID),
+            'a delete naming channel 777 must not remove a message that lives in user 55\'s dialog',
+        );
+        self::assertSame(
+            $tokens,
+            $this->rowCount($db, 'tf_message_search', self::MESSAGE_ID),
+            'and must not take its search tokens either',
+        );
+        self::assertSame(
+            1,
+            $this->rowCount($db, 'tf_messages_reactions', self::MESSAGE_ID),
+            'nor its children',
+        );
     }
 
     /**
@@ -348,12 +404,28 @@ final class DeleteUpdateRemovesTheMessageTest extends TestCase
      * Mirror a real message through the real ingestor, so the row and the
      * search tokens under test are rows the production write path produced.
      */
-    private function mirrorTheMessage(Connection $db): void
+    /**
+     * The peer the seeded message lives in.
+     *
+     * FIXTURE CORRECTION (2026-10-03, Task 2.2). This used to be hardcoded to
+     * `peerUser 55` and every caller inherited it — including the test named
+     * `test_a_channel_delete_removes_the_message_too`, which then issued
+     * `updateDeleteChannelMessages channel_id=777` against a message living in a
+     * USER dialog. Those two only ever agreed because the delete predicate
+     * ignored the peer entirely. It cannot any more, and it must not: Telegram
+     * numbers messages PER CHAT, so `deleteMessages([5])` without a peer purges
+     * message 5 from every dialog of the account.
+     *
+     * So the peer is a parameter, each caller names the peer it means, and
+     * `test_a_delete_naming_another_peer_leaves_the_message_alone` asserts the
+     * consequence.
+     */
+    private function mirrorTheMessage(Connection $db, array $peer = ['_' => 'peerUser', 'user_id' => 55]): void
     {
         $root = (new UpdateIngestor)->ingest([
             '_' => 'message',
             'id' => self::MESSAGE_ID,
-            'peer_id' => ['_' => 'peerUser', 'user_id' => 55],
+            'peer_id' => $peer,
             'date' => 1735689600,
             'message' => 'a message that will be deleted',
             'from_id' => ['_' => 'peerUser', 'user_id' => 55],
@@ -399,16 +471,43 @@ final class DeleteUpdateRemovesTheMessageTest extends TestCase
      *
      * @return list<string> the tables that were seeded
      */
-    private function seedEveryChildTable(Connection $db): array
+    private function seedEveryChildTable(Connection $db, array $peer = ['_' => 'peerUser', 'user_id' => 55]): array
     {
+        // FIXTURE CORRECTION (2026-10-03, Task 2.2). `keyedRow()` fills every
+        // column the DDL declares with a type-shaped placeholder, and the peer
+        // columns are integers — so every seeded child used to land at
+        // (account_id, 0, 0, MESSAGE_ID), a key no parent row has since the
+        // message tables were keyed by their real peer scope. The children were
+        // therefore sitting in a different address space from their own parent,
+        // and this class's claim to prove "the delete removes the message AND
+        // every part of it" was only ever true of the placeholder address.
+        // The peer is now threaded in from the same value `mirrorTheMessage()`
+        // was given, so the children are genuinely reachable from their parent.
+        [$peerType, $peerId] = PeerShapeTool::normalize($peer);
+
         $seeded = [];
         foreach ($this->childTables($db) as $table) {
             // updateOrInsert, not insert: mirrorTheMessage() already placed the
             // 1:1 children the ingestor owns (from_id, saved_peer_id), and this
             // seeder must top those up rather than collide with them.
+            $row = $this->keyedRow($db, $table, self::MESSAGE_ID);
+            foreach (['peer_type' => $peerType, 'peer_id' => $peerId] as $col => $value) {
+                if (array_key_exists($col, $row)) {
+                    $row[$col] = $value;
+                }
+            }
+            // `tf_messages_media` already owns peer_type/peer_id for a peer
+            // inside its own payload, so the enclosing message's scope there is
+            // the PREFIXED pair — see 2026_09_14_200012.
+            foreach (['message_peer_type' => $peerType, 'message_peer_id' => $peerId] as $col => $value) {
+                if (array_key_exists($col, $row)) {
+                    $row[$col] = $value;
+                }
+            }
+
             $db->table($table)->updateOrInsert(
                 ['account_id' => self::ACCOUNT, 'id' => self::MESSAGE_ID],
-                $this->keyedRow($db, $table, self::MESSAGE_ID),
+                $row,
             );
             $seeded[] = $table;
         }

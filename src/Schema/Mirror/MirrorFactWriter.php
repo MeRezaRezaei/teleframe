@@ -830,10 +830,19 @@ final class MirrorFactWriter
         }
 
         try {
+            // The peer legs travel with the id, because the index key is the
+            // MESSAGE's peer-scoped key and not the id alone: `index()` replaces
+            // every token row for the message it is given, so passing a bare id
+            // deleted every other dialog's tokens for that id and left those
+            // messages unfindable. Both values are already on the row — they are
+            // half its primary key — so this reads them rather than recomputing
+            // anything.
             $this->searchIndex->index(
                 (int) ($row['account_id'] ?? 0),
                 (int) ($row['id'] ?? 0),
                 (string) $row['message'],
+                (int) ($row['peer_type'] ?? 0),
+                (int) ($row['peer_id'] ?? 0),
             );
         } catch (QueryException $e) {
             $this->unmappedClues[] = 'tf_message_search: token index write failed for message '

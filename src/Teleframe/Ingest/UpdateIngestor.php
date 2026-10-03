@@ -351,7 +351,18 @@ final class UpdateIngestor
         $modelClass = $table === self::TF_MESSAGES_SERVICE ? TfMessageService::class : TfMessage::class;
 
         $id = (int) ($payload['id'] ?? 0);
-        [$peerType, $peerId] = PeerShapeTool::normalize(self::peerValue($payload['peer_id']));
+        // `?? null` IS LOAD-BEARING, and this line is where it was found.
+        // `message#7600b9d3` declares `peer_id:Peer` mandatory and unflagged, so
+        // a real connection always supplies it — and a bare `$payload['peer_id']`
+        // read therefore LOOKS free of consequence while raising
+        // `ErrorException: Undefined array key "peer_id"` on any payload that
+        // does not, inside the `DB::transaction` this whole path runs in, so the
+        // raise rolls back the caller's enclosing update and all 17 of its
+        // children with it. That is the same blast radius as the `message`
+        // column defect above, on the same line of the same method. The delete
+        // path below already reads its peer as `$payload['peer'] ?? null`;
+        // this read now matches it.
+        [$peerType, $peerId] = PeerShapeTool::normalize(self::peerValue($payload['peer_id'] ?? null));
 
         $fill = [
             'account_id' => $accountId,
@@ -381,21 +392,51 @@ final class UpdateIngestor
             $fill['message'] = (string) ($payload['message'] ?? '');
         }
 
-        DB::table($table)->updateOrInsert(['account_id' => $accountId, 'id' => $id], $fill);
+        // THE WRITE KEY IS THE TABLE'S REAL PRIMARY KEY, all four columns.
+        //
+        // It was `['account_id','id']`, which is what the shipped DDL declared
+        // until 2026-10-03 — and which silently overwrote 80.98% of a real
+        // account's history, because Telegram numbers messages PER CHAT:
+        // `messages.getHistory` takes a MANDATORY `peer:InputPeer` and a
+        // peer-relative `offset_id`, and `message#7600b9d3` carries `id:int` AND
+        // `peer_id:Peer` in the SAME constructor. 136 of one account's dialogs
+        // hold a message numbered 1. `updateOrInsert` never raises on a key
+        // collision — the second message's body, date and flags simply REPLACE
+        // the first's — so a multi-peer crawl destroyed history with no clue.
+        //
+        // The halves come from the row this method has ALREADY filled, so they
+        // cannot disagree with what was written.
+        DB::table($table)->updateOrInsert([
+            'account_id' => $accountId,
+            'peer_type' => $peerType,
+            'peer_id' => $peerId,
+            'id' => $id,
+        ], $fill);
 
         // Populate the search index for the CONTENT side only, under the same
         // table test: tf_messages_service has no text to index, and a token
-        // table keyed (account_id, id) for a row with no body would be a lie.
+        // table keyed by a row with no body would be a lie. The peer pair is
+        // passed for the same reason the write key above carries it —
+        // `index()` REPLACES the tokens of the message it is handed, so a bare
+        // id would erase every other dialog's tokens for that id.
         if ($table !== self::TF_MESSAGES_SERVICE) {
-            $this->searchIndex()->index($accountId, $id, (string) ($payload['message'] ?? ''));
+            $this->searchIndex()->index($accountId, $id, (string) ($payload['message'] ?? ''), $peerType, $peerId);
         }
 
         $this->writeChildrenFromCatalog($table, $accountId, $payload, $fill);
 
+        // The re-read carries the peer too. `where('id',$id)` matched a row in
+        // ANY dialog once ids are peer-scoped, so it could return a different
+        // dialog's message and hand THAT back as the ingest result — the same
+        // cross-dialog confusion one layer up from the write key.
         /** @var TfMirrorModel|null $stored */
-        $stored = $modelClass::forAccount($accountId)->where('id', $id)->first();
+        $stored = $modelClass::forAccount($accountId)
+            ->where('peer_type', $peerType)
+            ->where('peer_id', $peerId)
+            ->where('id', $id)
+            ->first();
         if ($stored === null) {
-            throw new RuntimeException("UpdateIngestor: failed to re-read '{$table}' row ({$accountId}, {$id}) after write");
+            throw new RuntimeException("UpdateIngestor: failed to re-read '{$table}' row ({$accountId}, {$peerType}, {$peerId}, {$id}) after write");
         }
 
         return $stored;
@@ -654,11 +695,22 @@ final class UpdateIngestor
             $messageIds[] = (int) $id;
         }
 
-        $peerId = $ctor === 'updateDeleteChannelMessages'
-            ? (isset($payload['channel_id']) ? (int) $payload['channel_id'] : null)
-            : null;
+        // The peer the deleted ids belong to, and it is NOT optional in
+        // practice: `updateDeleteMessages` carries `peer:Peer` and
+        // `updateDeleteChannelMessages` carries `channel_id`. Telegram numbers
+        // messages per chat, so an id-scoped delete would purge message N from
+        // EVERY dialog of the account. `SafeDelete::deleteMessages()` documents
+        // why an unknown peer stays account-wide rather than narrowing.
+        if ($ctor === 'updateDeleteChannelMessages') {
+            $peerType = PeerShapeTool::PEER_CHANNEL;
+            $peerId = isset($payload['channel_id']) ? (int) $payload['channel_id'] : null;
+        } else {
+            $normalized = PeerShapeTool::normalize(self::peerValue($payload['peer'] ?? null));
+            $peerType = $normalized[0] === 0 ? null : $normalized[0];
+            $peerId = $normalized[1] === 0 ? null : $normalized[1];
+        }
 
-        $this->safeDelete()->deleteMessages($accountId, $messageIds, $peerId);
+        $this->safeDelete()->deleteMessages($accountId, $messageIds, $peerId, $peerType);
     }
 
     /**

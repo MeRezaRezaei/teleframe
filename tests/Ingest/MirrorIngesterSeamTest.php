@@ -193,10 +193,24 @@ final class MirrorIngesterSeamTest extends TestbenchTestCase
 
         $ingester = $this->app->make(DaemonCommand::MIRROR_INGESTER_KEY);
 
-        // A peer the mirror cannot place is an ingest clue — never a silent
-        // 0/0 write NOR a silent drop: the row stores with the curated 0/0
-        // defaults and the decomposer surfaces the "wrong ingest path" clue
-        // (FK-failed → clue signal). inputPeerUser is not a Fact-side ctor.
+        // A peer the mirror cannot place must be BLOCKED — and this test's own
+        // name and its own comment always said so. `inputPeerUser` is an
+        // Input-side ctor, not a Fact-side one, so `PeerShapeTool::normalize()`
+        // cannot resolve it and `fillPeerHalf()` emits the "wrong ingest path"
+        // clue instead of inventing a peer.
+        //
+        // ASSERTION RAISED, 2026-10-03 (Task 2.2). This test previously asserted
+        // the OPPOSITE of its own name: it asserted that the row STORED at the
+        // curated 0/0 defaults. That is not a neutral default — (account_id, 0, 0,
+        // 8) is a message attributed to no dialog at all, and once
+        // `tf_messages` is keyed (account_id, peer_type, peer_id, id) — which is
+        // what makes message ids mean anything, since Telegram numbers them per
+        // chat — a row with no peer has no address. So the behaviour is now the
+        // loud one the name promises: the row is NOT stored, and nothing is
+        // written at 0/0. `tf_dialogs.peer_type` still carries `->default(0)`,
+        // and
+        // `MirrorResolverKeyMatchesShippedDdlTest::test_a_peer_keyed_table_with_a_ddl_default_would_corrupt_silently_not_drop_loudly`
+        // pins that remaining hazard on purpose.
         $ingester([
             '_' => 'message',
             'id' => 8,
@@ -206,10 +220,16 @@ final class MirrorIngesterSeamTest extends TestbenchTestCase
             'out' => false,
         ], 42);
 
-        $row = DB::table('tf_messages')->where('account_id', 42)->where('id', 8)->first();
-        self::assertNotNull($row, 'the update still stores (curated defaults carry the row)');
-        self::assertSame(0, (int) $row->peer_type, 'unresolvable peer → curated 0 default, not a fake placement');
-        self::assertSame(0, (int) $row->peer_id, 'unresolvable peer → curated 0 default, not a fake placement');
+        self::assertNull(
+            DB::table('tf_messages')->where('account_id', 42)->where('id', 8)->first(),
+            'a message whose peer cannot be resolved must NOT be stored — and above all not at (account_id, 0, 0, 8), '
+            .'which is a row belonging to no dialog',
+        );
+        self::assertSame(
+            0,
+            DB::table('tf_messages')->where('account_id', 42)->where('peer_type', 0)->where('peer_id', 0)->count(),
+            'and specifically: no 0/0 row may exist for this account',
+        );
     }
 
     public function test_update_wrapper_unwraps_to_its_inner_entity(): void

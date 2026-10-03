@@ -511,11 +511,31 @@ final class MirrorFactWriterParentFirstOrderingTest extends TestCase
         ];
     }
 
-    /** @return array<string, int|string|null> */
+    /**
+     * FIXTURE CORRECTION (2026-10-03, Task 2.2). Every child row below now
+     * carries the ENCLOSING MESSAGE's peer, because `tf_messages` and its
+     * children are keyed (account_id, peer_type, peer_id, id[, position]) —
+     * Telegram numbers messages PER CHAT, so `id` alone names no message and a
+     * child keyed on it re-collapses the same facts across dialogs. These are
+     * the rows `MirrorFactDecomposer` produces and `MirrorFactWriter` places,
+     * and `placeRow()` derives its upsert key from the LIVE primary key, so a
+     * row that could not cover every key column would be skipped with a clue
+     * rather than stored. Every assertion in this class is unchanged.
+     */
+
+    /**
+     * The PREFIXED spelling is not a typo: `tf_messages_media` already owns
+     * `peer_type`/`peer_id` for a peer carried INSIDE its own payload, so the
+     * enclosing message's scope is `message_peer_type`/`message_peer_id`.
+     *
+     * @return array<string, int|string|null>
+     */
     private function mediaRow(): array
     {
         return [
             'account_id' => self::ACCOUNT,
+            'message_peer_type' => 1,
+            'message_peer_id' => 501558149,
             'id' => self::MESSAGE_ID,
             'constructor' => 'messageMediaEmpty',
         ];
@@ -526,6 +546,8 @@ final class MirrorFactWriterParentFirstOrderingTest extends TestCase
     {
         return [
             'account_id' => self::ACCOUNT,
+            'peer_type' => 1,
+            'peer_id' => 501558149,
             'id' => $messageId,
             'position' => 0,
             'constructor' => 'messageEntityBold',
@@ -539,6 +561,8 @@ final class MirrorFactWriterParentFirstOrderingTest extends TestCase
     {
         return [
             'account_id' => self::ACCOUNT,
+            'peer_type' => 1,
+            'peer_id' => 501558149,
             'id' => self::MESSAGE_ID,
             'position' => 0,
             'constructor' => 'keyboardButtonRow',
@@ -550,6 +574,8 @@ final class MirrorFactWriterParentFirstOrderingTest extends TestCase
     {
         return [
             'account_id' => self::ACCOUNT,
+            'peer_type' => 1,
+            'peer_id' => 501558149,
             'id' => self::MESSAGE_ID,
             'position' => 0,
             'parent_position' => 0,

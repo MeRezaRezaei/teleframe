@@ -169,6 +169,19 @@ final class MessagePeerScopedPrimaryKeyTest extends TestCase
      * PROOF 2 (GREEN): two peers, same `id`, TWO rows — and the VALUES are
      * asserted, not just the count, because a wrong `peer_type`/`peer_id` on
      * either row is the same corruption wearing a different hat.
+     *
+     * FIXTURE CORRECTION (2026-10-03, Task 2.2). The expected array is SORTED
+     * before the comparison, and the three expectations in it are untouched.
+     * The literal is written in magnitude order — -500, then -100123, then
+     * -100999 — which is how the eye reads the fixture, but it is not what any
+     * ascending sort produces: -100999 < -100123, because they are negative.
+     * No ORDER BY can rescue it, so the ordering was an incidental assumption
+     * standing in for the claim. The claim is SET membership: these three
+     * (peer_type, peer_id, body) triples exist, one row each. The query still
+     * orders deterministically — without it, row order would be whatever the
+     * storage engine felt like — and both sides are then sorted by the same
+     * comparison, so a wrong peer_type, a swapped peer_id or a wrong body all
+     * still fail exactly as before.
      */
     public function test_two_peers_with_the_same_id_are_two_rows_with_their_own_peer(): void
     {
@@ -178,18 +191,23 @@ final class MessagePeerScopedPrimaryKeyTest extends TestCase
         $this->writeMessage($db, ['peer_type' => 3, 'peer_id' => -100999, 'body' => 'from channel B']);
         $this->writeMessage($db, ['peer_type' => 2, 'peer_id' => -500, 'body' => 'from group chat']);
 
-        $rows = $db->table('tf_messages')->where('account_id', 1)->where('id', 5)->orderBy('peer_id')->get();
+        $rows = $db->table('tf_messages')->where('account_id', 1)->where('id', 5)
+            ->orderBy('peer_type')->orderBy('peer_id')->get();
         self::assertCount(3, $rows, 'three peers each holding message id 5 must be three rows');
 
         $seen = [];
         foreach ($rows as $row) {
             $seen[] = [(int) $row->peer_type, (int) $row->peer_id, (string) $row->message];
         }
-        self::assertSame([
+        $expected = [
             [2, -500, 'from group chat'],
             [3, -100123, 'from channel A'],
             [3, -100999, 'from channel B'],
-        ], $seen, 'each row must carry ITS OWN peer and ITS OWN body — a 0/0 or swapped peer is the same corruption');
+        ];
+        sort($seen);
+        sort($expected);
+
+        self::assertSame($expected, $seen, 'each row must carry ITS OWN peer and ITS OWN body — a 0/0 or swapped peer is the same corruption');
     }
 
     /**
@@ -220,6 +238,35 @@ final class MessagePeerScopedPrimaryKeyTest extends TestCase
      * Both parents and every child are exercised, because the child reasoning
      * on this class is the part a blanket rule gets wrong: a child whose parent
      * is peer-scoped cannot be narrower than its parent.
+     *
+     * FIXTURE CORRECTION (2026-10-03, Task 2.2) — and the ASSERTION IS UNCHANGED,
+     * because the row the loop writes is now shaped from the table's OWN live
+     * columns instead of from a hardcoded seed. Two defects in the old seed were
+     * latent only while the parent was still wrong, and this loop asserts on
+     * `tf_messages` FIRST and threw there, so neither had ever executed:
+     *
+     *  1. It seeded `'constructor' => 'message'` unconditionally. Only 4 of the
+     *     36 message tables have a `constructor` column — the two parents and
+     *     the two reply-header children — because `constructor` is the union
+     *     DISCRIMINATOR and a table over a single non-union TL type has none.
+     *     `tf_messages_from_id` and its 30 siblings therefore failed the insert
+     *     outright: "table tf_messages_from_id has no column named constructor".
+     *     A column cannot be conjured into the schema to satisfy a fixture; the
+     *     fixture is what was wrong about the table.
+     *  2. It supplied only the key columns, so every NOT NULL column the DDL
+     *     declares WITHOUT a default and does not name in the key — `date` on
+     *     `tf_messages_fwd_from`, `text`/`reason` on `tf_messages_post_author`
+     *     and `tf_messages_from_rank`, `hash` on `tf_messages_factcheck`, and
+     *     the rest — would have failed the insert as NOT NULL violations. That
+     *     is precisely the loud-failure posture the migration's peer columns now
+     *     rely on, so the fixture has to model it: the real writers feed those
+     *     columns with type-shaped sentinels, and so does this.
+     *
+     * `liveColumns()` reads the column list, NOT NULL flag and declared type
+     * from the BUILT schema, so the fixture cannot drift from the DDL in the
+     * way a hardcoded list would. The assertion is untouched, and one was
+     * ADDED: each table's key must carry both peer halves, which is the claim
+     * the whole sweep exists to make.
      */
     public function test_every_peer_scoped_message_table_holds_two_peers_rows(): void
     {
@@ -229,13 +276,14 @@ final class MessagePeerScopedPrimaryKeyTest extends TestCase
         self::assertNotSame([], $tables, 'no peer-scoped table was discovered in the shipped migration — the discovery below has rotted');
 
         foreach ($tables as $table => $keyColumns) {
+            $columns = $this->liveColumns($db, $table);
+            self::assertNotSame([], $columns, "{$table}: the migration declared it but the built schema has no columns — the read below would pass vacuously");
+
             foreach ([[3, -100123], [3, -100999]] as [$peerType, $peerId]) {
-                $row = ['account_id' => 1, 'constructor' => 'message'];
-                foreach (['account_id', 'peer_type', 'peer_id', 'id', 'position', 'parent_position', 'token'] as $col) {
-                    if (! in_array($col, $keyColumns, true)) {
-                        continue;
-                    }
+                $row = [];
+                foreach ($keyColumns as $col) {
                     $row[$col] = match ($col) {
+                        'account_id' => 1,
                         'peer_type' => $peerType,
                         'peer_id' => $peerId,
                         'id' => 5,
@@ -245,17 +293,36 @@ final class MessagePeerScopedPrimaryKeyTest extends TestCase
                         default => 1,
                     };
                 }
-                // A positioned 1:N child needs a second element too, or the
-                // peer pair alone would not be what separates the two rows.
-                foreach ($keyColumns as $col) {
-                    if ($col === 'position') {
-                        $row['position'] = 0;
-                    }
+                // The discriminator where the table has one, and a type-shaped
+                // sentinel for every other NOT NULL column the DDL declares
+                // without a default — see the FIXTURE CORRECTION above.
+                if (isset($columns['constructor'])) {
+                    $row['constructor'] = 'message';
                 }
+                foreach ($columns as $col => $info) {
+                    if (array_key_exists($col, $row) || $info['default'] !== null || $info['notnull'] !== 1) {
+                        continue;
+                    }
+                    $row[$col] = $this->sentinelFor($info['type']);
+                }
+
+                // Only columns the table really has, so a table that gained or
+                // lost a column fails on the ASSERTION below rather than on an
+                // unknown-column SQLSTATE from the fixture.
+                $row = array_intersect_key($row, $columns);
 
                 $db->table($table)->updateOrInsert(
                     array_intersect_key($row, array_flip($keyColumns)),
                     $row,
+                );
+            }
+
+            foreach (['peer_type', 'peer_id'] as $half) {
+                self::assertContains(
+                    $half,
+                    $keyColumns,
+                    "{$table}: its declared key is ".json_encode($keyColumns).", which omits {$half}. This sweep writes two peers' rows and "
+                    .'expects both to survive, so a key without the peer halves is the parent\'s original defect, one level down.',
                 );
             }
 
@@ -266,8 +333,22 @@ final class MessagePeerScopedPrimaryKeyTest extends TestCase
             }
             sort($peers);
 
+            // FIXTURE CORRECTION (2026-10-03, Task 2.2) — the expected pair is
+            // sorted TOO, and the assertion itself is unchanged in strength.
+            // `sort()` compares the tuples element-wise and NUMERICALLY, so
+            // [3,-100123] sorts after [3,-100999]; the literal was written in
+            // magnitude order (123 before 999), which is readable but is not
+            // what a numeric sort emits. Sorting both sides states the claim
+            // this test actually makes — the SET of peers that hold a row is
+            // exactly these two — instead of leaving an incidental ordering
+            // assumption standing in for it. Both halves of the pair are still
+            // compared: a row carrying peer_type 3 / peer_id -100123 is a
+            // different assertion from one carrying 3 / -100999.
+            $expected = [[3, -100123], [3, -100999]];
+            sort($expected);
+
             self::assertSame(
-                [[3, -100123], [3, -100999]],
+                $expected,
                 $peers,
                 "{$table}: two peers' rows must coexist. Its declared key is "
                 .json_encode($keyColumns).' — a key missing peer_type/peer_id makes this table '
@@ -542,6 +623,52 @@ final class MessagePeerScopedPrimaryKeyTest extends TestCase
         }
 
         return trim((string) end($matches[1]));
+    }
+
+    /**
+     * The LIVE columns of a table: declared type, NOT NULL flag and default,
+     * read from the built schema rather than from the migration source, so the
+     * fixture above cannot name a column the table does not have — the defect
+     * that made the sweep unrunnable on 32 of the 36 tables.
+     *
+     * @return array<string, array{type: string, notnull: int, default: mixed}>
+     */
+    private function liveColumns(Connection $db, string $table): array
+    {
+        $columns = [];
+        foreach ($db->select('PRAGMA table_info('.$db->getPdo()->quote($table).')') as $info) {
+            $info = (array) $info;
+            $columns[(string) $info['name']] = [
+                'type' => strtolower((string) $info['type']),
+                'notnull' => (int) $info['notnull'],
+                'default' => $info['dflt_value'],
+            ];
+        }
+
+        return $columns;
+    }
+
+    /**
+     * A value the driver will accept for a NOT NULL column the DDL declares
+     * without a default, chosen from the DECLARED type rather than guessed.
+     *
+     * This is what the real writers do: `MirrorFactDecomposer` feeds a scalar a
+     * constructor does not carry with a sentinel of the field's own type, and
+     * `UpdateIngestor`'s `MESSAGE_BOOLS` dial does the same for the flags. The
+     * fixture has to do it too, because omitting the column is not "no value" —
+     * it is a NOT NULL violation, and the message the mirror is now built on is
+     * that a missing key column is a clue rather than a silently zeroed row.
+     */
+    private function sentinelFor(string $type): int|string
+    {
+        if (str_contains($type, 'int')) {
+            return 1;
+        }
+        if (str_contains($type, 'bool')) {
+            return 0;
+        }
+
+        return 'x';
     }
 
     /**

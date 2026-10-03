@@ -28,19 +28,26 @@ use MeRezaRezaei\Teleframe\Tests\Ingest\IngestTestCase;
  *
  * Verified against the ACTUAL curated migrations (not the plan's working
  * column names — several differ):
- *  - tf_messages_media / tf_messages_entities carry the parent message key
- *    as (account_id, id) with NO separate message_id column;
+ *  - tf_messages_media / tf_messages_entities carry the parent message key as
+ *    the WHOLE peer-scoped key with NO separate message_id column:
+ *    (account_id, peer_type, peer_id, id), plus (message_peer_type,
+ *    message_peer_id, id) on the media child — that table already owns
+ *    `peer_type`/`peer_id` for a peer inside its own payload, so the enclosing
+ *    message's scope is prefixed. A FK names REFERENCED columns, so the
+ *    prefixed local legs still reference the parent's unprefixed ones;
  *  - the polymorphic peer pair (peer_type/peer_id) on tf_messages / tf_dialogs
  *    and the media→documents/photos refs from the plan are NOT physically
  *    constraining (one FK cannot branch on peer_type; the curated media table
  *    has no document/photo FK columns) — enforced in app code instead, see the
  *    299999 migration docblock.
  *  - tf_messages_reply_markup_rows_buttons → tf_messages_reply_markup_rows is
- *    declared on THREE legs (account_id, id, parent_position), not one:
- *    parent_position is not unique within a message, so the shared message key
- *    half is pinned alongside it. That is the same id leg
- *    TfMessageReplyMarkupRows::buttons() adds to its own where() clause, and it
- *    is what the composite buttons primary key (widened in 200010) forces.
+ *    declared on FIVE legs (account_id, peer_type, peer_id, id,
+ *    parent_position), not one: parent_position is not unique within a message,
+ *    so the shared message key is pinned alongside it — and since 2026-10-03
+ *    that shared key is peer-scoped, because Telegram numbers messages PER
+ *    CHAT and `id` alone names no message. These are exactly the legs
+ *    TfMessageReplyMarkupRows::buttons() adds to its own where() clause, and
+ *    what the composite buttons primary key (widened in 200010) forces.
  *
  * Runs the full UpdateIngestor::migrationPaths() dial on sqlite :memory: with
  * PRAGMA foreign_keys = ON, so the FK proof is behavioral, not source-parsed.
@@ -62,15 +69,15 @@ final class RelationIntegrityTest extends IngestTestCase
      */
     private const CROSS_DOMAIN_FKS = [
         // message 1:1 media child → content message (child→parent cascade).
-        ['child' => 'tf_messages_media', 'fk' => ['account_id', 'id'], 'parent' => 'tf_messages', 'action' => 'CASCADE', 'model' => TfMessage::class, 'relation' => 'media'],
+        ['child' => 'tf_messages_media', 'fk' => ['account_id', 'message_peer_type', 'message_peer_id', 'id'], 'parent' => 'tf_messages', 'action' => 'CASCADE', 'model' => TfMessage::class, 'relation' => 'media'],
         // message 1:N entities vector child → content message (child→parent cascade).
-        ['child' => 'tf_messages_entities', 'fk' => ['account_id', 'id'], 'parent' => 'tf_messages', 'action' => 'CASCADE', 'model' => TfMessage::class, 'relation' => 'entities'],
+        ['child' => 'tf_messages_entities', 'fk' => ['account_id', 'peer_type', 'peer_id', 'id'], 'parent' => 'tf_messages', 'action' => 'CASCADE', 'model' => TfMessage::class, 'relation' => 'entities'],
         // keyboard button → its positioned markup row (child→parent cascade). The
-        // FK carries THREE legs, not one: parent_position alone is not unique
-        // within a message, so the shared message key half (account_id, id) is
-        // pinned alongside it — the same id leg TfMessageReplyMarkupRows::buttons()
-        // adds to its own where() clause.
-        ['child' => 'tf_messages_reply_markup_rows_buttons', 'fk' => ['account_id', 'id', 'parent_position'], 'parent' => 'tf_messages_reply_markup_rows', 'action' => 'CASCADE', 'model' => TfMessageReplyMarkupRows::class, 'relation' => 'buttons'],
+        // FK carries FIVE legs, not one: parent_position alone is not unique
+        // within a message, so the shared message key — which is itself
+        // peer-scoped, since Telegram numbers messages per chat — is pinned
+        // alongside it. Same legs TfMessageReplyMarkupRows::buttons() adds.
+        ['child' => 'tf_messages_reply_markup_rows_buttons', 'fk' => ['account_id', 'peer_type', 'peer_id', 'id', 'parent_position'], 'parent' => 'tf_messages_reply_markup_rows', 'action' => 'CASCADE', 'model' => TfMessageReplyMarkupRows::class, 'relation' => 'buttons'],
         // channel participant → channel (canonical peer ref, RESTRICT).
         ['child' => 'tf_channel_participants', 'fk' => ['account_id', 'channel_id'], 'parent' => 'tf_channels', 'action' => 'RESTRICT'],
     ];
@@ -139,17 +146,34 @@ final class RelationIntegrityTest extends IngestTestCase
     {
         $message = new TfMessage(['account_id' => self::ACCOUNT, 'id' => 5, 'constructor' => 'message']);
 
+        // RAISED (2026-10-03, Task 2.2): these relations used to be asserted on
+        // a SINGLE `id` leg. They are now peer-scoped, because Telegram numbers
+        // messages PER CHAT — `id=5` exists in essentially every dialog of a
+        // real account — so an `id`-only leg resolves to whichever dialog wrote
+        // last. The media child is the one with PREFIXED local legs, because it
+        // already owns peer_type/peer_id for a peer inside its own payload.
         $media = $message->media();
         self::assertInstanceOf(HasOne::class, $media);
-        self::assertSame('id', $media->getForeignKeyName(), 'TfMessage::media() foreign key must be the shared message key half');
+        self::assertSame('id', $media->getForeignKeyName(), 'the id leg stays a single column — Eloquent takes relation keys as STRINGS, so the peer legs are pinned as where-clauses (see ResolvesMessagePeerScope)');
         self::assertSame('id', $media->getLocalKeyName());
         self::assertSame('tf_messages_media', $media->getRelated()->getTable());
+        self::assertSame(
+            ['message_peer_type', 'message_peer_id'],
+            $this->pinnedLegs($media),
+            'TfMessage::media() must pin BOTH peer legs, on the PREFIXED columns — this table already owns '
+            .'peer_type/peer_id for a peer inside its own payload, so the enclosing message\'s scope cannot reuse the short names',
+        );
 
         $entities = $message->entities();
         self::assertInstanceOf(HasMany::class, $entities);
-        self::assertSame('id', $entities->getForeignKeyName(), 'TfMessage::entities() foreign key must be the shared message key half');
+        self::assertSame('id', $entities->getForeignKeyName());
         self::assertSame('id', $entities->getLocalKeyName());
         self::assertSame('tf_messages_entities', $entities->getRelated()->getTable());
+        self::assertSame(
+            ['peer_type', 'peer_id'],
+            $this->pinnedLegs($entities),
+            'TfMessage::entities() must pin both peer legs: an id-only leg returns the same fact out of a DIFFERENT dialog',
+        );
 
         // The button relation is the one whose key is NOT a single column: it
         // joins the row's `position` to the button's `parent_position` and then
@@ -163,10 +187,16 @@ final class RelationIntegrityTest extends IngestTestCase
         self::assertSame('parent_position', $buttons->getForeignKeyName(), 'the button side of the relation must be parent_position, never the button\'s own position');
         self::assertSame('position', $buttons->getLocalKeyName(), 'the row side of the relation must be the row\'s position');
         self::assertSame('tf_messages_reply_markup_rows_buttons', $buttons->getRelated()->getTable());
+        self::assertSame(
+            ['peer_type', 'peer_id'],
+            $this->pinnedLegs($buttons),
+            'the buttons relation must pin both peer legs as well as the id leg, or a row in one dialog returns '
+            .'the buttons of the same-position row in another',
+        );
 
         $buttonFk = $this->foreignKeys('tf_messages_reply_markup_rows_buttons');
         self::assertCount(1, $buttonFk, 'tf_messages_reply_markup_rows_buttons must carry exactly one cross-domain FK');
-        self::assertSame(['account_id', 'id', 'parent_position'], $buttonFk[0]['columns'], 'the FK must carry the id leg as well as parent_position, or it is not unique within a message');
+        self::assertSame(['account_id', 'peer_type', 'peer_id', 'id', 'parent_position'], $buttonFk[0]['columns'], 'the FK must carry the whole peer-scoped message key as well as parent_position, or it is not unique within a message');
         self::assertSame('tf_messages_reply_markup_rows', $buttonFk[0]['foreign_table']);
         self::assertSame('CASCADE', strtoupper((string) $buttonFk[0]['on_delete']), 'a positioned vector child cascades with its parent row, exactly as entities cascade with their message');
 
@@ -174,16 +204,37 @@ final class RelationIntegrityTest extends IngestTestCase
             $child = new $childClass(['account_id' => self::ACCOUNT, 'id' => 5]);
             $relation = $child->{$method}();
             self::assertInstanceOf(BelongsTo::class, $relation, sprintf('%s::%s() must be a belongsTo', $childClass, $method));
-            self::assertSame('id', $relation->getForeignKeyName(), sprintf('%s::%s() foreign key must be the shared message key half', $childClass, $method));
+            self::assertSame('id', $relation->getForeignKeyName(), sprintf('%s::%s() keeps `id` as its single relation key; the peer legs are pinned where-clauses', $childClass, $method));
             self::assertSame('id', $relation->getOwnerKeyName());
-            self::assertTrue(
-                str_ends_with((string) $relation->getQualifiedOwnerKeyName(), 'tf_messages'.'.'.'id'),
+            self::assertSame(
+                'tf_messages.id',
+                (string) $relation->getQualifiedOwnerKeyName(),
                 sprintf('%s::%s() must resolve the owner on tf_messages', $childClass, $method),
+            );
+            self::assertSame(
+                ['peer_type', 'peer_id'],
+                $this->pinnedLegs($relation),
+                sprintf('%s::%s() must resolve its owner on the WHOLE peer-scoped message key — a bare `id` leg names no message, because Telegram numbers them per chat', $childClass, $method),
             );
             self::assertSame('tf_messages', (new $parentClass)->getTable(), sprintf('%s::%s() must target TfMessage', $childClass, $method));
 
             $declared = $this->foreignKeys($child->getTable());
             self::assertCount(1, $declared, sprintf('%s must carry exactly one cross-domain FK', $child->getTable()));
+            // Two peer legs, whatever this table calls them: `tf_messages_media`
+            // owns `peer_type`/`peer_id` for a peer inside its own payload, so
+            // the enclosing message's legs are `message_peer_type`/
+            // `message_peer_id`. The suffix test is what keeps that
+            // disambiguation honest without hardcoding a second spelling here.
+            $peerLegs = array_values(array_filter(
+                $declared[0]['columns'],
+                static fn (string $c): bool => in_array($c, ['peer_type', 'peer_id'], true)
+                    || str_ends_with($c, '_peer_type') || str_ends_with($c, '_peer_id'),
+            ));
+            self::assertCount(
+                2,
+                $peerLegs,
+                sprintf('%s FK must constrain BOTH halves of the message peer scope — a bare id leg is not unique within an account, which is the whole defect', $child->getTable()),
+            );
             self::assertContains('id', $declared[0]['columns'], sprintf('%s FK must constrain the relation key half', $child->getTable()));
             self::assertSame('tf_messages', $declared[0]['foreign_table']);
         }
@@ -211,6 +262,8 @@ final class RelationIntegrityTest extends IngestTestCase
         $this->expectException(QueryException::class);
         DB::table('tf_messages_media')->insert([
             'account_id' => self::ACCOUNT,
+            'message_peer_type' => 1,
+            'message_peer_id' => 501558149,
             'id' => 404,
             'constructor' => 'messageMediaEmpty',
         ]);
@@ -221,6 +274,8 @@ final class RelationIntegrityTest extends IngestTestCase
         $this->expectException(QueryException::class);
         DB::table('tf_messages_entities')->insert([
             'account_id' => self::ACCOUNT,
+            'peer_type' => 1,
+            'peer_id' => 501558149,
             'id' => 404,
             'position' => 0,
             'constructor' => 'messageEntityBold',
@@ -240,13 +295,23 @@ final class RelationIntegrityTest extends IngestTestCase
             'date' => 1726000000,
             'message' => 'cascade me',
         ]);
+        // FIXTURE CORRECTION (2026-10-03, Task 2.2): every message child row
+        // now carries the enclosing message's peer, because `tf_messages` and
+        // its children are keyed (account_id, peer_type, peer_id, id[...]) —
+        // Telegram numbers messages per chat, so `id` alone names no message.
+        // The values are the ones the real writer copies out of the parent row.
+        // Assertions below are unchanged.
         DB::table('tf_messages_media')->insert([
             'account_id' => self::ACCOUNT,
+            'message_peer_type' => 1,
+            'message_peer_id' => 501558149,
             'id' => 77,
             'constructor' => 'messageMediaEmpty',
         ]);
         DB::table('tf_messages_entities')->insert([
             'account_id' => self::ACCOUNT,
+            'peer_type' => 1,
+            'peer_id' => 501558149,
             'id' => 77,
             'position' => 0,
             'constructor' => 'messageEntityBold',
@@ -255,6 +320,8 @@ final class RelationIntegrityTest extends IngestTestCase
         ]);
         DB::table('tf_messages_entities')->insert([
             'account_id' => self::ACCOUNT,
+            'peer_type' => 1,
+            'peer_id' => 501558149,
             'id' => 77,
             'position' => 1,
             'constructor' => 'messageEntityItalic',
@@ -277,6 +344,8 @@ final class RelationIntegrityTest extends IngestTestCase
         $this->expectException(QueryException::class);
         DB::table('tf_messages_reply_markup_rows_buttons')->insert([
             'account_id' => self::ACCOUNT,
+            'peer_type' => 1,
+            'peer_id' => 501558149,
             'id' => 404,
             'position' => 0,
             'parent_position' => 0,
@@ -286,14 +355,24 @@ final class RelationIntegrityTest extends IngestTestCase
 
     public function test_markup_row_delete_cascades_to_its_buttons(): void
     {
+        // FIXTURE CORRECTION (2026-10-03, Task 2.2): every message child row
+        // now carries the enclosing message's peer, because `tf_messages` and
+        // its children are keyed (account_id, peer_type, peer_id, id[...]) —
+        // Telegram numbers messages per chat, so `id` alone names no message.
+        // The values are the ones the real writer copies out of the parent row.
+        // Assertions below are unchanged.
         DB::table('tf_messages_reply_markup_rows')->insert([
             'account_id' => self::ACCOUNT,
+            'peer_type' => 1,
+            'peer_id' => 501558149,
             'id' => 91,
             'position' => 0,
             'constructor' => 'keyboardButtonRow',
         ]);
         DB::table('tf_messages_reply_markup_rows')->insert([
             'account_id' => self::ACCOUNT,
+            'peer_type' => 1,
+            'peer_id' => 501558149,
             'id' => 91,
             'position' => 1,
             'constructor' => 'keyboardButtonRow',
@@ -304,6 +383,8 @@ final class RelationIntegrityTest extends IngestTestCase
         // coexist; the FK must not have narrowed it back.
         DB::table('tf_messages_reply_markup_rows_buttons')->insert([
             'account_id' => self::ACCOUNT,
+            'peer_type' => 1,
+            'peer_id' => 501558149,
             'id' => 91,
             'position' => 0,
             'parent_position' => 0,
@@ -312,6 +393,8 @@ final class RelationIntegrityTest extends IngestTestCase
         ]);
         DB::table('tf_messages_reply_markup_rows_buttons')->insert([
             'account_id' => self::ACCOUNT,
+            'peer_type' => 1,
+            'peer_id' => 501558149,
             'id' => 91,
             'position' => 0,
             'parent_position' => 1,
@@ -411,6 +494,42 @@ final class RelationIntegrityTest extends IngestTestCase
     }
 
     /**
+     * The peer legs a built relation actually carries as where-clauses.
+     *
+     * READ BACK OFF THE RELATION RATHER THAN RESTATED: the point of these
+     * assertions is that the ORM side and the declared foreign key cannot drift
+     * apart, so a constant in this test proving the test's own constant would
+     * prove nothing. `ResolvesMessagePeerScope` adds the legs as ordinary
+     * `where()` clauses because Eloquent 11 takes relation keys as strings and
+     * cannot express a composite key (see that trait for the measured
+     * TypeError), which means the legs are query state, not key metadata.
+     *
+     * NOT delegated to the trait. The trait has no such reader: it cannot
+     * have one, because a trait method is `private` to each model that uses it
+     * and this is a different class. This reader is deliberately the WIDER of
+     * the two — it accepts `message_peer_type`/`message_peer_id` too, which
+     * the trait's own two-column filter would have thrown away.
+     *
+     * @param  mixed  $relation
+     * @return list<string>
+     */
+    private function pinnedLegs($relation): array
+    {
+        $legs = [];
+        foreach ($relation->getQuery()->getQuery()->wheres as $where) {
+            $column = $where['column'] ?? null;
+            if (is_string($column) && in_array($column, ['peer_type', 'peer_id', 'message_peer_type', 'message_peer_id'], true)) {
+                $legs[] = $column;
+            }
+        }
+
+        return $legs;
+    }
+
+    /**
+     * The declared cross-domain FOREIGN KEYs on a table, read from the BUILT
+     * schema — never from a transcription of the migration.
+     *
      * @return list<array{columns:list<string>, foreign_table:string, on_delete:string}>
      */
     private function foreignKeys(string $table): array

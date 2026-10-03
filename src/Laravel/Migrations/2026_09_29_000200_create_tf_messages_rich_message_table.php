@@ -74,10 +74,21 @@ return new class extends Migration
         Schema::create('tf_messages_rich_message', function (Blueprint $table) {
             $table->unsignedBigInteger('account_id');
             $table->integer('id');
+            // Peer scope, carried from the enclosing message. Telegram numbers
+            // messages PER CHAT, so `id` alone is not an identity across a real
+            // account's dialogs, and this row is a fact ABOUT one message — so
+            // its key must be at least as specific as its parent's
+            // (account_id, peer_type, peer_id, id). NOT NULL with no default on
+            // purpose: a zero default would land the row at (account_id, 0, 0,
+            // id) instead of failing loudly, which is the silent 0/0 corruption
+            // this widening exists to end. See
+            // 2026_09_14_200010_create_tf_messages_tables.php.
+            $table->tinyInteger('peer_type');
+            $table->bigInteger('peer_id');
             $table->boolean('rtl')->default(false);
             $table->boolean('part')->default(false);
 
-            $table->primary(['account_id', 'id']);
+            $table->primary(['account_id', 'peer_type', 'peer_id', 'id']);
         });
     }
 
