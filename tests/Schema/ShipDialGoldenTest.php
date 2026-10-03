@@ -98,7 +98,20 @@ final class ShipDialGoldenTest extends TestCase
         // the catalog entry, so the catalog-name assertion cannot see it, while
         // MirrorFactDecomposer::decomposeChildren() writes a row for it on the
         // first dialogs page carrying a channel.
-        self::assertLessThanOrEqual(33, $files, 'curated dial must stay under 34 migrations total');
+        // Raised 33 -> 34 (2026-10-02, tf_ingest_clues — the mirror's coverage
+        // accounting). The bound is a ratchet, not a freeze: a new durable truth
+        // table legitimately moves it. Raised WITH its migration, never by
+        // dropping a pin. See ShipDialGoldenTest for the sanctioned mechanism.
+        // 2026_10_02_000500_create_tf_ingest_clues_table.php is the durable
+        // ledger of what the mirror FAILED to store: the four clue buckets
+        // (decomposer coverage clues, fkClues, unmappedClues, valueClues) were
+        // computed by the mirror and then discarded by four layers on the way to
+        // the console, so no coverage gap was recorded anywhere and the gate
+        // announced "Integrity OK" beside its own gap list. It is LOCAL/APP
+        // state, deliberately NOT a mirror-catalog table — no `constructor`
+        // discriminator, no `->foreign()`, appended rather than upserted — so no
+        // catalog-name assertion can see it and only this ratchet guards it.
+        self::assertLessThanOrEqual(34, $files, 'curated dial must stay under 35 migrations total');
     }
 
     public function test_shipped_subset_contains_curated_domains(): void

@@ -113,7 +113,22 @@ final class MySqlDialPortabilityTest extends TestCase
     //   - MySQL-1170: the indexed column is string('token', 255), NOT text —
     //     which is the whole reason it is 255 and not text, since a TEXT column
     //     cannot be part of a MySQL index key.
-    private const CURATED_DIAL_COUNT = 33;
+    //
+    // Raised 33 -> 34 (2026-10-02, tf_ingest_clues — the mirror's coverage
+    // accounting). The bound is a ratchet, not a freeze: a new durable truth
+    // table legitimately moves it. Raised WITH its migration, never by dropping
+    // a pin. See ShipDialGoldenTest for the sanctioned mechanism.
+    // 2026_10_02_000500_create_tf_ingest_clues_table.php is the ledger of what
+    // the mirror FAILED to store — the four clue buckets were computed and
+    // discarded by four layers, so no coverage gap was recorded anywhere. It is
+    // LOCAL/APP state, not a mirror fact, so none of the four anti-patterns
+    // apply: it declares no ->foreign() at all (so no auto FK name exists to
+    // exceed 64 chars, MySQL-1059); its account_id is unsignedBigInteger
+    // (MySQL-3780); its only TEXT column, `detail`, is NOT in any index, and
+    // its two indexes are (account_id, bucket) and (account_id, seen_at) over
+    // an 8-byte integer and a 32-char string (MySQL-1170); and no TEXT column
+    // carries a default at all (MySQL-1101).
+    private const CURATED_DIAL_COUNT = 34;
 
     public function test_curated_dial_count_is_pinned(): void
     {

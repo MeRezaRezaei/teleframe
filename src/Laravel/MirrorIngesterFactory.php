@@ -14,6 +14,7 @@ use MeRezaRezaei\Teleframe\Ingest\RoutingEventGateway;
 use MeRezaRezaei\Teleframe\Ingest\SelfOriginatedClassifier;
 use MeRezaRezaei\Teleframe\Ingest\UpdateRouter;
 use MeRezaRezaei\Teleframe\Ingest\UpdateRoutingCache;
+use MeRezaRezaei\Teleframe\Laravel\Models\TfIngestClue;
 use MeRezaRezaei\Teleframe\Schema\Eloquent\PeerShapeTool;
 use MeRezaRezaei\Teleframe\Schema\Generator\TlParser;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorCatalog;
@@ -93,13 +94,19 @@ final class MirrorIngesterFactory
                 // never reach. Collected and written BEFORE the top-level
                 // early-return, because an update carrying only a nested fact
                 // (`updateChannelParticipant` has no mirror table of its own) would
-                // otherwise be dropped whole.
-                self::ingestNestedSources(
-                    $writer,
-                    $decomposer,
+                // otherwise be dropped whole. Its return is RECORDED, not
+                // discarded — see ingestNestedSources() for why that used to be
+                // a silent loss of the whole clue ledger for nested facts.
+                self::recordClues(
                     $db,
                     $accountId,
-                    $walker->collect($update),
+                    self::ingestNestedSources(
+                        $writer,
+                        $decomposer,
+                        $db,
+                        $accountId,
+                        $walker->collect($update),
+                    ),
                 );
 
                 if ($entry === null) {
@@ -109,7 +116,12 @@ final class MirrorIngesterFactory
                 $modelClass = self::modelClassFor($entry->tfName);
                 $table = $resolver->resolveAll([$entry->tfName])[0];
 
-                $ingester->ingest(
+                // The result IS ASSIGNED. This call used to discard it, which
+                // dropped all four clue buckets of every bus update on the floor:
+                // the mirror had no record, anywhere, of a fact it could not
+                // place. Written to tf_ingest_clues on the SAME connection, so
+                // the ledger commits or rolls back with the rows it describes.
+                self::recordClues($db, $accountId, $ingester->ingest(
                     $db,
                     $accountId,
                     $payload,
@@ -128,7 +140,7 @@ final class MirrorIngesterFactory
 
                         return (new $modelClass)->forceFill($payload);
                     },
-                );
+                ));
             });
         };
     }
@@ -342,7 +354,19 @@ final class MirrorIngesterFactory
      * somebody else's constructor. FK/NOT NULL failures surface as the same
      * clue strings the top-level path emits; they are not swallowed.
      *
+     * It RETURNED `void` until 2026-10-02, and the return was the whole
+     * problem: `write()` hands back four clue buckets, and discarding them here
+     * meant every nested fact's FK/value/unmapped clues never reached any
+     * caller — there was nothing to reach, because this method answered
+     * nothing. A nested fact that failed to place was as invisible as the
+     * top-level ones. It now returns the aggregate, and the caller records it.
+     *
+     * `clues` is the decomposer's own coverage bucket; the writer does not
+     * raise it, so the decomposer's `$fact_rows['clues']` is merged in here
+     * rather than left behind.
+     *
      * @param  list<array{table: string, payload: array<string, mixed>}>  $facts
+     * @return array{inserted: int, clues: list<string>, fkClues: list<string>, unmappedClues: list<string>, valueClues: list<string>}
      */
     private static function ingestNestedSources(
         MirrorFactWriter $writer,
@@ -350,14 +374,65 @@ final class MirrorIngesterFactory
         ConnectionInterface $db,
         int $accountId,
         array $facts,
-    ): void {
+    ): array {
+        $total = ['inserted' => 0, 'clues' => [], 'fkClues' => [], 'unmappedClues' => [], 'valueClues' => []];
+
         foreach ($facts as $fact) {
             $fact_rows = $decomposer->decompose($fact['table'], $accountId, $fact['payload']);
+            $total['clues'] = [...$total['clues'], ...$fact_rows['clues']];
+
             if ($fact_rows['rows'] === []) {
                 continue;
             }
-            $writer->write($db, $fact_rows['rows']);
+            // The write's return IS captured — it carries the other three
+            // buckets. Discarding it (as this line did) lost every FK and value
+            // fault a nested fact produced.
+            $write = $writer->write($db, $fact_rows['rows']);
+            $total['inserted'] += $write['inserted'];
+            $total['fkClues'] = [...$total['fkClues'], ...$write['fkClues']];
+            $total['unmappedClues'] = [...$total['unmappedClues'], ...$write['unmappedClues']];
+            $total['valueClues'] = [...$total['valueClues'], ...$write['valueClues']];
         }
+
+        return $total;
+    }
+
+    /**
+     * Append every clue of an ingest report to `tf_ingest_clues`.
+     *
+     * The ledger write goes through the SAME connection as the rows it
+     * describes, so it commits with them or rolls back with them — a clue that
+     * survived a rolled-back mirror write would describe rows that do not exist.
+     * A table that is not migrated yet is swallowed: the ledger is bookkeeping,
+     * and a host whose migration predates it must still ingest.
+     *
+     * @param  array<string, mixed>  $report
+     */
+    private static function recordClues(ConnectionInterface $db, int $accountId, array $report): void
+    {
+        if (! self::hasClues($report)) {
+            return;
+        }
+
+        try {
+            TfIngestClue::recordReport($db, $report, $accountId);
+        } catch (\Throwable) {
+            // Never fatal: losing the ledger must not stop the mirror.
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $report
+     */
+    private static function hasClues(array $report): bool
+    {
+        foreach (TfIngestClue::buckets() as $bucket) {
+            if (($report[$bucket] ?? []) !== []) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
