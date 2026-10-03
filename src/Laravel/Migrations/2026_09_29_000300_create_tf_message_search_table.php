@@ -40,20 +40,27 @@ use Illuminate\Support\Facades\Schema;
  *
  * COLUMN ORDER IS THE SEARCH PATH
  *
- * The primary key is (account_id, token, id) — token BEFORE id, not the
- * natural (account_id, id, token). This is the whole point of the table: a
+ * The primary key is (account_id, token, peer_type, peer_id, id) — token
+ * IMMEDIATELY after account_id, before the peer legs, and not in the natural
+ * (account_id, id, token) order. This is the whole point of the table: a
  * search becomes an equality on account_id plus a RANGE over the token prefix,
  * and a clustered primary key serves that range by walking the index in order.
  * The intuitive ordering would make every search a full index scan, i.e. the
- * same defect one table over.
+ * same defect one table over. `MessageSearchQuery` constrains NO peer — a
+ * search is account-wide — so the token range must stay contiguous from the
+ * second column; the measured query plan that forbids the peer legs from moving
+ * ahead of the token is recorded at the primary() call below.
  *
  * The uniqueness this buys is the same one the writer needs: index() is an
  * INSERT, not an upsert, so a repeated word in one message ("very very very")
  * would be a primary-key violation rather than a redundant row.
  *
- * (account_id, id) carries its own index because the write path deletes by
- * (account_id, id) — see MessageSearchIndexer::forget — and without it every
- * message deletion would scan the clustered key.
+ * (account_id, peer_type, peer_id, id) carries its own index
+ * (tf_message_search_message_idx) because the writers address the PEER-SCOPED
+ * message key — MessageSearchIndexer::index deletes through it and ::forget
+ * deletes through it — and that four-column key is NOT a prefix of the primary
+ * key. Without this index every message write and every message deletion would
+ * scan the clustered key instead of seeking.
  *
  * MYSQL PORTABILITY (MySqlDialPortabilityTest)
  *
