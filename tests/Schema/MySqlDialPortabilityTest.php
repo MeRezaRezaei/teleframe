@@ -120,7 +120,10 @@ final class MySqlDialPortabilityTest extends TestCase
     // a pin. See ShipDialGoldenTest for the sanctioned mechanism.
     // 2026_10_02_000500_create_tf_ingest_clues_table.php is the ledger of what
     // the mirror FAILED to store — the four clue buckets were computed and
-    // discarded by four layers, so no coverage gap was recorded anywhere. It is
+    // discarded by TWO layers (measured, not guessed:
+    // `MirrorIngesterFactory::build()`'s `ingest()` call and
+    // `MirrorIngesterFactory::ingestNestedSources()`), so no coverage gap was
+    // recorded anywhere. It is
     // LOCAL/APP state, not a mirror fact, so none of the four anti-patterns
     // apply: it declares no ->foreign() at all (so no auto FK name exists to
     // exceed 64 chars, MySQL-1059); its account_id is unsignedBigInteger

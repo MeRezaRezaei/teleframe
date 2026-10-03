@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Tests\Console;
 
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use MeRezaRezaei\Teleframe\Ingest\ChunkFetcher;
 use MeRezaRezaei\Teleframe\Ingest\PtsWatermark;
 use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
@@ -144,6 +146,152 @@ final class IngestGateCommandClueAccountingTest extends TestbenchTestCase
             (int) DB::table('tf_ingest_clues')->where('account_id', self::ACCOUNT)->count(),
             'a clean run records no clues, so the ledger is a list of defects rather than noise',
         );
+    }
+
+    /**
+     * HALF ONE OF THE WATERMARK SPLIT: `unmappedClues` ALONE advances the
+     * cursor while still failing the run.
+     *
+     * The load-bearing fact is in
+     * `tests/Schema/UnmappedMirrorFieldIsAModellingGapTest.php:22-24`: a TL
+     * payload legitimately carrying a field the curated DDL does not model is
+     * NORMAL for a mirror — the wire runs ahead of the dial. So this bucket is
+     * the EXPECTED one on live traffic, not a fault, and the earlier rule
+     * ("a failing chunk does not advance the watermark") turned it into a
+     * re-fetch loop: the dial does not change between two runs of this command,
+     * so a hold there strands the account on one unfixable chunk forever and
+     * never lets it reach the chunks behind it.
+     *
+     * The bucket is still counted in the exit condition. FAILING and HOLDING
+     * are two decisions and this run makes both: exit 1, because the operator
+     * still has to model the field, and the cursor advances, because no retry
+     * will ever close the gap.
+     *
+     * HOW THE BUCKET IS REACHED. The catalog is a SUBSET of the shipped DDL
+     * today (`MirrorResolverKeyMatchesShippedDdlTest` pins that), so the
+     * "column is not in the shipped DDL" arm cannot fire from a current host.
+     * The one shipped producer left is the search-index arm of
+     * `MirrorFactWriter::indexSearchRow()`, and it fires on the most ordinary
+     * production state there is: a host that has not yet run the newest
+     * migration, so `tf_message_search` exists but has no `token` column. That
+     * is a LAGGING DDL, produced here by recreating that one derived-index
+     * table in its older shape — a deliberate divergence, and the only one in
+     * this file.
+     */
+    public function test_an_unmapped_field_alone_fails_the_run_but_advances_the_watermark(): void
+    {
+        $this->migrateMirror();
+        $this->lagTheSearchIndexDdl();
+        $this->bind($this->fetcher());
+
+        // FAILING is unchanged: all four buckets stay in the exit condition,
+        // and a modelling gap the gate forgives is a dropped field nothing
+        // else reports.
+        $this->artisan('teleframe:ingest:gate', ['account' => (string) self::ACCOUNT])
+            ->doesntExpectOutputToContain('Integrity OK')
+            ->expectsOutputToContain('unmapped fields are a modelling gap; watermark advanced')
+            ->assertExitCode(1);
+
+        self::assertSame(
+            1,
+            (int) DB::table('tf_ingest_clues')
+                ->where('account_id', self::ACCOUNT)
+                ->where('bucket', 'unmappedClues')
+                ->count(),
+            'the unmapped bucket is the one that fired, and it is persisted under its own name',
+        );
+        self::assertSame(
+            0,
+            (int) DB::table('tf_ingest_clues')
+                ->where('account_id', self::ACCOUNT)
+                ->where('bucket', 'clues')
+                ->count(),
+            'this run fired ONLY the unmapped bucket — otherwise it is not the case under test',
+        );
+
+        // ADVANCING is the half that is new. Without it every account on a
+        // lagging dial re-fetches the same chunk forever.
+        self::assertSame(
+            (string) self::NEXT_PTS,
+            $this->redis->hget('tg:pts:'.self::ACCOUNT, 'pts'),
+            'a modelling gap no retry can close must not pin the monotonic cursor',
+        );
+    }
+
+    /**
+     * HALF TWO OF THE SAME SPLIT: any OTHER bucket holds the cursor.
+     *
+     * The decomposer's coverage bucket stands in for `fkClues` and `valueClues`
+     * here because it is the one of the three a `updates.difference` fixture can
+     * raise deterministically — a constructor no catalog entry knows reaches
+     * the decomposer and never reaches an insert, so no FK, truncation or key
+     * arm is involved and nothing but that one bucket can fire. The rule under
+     * test is bucket IDENTITY, not the particular bucket: `unmappedClues` alone
+     * advances, and this one does not.
+     *
+     * A hold is right for these three because each is transient by nature — a
+     * missing foreign-key row, a truncating column, a constructor the catalog
+     * has not learned — so a later run over the same chunk can genuinely place
+     * what this one could not. Refusing to move is what lets that later run see
+     * the chunk at all.
+     */
+    public function test_a_decomposer_coverage_clue_still_holds_the_watermark(): void
+    {
+        $this->migrateMirror();
+        $this->bind($this->fetcher(mysteryCtor: true));
+
+        $this->artisan('teleframe:ingest:gate', ['account' => (string) self::ACCOUNT])
+            ->expectsOutputToContain('the watermark is NOT advanced')
+            ->doesntExpectOutputToContain('watermark advanced so the account is not stuck')
+            ->assertExitCode(1);
+
+        self::assertSame(
+            (string) self::PRIOR_PTS,
+            $this->redis->hget('tg:pts:'.self::ACCOUNT, 'pts'),
+            'a retry-fixable bucket must hold the cursor, or the chunk that could be placed later never comes back',
+        );
+    }
+
+    /**
+     * `--only` still means "verify, do not persist", and it outranks the
+     * unmapped-bucket advance: a dry run that moves the cursor is not a dry
+     * run. Asserted on the unmapped-only case because that is the ONE path
+     * where the command now persists inside a FAILING branch, so it is the only
+     * place the option can be silently ignored.
+     */
+    public function test_only_does_not_persist_even_on_the_unmapped_only_path(): void
+    {
+        $this->migrateMirror();
+        $this->lagTheSearchIndexDdl();
+        $this->bind($this->fetcher());
+
+        $this->artisan('teleframe:ingest:gate', [
+            'account' => (string) self::ACCOUNT,
+            '--only' => true,
+        ])->assertExitCode(1);
+
+        self::assertSame(
+            (string) self::PRIOR_PTS,
+            $this->redis->hget('tg:pts:'.self::ACCOUNT, 'pts'),
+            '--only must outrank the unmapped-bucket advance: the watermark is still not persisted',
+        );
+    }
+
+    /**
+     * Put the host on a LAGGING dial: `tf_message_search` as it shipped BEFORE
+     * the `token` column existed. `MirrorFactWriter::indexSearchRow()` still
+     * finds the table, still calls the indexer, and the insert raises — which
+     * the writer degrades into exactly one `unmappedClues` entry instead of
+     * taking the chunk down with it.
+     */
+    private function lagTheSearchIndexDdl(): void
+    {
+        Schema::drop('tf_message_search');
+        Schema::create('tf_message_search', function (Blueprint $table) {
+            $table->unsignedBigInteger('account_id');
+            $table->integer('id');
+            $table->primary(['account_id', 'id'], 'tf_message_search_pk');
+        });
     }
 
     private function migrateMirror(): void

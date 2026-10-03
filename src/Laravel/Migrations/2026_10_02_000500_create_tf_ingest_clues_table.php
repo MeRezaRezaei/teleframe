@@ -11,10 +11,18 @@ use Illuminate\Support\Facades\Schema;
  *
  * The four clue buckets the mirror already computes (fkClues, unmappedClues,
  * valueClues, and the decomposer's own coverage clues) were, as of 2026-10-02,
- * produced correctly and then DISCARDED by four layers on the way to the
+ * produced correctly and then DISCARDED by TWO layers on the way to the
  * console. Nothing persisted them: no clue/ledger/telemetry column existed in
  * any shipped table. That made every coverage gap in this project invisible
  * and unrecoverable — the mirror had no accounting of its own reach.
+ *
+ * "TWO", and it was MEASURED rather than asserted, because in this codebase a
+ * comment's job is to carry the measurement and a wrong count is worse than no
+ * count: the two are `MirrorIngesterFactory::build()`'s `ingest()` call and
+ * `MirrorIngesterFactory::ingestNestedSources()` — the two places a written
+ * result's clue arrays are reduced to row counts. An earlier draft of this
+ * comment said FOUR; that was a guess, and it is corrected here rather than
+ * carried forward.
  *
  * `seen_at` is monotonic with the ingest watermark so a clue can never fall
  * outside the resync window of the run that produced it.

@@ -37,9 +37,13 @@ use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver;
  * `tf_ingest_clues` (per account, per bucket, with the table parsed off the
  * clue's `{$table}: …` prefix), so the accounting outlives the scrollback.
  *
- * A failing chunk does NOT advance the pts watermark. The cursors are
- * monotonic, so advancing over data the run failed to place pushes it outside
- * the next resync window, where nothing ever revisits it.
+ * A failing chunk does NOT advance the pts watermark — with ONE deliberate
+ * exception, `unmappedClues` alone. The cursors are monotonic, so advancing
+ * over data the run failed to place pushes it outside the next resync window,
+ * where nothing ever revisits it. But an unmodelled TL field is a gap in the
+ * curated dial that no retry closes, so holding the cursor there would re-fetch
+ * the same chunk forever and strand every chunk behind it. Failing is still
+ * unconditional; only the HOLD is scoped. See the verdict below.
  *
  * The wire half is a container seam (mirrors BackfillCommand): FETCHER_KEY
  * binds callable(int $accountId): ChunkFetcher. The default builds a live
@@ -147,8 +151,23 @@ final class IngestGateCommand extends Command
         }
         foreach ($report['unmappedClues'] as $clue) {
             // The shipped DDL does not model this TL field — a modelling gap in
-            // the schema. Kept distinct from the FK bucket (a relationship
-            // problem) so a reader is not sent to the wrong graph.
+            // the schema, and NORMAL for a mirror: the wire runs AHEAD of the
+            // curated dial, so a payload legitimately carrying a field the DDL
+            // has never heard of is the expected bucket on live traffic, not a
+            // transient fault.
+            //
+            // ITS ROLE CHANGED ON 2026-10-02, and this is the comment an
+            // operator stops at, so it says so. It used to read "Reported,
+            // never a failure" — the bucket was printed and then forgiven while
+            // the run announced "Integrity OK". It now FAILS the run, because a
+            // modelling gap the gate forgives is a hole nothing else will ever
+            // notice: the field is dropped on the floor and the exit code is the
+            // only thing that would have said so. Failing is the honest verdict.
+            // What that does NOT do is hold the watermark — see the advance
+            // condition below, because no retry fixes a gap in the dial.
+            //
+            // Still kept distinct from the FK bucket (a relationship problem) so
+            // a reader is not sent to the wrong graph.
             $this->warn("  unmapped field: {$clue}");
         }
         foreach ($report['valueClues'] as $clue) {
@@ -173,9 +192,41 @@ final class IngestGateCommand extends Command
             }
         }
 
+        // FAILING AND HOLDING ARE TWO DIFFERENT DECISIONS, and as of 2026-10-02
+        // they are made in two different places. Failing is unconditional: all
+        // four buckets stay in the exit condition above. HOLDING the watermark
+        // is scoped to the buckets a RETRY can actually fix.
+        //
+        // WHY. The cursors are monotonic, so holding one over data that cannot
+        // become placeable re-fetches the same chunk forever: an unmodelled TL
+        // field is a gap in the curated dial, and the dial does not change
+        // between two runs of this command. Holding there buys a re-fetch loop
+        // and costs the account every chunk behind it. The other three buckets
+        // are transient by nature — a missing foreign key row, a truncating
+        // column, a constructor the catalog has not learned yet — and a later
+        // run over the same chunk can genuinely place them.
+        $holds = $failed !== [] && $failed !== ['unmappedClues'];
+
         if ($failed !== []) {
-            $this->error('Schema integrity NOT reached — '.implode(', ', $failed)
-                .' recorded in tf_ingest_clues; the watermark is NOT advanced.');
+            if ($holds) {
+                $this->error('Schema integrity NOT reached — '.implode(', ', $failed)
+                    .' recorded in tf_ingest_clues; the watermark is NOT advanced.');
+
+                return self::FAILURE;
+            }
+
+            // unmappedClues ALONE: a modelling gap in the curated dial, not a
+            // fault this run can retry. The run still FAILS — the bucket is
+            // real and the operator still has to model the field — but the
+            // cursor moves, because holding it would strand every chunk behind
+            // this one on a gap no amount of retrying will close.
+            $this->error('Schema integrity NOT reached — unmappedClues'
+                .' recorded in tf_ingest_clues; unmapped fields are a modelling gap;'
+                .' watermark advanced so the account is not stuck re-fetching this chunk.');
+
+            if (! $this->option('only')) {
+                $watermark->put($accountId, $report['state']);
+            }
 
             return self::FAILURE;
         }
