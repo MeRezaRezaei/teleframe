@@ -46,10 +46,10 @@ use Illuminate\Support\Facades\Schema;
  * search becomes an equality on account_id plus a RANGE over the token prefix,
  * and a clustered primary key serves that range by walking the index in order.
  * The intuitive ordering would make every search a full index scan, i.e. the
- * same defect one table over. `MessageSearchQuery` constrains NO peer — a
- * search is account-wide — so the token range must stay contiguous from the
- * second column; the measured query plan that forbids the peer legs from moving
- * ahead of the token is recorded at the primary() call below.
+ * same defect one table over. `MessageSearchQuery` constrains NO peer ON THE
+ * INDEX PATH — its tf_message_search subquery is account-wide, though search()
+ * does apply ?peerId/?peerType to tf_messages — so the token range must stay
+ * contiguous from the second column; the plan measurement is at primary() below.
  *
  * The uniqueness this buys is the same one the writer needs: index() is an
  * INSERT, not an upsert, so a repeated word in one message ("very very very")
@@ -114,9 +114,9 @@ return new class extends Migration
 
             // SEARCH path, and this is the PRIMARY KEY because it is the one the
             // query is shaped for: equality on `account_id`, then a RANGE over
-            // the token prefix. `MessageSearchQuery` does not constrain the peer
-            // — a search is account-wide — so `token` must sit IMMEDIATELY after
-            // `account_id` for the range scan to stay contiguous.
+            // the token prefix. The tf_message_search SUBQUERY does not constrain
+            // the peer (search() applies ?peerId/?peerType to tf_messages instead), so
+            // `token` must sit IMMEDIATELY after `account_id`: the range stays contiguous.
             //
             // Measured, and the reason the peer legs are NOT ahead of the token:
             // with the key (account_id, peer_type, peer_id, token, id) SQLite

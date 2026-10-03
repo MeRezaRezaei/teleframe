@@ -27,7 +27,7 @@ use MeRezaRezaei\Teleframe\Ingest\MessageSearchIndexer;
  * The message ids are looked up in tf_message_search (an inverted index, one row
  * per token) and tf_messages is then joined on the PRIMARY KEY. The
  * (account_id, token, peer_type, peer_id, id) primary key
- * (2026_09_29_000300_create_tf_message_search_table.php:123) is what makes this
+ * (2026_09_29_000300_create_tf_message_search_table.php:130) is what makes this
  * cheap: the token range is a contiguous walk of a clustered index, and the join
  * back to tf_messages is an index seek per surviving id rather than a scan.
  *

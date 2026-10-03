@@ -66,7 +66,7 @@ final class TfMessageSearch extends TfMirrorModel
      *
      * ADDRESS ROWS BY THE WHOLE KEY, MEASURED FROM THE DDL:
      * (account_id, token, peer_type, peer_id, id)
-     * (2026_09_29_000300_create_tf_message_search_table.php:123). The two
+     * (2026_09_29_000300_create_tf_message_search_table.php:130). The two
      * earlier revisions of this comment said (account_id, token, id) and then
      * (account_id, token, peer_id, id); both are wrong, and both were wrong in
      * the direction that matters — they name a key the writer does NOT use, so

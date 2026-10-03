@@ -49,7 +49,7 @@ final class SafeDelete
      *    (account_id, token, peer_type, peer_id, id) with a 255-char indexed
      *    token — token IMMEDIATELY after account_id and NOT after the peer legs,
      *    deliberately, so the prefix range scan stays contiguous
-     *    (2026_09_29_000300_create_tf_message_search_table.php:123; the plan
+     *    (2026_09_29_000300_create_tf_message_search_table.php:130; the plan
      *    measurement and its pin are in TfMessageSearch's class docblock) —
      *    so the message's own peer-scoped key is not even a PREFIX of it, and
      *    its purge is already owned by MessageSearchIndexer::forget(). A
