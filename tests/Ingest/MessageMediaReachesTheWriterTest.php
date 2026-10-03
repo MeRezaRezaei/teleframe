@@ -9,6 +9,7 @@ use MeRezaRezaei\Teleframe\Schema\Generator\TlParser;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorCatalog;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorFactDecomposer;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorFactWriter;
+use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorNestedSource;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorNestedSourceWalker;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver;
 use MeRezaRezaei\Teleframe\Tests\Store\ShippedStoreSchema;
@@ -71,6 +72,13 @@ final class MessageMediaReachesTheWriterTest extends TestCase
     private const CATALOG = __DIR__.'/../../src/Schema/schema/mirror-catalog.json';
 
     private const MIG_GAP = __DIR__.'/../../src/Laravel/Migrations/2026_09_29_000100_create_tf_mirror_gap_tables.php';
+
+    /**
+     * MEASURED REQUIRED since Task 3.1: `tf_documents` now has a declared edge
+     * on `messageMediaDocument.document`, so the walk this suite performs emits
+     * a `tf_documents` row and the shipped DDL for it must be present.
+     */
+    private const MIG_DOCUMENTS = __DIR__.'/../../src/Laravel/Migrations/2026_09_14_200020_create_tf_documents_tables.php';
 
     private const ACCOUNT = 11;
 
@@ -175,11 +183,30 @@ final class MessageMediaReachesTheWriterTest extends TestCase
         $catalog = self::catalogWithoutSourceFor('tf_message_medias');
         $facts = self::collect($catalog, self::message());
 
-        self::assertSame(
-            [],
-            $facts,
-            'without a declared sources edge the walker must not even LOOK at media — '
-            .'otherwise this test would not be proving the edge is what makes the row reachable',
+        $tables = array_map(static fn (array $f): string => $f['table'], $facts);
+        self::assertNotContains(
+            'tf_message_medias',
+            $tables,
+            'without a declared sources edge the walker must not look at media — otherwise this test '
+            .'would not be proving the edge is what makes the row reachable',
+        );
+
+        // MEASURED 2026-10-02 (takeover), and this is why the assertion is scoped
+        // to the ONE table rather than to the whole fact list: Task 3.1 landed a
+        // SECOND edge that also stands on `messageMediaDocument` —
+        // `tf_documents`' `messageMediaDocument.document`. Deleting
+        // `tf_message_medias`' edge removes the MEDIA row but leaves
+        // `MessageMedia` a declared parent type (the document edge declares it),
+        // so the walker still descends into the media node and finds the
+        // Document. That is CORRECT: two tables legitimately read the same
+        // node. Asserting an empty fact list here would have been asserting
+        // that the document edge does not exist.
+        self::assertContains(
+            'tf_documents',
+            $tables,
+            'tf_documents has its OWN edge on messageMediaDocument, so it must still be found with '
+            ."tf_message_medias' edge removed — if this stops holding, a second edge was removed by "
+            .'accident and the walk is under-reaching',
         );
     }
 
@@ -226,7 +253,13 @@ final class MessageMediaReachesTheWriterTest extends TestCase
     public function test_the_media_row_lands_and_its_document_keeps_its_own_values(): void
     {
         $catalog = self::shippedCatalog();
-        $db = ShippedStoreSchema::capsuleFor(self::MIG_GAP)->getConnection();
+        // MEASURED 2026-10-02 (takeover): the documents migration is now
+        // REQUIRED here, not optional. Task 3.1 landed `tf_documents`' edge on
+        // `messageMediaDocument.document`, so this walk emits a `tf_documents`
+        // row — and against a schema without that table the write died with
+        // "no such table: tf_documents". The assertion below wanted the
+        // document's values all along; the edge is what made them reachable.
+        $db = ShippedStoreSchema::capsuleFor(self::MIG_GAP, self::MIG_DOCUMENTS)->getConnection();
 
         $schema = TlParser::parseFile(self::TL);
         $decomposer = new MirrorFactDecomposer(new MirrorTableResolver($catalog, $schema), $catalog);
@@ -263,40 +296,77 @@ final class MessageMediaReachesTheWriterTest extends TestCase
     }
 
     /**
-     * MEASURED NEGATIVE — `tf_documents` has NO declared edge, so the Document
-     * behind the media does NOT reach `tf_documents` even now.
+     * `tf_documents` NOW DECLARES ITS EDGE — this test was written to fail when
+     * that happened, and its own instruction was to be REPLACED by a real value
+     * assertion rather than deleted. This is that replacement.
      *
-     * This test is here to pin that honestly, because the obvious next reading
-     * of "media now reaches the writer" is "and everything under it too", and
-     * that is false. `tf_message_medias` declares `photo`/`ttl_seconds`/
-     * `video` as children — NOT `document`, which is the field
-     * `messageMediaDocument` actually carries (`document#8fd4c4d`, not
-     * `video`). So the Document is one level further down than any edge
-     * declared today, and its `access_hash` / `dc_id` remain unwritten.
+     * What it asserted before (2026-10-02, Task 2.2): `tf_documents` had no
+     * edge, so the Document behind a `messageMediaDocument` reached nothing and
+     * its `access_hash` / `dc_id` were unwritten. The edge
+     * `messageMediaDocument.document` now exists — it was priority #1 of
+     * Task 3.1 and the biggest live loss the phase closed — so the honest
+     * assertion is the opposite one: the Document is found by the walk AND its
+     * signed `access_hash` and `dc_id` land as the wire carried them.
      *
-     * Pinned as a red-able assertion rather than a wish: if a later cycle adds
-     * the edge, THIS test fails and says the isolation it was written for no
-     * longer holds, at which point the document values get their own real
-     * assertion instead of this one.
+     * Note this is `messageMediaDocument`, NOT `tf_message_medias`' children:
+     * the media entry declares `photo`/`ttl_seconds`/`video`, while `document`
+     * is the field `messageMediaDocument` actually carries (TL:129,
+     * `messageMediaDocument#52d8ccd9`), so the Document is reached by its own
+     * declared edge. That was already true when this test was written — the
+     * test's claim that the Document sat "one level below every declared edge"
+     * was wrong about the walk and right only about the missing edge.
      */
-    public function test_the_nested_document_still_has_no_declared_edge_so_its_values_are_still_unwritten(): void
+    public function test_the_nested_document_is_reached_by_its_own_edge_and_keeps_its_values(): void
     {
         $catalog = self::shippedCatalog();
 
-        self::assertSame(
-            [],
-            $catalog->nestedSourcesFor('document'),
-            'tf_documents declares no `document`-ctor edge today; if one is added, this test must be '
-            .'replaced by a real access_hash/dc_id assertion rather than deleted',
+        $sources = $catalog->nestedSourcesFor('messageMediaDocument');
+        $fields = array_map(static fn (MirrorNestedSource $s): string => $s->field, $sources);
+        self::assertContains(
+            'document',
+            $fields,
+            'tf_documents declares its own edge on messageMediaDocument.document — if that edge is '
+            .'removed, this test must be reverted to asserting the values are unwritten, never deleted',
         );
 
         $facts = self::collect($catalog, self::message());
-        $tables = array_map(static fn (array $f): string => $f['table'], $facts);
-        self::assertNotContains(
-            'tf_documents',
-            $tables,
-            'the Document is one level below every declared edge, so it must NOT appear',
+        $document = null;
+        foreach ($facts as $fact) {
+            if ($fact['table'] === 'tf_documents') {
+                $document = $fact['payload'];
+            }
+        }
+
+        self::assertNotNull($document, 'the Document behind the media must be walked');
+        self::assertSame(self::ACCESS_HASH, $document['access_hash'], 'the signed access_hash must survive the walk');
+        self::assertSame(self::DC_ID, $document['dc_id'], 'dc_id must survive the walk');
+
+        $db = ShippedStoreSchema::capsuleFor(self::MIG_GAP, self::MIG_DOCUMENTS)->getConnection();
+        $schema = TlParser::parseFile(self::TL);
+        $decomposer = new MirrorFactDecomposer(new MirrorTableResolver($catalog, $schema), $catalog);
+
+        $rows = [];
+        $clues = [];
+        foreach ($facts as $fact) {
+            $decomposed = $decomposer->decompose($fact['table'], self::ACCOUNT, $fact['payload']);
+            $clues = [...$clues, ...$decomposed['clues']];
+            $rows = [...$rows, ...$decomposed['rows']];
+        }
+
+        self::assertSame([], $clues, 'the Document must decompose with NO write clue — a row that lands '
+            .'while the decomposer still reports it unplaceable proves nothing');
+
+        (new MirrorFactWriter)->write($db, $rows);
+
+        $row = $db->table('tf_documents')->where('account_id', self::ACCOUNT)->first();
+        self::assertNotNull($row, 'the Document row must place against the real shipped DDL');
+        self::assertSame('document', $row->constructor);
+        self::assertSame(
+            self::ACCESS_HASH,
+            (int) $row->access_hash,
+            'the row must carry the wire access_hash — NEGATIVE, because it is a signed TL long',
         );
+        self::assertSame(self::DC_ID, (int) $row->dc_id, 'dc_id is the document DC and must not be a plausible 0');
     }
 
     /**
