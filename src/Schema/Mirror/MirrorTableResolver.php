@@ -170,10 +170,26 @@ final class MirrorTableResolver
 
         // A declared enclosing scope PREFIXES the derived key, and it must sit
         // above the name heuristic: the heuristic's whole failure is that it
-        // cannot see the scope. With `scoped_by` set, rule 5 below is
-        // unreachable — a base with no `base[0]` is still scoped, so the scope
-        // IS the identity and no fabrication is involved.
+        // cannot see the scope.
+        //
+        // The `base === []` arm is REACHABLE, not unreachable — a base with no
+        // `base[0]` leaves `deriveNaturalKey()` at its rule-5 THROW, and that
+        // throw's remedy ("declare `scoped_by`") is already satisfied, so
+        // falling through would produce a message telling the engineer to do
+        // something they had done. It cannot arise on the shipped dial (measured
+        // 2026-10-03: both empty-base entries, `tf_bot_infos` and
+        // `tf_message_medias`, declare an explicit `key`, which wins above) but
+        // the path is reachable by construction and must be correct on its own
+        // terms. When there is no `base[0]` to derive, the DECLARED SCOPE IS the
+        // whole key: nothing is invented, and rule 5's fabrication is not needed
+        // because an identity has in fact been stated.
         if ($entry->scopedBy !== null) {
+            if ($entry->base === []) {
+                // Already a list: `MirrorCatalog` builds `scopedBy` with
+                // `array_values()`, so no re-index is needed or wanted.
+                return $entry->scopedBy;
+            }
+
             return [...$entry->scopedBy, ...$this->deriveNaturalKey($entry)];
         }
 

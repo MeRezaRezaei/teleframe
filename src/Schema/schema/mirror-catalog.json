@@ -1328,10 +1328,6 @@
   "ctors": [
    "starsSubscription"
   ],
-  "scoped_by": [
-   "peer_type",
-   "peer_id"
-  ],
   "sources": [
    {
     "ctor": "payments.starsStatus",

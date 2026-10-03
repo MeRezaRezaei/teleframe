@@ -7,6 +7,7 @@ namespace MeRezaRezaei\Teleframe\Tests\Schema;
 use MeRezaRezaei\Teleframe\Schema\Generator\Model\TlScheme;
 use MeRezaRezaei\Teleframe\Schema\Generator\TlParser;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorCatalog;
+use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorFieldDecomposer;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorSchemaException;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver;
 use PHPUnit\Framework\TestCase;
@@ -25,12 +26,27 @@ use PHPUnit\Framework\TestCase;
  * A migration patch without this facility re-derives the same wrong key at the
  * next regeneration.
  *
- * MEASURED (2026-10-03), the surface this test covers is exactly:
- *  - 5 of 36 catalog entries have `base[0]` = `id` while ANOTHER base field
+ * MEASURED (2026-10-03, Task 2.1 round 1), the surface this test covers is
+ * exactly:
+ *  - 2 of 36 catalog entries have `base[0]` = `id` while ANOTHER base field
  *    declares the curated peer-pair shape `peer_type TINYINT + peer_id BIGINT`:
  *    `tf_messages` (base field `peer_id`) and `tf_stars_subscriptions` (base
- *    field `peer`). Both were keyed on a bare `id`; both are peer-scoped in the
- *    wire. Both now declare `scoped_by`.
+ *    field `peer`). Both were keyed on a bare `id`, and both are peer-scoped in
+ *    the wire. NEITHER declares `scoped_by` today: `makeChildPkCols()` inherits
+ *    a parent's key onto every child, so declaring the scope on either widens
+ *    the PRIMARY KEY of all of its children (30 and 4 respectively) at once —
+ *    columns that live in migrations, which this lane does not own. Measured, a
+ *    declaration on `tf_stars_subscriptions` made all four children emit
+ *    "column 'peer_id' is not in the shipped DDL — field not modelled, skipped",
+ *    and since Task 1.2 made `unmappedClues` fail a run, `teleframe:ingest:gate`
+ *    and backfill then FAIL for any account carrying a `payments.starsStatus`.
+ *    Task 2.2's Phase A adds the children's columns FIRST, then widens the
+ *    parent — "in one migration". So the correct declaration is DEFERRED, not
+ *    wrong: `test_a_scope_deferral_for_a_child_bearing_entry_is_pinned_not_silent`
+ *    pins it, `test_the_child_bearing_exempt_set_is_exactly_the_measured_one`
+ *    pins the exempt set so a new offender turns red, and
+ *    `tests/Schema/StarSubscriptionKeyingLeavesNoModellingGapTest.php` is the
+ *    gate that would catch the same edit again.
  *  - `tf_forum_topics` and `tf_stars_transactions` ALSO carry a ctor param
  *    named `peer`, and are DELIBERATELY not required to declare a scope --
  *    `forumTopic.peer` is the topic AUTHOR, not the forum (NF5 plan priority 6),
@@ -300,6 +316,196 @@ final class MirrorScopedKeyDeclarationTest extends TestCase
             $resolver->resolveAll(['tf_probe'])[0]->keyColumns,
             'a child-bearing entry must keep its pre-Task-2.2 key so parent and children stay consistent',
         );
+    }
+
+    /**
+     * THE EXEMPTION IS PINNED TO ITS MEASURED SET, not left as an open door.
+     *
+     * `MirrorCatalog::assertScopeDeclared()` returns early for ANY entry with
+     * `children !== []` — sixteen shipped entries have children, so adding a
+     * peer-pair base field to `tf_chats`, `tf_users`, `tf_documents` or any
+     * other child-bearing table would bypass the scope gate PERMANENTLY, with
+     * nothing in the suite noticing. The condition is right (Task 2.2 owns the
+     * atomic move) but it is UNCONDITIONAL as written, so this test closes the
+     * gap the same way `SCOPE_AWAITING_MIGRATION` is closed in
+     * `MirrorResolverKeyMatchesShippedDdlTest`: by asserting the exempt set
+     * equals the measured one.
+     *
+     * The set is recomputed from the SHIPPED catalog using the same three
+     * predicates the gate uses — `base[0] = id`, no `key`, no `scoped_by`, a
+     * declared peer-pair base field, and `children !== []` — so it is a
+     * measurement, not a restatement of this test's expectations.
+     *
+     * `tf_messages_service` appears alongside `tf_messages` because
+     * `MirrorCtorSplitter` DERIVES it from `tf_messages` on every load, so it
+     * is a real entry with the same shape, not a third offender.
+     */
+    public function test_the_child_bearing_exempt_set_is_exactly_the_measured_one(): void
+    {
+        [$catalog] = $this->pipeline();
+
+        $exempt = [];
+        foreach ($catalog->tableNames() as $tfName) {
+            $entry = $catalog->table($tfName);
+            if ($entry->key !== null || $entry->scopedBy !== null) {
+                continue;
+            }
+            if ($entry->children === []) {
+                continue;
+            }
+            $first = $entry->base[0] ?? null;
+            if ($first === null || $first[0] !== 'id') {
+                continue;
+            }
+            if ($this->declaresPeerPair($catalog->table($tfName)->base)) {
+                $exempt[] = $tfName;
+            }
+        }
+        sort($exempt);
+
+        self::assertSame(
+            ['tf_messages', 'tf_messages_service', 'tf_stars_subscriptions'],
+            $exempt,
+            'the set of child-bearing, peer-scoped, UNDECLARED entries has changed. '
+            .'A NEW entry means a table bypasses the scope gate for the same Task 2.2 reason '
+            .'(makeChildPkCols() would widen every child PK past the shipped DDL) — it must be '
+            .'listed here with that reason, or given its scoped_by in the same migration Task 2.2 '
+            .'makes atomic. A MISSING entry means Task 2.2 landed for it: delete it here.',
+        );
+    }
+
+    /**
+     * `"scoped_by": []` IS NOT A DECLARATION — it is the defect this field
+     * exists to end, entered through the new field.
+     *
+     * The honesty arm above validates each NAMED column by iterating it, so an
+     * empty list iterates nothing and passes vacuously; the gate then reads the
+     * entry as declared and stands down. The result is the bare `["id"]` this
+     * task exists to eliminate — silently keyed inside a scope — recorded in
+     * the catalog as if it had been fixed. `MirrorCtorSplitter`'s own docblock
+     * says "`scoped_by: []` must not be mistaken for 'declared'"; this is that
+     * sentence enforced in the parser.
+     */
+    public function test_an_empty_scoped_by_is_not_mistaken_for_a_declaration(): void
+    {
+        $entry = $this->entry(['scoped_by' => []]);
+
+        $this->expectExceptionMessage('tf_probe: scoped_by must name at least one column');
+
+        MirrorCatalog::load($this->tempCatalog($entry), $this->scheme());
+    }
+
+    /**
+     * …and the same entry with a NAMED scope still loads, so the arm above
+     * refuses emptiness rather than `scoped_by` itself.
+     */
+    public function test_a_named_scoped_by_is_still_accepted_alongside_the_empty_refusal(): void
+    {
+        $catalog = MirrorCatalog::load(
+            $this->tempCatalog($this->entry(['scoped_by' => ['peer_id']])),
+            $this->scheme(),
+        );
+
+        self::assertSame(['peer_id'], $catalog->table('tf_probe')->scopedBy);
+    }
+
+    /**
+     * The empty-base + declared-scope arm, which the resolver's own comment
+     * wrongly called unreachable.
+     *
+     * With `base === []` there is no `base[0]` to derive, so the naive
+     * `return [...$scopedBy, ...$this->deriveNaturalKey($entry)]` fell through
+     * to rule 5's THROW — whose message tells the engineer to "declare
+     * `scoped_by`", the thing they just did. The declared scope IS the whole
+     * key here: nothing is invented and no fabrication is involved.
+     *
+     * `Message` is the empty-base TL type whose constructors genuinely carry a
+     * `peer_id` param, so the declared scope is fillable (the honesty arm at
+     * load accepts a constructor parameter) and the probe resolves against the
+     * shipped scheme rather than a synthetic one.
+     */
+    public function test_an_empty_base_with_a_declared_scope_keys_on_the_scope_alone(): void
+    {
+        $entry = [
+            'tl' => 'Message',
+            'ctors' => ['message'],
+            'scoped_by' => ['peer_id'],
+            'base' => [],
+            'bools' => [],
+            'children' => [],
+        ];
+
+        $catalog = MirrorCatalog::load($this->tempCatalog($entry), $this->scheme());
+        $resolver = new MirrorTableResolver($catalog, $this->scheme());
+
+        self::assertSame(
+            ['peer_id'],
+            $resolver->resolveAll(['tf_probe'])[0]->keyColumns,
+            'with no base to derive from, the declared scope IS the whole key — and rule 5 must not '
+            .'throw a message telling the author to declare the scoped_by they already declared',
+        );
+    }
+
+    /**
+     * The scope-gate message must be derived from what the gate DETECTED, not
+     * transcribed. It used to hardcode `(peer_type TINYINT + peer_id BIGINT)` and
+     * `"scoped_by":["peer_type","peer_id"]` while the trigger itself is generic
+     * (any base shape expanding into peer-flagged columns), so a changed curated
+     * spelling would make the message lie while the gate kept firing.
+     *
+     * The probe uses a peer-pair base field NOT named `peer_id`, so a
+     * hardcoded message fails here: `MirrorFieldDecomposer` expands the curated
+     * peer shape to `{field}_type`/`{field}_id` for every field other than
+     * `peer_id`, so this entry's detected pair is `from_id_type`/`from_id_id`
+     * while the transcribed text always said `peer_type`/`peer_id`.
+     */
+    public function test_the_scope_failure_recommends_the_columns_it_actually_detected(): void
+    {
+        $entry = [
+            'tl' => 'Message',
+            'ctors' => ['message'],
+            'base' => [
+                ['id', 'INTEGER NOT NULL'],
+                ['from_id', 'peer_type TINYINT + peer_id BIGINT'],
+            ],
+            'bools' => [],
+            'children' => [],
+        ];
+
+        try {
+            MirrorCatalog::load($this->tempCatalog($entry), $this->scheme());
+            self::fail('an undeclared scope must be rejected at load');
+        } catch (MirrorSchemaException $e) {
+            $message = $e->getMessage();
+
+            self::assertStringContainsString('from_id_type TINYINT + from_id_id BIGINT', $message, 'the detected pair must be rendered from the shape the gate fired on');
+            self::assertStringContainsString('"scoped_by":["from_id_type","from_id_id"]', $message, 'the recommendation must be the detected columns, paste-ready');
+            self::assertStringNotContainsString('peer_type', $message, 'the message must not transcribe the curated spelling — that is what made it lie when the field was not named peer_id');
+        }
+    }
+
+    /**
+     * A base field, after `base[0]`, whose declared shape expands into
+     * peer-FLAGGED columns — the gate's own trigger, reimplemented here so the
+     * exempt set above is measured against the shipped artifact rather than
+     * asserted from memory.
+     *
+     * @param  array<int,array{0:string,1:string}>  $base
+     */
+    private function declaresPeerPair(array $base): bool
+    {
+        foreach ($base as $index => [$name, $shape]) {
+            if ($index === 0) {
+                continue;
+            }
+            foreach (MirrorFieldDecomposer::fromShape($shape, $name) ?? [] as $column) {
+                if ($column->peer) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**

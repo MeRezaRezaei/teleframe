@@ -7,6 +7,7 @@ namespace MeRezaRezaei\Teleframe\Schema\Mirror;
 use MeRezaRezaei\Teleframe\Schema\Generator\Model\TlParam;
 use MeRezaRezaei\Teleframe\Schema\Generator\Model\TlScheme;
 use MeRezaRezaei\Teleframe\Schema\Generator\Model\TlType;
+use MeRezaRezaei\Teleframe\Schema\Mirror\Ddl\MirrorColumn;
 
 final class MirrorCatalog
 {
@@ -398,6 +399,20 @@ final class MirrorCatalog
             }
         }
 
+        // `scoped_by: []` is the EMPTY declaration, and it is the exact defect
+        // this field exists to end, entered through the new field: `foreach`
+        // below iterates nothing, the arm passes vacuously, and the gate
+        // believes the author said something. A peer-scoped entry then resolves
+        // to a bare `['id']` — silently keyed inside a scope — while reading
+        // as declared. `MirrorCtorSplitter::inheritedScopedBy()` already
+        // returns null rather than `[]` for exactly this reason ("an empty list
+        // would be an error, and `scoped_by: []` must not be mistaken for
+        // 'declared'"); this is the parser holding up its end of the contract,
+        // mirroring the empty-`key` check at line 377 above.
+        if ($e->scopedBy === []) {
+            throw new MirrorSchemaException("{$e->tfName}: scoped_by must name at least one column");
+        }
+
         // A declared `scoped_by` must name columns the decomposer can actually
         // FILL, by the same honesty rule `key` obeys one arm above. A scope the
         // payload cannot supply is the fabrication this field exists to end, in
@@ -522,14 +537,60 @@ final class MirrorCatalog
         $carriers = $this->ctorsCarrying($e, $scopeField);
         $carriedBy = $carriers === [] ? 'no constructor of '.$e->tlType : "'".implode("', '", $carriers)."'";
 
+        // The recommendation is DERIVED from the columns the gate actually
+        // detected, never transcribed: this method fires on any base shape that
+        // expands into peer-flagged columns, so a hardcoded
+        // `peer_type TINYINT + peer_id BIGINT` / `"scoped_by":["peer_type",
+        // "peer_id"]` would start lying the moment the curated spelling changed
+        // — and the trigger would keep firing. The engineer is shown the
+        // columns the detector found, in the exact form to paste.
+        $scope = $this->peerScopeColumns($e, $scopeField);
+        $detected = implode(' + ', array_map(
+            static fn (MirrorColumn $c): string => $c->name.' '.$c->type->sql(),
+            $scope,
+        ));
+        $declaration = '"scoped_by":['.implode(',', array_map(
+            static fn (MirrorColumn $c): string => '"'.$c->name.'"',
+            $scope,
+        )).']';
+
         throw new MirrorSchemaException(
             "{$e->tfName}: base[0] 'id' ignores the enclosing scope its own base declares — "
             ."base field '{$scopeField}' expands into the peer pair "
-            ."(peer_type TINYINT + peer_id BIGINT) and is carried by {$carriedBy}, so 'id' is only "
+            ."({$detected}) and is carried by {$carriedBy}, so 'id' is only "
             .'unique inside that scope. Declare '
-            .'"scoped_by":["peer_type","peer_id"] (or an explicit "key" stating the whole identity); '
+            .$declaration.' (or an explicit "key" stating the whole identity); '
             .'deriving the key from base[0] alone re-creates a key that collides across peers.'
         );
+    }
+
+    /**
+     * The peer-flagged columns the detected scope field expands into, in
+     * declared order — the columns a `scoped_by` would honestly name.
+     *
+     * Read from the SAME `MirrorFieldDecomposer` result that
+     * `declaredPeerScopeField()` triggered on, so the message can never name a
+     * different pair than the gate detected.
+     *
+     * @return list<MirrorColumn>
+     */
+    private function peerScopeColumns(MirrorTableEntry $e, string $field): array
+    {
+        foreach ($e->base as [$name, $shape]) {
+            if ($name !== $field) {
+                continue;
+            }
+            $columns = [];
+            foreach (MirrorFieldDecomposer::fromShape($shape, $name) ?? [] as $produced) {
+                if ($produced->peer) {
+                    $columns[] = $produced;
+                }
+            }
+
+            return $columns;
+        }
+
+        return [];
     }
 
     /**

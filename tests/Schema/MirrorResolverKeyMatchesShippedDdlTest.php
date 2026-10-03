@@ -161,31 +161,38 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
 
     /**
      * Tables whose RESOLVER key is correct and whose SHIPPED DDL is not yet —
-     * a named, dated, one-entry divergence between two artifacts this plan
-     * fixes in sequence.
+     * a named, dated divergence between two artifacts this plan fixes in
+     * sequence.
      *
-     * Added 2026-10-03 by Task 2.1. `tf_stars_subscriptions` now declares
-     * `scoped_by: ["peer_type","peer_id"]`
-     * (`src/Schema/schema/mirror-catalog.json`), so `deriveKeyColumns()` returns
-     * the real identity — the wire carries `StarsSubscription.peer` as a whole
-     * nested Peer, and `id` alone is not an identity across peers. The shipped
-     * `primary(['account_id','id'])` is what Task 2.2 widens, in a migration
-     * this lane is forbidden to touch. Its four children inherit the widened
-     * key, so Task 2.2's Phase A applies here too.
+     * ## MEASURED EMPTY, 2026-10-03 (Task 2.1 Round 1)
      *
-     * `tf_messages` is NOT on this list and must not be added to it. It is the
-     * same defect with 30 children, and declaring the scope there is only safe
-     * atomically with the children's migrations — measured, see
-     * `MirrorCatalog::assertScopeDeclared()`. `MirrorCatalog`'s gate exempts
-     * entries whose key is inherited by children for exactly that reason, so
-     * `tf_messages` still resolves to the bare `id` and stays consistent with its
-     * shipped DDL until Task 2.2 moves both in one migration.
+     * This set held ONE entry, `tf_stars_subscriptions`, after Task 2.1 added
+     * `scoped_by: ["peer_type","peer_id"]` to it. That catalog edit was a
+     * REGRESSION and is REVERTED, so the divergence is gone and the set is
+     * empty again. The mechanism is deliberately KEPT rather than deleted: the
+     * useful property is not "zero divergence today" but that a divergence
+     * cannot appear unremarked. A NEW name means some entry started resolving a
+     * key its shipped primary() does not carry — the exact failure Task 2.1
+     * round 1 measured on `tf_stars_subscriptions`, whose four CHILD tables
+     * inherited the widened key and emitted "column 'peer_id' is not in the
+     * shipped DDL — field not modelled, skipped". A MISSING name is not
+     * possible while the set is empty; a Task 2.2 that widens a parent key and
+     * its children in one migration adds nothing here, which is the point.
      *
-     * The set is pinned rather than the skip deleted, because the useful
-     * property is not "zero divergence" today — it is that the divergence is
-     * exactly this table and no second can join it unremarked. A SECOND name
-     * means a new undeclared scope slipped through the load gate; a MISSING
-     * name means Task 2.2 landed and this constant should be deleted.
+     * WHY THE DECLARATION WAS REVERTED RATHER THAN LANDED. `tf_stars_subscriptions`
+     * is peer-scoped for real (`starsSubscription.peer` is a whole nested
+     * `Peer`, so `id` alone is not an identity across peers), but `makeChildPkCols()`
+     * copies a parent's key onto every child, so declaring the scope widened the
+     * PRIMARY KEY of all four children at once — columns that live in migrations
+     * this lane does not own. Task 2.2's Phase A adds them to the children
+     * FIRST, then widens the parent "in one migration".
+     *
+     * `tf_messages` must not be added here either, for the same reason with 30
+     * children. `MirrorCatalog`'s gate exempts entries whose key is inherited by
+     * children (see `assertScopeDeclared()`), so `tf_messages` still resolves to
+     * the bare `id` and stays CONSISTENT with its shipped DDL — which is why it
+     * belongs in neither this set nor the exempt-set pin in
+     * `MirrorScopedKeyDeclarationTest`.
      *
      * Distinct from `CONTEXT_KEY_TABLES` (key fillable, PK needs context
      * propagation through the write path) and from
@@ -194,9 +201,7 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
      *
      * @var list<string>
      */
-    private const SCOPE_AWAITING_MIGRATION = [
-        'tf_stars_subscriptions',
-    ];
+    private const SCOPE_AWAITING_MIGRATION = [];
 
     public function test_every_catalog_table_ships_the_key_the_resolver_writes(): void
     {
@@ -209,10 +214,10 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
                 continue;
             }
 
-            // See SCOPE_AWAITING_MIGRATION: the resolver half of these three is
-            // already correct (Task 2.1 declared the scope); the migration half
-            // is Task 2.2's file. The list is asserted in full below so the set
-            // cannot quietly grow.
+            // See SCOPE_AWAITING_MIGRATION: the resolver half of the exempted
+            // table is already correct (Task 2.1 declared the scope); the
+            // migration half is Task 2.2's file. The list is asserted in full
+            // below so the set cannot quietly grow.
             if (in_array($table->tfName, self::SCOPE_AWAITING_MIGRATION, true)) {
                 continue;
             }
@@ -234,10 +239,15 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
     }
 
     /**
-     * The counterpart to the skip above: the three exempted tables must be
-     * exempted for the MEASURED reason and no other. If Task 2.2 widens their
-     * migrations this test fails with a message that says to delete the
-     * constant, rather than the skip quietly becoming a permanent blind spot.
+     * The counterpart to the skip above: the exempted tables must be exempted
+     * for the MEASURED reason and no other. The set is EMPTY as of Task 2.1
+     * round 1 (the one entry was reverted as a regression), so today this test
+     * asserts the stronger thing — that no table's resolver key disagrees with
+     * its shipped primary() — while keeping the escape hatch alive. A NEW name
+     * here means a catalog edit widened a key past the DDL, which is exactly
+     * how the `tf_stars_subscriptions` regression announced itself; the message
+     * says to name the table rather than delete the constant, because deleting
+     * it would turn the skip into a permanent blind spot.
      */
     public function test_the_scope_awaiting_migration_set_is_exactly_the_measured_one(): void
     {
@@ -262,9 +272,11 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
         self::assertSame(
             $expected,
             $awaiting,
-            'the set of tables whose resolver key is correct but whose shipped PK is not has changed. '
-            .'A NEW entry means a table declares a scope its migration has not caught up with. '
-            .'A MISSING entry means Task 2.2 widened that migration — delete SCOPE_AWAITING_MIGRATION.',
+            'the set of tables whose resolver key disagrees with its shipped primary() has changed. '
+            .'A NEW entry means a catalog edit widened a key past the DDL — measured 2026-10-03, '
+            ."declaring scoped_by on 'tf_stars_subscriptions' made all four of its CHILD tables emit "
+            ."'column not in the shipped DDL' clues, because makeChildPkCols() inherits the parent key. "
+            .'Name it here only if the divergence is intentional and Task 2.2 owns the migration.',
         );
     }
 
