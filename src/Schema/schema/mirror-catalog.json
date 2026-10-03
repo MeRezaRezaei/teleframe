@@ -4,6 +4,12 @@
   "ctors": [
    "attachMenuBot"
   ],
+  "sources": [
+   {
+    "ctor": "attachMenuBots",
+    "field": "bots"
+   }
+  ],
   "base": [
    [
     "bot_id",
@@ -38,6 +44,12 @@
   "ctors": [
    "botAppNotModified",
    "botApp"
+  ],
+  "sources": [
+   {
+    "ctor": "messages.botApp",
+    "field": "app"
+   }
   ],
   "base": [
    [
@@ -150,6 +162,12 @@
   "ctors": [
    "botInlineResult",
    "botInlineMediaResult"
+  ],
+  "sources": [
+   {
+    "ctor": "messages.botResults",
+    "field": "results"
+   }
   ],
   "base": [
    [
@@ -524,6 +542,12 @@
    "documentEmpty",
    "document"
   ],
+  "sources": [
+   {
+    "ctor": "messageMediaDocument",
+    "field": "document"
+   }
+  ],
   "base": [
    [
     "id",
@@ -615,6 +639,12 @@
   "ctors": [
    "folder"
   ],
+  "sources": [
+   {
+    "ctor": "dialogFolder",
+    "field": "folder"
+   }
+  ],
   "base": [
    [
     "id",
@@ -642,6 +672,12 @@
   "ctors": [
    "forumTopicDeleted",
    "forumTopic"
+  ],
+  "sources": [
+   {
+    "ctor": "messages.messages",
+    "field": "topics"
+   }
   ],
   "base": [
    [
@@ -915,6 +951,21 @@
    "messageActionPollDeleteAnswer",
    "messageActionManagedBotCreated"
   ],
+  "key": [
+    "message_action_id"
+  ],
+  "keyFrom": {
+    "message_action_id": "id"
+  },
+  "sources": [
+   {
+    "ctor": "messageService",
+    "field": "action",
+    "context": [
+     "id"
+    ]
+   }
+  ],
   "base": [
    [
     "title",
@@ -1086,6 +1137,12 @@
    "photoEmpty",
    "photo"
   ],
+  "sources": [
+   {
+    "ctor": "messageMediaPhoto",
+    "field": "photo"
+   }
+  ],
   "base": [
    [
     "id",
@@ -1206,12 +1263,12 @@
   ],
   "children": []
  },
- "tf_saved_reaction_tags": {
-  "tl": "SavedReactionTag",
-  "ctors": [
-   "savedReactionTag"
-  ],
-  "base": [
+"tf_saved_reaction_tags": {
+   "tl": "SavedReactionTag",
+   "ctors": [
+    "savedReactionTag"
+   ],
+   "base": [
    [
     "reaction",
     "FK\u2192Reaction"
@@ -1510,6 +1567,12 @@
   "ctors": [
    "stickerSet"
   ],
+  "sources": [
+   {
+    "ctor": "channelFull",
+    "field": "stickerset"
+   }
+  ],
   "base": [
    [
     "id",
@@ -1648,6 +1711,12 @@
   "ctors": [
    "todoItem"
   ],
+  "sources": [
+   {
+    "ctor": "todoList",
+    "field": "list"
+   }
+  ],
   "base": [
    [
     "id",
@@ -1661,12 +1730,12 @@
   "bools": [],
   "children": []
  },
- "tf_todo_lists": {
-  "tl": "TodoList",
-  "ctors": [
-   "todoList"
-  ],
-  "base": [
+"tf_todo_lists": {
+   "tl": "TodoList",
+   "ctors": [
+    "todoList"
+   ],
+   "base": [
    [
     "title",
     "FK\u2192TextWithEntities"
@@ -1865,6 +1934,12 @@
    "webPagePending",
    "webPage",
    "webPageNotModified"
+  ],
+  "sources": [
+   {
+    "ctor": "messageMediaWebPage",
+    "field": "webpage"
+   }
   ],
   "base": [
    [

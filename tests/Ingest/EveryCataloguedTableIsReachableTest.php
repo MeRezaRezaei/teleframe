@@ -282,9 +282,11 @@ final class EveryCataloguedTableIsReachableTest extends TestCase
         ],
         'messages.getAttachMenuBots' => [
             '_' => 'attachMenuBots', 'hash' => 42,
-            'bots' => [['_' => 'attachMenuBotBot',
-                'bot' => ['_' => 'user', 'id' => 7, 'access_hash' => 111000222333444555, 'bot' => true, 'access' => false],
-                'short_name' => 'menu']],
+            'bots' => [['_' => 'attachMenuBot', 'bot_id' => 7, 'short_name' => 'menu',
+                'peer_types' => [],
+                'icons' => [['_' => 'attachMenuBotIcon', 'name' => 'icon',
+                    'icon' => ['_' => 'documentEmpty', 'id' => 0]]]],
+            ],
             'users' => [],
         ],
         'messages.getBotApp' => [
@@ -346,6 +348,39 @@ final class EveryCataloguedTableIsReachableTest extends TestCase
             .'messageReactions declares it as ReactionCount". Closing this needs either a declared '
             .'`MessageReactions` parent (a catalog entry for a type that has no table) or a walk that '
             .'descends two levels — both are design changes beyond adding edges.',
+
+        'tf_todo_lists' => 'UNREACHABLE BY KEY — the edge VALIDATES and WALKS, and no row can land anyway. '
+            .'The edge `messageMediaToDo.todo` is accepted by the real MirrorCatalog::load() (measured: OK) '
+            .'and the walker returns the fact, but the shipped DDL '
+            .'(src/Laravel/Migrations/2026_09_14_200050_create_tf_misc_tables.php:160-167) keys the table '
+            .'`primary([\'account_id\', \'todo_list_id\'])`, and NO payload carries `todo_list_id`: '
+            .'`TL:2067 todoList#49b92a26 flags:# others_can_append:flags.0?true '
+            .'others_can_complete:flags.0?true title:TextWithEntities list:Vector<TodoItem>` carries no id '
+            .'at all, and its only reachable parent `TL:141 messageMediaToDo#8a53b014 flags:# '
+            .'todo:TodoList completions:flags.0?Vector<TodoCompletion>` carries none either, so a '
+            .'`context: ["id"]` overlay — the arm that makes `tf_message_actions` keyable — has nothing to '
+            .'read. MEASURED: with the edge installed the walker yields the fact and '
+            .'MirrorFactDecomposer::decompose() still cannot fill `todo_list_id`. Declaring the edge would '
+            .'convert an honest empty table into a promise no row keeps. The fix is a MIGRATION change '
+            .'(Task 2.2 owns migrations): the key must become something the wire carries — '
+            .'`(message identity, position)`. Its SIBLING `tf_todo_items` is the control that proves the '
+            .'walk is fine: same payload, one level deeper, and it places, because '
+            .'`TL:2065 todoItem#cba9a52f id:int title:TextWithEntities` DOES carry an id.',
+
+        'tf_saved_reaction_tags' => 'UNREACHABLE BY KEY — same mechanism as `tf_todo_lists`, same '
+            .'deliberate omission. The edge `messages.savedReactionTags.tags` is ACCEPTED by the real '
+            .'validator (measured: OK) and walks, but the shipped DDL '
+            .'(src/Laravel/Migrations/2026_09_29_000100_create_tf_mirror_gap_tables.php:106-112) keys it '
+            .'`primary([\'account_id\', \'saved_reaction_tag_id\'])`, and nothing carries '
+            .'`saved_reaction_tag_id`: `TL:1814 savedReactionTag#cb6ff828 flags:# reaction:Reaction '
+            .'title:flags.0?string count:int` has no id, and its only carrier '
+            .'`TL:1817 messages.savedReactionTags#3259950a tags:Vector<SavedReactionTag> hash:long` has '
+            .'none either. A tag\'s real identity is its `reaction`, which would make the key '
+            .'`(account_id, reaction)` — again a MIGRATION change (Task 2.2). This entry is additionally '
+            .'pinned as undeclared by '
+            .'tests/Ingest/MirrorDeclaredSourcesPlaceRowTest::test_a_table_whose_key_no_payload_can_fill_is_left_undeclared '
+            .'and as unplaceable by '
+            .'tests/Schema/MirrorResolverKeyMatchesShippedDdlTest::UNPLACEABLE_KEY_TABLES.',
 
         'tf_admin_log_events' => 'UNREACHABLE **BY POLICY, deliberately** — and the method that would deliver it is refused at '
             .'runtime by `MirrorResultPolicy::DEFAULT_METHODS`, on purpose. The edge '

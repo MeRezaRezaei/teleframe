@@ -311,38 +311,145 @@ final class NestedEdgePlacesRealValuesTest extends TestCase
     }
 
     /**
-     * Both to-do tables, which sit at DIFFERENT depths and so prove the descent
-     * is general: `tf_todo_lists` is reached through `MessageMedia` (two levels
-     * below the update), `tf_todo_items` one level below that.
+     * `tf_todo_items` places, and it is the DEEPEST edge in the catalog —
+     * `updateNewMessage` → `message` → `media` → `todo` → `list` → `todoItem`
+     * is four wrapper levels, which is the strongest available proof that the
+     * type-driven descent in `declaredParentTypesFor()` is general rather than
+     * one special case.
      *
-     * The edge is `messageMediaToDo.todo` — the brief wrote
-     * `messageMediaToDo.todolist`, which the validator rejects because
-     * `TL:141` spells the field `todo`.
+     * The edge is `todoList.list`, and `TL:2065` gives `TodoItem` a REAL
+     * `id:int`, so the derived `primary(['account_id','id'])` fills with a
+     * value the wire genuinely carried. That is exactly what distinguishes
+     * this table from its sibling `tf_todo_lists` (excused below): the
+     * constructor carries the identity or it does not.
      */
-    public function test_a_todo_list_and_its_items_both_place(): void
+    public function test_a_todo_item_behind_a_message_media_todo_places_with_its_own_id(): void
+    {
+        $db = $this->shipped();
+
+        $report = $this->ingest($db, $this->payloadWithTodo());
+
+        // `todoItem#cba9a52f id:int` (TL:2065) carries a REAL id, so the
+        // derived `primary(['account_id','id'])` fills from the wire — which is
+        // precisely what separates this table from `tf_todo_lists` below.
+        $item = $db->table('tf_todo_items')->where('id', 9007)->first();
+        self::assertNotNull($item, 'the TodoItem behind todoList.list must place — four wrapper levels deep');
+        self::assertSame(self::ACCOUNT, (int) $item->account_id);
+        self::assertSame(1, (int) $db->table('tf_todo_items')->count(), 'exactly one item, no phantom rows');
+        self::assertGreaterThan(0, $report['inserted'], 'the writer must report the row it placed');
+    }
+
+    /**
+     * The `tf_todo_items_title` CHILD cannot carry its value — a MIGRATION
+     * defect, reported here rather than papered over, because a test that
+     * asserted the child landed would be asserting something false.
+     *
+     * MEASURED 2026-10-02 (takeover), against the executed shipped DDL: the
+     * writer emits `tf_todo_items_title` with column **`text`** (the resolver
+     * reads `title:TextWithEntities` — TL:1668 — and names the child column
+     * after the FK's own field), but
+     * `src/Laravel/Migrations/2026_09_14_200050_create_tf_misc_tables.php:150`
+     * declares that column **`title`**. So the value is skipped and the insert
+     * fails: `unmappedClues` reads "column 'text' is not in the shipped DDL —
+     * field not modelled, skipped" and `fkClues` reads "NOT NULL constraint
+     * failed: tf_todo_items_title.title". MEASURED rows: parent 1, child 0.
+     *
+     * `tf_dialog_filters_title` gets this RIGHT — its migration declares
+     * `text` — which proves the resolver's naming is the correct one and the
+     * two todo migrations are the outliers. `tf_saved_star_gifts_message`
+     * (200040:391, column `message` where the resolver emits `text`) has the
+     * SAME defect.
+     *
+     * This is Task 2.2's file (`src/Laravel/Migrations/**` is that lane's), so
+     * it is REPORTED, not fixed. What is pinned here is the honest current
+     * behaviour, so a later fix cannot land silently and leave this test
+     * asserting the loss is correct.
+     */
+    public function test_the_todo_title_child_is_blocked_by_a_migration_column_name_mismatch(): void
     {
         $db = $this->shipped();
 
         $this->ingest($db, $this->payloadWithTodo());
 
-        $list = $db->table('tf_todo_lists')->first();
-        self::assertNotNull($list, 'the TodoList behind messageMediaToDo.todo must place');
-        self::assertSame(9006, (int) $list->id);
+        self::assertSame(
+            0,
+            (int) $db->table('tf_todo_items_title')->count(),
+            'KNOWN MIGRATION DEFECT (Task 2.2 owns src/Laravel/Migrations): the resolver emits column '
+            .'`text` and 2026_09_14_200050_create_tf_misc_tables.php:150 declares `title`, so the title '
+            .'value is skipped and the insert fails NOT NULL. When that migration is corrected this '
+            .'assertion is the thing that must change — do not delete it without fixing the DDL.',
+        );
 
-        $item = $db->table('tf_todo_items')->where('id', 9007)->first();
-        self::assertNotNull($item, 'the TodoItem behind todoList.list must place — one level deeper still');
-        self::assertSame('buy milk', $item->title);
+        // The parent DID place, so the loss is the child's column and nothing
+        // else — which is what makes this a name mismatch and not a broken edge.
+        self::assertSame(
+            1,
+            (int) $db->table('tf_todo_items')->count(),
+            'the parent fact must still place — if it did not, the child failure would be an edge '
+            .'defect rather than the migration column-name mismatch it is',
+        );
     }
 
-    public function test_a_saved_reaction_tag_from_the_get_saved_reaction_tags_result_places(): void
+    /**
+     * `tf_todo_lists` and `tf_saved_reaction_tags` get NO edge, and this is the
+     * test that says so with the mechanism rather than with silence.
+     *
+     * MEASURED 2026-10-02 (takeover): both edges VALIDATE against the catalog
+     * and both walk — the walker returns the fact. The rows still cannot land,
+     * because each table's shipped primary key names a synthetic id column that
+     * no constructor carries and no enclosing context supplies:
+     *
+     *  - `tf_todo_lists` → `todo_list_id`. `TL:2067` — `todoList#49b92a26
+     *    flags:# others_can_append:flags.0?true others_can_complete:flags.0?true
+     *    title:TextWithEntities list:Vector<TodoItem>` — carries NO id at all.
+     *    Its only reachable parent is `messageMediaToDo#8a53b014` (`TL:141`),
+     *    which carries `todo:TodoList completions:flags.0?Vector<TodoCompletion>`
+     *    and likewise no id, so a `context: ["id"]` overlay has nothing to
+     *    read. MEASURED: with the edge installed the walker yields the
+     *    `tf_todo_lists` fact, and `MirrorFactDecomposer::decompose()` still
+     *    cannot fill `todo_list_id`.
+     *  - `tf_saved_reaction_tags` → `saved_reaction_tag_id`. `TL:1814` —
+     *    `savedReactionTag#cb6ff828 flags:# reaction:Reaction
+     *    title:flags.0?string count:int` — carries no id; its only carrier is
+     *    `messages.savedReactionTags#3259950a` (`TL:1817`), which carries
+     *    `tags:Vector<SavedReactionTag> hash:long` and no id either.
+     *
+     * `tf_todo_items` is the CONTROL: the same payload, one level deeper, and
+     * it lands — because `TL:2065 todoItem#cba9a52f id:int …` DOES carry an
+     * id. The difference between the two is the whole argument.
+     *
+     * Fixing either is a MIGRATION change (Task 2.2 owns migrations): the key
+     * must become something the wire carries — `(message identity, position)`
+     * for a todo list, or the tag's own `reaction` for a saved tag.
+     */
+    public function test_a_table_whose_shipped_key_names_a_synthetic_id_gets_no_edge(): void
     {
+        $catalog = $this->shippedCatalog();
+
+        foreach ([
+            'tf_todo_lists' => 'todo_list_id — TodoList (TL:2067) carries no id and neither does '
+                .'its only reachable parent messageMediaToDo (TL:141)',
+            'tf_saved_reaction_tags' => 'saved_reaction_tag_id — SavedReactionTag (TL:1814) carries '
+                .'no id and neither does messages.savedReactionTags (TL:1817)',
+        ] as $table => $reason) {
+            self::assertNull(
+                $catalog->table($table)->sources,
+                "{$table} keys on a synthetic id nothing carries ({$reason}); declaring an edge for it "
+                .'would promise rows that can never land — an edge that reaches nothing is worse than '
+                .'no edge, because it reads as fixed while placing no row',
+            );
+        }
+
+        // The control, so the assertion above cannot pass for the wrong reason:
+        // the payload's DEEPEST carrier does place, on the very same walk.
         $db = $this->shipped();
-
-        $this->ingest($db, $this->payloadWithSavedReactionTags());
-
-        $row = $db->table('tf_saved_reaction_tags')->first();
-        self::assertNotNull($row, 'the saved reaction tag behind messages.savedReactionTags.tags must place');
-        self::assertSame(3, (int) $row->count);
+        $this->ingest($db, $this->payloadWithTodo());
+        self::assertSame(
+            1,
+            (int) $db->table('tf_todo_items')->count(),
+            'tf_todo_items must place from the same payload — if it did not, the two excuses above '
+            .'would be excusing a broken walk rather than an unkeyable table',
+        );
     }
 
     // ── the negative half: WITHOUT the edge, the row must NOT place ─────────
@@ -539,9 +646,10 @@ final class NestedEdgePlacesRealValuesTest extends TestCase
         return [
             '_' => 'attachMenuBots', 'hash' => 42,
             'bots' => [[
-                '_' => 'attachMenuBotBot', 'short_name' => 'menu',
-                'bot' => ['_' => 'user', 'id' => 7, 'access_hash' => 111000222333444555,
-                    'bot' => true, 'access' => false],
+                '_' => 'attachMenuBot', 'bot_id' => 7, 'short_name' => 'menu',
+                'peer_types' => [],
+                'icons' => [['_' => 'attachMenuBotIcon', 'name' => 'icon',
+                    'icon' => ['_' => 'documentEmpty', 'id' => 0]]],
             ]],
             'users' => [],
         ];
@@ -556,8 +664,15 @@ final class NestedEdgePlacesRealValuesTest extends TestCase
                 '_' => 'message', 'id' => 105, 'peer_id' => ['_' => 'peerChat', 'chat_id' => 7],
                 'date' => 1700000000,
                 'media' => ['_' => 'messageMediaToDo', 'todo' => [
-                    '_' => 'todoList', 'id' => 9006,
-                    'list' => [['_' => 'todoItem', 'id' => 9007, 'title' => 'buy milk']],
+                    '_' => 'todoList', 'others_can_append' => false, 'others_can_complete' => false,
+                    'title' => ['_' => 'textWithEntities', 'text' => 'Shopping', 'entities' => []],
+                    // `title:TextWithEntities` (TL:1668) — a nested OBJECT, not a
+                    // string. Spelling it as a bare string is the same class of
+                    // fixture bug as `attachMenuBotBot`: it silently produces a
+                    // child row with no `title`, which reads as "the edge placed"
+                    // while proving nothing about the value.
+                    'list' => [['_' => 'todoItem', 'id' => 9007,
+                        'title' => ['_' => 'textWithEntities', 'text' => 'buy milk', 'entities' => []]]],
                 ]],
             ],
         ];
@@ -619,13 +734,33 @@ final class NestedEdgePlacesRealValuesTest extends TestCase
      * this task's tree shipped in, derived from the real file so the "before"
      * cannot drift into a fiction.
      *
+     * ## Why `key` and `keyFrom` go WITH the edge
+     *
+     * A `keyFrom` whose only supply is a `sources` `context` overlay becomes
+     * UNDERIVABLE the moment the edge is removed:
+     * `MirrorCatalog::assertDerivable()`'s context arm requires the field to be
+     * declared in the `context` of one of this entry's own sources, so stripping
+     * `sources` alone makes `MirrorCatalog::load()` throw
+     * *"'id' is not a parameter of any constructor of MessageAction, nor a
+     * declared context field of any of its sources"*.
+     *
+     * That throw is the validator WORKING — it refuses a key nothing can fill.
+     * But it means the negative half cannot be built by stripping the edge
+     * alone, so the pre-task state has to be reconstructed whole: the edge AND
+     * the key the edge's overlay fed. `tf_message_actions` is the only entry
+     * that needs this — it is the only one whose `key`/`keyFrom` this task
+     * added — and it is stripped back to exactly what `01c70dcc` shipped
+     * (`key: null, keyFrom: null, sources: null`, verified by reading that
+     * commit's blob), which is what makes this a real "before" rather than a
+     * convenient one.
+     *
      * @param  list<string>  $tables
      */
     private function catalogWithout(array $tables): MirrorCatalog
     {
         $entries = json_decode((string) file_get_contents(self::CATALOG), true, 512, JSON_THROW_ON_ERROR);
         foreach ($tables as $table) {
-            unset($entries[$table]['sources']);
+            unset($entries[$table]['sources'], $entries[$table]['key'], $entries[$table]['keyFrom']);
         }
 
         $path = tempnam(sys_get_temp_dir(), 'teleframe-catalog-').'.json';
