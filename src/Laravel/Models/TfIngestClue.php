@@ -158,8 +158,11 @@ final class TfIngestClue extends Model
         $head = substr($detail, 0, $separator);
 
         // A prefix with whitespace in it is a sentence that happened to contain
-        // a colon, not a table name.
-        return preg_match('/\s/', $head) === 1 ? self::TABLE_ANY : $head;
+        // a colon, not a table name. `strpbrk` and not `preg_match('/\s/')`:
+        // this class lives in src/Laravel (regex is allowed there) but a
+        // six-character membership test says exactly what the regex said, with
+        // no pattern to compile on a path that runs once per clue row.
+        return strpbrk($head, " \t\n\r\0\x0B") !== false ? self::TABLE_ANY : $head;
     }
 
     /**

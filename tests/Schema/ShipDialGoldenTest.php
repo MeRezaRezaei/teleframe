@@ -43,6 +43,19 @@ final class ShipDialGoldenTest extends TestCase
         '2026_09_09_000201_create_telegram_accounts_table.php',
         '2026_09_14_000000_add_user_id_to_telegram_accounts_table.php',
         '2026_09_14_000001_create_tg_update_routing_table.php',
+        // The mirror's durable coverage ledger (2026_10_02_000500). It is
+        // hand-authored LOCAL/APP state — no `constructor` discriminator, no
+        // `->foreign()`, no generated source at all — so it has no entry in
+        // src/Schema/Generated and nothing else in the pipeline claims it.
+        // Unlisted here it would be classified "unrecognized hand-authored" by
+        // every teleframe:regenerate run (warned and left, by the W-04 policy in
+        // SchemaRegenerator::shipMigrations) and NO test would pin the fact that
+        // it is deliberate, so the next person to see the warning would have
+        // every reason to delete the file. Listing it here is what makes
+        // test_app_owned_migrations_present() assert its existence and
+        // test_curated_migrations_are_hand_authored() assert it carries no
+        // @generated marker.
+        '2026_10_02_000500_create_tf_ingest_clues_table.php',
     ];
 
     public function test_shipped_subset_count(): void

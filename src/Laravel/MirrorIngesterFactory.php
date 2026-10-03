@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Laravel;
 
+use Illuminate\Container\Container;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\ConnectionInterface;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use MeRezaRezaei\Teleframe\Ingest\MirrorResultIngester;
 use MeRezaRezaei\Teleframe\Ingest\MirrorResultPolicy;
@@ -22,6 +24,7 @@ use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorFactDecomposer;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorFactWriter;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorNestedSourceWalker;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver;
+use Psr\Log\LoggerInterface;
 use Psr\SimpleCache\CacheInterface;
 
 /**
@@ -74,74 +77,109 @@ final class MirrorIngesterFactory
             // would wrap nothing.
             $db = DB::connection();
 
-            // THE TRANSACTION BOUNDARY IS THE ENTRY, not write() and not the
-            // per-fact ingest. A single bus entry produces SEVERAL write()
-            // calls — ingestNestedSources() runs one per nested fact BEFORE the
-            // top-level ingest() runs another — so a per-fact boundary would
-            // leave a nested fact committed when the top-level write then
-            // throws. That half-written mirror is worse than the raise it
-            // replaces, because nothing reports it. Matches the live path's
-            // precedent at UpdateIngestor::ingest() (:189), which wraps the
-            // whole root ingest in DB::transaction for the same reason.
-            $db->transaction(static function () use ($update, $accountId, $db, $ingester, $catalog, $resolver, $decomposer, $writer, $walker): void {
-                $payload = self::unwrapUpdate($update);
+            // THE CLUE LEDGER IS ACCUMULATED OUTSIDE THE TRANSACTION AND WRITTEN
+            // AFTER IT — this is the whole of fix round 1/5 finding B2, and it is
+            // the opposite of what 714bfff1 did.
+            //
+            // 714bfff1 called recordClues() INSIDE the transaction, which
+            // committed the ledger with the rows or rolled it back with them.
+            // That is a defensible-looking choice with the wrong property: any
+            // fault that raises out of write() — a serialization failure, a
+            // dead connection, a disk error on the transaction's own COMMIT —
+            // rolls the transaction back, and the clue that would have EXPLAINED
+            // the rollback is destroyed by the same event. The ledger is only
+            // useful for writes that did not fully happen, and writing it
+            // inside the boundary made it a record of the writes that worked.
+            // The gate's ledger already survives rollback (IngestGateCommand
+            // records post-commit); the two surfaces disagreed about the property
+            // the migration's own docblock promises, and this line is where the
+            // bus path is brought into line.
+            //
+            // Hence: the closure only ACCUMULATES into this by-reference array,
+            // and the single write happens in the `finally` below. `finally`, not
+            // a plain statement after the call, because the raise this exists to
+            // survive IS the case: a plain statement after $db->transaction()
+            // would not run when the transaction threw, which is the only moment
+            // the ledger is worth having.
+            $clueReport = self::emptyClueReport();
 
-                $ctor = (string) ($payload['_'] ?? '');
-                $entry = $ctor === '' ? null : $catalog->tableForCtor($ctor);
+            try {
+                // THE TRANSACTION BOUNDARY IS THE ENTRY, not write() and not the
+                // per-fact ingest. A single bus entry produces SEVERAL write()
+                // calls — ingestNestedSources() runs one per nested fact BEFORE
+                // the top-level ingest() runs another — so a per-fact boundary
+                // would leave a nested fact committed when the top-level write
+                // then throws. That half-written mirror is worse than the raise it
+                // replaces, because nothing reports it. Matches the live path's
+                // precedent at UpdateIngestor::ingest(), which wraps the whole
+                // root ingest in DB::transaction for the same reason. WHAT THE
+                // BOUNDARY DOES NOT DO is carry the ledger: see above.
+                $db->transaction(static function () use ($update, $accountId, $db, $ingester, $catalog, $resolver, $decomposer, $writer, $walker, &$clueReport): void {
+                    $payload = self::unwrapUpdate($update);
 
-                // Declared NESTED SOURCES: tables the catalog says are filled from a
-                // field of another constructor, which top-level ctor routing can
-                // never reach. Collected and written BEFORE the top-level
-                // early-return, because an update carrying only a nested fact
-                // (`updateChannelParticipant` has no mirror table of its own) would
-                // otherwise be dropped whole. Its return is RECORDED, not
-                // discarded — see ingestNestedSources() for why that used to be
-                // a silent loss of the whole clue ledger for nested facts.
-                self::recordClues(
-                    $db,
-                    $accountId,
-                    self::ingestNestedSources(
-                        $writer,
-                        $decomposer,
+                    $ctor = (string) ($payload['_'] ?? '');
+                    $entry = $ctor === '' ? null : $catalog->tableForCtor($ctor);
+
+                    // Declared NESTED SOURCES: tables the catalog says are filled from a
+                    // field of another constructor, which top-level ctor routing can
+                    // never reach. Collected and written BEFORE the top-level
+                    // early-return, because an update carrying only a nested fact
+                    // (`updateChannelParticipant` has no mirror table of its own) would
+                    // otherwise be dropped whole. Its return is ACCUMULATED, not
+                    // discarded — see ingestNestedSources() for why that used to be
+                    // a silent loss of the whole clue ledger for nested facts.
+                    $clueReport = self::mergeClueReports(
+                        $clueReport,
+                        self::ingestNestedSources(
+                            $writer,
+                            $decomposer,
+                            $db,
+                            $accountId,
+                            $walker->collect($update),
+                        ),
+                    );
+
+                    if ($entry === null) {
+                        return; // no mirror table for this constructor — nothing to store
+                    }
+
+                    $modelClass = self::modelClassFor($entry->tfName);
+                    $table = $resolver->resolveAll([$entry->tfName])[0];
+
+                    // The result IS ACCUMULATED. This call used to discard it,
+                    // which dropped all four clue buckets of every bus update on
+                    // the floor: the mirror had no record, anywhere, of a fact it
+                    // could not place.
+                    $clueReport = self::mergeClueReports($clueReport, $ingester->ingest(
                         $db,
                         $accountId,
-                        $walker->collect($update),
-                    ),
-                );
+                        $payload,
+                        $entry->tfName,
+                        static function (array $payload) use ($modelClass, $accountId, $table) {
+                            unset($payload['_']); // ctor marker is not a column
+                            $payload['account_id'] = $accountId;
 
-                if ($entry === null) {
-                    return; // no mirror table for this constructor — nothing to store
-                }
+                            // Peer fields arrive on the wire as a single object
+                            // (peerChannel#channel_id …); the model stores the canonical
+                            // _type/_id halves. Expand so the hydrated model — the
+                            // verbatim's query surface — carries the same peer shape
+                            // the mirror rows do. Missing/unresolvable peers are left
+                            // unset (the decomposer already surfaced the clue).
+                            $payload = self::expandPeers($payload, $table->peerColumns);
 
-                $modelClass = self::modelClassFor($entry->tfName);
-                $table = $resolver->resolveAll([$entry->tfName])[0];
-
-                // The result IS ASSIGNED. This call used to discard it, which
-                // dropped all four clue buckets of every bus update on the floor:
-                // the mirror had no record, anywhere, of a fact it could not
-                // place. Written to tf_ingest_clues on the SAME connection, so
-                // the ledger commits or rolls back with the rows it describes.
-                self::recordClues($db, $accountId, $ingester->ingest(
-                    $db,
-                    $accountId,
-                    $payload,
-                    $entry->tfName,
-                    static function (array $payload) use ($modelClass, $accountId, $table) {
-                        unset($payload['_']); // ctor marker is not a column
-                        $payload['account_id'] = $accountId;
-
-                        // Peer fields arrive on the wire as a single object
-                        // (peerChannel#channel_id …); the model stores the canonical
-                        // _type/_id halves. Expand so the hydrated model — the
-                        // verbatim's query surface — carries the same peer shape
-                        // the mirror rows do. Missing/unresolvable peers are left
-                        // unset (the decomposer already surfaced the clue).
-                        $payload = self::expandPeers($payload, $table->peerColumns);
-
-                        return (new $modelClass)->forceFill($payload);
-                    },
-                ));
-            });
+                            return (new $modelClass)->forceFill($payload);
+                        },
+                    ));
+                });
+            } finally {
+                // OUTSIDE the transaction, in a finally, on the SAME connection as
+                // the rows. Same connection because a clue filed under one tenant's
+                // connection and written on another's is a clue about the wrong
+                // database; outside the transaction because see above. Non-fatal by
+                // construction (recordClues swallows its own faults), so a host
+                // whose migration predates the ledger still ingests.
+                self::recordClues($db, $accountId, $clueReport);
+            }
         };
     }
 
@@ -400,11 +438,30 @@ final class MirrorIngesterFactory
     /**
      * Append every clue of an ingest report to `tf_ingest_clues`.
      *
-     * The ledger write goes through the SAME connection as the rows it
-     * describes, so it commits with them or rolls back with them — a clue that
-     * survived a rolled-back mirror write would describe rows that do not exist.
-     * A table that is not migrated yet is swallowed: the ledger is bookkeeping,
-     * and a host whose migration predates it must still ingest.
+     * ## WHERE THIS RUNS, AND WHY THAT IS THE POINT (fix round 1/5, B2)
+     *
+     * The callers write the ledger AFTER the rows' transaction has returned or
+     * thrown — never inside it. The earlier arrangement, which recorded inside
+     * the transaction, guaranteed that a clue could not outlive a rolled-back
+     * write, and that guarantee was worthless: the clue that names a fault is
+     * raised BY the write, so a rollback destroyed the explanation along with
+     * the rows. A ledger whose entire subject is "what failed to store" must
+     * survive the failure. `IngestGateCommand` has always recorded post-commit;
+     * this makes the bus path agree with it rather than disagree about the
+     * property the migration's docblock promises.
+     *
+     * Two consequences, both deliberate:
+     *
+     *  - THE ROWS MAY NOT EXIST. A recorded clue can describe a transaction that
+     *    rolled back whole. That is not a defect in the ledger, it is the only
+     *    interesting thing it can say, and `inserted` is what distinguishes the
+     *    two cases: a clue beside `inserted > 0` is a per-row degradation, a clue
+     *    beside a rolled-back entry is the reason the entry is missing.
+     *  - THE WRITE MAY BE IMPOSSIBLE. When the rollback left the connection
+     *    unusable (Postgres leaves a session in an aborted state until ROLLBACK,
+     *    and a dead connection stays dead), the insert below fails too. That is
+     *    why this method is non-fatal and why its failures are now LOGGED rather
+     *    than swallowed (fix round 1/5, B4).
      *
      * @param  array<string, mixed>  $report
      */
@@ -416,9 +473,104 @@ final class MirrorIngesterFactory
 
         try {
             TfIngestClue::recordReport($db, $report, $accountId);
-        } catch (\Throwable) {
-            // Never fatal: losing the ledger must not stop the mirror.
+        } catch (QueryException|\PDOException $e) {
+            // Never fatal: losing the ledger must not stop the mirror. But NOT
+            // SILENT either — 714bfff1 caught `\Throwable` with an empty body,
+            // which is the same hole this file exists to close: a host that never
+            // ran the migration got no ledger AND no log line, so it was
+            // byte-for-byte the pre-task state with nothing reporting it. Narrowed
+            // to the two database exception types because those are the only
+            // faults a missing/unmigrated table raises, and a TypeError or a
+            // bad-argument fault inside recordReport() is a REAL bug that must
+            // not be laundered into "the ledger is best-effort".
+            self::logger()?->warning('teleframe: the ingest clue ledger could not be written', [
+                'account_id' => $accountId,
+                'exception' => $e::class,
+                'message' => $e->getMessage(),
+            ]);
         }
+    }
+
+    /**
+     * The PSR-3 seam, resolved the way the rest of the provider does
+     * (`$app->make(LoggerInterface::class)`), but WITHOUT the container being a
+     * hard dependency of this static helper.
+     *
+     * (`TeleframeServiceProvider`) binds `LoggerInterface` to a resolved logger
+     * (or a NullLogger when the host configured none), so a Laravel host always
+     * has one; `MirrorIngesterFactory` is also reachable from plain-PHP paths
+     * with no application at all, which is why this is a `bound()` check and not
+     * an unconditional `make()`. (`Container::getInstance()` instantiates an empty
+     * container when none exists; that is inert here — `bound()` on it is false,
+     * so the answer is `null` — and the method is only reached from a real ingest,
+     * which needs `DB::` and therefore a real application.) MEMOISED so the
+     * container is consulted once per process rather than once per failed ledger
+     * write.
+     */
+    private static function logger(): ?LoggerInterface
+    {
+        static $resolved = false;
+        static $logger = null;
+
+        if ($resolved) {
+            return $logger;
+        }
+
+        $resolved = true;
+        $container = Container::getInstance();
+
+        if ($container->bound(LoggerInterface::class)) {
+            // No instanceof re-check: `bound()` plus the interface-typed `make()`
+            // is the whole contract, and a container that lies about what it has
+            // bound would be a host defect that should surface, not be smoothed
+            // over by a cast.
+            $logger = $container->make(LoggerInterface::class);
+        }
+
+        return $logger;
+    }
+
+    /**
+     * The empty four-bucket accumulator a bus entry starts from.
+     *
+     * @return array{inserted: int, clues: list<string>, fkClues: list<string>, unmappedClues: list<string>, valueClues: list<string>}
+     */
+    private static function emptyClueReport(): array
+    {
+        return ['inserted' => 0, 'clues' => [], 'fkClues' => [], 'unmappedClues' => [], 'valueClues' => []];
+    }
+
+    /**
+     * Fold one ingest report into the running accumulator, BUCKET BY BUCKET over
+     * the whole bucket list rather than naming keys.
+     *
+     * The point is that this class cannot forget a bucket: `inserted` sums and
+     * every entry of `TfIngestClue::buckets()` is concatenated, so a new bucket
+     * added to the model is folded in here without anyone remembering to edit
+     * this method. The bug being repaired was four times over a hand-written
+     * `array_merge()` of named keys, each one a place to forget the next.
+     *
+     * @param  array<string, mixed>  $into
+     * @param  array<string, mixed>  $report
+     * @return array<string, mixed>
+     */
+    private static function mergeClueReports(array $into, array $report): array
+    {
+        $into['inserted'] = (int) ($into['inserted'] ?? 0) + (int) ($report['inserted'] ?? 0);
+
+        foreach (TfIngestClue::buckets() as $bucket) {
+            $add = $report[$bucket] ?? [];
+
+            if (! is_array($add) || $add === []) {
+                continue;
+            }
+
+            /** @var list<string> $existing */
+            $existing = is_array($into[$bucket] ?? null) ? $into[$bucket] : [];
+            $into[$bucket] = [...$existing, ...array_values(array_filter($add, 'is_string'))];
+        }
+
+        return $into;
     }
 
     /**

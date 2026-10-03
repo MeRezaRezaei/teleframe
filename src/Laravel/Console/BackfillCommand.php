@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Laravel\Console;
 
 use Illuminate\Console\Command;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
 use MeRezaRezaei\Teleframe\Backfill\BackfillWorker;
 use MeRezaRezaei\Teleframe\Backfill\CursorStoreContract;
 use MeRezaRezaei\Teleframe\Backfill\DialogDiscovery;
@@ -14,6 +16,7 @@ use MeRezaRezaei\Teleframe\Core\Exceptions\Rpc\FloodWaitException;
 use MeRezaRezaei\Teleframe\Core\Services\UserAccountScope;
 use MeRezaRezaei\Teleframe\Core\Types\InputUser;
 use MeRezaRezaei\Teleframe\Laravel\MirrorIngesterFactory;
+use MeRezaRezaei\Teleframe\Laravel\Models\TfIngestClue;
 use RuntimeException;
 use Throwable;
 
@@ -937,6 +940,50 @@ final class BackfillCommand extends Command
      * this file. A failure is reported and the crawl proceeds: an auxiliary
      * profile fetch must not take the history down with it.
      */
+    /**
+     * Persist every clue of a mirror result/page report to `tf_ingest_clues`.
+     *
+     * ## WHY THIS IS HERE (fix round 1/5 finding B1)
+     *
+     * Three sites in this file — `mirrorAccountProfile()`,
+     * `mirrorAccountCollections()` and the `dialogsPagePersister()` closure —
+     * each read `fkClues`, `unmappedClues` and `valueClues` off a mirror write
+     * and did NOTHING BUT `warn()` them. That is a print, not a record: the run
+     * that printed them is over, and a coverage gap nobody was watching the
+     * terminal for at that moment is gone for good.
+     *
+     * The backfill is the WORST place for that, because it is where the volume
+     * is: a discovery run places thousands of facts across hundreds of pages and
+     * every page that could not place a fact left no trace outside one scrolled
+     * terminal buffer. So this path wrote the most rows and accounted for the
+     * fewest of them. The three sites above now call this, and the whole report
+     * is handed over WHOLE rather than one bucket at a time — a caller that
+     * persisted only the bucket it happened to print is the exact defect, so the
+     * API is shaped to make it unrepeatable.
+     *
+     * NON-FATAL BY DESIGN, like `MirrorIngesterFactory::recordClues()`. A host
+     * that has not run the new migration must still be able to crawl history; a
+     * ledger that takes the crawl down with it is a worse outage than the gap it
+     * documents. The failure is surfaced as a command warning rather than
+     * swallowed, so the host learns its ledger is not working — and the two
+     * surfaces now behave the same way, which they did not before this call.
+     *
+     * @param  array<string, mixed>  $report
+     */
+    private function recordClues(int $accountId, array $report): void
+    {
+        try {
+            TfIngestClue::recordReport(DB::connection(), $report, $accountId);
+        } catch (QueryException $e) {
+            $this->components->warn(sprintf(
+                'the ingest clue ledger could not be written for account=%d (%s) — the mirror continues, '
+                .'but this run\'s coverage gaps are NOT recorded',
+                $accountId,
+                $e->getMessage(),
+            ));
+        }
+    }
+
     private function mirrorAccountProfile(int $accountId, UserAccountScope $scope): void
     {
         $mirror = MirrorIngesterFactory::buildResultMirror();
@@ -971,6 +1018,8 @@ final class BackfillCommand extends Command
         foreach ($written['valueClues'] as $clue) {
             $this->components->warn("mirror value clue: {$clue}");
         }
+
+        $this->recordClues($accountId, $written);
     }
 
     /**
@@ -1068,6 +1117,8 @@ final class BackfillCommand extends Command
             foreach ($written['valueClues'] as $clue) {
                 $this->components->warn("mirror value clue: {$clue}");
             }
+
+            $this->recordClues($accountId, $written);
         }
     }
 
@@ -1362,6 +1413,8 @@ final class BackfillCommand extends Command
             foreach ($written['valueClues'] as $clue) {
                 $this->components->warn("mirror value clue: {$clue}");
             }
+
+            $this->recordClues($accountId, $written);
         };
     }
 

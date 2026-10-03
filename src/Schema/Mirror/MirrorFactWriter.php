@@ -319,27 +319,39 @@ final class MirrorFactWriter
      *     valueClues: list<string>,
      * }
      *
-     * ## `valueClues` is a NEW fourth key, and four callers must forward it
+     * ## `valueClues` must be forwarded by every hop, and every hop now is
      *
      * Adding a key is safe — every reader in the repo indexes this array BY KEY
      * (`$written['fkClues']`), there is no strict destructuring and no whole-array
-     * identity assertion anywhere, so nothing breaks. But four layers REBUILD a
-     * narrower array rather than forwarding, and each of them will silently DROP
-     * `valueClues` until it is taught the key. They are:
+     * identity assertion anywhere, so nothing breaks. The risk is the opposite:
+     * a layer that REBUILDS a narrower array rather than forwarding this one
+     * silently DROPS `valueClues`, and the fault it names then disappears at
+     * exactly the boundary that was supposed to report it.
      *
-     *   - `src/Teleframe/Ingest/MirrorResultIngester.php:99`   (returns 3 keys)
-     *   - `src/Teleframe/Ingest/MirrorUpdateIngester.php:78-79`
-     *   - `src/Teleframe/Ingest/MirrorChunkSync.php:69-70`
-     *   - `src/Laravel/MirrorIngesterFactory.php:250-255`      (and `:245` for
-     *     the not-admitted early return)
+     * As of 2026-10-02 the last of those hops is closed, so the standing rule
+     * is no longer a to-do list but the reason the ledger exists. Measured, not
+     * assumed: the four layers listed here have all been repaired, each naming
+     * `valueClues` in its own rebuilt array —
      *
-     * which is why the operator-visible surfaces that read those two commands'
-     * output — `Console/IngestGateCommand.php:106-124` and
-     * `Console/BackfillCommand.php:766/856/1136` — print nothing for a
-     * value-clue until they do. Until then a degraded row is still visible as a
-     * LOWER `inserted`, which is the honest signal, but not yet as a named
-     * reason. Those four files were owned elsewhere at the time this key was
-     * added; the ledger is only as good as the last hop that forwards it.
+     *   - `src/Teleframe/Ingest/MirrorResultIngester.php` — returns 4 keys
+     *   - `src/Teleframe/Ingest/MirrorUpdateIngester.php` — returns 4 buckets
+     *   - `src/Teleframe/Ingest/MirrorChunkSync.php` — carries `valueClues`
+     *   - `src/Laravel/MirrorIngesterFactory.php` — `buildResultMirror()` names
+     *     the key in BOTH arms (the mirrored arm and the not-admitted early
+     *     return), so the two branches share one shape
+     *
+     * and both operator-visible surfaces that read those commands' output now
+     * print the reason under its own label AND persist it:
+     * `Console/IngestGateCommand.php` fails the run on any non-empty bucket,
+     * and `Console/BackfillCommand.php` appends every bucket to
+     * `tf_ingest_clues`. `tests/Console/ValueClueReachesOperatorOutputTest`
+     * pins the trip to the terminal; `tests/Console/BackfillCommandCluePersistenceTest`
+     * pins the trip to the ledger.
+     *
+     * THE RULE FOR THE NEXT HOP: rebuild the array with all four bucket keys or
+     * forward this one whole. `TfIngestClue::recordReport()` takes a report
+     * WHOLE for the same reason — it is the only shape from which "I only knew
+     * about the bucket I happened to handle" is not expressible.
      */
     public function write(ConnectionInterface $db, array $rows): array
     {

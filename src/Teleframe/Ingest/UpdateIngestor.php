@@ -469,6 +469,21 @@ final class UpdateIngestor
         foreach ($written['unmappedClues'] as $clue) {
             $this->clue($clue);
         }
+
+        // THE FOURTH BUCKET, and the one this method dropped: the two loops
+        // above ended the forwarding chain, so a value fault on a CHILD row —
+        // "the value does not fit the column the DDL gives it" (MySQL
+        // 1265/1364/1366/1406, Postgres 22001) — was computed by the writer,
+        // carried back across the public `Teleframe::ingest()` seam, and then
+        // thrown away with nobody left to report it. On the public path that is
+        // the same anonymity as no ledger at all: the row is simply absent from
+        // the mirror and no log line says why. Its own loop, its own
+        // `clue()` call, and nothing folded into the FK list — a value fault is
+        // a column-shape fault, and filing it under the relationship axis sends
+        // the reader to the wrong graph.
+        foreach ($written['valueClues'] as $clue) {
+            $this->clue($clue);
+        }
     }
 
     /**

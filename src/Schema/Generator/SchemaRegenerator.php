@@ -178,6 +178,16 @@ final class SchemaRegenerator
         '2026_09_14_000000_add_user_id_to_telegram_accounts_table.php',
         '2026_09_14_000001_create_tg_update_routing_table.php',
         '2026_09_22_000100_create_tf_accounts_table.php',
+        // W-04 finding e again, on the mirror's coverage ledger
+        // (2026_10_02_000500). Hand-authored LOCAL/APP state with no generated
+        // source, so the classify loop at shipMigrations() falls through to the
+        // "unrecognized hand-authored" arm for it unless it is allow-listed
+        // here: every teleframe:regenerate would then warn
+        // "leaving unrecognized hand-authored migration in place" about a file
+        // that is intentional. Registered in the same commit as its test-side
+        // mirror, ShipDialGoldenTest::APP_OWNED_MIGRATIONS, which is the half
+        // that pins it as deliberate rather than merely spared.
+        '2026_10_02_000500_create_tf_ingest_clues_table.php',
     ];
 
     /** Substring of CodeWriter::BANNER ('// GENERATED — do not edit; run
