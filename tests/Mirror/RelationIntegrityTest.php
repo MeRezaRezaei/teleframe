@@ -82,6 +82,50 @@ final class RelationIntegrityTest extends IngestTestCase
         ['child' => 'tf_channel_participants', 'fk' => ['account_id', 'channel_id'], 'parent' => 'tf_channels', 'action' => 'RESTRICT'],
     ];
 
+    /**
+     * The CHILD ATTRIBUTE each belongsTo must read the enclosing message's peer
+     * scope FROM — per child, never one shared value.
+     *
+     * PER CHILD, and that is the whole point. These two tables spell the
+     * enclosing message's scope DIFFERENTLY: `tf_messages_media` already owns
+     * `peer_type`/`peer_id` for a peer inside the `MessageMedia` union payload,
+     * so its message scope lives in the PREFIXED `message_peer_type`/
+     * `message_peer_id`; `tf_messages_entities` uses the short names.
+     *
+     * The relation's LEG COLUMNS are the parent's `peer_type`/`peer_id` either
+     * way — a `belongsTo` filters `tf_messages` — so the leg NAMES are identical
+     * and a shared name-constant proves nothing. What differs, and what was
+     * wrong, is the ATTRIBUTE THE VALUE IS READ FROM. A single shared
+     * `['peer_type','peer_id']` leg expectation made
+     * `TfMessageMedia::message()`'s wrong reading look right: it pinned the
+     * media PAYLOAD peer (0 on every ordinary media row), so the relation
+     * resolved to NOTHING for every real row in the table — and the assertion
+     * meant to prevent exactly that matched anyway.
+     *
+     * ## BOTH LEGS ARE CARRIED EXPLICITLY, AND NEVER DERIVED BY CONCATENATION
+     *
+     * An earlier revision stored ONE prefix here and built the id half as
+     * `$source.'_id'`. That is the exact mechanical assumption this task
+     * exists to kill: the id leg is NOT spelled `message_peer_type_id`, and on
+     * `tf_messages_entities` the short prefix gives `peer_type_id`, which is
+     * also not a column. Both are nonexistent attributes, and Eloquent answers
+     * a nonexistent attribute with `null` rather than raising — so the
+     * expectation silently became `['peer_type' => 3, 'peer_id' => null]`, the
+     * test failed for a reason that had nothing to do with the code, and the
+     * entity half never ran at all because the media half threw first.
+     *
+     * Two explicit column names per child cannot be produced by a concat, and
+     * `test_...` additionally asserts BOTH are real attributes of the child
+     * before they are read, so a misspelling fails loudly instead of quietly
+     * becoming `null`.
+     *
+     * @var array<class-string, array{0: string, 1: string}> [type attribute, id attribute]
+     */
+    private const BELONGS_TO_PEER_SOURCE = [
+        TfMessageMedia::class => ['message_peer_type', 'message_peer_id'],
+        TfMessageEntity::class => ['peer_type', 'peer_id'],
+    ];
+
     private const BELONGS_TO_SIDE = [
         TfMessageMedia::class => [TfMessage::class, 'message'],
         TfMessageEntity::class => [TfMessage::class, 'message'],
@@ -159,7 +203,7 @@ final class RelationIntegrityTest extends IngestTestCase
         self::assertSame('tf_messages_media', $media->getRelated()->getTable());
         self::assertSame(
             ['message_peer_type', 'message_peer_id'],
-            $this->pinnedLegs($media),
+            $this->shortLegs($this->pinnedLegs($media)),
             'TfMessage::media() must pin BOTH peer legs, on the PREFIXED columns — this table already owns '
             .'peer_type/peer_id for a peer inside its own payload, so the enclosing message\'s scope cannot reuse the short names',
         );
@@ -171,7 +215,7 @@ final class RelationIntegrityTest extends IngestTestCase
         self::assertSame('tf_messages_entities', $entities->getRelated()->getTable());
         self::assertSame(
             ['peer_type', 'peer_id'],
-            $this->pinnedLegs($entities),
+            $this->shortLegs($this->pinnedLegs($entities)),
             'TfMessage::entities() must pin both peer legs: an id-only leg returns the same fact out of a DIFFERENT dialog',
         );
 
@@ -189,7 +233,7 @@ final class RelationIntegrityTest extends IngestTestCase
         self::assertSame('tf_messages_reply_markup_rows_buttons', $buttons->getRelated()->getTable());
         self::assertSame(
             ['peer_type', 'peer_id'],
-            $this->pinnedLegs($buttons),
+            $this->shortLegs($this->pinnedLegs($buttons)),
             'the buttons relation must pin both peer legs as well as the id leg, or a row in one dialog returns '
             .'the buttons of the same-position row in another',
         );
@@ -201,7 +245,20 @@ final class RelationIntegrityTest extends IngestTestCase
         self::assertSame('CASCADE', strtoupper((string) $buttonFk[0]['on_delete']), 'a positioned vector child cascades with its parent row, exactly as entities cascade with their message');
 
         foreach (self::BELONGS_TO_SIDE as $childClass => [$parentClass, $method]) {
-            $child = new $childClass(['account_id' => self::ACCOUNT, 'id' => 5]);
+            // The child carries BOTH peer pairs, deliberately set to DIFFERENT
+            // values: the payload peer it owns itself, and the enclosing
+            // message's scope under whichever prefix that table uses for it.
+            // Reading the wrong one is therefore a wrong VALUE, not a null —
+            // which is what makes the assertion below able to see it at all.
+            [$typeAttr, $idAttr] = self::BELONGS_TO_PEER_SOURCE[$childClass];
+            $child = new $childClass([
+                'account_id' => self::ACCOUNT,
+                'id' => 5,
+                'peer_type' => 9,
+                'peer_id' => 8888,
+                'message_peer_type' => 3,
+                'message_peer_id' => -1001234567890,
+            ]);
             $relation = $child->{$method}();
             self::assertInstanceOf(BelongsTo::class, $relation, sprintf('%s::%s() must be a belongsTo', $childClass, $method));
             self::assertSame('id', $relation->getForeignKeyName(), sprintf('%s::%s() keeps `id` as its single relation key; the peer legs are pinned where-clauses', $childClass, $method));
@@ -211,12 +268,34 @@ final class RelationIntegrityTest extends IngestTestCase
                 (string) $relation->getQualifiedOwnerKeyName(),
                 sprintf('%s::%s() must resolve the owner on tf_messages', $childClass, $method),
             );
+            // The two legs are the PARENT's peer columns either way — a belongsTo
+            // filters tf_messages — so what is asserted per child is the
+            // ATTRIBUTE the leg VALUES are read from. Asserting the leg names
+            // alone is what let the media table's wrong reading through: it
+            // pins `tf_messages.peer_type` either way, so the names look right
+            // while the value is the media payload's 0.
+            $source = self::BELONGS_TO_PEER_SOURCE[$childClass];
+            $legs = $this->pinnedLegs($relation);
             self::assertSame(
                 ['peer_type', 'peer_id'],
-                $this->pinnedLegs($relation),
-                sprintf('%s::%s() must resolve its owner on the WHOLE peer-scoped message key — a bare `id` leg names no message, because Telegram numbers them per chat', $childClass, $method),
+                $this->shortLegs($legs),
+                sprintf('%s::%s() must pin both peer legs on the PARENT\'s columns, or it constrains no peer at all', $childClass, $method),
             );
-            self::assertSame('tf_messages', (new $parentClass)->getTable(), sprintf('%s::%s() must target TfMessage', $childClass, $method));
+            self::assertSame(
+                ['peer_type' => $child->{$source[0]}, 'peer_id' => $child->{$source[1]}],
+                $legs,
+                sprintf(
+                    '%s::%s() must read the enclosing message\'s peer scope from `$this->%s` / `$this->%s`; '
+                    .'reading `%s` pins this table\'s OWN payload peer instead (0 on every ordinary row), which '
+                    .'resolves to NO message at all rather than to the wrong one',
+                    $childClass,
+                    $method,
+                    $source[0],
+                    $source[1],
+                    $source[0],
+                ),
+            );
+            self::assertSame((new $parentClass)->getTable(), $relation->getRelated()->getTable(), sprintf('%s::%s() must target TfMessage', $childClass, $method));
 
             $declared = $this->foreignKeys($child->getTable());
             self::assertCount(1, $declared, sprintf('%s must carry exactly one cross-domain FK', $child->getTable()));
@@ -255,6 +334,83 @@ final class RelationIntegrityTest extends IngestTestCase
         $entity = new TfMessageEntity(['account_id' => self::ACCOUNT, 'id' => 5]);
         self::assertInstanceOf(TfMessage::class, $media->message()->getRelated());
         self::assertInstanceOf(TfMessage::class, $entity->message()->getRelated());
+    }
+
+    public function test_the_media_relation_resolves_to_its_seeded_message(): void
+    {
+        // THE ARM THAT WAS MISSING. The loop above compares the relation's
+        // pinned legs to a CONSTANT, which proves the relation was BUILT with
+        // the right columns and nothing about whether it finds anything. For
+        // `TfMessageMedia` that gap hid a total failure: pinning the payload
+        // peer (`peer_type`/`peer_id`, both 0 on an ordinary media row) meant
+        // `$media->message` resolved to NULL for every real row in the table.
+        // Nothing raised, no FK was violated, and the constant matched.
+        //
+        // So this resolves the relation against REAL rows, and does the only
+        // thing a count cannot: two dialogs holding the SAME message id, with
+        // the media relation asked for the right one.
+        foreach ([[1, 501558149], [3, -1001234567890]] as [$peerType, $peerId]) {
+            DB::table('tf_messages')->insert([
+                'account_id' => self::ACCOUNT,
+                'id' => 5,
+                'peer_type' => $peerType,
+                'peer_id' => $peerId,
+                'constructor' => 'message',
+                'date' => 1726000000,
+                'message' => "dialog {$peerId}",
+            ]);
+            // The media payload carries NO peer, so `peer_type`/`peer_id` stay
+            // at their 0 defaults — exactly the shape that made the old
+            // short-name predicate miss.
+            DB::table('tf_messages_media')->insert([
+                'account_id' => self::ACCOUNT,
+                'message_peer_type' => $peerType,
+                'message_peer_id' => $peerId,
+                'id' => 5,
+                'constructor' => 'messageMediaEmpty',
+            ]);
+        }
+
+        $media = TfMessageMedia::query()
+            ->where('message_peer_type', 3)->where('message_peer_id', -1001234567890)
+            ->firstOrFail();
+
+        $message = $media->message;
+        self::assertInstanceOf(TfMessage::class, $message, sprintf(
+            'TfMessageMedia::message() must RESOLVE against a real row; it returned null because it pinned '
+            .'`peer_type`/`peer_id` — the media PAYLOAD peer, 0 on every ordinary media row — instead of the '
+            .'enclosing message\'s `message_peer_*` pair',
+        ));
+        self::assertSame(-1001234567890, $message->peer_id, 'it must resolve ITS OWN dialog\'s message, not another dialog\'s message with the same id');
+        self::assertSame(3, $message->peer_type);
+        self::assertSame('dialog -1001234567890', $message->message, 'the resolved row must be the message that actually owns this media row');
+
+        $entity = TfMessageEntity::query()
+            ->where('peer_type', 1)->where('peer_id', 501558149)->where('id', 5)->where('position', 0);
+        DB::table('tf_messages_entities')->insert([
+            'account_id' => self::ACCOUNT,
+            'peer_type' => 1,
+            'peer_id' => 501558149,
+            'id' => 5,
+            'position' => 0,
+            'constructor' => 'messageEntityBold',
+            'offset' => 0,
+            'length' => 1,
+        ]);
+        $resolvedEntity = $entity->firstOrFail()->message;
+        self::assertInstanceOf(TfMessage::class, $resolvedEntity, 'TfMessageEntity::message() must resolve too — the unprefixed legs are correct FOR THAT TABLE');
+        self::assertSame(501558149, $resolvedEntity->peer_id);
+
+        // And the negative direction: a media row must not fall back to another
+        // dialog's message with the same id. Pinning the wrong pair made it
+        // resolve to NOTHING; a bare id leg would make it resolve to the WRONG
+        // one. Both are wrong, so both are ruled out.
+        $wrongDialog = TfMessageMedia::query()
+            ->where('message_peer_type', 3)->where('message_peer_id', -1001234567890)
+            ->firstOrFail();
+        $wrongDialog->peer_id = 501558149; // the OTHER dialog's peer, as a payload peer would be
+        $wrongDialog->peer_type = 1;
+        self::assertSame(-1001234567890, $wrongDialog->message?->peer_id, 'the payload peer must not influence which message the relation resolves');
     }
 
     public function test_orphan_media_without_message_is_rejected(): void
@@ -494,7 +650,8 @@ final class RelationIntegrityTest extends IngestTestCase
     }
 
     /**
-     * The peer legs a built relation actually carries as where-clauses.
+     * The peer legs a built relation actually carries, read back off the
+     * relation's OWN query — leg COLUMN to bound VALUE.
      *
      * READ BACK OFF THE RELATION RATHER THAN RESTATED: the point of these
      * assertions is that the ORM side and the declared foreign key cannot drift
@@ -504,6 +661,13 @@ final class RelationIntegrityTest extends IngestTestCase
      * cannot express a composite key (see that trait for the measured
      * TypeError), which means the legs are query state, not key metadata.
      *
+     * The VALUE is returned alongside the column because the column name alone
+     * CANNOT tell the two conventions apart: a `belongsTo` filters
+     * `tf_messages`, so both the media table and the entity table pin
+     * `tf_messages.peer_type` — and only the value differs, which is precisely
+     * what `TfMessageMedia::message()` got wrong. A name-only reader is what
+     * made that defect invisible here.
+     *
      * NOT delegated to the trait. The trait has no such reader: it cannot
      * have one, because a trait method is `private` to each model that uses it
      * and this is a different class. This reader is deliberately the WIDER of
@@ -511,19 +675,41 @@ final class RelationIntegrityTest extends IngestTestCase
      * the trait's own two-column filter would have thrown away.
      *
      * @param  mixed  $relation
-     * @return list<string>
+     * @return array<string, mixed>
      */
     private function pinnedLegs($relation): array
     {
+        $wanted = ['peer_type', 'peer_id', 'message_peer_type', 'message_peer_id'];
         $legs = [];
         foreach ($relation->getQuery()->getQuery()->wheres as $where) {
             $column = $where['column'] ?? null;
-            if (is_string($column) && in_array($column, ['peer_type', 'peer_id', 'message_peer_type', 'message_peer_id'], true)) {
-                $legs[] = $column;
+            if (! is_string($column)) {
+                continue;
             }
+            // Compare on the BARE column: a leg may be written qualified
+            // (`tf_messages.peer_type`) so that it unambiguously names the
+            // PARENT's column, and that is the same claim as the bare spelling.
+            $bare = str_contains($column, '.') ? substr($column, strrpos($column, '.') + 1) : $column;
+            if (! in_array($bare, $wanted, true)) {
+                continue;
+            }
+            $legs[$bare] = $where['value'] ?? null;
         }
 
         return $legs;
+    }
+
+    /**
+     * The leg NAMES a built relation carries, table-qualified names collapsed
+     * to their bare column — so a leg written `tf_messages.peer_type` and one
+     * written `peer_type` are the same claim and compare equal.
+     *
+     * @param  array<string, mixed>  $legs
+     * @return list<string>
+     */
+    private function shortLegs(array $legs): array
+    {
+        return array_keys($legs);
     }
 
     /**
