@@ -46,9 +46,14 @@ final class SafeDelete
      *    then be a data-cleanup migration — strictly more dangerous than the
      *    silent orphan this goal removes.
      *  - `tf_message_search` cannot carry the FK at all: it is keyed
-     *    (account_id, token, id) with a 255-char indexed token, and its
-     *    purge is already owned by MessageSearchIndexer::forget(). A cascade
-     *    is not available for the one child that search actually reads.
+     *    (account_id, token, peer_type, peer_id, id) with a 255-char indexed
+     *    token — token IMMEDIATELY after account_id and NOT after the peer legs,
+     *    deliberately, so the prefix range scan stays contiguous
+     *    (2026_09_29_000300_create_tf_message_search_table.php:123; the plan
+     *    measurement and its pin are in TfMessageSearch's class docblock) —
+     *    so the message's own peer-scoped key is not even a PREFIX of it, and
+     *    its purge is already owned by MessageSearchIndexer::forget(). A
+     *    cascade is not available for the one child that search actually reads.
      *  - The precedent for this exact shape already exists in this package:
      *    UpdateIngestor::deleteUpdateChildren() purges 17 `tf_updates_*`
      *    children with a PHP list, for the same reason.

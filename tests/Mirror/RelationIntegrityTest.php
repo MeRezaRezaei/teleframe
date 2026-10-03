@@ -115,9 +115,21 @@ final class RelationIntegrityTest extends IngestTestCase
      * entity half never ran at all because the media half threw first.
      *
      * Two explicit column names per child cannot be produced by a concat, and
-     * `test_...` additionally asserts BOTH are real attributes of the child
-     * before they are read, so a misspelling fails loudly instead of quietly
-     * becoming `null`.
+     * `test_model_relations_resolve_to_the_fk_pairs` additionally asserts BOTH
+     * are real attributes of the child before they are read — at the guard
+     * immediately after the child is constructed — so a misspelling fails
+     * loudly with "this attribute does not exist on this model" instead of
+     * quietly becoming `null` and turning the expectation below into a
+     * null-valued one.
+     *
+     * THE CORRECTION (2026-10-03, Task 2.2 fix round 2): that claim was FALSE
+     * until round 2. The paragraph above describes exactly the quiet-`null`
+     * failure this constant's shape was invented to prevent, and the guard that
+     * paragraph promised was never written — so the file asserted the absence
+     * of a guard it documented in detail, and the dead `[$typeAttr, $idAttr]`
+     * destructure at the old line 253 was its fossil: two variables assigned and
+     * never read, which is the shape a removed guard leaves behind. The hole is
+     * now closed for real.
      *
      * @var array<class-string, array{0: string, 1: string}> [type attribute, id attribute]
      */
@@ -250,6 +262,17 @@ final class RelationIntegrityTest extends IngestTestCase
             // message's scope under whichever prefix that table uses for it.
             // Reading the wrong one is therefore a wrong VALUE, not a null —
             // which is what makes the assertion below able to see it at all.
+            //
+            // THE GUARD THE CONSTANT'S DOCBLOCK PROMISED (Task 2.2 round 2):
+            // Eloquent answers a nonexistent attribute with `null` instead of
+            // raising, so a misspelling in BELONGS_TO_PEER_SOURCE would
+            // otherwise make `$child->{$idAttr}` null, the expectation below
+            // would compare `null` against the leg value, and the test would
+            // fail on a TYPO IN ITS OWN CONSTANT while saying nothing about the
+            // relation. That is precisely the defect this constant's two
+            // explicit names were written to kill, reintroduced one level up,
+            // and it is why these two variables used to be assigned and never
+            // read. They are read here now.
             [$typeAttr, $idAttr] = self::BELONGS_TO_PEER_SOURCE[$childClass];
             $child = new $childClass([
                 'account_id' => self::ACCOUNT,
@@ -259,6 +282,25 @@ final class RelationIntegrityTest extends IngestTestCase
                 'message_peer_type' => 3,
                 'message_peer_id' => -1001234567890,
             ]);
+
+            $childAttributes = $child->getAttributes();
+            foreach ([$typeAttr, $idAttr] as $sourceAttr) {
+                self::assertArrayHasKey(
+                    $sourceAttr,
+                    $childAttributes,
+                    sprintf(
+                        '%s::%s() reads the enclosing message\'s peer scope from `$this->%s`, so BELONGS_TO_PEER_SOURCE '
+                        .'names a REAL ATTRIBUTE of that model — and this model declares [%s]. A name that is not a real '
+                        .'attribute resolves to null instead of raising, which would make the expectation below compare '
+                        .'null against the leg value and report a failure that has nothing to do with the relation.',
+                        $childClass,
+                        $method,
+                        $sourceAttr,
+                        implode(', ', $childAttributes === [] ? ['<no attributes>'] : array_keys($childAttributes)),
+                    ),
+                );
+            }
+
             $relation = $child->{$method}();
             self::assertInstanceOf(BelongsTo::class, $relation, sprintf('%s::%s() must be a belongsTo', $childClass, $method));
             self::assertSame('id', $relation->getForeignKeyName(), sprintf('%s::%s() keeps `id` as its single relation key; the peer legs are pinned where-clauses', $childClass, $method));
@@ -274,7 +316,10 @@ final class RelationIntegrityTest extends IngestTestCase
             // alone is what let the media table's wrong reading through: it
             // pins `tf_messages.peer_type` either way, so the names look right
             // while the value is the media payload's 0.
-            $source = self::BELONGS_TO_PEER_SOURCE[$childClass];
+            //
+            // `$typeAttr`/`$idAttr` are the guarded destructure from above, used
+            // here directly: re-reading the constant into a third pair of names
+            // is what let the earlier destructure sit there unread.
             $legs = $this->pinnedLegs($relation);
             self::assertSame(
                 ['peer_type', 'peer_id'],
@@ -282,7 +327,7 @@ final class RelationIntegrityTest extends IngestTestCase
                 sprintf('%s::%s() must pin both peer legs on the PARENT\'s columns, or it constrains no peer at all', $childClass, $method),
             );
             self::assertSame(
-                ['peer_type' => $child->{$source[0]}, 'peer_id' => $child->{$source[1]}],
+                ['peer_type' => $child->{$typeAttr}, 'peer_id' => $child->{$idAttr}],
                 $legs,
                 sprintf(
                     '%s::%s() must read the enclosing message\'s peer scope from `$this->%s` / `$this->%s`; '
@@ -290,9 +335,9 @@ final class RelationIntegrityTest extends IngestTestCase
                     .'resolves to NO message at all rather than to the wrong one',
                     $childClass,
                     $method,
-                    $source[0],
-                    $source[1],
-                    $source[0],
+                    $typeAttr,
+                    $idAttr,
+                    $typeAttr,
                 ),
             );
             self::assertSame((new $parentClass)->getTable(), $relation->getRelated()->getTable(), sprintf('%s::%s() must target TfMessage', $childClass, $method));

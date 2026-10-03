@@ -62,7 +62,20 @@ final class TfMessageSearch extends TfMirrorModel
     /**
      * Eloquent key surrogate: the leading column of the real composite key.
      * A poor discriminator alone (many tokens per account) — see the class
-     * docblock; address rows by (account_id, token, id).
+     * docblock.
+     *
+     * ADDRESS ROWS BY THE WHOLE KEY, MEASURED FROM THE DDL:
+     * (account_id, token, peer_type, peer_id, id)
+     * (2026_09_29_000300_create_tf_message_search_table.php:123). The two
+     * earlier revisions of this comment said (account_id, token, id) and then
+     * (account_id, token, peer_id, id); both are wrong, and both were wrong in
+     * the direction that matters — they name a key the writer does NOT use, so
+     * a reader reasoning about which rows a delete or an upsert addresses
+     * reaches the wrong address. `token` sits immediately after `account_id`
+     * on purpose (the prefix range scan must stay contiguous), which is why the
+     * message's own peer-scoped key is NOT a prefix of this one; the writer
+     * addresses the peer-scoped slice through the separate
+     * `tf_message_search_message_idx` index, not through the primary key.
      */
     protected $primaryKey = 'account_id';
 

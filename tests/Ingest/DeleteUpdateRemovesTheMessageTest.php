@@ -55,7 +55,9 @@ use PHPUnit\Framework\TestCase;
  * src/Laravel/Migrations/2026_09_14_299999_create_tf_foreign_keys.php (the 3
  * declared FKs, of which 2 are message cascades);
  * src/Laravel/Migrations/2026_09_29_000300_create_tf_message_search_table.php
- * (tf_message_search, keyed (account_id, token, id)).
+ * (tf_message_search, keyed (account_id, token, peer_type, peer_id, id) — the
+ * token sits immediately after account_id on purpose, so the message's own
+ * peer-scoped key is not a prefix of the primary key).
  */
 final class DeleteUpdateRemovesTheMessageTest extends TestCase
 {
@@ -283,6 +285,136 @@ final class DeleteUpdateRemovesTheMessageTest extends TestCase
     }
 
     /**
+     * THE C1 CROSS-DIALOG SURVIVAL TEST. This is the one that was missing.
+     *
+     * `tf_messages_media` is the ONE `tf_messages*` table that does not spell
+     * the enclosing message's scope `peer_type`/`peer_id` — those two columns
+     * already carry a peer from INSIDE the `MessageMedia` union payload, so the
+     * message's own scope is the PREFIXED pair
+     * `message_peer_type`/`message_peer_id` (2026_09_14_200012:28-36). Round 1
+     * correctly removed it from `SafeDelete::MESSAGE_CHILD_TABLES` for exactly
+     * that reason, and left it deleted by one explicit prefixed-predicate call
+     * instead — but NOTHING PROVED IT. `grep` over every `tf_messages_media`
+     * seed in this repo: the payload peer sits at 0 on all of them. And every
+     * test in this class seeded ONE dialog, so the wrong-column delete and the
+     * right-column delete hit the same single row and were indistinguishable.
+     * Putting `tf_messages_media` back into `MESSAGE_CHILD_TABLES` left the
+     * whole suite green.
+     *
+     * The bug being pinned, stated as the damage it does: with the table in the
+     * list, the shared peer-scoped predicate applied the MESSAGE's peer to the
+     * media table's OWN payload-peer columns. So deleting message 5 in dialog X
+     * also deleted message 5's media in every OTHER dialog whose media payload
+     * happened to carry X's peer — real, ordinary data (`messageMediaWebPage`
+     * and friends carry a `peer_saved`/sender-style peer), destroyed silently,
+     * in a dialog the delete never named. That is exactly the cross-dialog
+     * damage the peer-scoped predicate exists to prevent, reintroduced one
+     * table down, which is why the file's own comment needed correcting too.
+     *
+     * The fixture is therefore built to be INDISTINGUISHABLE except for the
+     * column the predicate names: message 5 exists in BOTH dialogs, each
+     * dialog's media row is addressed by its own `message_peer_*` pair, and
+     * dialog Y's payload peer is set to dialog X's peer. A predicate on
+     * `message_peer_*` cannot see the payload peer at all, so Y survives; a
+     * predicate on `peer_type`/`peer_id` matches Y and destroys it.
+     *
+     * Nothing CASCADES here, and that is asserted rather than assumed — see the
+     * `PRAGMA foreign_key_list` check below — so Y's survival is decided solely
+     * by which column SafeDelete names.
+     */
+    public function test_deleting_in_one_dialog_leaves_another_dialogs_media_row_alone(): void
+    {
+        $db = $this->boot();
+        $this->seedAccount($db);
+
+        $dialogX = ['_' => 'peerUser', 'user_id' => 55];
+        $dialogY = ['_' => 'peerUser', 'user_id' => 77];
+        [$xType, $xId] = PeerShapeTool::normalize($dialogX);
+        [$yType, $yId] = PeerShapeTool::normalize($dialogY);
+        self::assertNotSame(
+            [$xType, $xId],
+            [$yType, $yId],
+            'precondition: the two dialogs must be DIFFERENT peers, or this is a single-dialog test wearing a two-dialog name',
+        );
+
+        // THE SAME message id, mirrored into BOTH dialogs through the real
+        // ingestor, with each dialog's children seeded under its own address.
+        $this->mirrorTheMessage($db, $dialogX);
+        $this->mirrorTheMessage($db, $dialogY);
+        $this->seedEveryChildTable($db, $dialogX);
+        $this->seedEveryChildTable($db, $dialogY);
+
+        // The ordinary shape that does the damage: dialog Y's media payload
+        // carries a peer, and that peer is X's. Left at 0 (as every other seed
+        // in this repo has it) this test cannot fail, which is exactly why it
+        // did not exist.
+        $updated = $db->table('tf_messages_media')
+            ->where('account_id', self::ACCOUNT)
+            ->where('message_peer_type', $yType)
+            ->where('message_peer_id', $yId)
+            ->where('id', self::MESSAGE_ID)
+            ->update(['peer_type' => $xType, 'peer_id' => $xId]);
+        self::assertSame(1, $updated, 'precondition: no media row for dialog Y was found to give a payload peer');
+
+        // Preconditions, counted rather than assumed. Two message rows under
+        // one id, one media row per dialog, and nothing that could cascade.
+        self::assertSame(2, $this->rowCount($db, 'tf_messages', self::MESSAGE_ID), 'precondition: the message is not mirrored in BOTH dialogs');
+        self::assertSame(1, $this->mediaRows($db, $xType, $xId), 'precondition: dialog X has no media row of its own');
+        self::assertSame(1, $this->mediaRows($db, $yType, $yId), 'precondition: dialog Y has no media row of its own');
+        self::assertSame(
+            [],
+            $db->select('PRAGMA foreign_key_list(tf_messages_media)'),
+            'precondition: this chain loads no FK migration, so NO cascade can credit the survival below — the '
+            .'result must be decided by which column SafeDelete names. (ShippedStoreSchema also leaves '
+            .'`PRAGMA foreign_keys` OFF by default, so a declared FK would not fire either.)',
+        );
+
+        $root = $this->ingestDelete($db, [self::MESSAGE_ID], peer: $dialogX);
+        self::assertNotNull($root, 'the delete update stored no fact row — the update itself must still be mirrored');
+
+        // Dialog X is gone, in full: the message, its media, and its tokens.
+        self::assertSame(
+            0,
+            $this->rowCountIn($db, 'tf_messages', ['peer_type' => $xType, 'peer_id' => $xId]),
+            'the delete named dialog X and left X\'s message behind',
+        );
+        self::assertSame(0, $this->mediaRows($db, $xType, $xId), 'X\'s own media row survived the delete of X');
+
+        // Dialog Y is untouched — THE ASSERTION.
+        self::assertSame(
+            1,
+            $this->rowCountIn($db, 'tf_messages', ['peer_type' => $yType, 'peer_id' => $yId]),
+            'CROSS-DIALOG DAMAGE: deleting message 5 in dialog X also removed dialog Y\'s message 5. The peer-scoped '
+            .'delete predicate is supposed to make `id` mean one message, not one id per account.',
+        );
+        $survivor = $db->table('tf_messages_media')
+            ->where('account_id', self::ACCOUNT)
+            ->where('message_peer_type', $yType)
+            ->where('message_peer_id', $yId)
+            ->where('id', self::MESSAGE_ID)
+            ->first();
+        self::assertNotNull(
+            $survivor,
+            'CROSS-DIALOG DAMAGE — the exact defect: `tf_messages_media` was deleted on `peer_type`/`peer_id`, which on '
+            .'that table are the media PAYLOAD\'s peer and default to 0, NOT the enclosing message\'s scope. So a '
+            .'delete in dialog X reached into dialog Y and destroyed message 5\'s media there, because Y\'s payload '
+            .'happened to carry X\'s peer. The table must be reached on `message_peer_type`/`message_peer_id`, or not '
+            .'reached by the shared predicate at all.',
+        );
+        // Proved it is Y's row and not a stranger's: the payload peer is still X's.
+        self::assertSame($xId, (int) $survivor->peer_id, 'the surviving row must be dialog Y\'s media row, payload peer and all');
+        self::assertSame($xType, (int) $survivor->peer_type);
+
+        // The mirrored text of Y's message is intact too, so the survivor is a
+        // real row and not a residue of a partial write.
+        $yMessage = $db->table('tf_messages')
+            ->where('account_id', self::ACCOUNT)
+            ->where('peer_type', $yType)->where('peer_id', $yId)->where('id', self::MESSAGE_ID)
+            ->first();
+        self::assertNotNull($yMessage);
+    }
+
+    /**
      * The defect as it presented, and the proof that the wiring is what changed.
      *
      * Identical schema, identical seed, identical payload — but SafeDelete is
@@ -438,19 +570,31 @@ final class DeleteUpdateRemovesTheMessageTest extends TestCase
      * so the fact row lands on an addressable (seq, position) key rather than
      * always colliding on (0, 0).
      *
+     * `updateDeleteMessages#a20db0e5` carries `peer:Peer` alongside
+     * `messages:Vector<int>` — the peer that says WHICH dialog those ids
+     * belong to. Omitting it leaves `SafeDelete` in its deliberate
+     * account-wide fallback (`SafeDelete::deleteMessages`, "WHEN THE PEER IS
+     * UNKNOWN"), so a caller that means one dialog must name it.
+     *
      * @param  list<int>  $ids
+     * @param  array<string, mixed>  $peer
      */
-    private function ingestDelete(Connection $db, array $ids, int $seq = 0, int $position = 0): ?object
+    private function ingestDelete(Connection $db, array $ids, int $seq = 0, int $position = 0, ?array $peer = null): ?object
     {
+        $delete = [
+            '_' => 'updateDeleteMessages',
+            'messages' => $ids,
+            'pts' => $seq,
+            'pts_count' => count($ids),
+        ];
+        if ($peer !== null) {
+            $delete['peer'] = $peer;
+        }
+
         (new UpdateIngestor)->ingest([
             '_' => 'updates',
             'seq' => $seq,
-            'updates' => [[
-                '_' => 'updateDeleteMessages',
-                'messages' => $ids,
-                'pts' => $seq,
-                'pts_count' => count($ids),
-            ]],
+            'updates' => [$delete],
         ], self::ACCOUNT);
 
         return $db->table('tf_updates')
@@ -510,8 +654,10 @@ final class DeleteUpdateRemovesTheMessageTest extends TestCase
             // silently update the wrong dialog's row instead of inserting a new
             // one, and the whole class's "the purge removes exactly this
             // message's parts" claim would be testing a collapsed address
-            // space. Writing on the real key is what makes the C1 cross-dialog
-            // survival test meaningful.
+            // space. Writing on the real key is what makes
+            // `test_deleting_in_one_dialog_leaves_another_dialogs_media_row_alone`
+            // meaningful — a claim this comment made for a full round BEFORE
+            // that test existed (Task 2.2 fix round 2); it does now.
             $where = ['account_id' => self::ACCOUNT, 'id' => self::MESSAGE_ID];
             foreach (['peer_type' => $peerType, 'peer_id' => $peerId] as $col => $value) {
                 if (array_key_exists($col, $row)) {
@@ -605,5 +751,36 @@ final class DeleteUpdateRemovesTheMessageTest extends TestCase
     private function rowCount(Connection $db, string $table, int $id): int
     {
         return $db->table($table)->where('account_id', self::ACCOUNT)->where('id', $id)->count();
+    }
+
+    /**
+     * A row count narrowed to ONE DIALOG, so two rows sharing an `id` are
+     * distinguishable — which is the whole point of the cross-dialog test.
+     *
+     * @param  array<string, int>  $dialog
+     */
+    private function rowCountIn(Connection $db, string $table, array $dialog): int
+    {
+        return $db->table($table)
+            ->where('account_id', self::ACCOUNT)
+            ->where($dialog)
+            ->where('id', self::MESSAGE_ID)
+            ->count();
+    }
+
+    /**
+     * `tf_messages_media` rows for one dialog, counted on the PREFIXED pair the
+     * table declares for the enclosing message's scope — never on
+     * `peer_type`/`peer_id`, which are the media payload's own peer on this
+     * table (2026_09_14_200012:28-36).
+     */
+    private function mediaRows(Connection $db, int $peerType, int $peerId): int
+    {
+        return $db->table('tf_messages_media')
+            ->where('account_id', self::ACCOUNT)
+            ->where('message_peer_type', $peerType)
+            ->where('message_peer_id', $peerId)
+            ->where('id', self::MESSAGE_ID)
+            ->count();
     }
 }
