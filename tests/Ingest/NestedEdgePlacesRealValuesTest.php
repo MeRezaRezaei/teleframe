@@ -36,7 +36,7 @@ use PHPUnit\Framework\TestCase;
  * passes on a COLLISION: `tf_message_entities` keyed on its enclosing message's
  * `id` returns `inserted=1` for three entities because the writer keeps the
  * last — `inserted` alone would read as success. So each test asserts the
- * `access_hash` / `dc_id` / `url` / `title` that could only come from this
+ * `access_hash` / `dc_id` / `url` / `text` that could only come from this
  * particular payload, and several assert the row COUNT too, together.
  *
  * ## Provenance
@@ -340,53 +340,127 @@ final class NestedEdgePlacesRealValuesTest extends TestCase
     }
 
     /**
-     * The `tf_todo_items_title` CHILD cannot carry its value — a MIGRATION
-     * defect, reported here rather than papered over, because a test that
-     * asserted the child landed would be asserting something false.
+     * The `tf_todo_items_title` CHILD places — and carries its wire VALUE.
      *
-     * MEASURED 2026-10-02 (takeover), against the executed shipped DDL: the
-     * writer emits `tf_todo_items_title` with column **`text`** (the resolver
-     * reads `title:TextWithEntities` — TL:1668 — and names the child column
-     * after the FK's own field), but
-     * `src/Laravel/Migrations/2026_09_14_200050_create_tf_misc_tables.php:150`
-     * declares that column **`title`**. So the value is skipped and the insert
-     * fails: `unmappedClues` reads "column 'text' is not in the shipped DDL —
-     * field not modelled, skipped" and `fkClues` reads "NOT NULL constraint
-     * failed: tf_todo_items_title.title". MEASURED rows: parent 1, child 0.
+     * ## This test used to PIN THE DEFECT. It is inverted, not weakened.
      *
-     * `tf_dialog_filters_title` gets this RIGHT — its migration declares
-     * `text` — which proves the resolver's naming is the correct one and the
-     * two todo migrations are the outliers. `tf_saved_star_gifts_message`
-     * (200040:391, column `message` where the resolver emits `text`) has the
-     * SAME defect.
+     * It was named `test_the_todo_title_child_is_blocked_by_a_migration_column_
+     * name_mismatch` and asserted `assertSame(0, …count())` — it recorded the
+     * LOSS as the expected state, because the loss was real and its file
+     * belonged to another lane. `c3bb84f9` then corrected the DDL and made
+     * this the suite's only failure. The old assertion was a bare count of
+     * ZERO, so it could never have carried a value; the one below carries the
+     * string that only exists in this payload, which is strictly more than it
+     * did.
      *
-     * This is Task 2.2's file (`src/Laravel/Migrations/**` is that lane's), so
-     * it is REPORTED, not fixed. What is pinned here is the honest current
-     * behaviour, so a later fix cannot land silently and leave this test
-     * asserting the loss is correct.
+     * ## What the defect WAS
+     *
+     * The migration declared the flattened column under the PARENT's field
+     * name. A `FK→TextWithEntities` child does not decompose to the parent's
+     * field name at all — it decomposes to the UNION'S OWN single scalar,
+     * `textWithEntities#751f3146 text:string` (TL:1668), so `todoItem#cba9a52f
+     * title:TextWithEntities` (TL:2065) yields a column called `text`. So
+     * `2026_09_14_200050_create_tf_misc_tables.php` declared
+     * `$table->text('title')` where the resolver emits `text` (that line was
+     * `:150` before the fix; the renamed `$table->text('text')` is at `:171`
+     * today), and the loss was DOUBLY silent: the value was unset as
+     * unmodelled AND the then-empty NOT NULL column failed.
+     *
+     * ## MEASURED before/after, against the EXECUTED shipped DDL
+     *
+     * Both numbers below are from running this file's real walk → decompose →
+     * write path over `payloadWithTodo()` against the two DDL revisions, not
+     * from a reading of either file:
+     *
+     *  - **BEFORE** the rename (`c3bb84f9^`): `tf_todo_items` **1** row,
+     *    `tf_todo_items_title` **0** rows; the table's columns were
+     *    `account_id, id, title` — there was no `text` column at all;
+     *    `unmappedClues` carried "column 'text' is not in the shipped DDL —
+     *    field not modelled, skipped" and `fkClues` carried "NOT NULL
+     *    constraint failed: tf_todo_items_title.title".
+     *  - **AFTER** (`HEAD`): `tf_todo_items` **1** row, `tf_todo_items_title`
+     *    **1** row carrying `text = 'buy milk'`; the columns are
+     *    `account_id, id, text`; both clue buckets are EMPTY.
+     *
+     * ## The RESOLVER was right; the migration was the outlier
+     *
+     * `tf_dialog_filters_title` already declared `text`
+     * (`2026_09_29_000100_create_tf_mirror_gap_tables.php:188`) and the
+     * resolver placed into it — which is the evidence that the naming rule was
+     * never in question and the two migrations were simply wrong. That is why
+     * the FIX was to rename the columns and not to teach the resolver to emit
+     * `title`, and why the assertions below are about a placed VALUE: a
+     * resolver that had been bent to match a wrong DDL would also have made
+     * this test green, with the same silent loss.
+     *
+     * ## The stars sibling, and why there is no second case here
+     *
+     * `tf_saved_star_gifts_message` had the IDENTICAL defect —
+     * `2026_09_14_200040_create_tf_stars_business_tables.php` declared
+     * `$table->text('message')` where the resolver emits `text` (that line was
+     * `:391` before the fix; the renamed `$table->text('text')` is at `:412`
+     * today) — and measured `tf_saved_star_gifts` **1** /
+     * `tf_saved_star_gifts_message` **0** before and **1** / **1** after, with
+     * `text = 'congrats on the gift'`. This file has NO sibling assertion for
+     * it, and does not need one: this file's `MIGRATIONS` deliberately omit
+     * the stars migration, and the stars side already has its own behavioural
+     * proof in
+     * `tests/Laravel/Migrations/TextWithEntitiesChildCarriesItsTextTest`, which
+     * runs the same real write path against the same DDL. A third copy here
+     * would be a second copy of a second copy — the drift this suite's header
+     * is written against.
      */
-    public function test_the_todo_title_child_is_blocked_by_a_migration_column_name_mismatch(): void
+    public function test_a_todo_item_title_child_places_its_text_value_off_the_wire(): void
     {
         $db = $this->shipped();
 
-        $this->ingest($db, $this->payloadWithTodo());
+        $ledger = $this->ingest($db, $this->payloadWithTodo());
 
-        self::assertSame(
-            0,
-            (int) $db->table('tf_todo_items_title')->count(),
-            'KNOWN MIGRATION DEFECT (Task 2.2 owns src/Laravel/Migrations): the resolver emits column '
-            .'`text` and 2026_09_14_200050_create_tf_misc_tables.php:150 declares `title`, so the title '
-            .'value is skipped and the insert fails NOT NULL. When that migration is corrected this '
-            .'assertion is the thing that must change — do not delete it without fixing the DDL.',
+        // The parent DID place, which is what makes the child's column and
+        // nothing else the thing under test: if the parent were empty the
+        // child's state would mean something entirely different.
+        $parent = $db->table('tf_todo_items')->where('id', 9007)->first();
+        self::assertNotNull(
+            $parent,
+            'the TodoItem must place — it carries a real id:int (todoItem#cba9a52f, TL:2065), so the '
+            .'derived primary([account_id, id]) fills off the wire',
         );
+        self::assertSame(1, (int) $db->table('tf_todo_items')->count(), 'exactly one TodoItem, no phantom rows');
 
-        // The parent DID place, so the loss is the child's column and nothing
-        // else — which is what makes this a name mismatch and not a broken edge.
+        // The VALUE, not the count. 'buy milk' is the `text` off this payload's
+        // `todoItem.title` and exists in no other fixture in the suite, so a
+        // row that placed with an empty column — the failure mode a column
+        // DEFAULT would introduce, since it would assert that Telegram sent a
+        // title in a row whose whole reason for existing is that it did —
+        // cannot pass here.
+        $child = $db->table('tf_todo_items_title')->where('id', 9007)->first();
+        self::assertNotNull(
+            $child,
+            'tf_todo_items_title must place: the resolver emits column `text` (a FK→TextWithEntities '
+            .'child decomposes to the union\'s own scalar) and 2026_09_14_200050 declares that column '
+            .'at :171. A zero row here is the silent loss this test now exists to prevent — and the '
+            .'state this test asserted until the DDL was corrected.',
+        );
+        self::assertSame('buy milk', $child->text, 'the child must carry the textWithEntities string off the wire');
+        self::assertSame(self::ACCOUNT, (int) $child->account_id, 'the child is tenant-scoped like every fact');
         self::assertSame(
             1,
-            (int) $db->table('tf_todo_items')->count(),
-            'the parent fact must still place — if it did not, the child failure would be an edge '
-            .'defect rather than the migration column-name mismatch it is',
+            (int) $db->table('tf_todo_items_title')->count(),
+            'exactly one title child, no phantom rows',
+        );
+
+        // The mechanism is gone, not merely relocated: a row placed by some
+        // other path could still leave these two clues behind, and both of them
+        // were what made the original loss silent rather than loud.
+        self::assertSame(
+            [],
+            $ledger['unmappedClues'],
+            'nothing may be skipped as unmodelled once the declared column matches the resolver',
+        );
+        self::assertSame(
+            [],
+            $ledger['fkClues'],
+            'nothing may fail NOT NULL once the declared column matches the resolver',
         );
     }
 
@@ -748,24 +822,34 @@ final class NestedEdgePlacesRealValuesTest extends TestCase
      * The REAL write path, in the order `MirrorIngesterFactory::build()` calls
      * it: walk → decompose → write.
      *
+     * It returns the writer's two DEGRADATION buckets alongside `inserted`,
+     * because "the row landed" and "the row landed for the right reason" are
+     * different claims: a value dropped as unmodelled and a NOT NULL failure
+     * are both silent, and a test that can only see the row count cannot tell
+     * them from a clean write. The buckets were previously discarded here,
+     * which is why the column-name defect could sit behind a green build.
+     *
      * @param  ConnectionInterface  $db
      * @param  array<string, mixed>  $payload
-     * @return array{inserted: int}
+     * @return array{inserted: int, unmappedClues: list<string>, fkClues: list<string>}
      */
     private function ingest($db, array $payload, ?MirrorCatalog $catalog = null): array
     {
         $catalog ??= $this->shippedCatalog();
         $scheme = TlParser::parseFile(self::TL);
         $decomposer = new MirrorFactDecomposer(new MirrorTableResolver($catalog, $scheme), $catalog);
-        $writer = new MirrorFactWriter;
 
-        $inserted = 0;
+        $totals = ['inserted' => 0, 'unmappedClues' => [], 'fkClues' => []];
         foreach ((new MirrorNestedSourceWalker($catalog))->collect($payload) as $fact) {
             $decomposed = $decomposer->decompose($fact['table'], self::ACCOUNT, $fact['payload']);
-            $inserted += $writer->write($db, $decomposed['rows'])['inserted'];
+            $report = (new MirrorFactWriter)->write($db, $decomposed['rows']);
+            $totals['inserted'] += $report['inserted'];
+            foreach (['unmappedClues', 'fkClues'] as $bucket) {
+                $totals[$bucket] = array_merge($totals[$bucket], $report[$bucket]);
+            }
         }
 
-        return ['inserted' => $inserted];
+        return $totals;
     }
 
     /**
