@@ -720,3 +720,69 @@ to, or migrated. Probes live outside the repo tree at
 No Telegram endpoint was contacted, no `.env` was read, no credential value was printed,
 and nothing under `src/` was edited. This entry is a decision; the implementing lane comes
 after it.
+
+---
+
+## D-006 — `inserted` counts STATEMENTS PLACED, not rows held. It cannot detect an overwrite.
+
+**Date:** 2026-10-04 · **Decided by:** orchestrator (L0), from a lane's measurement
+**Impact: repo-wide, and it is why a whole class of data loss shipped green.**
+
+Measured on the reverted `tf_message_actions` key: the same message id under two
+peers, written twice, returns `inserted=2` with **empty** `fkClues` and
+**empty** `unmappedClues`, while the table holds **one** row and the first title is
+gone. `inserted` counts statements placed, so an overwrite reads as a success.
+
+**Every caller that advances a watermark or emits an event on `inserted` is
+therefore advancing on a write that may have destroyed a row.** That is the
+invariant `MirrorFactWriter`'s own docblock claims for `inserted` — "what callers
+advance a watermark and emit an event on" — and it is not what the number means.
+
+**Consequence for every gate written since:** a test that asserts `inserted` is
+asserting something that cannot fail for this class of defect. The bite tests added
+today assert **row count**, never the counter. `MessageActionPeerScopeBiteTest` does
+this deliberately and says so.
+
+**What would make this wrong:** if some caller already re-counts rows rather than
+trusting `inserted`. Not established — treat every `inserted` consumer as suspect
+until checked.
+
+## D-007 — the DDL/resolver column contract is unenforced, and four tables violate it
+
+**Date:** 2026-10-04 · **Decided by:** orchestrator (L0), from a full audit of all 401 resolved tables
+
+Auditing every resolved table against the **executed** dial found the resolver
+emits a column the DDL does not declare. `MirrorFactWriter::write()` strips it as
+unmapped, and the row is then declined by the sibling column's NOT NULL — so the
+row is **dropped twice**, silently, with a clue that describes only the first
+cause.
+
+Four violations, one now fixed:
+
+| table | divergence | state |
+| --- | --- | --- |
+| `tf_saved_star_gifts_collection_id` | DDL said `collection_id`, resolver emits `value` | **fixed** (`c99af7e0`) — 0 rows stored before |
+| `tf_saved_star_gifts_gift` | missing `availability_issued`, `host_id_type`, `host_id_id` | open |
+| `tf_stars_transactions_stargift` | same three columns | open |
+| `tf_messages_replies` | missing `recent_repliers_type/id` | open |
+| `tf_todo_lists_title` | missing `text` | open — and `c3bb84f9` claims to have fixed this exact species |
+
+**The generalisable rule, now binding:** a shipped column set is a CONTRACT with
+`MirrorTableResolver`'s output, and nothing enforced it. Commit `c3bb84f9` fixed
+one instance of this species by hand and its own docblock asserts the pass was
+complete — **it was not**, and the same sweep that found it also found four more.
+**A hand-fixed instance is evidence the sweep was incomplete, never evidence the
+sweep was thorough.** The gate added today (`ScalarVectorChildColumnMatchesShippedDdlTest`)
+is written generically over every root's direct children for exactly this reason:
+a test named at the table that was just fixed would have caught only that table.
+
+## D-008 — an audit lane correctly reported "not mine" instead of widening scope
+
+Four divergences were found; only one sat in the lane's owned file. The lane fixed
+one, reported three, and named the file each belongs to. It also flagged that two
+files outside its list had to move or the fix would ship red, and said so plainly
+rather than quietly editing them.
+
+That is the behaviour the level contract asks for, and it is worth recording
+because the alternative — fixing all four — would have put one agent across four
+migrations while another lane was editing two of them.
