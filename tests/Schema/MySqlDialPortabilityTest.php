@@ -286,7 +286,15 @@ final class MySqlDialPortabilityTest extends TestCase
     // ratchet on the DIAL, not a ceiling on effort: it exists so that a file
     // appearing or vanishing is a deliberate, reviewed act. 41 files are on
     // disk, measured with `ls src/Laravel/Migrations/*.php | wc -l`.
-    private const CURATED_DIAL_COUNT = 41;
+    //
+    // MOVED 41 -> 42 on 2026-10-04 for `2026_10_04_000800_add_tf_messages_family_foreign_keys.php`
+    // (the tf_messages family single-parent relations, Phase 4 Task 4.2). 42
+    // files measured on disk with `ls src/Laravel/Migrations/*.php | wc -l`.
+    //
+    // THIS PIN AND `assertLessThanOrEqual` IN tests/Schema/ShipDialGoldenTest.php
+    // MOVE TOGETHER. Never delete a pin. If you are about to change one, grep
+    // the other and change it in the same commit with the reason in BOTH comments.
+    private const CURATED_DIAL_COUNT = 42;
 
     public function test_curated_dial_count_is_pinned(): void
     {

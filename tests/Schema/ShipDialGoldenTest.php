@@ -270,7 +270,14 @@ final class ShipDialGoldenTest extends TestCase
         // the undercount bin/generate-relation-graph.php's docblock warns about,
         // and it is why this bound is on FILES while the constraint count is
         // asserted behaviourally.
-        self::assertLessThanOrEqual(41, $files, 'curated dial must stay under 42 migrations total');
+        // MOVED 41 -> 42 on 2026-10-04 for `2026_10_04_000800_add_tf_messages_family_foreign_keys.php`
+        // (the tf_messages family single-parent relations, Phase 4 Task 4.2).
+        // 42 files measured on disk with `ls src/Laravel/Migrations/*.php | wc -l`.
+        //
+        // THIS PIN AND `CURATED_DIAL_COUNT` IN tests/Schema/MySqlDialPortabilityTest.php MOVE
+        // TOGETHER. Never delete a pin. If you are about to change one, grep the other and
+        // change it in the same commit with the reason in BOTH comments.
+        self::assertLessThanOrEqual(42, $files, 'curated dial must stay under 43 migrations total');
     }
 
     public function test_shipped_subset_contains_curated_domains(): void
