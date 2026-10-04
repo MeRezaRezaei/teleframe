@@ -52,7 +52,7 @@ use PHPUnit\Framework\TestCase;
  * keyboard button each arriving BEFORE their parent are each refused, silently.
  *
  * The writer's own docblock named the fix and never applied it
- * (`MirrorFactWriter.php:21-22`): "An ingest path that feeds a child before its
+ * (`MirrorFactWriter.php:22-23`): "An ingest path that feeds a child before its
  * parent triggers an FK clue; re-ordering to parent-first fixes the path."
  *
  * ## WHY `PRAGMA foreign_keys = ON` IS SET IN EVERY TEST HERE
