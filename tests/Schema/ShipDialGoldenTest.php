@@ -132,7 +132,26 @@ final class ShipDialGoldenTest extends TestCase
         // this codebase a comment's job is to carry the measurement and a wrong
         // count is worse than no count: one stale carrier is enough to send the
         // next reader looking for two discard sites that do not exist.
-        self::assertLessThanOrEqual(34, $files, 'curated dial must stay under 35 migrations total');
+        // Raised 34 -> 35 (2026-10-04, the tenant-key parent fix):
+        // 2026_10_04_000100_make_user_id_unsigned_unique.php makes
+        // telegram_accounts.user_id UNSIGNED and UNIQUE. This is the PARENT
+        // half of the foreign-key plan, not a mirror fact: the 265
+        // `tf_*.account_id` columns are unsignedBigInteger (BIGINT UNSIGNED)
+        // and cannot reference a signed parent at all — MySQL 8.4.11 raises
+        // ERROR 3780, and ERROR 6125 once the types agree but no UNIQUE exists
+        // (both measured; docs/decisions.md D-005, candidate A). Until this
+        // lands, not one of the 265 constraints in the plan can be created, so
+        // the bound moves WITH the migration rather than the migration being
+        // squeezed out to keep the number still.
+        //
+        // It is worth naming what this pin is NOT protecting here: this is a
+        // one-column ALTER on one app table (telegram_accounts), not a new
+        // mirror table, so the usual "a durable truth table legitimately moves
+        // the ratchet" reasoning does not apply. This migration earns its place
+        // by being a PREREQUISITE, not by being a fact. The first
+        // type-altering migration in the repository, too — ->change() appeared
+        // zero times in src/, tests/ and bin/ before it.
+        self::assertLessThanOrEqual(35, $files, 'curated dial must stay under 36 migrations total');
     }
 
     public function test_shipped_subset_contains_curated_domains(): void

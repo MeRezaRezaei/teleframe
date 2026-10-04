@@ -5,7 +5,6 @@ declare(strict_types=1);
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
-use RuntimeException;
 
 /*
  * Tenant-key parent fix: `telegram_accounts.user_id` becomes UNSIGNED and
@@ -190,7 +189,7 @@ return new class extends Migration
             return;
         }
 
-        throw new RuntimeException(sprintf(
+        throw new \RuntimeException(sprintf(
             'telegram_accounts.user_id holds duplicate tenant ids (%s), so it cannot be made UNIQUE. Every '
             .'account row is a logged-in Telegram account; two rows sharing a user_id means one of them is '
             .'stale or was entered twice. Reconcile them — keep the row whose session is live, delete the '
@@ -223,7 +222,7 @@ return new class extends Migration
             return;
         }
 
-        throw new RuntimeException(sprintf(
+        throw new \RuntimeException(sprintf(
             'telegram_accounts.user_id holds negative value(s) (%s). A Telegram user id is never negative '
             .'(the repo states this at 2026_09_14_200001_create_tf_users_tables.php:15-17), so these rows '
             .'are corrupt and this migration refuses to guess which way. They must NOT be migrated: under a '

@@ -131,7 +131,23 @@ final class MySqlDialPortabilityTest extends TestCase
     // its two indexes are (account_id, bucket) and (account_id, seen_at) over
     // an 8-byte integer and a 32-char string (MySQL-1170); and no TEXT column
     // carries a default at all (MySQL-1101).
-    private const CURATED_DIAL_COUNT = 34;
+    // Raised 34 -> 35 (2026-10-04, the tenant-key parent fix):
+    // 2026_10_04_000100_make_user_id_unsigned_unique.php makes
+    // telegram_accounts.user_id UNSIGNED and UNIQUE, which is what the 265
+    // `tf_*.account_id` tenant foreign keys need before any of them can be
+    // created: as shipped the parent is a signed BIGINT against unsigned
+    // children, and MySQL 8.4.11 answers ERROR 3780 (measured; docs/decisions.md
+    // D-005, candidate A). It is a schema-shape migration on ONE app table, not
+    // a mirror fact, so none of the four anti-patterns apply to it: it declares
+    // no ->foreign() at all, so no auto FK name exists to exceed 64 chars
+    // (MySQL-1059); it has no TEXT column, so there is no bare default
+    // (MySQL-1101); it indexes only an 8-byte integer (MySQL-1170); and its
+    // column is `user_id`, not `account_id`, so MySQL-3780 does not apply to it
+    // -- it is the change that RESOLVES MySQL-3780 one level up, on the parent.
+    // It is also the first type-altering migration in the repo (->change()
+    // appeared zero times in src/, tests/ and bin/ before it), which is why the
+    // pin moves WITH it rather than being a routine ratchet bump.
+    private const CURATED_DIAL_COUNT = 35;
 
     public function test_curated_dial_count_is_pinned(): void
     {
