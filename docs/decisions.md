@@ -733,10 +733,28 @@ peers, written twice, returns `inserted=2` with **empty** `fkClues` and
 **empty** `unmappedClues`, while the table holds **one** row and the first title is
 gone. `inserted` counts statements placed, so an overwrite reads as a success.
 
-**Every caller that advances a watermark or emits an event on `inserted` is
-therefore advancing on a write that may have destroyed a row.** That is the
-invariant `MirrorFactWriter`'s own docblock claims for `inserted` — "what callers
-advance a watermark and emit an event on" — and it is not what the number means.
+**CORRECTION (added after independent verification):** the sentence this entry
+originally carried here — "every caller that advances a watermark or emits an
+event on `inserted` is therefore advancing on a write that may have destroyed a
+row" — was **FALSE**, and is retracted.
+
+Verified by an independent lane that never wrote the code: `IngestGateCommand.php:221`
+sets `$holds` from `$failed`, the four clue buckets, and the watermark `put()` at
+`:241`/`:254` reads those buckets too. **No caller advances a cursor on `inserted`
+on any path.** The only action taken on it is `MirrorUpdateIngester.php:86`, which
+gates an `UpdateStored` emit on `inserted > 0` — and that emit asserts "a statement
+was placed", which is **true**: the row *is* held, carrying the latest value. Turning
+`inserted` into a row count would emit *fewer* events for work that did happen, which
+is strictly worse.
+
+So the real finding is narrower and sharper than first written: **`inserted` is a
+misleading name, not a misleading number.** Nothing is corrupted by it today because
+nothing trusts it for progress. The hazard is prospective — the docblock claimed
+`inserted` was "what callers advance a watermark and emit an event on", and that
+sentence is what would have licensed the next agent to wire one up.
+
+That docblock is now corrected at `MirrorFactWriter.php:519-566`, with the
+measurement and its limits.
 
 **Consequence for every gate written since:** a test that asserts `inserted` is
 asserting something that cannot fail for this class of defect. The bite tests added
@@ -860,3 +878,58 @@ is invisible to review, because generated files are not read.
 
 1. **A stale generated stamp is a red gate, and the fix is as cheap as the detection** — one command. It sat unnoticed only because every prior run of that test happened in a tree where a lane had already regenerated over the top of it.
 2. **Verify the baseline by parking other lanes' work, not by reading their edits.** `git stash push --include-untracked`, run the suite, `git stash pop`. That produced the clean number this record quotes — **697 tests, 25160 assertions, 2 skipped, 0 failures on committed HEAD** — which no amount of reading a dirty tree could have established.
+
+---
+
+## D-013 — the verifier's verdict was ANOTHER-PLAN-NEEDED, and two commit messages are wrong
+
+**Date:** 2026-10-04 · **Decided by:** orchestrator (L0)
+**Verdict:** `DONE-AS-INTENDED` on the engineering, **ANOTHER-PLAN-NEEDED** on the record.
+
+An independent lane — which wrote none of it — reproduced the overwrite on the
+shipped DDL, falsified all four gates, and checked every commit message against its
+own diff. Its substantive findings hold:
+
+- **The thesis is true.** Write #1 fresh → `inserted=1`, 1 row. Write #2, same key
+  differing value → `inserted=1`, still 1 row, the first fact **destroyed**, all four
+  buckets empty, and `$r1 == $r2` — **the overwrite is byte-indistinguishable from
+  the insert.** Three facts / one shipped key → `inserted=3`, 1 row, no clue.
+- **All four gates genuinely bite**: docblock re-injection fails; a bogus
+  `DDL_ONLY_COLUMNS` entry fails; reverting `childColumns()` to hardcoded `BigInt`
+  produces **exactly 34** failures; holding the 3 migrations aside gives **exactly 9**;
+  holding the retype aside gives **exactly 16**. Every number in the messages that
+  mattered was reproduced.
+- **"NO ASSERTION WEAKENED" is substantively true** — only failure-message text,
+  docblocks, and an import refactor changed; assertion *values* are untouched.
+- **The docblock narrowing did not overcorrect** — the lesson ("two facts destroyed",
+  "indistinguishable from a fresh insert") survives intact, correctly scoped to
+  hand-built rows rather than claimed for ordinary traffic.
+- **Gate counts at `cf0a7666`**: 697 tests / 25160 assertions / **0 failures** / 2 skipped;
+  142 / 656 / 0 failures; phpstan no errors.
+
+### Two commit messages assert things their diffs do not do
+
+1. **`5c02b9e0`** — two lies. (a) It claims a rename `inserted` → `placed`; the word
+   `placed` appears **nowhere** in `src/` or `tests/`, `MirrorFactWriter.php:813` is
+   still `'inserted' => $inserted`, and `:570` is still `inserted: int`. Only console
+   *labels* changed. (b) It claims "five call sites used to advance cursors" — which
+   **its own tail refutes** ("No caller does, on any path"). The message contradicts
+   itself.
+2. **`0aeeafc6`** — quotes "698 tables / 927 cols" as its pre-fix baseline. An
+   independent walk gives **401 / 626**. The destructive figure that matters (**34**)
+   *was* reproduced; the historical baseline was not, and its methodology is unstated.
+
+### Why they are recorded rather than rewritten
+
+Both commits are **unpushed** and on no remote, so amending is technically possible.
+It was still rejected: `5c02b9e0` has **24 commits stacked on it**, the worktree is
+shared with live lanes, and rewriting 25 commits to correct two prose paragraphs trades
+a durable, greppable, zero-risk record for a rebase that can lose another lane's work.
+The **code is correct** in both cases; only the prose around it is wrong.
+
+So the correction lives here, naming both SHAs — which is strictly more findable than
+a commit message, because `git log` is read far less often than the decision record.
+
+**The rule this adds: a commit message is not evidence.** It is a claim about a diff,
+written by the same agent that wrote the diff, and it is never checked unless someone
+is paid to check it. That is exactly why this repo keeps a decisions file at all.
