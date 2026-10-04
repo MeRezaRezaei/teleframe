@@ -151,7 +151,33 @@ final class ShipDialGoldenTest extends TestCase
         // by being a PREREQUISITE, not by being a fact. The first
         // type-altering migration in the repository, too — ->change() appeared
         // zero times in src/, tests/ and bin/ before it.
-        self::assertLessThanOrEqual(35, $files, 'curated dial must stay under 36 migrations total');
+        // Raised 35 -> 36 (2026-10-04, the six retargeted tenant foreign keys):
+        // 2026_10_04_000200_retarget_tenant_foreign_keys.php drops and re-adds
+        // the six shipped constraints whose parent column was WRONG —
+        // tf_updates, tf_update_routing, tf_update_state,
+        // tf_channel_participants, tf_channel_updates and tf_update_differences
+        // all compared `account_id` against `telegram_accounts.id`, the vault's
+        // app row id, while the engine writes the TELEGRAM user id
+        // (src/Laravel/MirrorIngesterFactory.php:160). On any connection that
+        // enforces them those six tables refused every real ingest row: measured
+        // ERROR 1452 on all six on MySQL 8.4.11 before the migration, and 6/6
+        // landing after, with all six still refusing a fabricated tenant and
+        // ON DELETE CASCADE taking 6 rows to 0 (docs/decisions.md D-005,
+        // "Blocker 2"; DROP was measured to admit orphans, so retarget is the
+        // disposition).
+        //
+        // Like its predecessor, this earns the slot by being a CORRECTNESS fix
+        // rather than a fact: it creates no table, adds no column, and stores
+        // nothing new. It is a NEW file rather than an edit to
+        // 2026_09_14_200030 / 2026_09_14_200031 precisely because an install
+        // that already ran those two has them recorded as applied — editing
+        // them in place would leave the broken constraint in place forever,
+        // which is the single failure mode an additive migration exists to
+        // avoid. And it could not have landed before 000100: a signed
+        // `telegram_accounts.user_id` against an unsigned `account_id` is
+        // refused by MySQL 8.4.11 with ERROR 3780, so the ratchet moves WITH
+        // both files or not at all.
+        self::assertLessThanOrEqual(36, $files, 'curated dial must stay under 37 migrations total');
     }
 
     public function test_shipped_subset_contains_curated_domains(): void

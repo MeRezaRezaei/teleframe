@@ -147,7 +147,31 @@ final class MySqlDialPortabilityTest extends TestCase
     // It is also the first type-altering migration in the repo (->change()
     // appeared zero times in src/, tests/ and bin/ before it), which is why the
     // pin moves WITH it rather than being a routine ratchet bump.
-    private const CURATED_DIAL_COUNT = 35;
+    // Raised 35 -> 36 (2026-10-04, the six retargeted tenant foreign keys):
+    // 2026_10_04_000200_retarget_tenant_foreign_keys.php re-points six shipped
+    // constraints -- tf_updates, tf_update_routing, tf_update_state,
+    // tf_channel_participants, tf_channel_updates, tf_update_differences --
+    // from `account_id -> telegram_accounts.id` to
+    // `account_id -> telegram_accounts.user_id`, dropping and re-adding each
+    // with its ON DELETE CASCADE preserved. The engine writes the Telegram user
+    // id (src/Laravel/MirrorIngesterFactory.php:160), so as shipped those six
+    // REFUSED every real ingest row on any enforcing connection; measured
+    // ERROR 1452 on MySQL 8.4.11 before, 6/6 landing after (docs/decisions.md
+    // D-005, "Blocker 2", disposition RETARGET rather than DROP).
+    // It creates NO table and adds no fact, so this is not a ratchet bump for a
+    // new durable truth table -- it is a CORRECTNESS fix to six existing ones,
+    // and it lands in a NEW file precisely because editing the two create
+    // migrations would strand every install that already ran them. On this
+    // test's own four anti-patterns: it declares ->foreign() with an EXPLICIT
+    // name, every one of which is `{table}_tenant_fk` -- 33 characters at the
+    // longest (`tf_channel_participants_tenant_fk`, measured), so none
+    // approaches the 64-character MySQL identifier ceiling (MySQL-1059); it adds
+    // no column and
+    // no TEXT, so bare defaults and TEXT indexing cannot arise (MySQL-1101,
+    // MySQL-1170); and its child column is the already-unsigned `account_id`
+    // against a parent that the 000100 migration made unsigned, so MySQL-3780
+    // does not apply -- resolving it is the whole point of this migration.
+    private const CURATED_DIAL_COUNT = 36;
 
     public function test_curated_dial_count_is_pinned(): void
     {

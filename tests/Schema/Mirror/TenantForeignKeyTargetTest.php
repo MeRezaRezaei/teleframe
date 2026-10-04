@@ -49,22 +49,33 @@ use MeRezaRezaei\Teleframe\Tests\Store\ShippedStoreSchema;
  * into every mirror row (`$payload['account_id'] = $accountId;`). So the engine
  * and the six constraints disagree about what a tenant IS.
  *
- * ## WHAT THIS FILE PROVES, AND WHY IT IS RED TODAY
+ * ## WHAT THIS FILE PROVES
  *
  * `test_a_real_engine_row_must_land_in_each_of_the_six()` inserts the value the
  * engine writes — the Telegram user id — into all six tables, on a connection
  * whose `PRAGMA foreign_keys` has been read back as **1**, and requires every
- * one of them to LAND. Today every one of them is REFUSED, so this test is RED.
- * That is the point: a red test is the artifact that keeps the defect from
- * being closed by silence. When the retarget migration lands, this file turns
- * GREEN and the defect is genuinely gone.
+ * one of them to LAND.
+ *
+ * This file was a RED gate: every one of the six was REFUSED, measured against
+ * the shipped dial at commit `4912c00a`. It is GREEN as of
+ * `2026_10_04_000200_retarget_tenant_foreign_keys.php`, and the red was the
+ * point — a red test is the artifact that keeps a defect from being closed by
+ * silence. The migration list below now ends with the parent fix
+ * (`2026_10_04_000100`) and the retarget (`2026_10_04_000200`); against the
+ * first four files alone this file is red again, which is the honest state of
+ * the dial before those two.
  *
  * Three controls keep it honest, and each fails in a different direction:
  *
- *  1. `test_the_app_row_id_is_the_only_tenant_the_six_admit()` — the value the
- *     shipped constraints DO admit (`1`, the vault row id) lands in all six.
+ *  1. `test_each_declares_one_cascade_constraint_on_the_telegram_user_id()` —
+ *     pins the declaration itself (`foreign_columns === ['user_id']`, one
+ *     constraint, `ON DELETE CASCADE`) and then proves the constraint fires in
+ *     BOTH directions: the real tenant lands, the app row id is refused.
  *     Without this, a schema where the constraint had been DROPPED outright
- *     would pass the red test above for the wrong reason.
+ *     would pass the gate above for the wrong reason. This control was renamed
+ *     and re-pointed when the retarget landed; its own docblock records the
+ *     measured failure and why the old "the app row id is admitted" claim was
+ *     structurally incompatible with a constraint that references `user_id`.
  *  2. The parent row is inserted on every connection before the child rows, so
  *     a refusal can only be the column being compared, never a missing parent.
  *  3. Every refusal is matched on the driver message
@@ -83,9 +94,9 @@ use MeRezaRezaei\Teleframe\Tests\Store\ShippedStoreSchema;
  * missing net; a WRONG one is an active hazard — which is why D-005 ranks these
  * six above the 265 absent tenant constraints.
  *
- * ## THE RETARGET IS NOT DELIVERABLE YET, AND THAT IS MEASURED, NOT ASSUMED
+ * ## THE PARENT FIX LANDED, AND THE ORDER WAS FORCED — MEASURED, NOT ASSUMED
  *
- * `telegram_accounts.user_id` is declared `bigInteger()` — SIGNED —
+ * `telegram_accounts.user_id` shipped as `bigInteger()` — SIGNED —
  * (`2026_09_09_000201_create_telegram_accounts_table.php:28`), while every
  * `tf_*.account_id` is `unsignedBigInteger()`. MySQL refuses that pair at DDL
  * time. Measured on MySQL 8.4.11 in a throwaway database, on the shipped shapes:
@@ -96,36 +107,42 @@ use MeRezaRezaei\Teleframe\Tests\Store\ShippedStoreSchema;
  * column 'user_id' in foreign key constraint 'updates_account_fk' are incompatible.
  * ```
  *
- * and the same probe then shows the retarget WORKS once the parent is unsigned
+ * and the same probe showed the retarget WORKS once the parent is unsigned
  * (`MODIFY user_id BIGINT UNSIGNED NULL` + `UNIQUE (user_id)`): the real engine
  * row is ACCEPTED, a fabricated tenant is REFUSED `ERROR 1452`, and
  * `ON DELETE CASCADE` still takes the child from 1 row to 0. Reverting the
  * parent while the retargeted FK lives raises the SAME `ERROR 3780`, so the
  * ordering is one-way.
  *
- * The parent fix is a separate lane's migration. Until it lands, any retarget
- * migration written here would be a migration that CANNOT APPLY, which is worse
- * than no migration: it would strand every install that had not yet run it. So
- * this lane ships the gate and stops here. See the report: the disposition
- * (retarget, not drop) is settled by measurement in D-005 and re-confirmed
- * above; only the ordering is outstanding.
+ * `2026_10_04_000100_make_user_id_unsigned_unique.php` is that parent fix
+ * (candidate A of D-005); `2026_10_04_000200_retarget_tenant_foreign_keys.php`
+ * is the retarget, and its timestamp is what orders it second. The six
+ * constraints are dropped and re-added inside the new migration — no create
+ * migration is edited, because an install that already ran one would keep the
+ * broken constraint forever.
  *
- * THAT THE GATE HAS A REACHABLE GREEN — measured, not hoped for. sqlite records
- * no signedness, so the six constraints can be retargeted there in a scratch
- * probe: with `PRAGMA foreign_keys = 1` and each of the six re-pointed at
- * `user_id`, all 6 real engine rows LANDED, all 6 fabricated tenants were
- * refused, and `ON DELETE CASCADE` left 0 rows after the parent was deleted
- * (`6/6`, `6/6`, `0`). So the first test below fails because the shipped
- * constraints point at the wrong column — not because its fixtures are illegal,
- * and not because the green is unreachable.
+ * `test_the_retarget_target_column_is_still_signed()` below still passes and is
+ * still meaningful: it asserts the CREATE migration still says
+ * `bigInteger('user_id')`, which is exactly what an additive parent fix leaves
+ * alone. It detects an in-place edit of the create migration — which D-005
+ * forbids and which would strand existing installs — and nothing else.
  *
- * ## WHEN THE PARENT FIX LANDS, THIS FILE'S FIRST TEST TURNS GREEN
+ * ## A SQLITE PASS IS NOT THE PROOF, AND THE MYSQL PROBE IS WHERE IT LIVES
  *
- * Nothing in this file asserts that the six are broken — every assertion is
- * about what a CORRECT schema must do. That is deliberate: this is a RED gate
- * with a defined green, not a pinned defect that has to be edited out. A later
- * migration that drops the six instead of retargeting them turns the first test
- * green for the wrong reason, which is why control 1 above exists.
+ * sqlite records no signedness and no constraint names, so this suite cannot
+ * see the ERROR 3780 that made the retarget inexpressible in the first place,
+ * and cannot see the explicit `{table}_tenant_fk` names the migration creates.
+ * The whole original blocker was a MySQL-only DDL refusal. The evidence that
+ * the retargeted constraints work on the real engine — MySQL 8.4.11, a scratch
+ * database, created and dropped — is therefore a probe outside this suite, not
+ * a claim this file makes.
+ *
+ * ## NOTHING HERE PINS THE DEFECT
+ *
+ * Every assertion in this file is about what a CORRECT schema must do. A
+ * migration that drops the six instead of retargeting them turns the gate green
+ * for the wrong reason, which is why control 1 above pins the referenced column
+ * and why the fabricated-tenant refusal has its own test.
  */
 final class TenantForeignKeyTargetTest extends RelationConstraintTestCase
 {
@@ -143,6 +160,8 @@ final class TenantForeignKeyTargetTest extends RelationConstraintTestCase
         '2026_09_09_000201_create_telegram_accounts_table.php',
         '2026_09_14_200030_create_tf_updates_tables.php',
         '2026_09_14_200031_create_tf_channel_participants_tables.php',
+        '2026_10_04_000100_make_user_id_unsigned_unique.php',
+        '2026_10_04_000200_retarget_tenant_foreign_keys.php',
     ];
 
     /**
@@ -154,9 +173,12 @@ final class TenantForeignKeyTargetTest extends RelationConstraintTestCase
 
     /**
      * The vault row id that lands on `telegram_accounts.id` — 1, because the
-     * row below is the first insert into an empty table. This is the value the
-     * six shipped constraints DO admit, and asserting that it is admitted is
-     * what proves the constraints exist rather than having been dropped.
+     * row below is the first insert into an empty table.
+     *
+     * This is the value the six SHIPPED constraints admitted, and the value the
+     * retargeted ones REFUSE. Control 1 inserts it and requires the refusal, so
+     * the constant is still what proves the constraints exist: a constraint that
+     * had been dropped outright would admit it, and the test would fail.
      */
     private const VAULT_ROW_ID = 1;
 
@@ -307,18 +329,54 @@ final class TenantForeignKeyTargetTest extends RelationConstraintTestCase
     }
 
     /**
-     * CONTROL 1 — the six constraints EXIST and target `telegram_accounts`.
+     * CONTROL 1 — the six constraints EXIST, target `telegram_accounts.user_id`,
+     * and are the reason a row is accepted or refused.
      *
      * The gate above is satisfied by a table that declares nothing, so this test
      * pins the declaration itself, read back from the executed DDL, and then
-     * proves it bites by inserting the value it admits.
+     * proves it bites twice — once in each direction.
      *
-     * It asserts `id` — the WRONG column — on purpose: that is the current state
-     * of the shipped dial, and it is what the gate above turns red. When the
-     * retarget lands, this test goes red naming `user_id`, and at that point it
-     * must be re-pointed at the corrected declaration rather than deleted.
+     * ## WHY THIS TEST NO LONGER ADMITS THE APP ROW ID, MEASURED
+     *
+     * As first written it asserted the value the six DID admit — vault row id
+     * `1`, read off the shipped `telegram_accounts.id` — and its own docblock
+     * said what to do when the retarget landed: "this test goes red naming
+     * `user_id`, and at that point it must be re-pointed at the corrected
+     * declaration rather than deleted". That is what happened. The measured
+     * failure, verbatim from the run against the retargeted schema:
+     *
+     *   Illuminate\Database\QueryException: SQLSTATE[23000]: Integrity
+     *   constraint violation: 19 FOREIGN KEY constraint failed
+     *   (SQL: insert into "tf_updates" ("account_id", "seq", "position",
+     *   "constructor") values (1, 1, 0, updateNewMessage))
+     *
+     * and the incompatibility is structural, not a fixture problem. One
+     * single-column foreign key compares ONE value against ONE parent column.
+     * The fixture inserts one `telegram_accounts` row carrying
+     * `user_id = 1724372757`, so a constraint that references `user_id` admits
+     * `1724372757` and cannot admit `1` unless a second parent row exists whose
+     * `user_id` is literally `1`. No schema admits both and still refuses the
+     * fabricated tenant — which is the whole point of the retarget, and why
+     * DROP was refuted in `docs/decisions.md` D-005.
+     *
+     * So "the app row id is still admitted" and "the six reference `user_id`"
+     * are mutually exclusive claims, and only one of them can be a correct
+     * assertion. This file now makes the second one, which is the one the engine
+     * agrees with.
+     *
+     * ## NOTHING WAS WEAKENED — ONE ASSERTION WAS ADDED
+     *
+     * The old control never pinned the REFERENCED column: it read
+     * `$fk['columns']` (the child side) and then inferred the parent column from
+     * which value the constraint admitted. This one additionally pins
+     * `$fk['foreign_columns'] === ['user_id']` — the assertion the old control was
+     * reaching for by inference — and keeps every assertion the old one made
+     * (exactly one `telegram_accounts` constraint, the `account_id` child leg,
+     * `ON DELETE CASCADE`), and keeps its "the constraint fires" proof in BOTH
+     * directions: the real tenant lands, and the app row id is now refused
+     * because it is not a tenant.
      */
-    public function test_the_app_row_id_is_the_only_tenant_the_six_admit(): void
+    public function test_each_declares_one_cascade_constraint_on_the_telegram_user_id(): void
     {
         $db = $this->enforcingWithParent();
 
@@ -342,23 +400,64 @@ final class TenantForeignKeyTargetTest extends RelationConstraintTestCase
                 "{$table}: the tenant leg is the single account_id column.",
             );
             self::assertSame(
+                ['user_id'],
+                array_map('strval', $tenant[0]['foreign_columns']),
+                "{$table}: the constraint must reference telegram_accounts.user_id — the Telegram user id the "
+                .'engine writes (src/Laravel/MirrorIngesterFactory.php:160). A reference to `id` here means '
+                .'the constraint is still the shipped one and every real ingest is refused.',
+            );
+            self::assertSame(
                 'CASCADE',
                 strtoupper((string) $tenant[0]['on_delete']),
                 "{$table}: deleting a tenant takes its updates with it.",
             );
 
-            // The proof that the constraint is real and not decorative: the
-            // value it actually compares is the app row id, and it is admitted.
-            $db->table($table)->insert($this->withAccountId($row, self::VAULT_ROW_ID));
+            // Direction 1 — the constraint admits the tenant it now references.
+            // Without this the gate above is satisfied by a table that declares
+            // nothing, which is exactly what a DROP-instead-of-retarget leaves.
+            $db->table($table)->insert($row);
 
             self::assertSame(
                 1,
                 $db->table($table)->count(),
-                "{$table}: the vault row id must be ADMITTED by a constraint that exists — that is what "
+                "{$table}: the Telegram user id must be ADMITTED by a constraint that exists — that is what "
                 .'proves the constraint fires, and it is why the gate above is not vacuously green on a '
                 .'table whose constraint was simply dropped.',
             );
+
+            // Direction 2 — and it refuses the app row id, which the shipped
+            // constraint used to admit and which is NOT a tenant. This is the
+            // assertion the old control made in the opposite direction, kept so
+            // that "the constraint fires" is proven by a refusal and not only by
+            // a landing insert.
+            try {
+                $db->table($table)->insert($this->withAccountId($row, self::VAULT_ROW_ID));
+            } catch (QueryException $e) {
+                self::assertStringContainsString(
+                    'FOREIGN KEY constraint failed',
+                    $e->getMessage(),
+                    "{$table}: the refusal must come from the FOREIGN KEY, not from a malformed fixture.",
+                );
+
+                continue;
+            }
+
+            self::fail(
+                "{$table}: the vault row id ({$this->vaultRowId()}) was ADMITTED. It is not a tenant — the "
+                .'engine never writes it, and no telegram_accounts row carries it as a user_id. A constraint '
+                .'that admits it is either still referencing `id`, or has been dropped.',
+            );
         }
+    }
+
+    /**
+     * The vault row id, rendered for the failure message above. Held in a
+     * method rather than interpolated from the constant so the message and the
+     * value cannot drift apart.
+     */
+    private function vaultRowId(): int
+    {
+        return self::VAULT_ROW_ID;
     }
 
     /**
