@@ -289,9 +289,19 @@ final class MirrorFactDecomposer
                 }
                 $items = $this->vectorItems($value);
                 foreach ($items as $position => $item) {
+                    // A scalar element is NOT the payload object `childRow()`
+                    // was written for, so it is shaped here or the call raises
+                    // a TypeError no catch downstream can convert to a clue.
+                    // See `childElement()` for the measurement and the reason
+                    // the value is placed rather than dropped.
+                    $element = $this->childElement($child, $plain, $item, $position, $clues);
+                    if ($element === null) {
+                        continue; // unplaceable element — the clue says which
+                    }
+
                     $rows[] = [
                         'table' => $child->tfName,
-                        'row' => $this->childRow($child, $accountId, $parentRow, $position, $item, $clues, $payload),
+                        'row' => $this->childRow($child, $accountId, $parentRow, $position, $element, $clues, $payload),
                     ];
                 }
 
@@ -305,6 +315,126 @@ final class MirrorFactDecomposer
         }
 
         return ['rows' => $rows, 'clues' => $clues];
+    }
+
+    /**
+     * One element of a positioned vector child, shaped for `childRow()`.
+     *
+     * ## THE FATAL THIS EXISTS FOR (MEASURED 2026-10-04)
+     *
+     * `childRow()` takes `array $item`, and it was called with whatever
+     * `vectorItems()` yielded. For a `Vector<SomeUnion>` that is the nested
+     * payload object the signature expects. For a `Vector<long>` it is an `int`:
+     *
+     *     TypeError: MirrorFactDecomposer::childRow(): Argument #5 ($item)
+     *     must be of type array, int given, called in
+     *     src/Schema/Mirror/MirrorFactDecomposer.php on line 294
+     *       at src/Schema/Mirror/MirrorFactDecomposer.php:317
+     *
+     * reached from a real `messageActionChatCreate`
+     * (`messageActionChatCreate#bd47cbad title:string users:Vector<long>
+     * = MessageAction`, `src/Schema/schema/sources/api_full.tl:145`). A
+     * `TypeError` is not the `QueryException` `MirrorFactWriter::write()`
+     * catches (`src/Schema/Mirror/MirrorFactWriter.php:639`), so it left the
+     * write and took the whole PAGE — the same blast radius as the
+     * duplicate-key failures that writer's own docblock records for the page
+     * transaction. No shipped test reached it, because the one fixture on this
+     * path carries an EMPTY users list.
+     *
+     * ## WHY A SCALAR IS PLACED AND NOT CLUE-AND-SKIPPED
+     *
+     * The resolver ALREADY built the column for this element and said so in
+     * its own words: `resolveVectorFromType()` declares that "scalar elements
+     * (`Vector<long>`, `Vector<string>`, ...) become a positioned child holding
+     * a single `value` column so no element data is dropped"
+     * (`src/Schema/Mirror/MirrorTableResolver.php:458-460`), and
+     * `scalarValueColumn()` (lines 534-545) names that column `value` for
+     * every scalar element type. The shipped DDL declares it too
+     * (`tf_message_actions_users.value`, `2026_09_29_000100_create_tf_mirror_gap_tables.php:215`).
+     *
+     * So skipping the element with a clue would discard data the schema is
+     * already shaped to hold — a silent loss wearing a clue as a disguise. The
+     * value is wrapped under the value column and the row places with NO clue:
+     * a filled users list is a fully modelled fact, and a clue per member of
+     * every group-create action Telegram ever sends is exactly the ledger noise
+     * the `BARE_DISCRIMINATOR_TABLES` note above this class rejects.
+     *
+     * The `1:N child` DECLARATION is therefore correct and is left alone. The
+     * resolver and the DDL agree completely; this was the only layer that could
+     * not cope.
+     *
+     * ## WHY THE POSITION IS NOT RENUMBERED AROUND A HOLE
+     *
+     * `$position` is the element's ORDINAL IN THE WIRE LIST and it is part of
+     * the child's primary key. Re-numbering after a dropped element would make
+     * the surviving rows describe a list Telegram never sent, silently and
+     * plausibly. So a hole stays a hole and the clue below reports it — the row
+     * that is missing is exactly the row the operator cannot otherwise see.
+     *
+     * @param  mixed  $item  the raw wire element: a payload object, a scalar, or neither
+     * @param  list<string>  $clues
+     * @return array<string, mixed>|null the item as `childRow()` can take it, or null when it cannot be placed
+     */
+    private function childElement(MirrorTable $child, string $plain, mixed $item, int $position, array &$clues): ?array
+    {
+        if (is_array($item)) {
+            return $item;
+        }
+
+        $valueColumn = $this->scalarChildValueColumn($child);
+
+        if ($valueColumn !== null
+            && (is_int($item) || is_float($item) || is_string($item) || is_bool($item))
+        ) {
+            return [$valueColumn => $item];
+        }
+
+        $clues[] = "{$child->tfName}: vector element {$position} of '{$plain}' is neither a payload object "
+            .'nor a storable scalar (type '.get_debug_type($item).') — cannot place the fact; the '
+            ."{$child->tfName} row at position {$position} is not written and the remaining elements keep "
+            .'their wire ordinals, so the list has a hole where this element was';
+
+        return null;
+    }
+
+    /**
+     * The ONE column a scalar-vector child's element value belongs in, or null
+     * when there is no single such column.
+     *
+     * A scalar-vector child is built by `resolveVectorFromType()` as the parent
+     * key, a `position` ordinal, and exactly one value column — so the
+     * candidate set is the columns that are none of those, and it has exactly
+     * one member. Measured on the shipped catalog, both measured scalar-vector
+     * children hold:
+     *
+     *   tf_message_actions_users               cols=[account_id, message_action_id, position, value]
+     *   tf_saved_star_gifts_collection_id      cols=[account_id, id, position, value]
+     *
+     * and in both the single candidate is `value`, matching
+     * `scalarValueColumn()` (src/Schema/Mirror/MirrorTableResolver.php:534-545).
+     * Asserted by execution, not narrated, in
+     * `tests/Schema/Mirror/ScalarVectorChildElementTest::test_a_scalar_vector_child_has_exactly_one_value_column`.
+     *
+     * The null return is load-bearing, not defensive padding: a union child
+     * (one built by `unionDecompose()`) has MANY non-key columns, and for such a
+     * child the first one is NOT where a scalar element goes. Wrapping under a
+     * guess would be the silent-corruption failure this class is written
+     * against, so an ambiguous child takes the clue in `childElement()` instead.
+     */
+    private function scalarChildValueColumn(MirrorTable $child): ?string
+    {
+        $candidates = [];
+        foreach ($child->columns as $column) {
+            if ($column->name === 'account_id' || $column->name === 'position') {
+                continue;
+            }
+            if (in_array($column->name, $child->keyColumns, true)) {
+                continue;
+            }
+            $candidates[] = $column->name;
+        }
+
+        return count($candidates) === 1 ? $candidates[0] : null;
     }
 
     /**
@@ -419,8 +549,8 @@ final class MirrorFactDecomposer
      * @param  array<string, int|string|null>  $row
      * @param  list<string>  $clues
      * @param  array<string, mixed>  $peerPayload  SECOND source probed only when
-     *        $payload carries no peer field — the parent fact's payload, for a
-     *        child row whose peer column names a field of the PARENT object.
+     *                                             $payload carries no peer field — the parent fact's payload, for a
+     *                                             child row whose peer column names a field of the PARENT object.
      */
     private function fillPeerHalf(MirrorColumn $column, array $payload, array &$row, array &$clues, string $tfName, array $peerPayload = []): void
     {
