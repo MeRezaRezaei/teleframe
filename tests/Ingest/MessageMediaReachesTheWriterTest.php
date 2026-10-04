@@ -40,14 +40,35 @@ use PHPUnit\Framework\TestCase;
  *    returned the media fact.
  *
  * 3. THE KEY. `tf_message_medias` ships `PRIMARY KEY (account_id,
- *    message_media_id)` and `message_media_id` is a fabricated parent-link
- *    column no `MessageMedia` constructor carries. The decomposer emitted
+ *    message_media_id)` and `message_media_id` is not fillable from
+ *    `messageMedia` itself. The decomposer used to emit
  *    `tf_message_medias: keying column 'message_media_id' missing from payload
- *    — cannot place the fact` and dropped the row. `keyFrom` +
+ *    — cannot place the fact` and drop the row. `keyFrom` +
  *    `sources.context` now express what the wire actually means: a message
  *    carries AT MOST ONE `media` (`message#7600b9d3 ... media:flags.9?
- *    MessageMedia`), so a media row's identity IS its message's identity, and
- *    the enclosing `id` supplies it.
+ *    MessageMedia`, `api_full.tl:121`), so a media row's identity IS its
+ *    message's identity, and the enclosing `id` supplies it.
+ *
+ *    CORRECTED 2026-10-04: this paragraph used to call `message_media_id` "a
+ *    fabricated parent-link column no `MessageMedia` constructor carries". The
+ *    first half was wrong on its own terms — the column is not fabricated, it
+ *    is the overlay's own name for the enclosing message's id — and the second
+ *    half was FALSE, and the file range it cited refuted it in the same file.
+ *    Of the 19 `MessageMedia` constructors (`api_full.tl:124-142`), exactly one
+ *    carries a bare `id:int`: `messageMediaStory#68cb6283 ... peer:Peer id:int
+ *    story:flags.0?StoryItem` (`api_full.tl:137`). It is not a counter-example
+ *    — that `id` is a STORY id, the stories namespace keyed `id` on
+ *    `tf_story_items`, on 1 of 19 constructors, so it is neither a union-wide
+ *    key nor a legitimate `message_media_id`. The shipped DDL reached that
+ *    verdict before this docblock did and DROPPED `messageMediaStory.id` as a
+ *    plain-name collision with the parent FK column `id`
+ *    (`2026_09_14_200012_create_tf_message_medias_tables.php:18-19`). The other
+ *    id-bearing params are distinctly named — `user_id`, `venue_id`,
+ *    `receipt_msg_id`, `channel_id`, `launch_msg_id` — and are not `id`.
+ *    Counted with `grep -c '^messageMedia' src/Schema/schema/sources/api_full.tl`
+ *    (19); the bare `^messageMedia#` form returns 0, because no constructor is
+ *    named `messageMedia#<hash>` — the union itself is `MessageMedia` and every
+ *    member carries a suffix.
  *
  * ## Why VALUES, not counts
  *

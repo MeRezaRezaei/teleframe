@@ -11,6 +11,7 @@ use MeRezaRezaei\Teleframe\Schema\Generator\TlParser;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorCatalog;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorFactDecomposer;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorFactWriter;
+use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorNestedSourceWalker;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTable;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableEntry;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver;
@@ -79,10 +80,9 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
      *
      * Every entry is now ONE shape: a union store whose shipped PK names a
      * synthetic id the DDL has and no constructor carries —
-     * `tf_message_actions` (`message_action_id`), `tf_message_entities`
-     * (`message_entity_id`), `tf_message_medias` (`message_media_id`),
-     * `tf_reactions` (`reaction_id`), `tf_saved_reaction_tags`
-     * (`saved_reaction_tag_id`), `tf_todo_lists` (`todo_list_id`).
+     * `tf_message_entities` (`message_entity_id`), `tf_reactions`
+     * (`reaction_id`), `tf_saved_reaction_tags` (`saved_reaction_tag_id`),
+     * `tf_todo_lists` (`todo_list_id`). FOUR entries as of 2026-10-04.
      *
      * `tf_dialogs` and `tf_saved_dialogs` were in this list until 2026-10-02
      * and were WRONG. They are the two peer-keyed tables, and a peer key is
@@ -95,9 +95,13 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
      * the oracle; it does NOT mean the peer-key class is free of hazards. See
      * the DDL-default warning immediately below.
      *
+     * `tf_message_actions` was in this list until 2026-10-04 and was WRONG for
+     * a THIRD reason, the same class as the peer pair: see the
+     * `UNPLACEABLE_KEY_TABLES` docblock, which carries the measurement.
+     *
      * ## WHY A DDL DEFAULT IS NOT PROTECTION — `tf_dialogs` was nearly one
      *
-     * These six declare their synthetic key `NOT NULL` with NO default, so a
+     * These FOUR declare their synthetic key `NOT NULL` with NO default, so a
      * bare insert fails loudly: the fact is dropped and a clue is reported.
      * That is bad but HONEST. `tf_dialogs` declared `peer_type`/`peer_id` with
      * `->default(0)` instead
@@ -127,23 +131,90 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
      * column that is unreachable.
      *
      * Each entry is a TABLE WHOSE FACTS DEGRADE TO KEYING CLUES AND NEVER
-     * PLACE. `tf_message_medias` left this list on 2026-10-03: its key column
-     * `message_media_id` is still not a `MessageMedia` constructor parameter,
-     * but it is now supplied by the `sources.context: ["id"]` overlay —
-     * a `message` carries at most one `media`, so the enclosing message's id
-     * IS the media row's identity. Placement is proven end to end in
+     * PLACE, and the list is asserted for EQUALITY in both directions: a new
+     * name fails the test as loudly as a missing one. FOUR entries as of
+     * 2026-10-04.
+     *
+     * `tf_message_medias` left this list on 2026-10-03: `message_media_id` is
+     * not fillable from `messageMedia` itself — but it is not a fabricated
+     * column either. It is supplied by the `sources.context:
+     * ["id","peer_id"]` overlay, because a `message` carries at most ONE
+     * `media` (`message#7600b9d3 … media:flags.9?MessageMedia`,
+     * `api_full.tl:121`), so the enclosing message's id IS the media row's
+     * identity. Placement is proven end to end in
      * `tests/Ingest/MessageMediaReachesTheWriterTest`.
      *
-     * `tf_message_actions` was MEASURED as parallel — `messageService.action`,
-     * one action per service message — and its `keyFrom` + `sources` were
-     * written, load-validated, and then REVERTED, so it correctly sits in this
-     * list again. `isFillable()` calls `message_action_id` unplaceable: no
-     * `MessageAction` constructor carries an `id` at all, so only a `context`
-     * overlay could supply it, and this measurement does not yet model an
-     * overlay. Declaring an edge nothing can fill is the exact lie this
-     * allow-list exists to prevent, so the unchanged state is the honest one.
-     * It becomes placeable when `isFillable()` learns about a context-supplied
-     * key AND a placement test proves the row lands — both, not one.
+     * CORRECTED 2026-10-04, and the earlier text here asserted "no
+     * `MessageMedia` constructor carries an `id`". That was FALSE, and the file
+     * range it cited refuted it in the same file. Exactly one DOES — of the
+     * 19 constructors at `api_full.tl:124-142`, only
+     * `messageMediaStory#68cb6283 … peer:Peer id:int story:flags.0?StoryItem`
+     * (`api_full.tl:137`) carries a bare `id:int`. It changes nothing here,
+     * because that `id` is a STORY id: the stories namespace, keyed `id` on
+     * `tf_story_items`, carried by 1 of 19, so it is neither a union-wide key
+     * nor a valid `message_media_id`. The other id-bearing params are
+     * distinctly named — `user_id`, `venue_id`, `receipt_msg_id`, `channel_id`,
+     * `launch_msg_id` — and are not `id`. The shipped DDL reached that verdict
+     * independently and DROPPED `messageMediaStory.id` as a plain-name
+     * collision with the parent FK column `id`
+     * (`2026_09_14_200012_create_tf_message_medias_tables.php:18-19`).
+     *
+     * ## `tf_message_actions` LEFT THIS LIST ON 2026-10-04 — THE ORACLE WAS
+     * ## BLIND, THE CATALOGUE WAS NOT
+     *
+     * This entry said the `keyFrom` + `sources` for `messageService.action`
+     * "were written, load-validated, and then REVERTED". They were NOT
+     * reverted. The shipped `src/Schema/schema/mirror-catalog.json` declares
+     * both, verbatim:
+     *
+     *     "key":     ["message_action_id"]
+     *     "keyFrom": {"message_action_id": "id"}
+     *     "sources": [{"ctor":"messageService","field":"action",
+     *                 "context":["id"]}]
+     *
+     * and the row PLACES. MEASURED through the real walker, decomposer and
+     * writer against the shipped migration — a `messageService` (id 5000111,
+     * `peer_id` `peerChat 1232026269`) carrying `messageActionChatEditTitle`:
+     * the walk yields a `tf_message_actions` payload keyed `["id","_","title"]`,
+     * the decomposer emits
+     * `{"account_id":7,"constructor":"messageActionChatEditTitle",
+     * "message_action_id":5000111,"title":"new group title"}` with clues `[]`,
+     * and `MirrorFactWriter` returns `inserted=1`, `fkClues=[]`. The docblock
+     * predicted the fix precisely — "it becomes placeable when `isFillable()`
+     * learns about a context-supplied key AND a placement test proves the row
+     * lands, both, not one" — and both now hold: `isContextSupplied()` is the
+     * first half and
+     * `test_a_context_overlaid_key_places_with_no_clue_at_all()` is the second.
+     *
+     * The sub-claim that carried the old entry is TRUE and is why the oracle
+     * could not see it: none of the 67 `MessageAction` constructors
+     * (`api_full.tl:144-210`) carries a bare `id:int`. Only the overlay
+     * supplies `message_action_id`, and an oracle modelled on constructors
+     * alone reads a placing table as unplaceable — which is precisely the
+     * "declaring an edge nothing can fill is a lie" hazard the allow-list
+     * exists to prevent, pointing the wrong way.
+     *
+     * ## MEASURED DEFECT THIS EXPOSES — NOT in scope here, and NOT an entry
+     *
+     * The edge places, but it places AT A COLLIDING KEY, the same defect
+     * 737d095d just fixed for `tf_message_medias`. `message#7600b9d3` carries
+     * `id:int` AND `peer_id:Peer` and Telegram numbers `id` PER CHAT, while
+     * the shipped PK is still `primary(['account_id','message_action_id'])`
+     * (`2026_09_29_000100_create_tf_mirror_gap_tables.php:208`) — no
+     * `peer_type`/`peer_id`, no `scoped_by`, and the overlay is
+     * `context: ["id"]` alone. MEASURED: writing the SAME message id 5000111
+     * for a second `messageService` in a DIFFERENT dialog (`peerUser 4242`)
+     * returned `inserted=1` and `fkClues=[]` while the table still held ONE
+     * row, whose `title` had been REPLACED with the other dialog's. Two
+     * distinct actions silently overwrite each other, reporting success.
+     *
+     * It is recorded here, not fixed here, and deliberately NOT added to this
+     * list: this list describes tables that never PLACE, and this one places
+     * (see the `tf_dialogs` paragraph above — a hazard the list is not meant to
+     * describe). The fix is the one 737d095d applied to `tf_message_medias`:
+     * widen the overlay to `context: ["id","peer_id"]`, declare
+     * `scoped_by: ["peer_type","peer_id"]`, and widen the PK — which is a
+     * migration in a file this lane does not own.
      *
      * What remains are tables whose key names a column NO payload and NO
      * overlay can supply: `MessageEntity`, `Reaction`, `SavedReactionTag` and
@@ -152,7 +223,6 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
      * catalog annotation, and the reason this list is not empty by fiat.
      */
     private const UNPLACEABLE_KEY_TABLES = [
-        'tf_message_actions' => ['message_action_id'],
         'tf_message_entities' => ['message_entity_id'],
         'tf_reactions' => ['reaction_id'],
         'tf_saved_reaction_tags' => ['saved_reaction_tag_id'],
@@ -529,6 +599,86 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
     }
 
     /**
+     * The ruling of 2026-10-04, proven BY EXECUTION rather than by reading:
+     * `tf_message_actions` is PLACEABLE, so it is not an
+     * `UNPLACEABLE_KEY_TABLES` entry.
+     *
+     * Its key column `message_action_id` is supplied only by the edge's
+     * `context: ["id"]` overlay — none of the 67 `MessageAction` constructors
+     * (`api_full.tl:144-210`) carries a bare `id:int`, which is why
+     * `isFillable()` needed `isContextSupplied()` to see the key at all. So the
+     * assertion has to run the whole real path (walker → decomposer → writer →
+     * shipped migration): a payload-level check would pass for a table whose
+     * row never lands, and a writer-level check without the key assertion would
+     * pass for a row that lands at the wrong coordinate.
+     *
+     * The catalog is the SHIPPED file, untouched — the point is that what ships
+     * places, not that a hand-built catalog would.
+     */
+    public function test_a_context_overlaid_key_places_with_no_clue_at_all(): void
+    {
+        [$catalog, $resolver] = $this->pipeline();
+
+        // The shipped declaration, asserted rather than assumed: if the edge is
+        // removed or its context narrowed, the overlay stops supplying the key.
+        $sources = $catalog->table('tf_message_actions')->sources ?? [];
+        self::assertCount(1, $sources, 'the shipped edge is one: messageService.action');
+        self::assertSame('messageService', $sources[0]['ctor'] ?? null);
+        self::assertSame('action', $sources[0]['field'] ?? null);
+        self::assertSame(['id'], $sources[0]['context'] ?? null, 'the overlay supplies the enclosing message id');
+
+        $db = $this->shippedSchema(
+            self::PACKAGE_ROOT.'/src/Laravel/Migrations/2026_09_29_000100_create_tf_mirror_gap_tables.php',
+        );
+        $decomposer = new MirrorFactDecomposer($resolver, $catalog);
+        $walker = new MirrorNestedSourceWalker($catalog);
+
+        $facts = $walker->collect([
+            '_' => 'messages.messages',
+            'messages' => [[
+                '_' => 'messageService',
+                'id' => 5000111,
+                'peer_id' => ['_' => 'peerChat', 'chat_id' => 1232026269],
+                'date' => 1712345700,
+                // `messageActionChatEditTitle#b5a1ce5a title:string` (TL:146) —
+                // a variant with NO vector child, so this test measures the key
+                // and nothing else.
+                'action' => ['_' => 'messageActionChatEditTitle', 'title' => 'new group title'],
+            ]],
+            'chats' => [],
+            'users' => [],
+        ]);
+
+        $rows = [];
+        $clues = [];
+        foreach ($facts as $fact) {
+            $decomposed = $decomposer->decompose($fact['table'], 7, $fact['payload']);
+            $clues = [...$clues, ...$decomposed['clues']];
+            $rows = [...$rows, ...$decomposed['rows']];
+        }
+
+        self::assertSame([], $clues, 'a service message carrying an action must decompose with NO clue');
+
+        $row = null;
+        foreach ($rows as $r) {
+            if ($r['table'] === 'tf_message_actions') {
+                $row = $r['row'];
+            }
+        }
+        self::assertIsArray($row, 'no tf_message_actions row was decomposed');
+        self::assertSame(5000111, (int) $row['message_action_id'], 'the overlay must supply the ENCLOSING message id');
+
+        $write = (new MirrorFactWriter)->write($db, [['table' => 'tf_message_actions', 'row' => $row]]);
+        self::assertSame(1, $write['inserted'], 'the action row must place into the shipped DDL');
+        self::assertSame([], $write['fkClues'], 'the action row must place with no write clue at all');
+
+        $stored = $db->table('tf_message_actions')->where('account_id', 7)->first();
+        self::assertNotNull($stored, 'the row must be addressable on the key that IS its primary key');
+        self::assertSame('messageActionChatEditTitle', $stored->constructor);
+        self::assertSame('new group title', $stored->title);
+    }
+
+    /**
      * WHY `tf_dialogs` LEAVING the allow-list is not the same as `tf_dialogs`
      * BEING SAFE — the difference is a DDL default, measured here.
      *
@@ -690,6 +840,17 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
             return true;
         }
 
+        // Context-overlay path: a `sources` edge overlays the parent fields it
+        // declares in `context` UNDER the nested payload
+        // (`MirrorNestedSourceWalker::overlay()`), so a key column the entry's
+        // own constructors never carry is still filled — from the ENCLOSING
+        // object. See isContextSupplied() for the measurement that added this
+        // branch on 2026-10-04; before it, `tf_message_actions` was pinned here
+        // as unplaceable while the shipped edge placed it with zero clues.
+        if ($this->isContextSupplied($entry, $col)) {
+            return true;
+        }
+
         $source = $entry->keySource($col);
         if (! str_contains($source, '.')) {
             return $this->isCtorParam($tlType, $source);
@@ -704,6 +865,48 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
         }
 
         return $this->isCtorParam($scheme->types()[substr($shape, 5)] ?? null, $param);
+    }
+
+    /**
+     * True when a `sources` edge on this entry declares that the field
+     * supplying this key column is OVERLAID onto the nested payload from its
+     * parent, so the decomposer finds a value the entry's own constructors
+     * never carry.
+     *
+     * `MirrorCatalog` already proves every `context` field is a real parameter
+     * of the PARENT constructor at load (`MirrorNestedSource`), so naming it is
+     * the whole test — the overlay is unconditional and the child's own fields
+     * win a name collision, which is what makes this a fill and not a guess.
+     *
+     * MEASURED 2026-10-04, and this branch exists because the oracle was blind
+     * to it. Walking a real `messageService` (id 5000111) carrying
+     * `messageActionChatEditTitle` through the shipped `MirrorNestedSourceWalker`
+     * produces a `tf_message_actions` payload whose keys are exactly
+     * `["id","_","title"]` — `id` is the enclosing message's, supplied by the
+     * edge's `context: ["id"]` — and `MirrorFactDecomposer` then emits the row
+     * `{"account_id":7,"constructor":"messageActionChatEditTitle",
+     * "message_action_id":5000111,"title":"new group title"}` with an EMPTY
+     * clue list. `MirrorFactWriter` reported `inserted=1` and `fkClues=[]`
+     * against the shipped migration. MEASURED the same run: none of the 67
+     * `MessageAction` constructors in `api_full.tl:144-210` carries a bare
+     * `id:int`, so the ctor-param branch genuinely cannot see this key — the
+     * overlay is the ONLY source, and an oracle that models only constructors
+     * calls a placing table unplaceable.
+     */
+    private function isContextSupplied(MirrorTableEntry $entry, string $col): bool
+    {
+        $source = $entry->keySource($col);
+        if (str_contains($source, '.')) {
+            return false;
+        }
+
+        foreach ($entry->sources ?? [] as $declared) {
+            if (in_array($source, $declared['context'] ?? [], true)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** The declared shape of a base or child field, or null when undeclared. */
