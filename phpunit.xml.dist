@@ -34,6 +34,15 @@
         <testsuite name="Pg">
             <directory>tests/Pg</directory>
         </testsuite>
+        <!--
+            Added by Phase 1 of 2026-10-04-endpoint-coverage-and-mysql-truth.
+            The MySQL track: real FK enforcement on the engine that will hold
+            the data. Default-SKIP, forced ON by TELEFRAME_MYSQL=1, and given a
+            mysql:8.4 CI service so it is not decoration there either.
+        -->
+        <testsuite name="MySql">
+            <directory>tests/MySql</directory>
+        </testsuite>
         <testsuite name="Supervisor">
             <directory>tests/Supervisor</directory>
         </testsuite>
