@@ -38,15 +38,15 @@ use Throwable;
  * fetches, and the route-dedup key would collapse distinct pages with
  * identical shapes.
  *
- * KNOWN DEFECT, measured 2026-10-02 — THIS PARAGRAPH USED TO CLAIM THE OPPOSITE
- * and it was FALSE. It said the ingest write-path "keys messages peer-scoped
- * (account_id, peer_type, peer_id, id) so same-id messages from different chats
- * never overwrite each other." It does not. `UpdateIngestor::writeMessage()`
- * upserts on `['account_id','id']` and the shipped DDL declares
- * `primary(['account_id','id'])` (2026_09_14_200010:112), while a MESSAGE'S OWN
- * identity includes its peer — `messages.getHistory` cannot even address an id
- * without supplying one (api_full.tl:2432), and ids are dense per-dialog
- * sequences starting at 1.
+ * MEASURED 2026-10-02, CORRECTED 2026-10-03 — THIS PARAGRAPH HAS BEEN WRONG
+ * TWICE. It first claimed the write-path "keys messages peer-scoped (account_id,
+ * peer_type, peer_id, id)", FALSE of the code; the correction then claimed
+ * `writeMessage()` upserts on `['account_id','id']` against a DDL declaring
+ * `primary(['account_id','id'])` (200010:211), FALSE of the DDL — the dial was
+ * widened on 2026-10-03. Both are true now, but only on a FRESHLY CREATED table:
+ * an existing database keeps the old key, so the defect is deferred there and
+ * not fixed. See the migration's OPERATOR NOTE for the rebuild step, and
+ * UpdateIngestor:395-403 for why a per-chat key is the only correct one.
  *
  * So a multi-peer crawl COLLIDES: measured against this account's 103 real
  * dialogs, a full crawl would address 204,138,975 messages into at most
@@ -1373,10 +1373,10 @@ final class BackfillCommand extends Command
 
             // ONLY `_` DIFFERS, and it differs for the walk, not for the page.
             // `$page` arrives BY VALUE, so this assignment is local to the
-            // closure: the caller's page — the one `DialogDiscovery` reads its
-            // peers and its pagination from — keeps the bare constructor that
-            // actually came off the wire, and every row payload the walker
-            // builds is assembled from the members below `_`, unchanged.
+            // closure: the page `DialogDiscovery` reads its peers and its
+            // pagination from keeps whatever constructor came off the wire —
+            // QUALIFIED, which is the spelling the wire really produces, so
+            // the bare entries in the map are defensive, not what arrives.
             $page['_'] = $ctor;
 
             try {

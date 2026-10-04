@@ -666,12 +666,12 @@ final class UpdateIngestor
      *
      * `updateDeleteMessages` and `updateDeleteChannelMessages` are the same
      * fact with a different scope word: the first deletes across the account's
-     * non-channel peers, the second within one channel. The curated dial keys
-     * BOTH message surfaces (account_id, id) and stores no channel column on
-     * the parent, so a channel delete is handled by exactly the same id set —
-     * there is no narrower predicate the schema can express, and inventing one
-     * would make channel deletes a silent no-op. `channel_id` is still read,
-     * to give MessagesDeleted a peer for consumers that scope by peer.
+     * non-channel peers, the second within one channel. Since the dial widened
+     * BOTH surfaces to (account_id, peer_type, peer_id, id), the narrower
+     * predicate EXISTS and is what runs: SafeDelete::deleteMessages() purges
+     * only the named dialog's ids, off `peer:Peer` or `channel_id` (read also
+     * to give MessagesDeleted a peer). An absent or empty peer half
+     * normalizes to null, and then it stays ACCOUNT-WIDE by choice: broad.
      *
      * A never-mirrored id is handled by SafeDelete itself: zero rows removed,
      * no raise. That is deliberate — this runs inside the ingest transaction,

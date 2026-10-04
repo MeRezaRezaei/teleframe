@@ -1136,3 +1136,30 @@ a contradiction in the design; it is that 213 of 266 tables were never wired, an
 say so. Closing it is a migration dial question, not a doc question — see
 `docs/schema/model-relation-gap.md` §5c for the ranked list, and treat its ~80-table
 never-analysed concession as still open.
+
+### The key widening is `Schema::create`-ONLY — the operator's existing database is NOT fixed (2026-10-02)
+
+**This section measures the shipped DDL. An operator reading it against their OWN database would
+be misled, so the gap is stated here rather than left to be discovered after a rebuild was skipped.**
+
+1. **The widening does not alter an existing table.** No `Schema::table('tf_messages', …)` exists
+   anywhere in the dial. There is no ALTER, no backfill migration, and no automated rebuild step.
+   On a database the dial has already been applied to, `tf_messages` **keeps** its old
+   `(account_id, id)` primary key, and the 80.98% silent-overwrite rate measured above **continues**
+   until the table is dropped and re-ingested.
+2. **An in-place widen is impossible as declared.** `peer_type`/`peer_id` are `NOT NULL` with no
+   default, so an ALTER adding them to a populated table has no legal value for the rows already
+   there. This is the same reasoning that put the loud failure ahead of a `0` default.
+3. **A full-history re-backfill is therefore REQUIRED.** Drop the mirror tables and re-ingest from
+   the wire. Nothing in this package performs that step and it must not be automated — it is
+   operator-only, and `teleframe:backfill` is the command that does the re-ingest half.
+4. **The rows that already collided are UNRECOVERABLE.** `UpdateIngestor::writeMessage()` upserts,
+   so the overwrite already happened; the first message's body, date and flags were REPLACED and
+   nothing in the database records which rows were destroyed. Re-ingesting restores what the wire
+   can still deliver, not what was overwritten.
+
+The same four facts, in the same substance, are recorded in the migration's own docblock
+(`2026_09_14_200010_create_tf_messages_tables.php`, "OPERATOR NOTE") and in the generated graph's
+"Honest limits" (`docs/schema/mirror-relation-graph.md`). The graph is regenerated from the DDL,
+so it cannot carry this note silently out of date — but it also cannot know a live database, which
+is exactly why the note is in all three places.

@@ -358,6 +358,53 @@ final class RelationGraphIsCurrentTest extends TestCase
     }
 
     /**
+     * Every published key is in KEY order, not DECLARATION order.
+     *
+     * `PRAGMA table_info.pk` is the 1-based ordinal of the column WITHIN the
+     * primary key, so a key read in declaration order is a different sequence
+     * from the key itself whenever a key column sits later in the table than
+     * its predecessor -- which is the case for `tf_messages` (`id` precedes
+     * `peer_type`/`peer_id` in the table, but follows them in the key).
+     *
+     * This asserts the property structurally rather than naming two tables:
+     * the ordinals of the published columns must be exactly 1..N in the
+     * published order. Declaration order can only satisfy that by accident, and
+     * it does not -- reverting either copy to the append-in-declaration-order
+     * form fails here.
+     */
+    public function test_every_published_primary_key_is_in_key_order_not_declaration_order(): void
+    {
+        $reflection = $this->reflection();
+        $wrong = [];
+
+        foreach ($reflection['tables'] as $table) {
+            $ordinals = [];
+            foreach ($this->connection()->select("PRAGMA table_info('".$table."')") as $column) {
+                $ordinal = (int) $column->pk;
+                if ($ordinal > 0) {
+                    $ordinals[(string) $column->name] = $ordinal;
+                }
+            }
+
+            $published = array_map(
+                static fn (string $name): int => $ordinals[$name],
+                $reflection['primaryKey'][$table],
+            );
+
+            if ($published === []) {
+                continue; // no primary key at all: an empty key has no order to get wrong
+            }
+
+            if ($published !== range(1, count($published))) {
+                $wrong[] = $table.': published key ('.implode(', ', $reflection['primaryKey'][$table])
+                    .') carries ordinals ('.implode(', ', $published).'), not 1..'.count($published);
+            }
+        }
+
+        self::assertSame([], $wrong, "primary keys published in declaration order:\n".implode("\n", $wrong));
+    }
+
+    /**
      * Execute every shipped migration and report the tables that resulted.
      *
      * @return list<string>
@@ -438,10 +485,25 @@ final class RelationGraphIsCurrentTest extends TestCase
 
         foreach ($tables as $table) {
             $primaryKey[$table] = [];
+
+            // `pk` is the 1-based ORDINAL of the column WITHIN the key, so it
+            // carries the key's COLUMN ORDER. Sorting by it is what makes this
+            // reflection independent of the generator's key order rather than
+            // a second copy of the same declaration-order bug -- which is
+            // exactly what `if ($column->pk > 0) { $pk[] = $name; }` was,
+            // and why the graph published tf_messages as
+            // (account_id, id, peer_type, peer_id) while the migration
+            // declares (account_id, peer_type, peer_id, id).
+            $keyColumns = [];
             foreach ($this->connection()->select("PRAGMA table_info('".$table."')") as $column) {
-                if ((int) $column->pk > 0) {
-                    $primaryKey[$table][] = (string) $column->name;
+                $ordinal = (int) $column->pk;
+                if ($ordinal > 0) {
+                    $keyColumns[] = ['ordinal' => $ordinal, 'name' => (string) $column->name];
                 }
+            }
+            usort($keyColumns, static fn (array $a, array $b): int => $a['ordinal'] <=> $b['ordinal']);
+            foreach ($keyColumns as $keyColumn) {
+                $primaryKey[$table][] = $keyColumn['name'];
             }
 
             // The RAW row count, tallied before any grouping. It is the only
@@ -545,7 +607,7 @@ final class RelationGraphIsCurrentTest extends TestCase
 
             $derived[$table] = [
                 'parent' => $parent,
-                'cardinality' => $reflection['primaryKey'][$parent] === $reflection['primaryKey'][$table] ? '1:1' : '1:N',
+                'cardinality' => count($reflection['primaryKey'][$parent]) === count($reflection['primaryKey'][$table]) ? '1:1' : '1:N',
                 'link' => 'soft',
             ];
         }

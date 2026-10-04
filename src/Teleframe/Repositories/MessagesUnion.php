@@ -54,7 +54,7 @@ use Illuminate\Support\Facades\DB;
  * message never share an id), so UNION ALL cannot duplicate and the
  * `orderByDesc('id')` on the outer query is a true merged timeline.
  *
- * Provenance: src/Laravel/Migrations/2026_09_14_200010_create_tf_messages_tables.php:84,414;
+ * Provenance: src/Laravel/Migrations/2026_09_14_200010_create_tf_messages_tables.php:174,715;
  * src/Schema/Mirror/MirrorCtorSplitter.php:31-64;
  * tests/Schema/Mirror/MessagesUnionTest.php (executes this query against that DDL).
  */

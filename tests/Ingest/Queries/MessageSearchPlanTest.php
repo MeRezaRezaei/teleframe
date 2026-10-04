@@ -262,7 +262,7 @@ class MessageSearchPlanTest extends IngestTestCase
         }
 
         foreach ($rows as $row) {
-            $indexer->index($accountId, (int) $row['id'], (string) $row['message']);
+            $indexer->index($accountId, (int) $row['id'], (string) $row['message'], 2, 1001);
         }
     }
 

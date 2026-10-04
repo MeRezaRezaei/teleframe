@@ -11,7 +11,7 @@ credential file was read, no migration was run, no Telegram call was made. Migra
 treated as authoritative over any live schema, which may have drifted.
 
 **Correction honoured.** The schema does **not** flatten a `Message` into one wide row.
-Scalars live on `tf_messages` (22 columns, `2026_09_14_200010_create_tf_messages_tables.php:88`)
+Scalars live on `tf_messages` (22 columns, `2026_09_14_200010_create_tf_messages_tables.php:174`)
 and every optional or non-scalar field lives on its own 1:1 companion table keyed
 `(account_id, id)` — 34 companions in that file, plus `tf_messages_entities`
 (`...200011:22`) and `tf_messages_media` / `tf_messages_service_action` (`...200012:25,89`).

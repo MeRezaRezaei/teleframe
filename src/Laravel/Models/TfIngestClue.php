@@ -159,9 +159,16 @@ final class TfIngestClue extends Model
 
         // A prefix with whitespace in it is a sentence that happened to contain
         // a colon, not a table name. `strpbrk` and not `preg_match('/\s/')`:
-        // this class lives in src/Laravel (regex is allowed there) but a
-        // six-character membership test says exactly what the regex said, with
-        // no pattern to compile on a path that runs once per clue row.
+        // this class lives in src/Laravel (regex is allowed there), and a
+        // character-set membership test has no pattern to compile on a path
+        // that runs once per clue row.
+        //
+        // The set is chosen BY MEASUREMENT, not as a translation of `\s`, and
+        // the two are NOT the same set: PCRE `\s` matches `\f` and does NOT
+        // match `\0`, while the set below includes `\0` and omits `\f`. Neither
+        // difference can misclassify a table name — `\0` terminates the string
+        // and `\f` never appears in a table identifier — so this predicate is
+        // the better one. Only the old "exactly what the regex said" was false.
         return strpbrk($head, " \t\n\r\0\x0B") !== false ? self::TABLE_ANY : $head;
     }
 

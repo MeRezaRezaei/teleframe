@@ -354,8 +354,8 @@ final class MirrorStoresWhatTheWireCarriesTest extends TestCase
     }
 
     // ─────────────────────────────────────────────────────────────────────
-    // TEST 2 — THE GUARD. The bare `dialogs` spelling is not on the wire, and
-    // the docblock of `BackfillBareDialogsCtorTest` says otherwise.
+    // TEST 2 — THE GUARD. The bare `dialogs` spelling is not on the wire: it
+    // was once claimed in prose by a now-rewritten suite, and prose hides.
     // ─────────────────────────────────────────────────────────────────────
 
     /**
@@ -365,12 +365,14 @@ final class MirrorStoresWhatTheWireCarriesTest extends TestCase
      * domain name `dialogs` (src/Schema/Generator/Naming.php:47), and that is a
      * table-naming convention, not a constructor name.
      *
-     * Kept as a test rather than a comment because a comment cannot fail: the
-     * opposite claim is currently asserted in prose at
-     * `tests/Console/BackfillBareDialogsCtorTest.php:14-22` ("`messages.getDialogs`
-     * answers with the page under the BARE type `'dialogs'`"), and prose is
-     * what let the real defect hide. If a future schema ever did register the
-     * bare form, this goes red and that sentence has to be re-argued.
+     * Kept as a test rather than a comment because a comment cannot fail. The
+     * opposite claim WAS asserted in prose by `BackfillBareDialogsCtorTest`,
+     * which asserted that `messages.getDialogs` "answers with the page under
+     * the BARE type `'dialogs'`" — and prose is what let a green suite stand
+     * on an inverted claim for a whole branch. That suite is now
+     * `BackfillDialogsSliceCtorTest`, re-anchored on the SECOND REAL dialogs
+     * ctor. If a future schema ever did register the bare form, this goes red
+     * and every such sentence has to be re-argued.
      */
     public function test_the_bare_dialogs_spelling_is_not_a_registered_constructor(): void
     {

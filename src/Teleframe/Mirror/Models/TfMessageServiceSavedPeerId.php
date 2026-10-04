@@ -11,9 +11,11 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TfChildModel;
 /**
  * The service-message twin of TfMessageSavedPeerId.
  *
- * `tf_messages_service_saved_peer_id` (2026_09_14_200010:448-454) declares the
- * same four columns and the same `(account_id, id)` primary key as
- * `tf_messages_saved_peer_id`, so it is the same shape under a disjoint id
+ * `tf_messages_service_saved_peer_id` (2026_09_14_200010:755, PK at :752)
+ * declares the same four columns and the same
+ * (account_id, peer_type, peer_id, id) primary key as
+ * `tf_messages_saved_peer_id` (2026_09_14_200010:268), so it is the same shape
+ * under a disjoint id
  * space — which is why the class name carries the `Service` infix rather than
  * deriving from the table name (TfMessageSavedPeerId already owns the
  * non-service table).

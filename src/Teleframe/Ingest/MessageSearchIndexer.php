@@ -294,9 +294,18 @@ final class MessageSearchIndexer
      * unsearchable with no way for the caller to tell that from a word that is
      * simply not in the message.
      *
+     * NO DEFAULT FOR THE PEER PAIR, deliberately. `tf_message_search.peer_type`
+     * and `peer_id` are NOT NULL with no default
+     * (2026_09_29_000300_create_tf_message_search_table.php), so a `= 0`
+     * default here did not make a caller valid — it made an omitted pair
+     * compile into an unreachable `(account_id, token, 0, 0, id)` row, the
+     * same silent 0/0 shape this branch removed from every other key. There
+     * is no valid zero for a peer, so requiring the pair is a tightening, and
+     * every in-repo caller already passes it.
+     *
      * @return int the number of token rows now present
      */
-    public function index(int $accountId, int $id, string $text, int $peerType = 0, int $peerId = 0): int
+    public function index(int $accountId, int $id, string $text, int $peerType, int $peerId): int
     {
         $report = self::tokenizeWithReport($text, self::MAX_TOKENS);
         $tokens = $report['tokens'];
@@ -347,7 +356,7 @@ final class MessageSearchIndexer
      * would keep a deleted message's id matching a search, and the query would
      * join to a row that no longer exists.
      */
-    public function forget(int $accountId, int $id, int $peerType = 0, int $peerId = 0): void
+    public function forget(int $accountId, int $id, int $peerType, int $peerId): void
     {
         DB::table('tf_message_search')
             ->where('account_id', $accountId)

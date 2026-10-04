@@ -67,7 +67,7 @@ class MessageSearchTokenBudgetTest extends IngestTestCase
             'constructor' => 'message', 'date' => 1700000000,
             'message' => $text,
         ]);
-        (new MessageSearchIndexer)->index($accountId, $id, $text);
+        (new MessageSearchIndexer)->index($accountId, $id, $text, 2, 1001);
     }
 
     private static function ids(array $rows): array
@@ -205,7 +205,7 @@ class MessageSearchTokenBudgetTest extends IngestTestCase
         $indexer = new MessageSearchIndexer($logger);
         $oversized = self::numbered(MessageSearchIndexer::MAX_TOKENS + 500);
 
-        $written = $indexer->index(1, 500, $oversized);
+        $written = $indexer->index(1, 500, $oversized, 2, 1001);
 
         $this->assertSame(MessageSearchIndexer::MAX_TOKENS, $written);
         $this->assertNotSame([], $logger->records, 'truncation must not be silent');
@@ -217,7 +217,7 @@ class MessageSearchTokenBudgetTest extends IngestTestCase
     public function test_writer_does_not_warn_when_nothing_is_truncated(): void
     {
         $logger = new ArrayLogger;
-        (new MessageSearchIndexer($logger))->index(1, 501, self::numbered(40));
+        (new MessageSearchIndexer($logger))->index(1, 501, self::numbered(40), 2, 1001);
 
         $this->assertSame([], $logger->records,
             'a message indexed in full must not produce a truncation warning');

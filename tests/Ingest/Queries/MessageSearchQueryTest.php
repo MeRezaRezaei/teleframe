@@ -49,7 +49,7 @@ class MessageSearchQueryTest extends IngestTestCase
                 'constructor' => 'message', 'date' => now()->timestamp,
                 'message' => $text,
             ]);
-            $indexer->index($accountId, $id, $text);
+            $indexer->index($accountId, $id, $text, $peerType, $peerId);
         }
     }
 
@@ -67,7 +67,7 @@ class MessageSearchQueryTest extends IngestTestCase
             'constructor' => 'message', 'date' => now()->timestamp,
             'message' => $text,
         ]);
-        (new MessageSearchIndexer)->index(2, 10, $text);
+        (new MessageSearchIndexer)->index(2, 10, $text, 2, 1001);
 
         $results = (new MessageSearchQuery)->search(1, 'hello');
         $this->assertCount(2, $results); // only account 1
@@ -88,7 +88,7 @@ class MessageSearchQueryTest extends IngestTestCase
             'constructor' => 'message', 'date' => now()->timestamp,
             'message' => $text,
         ]);
-        (new MessageSearchIndexer)->index(1, 4, $text);
+        (new MessageSearchIndexer)->index(1, 4, $text, 1, 1001);
 
         // Only the peer_type=2 rows match.
         $results = (new MessageSearchQuery)->search(1, 'hello', peerId: 1001, peerType: 2);
@@ -172,7 +172,7 @@ class MessageSearchQueryTest extends IngestTestCase
         $indexer = new MessageSearchIndexer;
         $this->assertCount(1, (new MessageSearchQuery)->search(1, 'brown'));
 
-        $indexer->index(1, 2, 'the quick red fox');
+        $indexer->index(1, 2, 'the quick red fox', 2, 1001);
 
         $this->assertCount(0, (new MessageSearchQuery)->search(1, 'brown'));
         $this->assertCount(1, (new MessageSearchQuery)->search(1, 'red'));

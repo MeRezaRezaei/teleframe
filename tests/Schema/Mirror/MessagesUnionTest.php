@@ -21,7 +21,7 @@ use MeRezaRezaei\Teleframe\Tests\Store\ShippedStoreSchema;
  * clothes. It came verbatim from
  * docs/superpowers/plans/2026-09-11-telegram-mirror-nf5-generator.md:2093-2107.
  *
- * Provenance: src/Laravel/Migrations/2026_09_14_200010_create_tf_messages_tables.php:84,414;
+ * Provenance: src/Laravel/Migrations/2026_09_14_200010_create_tf_messages_tables.php:174,715;
  * src/Schema/Mirror/MirrorCtorSplitter.php:31-64.
  */
 final class MessagesUnionTest extends TestCase

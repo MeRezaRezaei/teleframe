@@ -94,13 +94,34 @@ foreach ($tables as $table) {
     $primaryKey[$table] = [];
     $columns[$table] = [];
 
+    /** @var list<array{ordinal: int, name: string}> $keyColumns */
+    $keyColumns = [];
+
     foreach ($pdo->query("PRAGMA table_info('".$table."')")->fetchAll(PDO::FETCH_ASSOC) as $column) {
         $name = (string) $column['name'];
         $columns[$table][] = $name;
 
-        if ((int) $column['pk'] > 0) {
-            $primaryKey[$table][] = $name;
+        // `pk` IS the 1-based ORDINAL of the column WITHIN the primary key --
+        // it is the key's column order, not a boolean "is in the key" flag.
+        // Filtering on `> 0` and APPENDING therefore publishes the columns in
+        // PRAGMA DECLARATION order and throws the ordinal away, and those are
+        // two different orders: `tf_messages` declares
+        // (account_id, peer_type, peer_id, id) but its columns sit in the
+        // table as (account_id, …, id, …, peer_type, peer_id).
+        // `tf_message_search` is the case that bites hardest — declaration
+        // order publishes (account_id, token, id, peer_type, peer_id), which
+        // INVERTS the "token IMMEDIATELY after account_id so the prefix range
+        // scan stays contiguous" argument its own migration rests on.
+        $ordinal = (int) $column['pk'];
+        if ($ordinal > 0) {
+            $keyColumns[] = ['ordinal' => $ordinal, 'name' => $name];
         }
+    }
+
+    usort($keyColumns, static fn (array $a, array $b): int => $a['ordinal'] <=> $b['ordinal']);
+
+    foreach ($keyColumns as $keyColumn) {
+        $primaryKey[$table][] = $keyColumn['name'];
     }
 }
 
@@ -207,7 +228,12 @@ function relationFor(
             continue;
         }
 
-        $one = $primaryKey[$candidate] === $primaryKey[$table];
+        // Order-INSENSITIVE on purpose. The `array_diff` above already proved
+        // the candidate's key SET covers the child's, so "same set" reduces to
+        // a count comparison. A strict `===` would compare ORDER as well and
+        // so report `1:N` for a pair of tables whose keys hold the same
+        // columns in a different declaration order — a false 1:N, published.
+        $one = count($primaryKey[$candidate]) === count($primaryKey[$table]);
 
         return [
             'parent' => $candidate,
@@ -536,6 +562,21 @@ $md[] = '  The `foreign-key constraints declared` rows and the inbound-constrain
 $md[] = '  totals exceed the `fk` link-kind tally — which counts one ROW per table — by exactly this many. The second';
 $md[] = '  constraint of such a table lives in those per-constraint counts, never in a second row.';
 $md[] = '- **No row-level data.** No row counts, so the practical cost of a `soft` orphan window is unquantified.';
+$md[] = '- **THE PEER-SCOPED KEY WIDENING IS `Schema::create`-ONLY. IT DOES NOT ALTER AN EXISTING TABLE.**';
+$md[] = '  The rows above show the primary keys as the shipped DDL DECLARES them, which is what a';
+$md[] = '  freshly-created database gets. Nothing in this document, in the diff, or in any migration';
+$md[] = '  widens a table that already exists: there is no `Schema::table(\'tf_messages\', …)`';
+$md[] = '  anywhere in the dial, no ALTER, no backfill migration, and no automated rebuild step. On';
+$md[] = '  the operator\'s POPULATED database `tf_messages` therefore KEEPS its old `(account_id, id)`';
+$md[] = '  primary key, and the graph rows for it are aspirational there, not descriptive.';
+$md[] = '  An in-place widen is not merely omitted, it is IMPOSSIBLE as declared: `peer_type` and';
+$md[] = '  `peer_id` are `NOT NULL` with no default, so an ALTER adding them to a populated table has';
+$md[] = '  no legal value for the rows already there. A full-history RE-BACKFILL is therefore';
+$md[] = '  REQUIRED — drop the mirror tables and re-ingest from the wire.';
+$md[] = '  And the rows that already collided under `(account_id, id)` are **UNRECOVERABLE**: the';
+$md[] = '  mirror upserts, so the overwrite already happened and nothing in the database records';
+$md[] = '  which rows it destroyed. Until the rebuild runs, the measured 80.98% silent-overwrite';
+$md[] = '  rate on that database is unchanged by this dial.';
 
 $output = implode("\n", $md)."\n";
 $target = $root.'/docs/schema/mirror-relation-graph.md';
