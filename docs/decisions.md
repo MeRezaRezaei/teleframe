@@ -827,3 +827,36 @@ I briefed a lane that `tf_message_entities` silently destroyed formatting entiti
 It also proved a point I had asserted wrongly: I based "silent, empty clue buckets" on a test that **hand-builds rows the shipped decomposer never emits**. Two docblocks had been claiming ordinary-traffic destruction on that basis.
 
 **An agent that pushes back with a reproduction is producing the most valuable output available.** The alternative — a bite test green against a defect that cannot fire — is the exact failure this repo keeps punishing, and it is cheaper to catch now than after it is trusted. The same discipline appeared in a sibling lane that reverted a half-applied refactor rather than leaving it coherent-looking, and in another that discarded its own speculative composition claim and restated only what it measured.
+
+---
+
+## D-012 — a generated file regenerated in a DIRTY tree encodes uncommitted work
+
+**Date:** 2026-10-04 · **Decided by:** orchestrator (L0), after a near-miss
+**Fix shipped:** `23dd64e5`
+
+The independent verifier found a red gate on **committed HEAD**:
+`RelationGraphIsCurrentTest` failed because the committed graph was stamped
+`df2333e9` while HEAD had moved to `f26f7728`. Real defect, worth fixing.
+
+**The near-miss, which is the point.** Running
+`php bin/generate-relation-graph.php` in the main worktree produced:
+
+```
+wrote docs/schema/mirror-relation-graph.md at commit e3b601ea
+  tables 270 (tf_ 266) · with FK 265 · without FK 1 · constraints 313
+```
+
+**`with FK 265`** — against **53** for the committed schema. The cause: a
+concurrent lane had an **untracked** migration on disk
+(`2026_10_04_000700_add_tenant_foreign_keys_to_mirror_tables.php`) adding 212
+foreign keys that were never committed. Regenerating in that tree would have
+**committed another lane's unfinished work inside a generated file** — where it
+is invisible to review, because generated files are not read.
+
+**The rule, now binding: a generated artifact must be regenerated from a CLEAN tree at the commit being stamped.** Concretely, either park every untracked and unstaged input first, or generate in a `git worktree` of the target commit. `git status --short` showing anything other than the file you are about to regenerate is a stop signal.
+
+**Two supporting rules this produced:**
+
+1. **A stale generated stamp is a red gate, and the fix is as cheap as the detection** — one command. It sat unnoticed only because every prior run of that test happened in a tree where a lane had already regenerated over the top of it.
+2. **Verify the baseline by parking other lanes' work, not by reading their edits.** `git stash push --include-untracked`, run the suite, `git stash pop`. That produced the clean number this record quotes — **697 tests, 25160 assertions, 2 skipped, 0 failures on committed HEAD** — which no amount of reading a dirty tree could have established.
