@@ -12,8 +12,8 @@ use Illuminate\Database\SQLiteConnection;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Facade;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorFactWriter;
+use MeRezaRezaei\Teleframe\Tests\Concerns\RunsMysqlMigrations;
 use MeRezaRezaei\Teleframe\Tests\Store\ShippedStoreSchema;
-use PDO;
 use PDOException;
 use PHPUnit\Framework\TestCase;
 use Throwable;
@@ -139,6 +139,19 @@ use Throwable;
  */
 final class RepeatedEntityConvergesTest extends TestCase
 {
+    // Phase 5 Step 1 moved the live-engine gate off its private
+    // TELEFRAME_MYSQL_* reader and onto the SHARED MySQL track
+    // (tests/Concerns/RunsMysqlMigrations.php), which is the single place that
+    // decides whether this repository can reach a MySQL/InnoDB server. A second
+    // reader is a second answer to the same question, and the two disagreed:
+    // the old gate fired on TELEFRAME_MYSQL_USER alone (default-skip unless the
+    // operator exported credentials by hand), while the track answers "can a
+    // MySQL 8.4 server actually be reached on the configured host" — which is
+    // what the CI job provides (.gitlab-ci.yml `services: mysql:8.4` plus
+    // TELEFRAME_MYSQL=1). So this case now RUNS wherever the track runs, and
+    // skips with the track's own reason everywhere else.
+    use RunsMysqlMigrations;
+
     /** The user the live run collided on, verbatim from /tmp/nf5-discover.log line 158. */
     private const ACCOUNT_ID = 1724372757;
 
@@ -460,24 +473,23 @@ final class RepeatedEntityConvergesTest extends TestCase
      */
     public function test_a_user_repeated_while_a_concurrent_writer_commits_converges(): void
     {
-        $config = self::mysqlConfig();
-
-        if ($config === null) {
+        if (! static::mysqlTrackEnabled()) {
             self::markTestSkipped(
-                'Live-engine gate: set TELEFRAME_MYSQL_HOST / _PORT / _DATABASE / _USER / '
-                .'_PASSWORD to run the concurrent-writer case against MySQL/InnoDB. The CI '
-                .'matrix (.gitlab-ci.yml services:) provides postgres:17 and no MySQL, so this '
-                .'case does not execute there; the default-engine fence '
+                'Live-engine gate, decided by the shared MySQL track '
+                .'(tests/Concerns/RunsMysqlMigrations.php): no MySQL 8.4 server answers on the '
+                .'configured host, or TELEFRAME_MYSQL_SKIP=1. Set TELEFRAME_MYSQL=1 with the '
+                .'TELEFRAME_MYSQL_* connection env to force it — a forced run that cannot reach '
+                .'the database FAILS rather than skips. The default-engine fence '
                 .'(test_a_repeated_row_costs_one_statement_not_a_check_then_write_pair) is what '
-                .'CI runs. sqlite cannot host this case at all: it has no MVCC snapshot '
-                .'isolation, so the stale read it depends on is not expressible.',
+                .'runs without a MySQL server; sqlite cannot host this case at all: it has no '
+                .'MVCC snapshot isolation, so the stale read it depends on is not expressible.',
             );
         }
 
-        $db = self::scratchMysql($config);
+        $db = $this->scratchMysql();
 
         // ---- Writer A opens FIRST and pins its snapshot while the table is empty. ----
-        $a = self::mysqlCapsule($config, $db)->getConnection();
+        $a = self::mysqlCapsule($db)->getConnection();
         $a->statement('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
         $a->beginTransaction();
         // The snapshot is taken by the transaction's FIRST statement, not by BEGIN, so it
@@ -487,7 +499,7 @@ final class RepeatedEntityConvergesTest extends TestCase
         self::assertSame(0, $a->table('tf_users')->count(), 'writer A must take its snapshot while tf_users is empty, or this case is vacuous');
 
         // ---- Writer B stores the user and COMMITS, after A's snapshot. ----
-        $b = self::mysqlCapsule($config, $db)->getConnection();
+        $b = self::mysqlCapsule($db)->getConnection();
         $b->transaction(function ($conn): void {
             (new MirrorFactWriter)->write($conn, [['table' => 'tf_users', 'row' => self::firstWrite()]]);
         });
@@ -553,20 +565,24 @@ final class RepeatedEntityConvergesTest extends TestCase
      * a throwaway database — so the table under test is the shipped table rather than a
      * hand-typed second copy of it, which is the drift this repo has been bitten by before.
      */
-    private static function scratchMysql(array $config): string
+    private function scratchMysql(): string
     {
-        $dbName = 'tf_users_converge_probe';
+        // The TRACK's database, dropped and recreated through the track's own
+        // lifecycle helper — NOT a private scratch database of this class's own
+        // naming. Measured 2026-10-04 on the track's live server:
+        // `show grants` for the track user is
+        //   GRANT CREATE, DROP ON *.*            (schema lifecycle only)
+        //   GRANT ALL PRIVILEGES ON `teleframe_mysql_track`.*  (the data)
+        // so a class that invented its own database could create and drop it and
+        // then be refused every SELECT on it — "1142 SELECT command denied to
+        // user 'teleframe_track'@'localhost' for table 'tf_users'", measured, with
+        // the case otherwise fully runnable. The track's own database is the one
+        // the credentials can actually use.
+        $this->dropAndCreateMysqlDatabase();
 
-        $pdo = new PDO(
-            sprintf('mysql:host=%s;port=%s', $config['host'], $config['port']),
-            $config['user'],
-            $config['password'],
-            [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION],
-        );
-        $pdo->exec("DROP DATABASE IF EXISTS {$dbName}");
-        $pdo->exec("CREATE DATABASE {$dbName}");
+        $dbName = self::mysqlConnectionConfig()['database'];
 
-        $capsule = self::mysqlCapsule($config, $dbName);
+        $capsule = self::mysqlCapsule($dbName);
 
         // The shipped migration resolves `Schema::` through the facade, so the facade needs
         // an application whose `db.schema` is THIS connection. Point it at the mysql
@@ -597,15 +613,18 @@ final class RepeatedEntityConvergesTest extends TestCase
      * A capsule on the live engine. Returned whole rather than as a bare connection
      * because the DDL below needs the DATABASE MANAGER to satisfy the facade.
      *
-     * @param  array{host:string,port:string,database:string,user:string,password:string}  $config
+     * Reads the TRACK's connection config (username/password/host/port), never
+     * its own env reader — see the `use RunsMysqlMigrations` note above.
      */
-    private static function mysqlCapsule(array $config, string $dbName): Capsule
+    private static function mysqlCapsule(string $dbName): Capsule
     {
+        $config = self::mysqlConnectionConfig();
+
         $capsule = new Capsule;
         $capsule->addConnection([
             'driver' => 'mysql',
             'database' => $dbName,
-            'username' => $config['user'],
+            'username' => $config['username'],
             'password' => $config['password'],
             'host' => $config['host'],
             'port' => $config['port'],
@@ -618,29 +637,4 @@ final class RepeatedEntityConvergesTest extends TestCase
         return $capsule;
     }
 
-    /**
-     * Live-engine connection settings, or null when the operator supplied none.
-     *
-     * Null rather than a defaulted guess on purpose: this repository carries no MySQL
-     * credentials and must not acquire any, so the live-engine gate is opt-in and says so
-     * when it is off instead of quietly testing nothing.
-     *
-     * @return array{host:string,port:string,database:string,user:string,password:string}|null
-     */
-    private static function mysqlConfig(): ?array
-    {
-        $user = getenv('TELEFRAME_MYSQL_USER');
-
-        if ($user === false || $user === '') {
-            return null;
-        }
-
-        return [
-            'host' => (string) (getenv('TELEFRAME_MYSQL_HOST') ?: '127.0.0.1'),
-            'port' => (string) (getenv('TELEFRAME_MYSQL_PORT') ?: '3306'),
-            'database' => (string) (getenv('TELEFRAME_MYSQL_DATABASE') ?: 'teleframe'),
-            'user' => $user,
-            'password' => (string) (getenv('TELEFRAME_MYSQL_PASSWORD') ?: ''),
-        ];
-    }
 }
