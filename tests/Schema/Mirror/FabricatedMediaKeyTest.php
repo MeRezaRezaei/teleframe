@@ -27,13 +27,27 @@ use PHPUnit\Framework\TestCase;
  *
  * ## WHAT `message_media_id` ACTUALLY HOLDS — measured, not assumed
  *
- * `messageMedia` is a PURE UNION and carries no identity of its own:
- * `grep -c '^messageMedia#' src/Schema/schema/sources/api_full.tl` finds 19
- * constructors and NOT ONE `id` parameter between them (api_full.tl:124-142 —
- * `messageMediaEmpty`, `messageMediaPhoto#e216eb63`, … `messageMediaVideoStream#ca5cab89`).
- * There is no `messageMedia#4cf4d72d` and no per-media `id` in any TL file in
- * this repo — the plan this test was written from asserts one, and that
- * assertion is FALSE against the shipped scheme.
+ * `messageMedia` is a PURE UNION and carries no union-wide identity of its own.
+ * `grep -c '^messageMedia' src/Schema/schema/sources/api_full.tl` finds 19
+ * constructors (api_full.tl:124-142 — `messageMediaEmpty`, `messageMediaPhoto`,
+ * … `messageMediaVideoStream`). Use that exact form: the bare `^messageMedia#`
+ * returns 0, because no constructor is named `messageMedia#<hash>` — the union
+ * itself is `MessageMedia`, and every member carries a suffix. There is no
+ * `messageMedia#4cf4d72d`.
+ *
+ * CORRECTED 2026-10-04, and the earlier text here was FALSE: it claimed those 19
+ * carry "NOT ONE `id` parameter between them" and that there is "no per-media
+ * `id` in any TL file in this repo". Exactly one DOES carry a bare `id` —
+ * `messageMediaStory#68cb6283 … peer:Peer id:int story:flags.0?StoryItem`
+ * (api_full.tl:137; identically in `api.tl:140` and `TL_telegram_v227.tl:137`).
+ *
+ * It changes nothing about this test, and the reason is the substance: that `id`
+ * is a STORY id — the stories namespace, keyed `id` on `tf_story_items` — and it
+ * is carried by 1 of 19 constructors, so it is neither a union-wide key nor a
+ * legitimate `message_media_id`. The shipped DDL reached that verdict before this
+ * docblock did and DROPPED `messageMediaStory.id` as a plain-name collision with
+ * the parent FK column `id`
+ * (`src/Laravel/Migrations/2026_09_14_200012_create_tf_message_medias_tables.php:18-19`).
  *
  * So the column's value is the ENCLOSING MESSAGE's id, overlaid by
  * `sources.context: ["id"]` (`MirrorNestedSourceWalker::walk()`), which the

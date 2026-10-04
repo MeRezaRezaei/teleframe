@@ -180,9 +180,14 @@ final class MirrorTableResolver
             //
             // WHY IT MUST BE A PREFIX AND NOT A REPLACEMENT: `key` names the
             // identity WITHIN the scope — for `tf_message_medias` the enclosing
-            // message's `id`, which `MessageMedia` itself never carries (all 19
-            // `messageMedia*` constructors in `api_full.tl:124-142` have no `id`
-            // parameter, so there is no bare `message_media_id` to fall back to).
+            // message's `id`, because `MessageMedia` has no union-wide identity
+            // of its own to name instead. CORRECTED 2026-10-04: this comment
+            // previously claimed "all 19 `messageMedia*` constructors in
+            // `api_full.tl:124-142` have no `id` parameter", which was FALSE.
+            // Exactly one carries a bare `id` (`messageMediaStory`,
+            // `api_full.tl:137`), and that `id` is a STORY id — a different
+            // namespace, on 1 of 19 constructors — so it is not a fallback for
+            // `message_media_id`, which is why the conclusion is unchanged.
             // The two declarations answer different questions — "which id" and
             // "which chat is it numbered in" — so both are kept, scope first,
             // which is also the order `makeChildPkCols()` and every shipped

@@ -64,11 +64,23 @@ use Illuminate\Support\Facades\Schema;
  * was the one media store left keyed inside a scope it never declared, so the
  * peer scope is added here and in the catalog (`scoped_by`) together.
  *
- * `message_media_id` STAYS, and it is not a fabricated column: `MessageMedia` is
- * a pure union whose 19 constructors (`api_full.tl:124-142`) carry NO `id`
- * parameter between them, and a message carries at most one `media`, so the
- * enclosing message's id is what identifies the media row. What was missing was
- * the chat that number is scoped to.
+ * `message_media_id` STAYS, and it is not a fabricated column. `MessageMedia` is
+ * a pure union of 19 constructors (`api_full.tl:124-142`) and a message carries
+ * at most one `media` (`message#7600b9d3 … media:flags.9?MessageMedia`,
+ * `api_full.tl:121`), so the enclosing message's id is what identifies the media
+ * row. What was missing was the chat that number is scoped to.
+ *
+ * CORRECTED 2026-10-04: this header previously justified that by claiming the 19
+ * constructors "carry NO `id` parameter between them". That was FALSE, and the
+ * range it cited refuted it in the same file. Exactly one DOES carry a bare
+ * `id` — `messageMediaStory#68cb6283 … peer:Peer id:int story:flags.0?StoryItem`
+ * (`api_full.tl:137`) — and it is not a counter-example to the conclusion, it is
+ * the sharper reason for it: that `id` is a STORY id, in the stories namespace,
+ * and it is present on 1 of 19 constructors, so it cannot identify the media row
+ * either. The shipped DDL had already reached that verdict on its own and
+ * DROPPED `messageMediaStory.id` as a plain-name collision with the parent FK
+ * column `id`
+ * (`2026_09_14_200012_create_tf_message_medias_tables.php:18-19`).
  */
 return new class extends Migration
 {

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Tests\Mirror;
 
+use Illuminate\Container\Container;
 use MeRezaRezaei\Teleframe\Schema\Generator\TlParser;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorCatalog;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorFactDecomposer;
@@ -73,11 +74,30 @@ use PHPUnit\Framework\TestCase;
  *
  * ## Why the assertion is on what the row CARRIES
  *
- * sqlite will happily insert `''` into a NOT NULL-without-default column, so a
- * test that waits for a `QueryException` would pass forever while MySQL still
- * rejects the page. Every assertion here is `array_key_exists('constructor',
- * $row)` plus the VALUE — the shape that reaches MySQL — and the write-through
- * is only a second opinion on top of that.
+ * MEASURED on sqlite 3.46.1, against the shipped
+ * `tf_chats_default_banned_rights`, by inserting through the same
+ * `ShippedStoreSchema::capsuleFor()` connection these tests use:
+ *
+ *  - the PRE-FIX row — the `constructor` key simply ABSENT — is **REJECTED**:
+ *    `23000` / 19, "NOT NULL constraint failed: …constructor". sqlite DOES enforce
+ *    `NOT NULL`, and reports the same state/code MySQL's 1364 is a different code
+ *    for. So the pre-fix row is a red test on sqlite too; nothing is papered over.
+ *  - the same row with `constructor => ''` is **ACCEPTED**, because `''` is a
+ *    value, not a null.
+ *
+ * What sqlite is lax about is TYPE, not NOT NULL, and that is the fact these
+ * assertions exist against: `''`, `0`, `'abc'` and `1.5` all landed in an
+ * `INTEGER NOT NULL` column (`typeof()` reported text, integer, text, real), and
+ * a 400-char value landed in a `varchar(8)`. A fill-the-column implementation that
+ * wrote `''` would therefore sail through sqlite's NOT NULL check carrying a
+ * fabricated discriminator, and no exception — raised or awaited — can see that.
+ *
+ * So every assertion here is `array_key_exists('constructor', $row)` plus the
+ * VALUE: the shape that reaches MySQL, where the absent key is 1364. A test that
+ * only AWAITED a `QueryException` would be the opposite hazard, not the one named
+ * above: the post-fix row raises nothing, so such a test would wait on an
+ * exception that never comes and fail forever — and it would still pass on a row
+ * carrying `''`. The write-through below is a second opinion on top of both.
  *
  * ## What the stored value means
  *
@@ -186,13 +206,15 @@ final class BareDiscriminatorColumnTest extends TestCase
      * the whole page's transaction with it.
      *
      * Both halves are asserted. `array_key_exists` is the half that reproduces
-     * the failure (an absent key is what 1364 rejects, and what sqlite would
-     * have papered over with `''`), and the VALUE is the half that makes the
-     * fix honest rather than merely insert-shaped.
+     * the failure (an absent key is what MySQL rejects with 1364, and what
+     * sqlite rejects too — measured, `23000`/19 "NOT NULL constraint failed" —
+     * while an empty string is accepted by BOTH, so the key's absence is the
+     * defect and its VALUE is what no database error can report), and the VALUE
+     * is the half that makes the fix honest rather than merely insert-shaped.
      */
     public function test_a_child_row_for_a_table_that_ships_a_bare_discriminator_carries_it(): void
     {
-        $previous = \Illuminate\Container\Container::getInstance();
+        $previous = Container::getInstance();
 
         try {
             $db = ShippedStoreSchema::capsuleFor(self::CHATS_MIGRATION)->getConnection();
@@ -232,9 +254,10 @@ final class BareDiscriminatorColumnTest extends TestCase
                 'the sibling bare-discriminator child names its own ctor the same way',
             );
 
-            // The write-through is the second opinion: sqlite would have accepted
-            // the pre-fix row too, so what is asserted above is the proof, and
-            // this only proves the row is now complete enough to land.
+            // The write-through is the second opinion: it proves the row is
+            // now complete enough to land, and nothing more — measured, sqlite
+            // would also have rejected the pre-fix row (23000/19 NOT NULL), so
+            // it never was a witness for the fix.
             $write = (new MirrorFactWriter)->write($db, $fact['rows']);
             self::assertSame([], $write['fkClues'], 'a complete row must not produce a write clue');
             self::assertSame(
@@ -254,7 +277,7 @@ final class BareDiscriminatorColumnTest extends TestCase
      */
     public function test_positioned_and_parent_sourced_children_also_carry_the_discriminator(): void
     {
-        $previous = \Illuminate\Container\Container::getInstance();
+        $previous = Container::getInstance();
 
         try {
             $db = ShippedStoreSchema::capsuleFor(self::USERS_MIGRATION, self::DIALOGS_MIGRATION)->getConnection();
@@ -434,7 +457,7 @@ final class BareDiscriminatorColumnTest extends TestCase
             $demanded,
             $curated,
             "the decomposer's curated bare-discriminator list drifted from the shipped DDL.\n"
-            ."  the shipped DDL demands: ".implode(', ', $demanded)."\n"
+            .'  the shipped DDL demands: '.implode(', ', $demanded)."\n"
             .'  the decomposer knows:    '.implode(', ', $curated)."\n"
             .'A table demanded and not listed is a 1364 on the first page that carries it; '
             .'a table listed and not demanded is a column written for nothing.',
@@ -571,7 +594,7 @@ final class BareDiscriminatorColumnTest extends TestCase
      */
     public function test_a_single_ctor_parent_whose_ddl_declares_a_bare_discriminator_carries_it(): void
     {
-        $previous = \Illuminate\Container\Container::getInstance();
+        $previous = Container::getInstance();
 
         try {
             $db = ShippedStoreSchema::capsuleFor(self::MESSAGES_MIGRATION, self::STICKER_SETS_MIGRATION)->getConnection();

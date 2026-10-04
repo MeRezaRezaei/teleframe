@@ -251,9 +251,18 @@ final class MirrorFactWriter
      * Measured, not guessed:
      *  - MySQL    42S22 (ER_BAD_FIELD_ERROR, 1054) "Unknown column 'x' in 'field list'"
      *  - Postgres 42703 (undefined_column, 7)      'column "x" … does not exist'
-     *  - SQLite   HY000  — for EVERY error, so the code carries no information
-     *             and only the driver's own phrase identifies the case
+     *  - SQLite   HY000 (driver code 1) — its GENERIC state, NOT the state of every
+     *             error it raises: measured on sqlite 3.46.1 an integrity violation
+     *             (UNIQUE and NOT NULL both) reports `23000` / 19 instead, so HY000
+     *             names the non-integrity family rather than this fault, and the
+     *             driver's own phrase is what identifies the case
      *             ("has no column named x" on INSERT, "no such column: x" on SELECT).
+     *
+     * Measured with an in-memory capsule booted by
+     * `tests/Store/ShippedStoreSchema::capsuleFor()` against a probe table, one
+     * statement per class: missing table / unknown column / syntax fault →
+     * `HY000`/1; UNIQUE violation → `23000`/19; NOT NULL (omitted and explicit
+     * NULL, INTEGER and TEXT) → `23000`/19.
      *
      * @var list<string>
      */
@@ -309,9 +318,13 @@ final class MirrorFactWriter
      * phrase like "value too long" would not be.
      *
      * SQLite has no arm here and cannot have one: it does not enforce `VARCHAR(n)`
-     * length at all, so there is no such failure to catch, and its SQLSTATE is
-     * `HY000` for every error it ever raises — the same reason
-     * `isUnknownColumn()` needs a sqlite-only phrase fallback above.
+     * length at all, so there is no such failure to catch — measured on sqlite
+     * 3.46.1, a 40-char and a 400-char value both landed in a `varchar(8)` column
+     * without raising. Its SQLSTATE cannot key this fault either, and not because
+     * it is one constant: measured on the same build, an integrity violation
+     * reports `23000`/19 and every other fault the generic `HY000`/1, so neither
+     * state names THIS fault. Same reason `isUnknownColumn()` needs a sqlite-only
+     * phrase fallback above.
      *
      * @var list<string>
      */
@@ -1057,7 +1070,10 @@ final class MirrorFactWriter
      * The key is read from the SHIPPED DDL (`getIndexes()`), never guessed and
      * never pattern-matched out of driver error text — the same
      * ask-the-database discipline `columnListing()` already uses, for the same
-     * reason: SQLSTATE cannot do this job on SQLite (HY000 for every error).
+     * reason: on SQLite the SQLSTATE names no fault precisely enough to key on —
+     * measured on sqlite 3.46.1, a missing table, an unknown column AND a syntax
+     * fault all report the one generic `HY000`/1, while an integrity violation is
+     * the separate `23000`/19.
      * The mirror's own primaries are composite `(account_id, id)`, which is why
      * the key is a list and not a single column.
      *
@@ -1261,10 +1277,13 @@ final class MirrorFactWriter
             return true;
         }
 
-        // SQLite only: HY000 is its code for everything, so the phrase is the
-        // only signal there is. Scoped to this exact wording so a NOT NULL /
-        // FK / UNIQUE failure — which never says "no column named" — cannot
-        // be mistaken for a modelling gap.
+        // SQLite only: HY000 is its GENERIC state for the whole non-integrity
+        // family — measured on sqlite 3.46.1, a missing table, an unknown
+        // column and a syntax fault all report HY000/1, while an integrity
+        // violation is the separate 23000/19 and so cannot land here — so the
+        // phrase is the only signal there is. Scoped to this exact wording so a
+        // NOT NULL / FK / UNIQUE failure — which never says "no column named" —
+        // cannot be mistaken for a modelling gap.
         if ($state === 'HY000') {
             $message = $e->getMessage();
             foreach (self::SQLITE_UNKNOWN_COLUMN_PHRASES as $phrase) {
@@ -1287,10 +1306,13 @@ final class MirrorFactWriter
      * MySQL reports 1366/1265/1406/1364 with the SQLSTATE **`HY000`** — the
      * generic "something went wrong" state — and puts the number that actually
      * identifies the fault in `PDOException::$errorInfo[1]`. That matters here
-     * more than it usually would, because `HY000` is ALSO the SQLSTATE sqlite
-     * returns for every single error it produces: keying this arm off the state
-     * would either classify nothing (if HY000 were excluded) or classify
-     * everything sqlite ever raises (if it were included).
+     * more than it usually would, because `HY000` is ALSO a sqlite SQLSTATE:
+     * measured on sqlite 3.46.1 it is the state for every NON-integrity fault
+     * (missing table, unknown column, syntax fault — all `HY000`/1). Keying this
+     * arm off the state would be ambiguous across both drivers: `HY000` is one of
+     * MySQL's "value does not fit the column" states AND sqlite's catch-all,
+     * while sqlite's integrity family is a DIFFERENT state (`23000`/19) that this
+     * arm must never swallow.
      *
      * `getCode()` is no help either — `QueryException::__construct()` copies
      * `$previous->getCode()`, which is `0` for a PDO error, not the driver code.
