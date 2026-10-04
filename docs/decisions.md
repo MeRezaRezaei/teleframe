@@ -382,3 +382,341 @@ edits present at the time. The sibling agent's in-flight edit to
 `2026_09_29_000100_create_tf_mirror_gap_tables.php` adds **no** foreign key
 (verified by diffing that file for `foreign|constrained|references`), so it does
 not contribute to any figure above.
+
+## D-005 — The tenant FK cannot be declared as specified. Fix the parent once (A), retarget the six, and treat `tf_accounts` as the eventual target.
+
+**Date:** 2026-10-04 · **Decided by:** `open_code/TenantFkDecision` (L2), from a fresh measurement on MySQL 8.4.11
+**Corrects:** `docs/superpowers/plans/2026-10-04-foreign-key-structure-plan.md:62-72` (Phase 0, "reconcile the tenant identity")
+**Numbering note:** `D-001`…`D-004` are all taken in this file (`D-003` at line 172, `D-004` at line 260), so this is filed as **D-005**.
+
+### The two blockers, confirmed — not refuted
+
+Both findings of the previous lane were re-measured from scratch on MySQL 8.4.11
+(`8.4.11-0ubuntu0.26.04.1`, `sudo -n mysql`, unix-socket auth, scratch databases only,
+all dropped afterwards). **Both stand.**
+
+**Blocker 1 — ERROR 3780, signed vs unsigned. CONFIRMED.** With the shapes the migrations
+actually ship — `telegram_accounts.user_id` from `$table->bigInteger('user_id')->nullable()`
+and `tf_*.account_id` from `$table->unsignedBigInteger('account_id')` — the constraint the
+plan specifies cannot be created:
+
+```
+=== P1 SHIPPED SHAPES: column types read back from the server ===
++-------------------+-------------+-------------+-----------------+
+| TABLE_NAME        | COLUMN_NAME | IS_NULLABLE | COLUMN_TYPE     |
++-------------------+-------------+-------------+-----------------+
+| telegram_accounts | id          | NO          | bigint unsigned |
+| telegram_accounts | user_id     | YES         | bigint          |
+| tf_probe_child    | account_id  | NO          | bigint unsigned |
++-------------------+-------------+-------------+-----------------+
+ERROR 3780 (HY000) at line 36: Referencing column 'account_id' and referenced column
+'user_id' in foreign key constraint 'account_tenant_fk' are incompatible.
+```
+
+Stronger than the previous lane recorded: the constraint cannot even be **created** while
+the parent is signed, so the ordering is forced, not merely recommended. Two consequences
+measured, not assumed:
+
+- `ALTER TABLE telegram_accounts MODIFY user_id BIGINT UNSIGNED NULL` first, then add the
+  FKs — **works**. FK created, valid row inserted, orphan refused `ERROR 1452`, and
+  `ON DELETE CASCADE` took the child from 1 row to 0 rows.
+- The reverse order is **refused**: reverting the parent while a child FK references it
+  gives the same `ERROR 3780`. The ordering is one-way.
+- `ERROR 6125 … Missing unique key` is raised once the types agree, so the plan's own
+  `UNIQUE(user_id)` prerequisite is genuinely required, not advisory.
+
+**Blocker 2 — six shipped FKs contradict the plan's premise. CONFIRMED, and the six are
+exactly these:** `tf_channel_participants`, `tf_channel_updates`, `tf_update_differences`,
+`tf_update_routing`, `tf_update_state`, `tf_updates` — all `account_id → telegram_accounts.id`.
+
+Measured by booting all 34 shipped migrations through the repo's own
+`ShippedStoreSchema::capsuleFor()` and grouping `PRAGMA foreign_key_list` **by constraint id**
+(the grouping D-004 uses; an ungrouped tally miscounts composite keys):
+
+```
+tables: 270 (tf_*: 266)
+constraints with account_id among child columns: 54
+   -> tf_* parent          48
+   -> telegram_accounts.id  6
+the EXACT tables whose account_id -> telegram_accounts:
+  tf_channel_participants / tf_channel_updates / tf_update_differences
+  tf_update_routing / tf_update_state / tf_updates      count = 6
+```
+
+Each resolves its parent column to `telegram_accounts.**id**`, not `user_id`. On a real
+engine, with `id=1, user_id=1724372757`, the engine's actual value is **refused**:
+
+```
+ERROR 1452 (23000): Cannot add or update a child row: a foreign key constraint fails
+(`tf_scratch_p2`.`tf_disposition_leave`, CONSTRAINT `leave_fk`
+ FOREIGN KEY (`account_id`) REFERENCES `telegram_accounts` (`id`) ON DELETE CASCADE)
+```
+
+and the **only** value the shipped constraint admits is the app row id `1`. These six are
+type-legal on MySQL (both sides `bigint unsigned`, verified: the FK is created) and
+semantically wrong. They are dormant only because sqlite ships `PRAGMA foreign_keys = OFF`
+— a property the plan itself records at `:104`.
+
+That the mirror carries the **Telegram** id, not the app row id, is stated in four
+independent places in `src/`:
+
+| evidence | says |
+| --- | --- |
+| `src/Laravel/Services/TeleframeClient.php:113` | `@param int\|null $accountId  Telegram user ID` |
+| `src/Laravel/Console/BackfillCommand.php:165` | `--account= : Telegram account id (tenant) the history lands under` |
+| `src/Teleframe/Vault/Vault.php:11-12` | "`TELEFRAME_DEFAULT_ACCOUNT_ID` is a Telegram user id (numeric) — looked up via `user_id` column" |
+| `src/Teleframe/Vault/TelegramAccount.php:147` | "The poller knows the TELEGRAM id (that is the only identity a session carries), **not the vault row id**" |
+
+`src/Laravel/MirrorIngesterFactory.php:160` then writes that value straight into every
+mirror row: `$payload['account_id'] = $accountId;`. So **the six shipped constraints
+contradict the value the engine writes.** The engine is right; the six FKs are the defect.
+
+### Telegram ids are non-negative — cited, not assumed
+
+The plan never states this, and Candidate A depends on it. The repository's own migration
+comments state it explicitly, and the mirror's peer tables state the opposite for the
+*peer* space:
+
+- `src/Laravel/Migrations/2026_09_14_200001_create_tf_users_tables.php:15-17` — "id is a
+  signed BIGINT (**telegram user ids are positive**, but the peer table must not restrict
+  sign — user ids never go negative, chat/channel ids do…)".
+- `2026_09_14_200002_create_tf_chats_tables.php:17` — "telegram chat ids are **negative**".
+- `2026_09_14_200003_create_tf_channels_tables.php:16` — "telegram channel ids are **negative**".
+
+So the measured split is: **peer** ids may be negative (hence the peer tables are signed);
+the **tenant** id is a user id and is positive. `account_id` is only ever the tenant, never
+a peer, which is why the 265 `tf_*.account_id` columns are already `unsigned`. The TL
+itself (`src/Schema/schema/sources/mtproto.tl:3-4`, `api_full.tl:22` `user_id:long`) is
+**signed and proves nothing** — the non-negativity claim rests on the repo's stated
+platform knowledge above, not on the wire type.
+
+### Candidates, each executed
+
+Every candidate below was run against MySQL 8.4.11. **None is asserted from reasoning.**
+
+| candidate | verdict | measured cost |
+| --- | --- | --- |
+| **A — parent unsigned** | **WORKS** | **0.149 s**, one small table |
+| **B — 265 children signed** | **REFUTED** (ERROR 3780 on the shipped FKs) | 23.35 s floor, 265 non-atomic ALTERs |
+| **C1 — real carrier column** | works, but drifts | silent tenant corruption |
+| **C2 — STORED generated column** | **WORKS**, incl. `ON DELETE CASCADE` | one ADD COLUMN + one UNIQUE |
+| **D — enforce in the writer** | **REFUTED as a substitute** | n/a — cannot be implemented as-is |
+
+**A — make `telegram_accounts.user_id` unsigned. WORKS.**
+`ALTER TABLE telegram_accounts MODIFY user_id BIGINT UNSIGNED NULL` succeeded on a parent
+carrying a live `.id` FK; the six-shaped FK survived; the `NULL` bot row was preserved;
+cascade through `.id` still worked (1 row → 0). Timed end to end with the `UNIQUE`:
+`a_before 10:46:54.066904` → `a_after 10:46:54.215484` = **0.1486 s**.
+
+Hazards, all measured:
+- **A duplicate `user_id` blocks the `UNIQUE`**: `ERROR 1062 (23000): Duplicate entry '111'
+  for key 'h3_parent.ta_user_id_unique'`. `user_id` carries **no** uniqueness today, so an
+  existing install can hold duplicates. This is the one real gate on A — the migration must
+  detect duplicates first, not discover them mid-`ALTER`.
+- **A negative `user_id` fails the ALTER safely**: `ERROR 1264 (22003): Out of range value
+  for column 'user_id' at row 1`, and the row was left **unchanged** (`-1001234567890`
+  survived). Under `sql_mode=''` the same `ALTER` **silently clamps to 0**. The migration
+  must therefore assert strict mode or pre-check for negatives — otherwise it destroys the
+  credential mapping without erroring.
+- **Repo precedent**: `->change()` appears **zero** times in `src/`, `tests/`, `bin/`. Four
+  additive drift-fix migrations exist (`2026_09_14_000000_add_user_id_to_telegram_accounts_table.php`
+  and three siblings), all of which **add** a column via `Schema::table`. So A is
+  expressible — as a **new** additive migration, never as an in-place edit of the create
+  migration, which would strand existing installs. It would be the first type-altering
+  migration in the repo.
+
+**B — make the 265 `tf_*.account_id` columns signed. REFUTED, not merely expensive.**
+It cannot be applied to the tables that carry the 48 shipped `account_id`-leading mirror FKs:
+
+```
+ERROR 3780 (HY000): Referencing column 'account_id' and referenced column 'account_id'
+in foreign key constraint 'tf_messages_media_message_fk' are incompatible.
+```
+
+A signed child against an unsigned parent gives the identical error. So B would have to
+flip signs across the whole mirror — and it is expressible only as **265 separate,
+non-atomic `ALTER` statements** (InnoDB implicit-commits each; a mid-run failure leaves the
+schema half-migrated with no rollback). Timed on **empty** tables: 265 ALTERs = **23.35 s**,
+a hard floor. On the real tables it is a full rebuild each, and the plan's own `:104`
+notes `tf_messages` heading for 165M rows. B buys nothing A does not, at ~157× the cost
+plus a broken constraint family.
+
+**C1 — a real `user_id_key BIGINT UNSIGNED` maintained alongside `user_id`. Rejected: it
+drifts.** A partial `UPDATE` left `user_id=300` beside `user_id_key=100` — silent drift,
+and the FK target then stops identifying the tenant (the same Telegram id can appear under
+two keys). Making it safe means a trigger or a double-write on every path: strictly more
+machinery than A for a strictly weaker guarantee.
+
+**C2 — a MySQL STORED generated column. WORKS, including `ON DELETE CASCADE`.**
+Measured, not assumed:
+
+```
+=== C2.2 THE DECISIVE TEST: FK -> generated column WITH ON DELETE CASCADE ===   (accepted)
+c2_cascade_fk   c2_child   c2_generated   NO ACTION   CASCADE
+c2_upd_fk       c2_child3  c2_generated   CASCADE     CASCADE
+```
+
+A FK to a STORED generated column is accepted, a real engine row inserts, an orphan is
+refused `ERROR 1452`, and a parent value change is refused `ERROR 1451` (correct RESTRICT).
+`VIRTUAL` is refused outright: `ERROR 3733 (HY000): Foreign key 'c2_virtual_fk' uses virtual
+column 'user_id_key' which is not supported.` `ON DELETE SET NULL` failed only on the
+generic NOT-NULL-child rule (`ERROR 1830`), not on the generated-column rule.
+
+**C2 carries one sharp trap, measured.** The **bare** form refuses a negative —
+`ERROR 1264 (22003): Out of range value for column 'user_id_key' at row 1`. The **explicit
+CAST** form silently wraps it, *even in strict mode*:
+
+```
+| id | user_id        | user_id_key          |
+|  1 | -1001234567890 | 18446743072474983726 |
+```
+
+18446743072474983726 = 2^64 − 1001234567890. So C2 is safe **only** as
+`user_id_key BIGINT UNSIGNED AS (user_id) STORED`, and must never be written as
+`AS (CAST(user_id AS UNSIGNED))`.
+
+**C2 is viable but not recommended**, because A reaches the same end with a plain,
+already-modelled column and no generated-column semantics to reason about — and because the
+carrier's whole purpose is to avoid touching `user_id`, which A touches on **one** table in
+0.149 s. C2 is the fallback if A's duplicate-`user_id` gate proves unfixable.
+
+**D — enforce the tenant in the writer. REFUTED as a substitute.** `fkClues` cannot do it,
+and the reason is structural. `src/Schema/Mirror/MirrorFactWriter.php:606-613` builds it
+**only** by string-matching a database violation:
+
+```php
+} catch (QueryException $e) {
+    $message = $e->getMessage();
+    if (str_contains($message, 'FOREIGN KEY') || str_contains($message, 'foreign key')) {
+        $fkClues[] = "{$table}: FK constraint failed — {$message}";
+```
+
+`fkClues` is a **reactive ledger of failures the database already caught**. With no tenant
+FK there is no SQLSTATE, so there is no clue, so an assertion reading `fkClues` has nothing
+to assert on. It is strictly *downstream* of enforcement and can never replace it.
+
+The other half of D — a hand-written assertion — is a real check but a strictly weaker one:
+advisory rather than enforced, bypassable by any write path that skips the writer, and it
+cannot be a hand-written assertion inside the writer as it stands, because
+`MirrorFactWriter::write(ConnectionInterface $db, array $rows)` **has no tenant parameter**
+and is never told which account a batch belongs to. Threading one through `write()`,
+`placeRow()` and every caller is a real change, not an assertion. One narrow note in D's
+favour: `indexSearchRow()` defaults the tenant with `(int) ($row['account_id'] ?? 0)`
+(`MirrorFactWriter.php:1054`), so a missing `account_id` lands as tenant `0` — the FK would
+catch that, and no code assertion currently does.
+
+**Correction to the prior lane:** `PeerShapeTool` is **not** unverified. It is a real class
+at `src/Schema/Eloquent/PeerShapeTool.php` with a real test at
+`tests/Schema/Eloquent/PeerShapeToolTest.php` and further exercise in `tests/Pg/DeferredFkTest.php`
+and `tests/Pg/FullMirrorPgTest.php`. It is, however, about **peer** shape, not the tenant, so
+it does not bear on the tenant FK either way.
+
+### What was decided
+
+1. **Candidate A is the tenant-FK design**, executed as a NEW additive migration
+   (`unsignedBigInteger('user_id')->nullable()->change()` + `UNIQUE(user_id)`), never as an
+   in-place edit of `2026_09_09_000201` / `2026_09_14_000000`. The parent `ALTER` must land
+   **before** any tenant FK; that order is forced (measured) and one-way.
+2. **The gate on A is duplicate `user_id`**, which the current schema permits and the
+   plan never mentions. Detect and resolve it explicitly.
+3. **The six FKs are retargeted to `user_id`**, not dropped and not left. Measured, all three:
+   *leave* refuses real engine rows (`ERROR 1452`); *drop* admits orphans (2 rows, one a
+   fabricated tenant); *retarget* accepts the real row and refuses the orphan (`ERROR 1452`).
+   Retarget is the only disposition that is both correct and enforced — and it depends on A,
+   since it needs the unsigned parent.
+4. **C2 (STORED generated column) is the recorded fallback** if (2) proves unfixable, with
+   the bare-form-only rule attached.
+5. **`tf_accounts` is the eventual target, not this cycle's.** `tf_accounts.id` is already
+   `unsignedBigInteger` and its primary key, and its own migration says "One row per Telegram
+   account_id — NOT auto-increment, **ids come from Telegram**"
+   (`2026_09_22_000100_create_tf_accounts_table.php:12,25`). That is exactly the unsigned
+   Telegram-id carrier A hand-rolls. **But it is not usable as an FK target today: nothing
+   in `src/` ever creates a `TfAccount` row.** Every `TfAccount::` reference in `src/` is a
+   read (`DaemonCommand.php:400` `query()`, `Teleframe.php:450` `whereKey()`) or a constant;
+   `AccountsController` writes `TelegramAccount`, never `TfAccount`; and neither
+   `BackfillCommand` nor `Bus\IngestConsumer` touches the table at all. `AccountLifecycleObserver`
+   hooks `TfAccount`'s *own* Eloquent lifecycle, so it reacts to rows a host wrote — it does
+   not populate them. Targeting `tf_accounts(id)` today would refuse legitimate mirror rows
+   on any install whose host has not populated the registry by hand. Closing that gap (making
+   the vault write through to `tf_accounts`) is the real work, and it is far smaller than 265
+   `ALTER`s.
+
+**Recommended order of work:** retarget the six (urgent, small) → then A → then the 259
+remaining tenant FKs as the plan already sequences them.
+
+### Why A beats the alternatives
+
+A changes **one** column on **one** small table, keeps the plan's stated semantics (target
+the Telegram id, no data movement on the mirror side), needs no new table, no trigger, no
+generated-column semantics, and no change to the 265 already-correct unsigned child columns.
+It is the only candidate that costs less than a second and leaves the 48 shipped `tf_*`-parent
+FKs untouched. B is refuted outright, C1 drifts, C2 is a heavier route to the same end, and D
+is downstream of the thing it would replace.
+
+### Urgency: Blocker 2 outranks the missing 265
+
+**The six broken FKs are more urgent than the 265 absent ones, and the plan has this
+backwards.** An absent constraint is a missing safety net. A *wrong* constraint is an active
+hazard: on any host that turns `PRAGMA foreign_keys` on — which the plan itself mandates at
+`:104` — those six tables **refuse every real engine row**. That is not a gap in coverage, it
+is the ingest path failing, and it fails at the first write. It also means Phase 1 as written
+would build 259 new constraints on a schema that already contains six booby-traps, and any
+host that adopts the plan's own pragma recommendation trips them immediately. The plan spends
+Phase 0 on reconciling the tenant identity and never notices that the reconciliation it
+declares is already half-present and half-wrong.
+
+### What evidence would make this decision wrong
+
+- **If `telegram_accounts.user_id` is ever legitimately negative or non-unique**, A is
+  wrong and C2 (bare STORED form) becomes the answer. This is the falsifier to test first.
+- **If the engine ever starts writing the app row id** into `tf_*.account_id`, both A and the
+  retarget are backwards and the six shipped FKs were right. The four citations above are
+  what refute it; if `MirrorIngesterFactory.php:160` ever changes to a vault row id, re-decide.
+- **If bot accounts legitimately carry a `NULL` `user_id` and still write mirror rows**, then
+  a NOT NULL `tf_*.account_id` can never reference them and the tenant model is wrong
+  upstream. Measured: two `NULL`-tenant rows coexist under `UNIQUE(user_id)` and deleting one
+  does not touch the children — so the FK is safe — but the plan's own Phase 0 risk note
+  ("bot and non-user account types may carry a null `user_id`") is still **unresolved** and
+  this decision does not settle it.
+- **If a host populates `tf_accounts` reliably**, target `tf_accounts(id)` instead and skip A
+  entirely. Re-measure by grepping for a `TfAccount` write path, not a read.
+- **Any change to the 34 migrations, the 270 tables, or the 55 constraints** makes every
+  count in this entry stale. Re-run the probes; do not adjust these numbers by hand.
+
+### Corrections to the plan's own figures
+
+- The plan says **266** `tf_*` tables carry `account_id`. Measured: **265** do.
+  `tf_accounts` has none — its own primary key *is* the Telegram id
+  (`2026_09_22_000100_create_tf_accounts_table.php:25`). 267 tables carry `account_id`
+  in total, the other two being `tg_update_routing` and `tl_user_bindings`.
+- Only **211** `account_id` columns are declared directly as `unsignedBigInteger('account_id')`
+  in the curated dial; the remaining tables in the 265 receive the column by another route.
+  Any generator that keys off the literal string will under-count.
+- The plan's tenant-identity section never states that Telegram user ids are non-negative,
+  which Candidate A depends on, and never mentions that `user_id` currently lacks a
+  `UNIQUE` — which is the actual gate on A.
+
+### Provenance of the numbers
+
+Measured 2026-10-04 against `main` at `3f258a83`. Engine: MySQL
+`8.4.11-0ubuntu0.26.04.1`, `sql_mode` =
+`ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION`,
+default engine InnoDB. All DDL ran in **throwaway databases named `tf_scratch_*`**, all
+eleven of which were dropped afterwards; the `teleframe` database was never opened, written
+to, or migrated. Probes live outside the repo tree at
+`/tmp/codeg-acp/2052-eee7bf6a/opencode/probes/`:
+
+| probe | what it measures |
+| --- | --- |
+| `p1_blocker1.sql` | Blocker 1, the shipped shapes as-is |
+| `p1c_control.sql` | the unsigned-parent control, end to end |
+| `p2_blocker2.sql` | Blocker 2 and all three dispositions |
+| `p3_candidate_a.sql`, `p3b_candidate_a_hazards.sql` | Candidate A and its hazards |
+| `p4_candidate_b.sql` | Candidate B against a shipped FK |
+| `p10_candidate_c.sql` | Candidate C1/C2, generated-column rules |
+| `p5`–`p9` (PHP) | the 270/266/265/211/55/54/48/6 counts via `ShippedStoreSchema` |
+| `cost_b.sql` | the 265-ALTER cost measurement |
+
+No Telegram endpoint was contacted, no `.env` was read, no credential value was printed,
+and nothing under `src/` was edited. This entry is a decision; the implementing lane comes
+after it.
