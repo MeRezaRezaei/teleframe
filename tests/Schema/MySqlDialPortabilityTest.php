@@ -171,7 +171,52 @@ final class MySqlDialPortabilityTest extends TestCase
     // MySQL-1170); and its child column is the already-unsigned `account_id`
     // against a parent that the 000100 migration made unsigned, so MySQL-3780
     // does not apply -- resolving it is the whole point of this migration.
-    private const CURATED_DIAL_COUNT = 36;
+    //
+    // Raised 36 -> 39 (2026-10-04, the D-007 column contract): THREE files, one
+    // per family group, adding the nine columns `MirrorTableResolver` emits and
+    // the shipped DDL never declared.
+    //   - 2026_10_04_000300_add_recent_repliers_to_tf_messages_replies.php
+    //     (tf_messages_replies.recent_repliers_type / .recent_repliers_id)
+    //   - 2026_10_04_000400_add_star_gift_host_and_availability_columns.php
+    //     (availability_issued, host_id_type, host_id_id on BOTH
+    //      tf_stars_transactions_stargift and tf_saved_star_gifts_gift -- two
+    //      tables, one file, because both flatten the same StarGift union
+    //      through the same private starGiftColumns() helper, so it is one
+    //      omission and not two)
+    //   - 2026_10_04_000500_add_text_column_to_tf_todo_lists_title.php
+    //     (tf_todo_lists_title.text)
+    //
+    // This is the ONE kind of migration for which this pin's usual reasoning
+    // ("a new durable truth table legitimately moves a ratchet") does NOT
+    // apply, and saying so is the point: none of the three creates a table,
+    // adds a fact, or stores anything new. They close a CONTRACT breach -- the
+    // shipped column set is a contract with MirrorTableResolver's output, which
+    // nothing enforced until ResolvedColumnsMatchShippedDdlTest (docs/decisions.md
+    // D-007). Each was silently dropping rows TWICE: MirrorFactWriter::write()
+    // strips a column the live table lacks, and the row is then declined by
+    // whichever sibling is NOT NULL with no default, leaving only a clue string.
+    // So the bound moves WITH the migrations rather than the migrations being
+    // squeezed out to keep the number still -- a pin that made the fix
+    // impossible would have been the defect.
+    //
+    // On this test's own four anti-patterns, all three are column-only ADDs and
+    // none of the four can arise:
+    //   - MySQL-1101: 000300 and 000400 add no TEXT column at all. 000500 adds
+    //     one TEXT column (`text`) with NO default at all, which is the only
+    //     shape that is safe twice over -- the create migrations spell their
+    //     TEXT defaults ->default(DB::raw("('')")) precisely because a bare
+    //     literal default is what this rule forbids, and 000500 needs no default
+    //     because it is nullable (see its own docblock for why nullable rather
+    //     than NOT NULL: an ALTER on a possibly-populated table is refused by
+    //     MySQL strict mode with ERROR 1364).
+    //   - MySQL-3780: none of the three declares a column named `account_id`;
+    //     all three leave the shipped key untouched.
+    //   - MySQL-1059: none of the three declares ->foreign() at all, so neither
+    //     an implicit nor an explicit constraint name is generated.
+    //   - MySQL-1170: none of the three adds an index, and each table's shipped
+    //     PRIMARY KEY stays exactly as it was -- integral columns only, no TEXT
+    //     enters any index key.
+    private const CURATED_DIAL_COUNT = 39;
 
     public function test_curated_dial_count_is_pinned(): void
     {

@@ -177,7 +177,48 @@ final class ShipDialGoldenTest extends TestCase
         // `telegram_accounts.user_id` against an unsigned `account_id` is
         // refused by MySQL 8.4.11 with ERROR 3780, so the ratchet moves WITH
         // both files or not at all.
-        self::assertLessThanOrEqual(36, $files, 'curated dial must stay under 37 migrations total');
+        //
+        // Raised 36 -> 39 (2026-10-04, the D-007 column contract): three
+        // column-only ADDITIVE migrations adding the nine columns
+        // MirrorTableResolver emits and the shipped DDL never declared --
+        // enforced from now on by
+        // tests/Schema/Mirror/ResolvedColumnsMatchShippedDdlTest.php
+        // (docs/decisions.md, D-007).
+        //
+        //   2026_10_04_000300_add_recent_repliers_to_tf_messages_replies.php
+        //     tf_messages_replies.recent_repliers_type + .recent_repliers_id
+        //   2026_10_04_000400_add_star_gift_host_and_availability_columns.php
+        //     availability_issued + host_id_type + host_id_id, on BOTH
+        //     tf_stars_transactions_stargift and tf_saved_star_gifts_gift
+        //   2026_10_04_000500_add_text_column_to_tf_todo_lists_title.php
+        //     tf_todo_lists_title.text
+        //
+        // WHY THREE MIGRATIONS FOR NINE COLUMNS, which is the only
+        // non-obvious part of this bump: one file per FAMILY GROUP, not one per
+        // column and not one per table. The two star-gift tables are a single
+        // omission expressed twice -- both flatten the same StarGift union
+        // through the same private starGiftColumns() helper in
+        // 2026_09_14_200040, so they are fixed by the same three declarations
+        // and splitting them would duplicate the reasoning and give the pair a
+        // second chance to drift. The other two groups are different facts with
+        // different proofs, so they stay apart.
+        //
+        // WHY THIS BOUND MOVES RATHER THAN THE MIGRATIONS BEING SUPPRESSED: none
+        // of the three creates a table or stores a new fact, so the usual "a
+        // durable truth table legitimately moves a ratchet" reasoning does not
+        // apply to them. That is exactly why the bound moves WITH them. Each
+        // closes a contract breach that was dropping rows silently and twice
+        // over: MirrorFactWriter::write() strips a resolver column the live
+        // table does not declare (recording an unmappedClue), and the row is
+        // then declined by whichever sibling column is NOT NULL with no
+        // default -- so the value was gone before the insert and the row after
+        // it, with a clue string as the only record. A pin that forbade the fix
+        // would have been the defect, not the discipline. The count is repeated
+        // in THREE carriers on purpose -- this comment, MySqlDialPortabilityTest
+        // (which pins the same number exactly), and the migrations' own
+        // docblocks -- because a wrong number in one carrier is enough to send
+        // the next reader looking for files that do not exist.
+        self::assertLessThanOrEqual(39, $files, 'curated dial must stay under 40 migrations total');
     }
 
     public function test_shipped_subset_contains_curated_domains(): void
