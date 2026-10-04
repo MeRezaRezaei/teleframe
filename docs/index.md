@@ -26,6 +26,8 @@ Telegram power for Laravel apps — Bot HTTP API, native MTProto 2.0 for users *
 | [Ingest](ingest.md) | Tenant-scoped raw TL → Postgres truth: updates / method responses, route dedup, idempotency, events (`MeRezaRezaei\Teleframe\Ingest`, public face `Teleclient`) |
 | [Bus](bus.md) | Redis Streams fan-in, zero-regex route table (hot by per-entry re-read), `teleframe:ingest` consumer, multi-account `Daemon`, quota-aware `teleframe:backfill`, systemd unit |
 | [Backup](backup.md) | Encrypted Telegram-channel backup vault: chunking, Argon2id + XChaCha20-Poly1305, manifest-first restore, verify, `teleframe:backup` |
+| [Mirror relation graph](schema/mirror-relation-graph.md) | **Generated** from the executed migrations: per table its parent, join columns, cardinality (`1:1`/`1:N`), whether a FOREIGN KEY enforces it, and whether the link is polymorphic or soft — plus one mermaid `erDiagram` per core family. 266 `tf_*` tables, 53 with a FK, **213 with none**. Regenerate with `php bin/generate-relation-graph.php` |
+| [Model & relation gap](schema/model-relation-gap.md) | Which relations can actually be JOINed and which silently cannot, with a join-failure table. Partly stale — see its §8 correction |
 
 ## For AI agents
 

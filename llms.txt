@@ -28,6 +28,7 @@ Public faces: `MeRezaRezaei\Teleframe\Teleframe` (compose-not-own facade: `inges
 - `docs/quickstart.md` — recipes (bot message, user login, Mini App guard, Passport, streaming, consumer).
 - `docs/handlers.md` — one-class DX: onMessage, constructor routing, DI lazy hydration, echo elimination, FakeDispatcher.
 - `docs/ingest.md`, `docs/bus.md`, `docs/backup.md` — consumer modules (merged from the archived teleclient).
+- `docs/schema/mirror-relation-graph.md` — GENERATED relation graph of the mirror tables: parent, join columns, cardinality, FK-or-not, polymorphic-or-soft, plus mermaid erDiagrams. Measured by executing all 34 shipped migrations (`php bin/generate-relation-graph.php`); `tests/Schema/RelationGraphIsCurrentTest.php` fails if it drifts. 266 `tf_*` tables, 53 with a FOREIGN KEY, 213 with none.
 - `docs/superpowers/` — roadmap, unification spec, gap analysis, plans, skills.
 
 ## Project status

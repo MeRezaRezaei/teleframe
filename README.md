@@ -85,6 +85,17 @@ source:
 - [docs/usage/passport.md](docs/usage/passport.md) — Telegram Passport KYC
   and login
 
+Schema reference:
+
+- [docs/schema/mirror-relation-graph.md](docs/schema/mirror-relation-graph.md) —
+  the mirror's relation graph, **generated** by
+  [`bin/generate-relation-graph.php`](bin/generate-relation-graph.php) from the
+  executed migrations (per table: parent, join columns, cardinality, FK-or-not,
+  polymorphic-or-soft, plus mermaid `erDiagram`s). Measured: 266 `tf_*` tables,
+  53 carrying a FOREIGN KEY, **213 carrying none** — so the mirror does not in
+  fact guarantee orphan-free facts, and this spec-adjacent document says which
+  relations are enforced in the database and which only in application code.
+
 ## What version one does not do yet
 
 Read this before you plan around a feature. Every claim below was checked

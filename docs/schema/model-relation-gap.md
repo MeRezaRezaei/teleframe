@@ -470,3 +470,60 @@ Reported, not touched, per the brief.
   window in §4 is unquantified.
 - **`tf_store`, `tf_misc`, `tf_bots`, stars/business** are enumerated for the FK count only.
   Their internal shape was not analysed.
+
+---
+
+## 8. CORRECTION (2026-10-02, Task 5.1) — this document's FK numbers were produced by grepping
+
+Appended rather than edited in place, so every `file:line` in the plan and in
+`model-build-order.md` that points into this file stays valid.
+
+**THE METHOD WAS WRONG, not just the numbers.** §1 opens with *"**40 foreign keys exist across
+all `tf_*` tables.** Enumerated from every `->foreign(` in `src/Laravel/Migrations/`"*. That search
+cannot see this schema. Foreign keys reach it through shared `Blueprint` helpers —
+`linkChild()`, `participantLink()`, `channelUpdateLink()`, `differenceLink()`, `factKey()` — which
+are private static methods on the migration classes, so `grep "->foreign("` sees only literal
+inline declarations. §7 below already conceded it never connected a database; that concession was
+not only about live drift. **The static claims were wrong too.**
+
+Re-measured by EXECUTING all 34 shipped migrations and reflecting with `PRAGMA foreign_key_list`,
+grouped by constraint `id` (`bin/generate-relation-graph.php`; graph in
+[`mirror-relation-graph.md`](mirror-relation-graph.md)):
+
+| §1 claim | measured |
+|---|---|
+| **40** foreign keys across `tf_*` tables | **54** constraints declared by `tf_*` tables; **55** by all 270 tables |
+| enumeration was `->foreign(` text search | 54 constraints, 53 of them `CASCADE`, 1 `RESTRICT`, 1 `SET NULL` |
+| §1b `tf_updates`: **1** inbound FK | **17** |
+| §1a *"every one of the 40 FKs joins a child to its own parent; not one joins two different entities"* | by child-name prefix, **45 of 55** are vertical and all 45 are `CASCADE`; the other **10** point at `telegram_accounts` (6), `telegram_apps` (1), `tf_channels` (1), `tf_store_buckets` (2) |
+| §5a `tf_*` tables declared: **264** | **266** |
+| §3 row 17 / §6 defect 1: buttons have **no FK** to their row; `parent_position` is "outside the PK and with no FK" | **`tf_messages_reply_markup_rows_buttons → tf_messages_reply_markup_rows` EXISTS**, `CASCADE`, on `(account_id, peer_type, peer_id, id, parent_position)`. **That defect is FIXED.** |
+| §1b inbound counts for `tf_messages` (2), `tf_channels` (1), `tf_users` (0), `tf_chats` (0), `tf_dialogs` (0) | **all five confirmed unchanged** |
+
+The four inbound counts that were right are right because §1b was counting from the enumerated
+list, and those five genuinely had no other source. The number that was wrong — `tf_updates` at 1
+against a measured 17 — is the tell: the enumeration had found the constraint declared *in the same
+file* and missed the sixteen the helpers emitted.
+
+### What survives, and what does not
+
+**DOES NOT SURVIVE:** every count in §1 and §1a, the `tf_updates` row of §1b, the 264 of §5a, and
+§3 row 17 / §6 defect 1 (fixed). Treat §1 as superseded in full.
+
+**SURVIVES UNCHANGED:** §3's verdicts are still the useful part of this document and were not
+re-derived here — the **2 CAN JOIN**, the **1 CAN JOIN but unmodelled**, and the structural blocks.
+They are *consistent* with the measured graph: the relations this document calls unjoinable are
+unjoinable for reasons of KEY SHAPE (a polymorphic pair, a missing column), not for want of a
+constraint, so a corrected FK count does not unblock any of them. The one relation the corrected
+measurement DOES unblock is the reply-markup buttons row (§3 row 17, §6 defect 1).
+
+**STILL OPEN, and not closed by the generator:** §5b's cross-entity relations, §5c's seven
+recommended migration changes, and §7's never-verified `MirrorFactWriter fkClues` / `PeerShapeTool`
+claim — which now matters more, because §7a of the NF5 spec's keying strategy is corrected *on the
+strength of* it. If the write path does not enforce the peer pair, the "no orphan facts" property
+was never true of peers. **67 tables carry a polymorphic `{base}_type` + `{base}_id` pair**; see
+the table graph for which.
+
+**THE ~80 UNANALYSED TABLES ARE STILL UNANALYSED.** The generator makes the set visible — every
+`root` and every `soft` row in `mirror-relation-graph.md` is a relation no constraint backs — but a
+measured table list is not a read of each table's semantics. This concession stands.

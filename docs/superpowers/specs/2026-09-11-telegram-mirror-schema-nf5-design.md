@@ -152,7 +152,7 @@ Telegram sends unix **`int`** timestamps. They are stored as `INTEGER` (native `
 - **Child PK:** `(account_id, <parent key>...)` (+ `position` for vectors). A child row cannot exist without its parent row — enforced by `FOREIGN KEY`.
   - **A child key must be at least as specific as its parent's.** "1:1" and "1:N" describe cardinality, not identity: a child is a FACT ABOUT one message, and once the parent's identity is four columns, "the `from_id` of message 5" is ambiguous — there is one in every dialog. For vectors, `position` disambiguates elements *within one message*, i.e. within one full parent key, so it is necessary and **not** sufficient.
 - Secondary unique index `(account_id, id)` reversed is unnecessary — the PK already covers it. Add `(id, account_id)` index only for cross-account lookups. Default: none, keep it lean.
-- `FOREIGN KEY` constraints: **on, enforced** — the mirror must never allow orphan facts. Cascades: `ON DELETE CASCADE` on children (a deleted parent means its facts died), `RESTRICT` on peer references pointing at maybe-not-yet-mirrored rows (see section 9 — bus insert order resolves this).
+- `FOREIGN KEY` constraints — **CORRECTION (2026-10-02): the "on, enforced" guarantee below was FALSE when written and is replaced by §7a, which states the MEASURED enforcement posture of the shipped DDL: **54** constraints across **266** `tf_*` tables, of which **213** tables carry none at all. The rule the design INTENDED is recorded there as an intention, not as a fact about the schema.
 
 ## 8. File & bytes layer — files in storage, never in DB
 
@@ -1021,3 +1021,109 @@ TL type: `WebPage` — constructors: `webPageEmpty`, `webPagePending`, `webPage`
 | Child table | Fact | SQL type |
 |---|---|---|
 | `tf_web_pages_url` | `url` | `TEXT NOT NULL` |
+
+---
+
+## 7a. Keying strategy, part 2 — what is ACTUALLY enforced in the database (added 2026-10-02)
+
+### Why this section exists
+
+§7 originally read, in one line:
+
+> `FOREIGN KEY` constraints: **on, enforced** — the mirror must never allow orphan facts. Cascades:
+> `ON DELETE CASCADE` on children, `RESTRICT` on peer references pointing at maybe-not-yet-mirrored rows.
+
+**That line asserted a safety the schema does not provide, and it was the load-bearing sentence of
+the whole keying strategy.** Every rule above it — "a child row cannot exist without its parent
+row, enforced by `FOREIGN KEY`" (§7 child PK) — inherits its force from that sentence. Remove the
+sentence and the guarantee is gone; leave it in and an auditor reading this spec believes the mirror
+cannot hold an orphan fact. It can. Most of it does.
+
+This is the same defect class this project keeps hitting, and the plan states it plainly: **a
+document asserting a safety the code does not provide.** `tf_messages` had the same shape — a
+document said a column existed that production did not have.
+
+### The measurement, and how to reproduce it
+
+Produced by [`bin/generate-relation-graph.php`](../../../bin/generate-relation-graph.php), which
+**executes** all 34 shipped migrations in `src/Laravel/Migrations/` against an in-memory sqlite
+connection and reflects with `PRAGMA foreign_key_list`, grouping by constraint `id` (the pragma
+emits one row per COLUMN of a composite constraint, so counting rows counts columns). Written to
+[`docs/schema/mirror-relation-graph.md`](../../../docs/schema/mirror-relation-graph.md), and
+`tests/Schema/RelationGraphIsCurrentTest.php` fails if that file stops matching the schema.
+
+**A text search cannot produce these numbers.** Foreign keys reach this schema through shared
+`Blueprint` helpers — `linkChild()`, `participantLink()`, `channelUpdateLink()`, `differenceLink()`,
+`factKey()` — which are private static methods on the migration classes. `grep "->foreign("` sees
+only the literal inline declarations and misses every constraint a helper emits.
+
+| measure | count |
+|---|---|
+| shipped migration files executed | 34 |
+| tables created | 270 |
+| `tf_*` mirror tables | 266 |
+| `tf_*` tables with **at least one** FOREIGN KEY | **53** |
+| **`tf_*` tables with NO foreign key at all** | **213** |
+| constraints declared by `tf_*` tables (grouped, not per-column) | 54 |
+| constraints declared by all 270 tables | 55 |
+| distinct tables that are an FK target | 18 |
+| `ON DELETE CASCADE` / `RESTRICT` / `SET NULL` | 53 / 1 / 1 |
+| relations per link kind | `fk` 54 · `soft` 171 · `root` 45 |
+| tables holding a polymorphic `{base}_type` + `{base}_id` peer pair | 67 |
+
+**Cross-checked by a second, independent mechanism.** Counting `FOREIGN KEY` occurrences in the
+emitted `CREATE TABLE` text in `sqlite_master` — a different code path from `PRAGMA` — returns
+`tf_ = 266`, `with FK = 53`, `without FK = 213`, `tf_ constraints = 54`, `all = 55`. Identical.
+
+### So: which relations are enforced in the database, and which only in application code?
+
+**Enforced by the database — 54 of 266 `tf_*` tables' constraints, on 53 tables.**
+
+| child → parent | columns | `ON DELETE` | source |
+|---|---|---|---|
+| `tf_channel_participants` → `tf_channels` | `account_id, channel_id` | `RESTRICT` | `2026_09_14_299999_create_tf_foreign_keys.php` |
+| `tf_messages_reply_markup_rows_buttons` → `tf_messages_reply_markup_rows` | `account_id, peer_type, peer_id, id, parent_position` | `CASCADE` | same |
+| `telegram_accounts` → `telegram_apps` | `app_id` | `SET NULL` | `2026_09_09_000201_create_telegram_accounts_table.php:25` |
+| 6 `tf_*` tables → `telegram_accounts` | `account_id` | `CASCADE` | across the dial |
+| 45 child → own-parent constraints | composite | `CASCADE` | across the dial |
+
+**53 of the 55 constraints are `CASCADE`, 1 is `RESTRICT`, 1 is `SET NULL`.**
+
+By the child-name-prefix test, **45 of the 55** are "vertical" — the child's name is the parent's
+name plus a suffix — and **all 45 of those are `CASCADE`**. The **10** that are not: 6 point at
+`telegram_accounts` (`CASCADE`), 1 at `telegram_apps` (`SET NULL`), 1 at `tf_channels` (`RESTRICT`),
+and 2 at `tf_store_buckets`. So the design's intent — cascade your own children, restrict the
+ambiguous ones — is what the dial actually does; there are simply far too few edges of either kind.
+
+**Enforced in APPLICATION CODE ONLY — every one of these is a real relation the database does not
+touch:**
+
+1. **Peer references (`peer_type` + `peer_id`, `{base}_type` + `{base}_id`).** **67 tables** carry
+   such a pair. One `FOREIGN KEY` cannot branch on a type int, so this is **impossible by
+   construction**, not merely un-done. The comment in
+   `2026_09_14_299999_create_tf_foreign_keys.php` names the substitute — `MirrorFactWriter fkClues`
+   and `PeerShapeTool` — and **`model-relation-gap.md` §7 records that neither was ever read.** That
+   claim is still unverified, and it is the load-bearing one: if the write path does not enforce the
+   peer pair, §7's "the mirror must never allow orphan facts" was never true of peers at all.
+2. **Every own-companion edge without a constraint.** `tf_messages` has 31 measured child tables and
+   **2** of them are FK'd (`tf_messages_entities`, `tf_messages_media`). `tf_users` has companions
+   and **0** inbound constraints; so do `tf_chats` and `tf_dialogs`. A companion row can land before
+   its parent and nothing rejects it.
+3. **`tf_messages_reply_to.reply_to_msg_id`** — a bare message id, deliberately soft
+   (`2026_09_14_299999_create_tf_foreign_keys.php:58-59`): it may be a mirror id or not yet mirrored.
+   (`model-relation-gap.md` §1 cites `:36-38` for this; those lines are the RESTRICT-reservation
+   note, not this one. The correct lines are 58-59.)
+
+### What the design INTENDED, stated as an intention
+
+The intent is unchanged and still correct as a design rule:
+
+- `ON DELETE CASCADE` on a child, so a deleted parent takes its facts with it.
+- `RESTRICT` where the parent may not exist yet, with insert order resolving it (§9).
+- Every child key at least as specific as its parent's key.
+
+**None of the three is a guarantee the shipped schema currently enforces at scale.** The gap is not
+a contradiction in the design; it is that 213 of 266 tables were never wired, and this spec did not
+say so. Closing it is a migration dial question, not a doc question — see
+`docs/schema/model-relation-gap.md` §5c for the ranked list, and treat its ~80-table
+never-analysed concession as still open.
