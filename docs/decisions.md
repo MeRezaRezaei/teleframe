@@ -786,3 +786,44 @@ rather than quietly editing them.
 That is the behaviour the level contract asks for, and it is worth recording
 because the alternative — fixing all four — would have put one agent across four
 migrations while another lane was editing two of them.
+
+---
+
+## D-009 — D-007 is CLOSED: the DDL/resolver column contract now has a gate, and the gate is GREEN
+
+**Date:** 2026-10-04 · **Decided by:** orchestrator (L0)
+**Closes:** D-007. Gate: `tests/Schema/Mirror/ResolvedColumnsMatchShippedDdlTest.php` → **OK (4 tests, 200 assertions)**, from **86 divergences**.
+
+The journey is the lesson, and it is worth recording because **every step of it was a claim I got wrong before measurement caught it:**
+
+| step | what I claimed | what was measured |
+| --- | --- | --- |
+| D-007 | 5 tables, missing columns | **9** columns missing, **27** DDL-only, **50** type — **86** total, **3 kinds** |
+| fix wave | "all 100 are one pattern from `factKey()`" | **wrong on three counts.** 34 resolver-wrong / 16 DDL-wrong — **opposite fixes**; 8 more come from two inline copies, not `factKey()` |
+| `tf_message_entities` | "every entity collapses to one row, silently" | **the table is never written at all**, with **populated** `fkClues`. Its data is stored correctly in `tf_messages_entities` at `position` 0,1,2. **Deleted**, not repaired |
+
+**The 34/16 split is the whole point.** `makeChildPkCols()` hardcoded `BigInt` for a child's copy of a parent key, so a child of a **string**-keyed parent contradicted its own parent. The wire is unambiguous (`starsTransaction.id:string`, `starsSubscription.id:string`, `botInlineResult.id:string`, `businessChatLink.link:string`), so the **resolver** was wrong for those 34 — fixed in `0aeeafc6`. For 16 `tf_saved_star_gifts_*` children the parent key really is `long`, so the **DDL** was wrong — fixed in `e3b601ea` by a **new migration**, because `200040` ships in v1.3.0/1/2 and editing it in place would strand every install.
+
+## D-010 — a hand-fixed instance is evidence the sweep was INCOMPLETE, never that it was thorough
+
+**Date:** 2026-10-04 · **Decided by:** orchestrator (L0)
+
+Three separate passes fixed instances of the same defect class, and each pass **believed it was complete**:
+
+- `737d095d` fixed `tf_message_medias`, and its own header note called the keying settled.
+- `32b3c760` fixed `tf_message_actions` in the same shape.
+- `tf_message_entities` — the same synthetic-parent-link key, in the same migration, sitting **between** the two — was in neither pass.
+
+**The generalisable rule, now binding on this repo: a test named at the table you just fixed catches only that table.** `c3bb84f9` fixed one species of resolver/DDL column mismatch by hand and asserted the pass was done; the generic gate written afterwards found **86** instances across three kinds, including the very species it had fixed. **A gate's coverage must be a property of the gate, not of the incident that prompted it.**
+
+Corollary that cost real time: the generic gate's own first version shipped a **false measurement** (`DDL_ONLY_COLUMNS = []` when the true count was 27), which would have made it fail on the 28th such column and pass on the 27 real ones. It also has a documented **vacuity incident** in its own history — an `in_array` over values instead of keys turned 14 real divergences green. **A gate that has never been observed failing for the right reason is not a gate.**
+
+## D-011 — a lane that refuses a wrong premise is worth more than one that obeys
+
+**Date:** 2026-10-04 · **Decided by:** orchestrator (L0)
+
+I briefed a lane that `tf_message_entities` silently destroyed formatting entities on ordinary traffic, with empty clue buckets, and told it to write a bite test. It **stopped before writing code** and reported that the premise was wrong in every particular: the table is never written, the drop is loud, the data lives correctly elsewhere, and **the prescribed fix could not work** — `scoped_by` is refused by the catalog and `position` is minted only for vector children.
+
+It also proved a point I had asserted wrongly: I based "silent, empty clue buckets" on a test that **hand-builds rows the shipped decomposer never emits**. Two docblocks had been claiming ordinary-traffic destruction on that basis.
+
+**An agent that pushes back with a reproduction is producing the most valuable output available.** The alternative — a bite test green against a defect that cannot fire — is the exact failure this repo keeps punishing, and it is cheaper to catch now than after it is trusted. The same discipline appeared in a sibling lane that reverted a half-applied refactor rather than leaving it coherent-looking, and in another that discarded its own speculative composition claim and restated only what it measured.
