@@ -56,6 +56,22 @@ final class RelationIntegrityTest extends IngestTestCase
 {
     private const ACCOUNT = 41;
 
+    /**
+     * The TENANT key a `tf_*.account_id` carries — `telegram_accounts.user_id`,
+     * deliberately a DIFFERENT value from `self::ACCOUNT`.
+     *
+     * Since 983e473b the six tenant constraints aim at `telegram_accounts.user_id`,
+     * not at the vault row's `id`: the engine writes the TELEGRAM USER id into
+     * `account_id`, so `id` is a surrogate and `user_id` is the tenant. A fixture
+     * that gave the account row the SAME number for both would satisfy either
+     * target and therefore pin nothing — it could not tell the retargeted
+     * constraint from the constraint it replaced. The two keys are kept distinct
+     * here precisely so the fixture discriminates: a child row naming only
+     * `self::ACCOUNT` MUST be refused (see the probe in
+     * test_channel_delete_is_restricted_while_participants_exist).
+     */
+    private const ACCOUNT_TENANT = 1724372757;
+
     private const MIGRATION_FILE = '2026_09_14_299999_create_tf_foreign_keys.php';
 
     /**
@@ -627,7 +643,12 @@ final class RelationIntegrityTest extends IngestTestCase
 
         $this->expectException(QueryException::class);
         DB::table('tf_channel_participants')->insert([
-            'account_id' => self::ACCOUNT,
+            // The TENANT key, not the vault row id, so the ONLY constraint this
+            // row can violate is the channel one this test is about. Left on
+            // `self::ACCOUNT` it was refused by the tenant FK instead and
+            // `expectException` could not tell the two apart — a green test
+            // that proved nothing about channels.
+            'account_id' => self::ACCOUNT_TENANT,
             'channel_id' => -100777,
             'user_id' => 501558149,
             'constructor' => 'channelParticipant',
@@ -640,14 +661,46 @@ final class RelationIntegrityTest extends IngestTestCase
         $this->insertAccount();
         $channelId = -1002000111;
 
+        // THE BITE, before the behaviour under test. A participant whose
+        // `account_id` names only the vault row's `id` is given a MATCHING
+        // channel row on purpose: that satisfies the channel leg
+        // (account_id, channel_id) → tf_channels, so the tenant FK is the only
+        // constraint left to refuse it. If that constraint is dropped — or
+        // retargeted back onto `id`, which is what 983e473b replaced — the
+        // insert below is accepted and this test fails. A fixture that passed
+        // either way would guard nothing.
+        $decoyChannelId = -1002000222;
         DB::table('tf_channels')->insert([
             'account_id' => self::ACCOUNT,
+            'id' => $decoyChannelId,
+            'constructor' => 'channel',
+            'title' => 'Decoy',
+        ]);
+        try {
+            DB::table('tf_channel_participants')->insert([
+                'account_id' => self::ACCOUNT,
+                'channel_id' => $decoyChannelId,
+                'user_id' => 501558149,
+                'constructor' => 'channelParticipant',
+                'date' => 1726000000,
+            ]);
+            self::fail('tf_channel_participants.account_id must be refused when it names telegram_accounts.id instead of .user_id');
+        } catch (QueryException) {
+            // The tenant FK holds — expected.
+        }
+        DB::table('tf_channels')->where('account_id', self::ACCOUNT)->where('id', $decoyChannelId)->delete();
+
+        // The channel carries the TENANT key, and so must its participant: the
+        // channel leg is (account_id, channel_id), so the two rows only name
+        // each other when their account_id agrees.
+        DB::table('tf_channels')->insert([
+            'account_id' => self::ACCOUNT_TENANT,
             'id' => $channelId,
             'constructor' => 'channel',
             'title' => 'Harbor Radio',
         ]);
         DB::table('tf_channel_participants')->insert([
-            'account_id' => self::ACCOUNT,
+            'account_id' => self::ACCOUNT_TENANT,
             'channel_id' => $channelId,
             'user_id' => 501558149,
             'constructor' => 'channelParticipant',
@@ -655,17 +708,17 @@ final class RelationIntegrityTest extends IngestTestCase
         ]);
 
         try {
-            DB::table('tf_channels')->where('account_id', self::ACCOUNT)->where('id', $channelId)->delete();
+            DB::table('tf_channels')->where('account_id', self::ACCOUNT_TENANT)->where('id', $channelId)->delete();
             self::fail('deleting a channel that still has participants must be rejected');
         } catch (QueryException) {
             // RESTRICT holds — expected.
         }
 
         DB::table('tf_channel_participants')
-            ->where('account_id', self::ACCOUNT)
+            ->where('account_id', self::ACCOUNT_TENANT)
             ->where('channel_id', $channelId)
             ->delete();
-        DB::table('tf_channels')->where('account_id', self::ACCOUNT)->where('id', $channelId)->delete();
+        DB::table('tf_channels')->where('account_id', self::ACCOUNT_TENANT)->where('id', $channelId)->delete();
 
         self::assertSame(0, DB::table('tf_channels')->count());
         self::assertSame(0, DB::table('tf_channel_participants')->count());
@@ -688,6 +741,12 @@ final class RelationIntegrityTest extends IngestTestCase
     {
         DB::table('telegram_accounts')->insert([
             'id' => self::ACCOUNT,
+            // REQUIRED since 983e473b: the six tenant constraints reference
+            // `user_id`, so a parent row without one is not a parent of any
+            // `tf_*.account_id` and every child insert below is refused. It is
+            // set to a value DIFFERENT from `id` so the fixture proves which
+            // column the constraint names.
+            'user_id' => self::ACCOUNT_TENANT,
             'label' => 'relation-integrity-'.self::ACCOUNT,
             'type' => 'user',
             'dc_id' => 2,
