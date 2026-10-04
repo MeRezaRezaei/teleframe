@@ -6,11 +6,15 @@ namespace MeRezaRezaei\Teleframe\Tests\Schema\Mirror;
 
 use Illuminate\Container\Container;
 use Illuminate\Database\Capsule\Manager as Capsule;
+use Illuminate\Database\QueryException;
+use Illuminate\Database\Schema\SQLiteBuilder;
+use Illuminate\Database\SQLiteConnection;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Facade;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorFactWriter;
 use MeRezaRezaei\Teleframe\Tests\Store\ShippedStoreSchema;
 use PDO;
+use PDOException;
 use PHPUnit\Framework\TestCase;
 use Throwable;
 
@@ -121,7 +125,7 @@ use Throwable;
  *  2. **`write()` does not take a table=>rows map.** Its real signature is
  *     `write(ConnectionInterface $db, array $rows)` and it destructures
  *     `foreach ($rows as ['table' => $table, 'row' => $row])`
- *     (`MirrorFactWriter.php:387`) — a flat LIST of `{table, row}` pairs, which
+ *     (`MirrorFactWriter.php:523`) — a flat LIST of `{table, row}` pairs, which
  *     is exactly what `MirrorFactDecomposer::decompose()` returns
  *     (`src/Schema/Mirror/MirrorFactDecomposer.php:307`, `return ['rows' => $rows, ...]`)
  *     and what the live caller passes (`src/Laravel/MirrorIngesterFactory.php:428`,
@@ -151,6 +155,12 @@ final class RepeatedEntityConvergesTest extends TestCase
     private static function secondWrite(): array
     {
         return ['account_id' => self::ACCOUNT_ID, 'id' => self::USER_ID, 'constructor' => 'user', 'bot' => 1];
+    }
+
+    /** A second, DIFFERENT user — the neighbour that must survive a collision beside it. */
+    private static function neighbourWrite(): array
+    {
+        return ['account_id' => self::ACCOUNT_ID, 'id' => 5633995062, 'constructor' => 'user', 'bot' => 0];
     }
 
     /**
@@ -231,6 +241,193 @@ final class RepeatedEntityConvergesTest extends TestCase
             .'INSERT is the locking read that can see a row committed after the transaction '
             .'took its snapshot. Got: '.$statements[0],
         );
+    }
+
+    /**
+     * A duplicate must cost ONE row, on the one path where a duplicate can still be raised.
+     *
+     * ## WHY THIS CASE EXISTS AT ALL, measured 2026-10-04 — and it is NOT the covered-key path
+     *
+     * After Task 1's `upsert()`, the ORIGINAL duplicate is gone, and that was measured across
+     * the WHOLE shipped schema rather than assumed from `tf_users`:
+     *
+     *   - Every migration in `src/Laravel/Migrations/` was executed against sqlite, and the
+     *     36 tables named by `src/Schema/schema/mirror-catalog.json` were introspected with the
+     *     very `getIndexes()` call `primaryKeyColumns()` makes: **36 of 36 carry a
+     *     discoverable primary key, and 36 of 36 declare NO non-primary unique index.** So on
+     *     the covered-key path there is no second identity a repeat could collide on.
+     *   - MySQL cannot raise one from `upsert()` at all: `MySqlGrammar::compileUpsert()`
+     *     (vendor/.../Query/Grammars/MySqlGrammar.php:426) **discards `$uniqueBy`** and emits
+     *     `on duplicate key update`, which fires on ANY unique key. postgres and sqlite keep
+     *     the conflict target, but on those two drivers there is no other unique index to
+     *     violate (measured above).
+     *
+     * ## THE PATH THAT IS STILL REACHABLE, and Task 1 did not touch it
+     *
+     * `placeRow()` has a second branch that Task 1 left exactly as it was:
+     *
+     *   if ($primary === null) { $db->table($table)->insert($row); return null; }
+     *
+     * `$primary` is null whenever the table's primary key cannot be introspected — which is
+     * `primaryKeyColumns()`'s OWN documented fallback ("cannot introspect — let the insert
+     * raise the real error"). On that branch the write is a BARE INSERT: nothing converges a
+     * repeat, the database still enforces the PRIMARY, and the second row of the same
+     * identity raises — taking every unrelated row queued behind it out of `write()` and,
+     * through `MirrorIngesterFactory`'s transaction, out of the page.
+     *
+     * It is a real branch, not a hypothetical: `primaryKeyColumns()` returns null on ANY
+     * `QueryException` from `getIndexes()`, and index introspection is an ordinary thing to
+     * lose — a restricted `information_schema`/`pg_catalog` grant, a proxy that filters
+     * catalog reads. The test reproduces it the way it actually happens, by making
+     * `getIndexes()` raise on a connection that is otherwise entirely real.
+     *
+     * The claim that this arm is NARROW — it classifies a unique violation and nothing else —
+     * is not this file's assertion to make. It is pinned by
+     * `tests/Ingest/MirrorFactWriterValueNotStorableDegradesTest::test_an_unclassifiable_error_still_raises`
+     * and `::test_a_bare_sqlite_constraint_failure_still_raises`, which assert that sqlite's
+     * generic code `19` is NOT classified. This class's own
+     * `test_an_unclassifiable_failure_still_raises_on_this_path` keeps the promise on the
+     * branch it adds.
+     */
+    public function test_a_duplicate_key_costs_one_row_not_the_page(): void
+    {
+        $db = self::connectionWithoutIndexIntrospection();
+
+        $report = (new MirrorFactWriter)->write($db, [
+            ['table' => 'tf_users', 'row' => self::firstWrite()],
+            // Same identity as the row above, different values: the collision.
+            ['table' => 'tf_users', 'row' => self::secondWrite()],
+            ['table' => 'tf_users', 'row' => self::neighbourWrite()],
+        ]);
+
+        // The neighbour must be there. This is the assertion the whole arm exists for: one
+        // colliding row used to cost every row queued behind it.
+        self::assertSame(
+            2,
+            (int) $db->table('tf_users')->where('account_id', self::ACCOUNT_ID)->count(),
+            'a duplicate must cost ONE row. Losing the row queued behind it is the whole defect.',
+        );
+
+        // The duplicate is NOT a placed row, so it is not counted. `inserted` is what every
+        // caller advances a watermark and emits an event on.
+        self::assertSame(
+            2,
+            $report['inserted'],
+            'inserted counts rows the mirror HOLDS; a row refused as a duplicate is not one of them. '
+            .'Counting it would advance a watermark past a fact the mirror does not have.',
+        );
+
+        // And it is REPORTED, naming the table and the identity that collided.
+        $reported = array_merge(
+            $report['fkClues'],
+            $report['unmappedClues'],
+            $report['valueClues'],
+        );
+        $duplicates = array_values(array_filter(
+            $reported,
+            static fn (string $clue): bool => str_contains($clue, 'tf_users') && str_contains($clue, 'UNIQUE constraint failed'),
+        ));
+        self::assertCount(
+            1,
+            $duplicates,
+            'a refused duplicate must be reported EXACTLY once, naming the table and the driver\'s own '
+            .'words, so the ledger says which identity collided. Buckets present: '
+            .json_encode([
+                'fk' => $report['fkClues'],
+                'unmapped' => $report['unmappedClues'],
+                'value' => $report['valueClues'],
+            ], JSON_UNESCAPED_SLASHES),
+        );
+
+        // The collision must not half-apply either: the FIRST write's values stand, because the
+        // second one was refused rather than merged.
+        self::assertSame(
+            0,
+            (int) $db->table('tf_users')->where('account_id', self::ACCOUNT_ID)->where('id', self::USER_ID)->value('bot'),
+            'a refused duplicate must leave the stored row untouched, not overwrite half its columns',
+        );
+    }
+
+    /**
+     * The arm this class adds must classify a UNIQUE violation and NOTHING else.
+     *
+     * The whole-batch defect it must NOT swallow is a fact table the schema never created —
+     * `write()`'s own comment on this path says that error is meant to surface, "as it always
+     * did", because a missing table is not a fact about one row. Without this assertion the
+     * arm would be "catch every sqlite constraint on the introspection-fallback branch", and a
+     * host whose migrations never ran would report "one row skipped" forever instead of raising.
+     *
+     * Measured, not assumed: sqlite's state for this failure is `HY000` and its driver code is
+     * `5` (`SQLITE_ERROR`, "database is locked") or `1` ("no such table") — neither is a
+     * constraint code at all, so the arm below cannot reach them even by accident.
+     */
+    public function test_an_unclassifiable_failure_still_raises_on_this_path(): void
+    {
+        $db = self::connectionWithoutIndexIntrospection();
+
+        $raised = null;
+
+        try {
+            (new MirrorFactWriter)->write($db, [
+                // No such table: the shipped DDL never created it.
+                ['table' => 'tf_table_that_was_never_migrated', 'row' => ['account_id' => self::ACCOUNT_ID]],
+            ]);
+        } catch (QueryException $e) {
+            $raised = $e;
+        }
+
+        self::assertNotNull(
+            $raised,
+            'a missing fact table is a whole-batch defect, not a duplicate. The unique arm must '
+            .'not widen into a blanket catch on this branch, or a host whose migrations never ran '
+            .'reports "one row skipped" forever instead of raising.',
+        );
+        self::assertStringNotContainsString(
+            'UNIQUE constraint failed',
+            $raised->getMessage(),
+            'what raised is not a duplicate, so the arm must not have claimed it',
+        );
+    }
+
+    /**
+     * A connection carrying the SHIPPED `tf_users` DDL whose INDEX introspection raises.
+     *
+     * Real in every other respect — the same PDO handle, the same shipped migration, a genuine
+     * `Illuminate\Database\Connection` subclass, so `primaryKeyColumns()`'s `instanceof` check
+     * is satisfied and the failure lands where it lands in production: on `getIndexes()`.
+     * Only that ONE call is denied, so the column listing still works and the writer's
+     * unmodelled-field filter behaves exactly as it does normally.
+     */
+    private static function connectionWithoutIndexIntrospection(): SQLiteConnection
+    {
+        $shipped = ShippedStoreSchema::capsuleFor(self::MIGRATION)->getConnection();
+
+        return new class($shipped->getPdo(), ':memory:', '', $shipped->getConfig()) extends SQLiteConnection
+        {
+            public function getSchemaBuilder()
+            {
+                // The parent does this before building; skipping it left the grammar null and
+                // failed in the harness, not in the writer.
+                if (is_null($this->schemaGrammar)) {
+                    $this->useDefaultSchemaGrammar();
+                }
+
+                $connection = $this;
+
+                return new class($connection) extends SQLiteBuilder
+                {
+                    public function getIndexes($table)
+                    {
+                        throw new QueryException(
+                            'sqlite',
+                            'select * from pragma_index_list(?)',
+                            [$table],
+                            new PDOException('catalog access denied'),
+                        );
+                    }
+                };
+            }
+        };
     }
 
     /**

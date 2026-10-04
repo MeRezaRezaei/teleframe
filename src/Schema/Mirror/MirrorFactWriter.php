@@ -7,6 +7,7 @@ namespace MeRezaRezaei\Teleframe\Schema\Mirror;
 use Illuminate\Database\Connection;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\QueryException;
+use Illuminate\Database\UniqueConstraintViolationException;
 use MeRezaRezaei\Teleframe\Ingest\MessageSearchIndexer;
 
 /**
@@ -173,6 +174,13 @@ use MeRezaRezaei\Teleframe\Ingest\MessageSearchIndexer;
  *   `unmappedClues` the SHIPPED DDL does not MODEL this field at all
  *   `valueClues`    the VALUE does not fit the column the DDL gives it
  *
+ * A FIFTH axis arrived later and did NOT get a fifth bucket: a row that cannot have an
+ * identity of its own (the UNIQUE arm below) is filed in `fkClues`, beside `placeRow()`'s
+ * own "row cannot cover its primary key" decline, which is the same fact said by the
+ * walker rather than by the database. The full argument for why a new bucket was not
+ * available from this one file — measured: eight consumers name every bucket explicitly
+ * and nothing iterates the keys — is on that arm.
+ *
  * PROVENANCE: the two observed messages and the tables that produced them,
  * `tf_documents_thumbs.stripped_thumb` (1366) and a defaultless `constructor`
  * on one of the mirror's forty-nine tables (1364). The tests that pin all of
@@ -187,9 +195,9 @@ use MeRezaRezaei\Teleframe\Ingest\MessageSearchIndexer;
  * tail, `XAUTOCLAIM` steals a merely-slow worker's entries after 60s (its own
  * docblock says "the work is done twice"), and `replayDeadLetter()` re-publishes
  * deliberately. So a UNIQUE violation on a re-delivery is not a bug report —
- * it is the bus working as designed. It is CONVERGED, by `updateOrInsert` on the
- * table's real primary key (`placeRow()`), which is the same choice the curated
- * live path makes at `UpdateIngestor::ingestImpl`.
+ * it is the bus working as designed. It is CONVERGED, by the one atomic `upsert()`
+ * on the table's real primary key (`placeRow()`, since 2026-10-04), which is the
+ * same choice the curated live path makes at `UpdateIngestor::ingestImpl`.
  *
  * Every OTHER violation still rethrows, and the distinction is not cosmetic. A
  * FK violation, a NOT NULL violation or a type violation means the DDL HAS the
@@ -203,6 +211,13 @@ use MeRezaRezaei\Teleframe\Ingest\MessageSearchIndexer;
  * four driver codes, and
  * `MirrorFactWriterValueNotStorableDegradesTest::test_an_unclassifiable_error_still_raises`
  * is what keeps that promise honest.
+ *
+ * The one exception this paragraph used to state without qualification is the
+ * UNIQUE arm: a duplicate that `upsert()` cannot reach — because the table's
+ * identity could not be introspected at all, so `placeRow()` fell back to a bare
+ * insert — degrades to one row instead of the page. It is measured per driver on
+ * the constants below, it is reachable on the default engine, and it does not touch
+ * the promise above: every non-unique failure still re-raises.
  *
  * Provenance: src/Laravel/Migrations/2026_09_14_200040_create_tf_stars_business_tables.php
  * (the shipped DDL that lacks the column), src/Schema/schema/sources/api.tl
@@ -301,6 +316,127 @@ final class MirrorFactWriter
      * @var list<string>
      */
     private const VALUE_NOT_STORABLE_SQLSTATES = ['22001'];
+
+    /**
+     * DRIVER CODES / STATES that mean "this row cannot have an identity of its own here".
+     *
+     * ## WHY THIS ARM EXISTS AT ALL, MEASURED 2026-10-04, AND NOT FOR THE PLAN'S REASON
+     *
+     * The plan's Task 2 asked for it because the live run raised `1062 Duplicate entry …
+     * for key 'tf_users.PRIMARY'`. That raise is GONE: `placeRow()` now resolves a repeat
+     * with one atomic `upsert()`, and on the covered-key path no duplicate can be raised at
+     * all. Measured across the WHOLE shipped schema, not inferred from `tf_users`:
+     *
+     *  - Every migration in `src/Laravel/Migrations/` was executed against sqlite and the 36
+     *    tables named by `src/Schema/schema/mirror-catalog.json` were introspected with the
+     *    very `getIndexes()` call `primaryKeyColumns()` makes: **36/36 carry a discoverable
+     *    primary key and 36/36 declare NO non-primary unique index.** There is no second
+     *    identity for a repeat to collide on.
+     *  - MySQL cannot raise one from `upsert()` regardless: `MySqlGrammar::compileUpsert()`
+     *    (vendor/laravel/framework/src/Illuminate/Database/Query/Grammars/MySqlGrammar.php:426)
+     *    **discards `$uniqueBy`** and emits `on duplicate key update`, which fires on ANY
+     *    unique key. postgres and sqlite keep the conflict target, but on those two drivers
+     *    the measurement above says there is no other unique index to violate.
+     *
+     * ## THE PATH THAT IS STILL REACHABLE, and `upsert()` did not touch it
+     *
+     * `placeRow()` has a second branch, unchanged by that fix:
+     *
+     *     if ($primary === null) { $db->table($table)->insert($row); return null; }
+     *
+     * `$primary` is null whenever the table's identity cannot be introspected, which is
+     * `primaryKeyColumns()`'s own documented fallback ("cannot introspect — let the insert
+     * raise the real error"). On that branch nothing converges a repeat, the database still
+     * enforces the PRIMARY, and the second row of an identity raises — taking every
+     * unrelated row queued behind it out of `write()`, and out of the page with it through
+     * `MirrorIngesterFactory`'s transaction.
+     *
+     * It is an ordinary condition, not a contrived one: `primaryKeyColumns()` swallows ANY
+     * `QueryException` from `getIndexes()`, and index introspection is an ordinary thing to
+     * lose — a restricted `information_schema` / `pg_catalog` grant, a proxy that filters
+     * catalog reads. The case is pinned on the default engine by
+     * `tests/Schema/Mirror/RepeatedEntityConvergesTest::test_a_duplicate_key_costs_one_row_not_the_page`,
+     * which denies `getIndexes()` on an otherwise entirely real connection.
+     *
+     * ## PER DRIVER, MEASURED — never guessed
+     *
+     *  - **mysql** 1062 ER_DUP_ENTRY, an INT in `errorInfo[1]` — the same slot and the same
+     *    int shape as the four codes already measured in this file. NOT VERIFIED ON A LIVE
+     *    MYSQL BY ME: this repository carries no MySQL credentials and must not acquire any,
+     *    so the live-MySQL gate for the 1062 shape is the operator's to run.
+     *  - **postgres** `23505` (`unique_violation`), measured on the live postgres 17 over
+     *    unix-socket peer auth:
+     *      errorInfo = ["23505", 7, 'ERROR:  duplicate key value violates unique constraint …']
+     *    Note slot 1 is the STRING `"7"` (pq's errorCode), not an int — which is exactly why
+     *    the `is_int` guards below are load-bearing and not decoration.
+     *  - **sqlite** `19` (`SQLITE_CONSTRAINT`) AND the phrase `UNIQUE constraint failed`,
+     *    measured: errorInfo = ["23000", 19, 'UNIQUE constraint failed: tf_users.account_id,
+     *    tf_users.id']. Both halves are required. Code 19 alone is every sqlite constraint
+     *    (NOT NULL, FOREIGN KEY and CHECK raise it too), and state `23000` alone is every
+     *    sqlite integrity violation — so neither may classify alone, and this file already
+     *    pins that sqlite's generic code must not be swallowed
+     *    (`tests/Ingest/MirrorFactWriterValueNotStorableDegradesTest::test_a_bare_sqlite_constraint_failure_still_raises`).
+     *
+     * ## A CORRECTION this measurement forced on the comments above
+     *
+     * Two comments in this file said SQLite's SQLSTATE "is `HY000` for every error it ever
+     * raises". That is FALSE for integrity violations: measured above, a sqlite UNIQUE
+     * violation reports `23000`. `isUnknownColumn()` gets away with the claim because it
+     * additionally requires a phrase that an integrity violation never contains, so the
+     * looseness is harmless there — but it is not harmless as a general statement, and
+     * building a new arm on it would have classified every sqlite integrity violation.
+     *
+     * ## A SECOND, INDEPENDENT SIGNAL — and why the arm needs BOTH
+     *
+     * This file already has a precedent for reading a driver's own verdict rather than
+     * pattern-matching it: the value/column arm "injects the MySQL driver code at the
+     * connection boundary — the one layer where a real driver supplies its own code". The
+     * framework does the same thing one layer up, in `Connection::runQueryCallback()`
+     * (vendor/laravel/framework/src/Illuminate/Database/Connection.php:853): when a driver
+     * raises a unique violation Laravel raises `UniqueConstraintViolationException` instead
+     * of a plain `QueryException`, deciding that with a PER-DRIVER test of its own —
+     *
+     *   - MySqlConnection.php:80    `preg_match('#Integrity constraint violation: 1062#i', …)`
+     *   - PostgresConnection.php:78 `'23505' === $exception->getCode()`
+     *   - SQLiteConnection.php:60   `UNIQUE constraint failed: …` or `column(s) … is not unique`
+     *
+     * So this arm requires the framework's typed verdict AND the measured code/state above.
+     * Both, not either, and the reason is precision rather than caution: the codes alone
+     * name a FAMILY on sqlite, while the typed class alone would trust a framework version
+     * bump. Two independent signals that agree are a fact; either one alone is an assumption.
+     *
+     * A measured CONSEQUENCE worth recording, because it reads like a contradiction and is
+     * not: `tests/Ingest/MirrorFactWriterValueNotStorableDegradesTest::test_a_bare_sqlite_constraint_failure_still_raises`
+     * injects a bare `QueryException` carrying sqlite's code 19 and a UNIQUE-flavoured
+     * message, and still asserts it re-raises. It passes, and it now asserts something
+     * STRONGER than it did before: bare code 19 without the driver's own typed verdict still
+     * re-raises, because that double bypasses the real driver and Laravel's classification
+     * never ran. It is deliberately left untouched.
+     *
+     * @var list<int>
+     */
+    private const UNIQUE_VIOLATION_MYSQL_CODES = [1062];
+
+    /** @var list<string> */
+    private const UNIQUE_VIOLATION_SQLSTATES = ['23505'];
+
+    /**
+     * sqlite's `SQLITE_CONSTRAINT` driver code, which on its own means every constraint.
+     *
+     * @var list<int>
+     */
+    private const SQLITE_CONSTRAINT_CODES = [19];
+
+    /**
+     * The sqlite phrase that narrows `SQLITE_CONSTRAINT` to UNIQUENESS.
+     *
+     * Only the phrase measured above is claimed. sqlite's other wording for the same family
+     * was not observed, so it is not listed — a phrase nobody has seen classify nothing, and
+     * a phrase that was guessed could swallow a fault it does not name.
+     *
+     * @var list<string>
+     */
+    private const SQLITE_UNIQUE_PHRASES = ['UNIQUE constraint failed'];
 
     /**
      * Place a list of decomposed rows into the database.
@@ -466,6 +602,51 @@ final class MirrorFactWriter
                     $driverCode = $e->errorInfo[1] ?? '?';
                     $valueClues[] = "{$table}: value does not fit its column — data truncation, encoding or missing-default fault"
                         ." (driver code {$driverCode}) — row skipped, not stored — {$message}";
+                } elseif ($this->isUniqueViolation($e)) {
+                    // Placed with the other degradation arms: AFTER the substring arms,
+                    // BEFORE the re-raise, never instead of one of them. The ordering is a
+                    // no-op rather than a coincidence — a UNIQUE message names no FOREIGN
+                    // KEY, no NOT NULL and no missing column, and a 1062 message names no
+                    // truncated value — so the conditions are disjoint by construction.
+                    //
+                    // WHY IT GETS `fkClues` AND NOT A FIFTH BUCKET, which is the decision
+                    // this arm had to make and the one worth arguing:
+                    //
+                    //  - The vocabulary is not new. `placeRow()`'s own decline — the one
+                    //    sentence this arm EXTENDS — already lands in `fkClues` via the
+                    //    `$fkClues[] = $declined` line above. "This row cannot have an
+                    //    identity here" is the same fact as "this row cannot cover its
+                    //    primary key", said by the database instead of by the walker.
+                    //  - `valueClues` would be a LIE, and an expensive one: the ledger is
+                    //    read to find what failed and why, and filing "two rows claim one
+                    //    identity" as "the value does not fit its column" sends the next
+                    //    reader to the column instead of to identity. They are different
+                    //    axes and the file already says so.
+                    //  - A fifth bucket is not available from this one file, and shipping
+                    //    one anyway would be a defect rather than a design. Measured: every
+                    //    consumer names each bucket EXPLICITLY — `MirrorIngesterFactory`
+                    //    (5 sites), `MirrorChunkSync`, `MirrorUpdateIngester`,
+                    //    `MirrorResultIngester`, `UpdateIngestor`, `IngestGateCommand`,
+                    //    `BackfillCommand`, `TfIngestClue::BUCKET_*`. Nothing iterates the
+                    //    keys. A bucket added here and not carried by those eight files is
+                    //    dropped at the FIRST hop, and a clue no hop carries is not a
+                    //    report — it is a shrug. This file's own docblock states the rule
+                    //    for exactly that case: "rebuild the array with all four bucket keys
+                    //    or forward this one whole."
+                    //
+                    // So the honest cost is recorded rather than hidden: the bucket's NAME
+                    // says foreign key, and a UNIQUE violation is not one. That wart is
+                    // pre-existing and shared — MySQL's 1048 not-null violation is already
+                    // filed here for the same reason — and the alternative was a clue that
+                    // exists in this file and nowhere else.
+                    //
+                    // It records NOTHING about `inserted`, which is the invariant that makes
+                    // degrading safe: `$inserted++` sits above, INSIDE this try, so a raise
+                    // from `placeRow()` never reaches it. A row the mirror does not hold is
+                    // a row the mirror does not hold, and `inserted` is what every caller
+                    // advances a watermark and emits an event on.
+                    $fkClues[] = "{$table}: row cannot cover its own identity — the database already holds this key"
+                        .' — row skipped, not stored — '.$message;
                 } else {
                     throw $e;
                 }
@@ -857,7 +1038,7 @@ final class MirrorFactWriter
      * arriving twice is ordinary rather than exceptional: a crash mid-batch
      * replays the un-acked tail, `XAUTOCLAIM` steals a merely-slow worker's
      * entries after 60s, and `replayDeadLetter()` re-publishes on purpose. The
-     * write therefore CONVERGES instead of raising — `updateOrInsert` on the
+     * write therefore CONVERGES instead of raising — ONE atomic `upsert()` on the
      * table's real primary key, which is the same choice the curated live path
      * already makes at `UpdateIngestor::ingestImpl` (`updateOrInsert`).
      *
@@ -1167,5 +1348,62 @@ final class MirrorFactWriter
 
         return is_string($sqlState)
             && in_array($sqlState, self::VALUE_NOT_STORABLE_SQLSTATES, true);
+    }
+
+    /**
+     * Does this driver error MEAN "this row cannot have an identity of its own here" — as
+     * opposed to a relationship the mirror lacks, a field the DDL does not model, a value
+     * that does not fit its column, or a genuine whole-batch fault?
+     *
+     * The per-driver codes, states and the measured evidence behind each are on the
+     * constants above. The shape follows `isValueNotStorable()` exactly: slot 1 for the
+     * numeric driver codes, slot 0 only where the STATE is itself specific (postgres
+     * `23505`), and sqlite needs BOTH halves of its pair.
+     *
+     * WHY `errorInfo[1]` IS NEVER READ AS A STATE HERE, measured: on postgres that slot is
+     * the STRING `"7"` (pq's errorCode) while the state `23505` is in slot 0 — so a single
+     * `is_int` test on slot 1 would silently drop every postgres duplicate while claiming
+     * to classify them. The two drivers disagree about which slot holds what, so each is
+     * read where it actually lives.
+     */
+    private function isUniqueViolation(QueryException $e): bool
+    {
+        // Signal one: the framework's own per-driver verdict, from the layer where a real
+        // driver supplies it. Required, not merely nice — see the constant's docblock for
+        // why a bare injected code must NOT be enough.
+        if (! $e instanceof UniqueConstraintViolationException) {
+            return false;
+        }
+
+        // Signal two: the measured code/state, read where each driver actually puts it.
+        $errorInfo = $e->errorInfo;
+        $driverCode = $errorInfo[1] ?? null;
+        $sqlState = $errorInfo[0] ?? null;
+
+        // MySQL: 1062 ER_DUP_ENTRY, an int in slot 1 — the same shape as the codes already
+        // measured in this file.
+        if (is_int($driverCode) && in_array($driverCode, self::UNIQUE_VIOLATION_MYSQL_CODES, true)) {
+            return true;
+        }
+
+        // postgres: `23505` unique_violation in slot 0. Its driver code is the STRING `"7"`
+        // (pq's errorCode), so the `is_int` test above cannot and does not claim it.
+        if (is_string($sqlState) && in_array($sqlState, self::UNIQUE_VIOLATION_SQLSTATES, true)) {
+            return true;
+        }
+
+        // sqlite: `SQLITE_CONSTRAINT` covers every constraint it enforces, so the phrase is
+        // required to narrow it to UNIQUENESS. Both halves or nothing.
+        if (is_int($driverCode) && in_array($driverCode, self::SQLITE_CONSTRAINT_CODES, true)) {
+            $message = $e->getMessage();
+
+            foreach (self::SQLITE_UNIQUE_PHRASES as $phrase) {
+                if (str_contains($message, $phrase)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 }
