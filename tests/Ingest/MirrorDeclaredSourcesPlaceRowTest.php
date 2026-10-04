@@ -23,9 +23,23 @@ use PHPUnit\Framework\TestCase;
  * constructor, so the ingest path — which routes on the payload's TOP-LEVEL
  * constructor — can never reach it. The catalog's `sources` edge is the only
  * thing that makes the walker look, and an edge is a PROMISE: "a row can land
- * here". Thirty-four tables shipped with no edge, so the promise was simply
- * absent rather than broken, and the honest question for each one is not "does
- * a carrier exist in the scheme" but "does a row actually place".
+ * here". THIRTY-SIX tables shipped, and not one of the 36 carried a `sources`
+ * key at all, so the promise was simply absent rather than broken, and the
+ * honest question for each one is not "does a carrier exist in the scheme"
+ * but "does a row actually place".
+ *
+ * MEASURED at `07aef20`, the first commit to ship the artifact inside
+ * `src/Schema/schema`:
+ *
+ *     git show 07aef20:src/Schema/schema/mirror-catalog.json
+ *       | php -r '$r=json_decode(stream_get_contents(STDIN),true,512,JSON_THROW_ON_ERROR);
+ *       $k=0; foreach($r as $d){ if(array_key_exists("sources",$d)) $k++; }
+ *       echo count($r)." tables, $k carrying a sources key\n";'
+ *     => 36 tables, 0 carrying a sources key
+ *
+ * Not even an empty `sources: []` — the key was absent on all 36. Both
+ * numbers are JSON counts (see the API-vs-JSON note on
+ * `test_a_brand_new_edge_is_indexed_against_its_parent_constructor`).
  *
  * This suite answers that question EMPIRICALLY, per table, and it is built so
  * a green result cannot be produced by a test that only exercises the happy
@@ -380,7 +394,31 @@ final class MirrorDeclaredSourcesPlaceRowTest extends TestCase
      * The `context` overlay is what supplies an ENCLOSING value a nested fact
      * does not carry itself. `updateChannelParticipant` (shipped) proves it for
      * `channel_id`; this asserts the same mechanism still holds now that the
-     * catalog carries twenty-one edges rather than five.
+     * catalog carries thirty-seven edges rather than five.
+     *
+     * EVERY COUNT IN THIS FILE IS A JSON COUNT. `MirrorCatalog::load()`
+     * synthesises a `tf_messages_service` entry that the artifact does not
+     * declare, so `tableNames()` reports 37 tables where the file has 36 —
+     * take any table count from the API and it is off by one.
+     *
+     *     php -r '$r=json_decode(file_get_contents("src/Schema/schema/mirror-catalog.json"),true,512,JSON_THROW_ON_ERROR);
+     *     $e=0;$w=0; foreach($r as $t=>$d){ if(!empty($d["sources"])){ $e+=count($d["sources"]); $w++; } }
+     *     echo count($r)." tables, $w edge-bearing, $e source entries\n";'
+     *     => 36 tables, 29 edge-bearing, 37 source entries
+     *
+     * The baseline "five" is the same measurement at `fbd1d711` (2
+     * edge-bearing, 5 entries).
+     *
+     * ## THIS IS NOT A `MessageMedia` COUNT, AND 21 IS THE WRONG NUMBER
+     *
+     * `grep -c '= MessageMedia;'` on `schema/sources/TL_telegram_v227.tl`
+     * returns 21, and that count has been written here twice by mistake. Two
+     * of those 21 lines are the RETURN TYPE of the METHODS
+     * `messages.uploadMedia#14967978` and `messages.uploadImportedMedia#2a862092`
+     * — not constructors. The constructor count is
+     * `grep -c '^messageMedia'` = 19, and 19 describes the TL scheme, not this
+     * catalog. The catalog's own number is the 37 above; it is reached by
+     * summing the `sources` arrays, and no grep of the scheme produces it.
      */
     public function test_a_brand_new_edge_is_indexed_against_its_parent_constructor(): void
     {
@@ -415,8 +453,9 @@ final class MirrorDeclaredSourcesPlaceRowTest extends TestCase
      * now OVERCOME rather than ignored. `keyFrom` + `sources.context` express
      * what the wire actually means: a `message` carries AT MOST ONE `media`
      * (`message#7600b9d3 ... media:flags.9?MessageMedia`) and a
-     * `messageService` at most one `action`, so each row's identity IS its
-     * enclosing message's `id`, overlaid by `context: ["id"]`.
+     * `messageService` at most one `action`, so each row's identity is its
+     * enclosing message's — supplied by the overlay, whose exact contents each
+     * entry declares for itself.
      *
      * MEASURED 2026-10-04, one correction to the paragraph above: the
      * enclosing message's `id` ALONE is not that identity.
@@ -437,17 +476,43 @@ final class MirrorDeclaredSourcesPlaceRowTest extends TestCase
      * against the real shipped migration and pins the discriminator and the
      * key.
      *
-     * `tf_message_actions` was MEASURED as the exact parallel — one `action`
-     * per `messageService` — and its edge was written, validated, and then
-     * REVERTED. `MirrorResolverKeyMatchesShippedDdlTest::isFillable()` still
-     * reports `message_action_id` unplaceable, because no `MessageAction`
-     * constructor carries an `id`; only the overlay supplies it, and that
-     * test's measurement does not yet model an overlay. An edge whose key
-     * nothing can fill is the lie this list exists to prevent, so the honest
-     * state is unchanged. The other four keep their place for the same
-     * reason: `MessageEntity`, `Reaction`, `SavedReactionTag` and `TodoList`
-     * constructors carry no id of their own, and their correct key is
-     * `(message identity, position)` — a real design step, not an annotation.
+     * ## `tf_message_actions` — THE EDGE IS NOT REVERTED, AND IT PLACES
+     *
+     * An earlier revision of this docblock claimed that table's edge "was
+     * written, validated, and then REVERTED", that
+     * `MirrorResolverKeyMatchesShippedDdlTest::isFillable()` still reported it
+     * unplaceable, and that "the honest state is unchanged". Every clause of
+     * that was false, and execution disproves it.
+     *
+     *     grep -n '"tf_message_actions"' -A 80 src/Schema/schema/mirror-catalog.json
+     *
+     * The shipped entry declares `key`, `keyFrom` AND `sources` — carrier
+     * `messageService`, field `action` — all three present. Ingesting one real
+     * `messageService` payload carrying a real `messageActionChatEditTitle`
+     * action through `MirrorResultIngester`, against the real shipped migration
+     * `2026_09_29_000100_create_tf_mirror_gap_tables.php`, gives
+     * `clues: null`, `fkClues: []`, `inserted: 1`, and exactly one
+     * `tf_message_actions` row carrying the payload's own `title`. ZERO clues:
+     * the edge places the row whole, which is the standard this file holds
+     * everything else to.
+     *
+     * Delete that ONE entry's `sources` from the JSON and `MirrorCatalog::load()`
+     * REFUSES the artifact outright — `MirrorSchemaException` from
+     * `assertDerivable()` (`src/Schema/Mirror/MirrorCatalog.php:222`), reached
+     * via `assertEntryInvariants()`. The edge is not decoration on that entry;
+     * it is what makes the entry loadable at all.
+     *
+     * The catalog is authoritative for what places, so `tf_message_actions` was
+     * REMOVED from the `UNPLACEABLE_KEY_TABLES` constant in
+     * `tests/Schema/MirrorResolverKeyMatchesShippedDdlTest.php` — that constant
+     * is where the allow-list decision is recorded, and it is deliberately cited
+     * by name rather than by line number, because that file is under active
+     * edit. The old paragraph above contradicted it.
+     *
+     * The other four keep their place for the same reason: `MessageEntity`,
+     * `Reaction`, `SavedReactionTag` and `TodoList` constructors carry no id of
+     * their own, and their correct key is `(message identity, position)` — a
+     * real design step, not an annotation.
      */
     public function test_a_table_whose_key_no_payload_can_fill_is_left_undeclared(): void
     {
@@ -466,11 +531,14 @@ final class MirrorDeclaredSourcesPlaceRowTest extends TestCase
     /**
      * The converse, so the list above cannot rot into "everything is fine".
      *
-     * ONE table now DOES carry an edge and DOES place a row: `tf_message_medias`,
-     * the single entry in the array below. If a future change removes its edge
-     * or breaks its `keyFrom`, the entry silently returns to the state this
-     * suite was written to catch — so the declaration is asserted here as
-     * positively as the absence is above.
+     * ONE entry in the array below carries an edge AND places a row:
+     * `tf_message_medias`. The array is the set whose FULL SHAPE is asserted
+     * here — field, context, scope, `keyFrom` and `keySource` — so it is NOT a
+     * claim that only one table in the catalog places; `tf_message_actions`
+     * places too, and is documented above rather than asserted here. If a
+     * future change removes this edge or breaks its `keyFrom`, the entry
+     * silently returns to the state this suite was written to catch — so the
+     * declaration is asserted here as positively as the absence is above.
      */
     public function test_a_table_whose_key_became_fillable_carries_the_edge_that_fills_it(): void
     {
