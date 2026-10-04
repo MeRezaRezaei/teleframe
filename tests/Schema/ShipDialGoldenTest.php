@@ -249,7 +249,28 @@ final class ShipDialGoldenTest extends TestCase
         // columns sit in a primary key; so the bound moves WITH the migration
         // rather than the migration being squeezed out to keep the number
         // still.
-        self::assertLessThanOrEqual(40, $files, 'curated dial must stay under 41 migrations total');
+        //
+        // The 41st slot is `2026_10_04_000700_add_tenant_foreign_keys_to_mirror_tables.php`,
+        // the 265 tenant foreign keys onto `telegram_accounts.user_id`. It earns
+        // the slot on the SAME grounds as the three above and not on the ratchet
+        // grounds: it creates no table and stores no new fact, it CONSTRAINS 265
+        // existing ones, and it closes a contract breach the plan names as its
+        // single highest-value constraint. It lands in a NEW file rather than as
+        // an edit to the 34 create migrations because those are SHIPPED -- an
+        // in-place edit would leave every install that already ran them
+        // unconstrained forever.
+        //
+        // What makes this one different from the four before it is that it is the
+        // first migration in the dial whose DDL is emitted by a SHARED LINK
+        // HELPER rather than inline per table, so what the golden dial sees is
+        // one helper called 265 times -- and the count that matters is the
+        // number of TABLES carrying the constraint (265, asserted from the
+        // executed schema by TenantAccountForeignKeyTest), not the number of
+        // `$table->foreign(` occurrences a text scan would find. That is exactly
+        // the undercount bin/generate-relation-graph.php's docblock warns about,
+        // and it is why this bound is on FILES while the constraint count is
+        // asserted behaviourally.
+        self::assertLessThanOrEqual(41, $files, 'curated dial must stay under 42 migrations total');
     }
 
     public function test_shipped_subset_contains_curated_domains(): void

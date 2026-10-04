@@ -243,8 +243,31 @@ final class MySqlDialPortabilityTest extends TestCase
     // PK-column TYPE change is exactly what rule 4 polices:
     //   - MySQL-1101: the file declares no TEXT column at all.
     //   - MySQL-3780: the altered column is named `id`, never the tenant leg.
-    //   - MySQL-1059: it declares no constraint, so no implicit or explicit
+    //   - MySQL-1059: IT declares no constraint, so no implicit or explicit
     //     name is generated.
+    //
+    // The 41st file is `2026_10_04_000700_add_tenant_foreign_keys_to_mirror_tables.php`
+    // (the 265 tenant FKs -> telegram_accounts.user_id), and rule 3
+    // (MySQL-1059, identifier length) is the one rule that migration genuinely
+    // walks into, so the reasoning belongs here rather than only in the pin:
+    //   - the constraints are created inside `Schema::table`, so rule 4's
+    //     primary-key sub-rules do not apply -- it introduces, removes and
+    //     rewrites no primary key;
+    //   - MySQL's identifier cap is 64 characters and it was MEASURED one
+    //     character at a time on a scratch database: 64 accepted, 65 refused
+    //     with `ERROR 1059 ... Identifier name is too long`. The longest tf_*
+    //     table name is 49 (`tf_stars_transactions_starref_commission_permille`),
+    //     leaving a 15-character budget, and the suffix `_acc_tenant_fk` is 14
+    //     -- 63 total, one character inside. An earlier, clearer-looking
+    //     `_account_tenant_fk` (18) was 3 over and was REFUSED BY THE FIRST REAL
+    //     ALTER on MySQL, while sqlite, which has no such limit, accepted all
+    //     259 without complaint. The suffix is therefore pinned by
+    //     TenantAccountForeignKeyTest's budget proof, not trusted here;
+    //   - MySQL-3780 is unreachable for a fourth, independent reason: the
+    //     migration asserts the parent's UNIQUE index and refuses without it,
+    //     and that index exists only because 2026_10_04_000100 made `user_id`
+    //     BIGINT UNSIGNED -- a signed parent and an unsigned `account_id`
+    //     cannot be constrained at all.
     //   - MySQL-1170: this is the one that could have bitten, and it cannot.
     //     All sixteen columns ARE in a primary key (fifteen as (account_id, id),
     //     tf_saved_star_gifts_collection_id as (account_id, id, position), the
@@ -258,7 +281,12 @@ final class MySqlDialPortabilityTest extends TestCase
     //     string, and these columns stop being declared as either -- on InnoDB
     //     with utf8mb4 the change also shrinks each key from up to 1020 bytes to
     //     8, moving away from the index-length ceiling rather than toward it.
-    private const CURATED_DIAL_COUNT = 40;
+    //
+    // It moves 40 -> 41 for the tenant-FK migration above. The count is a
+    // ratchet on the DIAL, not a ceiling on effort: it exists so that a file
+    // appearing or vanishing is a deliberate, reviewed act. 41 files are on
+    // disk, measured with `ls src/Laravel/Migrations/*.php | wc -l`.
+    private const CURATED_DIAL_COUNT = 41;
 
     public function test_curated_dial_count_is_pinned(): void
     {
