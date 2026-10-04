@@ -4747,3 +4747,72 @@ position-bearing key, 2 named the wrong wire field); `tf_documents`/`tf_photos` 
 beneath media; the peer-scoped PK unwidened, so a full crawl still overwrites; and
 `deriveKeyColumns()`' column-name heuristic still standing. **The answer to the operator's
 order is NO — the mirror is one table family better and not yet a correct reverse engineering.**
+
+---
+
+## Cycle 45 — the writer-integrity plan is DONE and VERIFIED; two NEW defects surfaced, one fatal
+
+**Status: plan complete. All three tasks committed, independently verified, ANOTHER-PLAN-NEEDED returned and every finding discharged.**
+
+### What landed
+
+| commit | what |
+|---|---|
+| `35ed3d90` | `upsert([$row], $primary)` replaces `updateOrInsert` — one atomic statement, closes the REPEATABLE READ check-then-write window |
+| `737d095d` | `tf_message_medias` keyed `(account_id, peer_type, peer_id, message_media_id)` |
+| `7c8498c5` | the duplicate-key arm — a duplicate costs one row, not the page |
+| `19f58c86` | relation graph regenerated; three shifted citations re-resolved |
+| `4b89050c`, `79ca2bef`, `15c9e781`, `3f258a83`, `c719ccab` | nine measured-false claims corrected; the HY000 self-contradiction resolved |
+
+The live loss was **20% of pages** across two independent causes, both now closed. An
+independent verifier reverted each fix to confirm every gate bites.
+
+### The lesson this cycle paid for, three times over
+
+**A JSON catalogue is not the code that interprets it, and a mechanism must be
+measured before it is written down.** The orchestrator asserted a cause twice, both
+times wrong; the plan asserted a third wrong cause. The true mechanism was found
+only by running the real walker + decomposer + writer against the shipped schema.
+
+**And the repo contained its own refutation two weeks before a migration asserted
+the opposite as measured fact** — `2026_09_14_200012:18-19` documents dropping
+`messageMediaStory.id` as a plain-name collision, while `2026_09_29_000100` claims
+no `messageMedia*` carries an `id`. One of 19 does.
+
+### ⭐ NEXT GOAL — `tf_message_actions` has the SAME two defects `tf_message_medias` had, plus a FATAL
+
+Measured, not inferred:
+
+1. **SILENT DATA LOSS — identical to `737d095d`.** Its PK is still
+   `primary(['account_id','message_action_id'])` (`2026_09_29_000100:208`) with
+   `context:["id"]` alone and no peer scope. Same message id `5000111` in a
+   different dialog (`peerUser 4242`) → `inserted=1`, `fkClues=[]`, and the stored
+   row's `title` was **replaced**. No clue, no error, data gone. `message#7600b9d3`
+   numbers `id:int` per chat — this table has not been told.
+
+2. **AN UNCAUGHT FATAL, not a degradation.** The catalogue declares
+   `base: ["users","1:N child"]`, but `MessageAction`'s `users` is `Vector<long>` —
+   a list of ids, not a row source. A real `messageActionChatCreate` makes
+   `MirrorFactDecomposer::childRow()` throw `TypeError`
+   (`MirrorFactDecomposer.php:294` → `:317`), which is **not** caught by `write()`'s
+   four clue arms. One such action kills the whole page — the exact failure mode
+   this plan existed to end, reintroduced through a different door.
+
+**Neither is in any plan yet. Both are the same class as work just completed, so the
+fix pattern already exists and is proven.**
+
+### Also owed, found but not fixed
+
+- `MirrorDeclaredSourcesPlaceRowTest.php` — three falsified numbers (`:383` says 21
+  edges, measured 37 across 29 tables; `:26` says 34 tables, measured 36; `:440-447`
+  says the actions edge was "REVERTED" — it never was).
+- `MirrorCatalog::load()` **synthesises** `tf_messages_service`, absent from the
+  JSON, so the API reports 37 tables where the JSON declares 36. Every count taken
+  from that API is off by one.
+- The `fkClues` wart is now **load-bearing**: a UNIQUE violation is filed under a
+  bucket *named* foreign key, and eight consumers name each bucket explicitly, so
+  nothing in the ledger distinguishes a duplicate from a genuinely missing parent.
+- Six shipped tables carry a non-primary unique index. On MySQL `on duplicate key
+  update` fires on any unique key, so if one is ever catalogued, `upsert()` will
+  silently UPDATE the colliding row instead of raising — a detectable error becomes
+  a silent wrong write. True today; **unenforced**.
