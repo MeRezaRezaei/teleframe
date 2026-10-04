@@ -50,12 +50,18 @@ use MeRezaRezaei\Teleframe\Schema\SchemaArtifacts;
  * | `singleParent` — FK-able today | 207 |
  * | `polymorphic` — a `{base}_type` discriminator blocks one FK | 8 |
  * | `unconstrained` — a KEYING gap, not a constraint gap | 0 |
- * | single-parent relations carrying NO constraint (the RED list) | 175 |
+ * | single-parent relations carrying NO constraint (the RED list) | 165 |
  *
- * The RED count of **175** was recorded by the RED step of Task 4.1 BEFORE
- * `MirrorRelationPlan` existed as a class, from a standalone reflection of the
- * same derivation, so the number is a measurement and not an artefact of the
- * implementation that later reproduced it. Task 4.2 lands those 175.
+ * The RED step of Task 4.1 measured **175** before `MirrorRelationPlan` existed,
+ * deriving each relation's legs from the CHILD's primary key. Ten of those have
+ * a child key that is a strict SUPERSET of the parent's, so those legs reference
+ * a NON-UNIQUE column set — MySQL error 6125, one of the four failures this
+ * plan's MySQL track exists to catch. Legs are therefore the parent's key, and
+ * the honest count is **165**. `MirrorRelationPlan`'s docblock carries the
+ * evidence and the three affected families; sizing Task 4.2 from 175 would have
+ * written ten constraints the target engine refuses.
+ *
+ * Task 4.2 lands those 165.
  *
  * ## WHY THE RELATION POPULATION IS NOT "EVERY CHILD TABLE"
  *
@@ -76,7 +82,7 @@ final class EveryFkableRelationHasAConstraintTest extends RelationConstraintTest
     /**
      * Every single-parent relation carries a real constraint.
      *
-     * MEASURED: 175 listed at the time of writing. Task 4.2 lands them family
+     * MEASURED: 165 listed at the time of writing. Task 4.2 lands them family
      * by family; this assertion is the definition of "done" for the phase and
      * is not to be narrowed, weakened, or skipped to reach green.
      */
@@ -371,7 +377,13 @@ final class EveryFkableRelationHasAConstraintTest extends RelationConstraintTest
         );
 
         self::assertIsString($create, 'no CREATE statement recorded for '.$table);
-        self::assertStringContainsString('FOREIGN KEY', $create, $table.' declares no FOREIGN KEY, '
+
+        // Case-insensitively, because SQLite records the CREATE it was GIVEN:
+        // `bin/generate-relation-graph.php`'s migrations emit lowercase
+        // `foreign key(...)`, and an assertion that only accepted uppercase
+        // would report "nothing to remove" on the very tables that have the
+        // most constraints.
+        self::assertMatchesRegularExpression('/foreign\s+key/i', $create, $table.' declares no FOREIGN KEY, '
             .'so there is nothing to remove and this control half would be a no-op.');
 
         // `sqlite_master.sql` is the executed DDL with SQLite's own quoting; the
@@ -398,51 +410,88 @@ final class EveryFkableRelationHasAConstraintTest extends RelationConstraintTest
         $db->statement('VACUUM');
     }
 
+    private const FK_KEYWORD = 'FOREIGN KEY';
+
+    /**
+     * Remove every FOREIGN KEY clause from a `CREATE TABLE` statement.
+     *
+     * A clause runs from the keyword to the next comma at paren-depth 0 — NOT
+     * to the closing paren of its own column list, because SQLite's recorded
+     * form continues past it:
+     *
+     *   foreign key("account_id","id") references tf_x("account_id","id") on delete cascade
+     *
+     * Stopping at the first `)` leaves `references tf_x(...) on delete cascade`
+     * dangling and the rewritten DDL fails to parse with `near "references":
+     * syntax error` — measured, which is why the rule is stated here rather
+     * than left implicit. The scan also stops at a `)` at depth 0, which is
+     * the end of the table definition itself.
+     */
     private function stripForeignKeyClauses(string $create): string
     {
         $out = '';
-        $depth = 0;
-        $inside = false;
         $length = strlen($create);
+        $keyword = strlen(self::FK_KEYWORD);
+        $i = 0;
 
-        for ($i = 0; $i < $length; $i++) {
-            $char = $create[$i];
+        while ($i < $length) {
+            if (strcasecmp(substr($create, $i, $keyword), self::FK_KEYWORD) === 0) {
+                $end = $this->skipForeignKeyClause($create, $i + $keyword);
 
-            if (! $inside && strcasecmp(substr($create, $i, 12), 'FOREIGN KEY') === 0) {
-                $inside = true;
-                $depth = 0;
-                $i += 11;
-
-                continue;
-            }
-
-            if ($inside) {
-                if ($char === '(') {
-                    $depth++;
-                } elseif ($char === ')') {
-                    $depth--;
-
-                    if ($depth === 0) {
-                        $inside = false;
-                        // Swallow one following comma so the DDL stays valid.
-                        if (($create[$i + 1] ?? '') === ',') {
-                            $i++;
-                        }
-
-                        continue;
-                    }
-                } elseif ($char === ',' && $depth === 0) {
-                    $inside = false;
-
-                    continue;
+                // Swallow the clause's own separator when one is still needed,
+                // otherwise stripping two adjacent constraints leaves
+                // `..., , primary key (...)` and the rewritten DDL fails to
+                // parse with `near ",": syntax error` — measured.
+                if (($create[$end] ?? '') === ',' && str_ends_with(rtrim($out), ',')) {
+                    $end++;
                 }
 
+                $i = $end;
+
                 continue;
             }
 
-            $out .= $char;
+            $out .= $create[$i];
+            $i++;
         }
 
         return $out;
+    }
+
+    /**
+     * Index just past the end of the FOREIGN KEY clause starting at `$from`.
+     */
+    private function skipForeignKeyClause(string $create, int $from): int
+    {
+        $length = strlen($create);
+        $depth = 0;
+
+        for ($i = $from; $i < $length; $i++) {
+            $char = $create[$i];
+
+            if ($char === '(') {
+                $depth++;
+
+                continue;
+            }
+
+            if ($char === ')') {
+                if ($depth === 0) {
+                    // The end of the table definition.
+                    return $i;
+                }
+
+                $depth--;
+
+                continue;
+            }
+
+            if ($char === ',' && $depth === 0) {
+                // End of this clause; keep the comma as the column separator.
+                return $i;
+            }
+        }
+
+        return $length;
     }
 }
