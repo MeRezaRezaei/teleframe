@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * NF5 mirror misc domain — Task 7.
@@ -147,7 +147,28 @@ return new class extends Migration
         Schema::create('tf_todo_items_title', function (Blueprint $table) {
             $table->unsignedBigInteger('account_id');
             $table->integer('id');
-            $table->text('title');
+            // MEASURED 2026-10-02, against the EXECUTED shipped DDL: this
+            // column was declared `title` and the resolver emits `text`.
+            //
+            // A `FK→TextWithEntities` child decomposes to the UNION'S OWN
+            // single scalar field, not the parent's field name:
+            // `textWithEntities#751f3146 text:string entities:Vector<MessageEntity>`
+            // (TL:1668) — so `todoItem#cba9a52f title:TextWithEntities`
+            // (TL:2065) yields a column called `text`. Declaring it `title`
+            // made the value be unset as unmodelled AND then failed the empty
+            // NOT NULL column: `unmappedClues` read "column 'text' is not in
+            // the shipped DDL — field not modelled, skipped" and `fkClues`
+            // read "NOT NULL constraint failed: tf_todo_items_title.title".
+            // MEASURED rows: parent `tf_todo_items` 1, this child 0.
+            //
+            // The resolver is RIGHT and this migration was the outlier:
+            // `tf_dialog_filters_title` (2026_09_29_000100:188) declares `text`
+            // and places into it. `tf_todo_lists_title` and
+            // `tf_todo_lists_list` below still declare `title` and are NOT
+            // fixed here — no row can reach them yet, because their parent's
+            // `todo_list_id` key is synthetic and unfillable, so no behavioural
+            // test can be written for them; they are reported, not guessed at.
+            $table->text('text');
 
             $table->primary(['account_id', 'id']);
             $table->foreign(['account_id', 'id'])

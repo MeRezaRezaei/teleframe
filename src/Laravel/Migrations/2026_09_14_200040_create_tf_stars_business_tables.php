@@ -2,8 +2,8 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * NF5 mirror — stars/business domain part 1 (plan Task 6): stars transactions,
@@ -386,9 +386,30 @@ return new class extends Migration
 
         // message — single-ctor TextWithEntities flattened to its text;
         // entities (Vector<MessageEntity>) deferred to the messages domain.
+        //
+        // The flattened column is named `text`, NOT `message`, and that is the
+        // whole point of the comment. MEASURED 2026-10-02 against the EXECUTED
+        // shipped DDL: this column was declared `message` while the resolver
+        // emits `text`.
+        //
+        // A `FK→TextWithEntities` child decomposes to the UNION'S OWN single
+        // scalar field, not the parent's field name —
+        // `textWithEntities#751f3146 text:string entities:Vector<MessageEntity>`
+        // (TL:1668) — so `savedStarGift#41df43fc … message:flags.2?TextWithEntities`
+        // (TL:2024) yields a column called `text`. Declaring it `message` made
+        // the value be unset as unmodelled AND then failed the empty NOT NULL
+        // column: `unmappedClues` read "column 'text' is not in the shipped DDL
+        // — field not modelled, skipped" and `fkClues` read "NOT NULL constraint
+        // failed: tf_saved_star_gifts_message.message". MEASURED rows: parent 2,
+        // this child 0.
+        //
+        // The resolver is RIGHT and this migration was the outlier:
+        // `tf_dialog_filters_title` (2026_09_29_000100:188) declares `text` and
+        // places into it, and `tf_business_chat_links_message` below is the
+        // same shape.
         Schema::create('tf_saved_star_gifts_message', function (Blueprint $table) {
             self::factKey($table, 'id');
-            $table->text('message');
+            $table->text('text');
             $table->primary(['account_id', 'id']);
         });
 
