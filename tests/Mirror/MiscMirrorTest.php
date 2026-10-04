@@ -219,9 +219,16 @@ final class MiscMirrorTest extends TestbenchTestCase
         AccountContext::set(42);
 
         $todoItem = TfTodoItem::create(['account_id' => 42, 'id' => 9001]);
-        $todoItem->title()->create(['account_id' => 42, 'title' => 'Buy milk']);
+        // The column is `text`, not `title` — a `FK→TextWithEntities` child
+        // decomposes to the UNION'S own scalar field, `textWithEntities.text`
+        // (TL:1668), not to the parent's field name `title`. Measured and fixed
+        // in 2026_09_14_200050_create_tf_misc_tables.php:147-171 and in
+        // `TfTodoItemTitle`'s `@property`; this call site was the last place
+        // still naming `title`, and it failed with
+        // "table tf_todo_items_title has no column named title".
+        $todoItem->title()->create(['account_id' => 42, 'text' => 'Buy milk']);
 
-        self::assertSame('Buy milk', $todoItem->title->title);
+        self::assertSame('Buy milk', $todoItem->title->text);
 
         $list = TfTodoList::create([
             'account_id' => 42,
