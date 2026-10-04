@@ -14,8 +14,8 @@ use Illuminate\Support\Facades\Schema;
  *  - tf_messages_media (account_id, message_peer_type, message_peer_id, id)
  *                                   → tf_messages  CASCADE —
  *      message 1:1 media child. The parent message key is carried INLINE as
- *      (account_id, id) — there is no separate message_id column (the child
- *      id IS the parent message id, mirroring the share-model layout).
+ *      (account_id, peer_type, peer_id, id) — there is no separate message_id
+ *      column (the child id IS the parent message id, share-model layout).
  *  - tf_messages_entities (account_id, peer_type, peer_id, id)
  *                                   → tf_messages  CASCADE —
  *      message 1:N entities vector child, same inline key shape.
@@ -23,9 +23,9 @@ use Illuminate\Support\Facades\Schema;
  *      parent_position) → tf_messages_reply_markup_rows (account_id, peer_type,
  *      peer_id, id, position) CASCADE —
  *      keyboard-button child of a positioned markup row. The button carries
- *      the message key half INLINE (account_id, id) exactly as the entities
- *      child does, and adds parent_position because a button's real parent is
- *      the ROW it hangs under: `parent_position` is matched against the row's
+ *      the message key half INLINE (account_id, peer_type, peer_id, id), as
+ *      the entities child does, and adds parent_position because a button's real
+ *      parent is the ROW it hangs under: `parent_position` matches the row's
  *      `position`, while the button's own `position` is only its index WITHIN
  *      that row and must never be joined here — position alone is not unique
  *      within a message, which is why the id leg is pinned alongside it.

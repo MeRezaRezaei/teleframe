@@ -93,6 +93,31 @@ use Illuminate\Support\Facades\Schema;
  * `tf_dialogs.peer_type` still carries `->default(0)`, and
  * `MirrorResolverKeyMatchesShippedDdlTest::test_a_peer_keyed_table_with_a_ddl_default_would_corrupt_silently_not_drop_loudly`
  * pins that contrast deliberately.
+ *
+ * ## OPERATOR NOTE (2026-10-02) — THE WIDENING DOES NOT APPLY TO AN EXISTING DB
+ *
+ * Everything above describes a table this file CREATES. It does not ALTER a
+ * table that already exists: there is no `Schema::table('tf_messages', ...)`
+ * anywhere in the dial, no ALTER, no backfill migration and no automated
+ * rebuild step. On a database this dial has ALREADY been applied to,
+ * `tf_messages` KEEPS its old `(account_id, id)` primary key and the measured
+ * 80.98% silent-overwrite rate continues, unchanged, until the table is
+ * rebuilt.
+ *
+ * An in-place widen is not merely omitted, it is IMPOSSIBLE as declared: the
+ * peer columns above are NOT NULL with no default, so an ALTER adding them to
+ * a populated table has no legal value for the rows already there. A
+ * full-history RE-BACKFILL is therefore REQUIRED — drop the mirror tables and
+ * re-ingest from the wire. Nothing in this package performs that step, and it
+ * must not be automated: it is operator-only.
+ *
+ * And the rows that already collided under `(account_id, id)` are
+ * UNRECOVERABLE. The mirror upserts, so the overwrite already happened and
+ * nothing in the database records which rows it destroyed.
+ *
+ * The same three facts, in the same words of substance, are in the generated
+ * graph's "Honest limits" (docs/schema/mirror-relation-graph.md) and in §7a of
+ * docs/superpowers/specs/2026-09-11-telegram-mirror-schema-nf5-design.md.
  */
 return new class extends Migration
 {
