@@ -679,6 +679,73 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
     }
 
     /**
+     * The fact that made `tf_message_actions` look unplaceable, asserted so it
+     * cannot rot into a comment carrying an unmeasured number.
+     *
+     * `message_action_id` is fillable from ONE place only — the
+     * `context: ["id"]` overlay — and this is why: read through the real
+     * `TlScheme`, `MessageAction` has 67 constructors and NOT ONE of them
+     * carries a bare `id`. So an oracle modelled on constructors alone
+     * (`isFillable()`'s ctor branch) can never see this key, and that is
+     * exactly the blindness `isContextSupplied()` was added to remove.
+     *
+     * Asserted rather than narrated because the number is load-bearing twice
+     * over: a future `MessageAction` constructor that DID gain an `id` would
+     * make the overlay redundant (and possibly wrong), and this is where that
+     * would surface first.
+     *
+     * The `MessageMedia` half is the mirror of the claim corrected in
+     * `e8a26be7`, and it cuts the other way: 19 constructors, and exactly one
+     * of them DOES carry a bare `id` (`messageMediaStory`, `api_full.tl:137`).
+     * It is a STORY id — the stories namespace, keyed `id` on `tf_story_items`
+     * — so it is neither a union-wide key nor a valid `message_media_id`, which
+     * is why `tf_message_medias` leaves on the overlay too. Both numbers are
+     * here so neither can be quietly re-asserted in the wrong direction.
+     */
+    public function test_only_the_story_constructor_carries_a_bare_id_and_no_action_does_at_all(): void
+    {
+        [, , $scheme] = $this->pipeline(withScheme: true);
+
+        $actions = $scheme->types()['MessageAction'];
+        self::assertCount(67, $actions->constructors(), 'the MessageAction union size is what the overlay-only claim rests on');
+
+        $actionIds = [];
+        foreach ($actions->constructors() as $ctor) {
+            if (isset($ctor->params()['id'])) {
+                $actionIds[] = $ctor->name;
+            }
+        }
+        self::assertSame(
+            [],
+            $actionIds,
+            'a MessageAction constructor has gained a bare `id` — message_action_id would then be '
+            .'fillable from the ctor and the `context: ["id"]` overlay would need re-examining, not blind trust',
+        );
+
+        $medias = $scheme->types()['MessageMedia'];
+        self::assertCount(19, $medias->constructors(), 'the MessageMedia union is 19 constructors, api_full.tl:124-142');
+
+        $mediaIds = [];
+        foreach ($medias->constructors() as $ctor) {
+            if (isset($ctor->params()['id'])) {
+                $mediaIds[] = $ctor->name;
+            }
+        }
+        self::assertCount(
+            1,
+            $mediaIds,
+            'exactly one MessageMedia constructor carries a bare `id` — if this grows, the "no union-wide '
+            .'identity" claim needs re-measuring rather than being assumed',
+        );
+        self::assertStringContainsString(
+            'messageMediaStory',
+            $mediaIds[0],
+            'the bare `id` belongs to messageMediaStory (api_full.tl:137) — a STORY id, the stories '
+            .'namespace keyed `id` on tf_story_items, which is why it is not a message_media_id',
+        );
+    }
+
+    /**
      * WHY `tf_dialogs` LEAVING the allow-list is not the same as `tf_dialogs`
      * BEING SAFE — the difference is a DDL default, measured here.
      *
