@@ -404,22 +404,34 @@ final class MirrorFactDecomposer
      * A scalar-vector child is built by `resolveVectorFromType()` as the parent
      * key, a `position` ordinal, and exactly one value column — so the
      * candidate set is the columns that are none of those, and it has exactly
-     * one member. Measured on the shipped catalog, both measured scalar-vector
-     * children hold:
+     * one member. MEASURED 2026-10-04 against the real `TlScheme` and the real
+     * resolver, the two scalar-vector children the shipped catalogue DECLARES
+     * resolve to (parent key columns in brackets):
      *
-     *   tf_message_actions_users               cols=[account_id, message_action_id, position, value]
-     *   tf_saved_star_gifts_collection_id      cols=[account_id, id, position, value]
+     *   tf_message_actions_users
+     *     cols=[account_id, peer_type, peer_id, message_action_id, position, value]
+     *     keyColumns=[peer_type, peer_id, message_action_id]
+     *   tf_saved_star_gifts_collection_id
+     *     cols=[account_id, id, position, value]
+     *     keyColumns=[id]
      *
-     * and in both the single candidate is `value`, matching
-     * `scalarValueColumn()` (src/Schema/Mirror/MirrorTableResolver.php:534-545).
-     * Asserted by execution, not narrated, in
+     * The single candidate is `value` in BOTH, matching `scalarValueColumn()`
+     * (src/Schema/Mirror/MirrorTableResolver.php:534-545). The first row is
+     * why the `account_id` skip below is not redundant: `account_id` is in
+     * NEITHER keyColumns list — a child inherits its PARENT's key columns, and
+     * the parent key here is peer-scoped — so only the explicit name check
+     * keeps it out of the candidate set. Asserted by execution, not narrated,
+     * in
      * `tests/Schema/Mirror/ScalarVectorChildElementTest::test_a_scalar_vector_child_has_exactly_one_value_column`.
      *
      * The null return is load-bearing, not defensive padding: a union child
-     * (one built by `unionDecompose()`) has MANY non-key columns, and for such a
-     * child the first one is NOT where a scalar element goes. Wrapping under a
-     * guess would be the silent-corruption failure this class is written
-     * against, so an ambiguous child takes the clue in `childElement()` instead.
+     * (one built by `unionDecompose()`) can have MORE than one non-key column,
+     * and for such a child the first one is NOT where a scalar element goes.
+     * MEASURED: `tf_attach_menu_bots_peer_types` is a union child whose only
+     * non-key column is `constructor`, so an un-guarded first-candidate pick
+     * would file a message id under a discriminator. Wrapping under a guess
+     * would be the silent-corruption failure this class is written against, so
+     * an ambiguous child takes the clue in `childElement()` instead.
      */
     private function scalarChildValueColumn(MirrorTable $child): ?string
     {
