@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Tests\Ingest;
 
+use Illuminate\Container\Container;
 use MeRezaRezaei\Teleframe\Schema\Generator\TlParser;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorCatalog;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorFactDecomposer;
@@ -117,7 +118,7 @@ final class MirrorFactWriterUnplaceableKeyDegradesTest extends TestCase
      */
     public function test_a_row_that_cannot_cover_its_live_primary_key_does_not_abort_the_batch(): void
     {
-        $previous = \Illuminate\Container\Container::getInstance();
+        $previous = Container::getInstance();
 
         try {
             $db = ShippedStoreSchema::capsuleFor(self::CHANNEL_PARTICIPANTS_MIGRATION)->getConnection();
@@ -175,7 +176,7 @@ final class MirrorFactWriterUnplaceableKeyDegradesTest extends TestCase
      */
     public function test_an_unplaceable_row_is_reported_as_a_clue_and_later_rows_still_land(): void
     {
-        $previous = \Illuminate\Container\Container::getInstance();
+        $previous = Container::getInstance();
 
         try {
             $db = ShippedStoreSchema::capsuleFor(
@@ -232,16 +233,19 @@ final class MirrorFactWriterUnplaceableKeyDegradesTest extends TestCase
      * that says the opposite happened. A row the writer cannot address is not
      * a partial row; it is a row that can never be updated, never be found,
      * and never be re-delivered over. So it is skipped, and skipped means
-     * NOT COUNTED: `inserted` is what callers use to advance a watermark and
-     * emit an event, and inflating it with a row the mirror does not hold is
-     * how a mirror starts lying about what it knows.
+     * NOT COUNTED: `inserted` is the one number a caller ACTS on —
+     * `MirrorUpdateIngester::ingest()` emits `UpdateStored` on `inserted > 0` —
+     * and inflating it with a row the mirror does not hold would emit an event
+     * for a fact that was never stored, which is how a mirror starts lying about
+     * what it knows. (Corrected 2026-10-04: this paragraph said "advances a
+     * watermark and emit an event". Nothing advances a watermark on `inserted`.)
      *
      * All three consequences are asserted separately, because each can fail
      * alone: the count, the stored row, and the clue.
      */
     public function test_a_dialog_whose_key_columns_carry_a_default_is_skipped_not_stored_under_zeros(): void
     {
-        $previous = \Illuminate\Container\Container::getInstance();
+        $previous = Container::getInstance();
 
         try {
             $db = ShippedStoreSchema::capsuleFor(self::DIALOGS_MIGRATION)->getConnection();
@@ -267,7 +271,8 @@ final class MirrorFactWriterUnplaceableKeyDegradesTest extends TestCase
             self::assertSame(
                 0,
                 $write['inserted'],
-                'a skipped row must not be counted as inserted — inserted is what advances a watermark',
+                'a skipped row must not be counted as inserted — inserted is what '
+                .'MirrorUpdateIngester gates its UpdateStored emit on',
             );
             self::assertSame(
                 0,
@@ -311,7 +316,7 @@ final class MirrorFactWriterUnplaceableKeyDegradesTest extends TestCase
      */
     public function test_a_second_peerless_dialog_degrades_instead_of_raising_a_unique_violation(): void
     {
-        $previous = \Illuminate\Container\Container::getInstance();
+        $previous = Container::getInstance();
 
         try {
             $db = ShippedStoreSchema::capsuleFor(self::DIALOGS_MIGRATION)->getConnection();
@@ -347,10 +352,16 @@ final class MirrorFactWriterUnplaceableKeyDegradesTest extends TestCase
      * The bus is at-least-once, so the same fact arriving twice MUST land once.
      * A guard that fired on the second delivery would convert an ordinary
      * redelivery into an abort, which is the opposite of what this file wants.
+     *
+     * `inserted === 2` here is the CONTRACT, not an accident: one row delivered
+     * twice is two statements placed and one row held. Do not "correct" this
+     * assertion to 1 — `inserted` counts statements, and changing its meaning is
+     * an architectural decision with a migration plan, not a bugfix.
+     * `tests/Schema/Mirror/InsertedCountsStatementsNotRowsTest.php` pins that.
      */
     public function test_redelivery_of_a_correctly_keyed_fact_still_converges(): void
     {
-        $previous = \Illuminate\Container\Container::getInstance();
+        $previous = Container::getInstance();
 
         try {
             $db = ShippedStoreSchema::capsuleFor(self::MESSAGES_MIGRATION)->getConnection();
@@ -387,7 +398,7 @@ final class MirrorFactWriterUnplaceableKeyDegradesTest extends TestCase
      */
     public function test_a_key_supplied_by_a_derived_path_places_and_reports_nothing(): void
     {
-        $previous = \Illuminate\Container\Container::getInstance();
+        $previous = Container::getInstance();
 
         try {
             $db = ShippedStoreSchema::capsuleFor(

@@ -119,7 +119,20 @@ final class IngestGateCommand extends Command
             ['prior pts', $prior['pts'] ?? '—'],
             ['new pts', $report['state']['pts']],
             ['rows', $report['rows']],
-            ['inserted', $report['inserted']],
+            // LABEL CORRECTED 2026-10-04: this row used to read `inserted`, which
+            // told an operator reading a gate verdict that N rows are in the
+            // mirror. It is N STATEMENTS PLACED, and the two differ whenever two
+            // facts collide on one primary key — measured on the shipped DDL,
+            // three facts sharing a key print 3 here and the table holds one row,
+            // with every clue bucket empty. On a gate whose whole purpose is
+            // answering "does the mirror hold this chunk", the counter's own name
+            // is the one place the difference would be read, so the label names
+            // what it counts. The number itself is unchanged, and nothing gates
+            // or advances on it — the verdict below reads the four clue buckets.
+            // `rows` above it is what the decomposer OFFERED, so the pair is
+            // "offered / reached"; EQUAL values do not prove the mirror holds that
+            // many rows, and only the verdict gates.
+            ['statements placed', $report['inserted']],
             ['coverage clues', count($report['clues'])],
             ['fk clues', count($report['fkClues'])],
             ['unmapped fields', count($report['unmappedClues'])],

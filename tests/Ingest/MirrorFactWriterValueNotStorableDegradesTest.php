@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Tests\Ingest;
 
+use Illuminate\Container\Container;
 use Illuminate\Database\QueryException;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorFactWriter;
 use MeRezaRezaei\Teleframe\Tests\Store\ShippedStoreSchema;
@@ -34,8 +35,17 @@ use PHPUnit\Framework\TestCase;
  * key, and they were being treated as per-PAGE ones. The cost is amplified by
  * `MirrorIngesterFactory::buildResultRoute()`, which wraps the write in
  * `$db->transaction(...)`: one unstoreable row rolled back the other twenty, and
- * `inserted` — which is what every caller advances a watermark and emits an
- * event on — was never even consulted for the rows that had landed.
+ * `inserted` — the one number a caller acts on, since
+ * `MirrorUpdateIngester::ingest()` emits `UpdateStored` on `inserted > 0` — was
+ * never even consulted for the rows that had landed.
+ *
+ * (Corrected 2026-10-04: this sentence said "which is what every caller advances
+ * a watermark and emits an event on". No caller advances a watermark on
+ * `inserted` — the pts watermark `teleframe:ingest:gate` holds is a decision
+ * over the four clue buckets, and the bus path holds none — and exactly one
+ * caller emits an event on it. The invariant the argument actually needs is
+ * unchanged and weaker: a row the mirror does not hold must not be counted as
+ * placed.)
  *
  * ## WHY THAT MAKES IT A PER-ROW FACT AND NOT A BUG REPORT
  *
@@ -156,17 +166,24 @@ final class MirrorFactWriterValueNotStorableDegradesTest extends TestCase
     /**
      * RED, THEN GREEN — the property under test.
      *
-     * `inserted` counts rows PLACED and nothing else, so an unstoreable row must
-     * not move it. And the survivor must be in the TABLE, not merely counted:
-     * the whole cost of this bug was that `$db->transaction(...)` in
+     * `inserted` counts STATEMENTS PLACED and nothing else, so an unstoreable
+     * row must not move it. And the survivor must be in the TABLE, not merely
+     * counted: the whole cost of this bug was that `$db->transaction(...)` in
      * `MirrorIngesterFactory::buildResultRoute()` rolled the page back, so
      * "the call returned" proves nothing unless the surviving row actually
      * persisted.
+     *
+     * (Corrected 2026-10-04: this said "counts rows PLACED", the false claim
+     * `tests/Schema/Mirror/InsertedCountsStatementsNotRowsTest.php` now gates.
+     * On THIS branch the two coincide — the fault arm raises out of
+     * `placeRow()`, so `$inserted++` never runs — which is exactly why the
+     * assertion below has to be read together with the ROW COUNT beside it, and
+     * not as a general contract.)
      */
     #[DataProvider('mysqlUnstoreableFaults')]
     public function test_an_unstoreable_row_degrades_and_the_rest_of_the_page_still_lands(int $code, string $driverMessage): void
     {
-        $previous = \Illuminate\Container\Container::getInstance();
+        $previous = Container::getInstance();
 
         try {
             $db = $this->connection($code, $driverMessage);
@@ -213,7 +230,9 @@ final class MirrorFactWriterValueNotStorableDegradesTest extends TestCase
             self::assertSame(
                 1,
                 $write['inserted'],
-                'inserted counts rows PLACED — the unstoreable row must not be counted, and the survivor must be',
+                'inserted counts STATEMENTS PLACED — the unstoreable row reached neither the '
+                .'upsert nor $inserted++, and the row-count assertion beside this one is what '
+                .'proves the survivor is stored',
             );
             self::assertSame(
                 1,
@@ -257,7 +276,7 @@ final class MirrorFactWriterValueNotStorableDegradesTest extends TestCase
      */
     public function test_the_value_fault_is_its_own_bucket_and_not_folded_into_fk_or_unmapped(): void
     {
-        $previous = \Illuminate\Container\Container::getInstance();
+        $previous = Container::getInstance();
 
         try {
             $db = $this->connection(1366, "Incorrect string value '\xCE\xC8' for column 'stripped_thumb' at row 1");
@@ -295,7 +314,7 @@ final class MirrorFactWriterValueNotStorableDegradesTest extends TestCase
      */
     public function test_a_foreign_key_failure_still_lands_in_fk_clues(): void
     {
-        $previous = \Illuminate\Container\Container::getInstance();
+        $previous = Container::getInstance();
 
         try {
             $db = $this->connection(
@@ -330,7 +349,7 @@ final class MirrorFactWriterValueNotStorableDegradesTest extends TestCase
      */
     public function test_a_not_null_failure_still_lands_in_fk_clues(): void
     {
-        $previous = \Illuminate\Container\Container::getInstance();
+        $previous = Container::getInstance();
 
         try {
             $db = ShippedStoreSchema::capsuleFor(
@@ -361,7 +380,7 @@ final class MirrorFactWriterValueNotStorableDegradesTest extends TestCase
      */
     public function test_an_unknown_column_failure_still_lands_in_unmapped_clues(): void
     {
-        $previous = \Illuminate\Container\Container::getInstance();
+        $previous = Container::getInstance();
 
         try {
             $db = $this->connection(
@@ -395,7 +414,7 @@ final class MirrorFactWriterValueNotStorableDegradesTest extends TestCase
     #[DataProvider('unclassifiableFaults')]
     public function test_an_unclassifiable_error_still_raises(int $code, string $driverMessage, string $sqlState): void
     {
-        $previous = \Illuminate\Container\Container::getInstance();
+        $previous = Container::getInstance();
 
         try {
             $db = $this->connection($code, $driverMessage, $sqlState);
@@ -432,7 +451,7 @@ final class MirrorFactWriterValueNotStorableDegradesTest extends TestCase
      */
     public function test_a_bare_sqlite_constraint_failure_still_raises(): void
     {
-        $previous = \Illuminate\Container\Container::getInstance();
+        $previous = Container::getInstance();
 
         try {
             $db = $this->connection(19, 'UNIQUE constraint failed: tf_channel_participants.account_id, tf_channel_participants.channel_id, tf_channel_participants.user_id');

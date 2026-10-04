@@ -308,13 +308,28 @@ final class RepeatedEntityConvergesTest extends TestCase
             'a duplicate must cost ONE row. Losing the row queued behind it is the whole defect.',
         );
 
-        // The duplicate is NOT a placed row, so it is not counted. `inserted` is what every
-        // caller advances a watermark and emits an event on.
+        // The duplicate is NOT a placed row, so it is not counted — the arm above
+        // raises out of `placeRow()` and `$inserted++` never runs. On THIS branch
+        // `inserted` coincides with rows held, and the assertion below is the
+        // correct one; it is not the general contract.
+        //
+        // (Corrected 2026-10-04: this comment said "inserted is what every caller
+        // advances a watermark and emits an event on", and the assertion message
+        // said "inserted counts rows the mirror HOLDS". Neither is true in
+        // general. `inserted` counts STATEMENTS PLACED, so on the converge path
+        // `placeRow()` reaches with an `upsert()` it counts twice while the table
+        // holds one row — measured, three facts sharing one shipped primary key
+        // give `inserted=3`, four empty clue buckets, one stored row. And no
+        // caller advances a watermark on it: `teleframe:ingest:gate` holds its
+        // pts watermark on the four CLUE BUCKETS and the bus path holds none.
+        // `tests/Schema/Mirror/InsertedCountsStatementsNotRowsTest.php` is the
+        // gate for the real contract.)
         self::assertSame(
             2,
             $report['inserted'],
-            'inserted counts rows the mirror HOLDS; a row refused as a duplicate is not one of them. '
-            .'Counting it would advance a watermark past a fact the mirror does not have.',
+            'a row refused by the UNIQUE arm must not be counted: it reached neither '
+            .'the upsert nor $inserted++, so this branch\'s count matches the rows '
+            .'the mirror holds.',
         );
 
         // And it is REPORTED, naming the table and the identity that collided.

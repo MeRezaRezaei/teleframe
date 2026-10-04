@@ -101,7 +101,15 @@ final class IngestGateCommandTest extends TestbenchTestCase
         $this->artisan('teleframe:ingest:gate', ['account' => '42'])
             ->assertExitCode(0)
             ->expectsOutputToContain('Integrity OK')
-            ->expectsOutputToContain('inserted');
+            // CORRECTED 2026-10-04: this asserted the literal label `inserted`,
+            // which told a reader that the count beside it was rows in the
+            // mirror. It is statements placed — measured on the shipped DDL,
+            // three facts colliding on one primary key print 3 and the table
+            // holds one row, every clue bucket empty. The label now names what
+            // it counts; the assertion follows the correction rather than
+            // encoding the old name, and is not weakened — `statements placed`
+            // is strictly more specific than the substring it replaces.
+            ->expectsOutputToContain('statements placed');
 
         self::assertSame(1, DB::table('tf_messages')->where('account_id', 42)->where('id', 7)->count());
         self::assertSame('gate lab', DB::table('tf_chats')->where('account_id', 42)->where('id', 900)->value('title'));

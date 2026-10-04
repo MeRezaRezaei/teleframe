@@ -42,9 +42,16 @@ use MeRezaRezaei\Teleframe\Ingest\MessageSearchIndexer;
  *     FK violation, the catch files a clue and RETURNS, and the batch
  *     continues to the parent, which lands perfectly. Net effect: the
  *     parent is in the mirror, the child is not, `inserted` never counted
- *     it, no exception escaped `write()`, and the caller — which advances a
- *     WATERMARK on `inserted` and re-publishes on it — moved the watermark
- *     PAST the row that was dropped.
+ *     it, no exception escaped `write()`, and the entry was then ACKED — so
+ *     nothing ever asks for that row again.
+ *
+ * MEASURED 2026-10-04, because this paragraph used to say the caller "advances
+ * a WATERMARK on `inserted`". NO caller does, on any path: the pts watermark
+ * `teleframe:ingest:gate` holds is a decision over the four CLUE BUCKETS
+ * (`IngestGateCommand`, the `$holds` condition), and the bus path holds no
+ * watermark at all — `IngestConsumer` acks the entry it handled and re-reads
+ * only an UN-ACKED tail. So `inserted` was never the thing that moved a cursor
+ * here. What did make the loss permanent was the ack.
  *
  * That is the difference between a ledger entry and data loss. A ledger
  * entry is retried; a watermark that has advanced past a row is not, and
@@ -152,9 +159,10 @@ use MeRezaRezaei\Teleframe\Ingest\MessageSearchIndexer;
  * DECOMPOSITION of that one row. It says nothing about the connection, the disk
  * or the transaction. And because `MirrorIngesterFactory::buildResultRoute()`
  * wraps this write in `$db->transaction(...)`, one such row rolled back the
- * other twenty queued behind it — while `inserted`, the number every caller
- * advances a watermark and emits an event on, was never even consulted for the
- * rows that had landed. A row the mirror does not hold must never be counted as
+ * other twenty queued behind it — while `inserted`, the number the one
+ * event-emitting caller (`MirrorUpdateIngester::ingest()`) gates its
+ * `UpdateStored` emit on, was never even consulted for the rows that had
+ * landed. A row the mirror does not hold must never be counted as
  * placed, and a row that cannot be stored must never cost its neighbours.
  *
  * WHY THE ARM IS TARGETED RATHER THAN "CATCH EVERYTHING": widening the catch
@@ -508,11 +516,54 @@ final class MirrorFactWriter
     /**
      * Place a list of decomposed rows into the database.
      *
-     * `inserted` counts rows PLACED, and a converged re-delivery counts too:
-     * after the upsert, "inserted" means the mirror now holds this fact, which
-     * is what every caller actually uses it to decide (an emitted event, a
-     * watermark advance). It is not a count of INSERT statements, and must not
-     * be read as one.
+     * ## `inserted` COUNTS STATEMENTS PLACED. IT IS NOT A COUNT OF ROWS HELD.
+     *
+     * CORRECTED 2026-10-04. This paragraph used to describe `inserted` as a
+     * count of rows placed, to say that a value therefore asserts the mirror
+     * holds the fact once the upsert has run, and to name a watermark advance
+     * and an emitted event as what callers decide it with. All three were false,
+     * and the first two were the load-bearing ones — they are the invariant the
+     * next reader inherits. The falsehoods are paraphrased rather than quoted
+     * here on purpose: `tests/Schema/Mirror/InsertedCountsStatementsNotRowsTest.php`
+     * greps this file for the exact sentences, and quoting them would satisfy a
+     * gate by keeping the lie in the source.
+     *
+     * `$inserted++` sits on the line after `placeRow()` returns null, so it
+     * counts STATEMENTS THE WRITER PLACED, one per decomposed row that neither
+     * declined nor raised. It does not count rows the mirror holds.
+     *
+     * MEASURED, shipped DDL, sqlite, three DISTINCT facts sharing one primary
+     * key, one `write()` call (`tf_message_entities`, whose shipped key is
+     * `primary(['account_id','message_entity_id'])` — every entity in one
+     * message shares the message's own id):
+     *
+     *     inserted=3   fkClues=[]   unmappedClues=[]   valueClues=[]
+     *     rows held: 1   (constructor=messageEntityItalic — bold and textUrl GONE)
+     *
+     * Two facts destroyed, three statements counted, and not one of the four
+     * buckets says so. Re-delivering the same batch returns the byte-identical
+     * report — `inserted=3`, still 1 row — so a converged overwrite is
+     * INDISTINGUISHABLE from a fresh insert on every signal this method
+     * emits. `MessageActionPeerScopeBiteTest` records the same measurement on
+     * `tf_message_actions` with its narrow key.
+     *
+     * SO WHAT A CALLER MAY DO WITH IT. `inserted > 0` is a sound predicate for
+     * "at least one statement was placed" — `MirrorUpdateIngester::ingest()`
+     * gates its `UpdateStored` emit on exactly that and the predicate itself
+     * does not lie. What it cannot be is read as a row count, and what NO
+     * caller can currently do is detect the loss, because this method's return
+     * carries no converge information at all. That is a RETURN-CONTRACT defect
+     * and it is not fixed here: `placeRow()` would have to learn whether its
+     * `upsert()` updated a row rather than inserting one, the signal would have
+     * to be carried across every hop that names the four buckets explicitly,
+     * and each consumer would have to be given a policy for "this write
+     * converged" — a decision, not a bugfix. Until that exists, treat a
+     * non-zero `inserted` as "statements placed", never as "rows held", and
+     * never as "nothing was lost".
+     *
+     * WHAT IS NOT A COUNT OF: it is not a count of INSERT statements either —
+     * `placeRow()` upserts on the introspected primary key, so a converged
+     * re-delivery is an UPDATE that `inserted` counts all the same.
      *
      * @param  list<array{table: string, row: array<string, int|string|null>}>  $rows
      * @return array{
@@ -623,9 +674,12 @@ final class MirrorFactWriter
                 // deliberately declined (it could not cover its live primary
                 // key) and the string is the clue to report. Declining is not
                 // an error, so it is counted as neither `inserted` nor
-                // `unmapped`: `inserted` is what callers advance a watermark on
-                // and the mirror does not hold this row, and the DDL is not
-                // missing anything, so there is no unmapped field either.
+                // `unmapped`: the mirror does not hold this row, and `inserted`
+                // is the one number a caller acts on — `MirrorUpdateIngester::
+                // ingest()` gates its `UpdateStored` emit on `inserted > 0` — so
+                // counting a declined row would emit an event for a fact that was
+                // never stored. The DDL is not missing anything either, so there
+                // is no unmapped field to report.
                 $declined = $this->placeRow($db, $table, $row, $keys);
 
                 if ($declined !== null) {
@@ -659,9 +713,12 @@ final class MirrorFactWriter
                     // It records NOTHING about `inserted`, which is the invariant
                     // that makes degrading safe: `$inserted++` sits above, INSIDE
                     // this try, so a raise from `placeRow()` never reaches it. A
-                    // row the mirror does not hold is a row the mirror does not
-                    // hold, and `inserted` is what every caller advances a
-                    // watermark and emits an event on. It is its own bucket
+                    // row the mirror does not hold must not be counted as
+                    // placed, because `inserted` is the one number a caller
+                    // ACTS on: `MirrorUpdateIngester::ingest()` emits
+                    // `UpdateStored` on `inserted > 0`, and a declined row that
+                    // counted would emit an event for a fact that is not there.
+                    // It is its own bucket
                     // rather than a `fkClues` entry because the ledger is read to
                     // find what failed and WHY, and "foreign key constraint
                     // failed" about a binary-encoding fault is a lie that costs
@@ -729,9 +786,18 @@ final class MirrorFactWriter
                     //
                     // It records NOTHING about `inserted`, which is the invariant that makes
                     // degrading safe: `$inserted++` sits above, INSIDE this try, so a raise
-                    // from `placeRow()` never reaches it. A row the mirror does not hold is
-                    // a row the mirror does not hold, and `inserted` is what every caller
-                    // advances a watermark and emits an event on.
+                    // from `placeRow()` never reaches it. A row the mirror does not hold must
+                    // not be counted as placed, because `inserted` is the one number a caller
+                    // ACTS on — `MirrorUpdateIngester::ingest()` emits `UpdateStored` on
+                    // `inserted > 0`.
+                    //
+                    // AND NOT COUNTING IT IS NOT THE SAME AS DETECTING THE LOSS. This arm
+                    // is loud, so the row is recoverable. A CONVERGED overwrite is silent:
+                    // measured on the shipped DDL, three facts sharing one primary key give
+                    // `inserted=3`, four empty clue buckets and one stored row. Nothing in
+                    // this return can tell that apart from three clean inserts. See
+                    // `write()`'s own docblock — that is a return-contract defect, not a
+                    // bug in this arm.
                     $fkClues[] = "{$table}: row cannot cover its own identity — the database already holds this key"
                         .' — row skipped, not stored — '.$message;
                 } else {
@@ -1194,8 +1260,12 @@ final class MirrorFactWriter
      * So the row is SKIPPED, and the skip is returned as a clue rather than
      * thrown: `placeRow()` returns the sentence to report, or null when it
      * placed. Skipping keeps the rest of the batch alive, and `write()` does
-     * not increment `inserted` for a row the mirror does not hold — that count
-     * is what callers advance a watermark and emit an event on.
+     * not increment `inserted` for a row the mirror does not hold — because
+     * `inserted` is the one number a caller acts on
+     * (`MirrorUpdateIngester::ingest()` emits `UpdateStored` on `inserted > 0`),
+     * and a declined row that counted would emit an event for a fact the mirror
+     * does not have. It is the loud half of "not held", not the whole of it: a
+     * converged overwrite is silent, and no field of this return reports it.
      *
      * @param  array<string, int|string|null>  $row
      * @param  array<string, list<string>|null>  $keys  per-table primary key cache, by reference

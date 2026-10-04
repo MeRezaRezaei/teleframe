@@ -1002,8 +1002,17 @@ final class BackfillCommand extends Command
 
         $written = $mirror('users.getFullUser', $result, $accountId);
 
+        // LABEL CORRECTED 2026-10-04 on all three mirror log lines in this file:
+        // `inserted` counts STATEMENTS PLACED, never rows held. Measured on the
+        // shipped DDL, three facts colliding on one primary key print 3 and the
+        // table holds one row, every clue bucket empty — so a log line reading
+        // `inserted:537` told an operator 537 rows were stored when the mirror may
+        // hold fewer. The number is unchanged and nothing here gates on it; the
+        // clue buckets printed beneath are what the operator acts on. Same
+        // correction as `teleframe:ingest:gate`, whose row is now labelled
+        // `statements placed`.
         if ($written['mirrored'] && $written['inserted'] > 0) {
-            $this->line(sprintf('mirror account=%d {method:users.getFullUser, inserted:%d}', $accountId, $written['inserted']));
+            $this->line(sprintf('mirror account=%d {method:users.getFullUser, statements:%d}', $accountId, $written['inserted']));
         }
 
         foreach ($written['fkClues'] as $clue) {
@@ -1100,8 +1109,9 @@ final class BackfillCommand extends Command
 
             $written = $mirror($method, $result, $accountId);
 
+            // `statements`, not `inserted` — see the label correction above.
             if ($written['mirrored'] && $written['inserted'] > 0) {
-                $this->line(sprintf('mirror account=%d {method:%s, inserted:%d}', $accountId, $method, $written['inserted']));
+                $this->line(sprintf('mirror account=%d {method:%s, statements:%d}', $accountId, $method, $written['inserted']));
             }
 
             foreach ($written['fkClues'] as $clue) {
@@ -1392,9 +1402,13 @@ final class BackfillCommand extends Command
                 return;
             }
 
+            // `facts:` was the worst of the three labels: it named what the page
+            // CARRIED rather than what the writer placed, so it read as a count of
+            // stored facts. Now `statements:` — same number, honest name. See the
+            // label correction above.
             if ($written['inserted'] > 0) {
                 $this->line(sprintf(
-                    'stored dialogs page account=%d {facts:%d}',
+                    'stored dialogs page account=%d {statements:%d}',
                     $accountId,
                     $written['inserted'],
                 ));

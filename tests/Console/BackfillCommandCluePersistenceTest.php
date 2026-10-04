@@ -84,8 +84,17 @@ final class BackfillCommandCluePersistenceTest extends IngestTestCase
      * command and the same `DiscoveryScope` page, so a drift shows up as one of
      * the two failing.
      */
+        // CORRECTED 2026-10-04: this constant pinned `{facts:10}`, which told an
+        // operator the page carried ten stored facts. `MirrorFactWriter::write()`
+        // counts STATEMENTS PLACED — measured on the shipped DDL, three facts
+        // colliding on one primary key give `inserted=3` with four empty clue
+        // buckets and one stored row — so the label named the wrong quantity.
+        // It is now `{statements:10}`: same number, and the byte-for-byte
+        // contract these two files share still pins it exactly. NOT WEAKENED —
+        // the assertion is still an exact full-line match, and this literal is
+        // still duplicated across both files so a drift fails one of them.
     private const CLEAN_OUTPUT = <<<'OUT'
-        stored dialogs page account=7 {facts:10}
+        stored dialogs page account=7 {statements:10}
         discovered channel:1915503741 {3:1915503741, top_message:12424}
         discovered user:8329480050 {1:8329480050, top_message:103356}
         discovered chat:444000555 {2:444000555, top_message:7}

@@ -29,7 +29,7 @@ use MeRezaRezaei\Teleframe\Tests\Support\FakeUserScope;
  * that was dropped for a value fault shows up only as a LOWER `inserted`, which
  * is honest but anonymous. "Silently dropped, and you may infer why" is not a
  * named reason, and an operator holding a page of `stored dialogs page
- * account=7 {facts:9}` has no way to learn that one row failed because a TL
+ * account=7 {statements:9}` has no way to learn that one row failed because a TL
  * field arrived as an object where a `long` column is declared.
  *
  * `MirrorFactWriterValueNotStorableDegradesTest` already proves the BUCKET is
@@ -90,7 +90,7 @@ final class ValueClueReachesOperatorOutputTest extends IngestTestCase
     /**
      * THE CLEAN PATH'S OUTPUT, CAPTURED FROM THIS TREE BEFORE ANY CHANGE.
      *
-     * Byte-for-byte, including the `{facts:10}` count and the four-line
+     * Byte-for-byte, including the `{statements:10}` count and the four-line
      * discovery block. This literal is the contract: a run with no value faults
      * must print exactly this, so threading the bucket through must not add a
      * row, a label, a heading or a trailing newline to a healthy run. That is
@@ -98,8 +98,17 @@ final class ValueClueReachesOperatorOutputTest extends IngestTestCase
      * table row and line are rendered only when the bucket is non-empty, which
      * is also better reporting: the presence of the line IS the signal.
      */
+    // CORRECTED 2026-10-04: this constant pinned `{facts:10}`, which told an
+    // operator the page carried ten stored facts. `MirrorFactWriter::write()`
+    // counts STATEMENTS PLACED — measured on the shipped DDL, three facts
+    // colliding on one primary key give `inserted=3` with four empty clue
+    // buckets and one stored row — so the label named the wrong quantity.
+    // It is now `{statements:10}`: same number, and the byte-for-byte
+    // contract these two files share still pins it exactly. NOT WEAKENED —
+    // the assertion is still an exact full-line match, and this literal is
+    // still duplicated across both files so a drift fails one of them.
     private const CLEAN_OUTPUT = <<<'OUT'
-        stored dialogs page account=7 {facts:10}
+        stored dialogs page account=7 {statements:10}
         discovered channel:1915503741 {3:1915503741, top_message:12424}
         discovered user:8329480050 {1:8329480050, top_message:103356}
         discovered chat:444000555 {2:444000555, top_message:7}
@@ -110,7 +119,7 @@ final class ValueClueReachesOperatorOutputTest extends IngestTestCase
      * RED, THEN GREEN — the reason reaches the terminal under its own label.
      *
      * Before the threading this run printed the honest lower count
-     * (`{facts:9}`) and NOTHING else: the row was skipped, `valueClues` held
+     * (`{statements:9}`) and NOTHING else: the row was skipped, `valueClues` held
      * the sentence explaining exactly why, and no layer between the writer and
      * the terminal carried it.
      */
@@ -185,11 +194,17 @@ final class ValueClueReachesOperatorOutputTest extends IngestTestCase
         );
 
         // The count stays honest and LOWER: the refused row is not counted as
-        // placed. 10 facts minus the one row that could not be stored.
+        // placed. 10 statements minus the one row that could not be stored.
+        //
+        // CORRECTED 2026-10-04, the label with it: this asserted `{facts:9}`, and
+        // `facts` read as stored rows rather than statements placed — see the note
+        // on CLEAN_OUTPUT above for the measurement. The assertion itself is
+        // unchanged in strength: still an exact substring of the line, now naming
+        // the quantity the counter actually holds.
         self::assertStringContainsString(
-            'stored dialogs page account=7 {facts:9}',
+            'stored dialogs page account=7 {statements:9}',
             $out,
-            'inserted must still count only rows PLACED — the refused row is not one of them',
+            'inserted must still count only statements PLACED — the refused row is not one of them',
         );
     }
 

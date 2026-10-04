@@ -64,6 +64,25 @@ final class MirrorUpdateIngester
         $write = $this->writer->write($db, $fact['rows']);
 
         $emitted = false;
+        // THE ONE PLACE IN THE REPO WHERE `inserted` IS ACTED ON, and the limit
+        // of that predicate is worth stating where the decision is made.
+        //
+        // `inserted > 0` is SOUND for what it asks: "did the writer place at
+        // least one statement". Measured 2026-10-04, it is also the only signal
+        // available, because `MirrorFactWriter::write()` carries no converge
+        // information at all — three distinct facts colliding on one shipped
+        // primary key return `inserted=3` with four empty clue buckets while the
+        // table holds ONE row. So this emit can fire on a write that destroyed
+        // facts, and nothing downstream can tell.
+        //
+        // It is NOT fixed here, deliberately. The alternatives are a new key in
+        // `write()`'s return carried across every hop that names the four buckets
+        // explicitly, plus a decision about what "this write converged" means to
+        // an app event — and the counter must NOT be turned into a row count to
+        // achieve it, because a lower number here emits fewer events for work
+        // that did happen. The measurements and the boundary are recorded on
+        // `MirrorFactWriter::write()` and in
+        // `tests/Schema/Mirror/InsertedCountsStatementsNotRowsTest.php`.
         if ($write['inserted'] > 0) {
             $mode = $this->classifier->classify($accountId, $payload);
             $model = $hydrate($payload);

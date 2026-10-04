@@ -454,9 +454,26 @@ final class MirrorIngesterFactory
      *
      *  - THE ROWS MAY NOT EXIST. A recorded clue can describe a transaction that
      *    rolled back whole. That is not a defect in the ledger, it is the only
-     *    interesting thing it can say, and `inserted` is what distinguishes the
-     *    two cases: a clue beside `inserted > 0` is a per-row degradation, a clue
-     *    beside a rolled-back entry is the reason the entry is missing.
+     *    interesting thing it can say. What is worth being precise about is what
+     *    `inserted` does and does not tell a reader of this method — MEASURED
+     *    2026-10-04, because the sentence that used to stand here was false on
+     *    both counts: "inserted is what distinguishes the two cases: a clue beside
+     *    `inserted > 0` is a per-row degradation, a clue beside a rolled-back entry
+     *    is the reason the entry is missing."
+     *
+     *    (a) It does NOT distinguish them. The accumulator is filled INSIDE the
+     *        transaction, so a report carrying `inserted > 0` beside a clue is
+     *        exactly what a rollback after a successful write looks like: the
+     *        `UpdateStored` emit, the router lookup or the model's hydration can
+     *        all raise after `write()` returned, and the report that survives into
+     *        this `finally` still says the rows were placed.
+     *    (b) It is NOT a row count either. `MirrorFactWriter::write()` counts
+     *        STATEMENTS PLACED: three facts sharing one primary key return
+     *        `inserted=3` with four empty buckets while the table holds one row.
+     *
+     *    So this ledger entry says what its own clue strings say and nothing more.
+     *    A reader who needs to know whether the rows are there must ask the
+     *    database, which is the only place the answer is kept.
      *  - THE WRITE MAY BE IMPOSSIBLE. When the rollback left the connection
      *    unusable (Postgres leaves a session in an aborted state until ROLLBACK,
      *    and a dead connection stays dead), the insert below fails too. That is
