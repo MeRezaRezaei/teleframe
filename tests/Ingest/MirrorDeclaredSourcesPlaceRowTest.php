@@ -466,10 +466,11 @@ final class MirrorDeclaredSourcesPlaceRowTest extends TestCase
     /**
      * The converse, so the list above cannot rot into "everything is fine".
      *
-     * Two tables now DO carry an edge and DO place a row. If a future change
-     * removes their edge or breaks their `keyFrom`, the entry silently returns
-     * to the state this suite was written to catch — so the declaration is
-     * asserted here as positively as the absence is above.
+     * ONE table now DOES carry an edge and DOES place a row: `tf_message_medias`,
+     * the single entry in the array below. If a future change removes its edge
+     * or breaks its `keyFrom`, the entry silently returns to the state this
+     * suite was written to catch — so the declaration is asserted here as
+     * positively as the absence is above.
      */
     public function test_a_table_whose_key_became_fillable_carries_the_edge_that_fills_it(): void
     {

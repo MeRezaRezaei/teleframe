@@ -178,11 +178,33 @@ final class MirrorCatalog
             // need. Both are context-free union stores whose shipped PK names a
             // synthetic parent-link column (`message_media_id`,
             // `message_action_id`) that no `MessageMedia`/`MessageAction`
-            // constructor carries — the value is the enclosing MESSAGE's `id`,
-            // overlaid by `context: ["id"]`. Without this arm both are
-            // unkeyable, and `tests/Ingest/MirrorDeclaredSourcesPlaceRowTest::
-            // test_a_table_whose_key_no_payload_can_fill_is_left_undeclared`
-            // pins them as permanently unreachable.
+            // constructor carries — the value comes from the enclosing MESSAGE,
+            // supplied by the edge's `context` overlay. Without this arm both
+            // are unkeyable.
+            //
+            // The overlay is not a single `id`. `message#7600b9d3` numbers
+            // `id:int` PER CHAT and also carries `peer_id:Peer`, so `id` alone
+            // is not an identity: `tf_message_medias` therefore overlays
+            // `["id", "peer_id"]` and declares `scoped_by: ["peer_type",
+            // "peer_id"]`. The overlay and the peer scope were both read off
+            // the shipped `schema/mirror-catalog.json` when this note was
+            // written; the lost-page incident that forced them is recorded in
+            // `tests/Ingest/MirrorDeclaredSourcesPlaceRowTest.php` and is not
+            // re-measured here.
+            //
+            // Both entries are MEASURED to declare a `sources` edge in the
+            // shipped `schema/mirror-catalog.json`, so neither is unreachable:
+            // `tf_message_medias` asserts its edge, overlay and peer scope
+            // positively in the
+            // `test_a_table_whose_key_became_fillable_carries_the_edge_that_fills_it`
+            // case of `tests/Ingest/MirrorDeclaredSourcesPlaceRowTest.php`, and
+            // is proven end-to-end by
+            // `tests/Schema/Mirror/FabricatedMediaKeyTest.php`, which runs the
+            // shipped walker and decomposer over a real `message` payload.
+            // `tf_message_actions` still overlays `["id"]` alone, declares no
+            // `scoped_by`, and is NOT asserted by that case — its correctness
+            // rests on the catalog alone, so this arm is load-bearing for a
+            // table no test in this pair currently places.
             //
             // It is checked rather than trusted: the field must be declared in
             // the `context` of one of THIS entry's own sources, and
