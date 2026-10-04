@@ -216,7 +216,49 @@ final class MySqlDialPortabilityTest extends TestCase
     //   - MySQL-1170: none of the three adds an index, and each table's shipped
     //     PRIMARY KEY stays exactly as it was -- integral columns only, no TEXT
     //     enters any index key.
-    private const CURATED_DIAL_COUNT = 39;
+    //
+    // Raised 39 -> 40 (2026-10-04, the sixteen `tf_saved_star_gifts_*` keys):
+    // 2026_10_04_000600_retype_saved_star_gift_key_to_bigint.php narrows the
+    // single key column all sixteen of those child tables share from the
+    // `string($key, 255)` that `factKey()` declared
+    // (2026_09_14_200040_create_tf_stars_business_tables.php:559-563) to
+    // `bigInteger`, because the key IS the StarGift union's `id` and BOTH arms
+    // declare it `id:long` (api_full.tl:1974 and :1975). It is a NEW file
+    // because 200040 is SHIPPED -- present at tags v1.3.0, v1.3.1 and v1.3.2 --
+    // so editing the create migration in place would strand every install that
+    // already ran it.
+    //
+    // It creates no table and adds no fact, so this pin's "a new durable truth
+    // table legitimately moves a ratchet" reasoning does not apply either: it
+    // closes the same CONTRACT breach the three above closed, which
+    // ResolvedColumnsMatchShippedDdlTest measured as all sixteen reporting
+    // "resolver emits bigint (BIGINT), shipped DDL declares text". Unlike
+    // those three it also cannot be argued as a column-only ADD, because here
+    // the SHIPPED column is the one that was wrong and the DDL changes shape --
+    // which is why the bound moves WITH the migration rather than the migration
+    // being squeezed out to keep the number still.
+    //
+    // On this test's own four anti-patterns, all four are structurally
+    // unreachable, and the third one is worth stating explicitly because a
+    // PK-column TYPE change is exactly what rule 4 polices:
+    //   - MySQL-1101: the file declares no TEXT column at all.
+    //   - MySQL-3780: the altered column is named `id`, never the tenant leg.
+    //   - MySQL-1059: it declares no constraint, so no implicit or explicit
+    //     name is generated.
+    //   - MySQL-1170: this is the one that could have bitten, and it cannot.
+    //     All sixteen columns ARE in a primary key (fifteen as (account_id, id),
+    //     tf_saved_star_gifts_collection_id as (account_id, id, position), the
+    //     latter with a secondary index on (account_id, id)), so all seventeen
+    //     index entries change shape. Rule 4 reads column types and PRIMARY KEY
+    //     columns only inside a `Schema::create` block ($inCreateBlock, lines
+    //     387 and 397-404) and this migration uses `Schema::table` throughout,
+    //     so it introduces, removes and rewrites no primary key at all. Even if
+    //     it were scanned, both sub-rules move the right way: rule (a) forbids
+    //     TEXT in a PK, rule (b) polices the length of a PK column declared as a
+    //     string, and these columns stop being declared as either -- on InnoDB
+    //     with utf8mb4 the change also shrinks each key from up to 1020 bytes to
+    //     8, moving away from the index-length ceiling rather than toward it.
+    private const CURATED_DIAL_COUNT = 40;
 
     public function test_curated_dial_count_is_pinned(): void
     {

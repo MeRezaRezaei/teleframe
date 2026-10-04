@@ -218,7 +218,38 @@ final class ShipDialGoldenTest extends TestCase
         // (which pins the same number exactly), and the migrations' own
         // docblocks -- because a wrong number in one carrier is enough to send
         // the next reader looking for files that do not exist.
-        self::assertLessThanOrEqual(39, $files, 'curated dial must stay under 40 migrations total');
+        //
+        // Raised 39 -> 40 (2026-10-04, the sixteen `tf_saved_star_gifts_*` keys):
+        // 2026_10_04_000600_retype_saved_star_gift_key_to_bigint.php. ONE file
+        // for all sixteen child tables because they are one defect and not
+        // sixteen: they share a single key column, and that column is the
+        // StarGift union's `id`, declared `id:long` by BOTH arms of the union
+        // (api_full.tl:1974 and :1975), so there is exactly one correct type
+        // for all of them. The shipped DDL declared it `string($key, 255)`
+        // through the shared `factKey()` helper
+        // (2026_09_14_200040_create_tf_stars_business_tables.php:559-563), and
+        // ResolvedColumnsMatchShippedDdlTest measured every one of the sixteen
+        // as "resolver emits bigint (BIGINT), shipped DDL declares text".
+        //
+        // Here the DDL is the wrong side, which is the OPPOSITE disposition
+        // from the thirty-four string-keyed columns closed in 0aeeafc6: there
+        // the wire said `id:string` and TEXT was right to stay and the resolver
+        // changed; here the wire says `id:long` and the shipped create migration
+        // is the outlier.
+        //
+        // It earns the slot on the same grounds as the three above and not on
+        // the ratchet grounds: it creates no table, stores no new fact, and
+        // closes a contract breach that ResolvedColumnsMatchShippedDdlTest had
+        // already measured. It lands in a NEW file rather than as an edit to
+        // 200040 because that migration is SHIPPED -- present at tags v1.3.0,
+        // v1.3.1 and v1.3.2 -- so an in-place edit would leave every install
+        // that already ran it on the wrong key type forever. What makes this
+        // one different from the three is that it changes a shipped column's
+        // TYPE instead of adding a missing one, and all sixteen of those
+        // columns sit in a primary key; so the bound moves WITH the migration
+        // rather than the migration being squeezed out to keep the number
+        // still.
+        self::assertLessThanOrEqual(40, $files, 'curated dial must stay under 41 migrations total');
     }
 
     public function test_shipped_subset_contains_curated_domains(): void
