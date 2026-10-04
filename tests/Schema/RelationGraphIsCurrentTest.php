@@ -92,7 +92,7 @@ final class RelationGraphIsCurrentTest extends TestCase
     /**
      * The measured schema, memoised per test method. See reflection().
      *
-     * @var array{tables: list<string>, tableSet: array<string, true>, primaryKey: array<string, list<string>>, foreignKeys: array<string, list<array{table: string, from: list<string>, on_delete: string}>>}|null
+     * @var array{tables: list<string>, tableSet: array<string, true>, primaryKey: array<string, list<string>>, foreignKeyRows: array<string, int>, foreignKeys: array<string, list<array{table: string, from: list<string>, on_delete: string}>>}|null
      */
     private ?array $reflection = null;
 
@@ -216,21 +216,58 @@ final class RelationGraphIsCurrentTest extends TestCase
             'the graph\'s "constraints declared by all tables" is not the grouped reflection',
         );
 
-        // And the two scopes must differ by exactly the constraints declared by
-        // a NON-`tf_` table, so neither number is a transcription of the other.
-        // (Measured: 1 -- `telegram_accounts.app_id -> telegram_apps`.)
-        $declaredByNonMirror = 0;
-        foreach ($reflection['tables'] as $table) {
-            if (! str_starts_with($table, 'tf_')) {
-                $declaredByNonMirror += count($reflection['foreignKeys'][$table]);
+        // Both headline counts above are GROUP counts, so they are worth nothing
+        // unless the grouping neither lost a PRAGMA row nor counted one twice.
+        // The witness is `foreignKeyRows`, the raw tally taken BEFORE grouping:
+        // every raw row must be accounted for exactly once by some group's
+        // column list. A grouped count that double-counted a multi-constraint
+        // table's rows moves the accounted figure and leaves the raw one alone,
+        // so this -- and not the arithmetic below -- is what catches it.
+        // (Measured: 130 raw rows, 55 groups; the 75-row excess is composite
+        // columns, `tf_channel_participants` -> `tf_channels` the only
+        // multi-column key.)
+        $rawRows = array_sum($reflection['foreignKeyRows']);
+        $accountedRows = 0;
+        $multiConstraint = [];
+
+        foreach ($reflection['foreignKeys'] as $table => $groups) {
+            foreach ($groups as $group) {
+                $accountedRows += count($group['from']);
+            }
+
+            if (count($groups) > 1) {
+                $multiConstraint[$table] = count($groups);
             }
         }
 
         self::assertSame(
-            $declaredByNonMirror,
-            $allConstraints - $mirrorConstraints,
-            'the all-tables and tf_-tables constraint counts do not differ by the number of constraints '
-            .'declared by a non-tf_ table, so one of the two is not measuring what its label says',
+            $rawRows,
+            $accountedRows,
+            'the foreign-key grouping did not account for every PRAGMA row exactly once (raw '
+            .$rawRows.', accounted '.$accountedRows.'), so a group count here is not a constraint count',
+        );
+
+        // And WHY `constraints 55` may legitimately exceed `fk 54`: a table
+        // contributes ONE link however many constraints it declares. The `fk`
+        // tally comes from `derivedRelations()` -- an independent derivation
+        // that filters self-references and reads a single parent per table --
+        // so it cannot be moved by the grouping above, and the all-tables
+        // constraint count must equal it plus the constraints the multi-
+        // constraint tables declare beyond their first. That pins the difference
+        // instead of restating the subtraction the previous assertion did.
+        // (Measured: `telegram_accounts` is the one table whose link is declared
+        // by a non-`tf_` table, and `tf_channel_participants` the only table
+        // with two constraints.)
+        $fkLinks = 0;
+        foreach ($this->derivedRelations() as $relation) {
+            $fkLinks += $relation['link'] === 'fk' ? 1 : 0;
+        }
+
+        self::assertSame(
+            $fkLinks + array_sum(array_map(static fn (int $n): int => $n - 1, $multiConstraint)),
+            $allConstraints,
+            'the all-tables constraint count is not one link per linked table plus the constraints '
+            .'beyond the first on the multi-constraint tables; those tables are '.json_encode($multiConstraint),
         );
     }
 
@@ -396,6 +433,7 @@ final class RelationGraphIsCurrentTest extends TestCase
         }
 
         $primaryKey = [];
+        $foreignKeyRows = [];
         $foreignKeys = [];
 
         foreach ($tables as $table) {
@@ -406,8 +444,15 @@ final class RelationGraphIsCurrentTest extends TestCase
                 }
             }
 
+            // The RAW row count, tallied before any grouping. It is the only
+            // figure here that cannot be moved by a change to the grouping
+            // itself, so it is what makes "the grouping neither lost a row nor
+            // counted one twice" a checkable claim rather than an identity.
+            $pragma = $this->connection()->select("PRAGMA foreign_key_list('".$table."')");
+            $foreignKeyRows[$table] = count($pragma);
+
             $grouped = [];
-            foreach ($this->connection()->select("PRAGMA foreign_key_list('".$table."')") as $row) {
+            foreach ($pragma as $row) {
                 $id = (int) $row->id;
                 $grouped[$id] ??= [
                     'table' => (string) $row->table,
@@ -424,6 +469,7 @@ final class RelationGraphIsCurrentTest extends TestCase
             'tables' => $tables,
             'tableSet' => array_fill_keys($tables, true),
             'primaryKey' => $primaryKey,
+            'foreignKeyRows' => $foreignKeyRows,
             'foreignKeys' => $foreignKeys,
         ];
     }

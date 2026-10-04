@@ -475,8 +475,8 @@ Reported, not touched, per the brief.
 
 ## 8. CORRECTION (2026-10-02, Task 5.1) — this document's FK numbers were produced by grepping
 
-Appended rather than edited in place, so every `file:line` in the plan and in
-`model-build-order.md` that points into this file stays valid.
+The dated correction blocks below are APPENDED rather than edited in place, so every `file:line`
+in the plan and in `model-build-order.md` that points into this file stays valid — as do the only two edits made IN PLACE since (§5c and its item 2), which were deliberately line-count-neutral for that same reason.
 
 **THE METHOD WAS WRONG, not just the numbers.** §1 opens with *"**40 foreign keys exist across
 all `tf_*` tables.** Enumerated from every `->foreign(` in `src/Laravel/Migrations/`"*. That search
