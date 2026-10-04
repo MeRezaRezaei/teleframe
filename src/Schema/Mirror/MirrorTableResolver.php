@@ -67,8 +67,15 @@ final class MirrorTableResolver
 
         $entry = $this->catalog->table($tfName);
         $keyCols = $this->deriveKeyColumns($entry);
+        // The ONE place a key column's SQL type is resolved for a table. The
+        // parent's own row reads it off `MirrorKeySpec::parentColumns()` and
+        // every child reads it off `MirrorKeySpec::childColumns()`, so a parent
+        // and its children cannot disagree about the same key — see
+        // `MirrorKeySpec` for the measurement that made the old hardcoded
+        // `BigInt` a defect rather than a default.
+        $key = new MirrorKeySpec($this->resolveKeyColumns($entry, $keyCols));
         $constructor = count($entry->ctors) > 1 ? 'constructor' : '';
-        $columns = $this->buildBaseColumns($entry, $keyCols, $constructor);
+        $columns = $this->buildBaseColumns($entry, $key, $constructor);
         $children = [];
 
         // Seed the union ancestry with the parent's own type so a child union
@@ -86,7 +93,7 @@ final class MirrorTableResolver
                 continue;
             }
             if ($this->isFactShape($shape)) {
-                $this->appendChild($tfName, $fieldName, $shape, $keyCols, $children);
+                $this->appendChild($tfName, $fieldName, $shape, $key, $children);
             }
         }
         // Children entries declare ANY shape (scalar, peer, FK→, 1:N). The
@@ -96,7 +103,7 @@ final class MirrorTableResolver
             if ($keyCols !== [] && $this->shapeExpandsIntoKeyCols($shape, $fieldName, $keyCols)) {
                 continue;
             }
-            $this->appendChild($tfName, $fieldName, $shape, $keyCols, $children);
+            $this->appendChild($tfName, $fieldName, $shape, $key, $children);
         }
 
         array_pop($this->unionStack);
@@ -107,7 +114,7 @@ final class MirrorTableResolver
             parent: true,
             positioned: false,
             parentTf: '',
-            keyColumns: $keyCols,
+            keyColumns: $key->names(),
             columns: $columns,
             children: $children,
             constructor: $constructor,
@@ -364,17 +371,19 @@ final class MirrorTableResolver
     }
 
     /**
-     * @param  list<string>  $parentKeyCols
+     * @param  MirrorKeySpec  $key  the PARENT's resolved key, shared by every
+     *                              child of this parent (and, through the
+     *                              recursion, of their children too)
      */
-    private function resolveChildField(string $parentTf, string $fieldName, string $shape, array $parentKeyCols): ?MirrorTable
+    private function resolveChildField(string $parentTf, string $fieldName, string $shape, MirrorKeySpec $key): ?MirrorTable
     {
         if (str_starts_with($shape, 'FK→')) {
             $targetType = substr($shape, 5);
 
-            return $this->resolveFkTarget($parentTf, $fieldName, $targetType, $parentKeyCols);
+            return $this->resolveFkTarget($parentTf, $fieldName, $targetType, $key);
         }
         if ($shape === '1:N child') {
-            return $this->resolveVectorChild($parentTf, $fieldName, $parentKeyCols);
+            return $this->resolveVectorChild($parentTf, $fieldName, $key);
         }
         // Scalar child table (catalog may declare a nullable scalar as a fact).
         $childTfName = "{$parentTf}_{$fieldName}";
@@ -382,33 +391,29 @@ final class MirrorTableResolver
         if ($resolved === null) {
             return null;
         }
-        $columns = $this->makeChildPkCols($parentKeyCols);
+        $columns = $this->makeChildPkCols($key);
         $columns = array_merge($columns, $resolved);
 
-        return $this->makeChildTable($childTfName, $parentKeyCols, $columns, parentTf: $parentTf);
+        return $this->makeChildTable($childTfName, $key, $columns, parentTf: $parentTf);
     }
 
     /**
      * Resolve a child field and append it to the parent's child list, skipping
      * duplicates (same tfName = same parent+field already materialized).
      *
-     * @param  list<string>  $parentKeyCols
      * @param  list<MirrorTable>  $children
      *
      * @param-out list<MirrorTable> $children
      */
-    private function appendChild(string $parentTf, string $fieldName, string $shape, array $parentKeyCols, array &$children): void
+    private function appendChild(string $parentTf, string $fieldName, string $shape, MirrorKeySpec $key, array &$children): void
     {
-        $child = $this->resolveChildField($parentTf, $fieldName, $shape, $parentKeyCols);
+        $child = $this->resolveChildField($parentTf, $fieldName, $shape, $key);
         if ($child !== null && ! $this->hasChild($child->tfName, $children)) {
             $children[] = $child;
         }
     }
 
-    /**
-     * @param  list<string>  $parentKeyCols
-     */
-    private function resolveFkTarget(string $parentTf, string $fieldName, string $targetType, array $parentKeyCols): ?MirrorTable
+    private function resolveFkTarget(string $parentTf, string $fieldName, string $targetType, MirrorKeySpec $key): ?MirrorTable
     {
         $childTfName = "{$parentTf}_{$fieldName}";
         $mirror = $this->catalog->tableForTlType($targetType);
@@ -429,17 +434,15 @@ final class MirrorTableResolver
         if ($tlType === null) {
             return null;
         }
-        $decomposed = $this->unionDecompose($childTfName, $tlType, $parentKeyCols, $parentTf, allowInputCtor: $this->catalog->has($parentTf));
+        $decomposed = $this->unionDecompose($childTfName, $tlType, $key, $parentTf, allowInputCtor: $this->catalog->has($parentTf));
 
         return $decomposed;
     }
 
     /**
      * Resolve a 1:N vector child field from the TL scheme.
-     *
-     * @param  list<string>  $parentKeyCols
      */
-    private function resolveVectorChild(string $parentTf, string $fieldName, array $parentKeyCols): ?MirrorTable
+    private function resolveVectorChild(string $parentTf, string $fieldName, MirrorKeySpec $key): ?MirrorTable
     {
         // Catalog path: the parent is a catalog table — resolve its vector
         // element from the parent's TL type.
@@ -449,7 +452,7 @@ final class MirrorTableResolver
             return null;
         }
 
-        return $this->resolveVectorFromType($tlType, $parentTf, $fieldName, $parentKeyCols);
+        return $this->resolveVectorFromType($tlType, $parentTf, $fieldName, $key);
     }
 
     /**
@@ -499,10 +502,8 @@ final class MirrorTableResolver
      * 128-entity message a one-line clue instead of a raised exception is a
      * real policy decision about what a host should do, and it is not this
      * comment's to make. The fix belongs here, at the width.
-     *
-     * @param  list<string>  $parentKeyCols
      */
-    private function resolveVectorFromType(TlType $parentTlType, string $parentTf, string $fieldName, array $parentKeyCols): ?MirrorTable
+    private function resolveVectorFromType(TlType $parentTlType, string $parentTf, string $fieldName, MirrorKeySpec $key): ?MirrorTable
     {
         $fieldParam = $this->findParam($parentTlType->constructors(), $fieldName);
         if ($fieldParam === null) {
@@ -513,22 +514,22 @@ final class MirrorTableResolver
         $elementTlType = $this->scheme->types()[$elementType] ?? null;
         if ($elementTlType === null) {
             if ($elementType === 'Peer') {
-                $columns = $this->makeChildPkCols($parentKeyCols);
+                $columns = $this->makeChildPkCols($key);
                 $columns[] = new MirrorColumn('position', MirrorColumnType::Integer);
                 $columns[] = (new MirrorColumn('value_type', MirrorColumnType::TinyInt, peer: true));
                 $columns[] = (new MirrorColumn('value_id', MirrorColumnType::BigInt, peer: true));
 
-                return $this->makeChildTable($childTfName, $parentKeyCols, $columns, positioned: true, parentTf: $parentTf);
+                return $this->makeChildTable($childTfName, $key, $columns, positioned: true, parentTf: $parentTf);
             }
             // Scalar vector → positioned child with one `value` column.
-            $columns = $this->makeChildPkCols($parentKeyCols);
+            $columns = $this->makeChildPkCols($key);
             $columns[] = new MirrorColumn('position', MirrorColumnType::Integer);
             $columns[] = $this->scalarValueColumn($elementType);
 
-            return $this->makeChildTable($childTfName, $parentKeyCols, $columns, positioned: true, parentTf: $parentTf);
+            return $this->makeChildTable($childTfName, $key, $columns, positioned: true, parentTf: $parentTf);
         }
 
-        return $this->unionDecompose($childTfName, $elementTlType, $parentKeyCols, $parentTf, positioned: true, allowInputCtor: $this->catalog->has($parentTf));
+        return $this->unionDecompose($childTfName, $elementTlType, $key, $parentTf, positioned: true, allowInputCtor: $this->catalog->has($parentTf));
     }
 
     private function scalarValueColumn(string $elementType): MirrorColumn
@@ -556,13 +557,11 @@ final class MirrorTableResolver
      *  - Vector params → nested 1:N fact table with `position`
      * A real `constructor` TEXT column discriminates the stored variant (>1 ctor).
      * Bare `flags`/`flags2` bitmask params are dropped (never stored).
-     *
-     * @param  list<string>  $parentKeyCols
      */
     private function unionDecompose(
         string $childTfName,
         TlType $tlType,
-        array $parentKeyCols,
+        MirrorKeySpec $key,
         string $parentTf,
         bool $positioned = false,
         bool $allowInputCtor = false,
@@ -589,7 +588,7 @@ final class MirrorTableResolver
         }
 
         $this->unionStack[] = $typeName;
-        $columns = $this->makeChildPkCols($parentKeyCols);
+        $columns = $this->makeChildPkCols($key);
         if ($positioned) {
             $columns[] = new MirrorColumn('position', MirrorColumnType::Integer);
         }
@@ -604,10 +603,10 @@ final class MirrorTableResolver
             $colMap[$c->name] = true;
         }
         foreach ($ctors as $ctor) {
-            $this->unionParams($tlType, $childTfName, $ctor, $parentKeyCols, $colMap, $columns, $children);
+            $this->unionParams($tlType, $childTfName, $ctor, $key, $colMap, $columns, $children);
         }
 
-        $result = $this->makeChildTable($childTfName, $parentKeyCols, $columns, $children, $positioned, $parentTf);
+        $result = $this->makeChildTable($childTfName, $key, $columns, $children, $positioned, $parentTf);
         array_pop($this->unionStack);
 
         return $result;
@@ -616,7 +615,6 @@ final class MirrorTableResolver
     /**
      * Fold one ctor's params into the union column/child sets (deduplicated by name).
      *
-     * @param  list<string>  $parentKeyCols
      * @param  array<string,true>  $colMap
      * @param  list<MirrorColumn>  $columns
      * @param  list<MirrorTable>  $children
@@ -625,7 +623,7 @@ final class MirrorTableResolver
         TlType $tlType,
         string $childTfName,
         TlConstructor $ctor,
-        array $parentKeyCols,
+        MirrorKeySpec $key,
         array &$colMap,
         array &$columns,
         array &$children,
@@ -652,13 +650,13 @@ final class MirrorTableResolver
                         $this->foldColumn($param->name, 'BOOLEAN NOT NULL DEFAULT FALSE', false, $colMap, $columns);
                         break;
                     }
-                    $nested = $this->resolveFkTarget($childTfName, $param->name, $param->baseType(), $parentKeyCols);
+                    $nested = $this->resolveFkTarget($childTfName, $param->name, $param->baseType(), $key);
                     if ($nested !== null) {
                         $this->mergeChild($nested, $children);
                     }
                     break;
                 case 'vector':
-                    $nested = $this->resolveVectorFromType($tlType, $childTfName, $param->name, $parentKeyCols);
+                    $nested = $this->resolveVectorFromType($tlType, $childTfName, $param->name, $key);
                     if ($nested !== null) {
                         $this->mergeChild($nested, $children);
                     }
@@ -802,27 +800,24 @@ final class MirrorTableResolver
     }
 
     /**
-     * @param  list<string>  $parentKeyCols
      * @return list<MirrorColumn>
      */
-    private function makeChildPkCols(array $parentKeyCols): array
+    private function makeChildPkCols(MirrorKeySpec $key): array
     {
-        $cols = [new MirrorColumn('account_id', MirrorColumnType::BigInt)];
-        foreach ($parentKeyCols as $col) {
-            $cols[] = new MirrorColumn($col, str_ends_with($col, '_type') ? MirrorColumnType::TinyInt : MirrorColumnType::BigInt);
-        }
-
-        return $cols;
+        // The parent's RESOLVED type for every key column, never a type this
+        // method decides for itself — see `MirrorKeySpec` for why a hardcoded
+        // `BigInt` here collapsed a string key to 0. `account_id` stays the
+        // tenant column every `tf_*` table carries and is never a derived key.
+        return $key->childColumns();
     }
 
     /**
      * @param  list<MirrorColumn>  $columns
      * @param  list<MirrorTable>  $children
-     * @param  list<string>  $parentKeyCols
      */
     private function makeChildTable(
         string $tfName,
-        array $parentKeyCols,
+        MirrorKeySpec $key,
         array $columns,
         array $children = [],
         bool $positioned = false,
@@ -834,7 +829,7 @@ final class MirrorTableResolver
             parent: true,
             positioned: $positioned,
             parentTf: $parentTf,
-            keyColumns: $parentKeyCols,
+            keyColumns: $key->names(),
             columns: $columns,
             children: $children,
             constructor: $this->constructorName($columns),
@@ -872,25 +867,51 @@ final class MirrorTableResolver
     }
 
     /**
-     * Build base columns for a parent table from its catalog entry.
+     * Resolve a catalog entry's key column NAMES to key COLUMNS: the SQL type
+     * `keyType()` resolved for each, and whether it is a peer half.
+     *
+     * This is the ONLY place either fact is decided for a table, and it runs
+     * before any column is built — so the parent's own row and every child of
+     * that parent (and, through the recursion, of their children) read one
+     * answer rather than two that can drift apart. `MirrorKeySpec` carries it.
+     *
+     * T4c: peer-key scope marks key columns as peer so findPeerCols finds them.
+     * A `scoped_by` declaration is peer-keyed whenever the base field it names
+     * expands into peer-FLAGGED columns — which is the whole point of declaring
+     * it. Without the flag, `MirrorFactDecomposer` skips `fillPeerHalf()` and
+     * looks for a payload field literally named `peer_type`, which no
+     * constructor carries: tf_messages ships `peer_id` and nothing else, so the
+     * declared scope would be an unfillable key.
      *
      * @param  list<string>  $keyCols
      * @return list<MirrorColumn>
      */
-    private function buildBaseColumns(MirrorTableEntry $entry, array $keyCols, string $constructor): array
+    private function resolveKeyColumns(MirrorTableEntry $entry, array $keyCols): array
+    {
+        $peerCols = $this->peerKeyColumns($entry);
+        $key = [];
+        foreach ($keyCols as $col) {
+            $key[] = new MirrorColumn($col, $this->keyType($entry, $col), peer: isset($peerCols[$col]));
+        }
+
+        return $key;
+    }
+
+    /**
+     * Build base columns for a parent table from its catalog entry.
+     *
+     * @return list<MirrorColumn>
+     */
+    private function buildBaseColumns(MirrorTableEntry $entry, MirrorKeySpec $key, string $constructor): array
     {
         $columns = [];
         $columns[] = new MirrorColumn('account_id', MirrorColumnType::BigInt);
-        // T4c: peer-key scope marks key columns as peer so findPeerCols finds them.
-        // A `scoped_by` declaration is peer-keyed whenever the base field it
-        // names expands into peer-FLAGGED columns — which is the whole point of
-        // declaring it. Without the flag, `MirrorFactDecomposer` skips
-        // `fillPeerHalf()` and looks for a payload field literally named
-        // `peer_type`, which no constructor carries: tf_messages ships `peer_id`
-        // and nothing else, so the declared scope would be an unfillable key.
-        $peerCols = $this->peerKeyColumns($entry);
-        foreach ($keyCols as $col) {
-            $columns[] = new MirrorColumn($col, $this->keyType($entry, $col), peer: isset($peerCols[$col]));
+        // The key columns come off the SAME resolution every child of this table
+        // inherits, flags included — `resolveKeyColumns()` decided both the SQL
+        // type and the peer marking, once, for the whole subtree.
+        $keyCols = $key->names();
+        foreach ($key->parentColumns() as $keyColumn) {
+            $columns[] = $keyColumn;
         }
         if ($constructor !== '') {
             $columns[] = new MirrorColumn($constructor, MirrorColumnType::String);
