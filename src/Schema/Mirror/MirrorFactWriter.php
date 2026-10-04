@@ -390,14 +390,33 @@ final class MirrorFactWriter
      *    pins that sqlite's generic code must not be swallowed
      *    (`tests/Ingest/MirrorFactWriterValueNotStorableDegradesTest::test_a_bare_sqlite_constraint_failure_still_raises`).
      *
-     * ## A CORRECTION this measurement forced on the comments above
+     * ## A CORRECTION this measurement forced on the comments above — APPLIED 2026-10-04
      *
-     * Two comments in this file said SQLite's SQLSTATE "is `HY000` for every error it ever
-     * raises". That is FALSE for integrity violations: measured above, a sqlite UNIQUE
-     * violation reports `23000`. `isUnknownColumn()` gets away with the claim because it
-     * additionally requires a phrase that an integrity violation never contains, so the
-     * looseness is harmless there — but it is not harmless as a general statement, and
-     * building a new arm on it would have classified every sqlite integrity violation.
+     * Four comments in this file said SQLite's SQLSTATE "is `HY000` for every error it ever
+     * raises" / "its code for everything". That is FALSE for integrity violations, and the
+     * false claim is now removed from every one of those sites rather than left standing
+     * here while this passage denies it — a file that asserts a thing and then denies it
+     * teaches a reader neither. Each site now states the measurement:
+     *
+     *  - `UNKNOWN_COLUMN_SQLSTATES` — HY000 is the GENERIC state, not the universal one.
+     *  - `VALUE_NOT_STORABLE_SQLSTATES` — no sqlite arm exists, and no sqlite STATE could
+     *    key it: `23000`/19 for integrity, `HY000`/1 for everything else, so neither names
+     *    this fault.
+     *  - `placeRow()` — the primary key is read from the shipped DDL because sqlite's
+     *    SQLSTATE names no fault precisely, which is a different reason from the false one.
+     *  - `isUnknownColumn()` — the HY000 branch is reached only by the non-integrity
+     *    family; an integrity violation is `23000` and cannot reach it.
+     *
+     * `isUnknownColumn()` was always safe on the loose claim because it additionally
+     * requires a phrase an integrity violation never contains — so this correction changes
+     * NO behaviour. What it removes is the trap in the general statement: a new arm built
+     * on "sqlite reports HY000 for everything" would have classified every sqlite integrity
+     * violation.
+     *
+     * Measured on sqlite 3.46.1 via an in-memory capsule from
+     * `tests/Store/ShippedStoreSchema::capsuleFor()`: missing table, unknown column and
+     * syntax fault all `HY000`/1; UNIQUE and NOT NULL (omitted and explicit NULL, INTEGER
+     * and TEXT columns) all `23000`/19.
      *
      * ## A SECOND, INDEPENDENT SIGNAL — and why the arm needs BOTH
      *
