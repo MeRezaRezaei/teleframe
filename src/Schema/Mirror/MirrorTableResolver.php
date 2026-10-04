@@ -476,9 +476,9 @@ final class MirrorTableResolver
      *  - **Strict mode** — the LOUD one, and it is worse than a clamp because it
      *    takes the whole write with it. MySQL raises 1264 "Out of range value",
      *    which is NOT in `MirrorFactWriter::VALUE_NOT_STORABLE_MYSQL_CODES`
-     *    (`[1265, 1364, 1366, 1406]` — measured at `MirrorFactWriter.php:284`),
+     *    (`[1265, 1364, 1366, 1406]` — measured at `MirrorFactWriter.php:299`),
      *    so `MirrorFactWriter` does not downgrade it to a `valueClue`: it falls
-     *    through to `else { throw $e; }` (`MirrorFactWriter.php:472`) and the
+     *    through to `else { throw $e; }` (`MirrorFactWriter.php:651`) and the
      *    exception propagates out of the fact write. The message row does not
      *    place at all — not "the message row places, its 128th entity does not".
      *

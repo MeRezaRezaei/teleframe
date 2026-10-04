@@ -78,7 +78,7 @@ use PHPUnit\Framework\TestCase;
  * title:flags.4?string photo:flags.5?WebDocument invoice_slug:flags.6?string`);
  * src/Laravel/Migrations/2026_09_14_200040_create_tf_stars_business_tables.php
  * (children keyed `primary(['account_id','id'])`);
- * src/Schema/Mirror/MirrorFactWriter.php:410 (the clue string asserted below);
+ * src/Schema/Mirror/MirrorFactWriter.php:546 (the clue string asserted below);
  * src/Laravel/Console/IngestGateCommand.php:208,218-223 (why a clue fails a run).
  */
 final class StarSubscriptionKeyingLeavesNoModellingGapTest extends TestCase
