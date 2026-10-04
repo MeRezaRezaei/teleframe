@@ -16,10 +16,12 @@ use MeRezaRezaei\Teleframe\Tests\Store\ShippedStoreSchema;
  *
  * `ShippedStoreSchema::capsuleFor()` builds every mirror table on a sqlite
  * `:memory:` connection with `PRAGMA foreign_keys` at SQLite's own default,
- * which is OFF. The foreign-key-structure plan (§3, "Phase 1 gate") records
- * that three real defects shipped green through that blind spot during the
- * previous branch: a constraint assertion under that default cannot fail for
- * the reason it claims, because the constraint it names is inert.
+ * which is OFF. The plans call that a blind spot which "let three real defects
+ * ship green" — quoted, not endorsed; `RelationConstraintTestCase`'s docblock
+ * records exactly why the tree does not support the causation. What this file
+ * does establish, by execution, is the narrow claim that matters: a negative
+ * assertion written under that default cannot fail for the reason it claims,
+ * because the constraint it names may be inert.
  *
  * So a gate that cannot fail is not a gate. These two tests are the evidence
  * that `RelationConstraintTestCase::enforcingConnection()` can actually fail:
@@ -33,14 +35,39 @@ use MeRezaRezaei\Teleframe\Tests\Store\ShippedStoreSchema;
  *     and if the shipped default ever gained enforcement it would succeed in
  *     neither.
  *
- * ## THE PLAN NAMED A TABLE THAT HAS NO CONSTRAINT — CORRECTED HERE
+ * ## THE PLAN'S NAMED TABLE IS ALREADY GREEN FOR THE WRONG REASON
  *
- * The Task 1 brief for `docs/superpowers/plans/2026-10-04-foreign-key-structure-plan.md`
- * gates this work on an orphan insert into `tf_messages_reply_markup_rows`
- * raising, calling it "one of the 53 already-constrained tables". IT DOES NOT
- * RAISE, and it cannot: that table declares ZERO foreign keys. It is the
- * PARENT half of `tf_reply_markup_buttons_row_fk` — referenced, never
- * referencing.
+ * Task 1 of `docs/superpowers/plans/2026-10-04-foreign-key-structure.md`
+ * (the IMPLEMENTATION plan — the argument lives in the sibling
+ * `...-structure-plan.md`, and the Task 1 brief is NOT in that one) gates this
+ * work on an orphan insert into `tf_messages_reply_markup_rows` raising,
+ * calling it "one of the 53 already-constrained tables". Two things are wrong
+ * with that, and only the first is the obvious one:
+ *
+ *  1. **The table declares ZERO foreign keys.** Not in
+ *     `2026_09_14_200010_create_tf_messages_tables.php:644-656` (it is
+ *     created with a primary key and nothing else) and not in
+ *     `2026_09_14_299999_create_tf_foreign_keys.php`, which constrains only
+ *     the CHILD `tf_messages_reply_markup_rows_buttons` (`:98-111`). It is
+ *     the PARENT half of `tf_reply_markup_buttons_row_fk` — referenced,
+ *     never referencing. So the attribution is wrong: with a fixture-valid
+ *     row the orphan insert SUCCEEDS even with the pragma ON.
+ *  2. **THE PLAN'S OWN CODE IS GREEN TODAY, AND NOT BECAUSE OF A FOREIGN
+ *     KEY.** This is the worse half, and it is what
+ *     `test_the_plans_own_gate_is_green_only_because_of_a_missing_column()`
+ *     pins. The row Task 1 inserts carries a `parent_position` column
+ *     (`2026-10-04-foreign-key-structure.md:155-158`) that this table does not
+ *     have — `parent_position` belongs to the BUTTONS table. So the insert
+ *     raises `QueryException`, the plan's `expectException(QueryException::class)`
+ *     is satisfied, and the gate passes without any constraint ever being
+ *     consulted. Run verbatim, both of Task 1's tests are green.
+ *
+ * Task 1's own Step 2 (`:163-170`) anticipated only the opposite failure — "if
+ * the second test does not raise… that is a finding" — so this second half
+ * was nobody's expected case. It is the exact disease this file exists to
+ * name: `expectException(QueryException::class)` alone cannot tell a
+ * constraint from a typo, which is why every behavioural assertion below
+ * matches on the driver message.
  *
  * MEASURED (not read off the plan), executing the shipped migrations through
  * `ShippedStoreSchema::capsuleFor()` and reading `Schema::getForeignKeys()`:
@@ -51,12 +78,12 @@ use MeRezaRezaei\Teleframe\Tests\Store\ShippedStoreSchema;
  *   tf_messages_entities                     : 1 FK  cols=[account_id,peer_type,peer_id,id]
  *                                                    -> tf_messages  CASCADE
  *
- * and the behavioral consequence, a fresh capsule per case, orphan row in
+ * and the behavioural consequence, a fresh capsule per case, orphan row in
  * `tf_messages_reply_markup_rows` (account_id 41, peer_type 1, peer_id
  * 501558149, id 7001, position 0):
  *
  *   PRAGMA foreign_keys = OFF  ->  INSERT SUCCEEDED
- *   PRAGMA foreign_keys = ON   ->  INSERT SUCCEEDED      <-- the plan's expectation
+ *   PRAGMA foreign_keys = ON   ->  INSERT SUCCEEDED      <- no constraint to consult
  *
  * while the two children that DO declare a constraint:
  *
@@ -66,8 +93,10 @@ use MeRezaRezaei\Teleframe\Tests\Store\ShippedStoreSchema;
  *                                 19 FOREIGN KEY constraint failed
  *
  * THAT THE PLAN'S COUNTS ARE RIGHT IS NOT IN DISPUTE. Executing the WHOLE
- * curated dial and asking the built schema, in one pass:
+ * curated dial (all 34 shipped migration files) and asking the built schema,
+ * in one pass:
  *
+ *   ALL tables ................................ 271   (266 are tf_*)
  *   tf_* tables ............................... 266
  *   tf_* tables with at least one FOREIGN KEY ..  53   <- the plan's "53"
  *   total FK constraints on tf_* tables .......  54   (53 CASCADE + 1 RESTRICT)
@@ -85,9 +114,9 @@ use MeRezaRezaei\Teleframe\Tests\Store\ShippedStoreSchema;
  * ## WHY THE DECLARATION IS ASSERTED BEFORE THE BEHAVIOUR
  *
  * A negative test alone cannot distinguish "the constraint bites" from "this
- * table never had a constraint" — the second is what the plan's named table
- * would have produced, and it would have been reported as a passing gate.
- * Reading `Schema::getForeignKeys()` off the executed DDL first closes that:
+ * table never had a constraint" — nor from "the insert was malformed". Task 1's
+ * gate is the second failure wearing the first's clothes. Reading
+ * `Schema::getForeignKeys()` off the executed DDL first closes the first:
  * the test proves the constraint EXISTS, then proves it FIRES, and deleting
  * either proof turns the suite red.
  */
@@ -149,6 +178,29 @@ final class RelationConstraintsAreEnforcedTest extends RelationConstraintTestCas
      * @var list<string>
      */
     private const PLAN_NAMED_TABLE = ['tf_messages_reply_markup_rows'];
+
+    /**
+     * The row Task 1 of the implementation plan inserts, transcribed VERBATIM
+     * from `docs/superpowers/plans/2026-10-04-foreign-key-structure.md:155-158`
+     * — including the `parent_position` column, which is the defect.
+     *
+     * Transcribing a FIXTURE is exactly what `ShippedStoreSchema` exists to
+     * avoid, and it is done here for one reason only: this test's subject IS
+     * the transcribed fixture. Correcting the transcription would retire the
+     * finding instead of pinning it. The columns it should have named are
+     * asserted against the built schema on either side of it.
+     *
+     * @var array<string, mixed>
+     */
+    private const PLAN_GATE_ROW = [
+        'account_id' => 1,
+        'peer_type' => 2,
+        'peer_id' => 900,
+        'id' => 5,
+        'parent_position' => 0,
+        'position' => 0,
+        'constructor' => 'keyboardButton',
+    ];
 
     /**
      * An orphan row for `tf_messages_entities`: names message id 7003, which
@@ -386,6 +438,80 @@ final class RelationConstraintsAreEnforcedTest extends RelationConstraintTestCas
             .'ADMITTED, because the table declares nothing to reject it. This is the shape Phase 1 has to '
             .'close — and the reason a "negative test" written against this table would have been green '
             .'without ever testing an orphan.',
+        );
+    }
+
+    /**
+     * THE LIVE FINDING, kept as a test rather than a footnote: the plan's own
+     * Task 1 gate passes right now, for a reason that has nothing to do with
+     * foreign keys.
+     *
+     * Its row names `parent_position`, a column that exists on the BUTTONS
+     * table and not on the one it inserts into. So the insert raises
+     * `QueryException`, `expectException(QueryException::class)` is satisfied,
+     * and no constraint is ever consulted. `Run verbatim, both of Task 1's two
+     * tests are green` — measured against
+     * `docs/superpowers/plans/2026-10-04-foreign-key-structure.md:143-159`.
+     *
+     * This is the finding that matters, because it is still true: anyone
+     * reading the plan today would run that gate, see it pass, and conclude
+     * the constraint bites. It does not bite, and this test is what says so
+     * in a form that cannot be argued with.
+     *
+     * It goes red in both directions, which is the point of pinning it: add
+     * the column and this fails (the row becomes insertable, so the finding is
+     * gone), and give the table a real FK while the column is still absent and
+     * it fails too (the violation changes from "no such column" to a genuine
+     * foreign-key rejection, so the plan's gate would finally be real).
+     */
+    public function test_the_plans_own_gate_is_green_only_because_of_a_missing_column(): void
+    {
+        $table = self::PLAN_NAMED_TABLE[0];
+        $buttons = 'tf_messages_reply_markup_rows_buttons';
+
+        $db = $this->enforcingConnection(...$this->migrations());
+
+        // The plan's row names a column that belongs to the OTHER table.
+        self::assertNotContains(
+            'parent_position',
+            $db->getSchemaBuilder()->getColumnListing($table),
+            "{$table} has grown a parent_position column, so the plan's row is now insertable and the "
+            .'finding is stale — re-measure what raises, and retire this test rather than amend it.',
+        );
+        self::assertContains(
+            'parent_position',
+            $db->getSchemaBuilder()->getColumnListing($buttons),
+            "{$buttons} is the table parent_position belongs to; if it is gone, this finding is about "
+            .'something else and the docblock above is wrong.',
+        );
+
+        // And the plan's gate, run verbatim, is satisfied — by the typo.
+        try {
+            $db->table($table)->insert(self::PLAN_GATE_ROW);
+            self::fail(
+                "the plan's row inserted cleanly. Its expectException(QueryException::class) gate is now "
+                .'red for real rather than green by accident, which is a different finding.',
+            );
+        } catch (QueryException $e) {
+            self::assertStringContainsString(
+                'no column named parent_position',
+                $e->getMessage(),
+                "the plan's gate must be passing because of the misspelled column. If it raises for any "
+                .'other reason, this finding is stale — record the new reason and retire this test.',
+            );
+            self::assertStringNotContainsString(
+                'FOREIGN KEY constraint failed',
+                $e->getMessage(),
+                'if the plan\'s gate is already raising on the FOREIGN KEY then its premise became true and '
+                .'the finding it rests on must be withdrawn.',
+            );
+        }
+
+        self::assertSame(
+            0,
+            $db->table($table)->count(),
+            "a refused insert must leave nothing behind — otherwise the plan's gate would be raising on a "
+            .'row that had already landed.',
         );
     }
 

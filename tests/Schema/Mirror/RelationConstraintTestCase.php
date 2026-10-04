@@ -30,10 +30,37 @@ use PHPUnit\Framework\TestCase;
  * under the pragma-off default for the wrong reason, and would stay green if
  * the constraint were deleted outright.
  *
- * That blind spot is not hypothetical. The foreign-key-structure plan
- * (`docs/superpowers/plans/2026-10-04-foreign-key-structure-plan.md`, §3
- * "Phase 1 gate") records that three real defects shipped green through it
- * during the previous branch.
+ * ## THE "THREE DEFECTS" CLAIM IS INHERITED, AND THIS FILE DOES NOT VOUCH FOR IT
+ *
+ * The plans repeat that three real defects shipped green through this gap. It
+ * is quoted here as the warning it is, and NOT as a result, because the tree
+ * does not support the causation:
+ *
+ *  - The three plans that repeat it word it three different ways — "during
+ *    this branch"
+ *    (`docs/superpowers/plans/2026-10-04-foreign-key-structure-plan.md:105-106`),
+ *    "during the previous plan"
+ *    (`docs/superpowers/plans/2026-10-04-foreign-key-structure.md:22`) and
+ *    "during the NF5 plan"
+ *    (`docs/superpowers/plans/2026-10-04-foreign-key-structure.md:122-123`,
+ *    originating at
+ *    `docs/superpowers/plans/2026-10-02-nf5-mirror-correctness.md:55-57`).
+ *  - `git log` puts those three fixes at the TIP of this branch — 35ed3d90,
+ *    737d095d, 7c8498c5 — so "the previous branch" would be wrong whatever it
+ *    meant.
+ *  - And the mechanism does not fit. Those three are the keying tasks of the
+ *    plan this one is BLOCKED BY
+ *    (`docs/superpowers/plans/2026-10-04-mirror-writer-integrity.md:85,249,339`)
+ *    — a peer-blind primary key, a malformed row discarding its page, a
+ *    fabricated media key. FK enforcement rejects a row whose PARENT IS
+ *    ABSENT; it says nothing about a row whose own key is wrong, and none of
+ *    those three is an orphan.
+ *
+ * What IS measured, and is the whole reason this class exists: a negative
+ * assertion written under the pragma-off default is vacuous. That is proven
+ * by execution in
+ * `RelationConstraintsAreEnforcedTest`, and it is claimed nowhere here beyond
+ * that measurement.
  *
  * ## THE CONTRACT, AND WHY IT IS AN ASSERTION RATHER THAN A STATEMENT
  *
@@ -118,8 +145,8 @@ abstract class RelationConstraintTestCase extends TestCase
             'PRAGMA foreign_keys = ON did not take effect on this connection. SQLite treats the pragma '
             .'as a NO-OP inside a transaction, so a fixture wrapped in beginTransaction() (or a '
             .'RefreshDatabase/DatabaseTransactions trait) turns it off without error. A connection '
-            .'handed back with enforcement unverified is exactly the condition that let three real '
-            .'defects ship green — see the plan\'s Phase 1 gate.',
+            .'handed back with enforcement unverified is the vacuous-negative-test condition the plans '
+            .'warn about; see the class docblock for why that warning is inherited, not measured.',
         );
 
         return $db;
