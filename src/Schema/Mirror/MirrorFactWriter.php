@@ -968,7 +968,53 @@ final class MirrorFactWriter
                 .' — row skipped, not stored under a fabricated key';
         }
 
-        $db->table($table)->updateOrInsert($key, $row);
+        // ONE ATOMIC STATEMENT, NOT AN EXISTENCE CHECK FOLLOWED BY A WRITE.
+        //
+        // `updateOrInsert($key, $row)` is a TIME-OF-CHECK/TIME-OF-USE pair
+        // (vendor/laravel/framework/src/Illuminate/Database/Query/Builder.php:4411):
+        // a NON-LOCKING consistent read decides `$exists`, then a LOCKING current
+        // read inserts or updates. The page write runs inside a transaction
+        // (src/Laravel/MirrorIngesterFactory.php:237,
+        // src/Teleframe/Ingest/MirrorChunkSync.php:63) and MySQL's default isolation
+        // is REPEATABLE READ, where a consistent read is pinned to the snapshot the
+        // transaction took at its first statement while the INSERT is not. A row
+        // another writer committed after that snapshot is invisible to the existence
+        // check and visible to the INSERT, so the writer concludes "not there", takes
+        // the INSERT branch, and the database raises the duplicate key. `SELECT`
+        // misses, `INSERT` collides.
+        //
+        // MEASURED 2026-10-04, and this is the whole of it. The live run stored 39
+        // pages and discarded 10, two of them on
+        //   Duplicate entry '1724372757-5633995061' for key 'tf_users.PRIMARY'
+        // Line 1 of the recorded run (/tmp/nf5-discover.log) is a SECOND writer --
+        //   mirror account=1724372757 {method:messages.getSavedDialogs, inserted:537}
+        // -- and the first duplicate appears at line 7, BEFORE the first
+        // `stored dialogs page` line at line 110. One sequential writer cannot
+        // produce that ordering; a concurrent one does.
+        //
+        // WHAT THIS IS NOT: it is not a key problem. Measured against the shipped DDL,
+        // `primaryKeyColumns()` returns exactly ["account_id","id"] for tf_users and
+        // for tf_chats, and the derived `$key` at the moment of failure is the very
+        // pair the database reported. Nor is it a missing second identity to converge
+        // on: `getIndexes('tf_users')` returns exactly ONE index, the PRIMARY, so
+        // there is no other unique index a repeat could collide on. Widening the key
+        // would have changed a correct key to fix a race.
+        //
+        // WHY `upsert()` IS THE MINIMAL CHANGE: it is the SAME single call site and
+        // the SAME `$key`, reused as the conflict target — `primaryKeyColumns()` is
+        // still the only introspection in this path, no second query was added. What
+        // changes is only that the conflict is detected by the INSERT itself, which
+        // is a locking current read that sees the newest committed row. One
+        // statement cannot disagree with itself, so the window closes without
+        // touching the transaction boundary, the key, or the surrounding arms.
+        //
+        // `upsert()` with no `$update` list updates every column of the inserted row
+        // (`array_keys(array_first($values))`), which is exactly what
+        // `updateOrInsert($key, $row)` did: same columns overwritten, later values
+        // winning. `$row` always carries `$primary` at this point — the arm above
+        // returns on the first uncovered key column — so every conflict target is
+        // present in the values, which is what lets the driver build the statement.
+        $db->table($table)->upsert([$row], $primary);
 
         return null;
     }
