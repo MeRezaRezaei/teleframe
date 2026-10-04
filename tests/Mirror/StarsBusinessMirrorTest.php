@@ -255,8 +255,16 @@ final class StarsBusinessMirrorTest extends TestbenchTestCase
             'stars' => 100,
         ]);
 
-        $gift->collectionIds()->create([...$gift->childKey(), 'position' => 0, 'collection_id' => 1]);
-        $gift->collectionIds()->create([...$gift->childKey(), 'position' => 1, 'collection_id' => 7]);
+        // `value`, not `collection_id`: `collection_id` is the WIRE FIELD. The
+        // resolver names a scalar vector element's column `value`
+        // (MirrorTableResolver::scalarValueColumn(), src/Schema/Mirror/MirrorTableResolver.php:534-545)
+        // and the shipped DDL now declares that name, so casting or writing
+        // `collection_id` raised "table tf_saved_star_gifts_collection_id has no
+        // column named collection_id" (measured 2026-10-04). The corrected
+        // expectation is the VALUE column; the positions and the two ids are
+        // unchanged, so the assertion still covers the 1:N ordering.
+        $gift->collectionIds()->create([...$gift->childKey(), 'position' => 0, 'value' => 1]);
+        $gift->collectionIds()->create([...$gift->childKey(), 'position' => 1, 'value' => 7]);
 
         $gift->convertStars()->create([...$gift->childKey(), 'convert_stars' => 95]);
 
@@ -264,7 +272,7 @@ final class StarsBusinessMirrorTest extends TestbenchTestCase
         self::assertSame(44444, $stored->id);
         self::assertSame('starGift', $stored->gift->getAttribute('constructor'));
         self::assertSame(100, (int) $stored->gift->getAttribute('stars'));
-        self::assertSame([1, 7], $stored->collectionIds()->orderBy('position')->pluck('collection_id')->all());
+        self::assertSame([1, 7], $stored->collectionIds()->orderBy('position')->pluck('value')->all());
         self::assertSame(95, (int) $stored->convertStars->convert_stars);
         self::assertTrue($stored->name_hidden);
         self::assertTrue($stored->can_upgrade);

@@ -462,10 +462,26 @@ return new class extends Migration
         });
 
         // collection_id — Vector<int>, 1:N by vector slot.
+        //
+        // The VALUE column is named `value`, not `collection_id`, because that is
+        // what `MirrorTableResolver::scalarValueColumn()` emits for every scalar
+        // element type (src/Schema/Mirror/MirrorTableResolver.php:534-545) and it
+        // is what the sibling scalar-vector table in the dial already declares
+        // (`tf_message_actions_users.value`,
+        // 2026_09_29_000100_create_tf_mirror_gap_tables.php). Declaring the WIRE
+        // FIELD's name here diverged from the resolver, and `MirrorFactWriter::write()`
+        // strips a column the live table does not have
+        // (src/Schema/Mirror/MirrorFactWriter.php:611-619) — so every element was
+        // dropped before the insert and the row was then declined by the empty
+        // NOT NULL column. MEASURED 2026-10-04 over one real savedStarGift
+        // carrying `collection_id: [11, 22, 33]`: 3 unmapped clues, 3 NOT NULL
+        // fkClues, 0 stored rows. `integer` is unchanged and still correct:
+        // `savedStarGift#41df43fc … collection_id:flags.15?Vector<int>`
+        // (src/Schema/schema/sources/api_full.tl:2024) gives `MirrorColumnType::Integer`.
         Schema::create('tf_saved_star_gifts_collection_id', function (Blueprint $table) {
             self::factKey($table, 'id');
             $table->smallInteger('position');
-            $table->integer('collection_id');
+            $table->integer('value');
             $table->primary(['account_id', 'id', 'position']);
             $table->index(['account_id', 'id']);
         });

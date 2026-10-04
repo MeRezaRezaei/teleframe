@@ -11,6 +11,16 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TfChildModel;
 /**
  * 1:N collection_id child — the optional Vector<int> collections, one row per
  * vector slot.
+ *
+ * The element's value column is `value`, not `collection_id`, because that is
+ * the name `MirrorTableResolver::scalarValueColumn()` emits for every scalar
+ * vector element type (src/Schema/Mirror/MirrorTableResolver.php:534-545) and
+ * the name the shipped DDL declares
+ * (src/Laravel/Migrations/2026_09_14_200040_create_tf_stars_business_tables.php).
+ * `collection_id` is the WIRE FIELD, not the column — casting it here made
+ * every Eloquent write of this child raise "table
+ * tf_saved_star_gifts_collection_id has no column named collection_id"
+ * (measured 2026-10-04, tests/Mirror/StarsBusinessMirrorTest.php:258).
  */
 final class TfSavedStarGiftCollectionId extends TfChildModel
 {
@@ -24,7 +34,7 @@ final class TfSavedStarGiftCollectionId extends TfChildModel
 
     protected $casts = [
         'position' => 'int',
-        'collection_id' => 'int',
+        'value' => 'int',
     ];
 
     public function savedGift(): BelongsTo
