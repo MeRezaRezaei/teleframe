@@ -9,6 +9,18 @@
 #              committed-artifact drift check + Schema/DataCore suites
 #   pg      -> PostgreSQL track (native uuid, DEFERRABLE FKs, full 637-migration
 #              generated set) against a postgres:17 service
+#   mysql   -> MySQL track (tests/MySql) against a mysql:8.4 service. It sits
+#              immediately AFTER pg so the two DB-backed lanes sit together and a
+#              reader comparing them sees the same shape twice, side by side.
+#              It exists because every foreign-key claim in this repository was
+#              proved on SQLite with `PRAGMA foreign_keys = ON`, and SQLite
+#              cannot express any of MySQL's FK rejections (3780, 6125, 1059,
+#              1170, 1101) — see the long block above `mysql-tests:` below.
+#
+# (The list below has grown past "four" since this comment was written — it now
+# also carries host-install, mysql, agent-verify and mirror. The original four
+# lines are kept as-is above because they still describe guard/verify/regen/pg
+# correctly; the additions are documented where they are introduced.)
 
 stages:
   - guard
@@ -16,6 +28,7 @@ stages:
   - regen
   - host-install
   - pg
+  - mysql
   - warm
   # The verifier fires AFTER the cold gates, and only when one of them is red.
   # It is a separate stage rather than a `when: on_failure` on the gates
@@ -334,6 +347,119 @@ pg-tests:
         exit(1);
       '
     - vendor/bin/phpunit tests/Pg
+
+# ─────────────────────────────────────────────────────────────────────────────
+# THE MYSQL TRACK — the engine that has never been in this pipeline at all.
+#
+# WHY THIS JOB HAS TO EXIST, and it is not "we would like MySQL coverage".
+# Every foreign-key claim in this repository has been proved on SQLite with
+# `PRAGMA foreign_keys = ON`. That pragma is a real gate — SQLite does enforce
+# FKs when it is on — but SQLite's dialect cannot express any of the rejections
+# MySQL is famous for, and those are exactly the failures a 637-migration
+# generated schema set is most likely to contain:
+#
+#   * 3780 — a FOREIGN KEY column's SIGNEDNESS disagrees with the referenced
+#     key (`bigint` vs `unsigned bigint`). SQLite compares values, never types,
+#     so it accepts this silently; MySQL refuses the DDL.
+#   * 6125 — the referenced column is not covered by a UNIQUE/PK index. SQLite
+#     permits the reference; MySQL rejects it outright.
+#   * 1059 — a constraint name longer than the 64-character identifier limit.
+#     SQLite has no such limit, so an over-long generated name passes here.
+#   * 1170 — a TEXT/BLOB column used in a PRIMARY KEY. SQLite tolerates it.
+#   * 1101 — a TEXT column declared `NOT NULL DEFAULT ''`.
+#
+# So the entire FK story this package tells was, until now, a SQLite story.
+#
+# AND THE ONE TEST THAT LOOKS LIKE IT COVERS THIS PROVES NOTHING ABOUT
+# ACCEPTANCE. tests/Schema/MySqlDialPortabilityTest.php SCANS THE MIGRATION
+# SOURCE TEXT — it greps the generated SQL and asserts patterns. Reading SQL is
+# not executing it. It cannot see whether the server ACCEPTS the statement; it
+# can only see whether the string looks the way someone hoped it looks. A source
+# scan is a lint, and no lint has ever proven an engine will accept a schema.
+#
+# AND THE ONE PLACE THE GAP WAS ADMITTED, IN CODE, IS NOW CLOSED.
+# tests/Schema/Mirror/RepeatedEntityConvergesTest.php skips its only live-engine
+# case with the stated excuse "the CI matrix provides postgres:17 and no MySQL".
+# That excuse was true and is true no longer: the matrix now carries mysql:8.4,
+# so the skip can go and the convergence claim can be proved where it is
+# actually load-bearing.
+#
+# WHY `pdo_mysql` IS INSTALLED HERE AND NOT IN .php-setup. The shared anchor
+# installs `bcmath gmp zip pdo_pgsql sockets` — verified by reading it — and
+# `composer.json` requires no ext-*mysql*. The official php:*-cli images do not
+# bundle pdo_mysql either, so without the line below this job dies with
+# "could not find driver" before a single test runs, and it would die looking
+# exactly like a package failure. It is installed HERE, not in the anchor,
+# because the anchor is shared by every other job and adding a MySQL build to
+# all of them would tax jobs that have no use for it.
+mysql-tests:
+  <<: *php-setup
+  stage: mysql
+  image: php:8.4-cli
+  timeout: 30m
+
+  services:
+    - name: mysql:8.4
+      alias: mysql
+  variables:
+    # mysql:8.4 ships MYSQL_ALLOW_EMPTY_PASSWORD rather than an auth plugin that
+    # a PHP client can negotiate, and MYSQL_ROOT_HOST "%" is what makes the root
+    # account reachable from OUTSIDE the service container. Without it root is
+    # local-only and every connection from the job container is refused — which
+    # again reads as a package failure rather than a configuration one.
+    MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+    MYSQL_ROOT_HOST: "%"
+    TELEFRAME_MYSQL: "1"
+    TELEFRAME_MYSQL_HOST: mysql
+    TELEFRAME_MYSQL_PORT: "3306"
+    TELEFRAME_MYSQL_DATABASE: teleframe_mysql_track
+    TELEFRAME_MYSQL_USER: root
+    TELEFRAME_MYSQL_PASSWORD: ""
+  script:
+    # FIRST, before composer even runs: mysqlnd is bundled in the image, so this
+    # needs no additional apt package, and composer.json requires no ext-mysql,
+    # so nothing above this line was waiting on a driver it did not have.
+    - docker-php-ext-install pdo_mysql >/dev/null
+    - php -r 'print_r(PDO::getAvailableDrivers());'
+    - composer validate --strict --no-check-publish
+    - composer install --no-interaction --prefer-dist
+    # ── FENCE: WAIT FOR MYSQL TO ACCEPT AN AUTHENTICATED CONNECTION ───────────
+    # Same shape and the same reasoning as the postgres fence above: a real
+    # connection attempt, not a port probe, because mysql holds its port open
+    # while it initialises and only an authenticated connection proves it can
+    # serve these tests. Not `mysqladmin ping` either — that answers for the
+    # server, not for this PDO client with these credentials.
+    #
+    # 90s, not 60s. The mysql image INITIALISES A DATA DIRECTORY on first boot
+    # (unlike postgres on a warm volume), so its time-to-listening is both
+    # longer and more variable. A fence shorter than the service's own cold-start
+    # would red a green pipeline — which is the coin this file already records
+    # refusing to flip twice.
+    - |
+      php -r '
+        $deadline = time() + 90;
+        $dsn = sprintf("mysql:host=%s;port=%s;dbname=%s",
+            getenv("TELEFRAME_MYSQL_HOST"), getenv("TELEFRAME_MYSQL_PORT"), getenv("TELEFRAME_MYSQL_DATABASE"));
+        $attempt = 0;
+        while (time() < $deadline) {
+            $attempt++;
+            try {
+                new PDO($dsn, getenv("TELEFRAME_MYSQL_USER"), getenv("TELEFRAME_MYSQL_PASSWORD"),
+                    [PDO::ATTR_TIMEOUT => 3, PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+                echo "mysql ready after {$attempt} attempt(s)\n";
+                exit(0);
+            } catch (Throwable $e) {
+                fwrite(STDERR, "  attempt {$attempt}: not ready yet\n");
+                sleep(2);
+            }
+        }
+        fwrite(STDERR, "FATAL: mysql never became ready within 90s.\n");
+        fwrite(STDERR, "The service container started but never accepted an authenticated\n");
+        fwrite(STDERR, "connection. That is a service/runner problem, not a package failure --\n");
+        fwrite(STDERR, "no test was executed.\n");
+        exit(1);
+      '
+    - vendor/bin/phpunit tests/MySql
 # ─────────────────────────────────────────────────────────────────────────────
 # THE WARM LANE — the only job that touches the REAL Telegram session.
 #
