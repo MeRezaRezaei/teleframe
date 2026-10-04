@@ -43,6 +43,32 @@ use Illuminate\Support\Facades\Schema;
  * Child tables mirror the catalog's fact decomposition: a scalar/peer FK→
  * reference that resolves to a catalog parent is a row in THAT parent's table,
  * not a table of its own, so only the synthetic-key children are created here.
+ *
+ * ## WHY `tf_message_medias` IS KEYED (account_id, peer_type, peer_id, message_media_id)
+ *
+ * MEASURED 2026-10-04 on the operator's live account: 7 of the 10 discarded
+ * `messages.getDialogs` pages died on `Duplicate entry
+ * '1724372757-958882' for key 'tf_message_medias.PRIMARY'`, with the insert
+ * carrying `message_media_id` — the value the enclosing message's `id:int`
+ * supplies through the `sources.context` overlay.
+ *
+ * `message#7600b9d3` (`src/Schema/schema/sources/api_full.tl:121`) carries
+ * `id:int` AND `peer_id:Peer`, and Telegram numbers `id` PER CHAT, so
+ * `(account_id, message_media_id)` was never an identity: two dialogs holding
+ * the same message number collide on the account's own primary key. The sibling
+ * tables already say so in their DDL — `tf_messages` and its 36 children key
+ * `(account_id, peer_type, peer_id, id)`
+ * (`2026_09_14_200010_create_tf_messages_tables.php:190-211`) and
+ * `tf_messages_media` carries `message_peer_type`/`message_peer_id`
+ * (`2026_09_14_200012_create_tf_message_medias_tables.php:28-35`). This table
+ * was the one media store left keyed inside a scope it never declared, so the
+ * peer scope is added here and in the catalog (`scoped_by`) together.
+ *
+ * `message_media_id` STAYS, and it is not a fabricated column: `MessageMedia` is
+ * a pure union whose 19 constructors (`api_full.tl:124-142`) carry NO `id`
+ * parameter between them, and a message carries at most one `media`, so the
+ * enclosing message's id is what identifies the media row. What was missing was
+ * the chat that number is scoped to.
  */
 return new class extends Migration
 {
@@ -131,20 +157,34 @@ return new class extends Migration
 
         Schema::create('tf_message_medias', function (Blueprint $table) {
             $table->unsignedBigInteger('account_id');
+            // Peer scope of the ENCLOSING MESSAGE — see the header note "WHY
+            // tf_message_medias IS KEYED (account_id, peer_type, peer_id,
+            // message_media_id)". `NOT NULL` and NO default, on purpose: a peer
+            // half that cannot be filled must DROP the row loudly, never land on
+            // a silent 0/0 (the `tf_dialogs.peer_type` hazard the mirror
+            // resolver's own docblock records).
+            $table->tinyInteger('peer_type');
+            $table->bigInteger('peer_id');
             $table->bigInteger('message_media_id');
             $table->text('constructor');
             $table->boolean('spoiler')->default(false);
             $table->boolean('live_photo')->default(false);
 
-            $table->primary(['account_id', 'message_media_id']);
+            $table->primary(['account_id', 'peer_type', 'peer_id', 'message_media_id']);
         });
 
         Schema::create('tf_message_medias_ttl_seconds', function (Blueprint $table) {
             $table->unsignedBigInteger('account_id');
+            // `makeChildPkCols()` copies the PARENT's key onto every child, so
+            // this table's PK widened in the same migration as its parent's —
+            // a child keyed on less than its parent is a second, independent
+            // duplicate-key surface, and the two halves are never separated.
+            $table->tinyInteger('peer_type');
+            $table->bigInteger('peer_id');
             $table->bigInteger('message_media_id');
             $table->integer('ttl_seconds')->default(0);
 
-            $table->primary(['account_id', 'message_media_id']);
+            $table->primary(['account_id', 'peer_type', 'peer_id', 'message_media_id']);
         });
 
         Schema::create('tf_message_actions', function (Blueprint $table) {

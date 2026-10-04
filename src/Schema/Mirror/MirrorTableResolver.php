@@ -165,7 +165,38 @@ final class MirrorTableResolver
         // name heuristic below — it would fall through to a name the entry does
         // not even declare, a column the payload can never fill.
         if ($entry->key !== null) {
-            return $entry->key;
+            // A DECLARED scope prefixes an EXPRESSED key exactly as it prefixes
+            // a derived one, and this arm is where the two were disconnected.
+            //
+            // MEASURED 2026-10-04, before this arm existed: `tf_message_medias`
+            // declared `key: ["message_media_id"]` + `scoped_by: ["peer_type",
+            // "peer_id"]`, and the scope was silently DROPPED — `keyColumns`
+            // came back `["message_media_id"]` while the shipped DDL and every
+            // sibling media table (`tf_messages`, `tf_messages_media`) key
+            // `(account_id, peer_type, peer_id, …)`. A declaration that reads as
+            // scoped and resolves unscoped is the worst of both: the catalog
+            // says the scope is there, so nothing reports its absence, and the
+            // row is keyed inside a scope it never had.
+            //
+            // WHY IT MUST BE A PREFIX AND NOT A REPLACEMENT: `key` names the
+            // identity WITHIN the scope — for `tf_message_medias` the enclosing
+            // message's `id`, which `MessageMedia` itself never carries (all 19
+            // `messageMedia*` constructors in `api_full.tl:124-142` have no `id`
+            // parameter, so there is no bare `message_media_id` to fall back to).
+            // The two declarations answer different questions — "which id" and
+            // "which chat is it numbered in" — so both are kept, scope first,
+            // which is also the order `makeChildPkCols()` and every shipped
+            // `primary()` already use.
+            //
+            // The duplication guard is what keeps this an honest merge rather
+            // than a silent rewrite: an entry that already spells its scope
+            // inside `key` (the `tf_messages` shape, had it carried an explicit
+            // `key`) keeps the key it declared, byte for byte.
+            if ($entry->scopedBy === null || $this->keyCarriesScope($entry->key, $entry->scopedBy)) {
+                return $entry->key;
+            }
+
+            return [...$entry->scopedBy, ...$entry->key];
         }
 
         // A declared enclosing scope PREFIXES the derived key, and it must sit
@@ -194,6 +225,34 @@ final class MirrorTableResolver
         }
 
         return $this->deriveNaturalKey($entry);
+    }
+
+    /**
+     * True when an expressed `key` ALREADY spells the declared scope, so
+     * prefixing it would name every scope column twice.
+     *
+     * Order matters and is the shipped one: a key that leads with the scope
+     * columns (`tf_messages`-shaped: `["peer_type","peer_id","id"]`) is taken as
+     * already scoped. A key that merely CONTAINS a scope column somewhere
+     * further along is not — a scope belongs in front of the identity, and
+     * `makeChildPkCols()` copies this list verbatim onto every child, so a
+     * scope buried mid-key would propagate a key whose column order does not
+     * match any shipped `primary()`.
+     *
+     * `scopedBy` is `list<string>|null` by declaration, so the comparison is
+     * against the list as parsed — no `array_values()` reindex is wanted here,
+     * and adding one is a no-op phpstan reports as `arrayValues.list`. What the
+     * guard actually protects is a NON-list coming from a caller that bypassed
+     * the declaration, and `MirrorCatalog` already guarantees the list shape by
+     * building `scopedBy` with `array_values()` (see its own comment on the
+     * empty-declaration check).
+     *
+     * @param  list<string>  $key
+     * @param  list<string>  $scopedBy
+     */
+    private function keyCarriesScope(array $key, array $scopedBy): bool
+    {
+        return array_slice($key, 0, count($scopedBy)) === $scopedBy;
     }
 
     /**

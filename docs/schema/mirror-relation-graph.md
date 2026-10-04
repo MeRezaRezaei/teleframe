@@ -40,7 +40,7 @@ no Telegram call was made. A real schema may have drifted in either direction.
 | tables that are children of no other table (`root`) | 45 |
 | relations by link kind | fk 54 · soft 171 · root 45 |
 | relations by cardinality | 1:1 189 · 1:N 36 |
-| tables carrying a polymorphic `{base}_type` + `{base}_id` peer pair | 67 |
+| tables carrying a polymorphic `{base}_type` + `{base}_id` peer pair | 69 |
 
 ## What the three link kinds mean
 
@@ -575,8 +575,8 @@ attribute of the row, not a different kind of parent link.
 | 94 | `tf_message_actions` | — | `account_id`, `message_action_id` | — | `root` | no | `account_id`, `message_action_id` |
 | 95 | `tf_message_actions_users` | `tf_message_actions` | `account_id`, `message_action_id`, `position` | 1:N | `soft` | no | `account_id`, `message_action_id`, `position` |
 | 96 | `tf_message_entities` | — | `account_id`, `message_entity_id` | — | `root` | no | `account_id`, `message_entity_id` |
-| 97 | `tf_message_medias` | — | `account_id`, `message_media_id` | — | `root` | no | `account_id`, `message_media_id` |
-| 98 | `tf_message_medias_ttl_seconds` | `tf_message_medias` | `account_id`, `message_media_id` | 1:1 | `soft` | no | `account_id`, `message_media_id` |
+| 97 | `tf_message_medias` | — | `account_id`, `peer_type`, `peer_id`, `message_media_id` | — | `root` | yes — `peer_type` / `peer_id` | `account_id`, `peer_type`, `peer_id`, `message_media_id` |
+| 98 | `tf_message_medias_ttl_seconds` | `tf_message_medias` | `account_id`, `peer_type`, `peer_id`, `message_media_id` | 1:1 | `soft` | yes — `peer_type` / `peer_id` | `account_id`, `peer_type`, `peer_id`, `message_media_id` |
 | 99 | `tf_message_search` | — | `account_id`, `token`, `peer_type`, `peer_id`, `id` | — | `root` | yes — `peer_type` / `peer_id` | `account_id`, `token`, `peer_type`, `peer_id`, `id` |
 | 100 | `tf_messages` | — | `account_id`, `peer_type`, `peer_id`, `id` | — | `root` | yes — `peer_type` / `peer_id` | `account_id`, `peer_type`, `peer_id`, `id` |
 | 101 | `tf_messages_edit_date` | `tf_messages` | `account_id`, `peer_type`, `peer_id`, `id` | 1:1 | `soft` | yes — `peer_type` / `peer_id` | `account_id`, `peer_type`, `peer_id`, `id` |

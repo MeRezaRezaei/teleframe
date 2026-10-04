@@ -418,6 +418,20 @@ final class MirrorDeclaredSourcesPlaceRowTest extends TestCase
      * `messageService` at most one `action`, so each row's identity IS its
      * enclosing message's `id`, overlaid by `context: ["id"]`.
      *
+     * MEASURED 2026-10-04, one correction to the paragraph above: the
+     * enclosing message's `id` ALONE is not that identity.
+     * `message#7600b9d3` carries `id:int` AND `peer_id:Peer`, and Telegram
+     * numbers `id` PER CHAT, so `(account_id, message_media_id)` collided
+     * across dialogs on the account's own primary key — 7 of the 10 discarded
+     * `messages.getDialogs` pages died exactly there. The overlay therefore
+     * grew to `context: ["id", "peer_id"]`, the entry declares
+     * `scoped_by: ["peer_type", "peer_id"]`, and the identity is the enclosing
+     * message's COORDINATE: `(account_id, peer_type, peer_id, message_media_id)`.
+     * The claim is proven by execution, not asserted, in
+     * `tests/Schema/Mirror/FabricatedMediaKeyTest.php`, which runs the shipped
+     * walker and decomposer over a real `message` payload and requires every
+     * column of that key to arrive with its real value and zero clues.
+     *
      * The claim is proven rather than asserted by
      * `tests/Ingest/MessageMediaReachesTheWriterTest`, which places the row
      * against the real shipped migration and pins the discriminator and the
@@ -470,14 +484,26 @@ final class MirrorDeclaredSourcesPlaceRowTest extends TestCase
                 "{$table}'s edge must name the real wire field it is filled from",
             );
             self::assertSame(
-                ['id'],
+                ['id', 'peer_id'],
                 $sources[0]['context'],
-                "{$table}'s key comes from the enclosing message id — the overlay must say so",
+                "{$table}'s key is now the ENCLOSING MESSAGE's coordinate, so the overlay must carry "
+                .'both halves of it: `id` supplies `message_media_id` and `peer_id` supplies the peer '
+                .'pair `fillPeerHalf()` reads (message#7600b9d3 numbers `id:int` PER CHAT, so `id` '
+                .'alone is not an identity — MEASURED 2026-10-04 on the live account, 7 of 10 lost '
+                .'pages died on this table\'s primary key)',
+            );
+            self::assertSame(
+                ['peer_type', 'peer_id'],
+                $catalog->table($table)->scopedBy,
+                "{$table}'s key must DECLARE the peer scope it is keyed inside, or the derivation "
+                .'silently drops it and the row is keyed inside a scope it never had',
             );
             self::assertSame(
                 ['message_media_id' => 'id'],
                 $catalog->table($table)->keyFrom,
-                "{$table} derives its one key column by the overlay's path and nothing else",
+                "{$table} derives its one EXPRESSED key column by the overlay's path and nothing else "
+                .'— the peer pair is not expressed, it is filled from the same `peer_id` overlay by '
+                .'fillPeerHalf(), so a keyFrom entry for it would be a second, unread derivation',
             );
             self::assertSame(
                 'id',

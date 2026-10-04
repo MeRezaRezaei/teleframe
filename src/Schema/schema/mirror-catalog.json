@@ -1050,16 +1050,26 @@
   "keyFrom": {
    "message_media_id": "id"
   },
+  "scoped_by": [
+   "peer_type",
+   "peer_id"
+  ],
   "sources": [
    {
     "ctor": "message",
     "field": "media",
     "context": [
-     "id"
+     "id",
+     "peer_id"
     ]
    }
   ],
-  "base": [],
+  "base": [
+   [
+    "peer_id",
+    "peer_type TINYINT + peer_id BIGINT"
+   ]
+  ],
   "bools": [
    "spoiler",
    "live_photo"
