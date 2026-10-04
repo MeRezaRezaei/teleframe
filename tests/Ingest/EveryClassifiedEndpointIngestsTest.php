@@ -133,9 +133,34 @@ final class EveryClassifiedEndpointIngestsTest extends IngestTestCase
     /**
      * An UNMODELLED endpoint lands in the fact log and adds NO domain row.
      *
-     * The endpoint is the FIRST unmodelled one from the DERIVED classification,
-     * never a hardcoded name, so this test follows the catalog rather than a
-     * name that may be modelled tomorrow.
+     * The endpoint is SELECTED FROM THE DERIVED classification, never a
+     * hardcoded name, so this test follows the catalog rather than a name that
+     * may be modelled tomorrow. The selection rule is stated and derived too,
+     * because a rule picked to make the assertion pass would be the defect:
+     *
+     * **Candidates are unmodelled endpoints that HAVE a fixture and whose
+     * payload nests no message constructor.**
+     *
+     * The message clause is not a convenience — it is measured. With the
+     * catalog as it stands, `EndpointCoverage` reports `root-fact = 0` and
+     * `nested-source = 0` (see that class's docblock), so EVERY one of the 175
+     * endpoints is `unmodelled`. That is not a contradiction of the worked
+     * example: `tf_messages` is written by `UpdateIngestor::writeMessage()`, the
+     * DEDICATED message path (routed on `MESSAGE_CTORS`, `UpdateIngestor:102`),
+     * not by catalog routing. Measured with a probe over the four fixtures:
+     *
+     * | fixture                  | tables that gained a row |
+     * |--------------------------|--------------------------|
+     * | `updateNewMessage`       | `tf_messages`, `tf_message_search`, `tf_messages_from_id` (+ fact log) |
+     * | `updateDeleteMessages`   | fact log only |
+     * | `updateUserStatus`       | fact log only |
+     * | `updateReadHistoryInbox` | fact log only |
+     *
+     * So the property under test — an endpoint the CATALOG does not model adds
+     * no row to a table the CATALOG models — is only observable on an endpoint
+     * that does not reach the dedicated message writer. Selecting a
+     * message-carrying endpoint here would assert something the design
+     * deliberately does not promise.
      */
     public function test_an_unmodelled_endpoint_lands_only_in_the_fact_log(): void
     {
@@ -147,10 +172,14 @@ final class EveryClassifiedEndpointIngestsTest extends IngestTestCase
         self::assertNotEmpty($unmodelled, 'if nothing is unmodelled, this gate is decoration — '
             .'re-derive the classification before trusting a green run');
 
-        $ctor = $unmodelled[0]['ctor'];
-        $payload = self::endpointFixtures()[$ctor] ?? null;
-        self::assertIsArray($payload, "the unmodelled endpoint {$ctor} has no fixture");
+        $ctor = $this->firstUnmodelledNonMessageEndpoint($unmodelled);
+        self::assertNotNull(
+            $ctor,
+            'no unmodelled endpoint both has a fixture and nests no message constructor, so this '
+            .'gate has nothing to observe. Add such a fixture, or re-derive the classification.',
+        );
 
+        $payload = self::endpointFixtures()[$ctor];
         $accountId = self::endpointFixtureAccount();
         $this->seedTenant($accountId);
 
@@ -171,6 +200,67 @@ final class EveryClassifiedEndpointIngestsTest extends IngestTestCase
             .'Either the catalog changed without regenerating the classification, or the label is '
             .'wrong — regenerate and re-derive rather than adjusting the assertion.',
         );
+    }
+
+    /**
+     * @param  list<array{ctor:string,kind:string,tables:list<string>,reason:string}>  $unmodelled
+     */
+    private function firstUnmodelledNonMessageEndpoint(array $unmodelled): ?string
+    {
+        $fixtures = self::endpointFixtures();
+
+        foreach ($unmodelled as $e) {
+            $ctor = $e['ctor'];
+            if (! isset($fixtures[$ctor])) {
+                continue; // fixture availability is the provider gate's obligation, not this one's
+            }
+            if ($this->carriesMessageNode($fixtures[$ctor])) {
+                continue; // reaches UpdateIngestor::writeMessage() — see the test docblock
+            }
+
+            return $ctor;
+        }
+
+        return null;
+    }
+
+    /**
+     * Does this payload carry a message constructor at ANY depth?
+     *
+     * The walk is structural, not a name check on the top level: `message`
+     * arrives NESTED inside `updateNewMessage`, which is exactly the case that
+     * routes to the dedicated writer.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    private function carriesMessageNode(array $payload): bool
+    {
+        if (($payload['_'] ?? null) !== null) {
+            $ctor = (string) $payload['_'];
+            if (str_starts_with($ctor, 'message')) {
+                return true;
+            }
+        }
+
+        foreach ($payload as $value) {
+            if (is_array($value)) {
+                if (array_is_list($value)) {
+                    foreach ($value as $item) {
+                        if (is_array($item) && $this->carriesMessageNode($item)) {
+                            return true;
+                        }
+                    }
+
+                    continue;
+                }
+
+                if ($this->carriesMessageNode($value)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
