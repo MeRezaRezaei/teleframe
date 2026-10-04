@@ -177,9 +177,44 @@ use MeRezaRezaei\Teleframe\Ingest\MessageSearchIndexer;
  * A FIFTH axis arrived later and did NOT get a fifth bucket: a row that cannot have an
  * identity of its own (the UNIQUE arm below) is filed in `fkClues`, beside `placeRow()`'s
  * own "row cannot cover its primary key" decline, which is the same fact said by the
- * walker rather than by the database. The full argument for why a new bucket was not
- * available from this one file — measured: eight consumers name every bucket explicitly
- * and nothing iterates the keys — is on that arm.
+ * walker rather than by the database.
+ *
+ * RE-MEASURED 2026-10-04, and the answer is that the wart is COSMETIC — so no code changed.
+ * Three measurements, each re-runnable:
+ *
+ *  - IT IS UNREACHABLE ON THE SHIPPED DDL. `placeRow()` resolves a primary-key repeat with
+ *    one atomic `upsert()`, so the duplicate this arm was written for converges instead of
+ *    raising: the same fact delivered twice returns `inserted: 2` with an EMPTY `fkClues`.
+ *    And there is no second identity to collide on — 92 tables across the three shipped
+ *    mirror-fact migrations, introspected with `pragma index_list`, carry ZERO non-primary
+ *    UNIQUE indexes. What is left is the `primaryKeyColumns() === null` fallback documented
+ *    on `SQLITE_UNIQUE_PHRASES`. A name that is only wrong on a path the shipped schema
+ *    cannot reach costs a reader nothing.
+ *  - NOTHING A HUMAN READS IS BYTE-IDENTICAL TO A MISSING PARENT'S. Forcing a secondary
+ *    UNIQUE index and rendering the real clue through each terminal surface puts
+ *    "row cannot cover its own identity — the database already holds this key" plus the
+ *    driver's own "Duplicate entry ... for key ..." in front of the reader at
+ *    `IngestGateCommand` (the `FK clue:` warn loop), at `BackfillCommand`'s three `mirror
+ *    FK clue:` loops, and at `UpdateIngestor` (which logs the clue with no label at all).
+ *    The body discriminates; only the PREFIX is shared, and the body is what names the fault.
+ *  - NOBODY FILTERS ON THE BUCKET. `tf_ingest_clues` is written by `recordReport()` and read
+ *    by no controller, view, query or dashboard in the repository, so its `bucket` column
+ *    has no consumer that could act on the name. The one count an operator sees,
+ *    `IngestGateCommand`'s `['fk clues', count(...)]`, is a count in a table of counts, and
+ *    the clue body is printed directly beneath it.
+ *
+ * WHAT WOULD MAKE IT NON-COSMETIC, so this is not re-opened a third time: a mirror fact
+ * table gaining a non-PRIMARY unique index (the arm becomes reachable); OR any surface that
+ * FILTERS or ALERTS on `bucket` instead of printing the clue body — that is the moment the
+ * name starts routing a human to the wrong graph. Neither is true today.
+ *
+ * A FIFTH BUCKET IS NOT FREE, and the honest count is corrected here because the previous
+ * version of this paragraph carried a claim that is FALSE: it said "nothing iterates the
+ * keys". Four sites DO iterate `TfIngestClue::buckets()` — `MirrorIngesterFactory` (the
+ * `mergeClueReports()` and `hasClues()` folds), `IngestGateCommand` (the gate verdict), and
+ * `TfIngestClue::recordReport()` (the ledger write). So a fifth bucket would be persisted
+ * and would gate WITHOUT those four being edited. The eight files that name every bucket
+ * EXPLICITLY are still real, and they are still the cost.
  *
  * PROVENANCE: the two observed messages and the tables that produced them,
  * `tf_documents_thumbs.stripped_thumb` (1366) and a defaultless `constructor`
@@ -655,22 +690,42 @@ final class MirrorFactWriter
                     //    reader to the column instead of to identity. They are different
                     //    axes and the file already says so.
                     //  - A fifth bucket is not available from this one file, and shipping
-                    //    one anyway would be a defect rather than a design. Measured: every
-                    //    consumer names each bucket EXPLICITLY — `MirrorIngesterFactory`
+                    //    one anyway would be a defect rather than a design. Measured: eight
+                    //    files name each bucket EXPLICITLY — `MirrorIngesterFactory`
                     //    (5 sites), `MirrorChunkSync`, `MirrorUpdateIngester`,
                     //    `MirrorResultIngester`, `UpdateIngestor`, `IngestGateCommand`,
-                    //    `BackfillCommand`, `TfIngestClue::BUCKET_*`. Nothing iterates the
-                    //    keys. A bucket added here and not carried by those eight files is
-                    //    dropped at the FIRST hop, and a clue no hop carries is not a
-                    //    report — it is a shrug. This file's own docblock states the rule
-                    //    for exactly that case: "rebuild the array with all four bucket keys
-                    //    or forward this one whole."
+                    //    `BackfillCommand`, `TfIngestClue::BUCKET_*`. A bucket added here and
+                    //    not carried by those files is dropped at the FIRST hop, and a clue no
+                    //    hop carries is not a report — it is a shrug. This file's own
+                    //    docblock states the rule for exactly that case: "rebuild the array
+                    //    with all four bucket keys or forward this one whole."
+                    //
+                    //    CORRECTION, measured 2026-10-04: the previous version of this comment
+                    //    also said "Nothing iterates the keys", and that was FALSE. Four sites
+                    //    iterate `TfIngestClue::buckets()` — `MirrorIngesterFactory` (the
+                    //    `mergeClueReports()` fold and the `hasClues()` predicate),
+                    //    `IngestGateCommand` (the gate verdict), `TfIngestClue::recordReport()`
+                    //    (the ledger write). Those four would have carried a fifth bucket for
+                    //    free. The eight explicit files remain the real cost, so the
+                    //    conclusion held; the stated evidence for it did not.
+                    //
+                    //    AND THE WART IS COSMETIC, which is why no fifth bucket shipped. The
+                    //    arm is UNREACHABLE on the shipped DDL: `placeRow()` converges a
+                    //    primary-key repeat with one atomic `upsert()` (the same fact twice
+                    //    yields `inserted: 2`, zero clues), and 92 tables across the three
+                    //    shipped mirror-fact migrations carry ZERO non-primary UNIQUE indexes.
+                    //    Where it does fire, the clue BODY discriminates — "row cannot cover
+                    //    its own identity — the database already holds this key" plus the
+                    //    driver's "Duplicate entry ... for key ..." — so it is never
+                    //    byte-identical to a genuine missing parent's clue at any of the three
+                    //    terminal surfaces, and nothing filters on the `bucket` column.
                     //
                     // So the honest cost is recorded rather than hidden: the bucket's NAME
                     // says foreign key, and a UNIQUE violation is not one. That wart is
-                    // pre-existing and shared — MySQL's 1048 not-null violation is already
-                    // filed here for the same reason — and the alternative was a clue that
-                    // exists in this file and nowhere else.
+                    //    pre-existing and shared — MySQL's 1048 not-null violation is already
+                    //    filed here for the same reason — and it would stop being cosmetic the
+                    //    moment a mirror table gained a non-primary unique index, or a surface
+                    //    alerted on `bucket` instead of printing the body.
                     //
                     // It records NOTHING about `inserted`, which is the invariant that makes
                     // degrading safe: `$inserted++` sits above, INSIDE this try, so a raise
