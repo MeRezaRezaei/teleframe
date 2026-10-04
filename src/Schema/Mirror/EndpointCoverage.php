@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Schema\Mirror;
 
+use LogicException;
 use MeRezaRezaei\Teleframe\Schema\Generator\Model\TlScheme;
 
 /**
@@ -278,7 +279,16 @@ final class EndpointCoverage
             self::KIND_UNMODELLED => 0,
         ];
         foreach ($endpoints as $e) {
-            $counts[$e['kind']] = ($counts[$e['kind']] ?? 0) + 1;
+            $kind = $e['kind'];
+            if (! array_key_exists($kind, $counts)) {
+                // The kind set is CLOSED, so an unknown kind can only be a bug
+                // in this class — never a data problem. Fail loudly instead of
+                // inventing a fifth bucket and reporting a count that lies.
+                throw new LogicException(
+                    "EndpointCoverage produced the unknown kind '{$kind}' for {$e['ctor']}; the kind set is closed.",
+                );
+            }
+            $counts[$kind]++;
         }
 
         return new self($endpoints, $counts);
