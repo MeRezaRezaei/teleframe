@@ -138,25 +138,10 @@ function groupForeignKeys(array $rows): array
 /** @var array<string, list<array{table: string, from: list<string>, to: list<string>, on_delete: string}>> $foreignKeys */
 $foreignKeys = [];
 
-/** @var array<string, list<string>> $indexes index name => the indexed columns */
-$indexes = [];
-
 foreach ($tables as $table) {
     $foreignKeys[$table] = groupForeignKeys(
         $pdo->query("PRAGMA foreign_key_list('".$table."')")->fetchAll(PDO::FETCH_ASSOC)
     );
-
-    $indexes[$table] = [];
-    foreach ($pdo->query("PRAGMA index_list('".$table."')")->fetchAll(PDO::FETCH_ASSOC) as $index) {
-        $name = (string) $index['name'];
-        $indexed = [];
-        foreach ($pdo->query("PRAGMA index_info('".$name."')")->fetchAll(PDO::FETCH_ASSOC) as $indexColumn) {
-            if ($indexColumn['name'] !== null) {
-                $indexed[] = (string) $indexColumn['name'];
-            }
-        }
-        $indexes[$table][$name] = $indexed;
-    }
 }
 
 // -----------------------------------------------------------------------------
@@ -321,6 +306,14 @@ foreach ($tables as $table) {
     }
 }
 
+// Tables declaring MORE THAN ONE constraint. `relationFor()` reports one relation per
+// table, so it can only show the FIRST constraint of such a table; the set is measured
+// here and published in "Honest limits" rather than left for a reader to discover.
+$multiConstraint = array_values(array_filter(
+    $tables,
+    fn (string $t): bool => count($foreignKeys[$t]) > 1,
+));
+
 // -----------------------------------------------------------------------------
 // 5. Emit.
 // -----------------------------------------------------------------------------
@@ -395,7 +388,7 @@ $md[] = '';
 $md[] = '## Method — and why it is a script';
 $md[] = '';
 $md[] = 'Every number below was produced by **executing** all '.count($migrationFiles).' shipped migration files in apply order against an in-memory sqlite';
-$md[] = 'connection and reflecting with `PRAGMA table_info` / `PRAGMA foreign_key_list` / `PRAGMA index_list`.';
+$md[] = 'connection and reflecting with `PRAGMA table_info` / `PRAGMA foreign_key_list`.';
 $md[] = 'Nothing here transcribes a table shape and nothing here parses PHP.';
 $md[] = '';
 $md[] = '**A text search cannot produce this document.** Foreign keys reach this schema through shared `Blueprint`';
@@ -537,6 +530,11 @@ $md[] = '- **This graph does NOT close the analysis gap in `model-relation-gap.m
 $md[] = '  — every `root` and every `soft` row is a relation no constraint backs — but a measured table list is not a';
 $md[] = '  read of each table\'s semantics. `model-relation-gap.md` concedes roughly 80 tables were never analysed, and';
 $md[] = '  that concession still stands after this document was generated.';
+$md[] = '- **A table declaring more than one FOREIGN KEY shows only the FIRST constraint in its row.** Measured: '.count($multiConstraint).' of '.count($tables).' tables'
+    .($multiConstraint === [] ? '.' : ': '.implode(', ', array_map(fn (string $t): string => '`'.$t.'`', $multiConstraint)).'.');
+$md[] = '  The `foreign-key constraints declared` rows and the inbound-constraint table count EVERY one of them, so their';
+$md[] = '  totals exceed the `fk` link-kind tally — which counts one ROW per table — by exactly this many. The second';
+$md[] = '  constraint of such a table lives in those per-constraint counts, never in a second row.';
 $md[] = '- **No row-level data.** No row counts, so the practical cost of a `soft` orphan window is unquantified.';
 
 $output = implode("\n", $md)."\n";

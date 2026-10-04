@@ -13,7 +13,7 @@ cannot — an analysis, partly stale, honest about its own limits), and
 ## Method — and why it is a script
 
 Every number below was produced by **executing** all 34 shipped migration files in apply order against an in-memory sqlite
-connection and reflecting with `PRAGMA table_info` / `PRAGMA foreign_key_list` / `PRAGMA index_list`.
+connection and reflecting with `PRAGMA table_info` / `PRAGMA foreign_key_list`.
 Nothing here transcribes a table shape and nothing here parses PHP.
 
 **A text search cannot produce this document.** Foreign keys reach this schema through shared `Blueprint`
@@ -768,4 +768,8 @@ attribute of the row, not a different kind of parent link.
   — every `root` and every `soft` row is a relation no constraint backs — but a measured table list is not a
   read of each table's semantics. `model-relation-gap.md` concedes roughly 80 tables were never analysed, and
   that concession still stands after this document was generated.
+- **A table declaring more than one FOREIGN KEY shows only the FIRST constraint in its row.** Measured: 1 of 270 tables: `tf_channel_participants`.
+  The `foreign-key constraints declared` rows and the inbound-constraint table count EVERY one of them, so their
+  totals exceed the `fk` link-kind tally — which counts one ROW per table — by exactly this many. The second
+  constraint of such a table lives in those per-constraint counts, never in a second row.
 - **No row-level data.** No row counts, so the practical cost of a `soft` orphan window is unquantified.

@@ -391,7 +391,7 @@ Recommended, in order:
 5. **`TfDialog::peer()`** — the resolver from 1, applied to `tf_dialogs`, whose PK is
    already the peer triple.
 
-### 5c. Recommended schema changes (NOT written — recommendation only)
+### 5c. Recommended schema changes (NOT written — recommendation only; item 2 is DONE, see §8)
 
 Per the brief, no migration or model was written. In priority order:
 
@@ -399,8 +399,8 @@ Per the brief, no migration or model was written. In priority order:
    and FK them to `tf_documents` / `tf_photos`. This is the only fix for §3 row 6 — the
    "make the full shape" requirement. Without it, photo and document messages are
    permanently unresolvable and the gap widens with every message ingested.
-2. **Add `parent_position` to the `tf_messages_reply_markup_rows_buttons` PK** and an FK to
-   `tf_messages_reply_markup_rows (account_id, id, position)`. Fixes §3 row 17.
+2. **DONE (measured 2026-10-02) — read "Add `parent_position` to the PK and FK to the row".**
+   The shipped PK is now `(account_id, id, peer_type, peer_id, position, parent_position)` with a `CASCADE` FK to `tf_messages_reply_markup_rows`. Fixes §3 row 17.
 3. **Inline the 34 missing `tf_messages` child FKs**, matching the `tf_documents` /
    `tf_photos` house style (`200020:52-54`, `200021:38-40`). Cheap, mechanical, and makes
    the 32-table orphan window in §4 impossible.
@@ -483,7 +483,7 @@ all `tf_*` tables.** Enumerated from every `->foreign(` in `src/Laravel/Migratio
 cannot see this schema. Foreign keys reach it through shared `Blueprint` helpers —
 `linkChild()`, `participantLink()`, `channelUpdateLink()`, `differenceLink()`, `factKey()` — which
 are private static methods on the migration classes, so `grep "->foreign("` sees only literal
-inline declarations. §7 below already conceded it never connected a database; that concession was
+inline declarations. §7 above already conceded it never connected a database; that concession was
 not only about live drift. **The static claims were wrong too.**
 
 Re-measured by EXECUTING all 34 shipped migrations and reflecting with `PRAGMA foreign_key_list`,
@@ -508,7 +508,10 @@ file* and missed the sixteen the helpers emitted.
 ### What survives, and what does not
 
 **DOES NOT SURVIVE:** every count in §1 and §1a, the `tf_updates` row of §1b, the 264 of §5a, and
-§3 row 17 / §6 defect 1 (fixed). Treat §1 as superseded in full.
+§3 row 17 / §6 defect 1 (fixed). Treat §1 as superseded in full. **§1d's COMPANION COUNTS are also
+superseded** — measured by derived parent (`mirror-relation-graph.md`): `tf_users` **19** (confirmed),
+`tf_chats` **5** (was 4), `tf_dialogs` **5** (was 6), `tf_messages` **31** children (was 36, which
+counted migration-file companions rather than derived parents), `tf_channels` **19** (confirmed).
 
 **SURVIVES UNCHANGED:** §3's verdicts are still the useful part of this document and were not
 re-derived here — the **2 CAN JOIN**, the **1 CAN JOIN but unmodelled**, and the structural blocks.
@@ -517,8 +520,9 @@ unjoinable for reasons of KEY SHAPE (a polymorphic pair, a missing column), not 
 constraint, so a corrected FK count does not unblock any of them. The one relation the corrected
 measurement DOES unblock is the reply-markup buttons row (§3 row 17, §6 defect 1).
 
-**STILL OPEN, and not closed by the generator:** §5b's cross-entity relations, §5c's seven
-recommended migration changes, and §7's never-verified `MirrorFactWriter fkClues` / `PeerShapeTool`
+**STILL OPEN, and not closed by the generator:** §5b's cross-entity relations, §5c's remaining six
+recommended migration changes (item 2 — the buttons `parent_position` PK + FK — is DONE and struck
+above), and §7's never-verified `MirrorFactWriter fkClues` / `PeerShapeTool`
 claim — which now matters more, because §7a of the NF5 spec's keying strategy is corrected *on the
 strength of* it. If the write path does not enforce the peer pair, the "no orphan facts" property
 was never true of peers. **67 tables carry a polymorphic `{base}_type` + `{base}_id` pair**; see

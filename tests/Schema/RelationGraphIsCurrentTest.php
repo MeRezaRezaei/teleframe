@@ -41,6 +41,24 @@ use RuntimeException;
  *     the NF5 spec's false FK guarantee was corrected against, and a graph
  *     that quietly stopped reporting it would reopen exactly the hole this
  *     task closed.
+ *  4. THE CONSTRAINT COUNTS -- the per-CONSTRAINT rows, grouped by constraint
+ *     `id` and counted over every table, equal this file's own grouped
+ *     reflection. A with/without-FK split is GROUP-INVARIANT: it answers
+ *     "does this table have any constraint at all", so a generator that
+ *     reverted to counting one row per PRAGMA row would publish 129 and 130
+ *     -- two per-column numbers -- and still satisfy the split. Only the
+ *     grouped count catches it.
+ *  5. LINK KINDS AND CARDINALITY -- re-derived here from `PRAGMA table_info`
+ *     and the constraint groups, independently of the generator's own
+ *     inference, and compared BOTH as headline tallies and row by row. This is
+ *     what stops a `1:1` <-> `1:N` inversion, or a destroyed soft-parent rule,
+ *     from sailing through because the document agrees with itself.
+ *
+ * The point of 4 and 5 is stated in the one sentence that matters: **this file
+ * must reflect INDEPENDENTLY of the generator's derived semantics.** A test
+ * that re-derives a number the same way the generator does is a second copy of
+ * the generator, and a second copy that drifts together is not a witness at
+ * all. Each mutation proof below is recorded in the task report.
  */
 final class RelationGraphIsCurrentTest extends TestCase
 {
@@ -71,6 +89,13 @@ final class RelationGraphIsCurrentTest extends TestCase
      */
     private ?Capsule $capsule = null;
 
+    /**
+     * The measured schema, memoised per test method. See reflection().
+     *
+     * @var array{tables: list<string>, tableSet: array<string, true>, primaryKey: array<string, list<string>>, foreignKeys: array<string, list<array{table: string, from: list<string>, on_delete: string}>>}|null
+     */
+    private ?array $reflection = null;
+
     protected function tearDown(): void
     {
         // capsuleFor() installs its own container and facade application as the
@@ -80,6 +105,7 @@ final class RelationGraphIsCurrentTest extends TestCase
         ShippedStoreSchema::restoreFacadeApplication($this->previousContainer);
         $this->previousContainer = null;
         $this->capsule = null;
+        $this->reflection = null;
     }
 
     public function test_the_generated_graph_is_byte_identical_to_a_fresh_run(): void
@@ -155,24 +181,156 @@ final class RelationGraphIsCurrentTest extends TestCase
     }
 
     /**
+     * The per-CONSTRAINT headline rows, counted per constraint GROUP.
+     *
+     * This is the assertion the with/without-FK split cannot make. That split
+     * is group-invariant, so it stayed green while the document published the
+     * 129 / 130 per-ROW counts of the very trap the generator was written to
+     * avoid; only a grouped count can tell "55 constraints" from "129 columns".
+     */
+    public function test_the_graphs_constraint_counts_match_a_fresh_grouped_measurement(): void
+    {
+        $reflection = $this->reflection();
+
+        $allConstraints = 0;
+        $mirrorConstraints = 0;
+        foreach ($reflection['tables'] as $table) {
+            $count = count($reflection['foreignKeys'][$table]);
+            $allConstraints += $count;
+
+            if (str_starts_with($table, 'tf_')) {
+                $mirrorConstraints += $count;
+            }
+        }
+
+        self::assertSame(
+            $mirrorConstraints,
+            $this->claimedNumber('/foreign-key constraints declared BY `tf_\*` tables \(grouped, not per-column\) \| (\d+) \|/'),
+            'the graph\'s "constraints declared by tf_* tables" is not the grouped reflection'
+            .' — if it equals the PRAGMA row count, the graph is counting columns and not constraints',
+        );
+
+        self::assertSame(
+            $allConstraints,
+            $this->claimedNumber('/foreign-key constraints declared by all \d+ tables \| (\d+) \|/'),
+            'the graph\'s "constraints declared by all tables" is not the grouped reflection',
+        );
+
+        // And the two scopes must differ by exactly the constraints declared by
+        // a NON-`tf_` table, so neither number is a transcription of the other.
+        // (Measured: 1 -- `telegram_accounts.app_id -> telegram_apps`.)
+        $declaredByNonMirror = 0;
+        foreach ($reflection['tables'] as $table) {
+            if (! str_starts_with($table, 'tf_')) {
+                $declaredByNonMirror += count($reflection['foreignKeys'][$table]);
+            }
+        }
+
+        self::assertSame(
+            $declaredByNonMirror,
+            $allConstraints - $mirrorConstraints,
+            'the all-tables and tf_-tables constraint counts do not differ by the number of constraints '
+            .'declared by a non-tf_ table, so one of the two is not measuring what its label says',
+        );
+    }
+
+    /**
+     * The link-kind and cardinality tallies, re-derived here independently.
+     */
+    public function test_the_graphs_link_kind_and_cardinality_rows_match_an_independent_reflection(): void
+    {
+        $reflection = $this->reflection();
+        $derived = $this->derivedRelations();
+
+        $links = ['fk' => 0, 'soft' => 0, 'root' => 0];
+        $cardinality = ['1:1' => 0, '1:N' => 0, '—' => 0];
+        foreach ($derived as $relation) {
+            $links[$relation['link']]++;
+            $cardinality[$relation['cardinality']]++;
+        }
+
+        self::assertSame(
+            $links,
+            $this->claimedLinkKinds(),
+            'the graph\'s "relations by link kind" is not what an independent reflection of the same DDL says',
+        );
+
+        self::assertSame(
+            ['one' => $cardinality['1:1'], 'many' => $cardinality['1:N']],
+            $this->claimedCardinality(),
+            'the graph\'s "relations by cardinality" is not what an independent reflection of the same DDL says',
+        );
+
+        // The three link kinds must partition the table set: a table cannot be
+        // two kinds at once, and if one kind is quietly dropped the sum lies.
+        self::assertSame(
+            count($reflection['tables']),
+            array_sum($links),
+            'fk + soft + root does not equal the number of executed tables',
+        );
+
+        // Cardinality is only claimed for tables that HAVE a parent.
+        self::assertSame(
+            $links['fk'] + $links['soft'],
+            $cardinality['1:1'] + $cardinality['1:N'],
+            'a table with no parent was given a cardinality, or a parented table was given none',
+        );
+    }
+
+    /**
+     * Every row of the generated table, re-derived here -- parent, cardinality
+     * and link kind together.
+     *
+     * The tallies above are sums, so a mutation that moves one row's cardinality
+     * into the other bucket is invisible to them only if it is perfectly
+     * balanced; compared row by row there is nowhere for it to hide.
+     */
+    public function test_every_graph_row_matches_an_independent_derivation(): void
+    {
+        $derived = $this->derivedRelations();
+        $mismatches = [];
+
+        foreach ($this->claimedRows() as $table => $row) {
+            $expected = $derived[$table] ?? null;
+
+            if ($expected === null) {
+                $mismatches[] = $table.': the graph describes it, no executed table has that name';
+
+                continue;
+            }
+
+            // The graph writes "—" where there is no parent; null and "—" are
+            // the same claim, so normalise before comparing.
+            if (($expected['parent'] ?? '—') !== $row['parent']) {
+                $mismatches[] = $table.': parent is `'.$row['parent'].'` in the graph, `'
+                    .($expected['parent'] ?? '—').'` by reflection';
+            }
+
+            if ($expected['cardinality'] !== $row['cardinality']) {
+                $mismatches[] = $table.': cardinality is `'.$row['cardinality'].'` in the graph, `'
+                    .$expected['cardinality'].'` by reflection';
+            }
+
+            if ($expected['link'] !== $row['link']) {
+                $mismatches[] = $table.': link is `'.$row['link'].'` in the graph, `'
+                    .$expected['link'].'` by reflection';
+            }
+        }
+
+        self::assertSame([], $mismatches, "rows the graph and an independent reflection disagree on:\n".implode("\n", $mismatches));
+    }
+
+    /**
      * Execute every shipped migration and report the tables that resulted.
      *
      * @return list<string>
      */
     private function measuredTables(): array
     {
-        return $this->shippedTables();
+        return $this->reflection()['tables'];
     }
 
     /**
-     * The `tf_*` table count split by whether the table declares any FOREIGN KEY.
-     *
-     * Counted per CONSTRAINT GROUP, not per `PRAGMA foreign_key_list` row: a
-     * composite foreign key emits one row per column, so counting rows counts
-     * columns. Only "has at least one" is asserted here, which is group-invariant
-     * -- the stricter per-group count lives in the generator and is checked by
-     * the byte-identity gate above.
-     *
      * @return array{0: int, 1: int}
      */
     private function measuredForeignKeySplit(): array
@@ -180,12 +338,13 @@ final class RelationGraphIsCurrentTest extends TestCase
         $with = 0;
         $without = 0;
 
-        foreach ($this->shippedTables() as $table) {
+        $reflection = $this->reflection();
+        foreach ($reflection['tables'] as $table) {
             if (! str_starts_with($table, 'tf_')) {
                 continue;
             }
 
-            if ($this->foreignKeyConstraintIds($table) === []) {
+            if ($reflection['foreignKeys'][$table] === []) {
                 $without++;
 
                 continue;
@@ -198,23 +357,25 @@ final class RelationGraphIsCurrentTest extends TestCase
     }
 
     /**
-     * @return array<int, true>
+     * Everything this test measures, taken ONCE per test method.
+     *
+     * Booting the 34 shipped migrations is the expensive part, and every
+     * assertion in this file reads the same immutable schema out of it, so the
+     * snapshot is memoised rather than rebuilt per assertion.
+     *
+     * `foreignKeys` groups `PRAGMA foreign_key_list` rows by constraint `id` --
+     * the pragma emits ONE ROW PER COLUMN of a composite constraint, so an
+     * ungrouped count reports columns. Self-references are kept here and
+     * filtered at the point of use, so the per-table counts stay whole.
+     *
+     * @return array{tables: list<string>, tableSet: array<string, true>, primaryKey: array<string, list<string>>, foreignKeys: array<string, list<array{table: string, from: list<string>, on_delete: string}>>}
      */
-    private function foreignKeyConstraintIds(string $table): array
+    private function reflection(): array
     {
-        $ids = [];
-        foreach ($this->connection()->select("PRAGMA foreign_key_list('".$table."')") as $row) {
-            $ids[(int) $row->id] = true;
+        if ($this->reflection !== null) {
+            return $this->reflection;
         }
 
-        return $ids;
-    }
-
-    /**
-     * @return list<string>
-     */
-    private function shippedTables(): array
-    {
         $files = glob(self::MIGRATION_DIR.'/*.php') ?: [];
         sort($files);
 
@@ -234,7 +395,116 @@ final class RelationGraphIsCurrentTest extends TestCase
             $tables[] = (string) $row->name;
         }
 
-        return $tables;
+        $primaryKey = [];
+        $foreignKeys = [];
+
+        foreach ($tables as $table) {
+            $primaryKey[$table] = [];
+            foreach ($this->connection()->select("PRAGMA table_info('".$table."')") as $column) {
+                if ((int) $column->pk > 0) {
+                    $primaryKey[$table][] = (string) $column->name;
+                }
+            }
+
+            $grouped = [];
+            foreach ($this->connection()->select("PRAGMA foreign_key_list('".$table."')") as $row) {
+                $id = (int) $row->id;
+                $grouped[$id] ??= [
+                    'table' => (string) $row->table,
+                    'from' => [],
+                    'on_delete' => (string) $row->on_delete,
+                ];
+                $grouped[$id]['from'][] = (string) $row->from;
+            }
+            ksort($grouped);
+            $foreignKeys[$table] = array_values($grouped);
+        }
+
+        return $this->reflection = [
+            'tables' => $tables,
+            'tableSet' => array_fill_keys($tables, true),
+            'primaryKey' => $primaryKey,
+            'foreignKeys' => $foreignKeys,
+        ];
+    }
+
+    /**
+     * One parent / cardinality / link per table, derived HERE from the
+     * reflection above rather than read out of the generator.
+     *
+     * The rule, as the generated document states it:
+     *
+     *  - `fk`   a FOREIGN KEY to another table exists. Self-references do not
+     *           count as a parent link. `1:1` when the child's primary key IS
+     *           the constraint's own column set, `1:N` when it is wider.
+     *  - `soft` otherwise: the longest surviving table-name prefix that is a
+     *           table and whose primary key covers this one's. `1:1` on equal
+     *           keys, `1:N` on a strict superset.
+     *  - `root` no parent by either rule.
+     *
+     * This is deliberately a second implementation of a documented convention
+     * rather than a call into the generator: the assertion has to be able to
+     * DISAGREE with the generator, which it cannot do if it shares the code.
+     *
+     * @return array<string, array{parent: ?string, cardinality: string, link: string}>
+     */
+    private function derivedRelations(): array
+    {
+        $reflection = $this->reflection();
+        $derived = [];
+
+        foreach ($reflection['tables'] as $table) {
+            $outbound = array_values(array_filter(
+                $reflection['foreignKeys'][$table],
+                fn (array $foreignKey): bool => $foreignKey['table'] !== $table,
+            ));
+
+            if ($outbound !== []) {
+                $foreignKey = $outbound[0];
+                $own = count($reflection['primaryKey'][$table]) === count($foreignKey['from'])
+                    && array_diff($reflection['primaryKey'][$table], $foreignKey['from']) === [];
+
+                $derived[$table] = [
+                    'parent' => $foreignKey['table'],
+                    'cardinality' => $own ? '1:1' : '1:N',
+                    'link' => 'fk',
+                ];
+
+                continue;
+            }
+
+            $parts = explode('_', $table);
+            $parent = null;
+            for ($i = count($parts) - 1; $i >= 1; $i--) {
+                $candidate = implode('_', array_slice($parts, 0, $i));
+
+                if (! isset($reflection['tableSet'][$candidate])) {
+                    continue;
+                }
+
+                if (array_diff($reflection['primaryKey'][$candidate], $reflection['primaryKey'][$table]) !== []) {
+                    continue;
+                }
+
+                $parent = $candidate;
+
+                break;
+            }
+
+            if ($parent === null) {
+                $derived[$table] = ['parent' => null, 'cardinality' => '—', 'link' => 'root'];
+
+                continue;
+            }
+
+            $derived[$table] = [
+                'parent' => $parent,
+                'cardinality' => $reflection['primaryKey'][$parent] === $reflection['primaryKey'][$table] ? '1:1' : '1:N',
+                'link' => 'soft',
+            ];
+        }
+
+        return $derived;
     }
 
     private function connection(): Connection
@@ -254,6 +524,20 @@ final class RelationGraphIsCurrentTest extends TestCase
      */
     private function claimedTables(): array
     {
+        return array_keys($this->claimedRows());
+    }
+
+    /**
+     * The parent, cardinality and link kind the committed graph claims, per table.
+     *
+     * Read from the machine-generated region only, so prose elsewhere in the
+     * document -- which names tables as examples -- can never satisfy or break
+     * the comparison.
+     *
+     * @return array<string, array{parent: string, cardinality: string, link: string}>
+     */
+    private function claimedRows(): array
+    {
         $doc = $this->graphDocument();
         $begin = strpos($doc, self::GRAPH_BEGIN);
         $end = strpos($doc, self::GRAPH_END);
@@ -266,16 +550,62 @@ final class RelationGraphIsCurrentTest extends TestCase
 
         $region = substr($doc, $begin + strlen(self::GRAPH_BEGIN), $end - $begin - strlen(self::GRAPH_BEGIN));
 
-        // Each row of the generated table is "| n | `table` | ...". Match the
-        // SECOND backticked cell, never the first -- the row number is not one.
-        $tables = [];
+        $rows = [];
         foreach (explode("\n", $region) as $line) {
-            if (preg_match('/^\|\s*\d+\s*\|\s*`([a-z0-9_]+)`\s*\|/', $line, $match) === 1) {
-                $tables[] = $match[1];
+            // "| n | `table` | `parent` | join | 1:1 | `link` | poly | pk |".
+            // Split on the pipe, then take the named cells: position by index so
+            // the backticked `join` column, which itself contains pipes only
+            // never, cannot shift the reading.
+            if (preg_match('/^\|\s*\d+\s*\|\s*`([a-z0-9_]+)`\s*\|(.*)\|\s*$/m', $line, $match) !== 1) {
+                continue;
             }
+
+            $cells = array_map('trim', explode('|', trim($match[2], '|')));
+
+            $rows[$match[1]] = [
+                'parent' => trim($cells[0] ?? '', '` '),
+                'cardinality' => $cells[2] ?? '',
+                'link' => trim($cells[3] ?? '', '` '),
+            ];
         }
 
-        return $tables;
+        if ($rows === []) {
+            throw new RuntimeException('no generated table rows parsed out of '.self::GRAPH_DOC);
+        }
+
+        return $rows;
+    }
+
+    /**
+     * @return array{fk: int, soft: int, root: int}
+     */
+    private function claimedLinkKinds(): array
+    {
+        if (preg_match(
+            '/\| relations by link kind \| fk (\d+) · soft (\d+) · root (\d+) \|/',
+            $this->graphDocument(),
+            $match,
+        ) !== 1) {
+            throw new RuntimeException('no "relations by link kind" row in '.self::GRAPH_DOC);
+        }
+
+        return ['fk' => (int) $match[1], 'soft' => (int) $match[2], 'root' => (int) $match[3]];
+    }
+
+    /**
+     * @return array{one: int, many: int}
+     */
+    private function claimedCardinality(): array
+    {
+        if (preg_match(
+            '/\| relations by cardinality \| 1:1 (\d+) · 1:N (\d+) \|/',
+            $this->graphDocument(),
+            $match,
+        ) !== 1) {
+            throw new RuntimeException('no "relations by cardinality" row in '.self::GRAPH_DOC);
+        }
+
+        return ['one' => (int) $match[1], 'many' => (int) $match[2]];
     }
 
     private function claimedNumber(string $pattern): int

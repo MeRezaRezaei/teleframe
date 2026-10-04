@@ -149,10 +149,10 @@ Telegram sends unix **`int`** timestamps. They are stored as `INTEGER` (native `
   - **Correction (2026-10-02).** This rule previously read *"**Parent PK:** `(account_id, id)` where `id` = the Telegram natural id"* with no scoping condition, and the spec's own `### tf_messages` table listed `peer_id` (`peer_type TINYINT + peer_id BIGINT`) as a **base column** — a column that is part of the entity's identity yet absent from its key. That inconsistency is what the rule above now names explicitly.
   - **Why peer-scoped, measured not assumed:** Telegram numbers messages PER CHAT, as dense per-dialog sequences from 1. On the operator's live account, 136 dialogs hold a message with `id=1`, 135 with `id=5`, 135 with `id=100`; `sum(top_message)` across those 136 dialogs is 204,138,975 messages while `max(top_message)` is only 38,826,515 — so only that many `(account_id, id)` key slots exist, and **165,312,562 messages (80.98%) would overwrite one another.** The wire agrees: `messages.getHistory#4423e6c5` takes a MANDATORY `peer:InputPeer` and an `offset_id` that is a *peer-relative* cursor (`api_full.tl:2432`), and `message#7600b9d3` carries `id:int` AND `peer_id:Peer` in the same constructor. A message cannot be addressed without its peer; if ids were globally unique, `peer:` would be decoration.
   - **The failure this caused was silent**, which is why it survived: the write path upserts, so the second chat's message replaced the first's with no SQLSTATE, no migrate-time signal and no startup signal.
-- **Child PK:** `(account_id, <parent key>...)` (+ `position` for vectors). A child row cannot exist without its parent row — enforced by `FOREIGN KEY`.
+- **Child PK:** `(account_id, <parent key>...)` (+ `position` for vectors). A child row cannot exist without its parent row — enforced by `FOREIGN KEY`. **CORRECTION (2026-10-02): that enforcement claim is FALSE as shipped for 213 of the 266 `tf_*` tables — §7a states the MEASURED enforcement posture (54 constraints, on 53 tables); read that, not this line, for what the database guarantees.**
   - **A child key must be at least as specific as its parent's.** "1:1" and "1:N" describe cardinality, not identity: a child is a FACT ABOUT one message, and once the parent's identity is four columns, "the `from_id` of message 5" is ambiguous — there is one in every dialog. For vectors, `position` disambiguates elements *within one message*, i.e. within one full parent key, so it is necessary and **not** sufficient.
 - Secondary unique index `(account_id, id)` reversed is unnecessary — the PK already covers it. Add `(id, account_id)` index only for cross-account lookups. Default: none, keep it lean.
-- `FOREIGN KEY` constraints — **CORRECTION (2026-10-02): the "on, enforced" guarantee below was FALSE when written and is replaced by §7a, which states the MEASURED enforcement posture of the shipped DDL: **54** constraints across **266** `tf_*` tables, of which **213** tables carry none at all. The rule the design INTENDED is recorded there as an intention, not as a fact about the schema.
+- `FOREIGN KEY` constraints — **CORRECTION (2026-10-02): the "on, enforced" guarantee as originally written here was FALSE and is replaced by §7a, which states the MEASURED enforcement posture of the shipped DDL: **54** constraints declared by **53** of the **266** `tf_*` tables, the other **213** carrying none at all. The rule the design INTENDED is recorded there as an intention, not as a fact about the schema.
 
 ## 8. File & bytes layer — files in storage, never in DB
 
@@ -1077,17 +1077,26 @@ emitted `CREATE TABLE` text in `sqlite_master` — a different code path from `P
 
 ### So: which relations are enforced in the database, and which only in application code?
 
-**Enforced by the database — 54 of 266 `tf_*` tables' constraints, on 53 tables.**
+**Enforced by the database — 54 of the 55 constraints, declared by 53 `tf_*` tables.**
 
-| child → parent | columns | `ON DELETE` | source |
+The 55 grouped constraints as a **DISJOINT partition that adds up** (measured by
+`bin/generate-relation-graph.php`; "vertical" = the child's name is the parent's name plus a suffix):
+
+| partition | count | `ON DELETE` | children |
 |---|---|---|---|
-| `tf_channel_participants` → `tf_channels` | `account_id, channel_id` | `RESTRICT` | `2026_09_14_299999_create_tf_foreign_keys.php` |
-| `tf_messages_reply_markup_rows_buttons` → `tf_messages_reply_markup_rows` | `account_id, peer_type, peer_id, id, parent_position` | `CASCADE` | same |
-| `telegram_accounts` → `telegram_apps` | `app_id` | `SET NULL` | `2026_09_09_000201_create_telegram_accounts_table.php:25` |
-| 6 `tf_*` tables → `telegram_accounts` | `account_id` | `CASCADE` | across the dial |
-| 45 child → own-parent constraints | composite | `CASCADE` | across the dial |
+| vertical (child → its own parent) | 45 | `CASCADE` ×45 | 45 distinct child tables |
+| → `telegram_accounts` | 6 | `CASCADE` ×6 | `tf_updates`, `tf_update_routing`, `tf_update_state`, `tf_channel_updates`, `tf_channel_participants`, `tf_update_differences` |
+| → `tf_store_buckets` | 2 | `CASCADE` ×2 | `tf_store_media`, `tf_store_objects` |
+| → `tf_channels` | 1 | `RESTRICT` | `tf_channel_participants` |
+| → `telegram_apps` | 1 | `SET NULL` | `telegram_accounts` |
+| **total** | **55** | 53 `CASCADE` / 1 `RESTRICT` / 1 `SET NULL` | |
 
-**53 of the 55 constraints are `CASCADE`, 1 is `RESTRICT`, 1 is `SET NULL`.**
+54 of the 55 are declared by `tf_*` tables on 53 of them; the 55th is
+`telegram_accounts.app_id → telegram_apps`. Two of the rows above name the SAME child
+(`tf_channel_participants`, which carries two constraints), which is why a table row and a
+constraint count are different things — the per-table graph
+[`mirror-relation-graph.md`](../../../docs/schema/mirror-relation-graph.md) shows only the first
+of a table's constraints, and says so in its own "Honest limits".
 
 By the child-name-prefix test, **45 of the 55** are "vertical" — the child's name is the parent's
 name plus a suffix — and **all 45 of those are `CASCADE`**. The **10** that are not: 6 point at
