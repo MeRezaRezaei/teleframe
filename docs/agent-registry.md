@@ -183,3 +183,65 @@ So: the **265 tenant FKs (`7dd07b4a`) and the regenerated relation graph (`45b2d
 this suite ran, which is exactly why 10 cases are FK-red; the endpoint inventory, the backfill work and the Phase 4 RED
 gate all landed **after** the run and are **not** reflected in these 26. **This table is a snapshot against a moving
 tree — a re-run will not reproduce it exactly.**
+| `phone-bunny` | L1 | Phase 4 Task 4.2 (single-parent constraints, family by family) | `phone-teleframe-recovery` | src/Laravel/Migrations/2026_10_04_0008*_*.php + tests/Schema/Mirror/* + both dial pins + graph regen | 2026-10-04T19:20:33Z | running |
+| mysql-track-closeout | L1 | PLAN 2026-10-04-endpoint-coverage-and-mysql-truth — Phase 1 closeout (MySQL truth track) | L0 orchestrator | tests/MySql/** (MySqlTestCase, CuratedDialMigratesOnMysqlTest, ForeignKeysAreEnforcedOnMysqlTest), .gitlab-ci.yml mysql-tests job, .brain/decisions/ new decision | 2026-10-04T21:22:15+02:00 | running |
+| `endp-coverage-3.1` | L1 | Task 3.1 (SQLite per-endpoint insertability) | orchestrator | tests/Ingest/EveryClassifiedEndpointIngestsTest.php + tests/Ingest/Concerns/HasEndpointFixtures.php | 2026-10-04T19:23:52Z | running |
+| `phoneframe` (L1 task4.2-tf_messages) | L1 | Task 4.2 single-parent constraints | orchestrator (L0) | src/Laravel/Migrations/2026_10_04_000800_add_tf_messages_family_foreign_keys.php | 2026-10-04T21:26:13+02:00 | running |
+| `l2-commit-endpoint-fixtures` | L2 | commit | teleframe-orchestrator | tests/Ingest/{Concerns/HasEndpointFixtures.php,EveryClassifiedEndpointIngestsTest.php} | 2026-10-04T21:28:04+02:00 | running |
+| `mysql-control-half-L1` | L1 | Phase 1 finish: MySQL control-half suite + verify-vs-registration judgement | orchestrator (L0) | tests/MySql/ForeignKeysAreEnforcedOnMysqlTest.php + .brain/decisions/D-017* | 2026-10-04T19:33:00Z | running |
+| `tf_messages-verify-L1` | L1 | Task 4.2 tf_messages family: verify + commit prior lane residue | orchestrator (L0) | src/Laravel/Migrations/2026_10_04_000800_add_tf_messages_family_foreign_keys.php + tests/Schema/Mirror/<family> + 2 pin tests + graph | 2026-10-04T21:38:02+02:00 | running |
+| `mysql-dial-once-per-class-L1` | L1 | Phase 1 fix: migrate-dial ONCE per class in tests/MySql/MySqlTestCase.php | orchestrator (L0) | tests/MySql/MySqlTestCase.php | 2026-10-04T22:03:32+02:00 | running |
+| `tf_messages-audit-commit-L1` | L1 | Task 4.2 tf_messages family: audit+verify+COMMIT residue (replaces silent `tf_messages-verify-L1`) | orchestrator (L0) | src/Laravel/Migrations/2026_10_04_000800_add_tf_messages_family_foreign_keys.php + tests/Schema/Mirror/<family> + 2 pin tests + graph | 2026-10-04T22:04:39+02:00 | running |
+| `L3-fixtures-r3` | L3 | verify vacuous fixtures | l2-truthfulness-audit | /tmp/l3-fixtures-report.md | 2026-10-04T22:07:59+02:00 | running |
+| `L3-scanners-r3` | L3 | verify bin scanners | l2-truthfulness-audit | /tmp/l3-scanners-report.md | 2026-10-04T22:08:08+02:00 | running |
+| `task-2.2-impl` (resumed-2) | L1 | VERIFY | controller | NF5 Task 2.2 final gate verification at HEAD | 2026-10-04T20:09:43Z | running |
+| `B-residue-reconcile` | level L1 | rung verify | parent teleframe-L0 | artifact MirrorFactWriter/MirrorTableResolver + tests/Backfill/** + tests/Schema/Mirror/{FabricatedMediaKey,RejectedRowCostsOneRow} + tests/MySql/Backfill* | start 2026-10-04T22:13:41+02:00 | first-action 2026-10-04T22:13:41+02:00 | running
+| `A-pins-000800` | L1 | execute | teleframe-L0 | 2026_10_04_000800 migration + 2 pins + mirror-relation-graph.md | 2026-10-04T22:13:44+02:00 | running |
+
+#### WAVE 1 — endpoint coverage & MySQL truth, 11 parallel L1 lanes (2026-10-04, orchestrator `teleframe-L0`)
+
+Baseline re-measured before dispatch, tree at `2a9792e8`, **43 commits unpushed**. The plan's
+stated baseline (`6ff6f1c7`) is stale by ~14 commits; Phases 0, 1, 2, 4.1 and 5 are already
+committed. Measured facts this wave was sized by:
+
+| measure | value | command |
+|---|---:|---|
+| migration files on disk | **42** | `ls src/Laravel/Migrations/*.php \| wc -l` |
+| `CURATED_DIAL_COUNT` pin | **41** | `tests/Schema/MySqlDialPortabilityTest.php:289` |
+| `assertLessThanOrEqual` pin | **41** | `tests/Schema/ShipDialGoldenTest.php:273` |
+| `tests/MySql/` files | 5 | `ls tests/MySql/` |
+| `mysql-tests` job in CI | present | `grep -n mysql-tests .gitlab-ci.yml` → 395 |
+| `update*` ctors classified | **175** | `EndpointCoverage::classify(...)->endpoints()` |
+| of which `root-fact` | **0** | `docs/schema/endpoint-coverage.md` counts table |
+| of which `nested-source` | **0** | idem |
+| of which `unmodelled` | **175** | idem |
+| endpoint fixtures present | **4** | `tests/Ingest/Concerns/HasEndpointFixtures.php` |
+
+**The tree is RED at dispatch**: 42 migrations on disk against pins of 41, and the generated
+relation graph is stale because migration 42 is untracked (D-012). That is lane A's goal.
+
+**The headline finding**: with `root-fact = 0` and `nested-source = 0`, the mirror currently
+models **zero** of the 175 update endpoints as a real row — every one lands in `tf_updates` only.
+Lanes E and G are measuring whether that is a modelling gap or a classification bug; the answer
+sizes the next wave.
+
+| lane | level | goal | artifact |
+|---|---|---|---|
+| A-pins-000800 | L1 | land migration 000800, move BOTH pins 41→42, regenerate graph from a clean tree | migration + 2 pins + `mirror-relation-graph.md` |
+| B-residue-reconcile | L1 | audit, verify and commit the residue of 9 interrupted lanes | `MirrorFactWriter`/`MirrorTableResolver`, `tests/Backfill/**`, 2 `tests/Schema/Mirror/*`, 1 `tests/MySql/*` |
+| C-mysql-endpoint-lane | L1 | Phase 3.2 — endpoint insertability proven on real MySQL 8.4 | `tests/MySql/EveryClassifiedEndpointIngestsOnMysqlTest.php` |
+| D-fixture-aggregator | L1 | turn the 4-fixture map into a derived, extensible harness + completeness gate | `HasEndpointFixtures.php`, `EndpointFixtures/**`, `EveryEndpointHasAFixtureTest.php` |
+| F-S | L1 | 33 payloads | `EndpointFixtures/GroupS.php` |
+| F-BAI | L1 | 25 payloads | `EndpointFixtures/GroupBAI.php` |
+| F-CJ | L1 | 22 payloads | `EndpointFixtures/GroupCJ.php` |
+| F-PR | L1 | 32 payloads | `EndpointFixtures/GroupPR.php` |
+| F-DM | L1 | 21 payloads | `EndpointFixtures/GroupDM.php` |
+| F-NGE | L1 | 23 payloads | `EndpointFixtures/GroupNGE.php` |
+| F-UTFQLW | L1 | 19 payloads | `EndpointFixtures/GroupUTFQLW.php` |
+| E-coverage-reality | L1 | measure the real endpoint-modelling state; ranked backlog | `docs/superpowers/specs/2026-10-04-endpoint-modelling-backlog.md` |
+| G-fk-family-enumeration | L1 | measured FK work-list, grouped into families | `docs/superpowers/plans/2026-10-04-fk-family-worklist.md` |
+
+F-group totals: 33+25+22+32+21+23+19 = **175**, matching the measured classified total exactly.
+Collision analysis: fixture lanes each own ONE new file with disjoint letter ranges and prefixed
+helpers, so they are write-collision-free; only lane D owns the aggregator and only lane A owns
+the pins, the migrations and the graph.
