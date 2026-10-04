@@ -38,15 +38,15 @@ use Throwable;
  * fetches, and the route-dedup key would collapse distinct pages with
  * identical shapes.
  *
- * MEASURED 2026-10-02, CORRECTED 2026-10-03 — THIS PARAGRAPH HAS BEEN WRONG
- * TWICE. It first claimed the write-path "keys messages peer-scoped (account_id,
- * peer_type, peer_id, id)", FALSE of the code; the correction then claimed
- * `writeMessage()` upserts on `['account_id','id']` against a DDL declaring
- * `primary(['account_id','id'])` (200010:211), FALSE of the DDL — the dial was
- * widened on 2026-10-03. Both are true now, but only on a FRESHLY CREATED table:
- * an existing database keeps the old key, so the defect is deferred there and
- * not fixed. See the migration's OPERATOR NOTE for the rebuild step, and
- * UpdateIngestor:395-403 for why a per-chat key is the only correct one.
+ * MEASURED 2026-10-02, CORRECTED 2026-10-03 and AGAIN 2026-10-04 — WRONG THREE
+ * TIMES NOW: a peer-scoped write key (FALSE of the code); then
+ * `writeMessage()` upserting on `['account_id','id']` against
+ * `primary(['account_id','id'])` (200010:211) (also FALSE of the DDL, widened
+ * 2026-10-03); then the defect being merely "deferred" on an existing DB.
+ * Correct now: the key IS peer-scoped, but only on a FRESHLY CREATED table.
+ * On an older DB the peer columns are ABSENT, so the mirror STOPS WRITING
+ * LOUDLY — `UpdateIngestor:409`, SQLSTATE 42703 (MEASURED 2026-10-04); the
+ * rebuild is still REQUIRED. See the OPERATOR NOTE and UpdateIngestor:395-403.
  *
  * So a multi-peer crawl COLLIDES: measured against this account's 103 real
  * dialogs, a full crawl would address 204,138,975 messages into at most

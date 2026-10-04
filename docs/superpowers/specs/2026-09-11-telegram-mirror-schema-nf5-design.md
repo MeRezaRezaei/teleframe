@@ -1142,23 +1142,30 @@ never-analysed concession as still open.
 **This section measures the shipped DDL. An operator reading it against their OWN database would
 be misled, so the gap is stated here rather than left to be discovered after a rebuild was skipped.**
 
-1. **The widening does not alter an existing table.** No `Schema::table('tf_messages', …)` exists
-   anywhere in the dial. There is no ALTER, no backfill migration, and no automated rebuild step.
-   On a database the dial has already been applied to, `tf_messages` **keeps** its old
-   `(account_id, id)` primary key, and the 80.98% silent-overwrite rate measured above **continues**
-   until the table is dropped and re-ingested.
-2. **An in-place widen is impossible as declared.** `peer_type`/`peer_id` are `NOT NULL` with no
+1. **The widening does not alter an existing table.** No ALTER adds the peer columns to `tf_messages`
+   — the dial does carry 19 other `Schema::table(...)` sites (8 foreign-key additions in `299999`,
+   plus ALTERs on `tf_store_buckets`, `telegram_accounts` and `tl_user_bindings`), but none on
+   `tf_messages`. There is no backfill migration and no automated rebuild step.
+2. **What the operator actually sees is a LOUD failure, not a silent one — MEASURED 2026-10-04.**
+   An earlier version of this point claimed the 80.98% silent-overwrite rate simply **continues**,
+   unchanged, until a rebuild. That was **FALSE**. On a database the dial was applied to *before* the
+   widening, `tf_messages` has no `peer_type`/`peer_id` columns **at all**, so `UpdateIngestor:409`'s
+   `updateOrInsert` on `['account_id','peer_type','peer_id','id']` raises Postgres `SQLSTATE 42703 …
+   column "peer_type" does not exist` on the existence probe — before any write lands, and with the
+   pre-existing row left intact. `SafeDelete` (`:194-220`) and the search index fail identically.
+   The mirror is **stopped**, loudly; it is not silently corrupting.
+3. **An in-place widen is impossible as declared.** `peer_type`/`peer_id` are `NOT NULL` with no
    default, so an ALTER adding them to a populated table has no legal value for the rows already
    there. This is the same reasoning that put the loud failure ahead of a `0` default.
-3. **A full-history re-backfill is therefore REQUIRED.** Drop the mirror tables and re-ingest from
+4. **A full-history re-backfill is therefore still REQUIRED.** Drop the mirror tables and re-ingest from
    the wire. Nothing in this package performs that step and it must not be automated — it is
    operator-only, and `teleframe:backfill` is the command that does the re-ingest half.
-4. **The rows that already collided are UNRECOVERABLE.** `UpdateIngestor::writeMessage()` upserts,
+5. **The rows that already collided are UNRECOVERABLE.** `UpdateIngestor::writeMessage()` upserts,
    so the overwrite already happened; the first message's body, date and flags were REPLACED and
    nothing in the database records which rows were destroyed. Re-ingesting restores what the wire
    can still deliver, not what was overwritten.
 
-The same four facts, in the same substance, are recorded in the migration's own docblock
+The same five facts, in the same substance, are recorded in the migration's own docblock
 (`2026_09_14_200010_create_tf_messages_tables.php`, "OPERATOR NOTE") and in the generated graph's
 "Honest limits" (`docs/schema/mirror-relation-graph.md`). The graph is regenerated from the DDL,
 so it cannot carry this note silently out of date — but it also cannot know a live database, which

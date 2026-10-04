@@ -11,7 +11,7 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TfChildModel;
 /**
  * The service-message twin of TfMessageSavedPeerId.
  *
- * `tf_messages_service_saved_peer_id` (2026_09_14_200010:755, PK at :752)
+ * `tf_messages_service_saved_peer_id` (2026_09_14_200010:755, PK at :766)
  * declares the same four columns and the same
  * (account_id, peer_type, peer_id, id) primary key as
  * `tf_messages_saved_peer_id` (2026_09_14_200010:268), so it is the same shape

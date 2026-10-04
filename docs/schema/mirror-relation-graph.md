@@ -775,16 +775,27 @@ attribute of the row, not a different kind of parent link.
 - **No row-level data.** No row counts, so the practical cost of a `soft` orphan window is unquantified.
 - **THE PEER-SCOPED KEY WIDENING IS `Schema::create`-ONLY. IT DOES NOT ALTER AN EXISTING TABLE.**
   The rows above show the primary keys as the shipped DDL DECLARES them, which is what a
-  freshly-created database gets. Nothing in this document, in the diff, or in any migration
-  widens a table that already exists: there is no `Schema::table('tf_messages', …)`
-  anywhere in the dial, no ALTER, no backfill migration, and no automated rebuild step. On
-  the operator's POPULATED database `tf_messages` therefore KEEPS its old `(account_id, id)`
-  primary key, and the graph rows for it are aspirational there, not descriptive.
+  freshly-created database gets. NO ALTER adds the peer columns to `tf_messages` — the dial
+  does carry 19 other `Schema::table(...)` sites (8 foreign-key additions in
+  `2026_09_14_299999`, plus ALTERs on `tf_store_buckets`, `telegram_accounts` and
+  `tl_user_bindings`), but none of them touch `tf_messages`. There is also no backfill
+  migration and no automated rebuild step.
+  On a database the dial was applied to BEFORE the widening, `tf_messages` keeps its old
+  `(account_id, id)` primary key AND has no `peer_type`/`peer_id` columns at all, so the
+  graph rows for it are aspirational there, not descriptive.
+  **WHAT THE OPERATOR ACTUALLY SEES — MEASURED 2026-10-04 (a previous version of this
+  section wrongly said the 80.98% silent-overwrite rate simply "continues, unchanged"):**
+  the mirror does NOT keep overwriting silently. It STOPS WRITING, LOUDLY.
+  `UpdateIngestor:409`'s `updateOrInsert` on `['account_id','peer_type','peer_id',
+  'id']` raises Postgres `SQLSTATE 42703 … column "peer_type" does not exist` on the
+  existence probe, before any write lands and with the pre-existing row left intact;
+  `SafeDelete` (`:194-220`) and the search index fail the same way.
   An in-place widen is not merely omitted, it is IMPOSSIBLE as declared: `peer_type` and
   `peer_id` are `NOT NULL` with no default, so an ALTER adding them to a populated table has
-  no legal value for the rows already there. A full-history RE-BACKFILL is therefore
+  no legal value for the rows already there. A full-history RE-BACKFILL is therefore still
   REQUIRED — drop the mirror tables and re-ingest from the wire.
   And the rows that already collided under `(account_id, id)` are **UNRECOVERABLE**: the
   mirror upserts, so the overwrite already happened and nothing in the database records
-  which rows it destroyed. Until the rebuild runs, the measured 80.98% silent-overwrite
-  rate on that database is unchanged by this dial.
+  which rows it destroyed. The rebuild is required either way; only the failure MODE was
+  wrong above, and it was wrong in the direction that would send an operator hunting
+  silent corruption instead of diagnosing a stopped mirror.
