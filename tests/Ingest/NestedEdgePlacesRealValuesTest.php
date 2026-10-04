@@ -440,7 +440,53 @@ final class NestedEdgePlacesRealValuesTest extends TestCase
             );
         }
 
-        // The control, so the assertion above cannot pass for the wrong reason:
+        // `tf_admin_log_events` is excused in
+        // EveryCataloguedTableIsReachableTest::UNREACHABLE for a DIFFERENT
+        // mechanism — a MISSING SCOPE rather than a synthetic id — so it gets its
+        // own assertion rather than a strained entry in the loop above. It needs
+        // the pin MORE than the other two do, not less, and this is why:
+        //
+        //   * the edge it must not declare, `channels.adminLogResults.events`,
+        //     VALIDATES and WALKS (measured: 1 fact), so unlike the two tables
+        //     above nothing about the scheme makes the edge illegal;
+        //   * `MirrorResultPolicy.php:80-84` names the exact failure — "the
+        //     moment somebody adds that edge, this list goes from safe to
+        //     actively wrong with no other signal firing" — because
+        //     `channels.getAdminLog` is DELIBERATELY absent from
+        //     `MirrorResultPolicy::DEFAULT_METHODS` and the structural reason
+        //     (`channelAdminLogEvent#1fad68cd`, api_full.tl:1116, carries no
+        //     chat id, channel id or peer; the channel lives on the METHOD's
+        //     `channel:InputChannel` parameter, so the shipped
+        //     `primary(['account_id', 'id'])` would collide across every
+        //     channel this account administers) lives in prose that no
+        //     assertion reads.
+        //
+        // Without the assertion below, adding that edge is a silent green build:
+        // the method stays refused, so no row ever lands, so nothing fails — and
+        // the table keeps its "unreachable" label while the catalog now claims
+        // to reach it. Excusing a table in writing is only meaningful if adding
+        // the thing the excuse forbids turns the suite RED, which is what this
+        // pins.
+        self::assertNull(
+            $catalog->table('tf_admin_log_events')->sources,
+            'tf_admin_log_events must declare NO edge — it is UNREACHABLE BY POLICY, and '
+            .'channels.adminLogResults.events VALIDATES and WALKS (measured: 1 fact), so nothing '
+            .'in the scheme forbids declaring it. Its scope is what is missing: '
+            .'channelAdminLogEvent#1fad68cd (api_full.tl:1116) is `id:long date:int user_id:long '
+            .'action:ChannelAdminLogEventAction` — no chat id, no channel id, no peer — and its '
+            .'container channels.adminLogResults#ed8af74d names none either; the channel lives on '
+            .'the RPC method\'s `channel:InputChannel` parameter, so the shipped '
+            .'primary([\'account_id\', \'id\']) would collide across every channel this account '
+            .'administers. channels.getAdminLog is deliberately absent from '
+            .'MirrorResultPolicy::DEFAULT_METHODS and that exclusion is pinned by '
+            .'tests/Schema/MirrorScopedKeyCorrectnessTest::test_the_admin_log_method_is_not_admitted. '
+            .'MirrorResultPolicy.php:83 names the danger this assertion exists for: "the moment '
+            .'somebody adds that edge, this list goes from safe to actively wrong with no other '
+            .'signal firing". The fix is a resolver threading the RPC chat parameter into the key '
+            .'— not an edge.',
+        );
+
+        // The control, so the assertions above cannot pass for the wrong reason:
         // the payload's DEEPEST carrier does place, on the very same walk.
         $db = $this->shipped();
         $this->ingest($db, $this->payloadWithTodo());
@@ -684,7 +730,13 @@ final class NestedEdgePlacesRealValuesTest extends TestCase
         return [
             '_' => 'messages.savedReactionTags',
             'tags' => [[
-                '_' => 'savedReactionTag', 'id' => 9011, 'title' => 'Thumbs',
+                // Byte-shaped: `savedReactionTag#cb6ff828 flags:# reaction:Reaction
+                // title:flags.0?string count:int` (api_full.tl:1814) carries NO
+                // `id`. Fabricating one would let a future edge on
+                // `messages.savedReactionTags.tags` land a row for the wrong
+                // reason — the whole point of excusing this table is that
+                // nothing carries the id its key names.
+                '_' => 'savedReactionTag', 'title' => 'Thumbs',
                 'reaction' => ['_' => 'reactionEmoji', 'emoticon' => "\xF0\x9F\x91\x8D"], 'count' => 3,
             ]],
         ];

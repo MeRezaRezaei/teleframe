@@ -301,7 +301,12 @@ final class EveryCataloguedTableIsReachableTest extends TestCase
         ],
         'messages.getSavedReactionTags' => [
             '_' => 'messages.savedReactionTags',
-            'tags' => [['_' => 'savedReactionTag', 'id' => 9011, 'title' => 'Thumbs',
+            // Byte-shaped: `savedReactionTag#cb6ff828 flags:# reaction:Reaction
+            // title:flags.0?string count:int` (api_full.tl:1814) carries NO `id`.
+            // A fabricated `id` here would contradict the excuse this table is
+            // excused for in UNREACHABLE below, and would let a future edge on
+            // `messages.savedReactionTags.tags` land a row for the WRONG reason.
+            'tags' => [['_' => 'savedReactionTag', 'title' => 'Thumbs',
                 'reaction' => ['_' => 'reactionEmoji', 'emoticon' => "\xF0\x9F\x91\x8D"], 'count' => 3]],
         ],
     ];
