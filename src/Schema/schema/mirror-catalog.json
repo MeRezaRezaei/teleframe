@@ -957,12 +957,17 @@
   "keyFrom": {
     "message_action_id": "id"
   },
+  "scoped_by": [
+   "peer_type",
+   "peer_id"
+  ],
   "sources": [
    {
     "ctor": "messageService",
     "field": "action",
     "context": [
-     "id"
+     "id",
+     "peer_id"
     ]
    }
   ],
@@ -974,6 +979,10 @@
    [
     "users",
     "1:N child"
+   ],
+   [
+    "peer_id",
+    "peer_type TINYINT + peer_id BIGINT"
    ]
   ],
   "bools": [],

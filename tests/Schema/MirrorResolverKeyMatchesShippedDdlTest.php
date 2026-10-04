@@ -287,18 +287,20 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
                 continue;
             }
 
-            // See SCOPE_AWAITING_MIGRATION. The set is EMPTY today: nothing in
-            // the shipped catalog declares `scoped_by`, so this skip currently
-            // matches nothing and the comparison below is unconditional. That
-            // is the honest state, not an omission — the declaration was tried
-            // and reverted in round 1 as a proven regression. A name belongs
-            // here only because the ENCLOSING-scope declaration is correct on
-            // the resolver side while the migration lags: a table's children's
-            // columns and PRIMARY KEYS are Task 2.2's to add, atomically with
-            // the parent that `makeChildPkCols()` would widen. Naming the
-            // table is what keeps that divergence VISIBLE instead of silent —
-            // an unnamed divergence would just be a red test and a revert. The
-            // set is asserted in full below so it cannot quietly grow.
+            // See SCOPE_AWAITING_MIGRATION. The set is EMPTY today: every
+            // `scoped_by` the shipped catalog declares is now honoured by the
+            // migration that declares the table (`tf_message_medias` and
+            // `tf_message_actions` are the two, both fixed 2026-10-04), so this
+            // skip currently matches nothing and the comparison below is
+            // unconditional. That is the honest state, not an omission. A name
+            // belongs here ONLY while the ENCLOSING-scope declaration is correct
+            // on the resolver side while the migration lags: a table's
+            // children's columns and PRIMARY KEYS are Task 2.2's to add,
+            // atomically with the parent that `makeChildPkCols()` would widen.
+            // Naming the table is what keeps that divergence VISIBLE instead of
+            // silent — an unnamed divergence would just be a red test and a
+            // revert. The set is asserted in full below so it cannot quietly
+            // grow.
             if (in_array($table->tfName, self::SCOPE_AWAITING_MIGRATION, true)) {
                 continue;
             }
@@ -614,6 +616,41 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
      *
      * The catalog is the SHIPPED file, untouched — the point is that what ships
      * places, not that a hand-built catalog would.
+     *
+     * ## WHY `context` IS `["id", "peer_id"]` AND NOT `["id"]` (2026-10-04)
+     *
+     * This assertion used to pin `['id']`, and it was RIGHT about the mechanism
+     * and WRONG about the key. `id` is still the overlay that supplies
+     * `message_action_id` — the 67-constructor claim above is untouched — but
+     * `id` is not an identity.
+     *
+     * `messageService#7a800e0a` (`src/Schema/schema/sources/api_full.tl:122`)
+     * carries `id:int` AND `peer_id:Peer`, and Telegram numbers `id` PER CHAT.
+     * So the shipped key `(account_id, message_action_id)` was never unique on a
+     * real account: the same message number in two dialogs is the second row of
+     * the SAME key, and it REPLACES the first. Measured by reverting the fix and
+     * writing the shipped path twice — the second insert reports
+     * `inserted=1`, `fkClues=[]`, zero error, and the first row's `title` is
+     * gone. A silent overwrite with no clue is the worst failure shape this
+     * store has: there is nothing to alert on and nothing to retry.
+     *
+     * So the key became the enclosing message's COORDINATE
+     * `(account_id, peer_type, peer_id, message_action_id)`
+     * (`2026_09_29_000100_create_tf_mirror_gap_tables.php:210`), which is the
+     * same identity `tf_messages` and `tf_message_medias` already carry, and the
+     * overlay grew to carry both halves. `peer_id` is in `context` rather than
+     * derived from `keyFrom` because `context` is the ONLY mechanism that puts
+     * the peer's VALUE into the fact payload: measured, widening the DDL
+     * without it yields `inserted=0` and `row cannot cover its primary key
+     * (account_id, peer_type, peer_id, message_action_id) — uncovered key
+     * columns: peer_type, peer_id`. That is a LOUDER total loss than the silent
+     * overwrite it replaced, and it is why the two halves move together.
+     *
+     * The assertion is not weakened and the overlay is not optional — the
+     * declaration and the executed key are still required to agree, which is
+     * what `test_every_catalog_table_ships_the_key_the_resolver_writes` checks
+     * for every catalogue table. What changed is the VALUE, because the defect
+     * was in the value.
      */
     public function test_a_context_overlaid_key_places_with_no_clue_at_all(): void
     {
@@ -625,7 +662,14 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
         self::assertCount(1, $sources, 'the shipped edge is one: messageService.action');
         self::assertSame('messageService', $sources[0]['ctor'] ?? null);
         self::assertSame('action', $sources[0]['field'] ?? null);
-        self::assertSame(['id'], $sources[0]['context'] ?? null, 'the overlay supplies the enclosing message id');
+        self::assertSame(
+            ['id', 'peer_id'],
+            $sources[0]['context'] ?? null,
+            'the overlay supplies BOTH halves of the key that IS the primary key: `id` fills '
+            .'message_action_id, `peer_id` fills the peer pair fillPeerHalf() reads. `id` ALONE is '
+            .'not an identity — `messageService#7a800e0a` (api_full.tl:122) numbers `id:int` PER CHAT '
+            .'and carries `peer_id:Peer` alongside it',
+        );
 
         $db = $this->shippedSchema(
             self::PACKAGE_ROOT.'/src/Laravel/Migrations/2026_09_29_000100_create_tf_mirror_gap_tables.php',

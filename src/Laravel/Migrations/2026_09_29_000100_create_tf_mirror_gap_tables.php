@@ -201,20 +201,24 @@ return new class extends Migration
 
         Schema::create('tf_message_actions', function (Blueprint $table) {
             $table->unsignedBigInteger('account_id');
+            $table->tinyInteger('peer_type');
+            $table->bigInteger('peer_id');
             $table->bigInteger('message_action_id');
             $table->text('constructor');
             $table->text('title')->default(DB::raw("('')"));
 
-            $table->primary(['account_id', 'message_action_id']);
+            $table->primary(['account_id', 'peer_type', 'peer_id', 'message_action_id']);
         });
 
         Schema::create('tf_message_actions_users', function (Blueprint $table) {
             $table->unsignedBigInteger('account_id');
+            $table->tinyInteger('peer_type');
+            $table->bigInteger('peer_id');
             $table->bigInteger('message_action_id');
             $table->integer('position');
             $table->bigInteger('value')->default(0);
 
-            $table->primary(['account_id', 'message_action_id', 'position']);
+            $table->primary(['account_id', 'peer_type', 'peer_id', 'message_action_id', 'position']);
         });
 
         Schema::create('tf_dialog_filters', function (Blueprint $table) {
