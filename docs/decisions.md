@@ -144,3 +144,48 @@ The operator wants no NULL FK after a full history. But `telegram_accounts.app_i
 
 - If some ingest path *depends* on writing orphans — e.g. a deliberate two-phase writer that lands a child before its parent and repairs later. Measured: it does not; the 175-endpoint sweep produced zero, and re-delivery alone converges. But if a future path does, the assertion will say so loudly rather than silently permitting it.
 - If `foreign_key_constraints => true` turns out to break a legitimate deferred-FK workflow (the repo has a `DeferredFkTest` and a "legacy-track philosophy" for polymorphic peers). The polymorphic peer pair cannot be FK'd at all — one composite FK cannot branch on a type int — which is why `MirrorFactWriter` catches rather than raises. That catch stays; this decision only makes sure the *rest* of the schema is genuinely enforced around it.
+
+## D-023 — The shipped dial could not migrate on MySQL AT ALL; integer WIDTH is as binding as signedness
+
+**Date:** 2026-10-05 · **Lane:** `MYSQL-ONE` measured it, `WP-3780` fixes it
+
+### The finding
+
+The first `tests/MySql` run that ever reached a migrated schema errored on **every** test:
+
+```
+PDOException: SQLSTATE[HY000]: General error: 3780 Referencing column 'id' and
+referenced column 'id' in foreign key constraint
+'tf_wallpapers_settings_udiff_parent_fk' are incompatible.
+Driver code 3780 ($e->errorInfo[1]).
+```
+
+`2026_09_29_000100_create_tf_mirror_gap_tables.php` declares, **15 lines apart in the same shipped file**:
+
+```
+tf_wallpapers           id  integer()      (:162)   PRIMARY (account_id, id)
+tf_wallpapers_settings  id  bigInteger()   (:177)
+```
+
+**Both legs are signed, and it still fails.** A MySQL `FOREIGN KEY` requires the referenced and referencing columns to agree on signedness *and* integer width, and satisfying one does not satisfy the other. That was already learned the hard way in the `tf_dialog_filters` family — where `2026_10_04_001100` widened the parent and made six refused legs landable — but that lesson was never generalised into a sweep, which is why the identical defect survived fifteen lines away in a file nobody was looking at.
+
+### Why it survived: SQLite structurally cannot see it
+
+`Illuminate\Database\Schema\Grammars\SQLiteGrammar` returns `'integer'` for both `integer()` and `bigInteger()`. So on SQLite the parent and child are indistinguishable and the composite FK is accepted. **This is not a test that was too weak; it is an engine that cannot express the property.** It is the concrete content of the plan's warning that SQLite "cannot express 1452, 3780, 6125, 1059, 1170" — and it is why the MySQL truth track had to exist at all rather than being a nicety.
+
+### The decision, and the rule it establishes
+
+Widen the **narrow** side. This is safe in one direction only, and the direction is the whole substance:
+
+- **Widening a parent that is the NARROW side is safe.** Its children already carry the wider type, so widening moves the parent *toward* them and **no row is stranded**. This is the `tf_dialog_filters` case and the `tf_wallpapers` case.
+- **Narrowing strands rows**, and widening past children that stayed narrow strands rows the other way — a child whose `id` resolves to no parent. That is a NEW inconsistency, strictly worse than the uniform state it replaced.
+
+So the rule is not "never change a key" — it is **change it only in the direction that cannot orphan, and prove by enumeration that no narrower reference exists.** Every such change must be a NEW migration (`001100`, `001300`), never an in-place edit to a shipped file, because an in-place edit leaves every install that already ran the original with a schema nobody can reconcile.
+
+### The lesson worth more than the fix
+
+Two families, one day, the identical defect, and a **third** occurrence would have been found only by exercising the engine. Meanwhile `php bin/standalone-smoke.php`, the SQLite suite, and every SQLite gate were green throughout. The generalisable statement: **a gate run on an engine that cannot express a property is not evidence about that property** — it is evidence about a different schema, and it reads exactly like evidence about the real one.
+
+### What this cost, measured
+
+Because the dial could not migrate, the MySQL truth track had **never produced a single test result** across its entire existence — and every one of the four CI-side defects found earlier (`MYSQL_DATABASE` unset, a fence broken by its own quoting, `?:` collapsing an empty password, a 30m timeout) had to be found and fixed *before* this one became visible. Four defects in front of the real one.
