@@ -192,6 +192,95 @@ final class EveryUpdateEndpointIsClassifiedTest extends TestCase
         self::assertArrayHasKey(EndpointCoverage::KIND_NESTED_SOURCE, $counts);
         self::assertArrayHasKey(EndpointCoverage::KIND_LOG_ONLY, $counts);
         self::assertArrayHasKey(EndpointCoverage::KIND_UNMODELLED, $counts);
+
+        // The two kinds added 2026-10-05 for the RPC RESULT constructors the
+        // `update*` name prefix over-selects. They are asserted present AND
+        // non-empty, because a key that is always zero is indistinguishable from
+        // a partition that quietly lost them — and "lost" is the failure this
+        // gate exists to prevent. Measured with
+        // `php bin/generate-endpoint-coverage.php`:
+        //   update-carrier: 6   rpc-result: 6   root-fact: 0
+        //   nested-source: 0    log-only: 0     unmodelled: 163
+        //   universe (parsed update* ctors): 175
+        self::assertArrayHasKey(EndpointCoverage::KIND_UPDATE_CARRIER, $counts);
+        self::assertArrayHasKey(EndpointCoverage::KIND_RPC_RESULT, $counts);
+        self::assertGreaterThan(
+            0,
+            $counts[EndpointCoverage::KIND_UPDATE_CARRIER],
+            'no endpoint is classified update-carrier, so the partition cannot be telling an RPC result '
+            .'that carries updates from one that does not. The kind exists because `updates`, '
+            .'`updatesCombined`, `updates.difference`, `updates.differenceSlice`, '
+            .'`updates.channelDifference` and `updateShort` all carry real updates.',
+        );
+        self::assertGreaterThan(
+            0,
+            $counts[EndpointCoverage::KIND_RPC_RESULT],
+            'no endpoint is classified rpc-result, so the partition cannot be telling an RPC result that '
+            .'carries nothing from one that does. `updates.state`, `updatesTooLong` and the four '
+            .'`*Empty`/`*TooLong` difference results carry nothing.',
+        );
+    }
+
+    /**
+     * A `update*`-named constructor that does NOT construct an `Update` must be
+     * labelled as an RPC result, not filed as an update endpoint.
+     *
+     * This is the gate for the defect: the universe rule is a NAME rule, so six
+     * RPC results — the replies to `updates.getDifference` and
+     * `updates.getChannelDifference`, plus a state snapshot — were classified as
+     * update endpoints and were held to a `tf_updates` row they can never
+     * produce. Three of them were additionally DROPPING the updates they carried.
+     *
+     * The test is derived from the scheme, not from a name list: any `update*`
+     * constructor whose declared result type is not `Update` and which declares
+     * no `pts_count` watermark is an RPC result by definition, so a new one is
+     * caught the moment the schema pipeline emits it.
+     */
+    public function test_an_update_prefixed_rpc_result_is_not_classified_as_an_update_endpoint(): void
+    {
+        $misfiled = [];
+        foreach ($this->report()->endpoints() as $e) {
+            $ctor = $e['ctor'];
+            if (str_starts_with($e['reason'], 'this is an RPC RESULT')) {
+                continue; // already labelled by the result type
+            }
+
+            $declared = $this->scheme()->types();
+            $tlType = null;
+            foreach ($declared as $type) {
+                if (array_key_exists($ctor, $type->constructors())) {
+                    $tlType = $type;
+
+                    break;
+                }
+            }
+
+            if ($tlType === null) {
+                continue; // not reachable from the scheme walk; nothing to claim
+            }
+
+            $constructor = $tlType->constructors()[$ctor];
+            if ($constructor->resultType === 'Update') {
+                continue; // a real update endpoint
+            }
+
+            foreach ($constructor->allParams() as $param) {
+                if ($param->name === 'pts_count') {
+                    continue 2; // a short-poll delivery: an update endpoint in substance
+                }
+            }
+
+            $misfiled[] = $ctor.' (returns '.$constructor->resultType.')';
+        }
+
+        self::assertSame(
+            [],
+            $misfiled,
+            'these constructors are named `update*` but return something other than `Update`, and carry '
+            .'no `pts_count` watermark, so they are RPC results rather than update endpoints: '
+            .implode(', ', $misfiled).'. Each must be classified update-carrier or rpc-result, so the '
+            .'gate that requires a tf_updates row does not demand one it can never produce.',
+        );
     }
 
     /**

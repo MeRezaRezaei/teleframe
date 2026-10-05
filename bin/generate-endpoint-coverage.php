@@ -131,7 +131,9 @@ $out[] = '## How to use this document';
 $out[] = '';
 $out[] = '1. Find the constructor under its `update*` name.';
 $out[] = '2. Read its kind: `root-fact` and `nested-source` place rows in the named tables;';
-$out[] = '   `log-only` and `unmodelled` reach `tf_updates` and nothing deeper.';
+$out[] = '   `log-only` and `unmodelled` reach `tf_updates` and nothing deeper. An `update-carrier`';
+$out[] = '   is an RPC result whose `Vector<Update>` members must EACH be placed under their own';
+$out[] = '   constructor; an `rpc-result` carries no update and owes no row at all.';
 $out[] = '3. For an `unmodelled` ctor, the reason names the missing artifact — add the ctor to a';
 $out[] = '   catalog entry\'s `ctors`, or declare it a nested source on its carrying parent.';
 $out[] = '';
@@ -139,6 +141,8 @@ $out[] = '## Counts';
 $out[] = '';
 $out[] = '| kind | constructors | what it means for storage |';
 $out[] = '|---|---:|---|';
+$out[] = sprintf('| `update-carrier` | %d | an RPC RESULT carrying `Vector<Update>` — **each member must be unwrapped and placed**; the carrier writes no row of its own |', $counts[EndpointCoverage::KIND_UPDATE_CARRIER] ?? 0);
+$out[] = sprintf('| `rpc-result` | %d | an RPC RESULT carrying no `Update` (`updates.state`, `updatesTooLong`, the `*Empty`/`*TooLong` results) — **no `tf_updates` row owed** |', $counts[EndpointCoverage::KIND_RPC_RESULT] ?? 0);
 $out[] = sprintf('| `root-fact` | %d | the ctor IS a catalogued table\'s own row type |', $counts[EndpointCoverage::KIND_ROOT_FACT] ?? 0);
 $out[] = sprintf('| `nested-source` | %d | the ctor rides on a catalogued parent\'s row |', $counts[EndpointCoverage::KIND_NESTED_SOURCE] ?? 0);
 $out[] = sprintf('| `log-only` | %d | scalars placed via a catalog entry, no deeper edge |', $counts[EndpointCoverage::KIND_LOG_ONLY] ?? 0);
@@ -166,12 +170,7 @@ $out[] = '  no deeper edge, and none is measured to exist. Widening it to make t
 $out[] = '  better would be manufacturing coverage.';
 $out[] = '';
 
-foreach ([
-    EndpointCoverage::KIND_ROOT_FACT,
-    EndpointCoverage::KIND_NESTED_SOURCE,
-    EndpointCoverage::KIND_LOG_ONLY,
-    EndpointCoverage::KIND_UNMODELLED,
-] as $kind) {
+foreach (EndpointCoverage::KINDS as $kind) {
     $rows = $byKind[$kind] ?? [];
     if ($rows === []) {
         continue;
@@ -199,14 +198,17 @@ $out[] = '- **`tf_updates` presence is not modelled here.** The generic fact log
 $out[] = '  constructor; Phase 3 of the plan proves that by inserting each one.';
 $out[] = '- **This says nothing about a constructor\'s FIELDS.** Column-level coverage is';
 $out[] = '  `tests/Schema/Mirror/ResolvedColumnsMatchShippedDdlTest.php` (D-007).';
-$out[] = '- **A constructor that only ever arrives NESTED is invisible to this partition.**';
-$out[] = '  `updates`, `updatesCombined`, `updatesTooLong`, `updateShort`, `updateShortMessage`,';
-$out[] = '  `updateShortChatMessage`, `updateShortSentMessage` and `updates.state` are carried only';
-$out[] = '  by non-update parents (`payments.paymentResult.updates`, `messages.invitedUsers.updates`,';
-$out[] = '  `messages.peerDialogs.state`), and the catalog declares NO nested source for any of them,';
-$out[] = '  so they are classified `unmodelled` — correctly, because the catalog does not model them.';
-$out[] = '  Whether a top-level update frame is even the right place to expect them is a Phase 3';
-$out[] = '  question, not one this document can settle.';
+$out[] = '- **The `update*` name prefix is not the same thing as "is an update".**';
+$out[] = '  '.($counts[EndpointCoverage::KIND_UPDATE_CARRIER] + $counts[EndpointCoverage::KIND_RPC_RESULT]).' of the';
+$out[] = '  '.$universe.' constructors named `update*` are RPC RESULTS — the reply to an';
+$out[] = '  `updates.getDifference` / `updates.getChannelDifference` call, or a state snapshot. They are';
+$out[] = '  classified `update-carrier` or `rpc-result` above, from their DECLARED result type and';
+$out[] = '  `Vector<Update>` parameters, and they are still counted: the partition is total, so nothing';
+$out[] = '  is excluded to make a count agree.';
+$out[] = '- **`update-carrier` writes no row of its own, by design.** A `tf_updates` row naming';
+$out[] = '  `updates` would record a thing that never happened as though it were an update. The gate is';
+$out[] = '  `tests/Ingest/EveryClassifiedEndpointIngestsTest.php`, which asserts per kind: a carrier\'s';
+$out[] = '  members must land, an `rpc-result` owes nothing, and every other kind owes its own row.';
 $out[] = '';
 
 $doc = implode("\n", $out);

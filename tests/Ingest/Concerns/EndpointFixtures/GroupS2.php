@@ -220,15 +220,24 @@ trait GroupS2
             // ---------------------------------------------------------------
 
             // pts:int unconditional; final:flags.0 and timeout:flags.1 set here.
-            // new_messages/other_updates/chats/users are vectors and stay empty lists,
-            // which is a real wire shape rather than an invented field.
+            //
+            // `other_updates` carries ONE real update, deliberately NOT empty.
+            // This ctor is an `update-carrier` (it declares
+            // `other_updates:Vector<Update>`), and the carrier obligation is that
+            // each member of that vector is PLACED. An empty vector would make
+            // that obligation unobservable — the gate would pass whether the
+            // unwrap works or the whole payload is dropped — which is the
+            // vacuous green this fixture exists to prevent. CORRECTED 2026-10-05
+            // on `channelDifference`: it was `[]`.
             'updates.channelDifference' => [
                 '_' => 'updates.channelDifference',
                 'flags' => (1 << 0),
                 'final' => true,
                 'pts' => 2161,
                 'new_messages' => [],
-                'other_updates' => [],
+                'other_updates' => [
+                    ['_' => 'updatePinnedDialogs', 'flags' => 0],
+                ],
                 'chats' => [],
                 'users' => [],
             ],

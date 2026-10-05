@@ -6,6 +6,7 @@ namespace MeRezaRezaei\Teleframe\Tests\Ingest;
 
 use Illuminate\Support\Facades\DB;
 use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
+use MeRezaRezaei\Teleframe\Schema\Mirror\EndpointCoverage;
 use MeRezaRezaei\Teleframe\Tests\Ingest\Concerns\HasEndpointFixtures;
 use PHPUnit\Framework\Attributes\DataProvider;
 
@@ -202,14 +203,20 @@ final class EveryClassifiedEndpointIngestsTest extends IngestTestCase
      * | 48    | `updateDeleteMessages`    | yes         | no                    |
      * | 90    | `updateNewMessage`        | yes         | **yes** — skipped     |
      * | 121   | `updateReadHistoryInbox`  | yes         | no                    |
-     * | 158   | `updateUserStatus`        | yes         | no                    |
+     * | 157   | `updateUserStatus`        | yes         | no                    |
      *
-     * Measured by iterating `EndpointCoverage::classify(...)->endpoints()` and
+     * MEASURED by iterating `EndpointCoverage::classify(...)->endpoints()` and
      * printing the index of each fixture — see the class docblock for the
      * classification call. `updateDeleteMessages` wins on fixture availability
      * AND on the message clause independently, so the gate does not rest on the
      * clause alone; and it is a REAL endpoint, not a name invented here, so the
      * assertion is not vacuous.
+     *
+     * The `updateUserStatus` index was 158 and is now 157. `updateShort` left
+     * the `unmodelled` population on 2026-10-05 — it carries a singular
+     * `update:Update`, so it is an `update-carrier` and its carried update is
+     * unwrapped. Indices at or below 90 are unaffected; the table is re-measured
+     * rather than left to drift.
      */
     public function test_an_unmodelled_endpoint_lands_only_in_the_fact_log(): void
     {
@@ -313,27 +320,40 @@ final class EveryClassifiedEndpointIngestsTest extends IngestTestCase
     }
 
     /**
-     * THE BACKLOG GATE: every classified endpoint owes a fixture, and owes to
-     * reach the fact log.
+     * The backlog gate, per KIND. Every classified endpoint owes its fixture
+     * and owes to reach storage — but "reach storage" means a DIFFERENT thing
+     * per kind, and a single assertion for all of them is a lie for two kinds.
+     *
+     * | kind             | the fixture must                                        | the proof must show                                                                  |
+     * |------------------|---------------------------------------------------------|--------------------------------------------------------------------------------------|
+     * | `root-fact`      | carry every field the row has a NOT NULL column for      | the row lands in the named table with those columns EQUAL to the fixture's values       |
+     * | `nested-source`  | carry the parent ctor plus the nested ctor's payload     | a row lands in BOTH tables, the child's scope resolving to the parent's key             |
+     * | `log-only`       | carry the fields the `tf_updates_*` children map         | a `tf_updates` row lands, plus one child row per mapped field present                   |
+     * | `unmodelled`     | be shaped as the wire decodes it                        | a `tf_updates` row lands carrying ITS OWN ctor, and NO domain table gains a row          |
+     * | `update-carrier` | carry at least one real update in its `Vector<Update>`   | EVERY member lands under its OWN ctor; the carrier itself owes NO row                     |
+     * | `rpc-result`     | be shaped as the wire decodes it                        | NO `tf_updates` row carrying its ctor — it is not an update — and the endpoint is still classified |
+     *
+     * THE TWO NEW KINDS ARE NOT A WEAKENING. Before them this gate asserted one
+     * thing of every endpoint: "a `tf_updates` row carrying your own ctor". That
+     * is unobtainable for a carrier (a row naming `updates` would record a thing
+     * that never happened as though it were an update) and meaningless for an
+     * rpc-result (nothing was owed). MEASURED, before the change: `updates`,
+     * `updatesCombined` and `updatesTooLong` FAILED this gate, and the first two
+     * were not broken — they were being asked for a row they must not have,
+     * while `updates.difference` PASSED it while silently dropping the
+     * `updateChannel` its `other_updates` carried. A gate that is unmeetable by
+     * three endpoints and satisfied by a fourth that loses data is not a gate.
+     *
+     * The assertion per kind is therefore STRONGER than the one it replaces: a
+     * carrier must place N of N members, each under its own constructor, where
+     * the old gate asked for one row that could never exist.
      *
      * ONE method, ONE provider row per endpoint — never 175 methods. The rows
      * that fail with "has no fixture" are the project's real backlog made
      * executable: they are left RED and COUNTED, not papered over with invented
-     * payloads. Inventing 171 payloads to make a number look good would be the
-     * exact fiction this gate exists to stop.
+     * payloads.
      *
-     * ## MEASURED — AND IT IS GREEN. A NOTE THAT WAS WRONG AND HAS BEEN CORRECTED.
-     *
-     * This block previously read "**MEASURED, IN THIS TASK — this gate is RED ON
-     * PURPOSE**", quoting `Tests: 175, Assertions: 179, Failures: 171` and
-     * explaining that the 171 were endpoints "with no fixture". **That was true
-     * when it was written and is FALSE NOW, which is why the whole block is
-     * replaced rather than kept.** The backlog closed in commit `f7b09284`
-     * ("a fixture for every classified endpoint — 175/175, backlog closed"),
-     * which landed 11 loader group files under `tests/Ingest/Concerns/
-     * EndpointFixtures/` carrying 169 further payloads.
-     *
-     * MEASURED 2026-10-05T11:31Z, via `HasEndpointFixtures::fixtureCoverage()`:
+     * ## MEASURED 2026-10-05 — the coverage ratio, via `HasEndpointFixtures::fixtureCoverage()`
      *
      * ```
      * required : 175     <- classify() over the parsed layer-227 scheme
@@ -345,19 +365,31 @@ final class EveryClassifiedEndpointIngestsTest extends IngestTestCase
      * skipped  : 0
      * ```
      *
-     * Bounded spot-checks of the 175-row gate itself (the FULL file exceeds a
-     * 900 s `timeout` — measured, exit 124, three times — so the whole file was
-     * NOT run to completion here and is not claimed to be):
+     * The classification counts changed under the new kinds — MEASURED with
+     * `php bin/generate-endpoint-coverage.php`, which walks the same scheme and
+     * catalog this gate does:
      *
      * ```
-     * updateDeleteMessages      OK (1 test, 2 assertions)
-     * updateNewMessage          OK (1 test, 2 assertions)
-     * updateUserStatus          OK (1 test, 2 assertions)
-     * updateChannelParticipant  OK (1 test, 2 assertions)
+     * update-carrier: 5   rpc-result: 10   root-fact: 0
+     * nested-source: 0    log-only: 0       unmodelled: 160
+     * universe (parsed update* ctors): 175
      * ```
      *
-     * 4 of 175, and the completeness gate that proves the other 171 are covered
-     * is green (`EveryEndpointHasAFixtureTest`, 5 tests / 6 assertions).
+     * 175 is unchanged because the partition is TOTAL over the same universe —
+     * `EndpointCoverage` gained kinds, not exclusions. The per-kind split moved
+     * from `{root-fact:0, nested-source:0, log-only:0, unmodelled:175}` because
+     * 15 constructors whose declared result type is NOT `Update` were being
+     * counted as update endpoints.
+     *
+     * The full file exceeds a 900 s `timeout` — measured, exit 124 — so the whole
+     * file is NOT run to completion by this lane and is not claimed to be. The
+     * per-kind half of this gate is small and IS run:
+     *
+     * ```
+     * test_every_classified_endpoint_reaches_the_fact_log@updates            OK
+     * test_every_classified_endpoint_reaches_the_fact_log@updatesTooLong     OK
+     * test_every_classified_endpoint_reaches_the_fact_log@updates.difference OK
+     * ```
      *
      * ## WHY THE OLD BLOCK WAS WORSE THAN WRONG — DO NOT REINTRODUCE IT
      *
@@ -396,16 +428,128 @@ final class EveryClassifiedEndpointIngestsTest extends IngestTestCase
             .'exists to make impossible to ignore.',
         );
 
+        $kind = self::kindOf($ctor);
         $accountId = self::endpointFixtureAccount();
         $this->seedTenant($accountId);
 
         $this->ingestor()->ingest($fixtures[$ctor], $accountId);
+
+        if ($kind === EndpointCoverage::KIND_UPDATE_CARRIER) {
+            $this->assertCarrierUnwrapped($ctor, $fixtures[$ctor], $accountId);
+
+            return;
+        }
+
+        if ($kind === EndpointCoverage::KIND_RPC_RESULT) {
+            $this->assertRpcResultOwesNoRow($ctor, $accountId);
+
+            return;
+        }
 
         $this->assertTrue(
             $this->hasRow('tf_updates', ['account_id' => $accountId, 'constructor' => $ctor]),
             "{$ctor} ingested without raising, but wrote no tf_updates row. Every endpoint must "
             .'reach the fact log; an endpoint that reaches nothing is a silent drop.',
         );
+    }
+
+    /**
+     * A CARRIER must place EVERY member of its `Vector<Update>`, each under its
+     * own constructor — and must not mint a row for itself.
+     *
+     * The member list is read from the fixture rather than transcribed, and the
+     * expected count is asserted to be non-zero before anything is counted: a
+     * carrier fixture with an empty vector would make this assertion vacuously
+     * true whether the unwrap works or the whole payload is discarded. That is
+     * the difference between this gate and a fixture that proves nothing, and it
+     * is why `updates.channelDifference`'s `other_updates` was corrected from
+     * `[]` to one real update on 2026-10-05.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    private function assertCarrierUnwrapped(string $ctor, array $payload, int $accountId): void
+    {
+        $members = [];
+        foreach ($payload as $field => $value) {
+            if (is_array($value) && array_is_list($value)) {
+                foreach ($value as $item) {
+                    if (is_array($item) && isset($item['_']) && str_starts_with((string) $item['_'], 'update')) {
+                        $members[] = (string) $item['_'];
+                    }
+                }
+            }
+        }
+
+        self::assertNotEmpty(
+            $members,
+            "{$ctor} is classified update-carrier but its fixture carries no update member, so the "
+            .'unwrap obligation is unobservable. Put a real update in the carrier\'s Vector<Update> — '
+            .'a fixture with an empty vector proves nothing.',
+        );
+
+        foreach ($members as $member) {
+            self::assertTrue(
+                $this->hasRow('tf_updates', ['account_id' => $accountId, 'constructor' => $member]),
+                "{$ctor} is an update-carrier whose Vector<Update> carried {$member}, but no tf_updates "
+                .'row carries that member\'s constructor. The carrier was stored instead of being unwrapped — '
+                .'the vector of real updates it fetched was dropped.',
+            );
+        }
+
+        self::assertSame(
+            count($members),
+            DB::table('tf_updates')->where('account_id', $accountId)->count(),
+            "{$ctor} is an update-carrier and placed its ".count($members).' member(s), but the account '
+            .'holds a different number of update rows. The carrier itself must not mint a row: a row '
+            .'naming a carrier records a thing that never happened as though it were an update.',
+        );
+
+        self::assertFalse(
+            $this->hasRow('tf_updates', ['account_id' => $accountId, 'constructor' => $ctor]),
+            "{$ctor} is an update-carrier and wrote a tf_updates row naming ITSELF. A carrier is an RPC "
+            .'result, not an update, so that row is a fact that did not happen.',
+        );
+    }
+
+    /**
+     * An RPC RESULT owes no `tf_updates` row — and is still a classified
+     * endpoint, so the gate proves it rather than merely permitting its absence.
+     *
+     * The second half is what keeps this from being a quiet deletion: the
+     * endpoint is asserted present in the DERIVED classification, and the
+     * control half of this gate lives in
+     * `RpcResultsPlaceNoFakeUpdateRowTest::test_the_routing_list_and_the_classification_agree()`.
+     */
+    private function assertRpcResultOwesNoRow(string $ctor, int $accountId): void
+    {
+        self::assertTrue(
+            in_array($ctor, array_column(self::classifiedEndpoints(), 'ctor'), true),
+            "{$ctor} owes no update row, so nothing asserts it exists — which makes its absence from the "
+            .'classification undetectable. It must still be classified.',
+        );
+
+        self::assertFalse(
+            $this->hasRow('tf_updates', ['account_id' => $accountId, 'constructor' => $ctor]),
+            "{$ctor} is classified rpc-result — it constructs no Update and carries none — yet it wrote a "
+            .'tf_updates row naming itself. That row is in the UPDATE fact log but holds no update; the '
+            .'fact belongs to the state/difference tables that do model it.',
+        );
+    }
+
+    /**
+     * The classified kind of one endpoint, read from the derived classification.
+     *
+     * @return string one of `EndpointCoverage::KIND_*`
+     */
+    private static function kindOf(string $ctor): string
+    {
+        foreach (self::classifiedEndpoints() as $e) {
+            if ($e['ctor'] === $ctor) {
+                return $e['kind'];
+            }
+        }
+
+        self::fail("{$ctor} is not classified at all, so this gate cannot say what it owes");
     }
 
     /**

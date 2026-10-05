@@ -101,8 +101,71 @@ final class UpdateIngestor
     /** Message ctors the curated messages surface (tf_messages) owns. */
     private const MESSAGE_CTORS = ['message', 'messageEmpty', 'messageService'];
 
-    /** Update container ctors whose `updates` list carries the real updates. */
-    private const UPDATE_CONTAINERS = ['updates', 'updatesCombined', 'updatesTooLong'];
+    /**
+     * RPC-RESULT ctors that construct no `Update` and carry none, so the mirror
+     * owes no `tf_updates` row for them.
+     *
+     * `updates.state` is a pts/qts/date/seq snapshot; `updates.differenceEmpty`,
+     * `updates.differenceTooLong`, `updates.channelDifferenceEmpty` and
+     * `updates.channelDifferenceTooLong` are the absence of a difference or a
+     * refusal of the window. Each is stored where its own facts live —
+     * `tf_update_state`, `tf_update_differences*`, `tf_channel_updates*`, all
+     * hand-authored in the updates dial and all covered by
+     * `tests/Mirror/UpdatesMirrorTest.php` — which is why routing them through
+     * `writeUpdate()` produced a row in the UPDATE fact log carrying a
+     * constructor that is not an update. That is not a row per update; it is a
+     * fact with no update in it.
+     *
+     * This list is the routing counterpart of
+     * `EndpointCoverage::KIND_RPC_RESULT`, and the two MUST agree: the
+     * classification says what owes a row, this says what must not fake one.
+     * `tests/Ingest/RpcResultsPlaceNoFakeUpdateRowTest.php` asserts the two
+     * are the same set, read from both sides.
+     */
+    /**
+     * RPC results that carry NO update and no update watermark, by the SAME
+     * two-sided test `EndpointCoverage::carriesNoUpdateAtAll()` applies: no
+     * `Vector<Update>` field, no singular `Update` ref, and no `pts_count`.
+     *
+     * The second half is what keeps the four short-poll forms out of this list.
+     * `updateShortMessage`, `updateShortChatMessage` and `updateShortSentMessage`
+     * declare no `Update` member at all, and `updateShort` declares a singular
+     * one — yet all four ARE update endpoints: the three message forms declare
+     * `pts` AND `pts_count`, the update-watermark pair no state or error result
+     * carries. Routing them here would have stopped placing a `tf_updates` row
+     * that is placed today, which is a silent weakening and not a correction.
+     *
+     * MEASURED on this tree, reading `TlConstructor::allParams()` for every
+     * `update*` constructor whose result type is not `Update`:
+     *
+     * ```
+     * updateShort              res=Updates                vecUpdate=. refUpdate=Y pts_count=.
+     * updateShortChatMessage   res=Updates                vecUpdate=. refUpdate=. pts_count=Y
+     * updateShortMessage       res=Updates                vecUpdate=. refUpdate=. pts_count=Y
+     * updateShortSentMessage   res=Updates                vecUpdate=. refUpdate=. pts_count=Y
+     * updates                  res=Updates                vecUpdate=Y refUpdate=. pts_count=.
+     * updates.channelDifference res=updates.ChannelDifference vecUpdate=Y refUpdate=. pts_count=.
+     * updates.channelDifferenceEmpty res=updates.ChannelDifference vecUpdate=. refUpdate=. pts_count=.
+     * updates.channelDifferenceTooLong res=updates.ChannelDifference vecUpdate=. refUpdate=. pts_count=.
+     * updates.difference       res=updates.Difference     vecUpdate=Y refUpdate=. pts_count=.
+     * updates.differenceEmpty  res=updates.Difference     vecUpdate=. refUpdate=. pts_count=.
+     * updates.differenceSlice  res=updates.Difference     vecUpdate=Y refUpdate=. pts_count=.
+     * updates.differenceTooLong res=updates.Difference    vecUpdate=. refUpdate=. pts_count=.
+     * updates.state            res=updates.State          vecUpdate=. refUpdate=. pts_count=.
+     * updatesCombined          res=Updates                vecUpdate=Y refUpdate=. pts_count=.
+     * updatesTooLong           res=Updates                vecUpdate=. refUpdate=. pts_count=.
+     * ```
+     *
+     * Six rows carry nothing: the six in `RPC_RESULTS` above.
+     */
+    private const RPC_RESULT_CTORS = [
+        'updates.state',
+        'updates.differenceEmpty',
+        'updates.differenceTooLong',
+        'updates.channelDifferenceEmpty',
+        'updates.channelDifferenceTooLong',
+        'updatesTooLong',
+    ];
 
     /**
      * Every hand-authored tf_updates_* child table — the full set migrated by
@@ -159,6 +222,52 @@ final class UpdateIngestor
             'silent', 'post', 'legacy',
         ],
     ];
+
+    /**
+     * The catalog-derived update-CARRIER map: ctor → the `Vector<Update>` field
+     * it carries. Built once per process from the parsed layer-227 scheme.
+     *
+     * ## WHY IT IS DERIVED AND NOT THE THREE-NAME LIST IT REPLACED
+     *
+     * This was `private const UPDATE_CONTAINERS = ['updates', 'updatesCombined',
+     * 'updatesTooLong']`, and that list was WRONG in the direction that loses
+     * data: it named only the two ctors whose vector is called `updates`, and
+     * missed the whole difference family, whose vector is called
+     * `other_updates`. Measured on this tree:
+     *
+     * | ctor                            | result type                 | Vector<Update> field |
+     * |---------------------------------|-----------------------------|---------------------|
+     * | `updates`                       | `Updates`                   | `updates`           |
+     * | `updatesCombined`               | `Updates`                   | `updates`           |
+     * | `updates.difference`            | `updates.Difference`        | `other_updates`     |
+     * | `updates.differenceSlice`       | `updates.Difference`        | `other_updates`     |
+     * | `updates.channelDifference`     | `updates.ChannelDifference` | `other_updates`     |
+     * | `updatesTooLong`                | `Updates`                   | — (no fields at all) |
+     *
+     * So `updates.difference`, `updates.differenceSlice` and
+     * `updates.channelDifference` — the exact replies to `updates.getDifference`
+     * and `updates.getChannelDifference`, which the operator's criterion names
+     * as the "requesting for live missing things" call — fell through to
+     * `writeUpdate()` and were stored as ONE update row named after the
+     * CONTAINER, their `other_updates` vector never walked. MEASURED before the
+     * fix, by ingesting each fixture and reading `tf_updates` back: `updates` →
+     * `updateChannelTooLong@515/0` (correctly unwrapped), but
+     * `updates.difference` → a single `updates.difference@0/0` row and nothing
+     * else — the `updateChannel` its `other_updates` carried was DROPPED.
+     *
+     * So a transcribed field name is worse than a missing one: it cannot be
+     * right for all of them, because two of them name the same field and three
+     * name a different one. The map is walked out of `TlConstructor::allParams()`
+     * instead, keyed on `kind() === 'vector' && baseType() === 'Update'`, and it
+     * picks up a constructor the moment the scheme pipeline adds one.
+     *
+     * `updatesTooLong#e317af7e = Updates;` declares NO field, so it is simply
+     * absent from this map — which is the honest routing: there is nothing to
+     * unwrap. It is not special-cased to produce a clue; see ingestImpl().
+     *
+     * @var array<string,string>|null
+     */
+    private static ?array $updateCarriers = null;
 
     /**
      * 1:1 scalar update children — child table → payload field + leaf column.
@@ -384,8 +493,22 @@ final class UpdateIngestor
             return $this->writeMessage($payload, $accountId, $ctor);
         }
 
-        if (in_array($ctor, self::UPDATE_CONTAINERS, true)) {
-            return $this->writeUpdateContainer($payload, $accountId);
+        // An RPC result that constructs no Update: it owes no tf_updates row, so
+        // it must NOT be handed to writeUpdate() — that would mint a row in the
+        // UPDATE fact log for a thing that is not an update. See RPC_RESULTS.
+        if (in_array($ctor, self::RPC_RESULT_CTORS, true)) {
+            $this->clue("UpdateIngestor: '{$ctor}' is an RPC result carrying no update — no update row owed");
+
+            return null;
+        }
+
+        // A carrier: an RPC result whose Vector<Update> members are the REAL
+        // updates. Derived from the scheme (see updateCarriers()), so the
+        // difference family's `other_updates` is walked exactly as `updates` and
+        // `updatesCombined` have always been walked.
+        $carriers = self::updateCarriers();
+        if (isset($carriers[$ctor])) {
+            return $this->writeUpdateContainer($payload, $accountId, $carriers[$ctor]);
         }
 
         if (str_starts_with($ctor, 'update')) {
@@ -792,27 +915,118 @@ final class UpdateIngestor
     }
 
     /**
-     * Decompose an updates container envelope into each nested single update.
+     * The update-CARRIER map, derived from the parsed layer-227 scheme.
+     *
+     * ctor → the name of its `Vector<Update>` field. Every constructor whose
+     * declared result type is `Update` is an update endpoint and is NOT here;
+     * every constructor that returns `Updates` / `updates.Difference` /
+     * `updates.ChannelDifference` AND declares a `Vector<Update>` is a carrier.
+     *
+     * `updatesTooLong#e317af7e = Updates;` declares no field, so it is absent
+     * and reaches the `RPC_RESULTS` routing instead, which owes it no row. That
+     * is why it needs no special case here.
+     *
+     * Memoised per process for the same reason `decomposer()` is: it parses the
+     * whole scheme, and a per-message rebuild would make ingest quadratic in the
+     * size of that file. The static holds only the derived map, so a failed
+     * build is retried rather than cached as a broken instance.
+     *
+     * @return array<string,string>
+     */
+    private static function updateCarriers(): array
+    {
+        if (self::$updateCarriers !== null) {
+            return self::$updateCarriers;
+        }
+
+        $carriers = [];
+        foreach (TlParser::parseFile(self::schemePath())->types() as $type) {
+            foreach ($type->constructors() as $name => $constructor) {
+                if ($constructor->resultType === 'Update') {
+                    continue; // an update endpoint, not a carrier of updates
+                }
+
+                foreach ($constructor->allParams() as $param) {
+                    if ($param->baseType() !== 'Update') {
+                        continue;
+                    }
+
+                    $kind = $param->kind();
+                    if ($kind === 'vector' || $kind === 'ref') {
+                        $carriers[(string) $name] = $param->name;
+
+                        break;
+                    }
+                }
+            }
+        }
+
+        return self::$updateCarriers = $carriers;
+    }
+
+    /**
+     * The members a carrier field holds, as a list.
+     *
+     * A carrier's field is either a LIST of updates — `updates`,
+     * `updatesCombined`, `updates.difference`, `updates.differenceSlice`,
+     * `updates.channelDifference` all declare `Vector<Update>` — or a SINGULAR
+     * `Update` ref, which is `updateShort#78d4dec1 update:Update date:int =
+     * Updates;` and holds exactly one. Normalising both shapes here is what lets
+     * `updateShort` be a carrier on the same code path as `updates` rather than
+     * needing its own writer.
+     *
+     * Anything else — absent, a scalar, a list of non-arrays — is not a member
+     * list and yields nothing, which is the same answer an empty vector gives.
+     *
+     * @return list<mixed>
+     */
+    private static function carrierMembers(mixed $value): array
+    {
+        if (! is_array($value)) {
+            return [];
+        }
+
+        if (array_is_list($value)) {
+            return $value;
+        }
+
+        return isset($value['_']) ? [$value] : [];
+    }
+
+    /**
+     * Decompose an update-CARRIER envelope into each nested single update.
+     *
+     * `$field` is the carrier's `Vector<Update>` field name, DERIVED from the
+     * scheme rather than assumed: `updates` and `updatesCombined` carry
+     * `updates`, and the whole difference family carries `other_updates`.
+     * Reading a hardcoded `'updates'` here is what silently dropped the
+     * `other_updates` of `updates.difference`, `updates.differenceSlice` and
+     * `updates.channelDifference` — the replies to the very calls that fetch
+     * missed updates. Measured: before the fix, ingesting the
+     * `updates.difference` fixture wrote one row named `updates.difference` and
+     * never touched the `updateChannel` it carried.
      *
      * The container's delivering seq (payload.seq — `updates` /
-     * `updatesCombined`; updatesTooLong carries none → 0) becomes the seq of
-     * every member row, and each member's slot index in the `updates` vector
-     * becomes its position — a multi-update container can no longer collapse
-     * every member onto (0, 0).
+     * `updatesCombined`; the difference family carries none at top level, and
+     * its `state.seq` is the window marker rather than a delivery seq, so it
+     * reads as 0) becomes the seq of every member row, and each member's slot
+     * index in the vector becomes its position — a multi-update carrier can no
+     * longer collapse every member onto (0, 0).
      *
      * @param  array<string, mixed>  $payload
      */
-    private function writeUpdateContainer(array $payload, int $accountId): ?Model
+    private function writeUpdateContainer(array $payload, int $accountId, string $field): ?Model
     {
-        $items = $payload['updates'] ?? null;
+        $members = self::carrierMembers($payload[$field] ?? null);
         $first = null;
         $seq = (int) ($payload['seq'] ?? 0);
-        if (is_array($items) && array_is_list($items)) {
+        if ($members !== []) {
             $position = 0;
-            foreach ($items as $item) {
+            foreach ($members as $item) {
                 if (is_array($item)) {
                     $ctor = (string) ($item['_'] ?? '');
-                    if (str_starts_with($ctor, 'update') && ! in_array($ctor, self::UPDATE_CONTAINERS, true)) {
+                    if (str_starts_with($ctor, 'update') && ! isset(self::updateCarriers()[$ctor])
+                        && ! in_array($ctor, self::RPC_RESULT_CTORS, true)) {
                         // Every member is written; only the FIRST becomes the
                         // returned root. `$first ??= $this->writeUpdate(...)`
                         // short-circuited the CALL as well as the assignment, so
@@ -828,7 +1042,7 @@ final class UpdateIngestor
         }
 
         if ($first === null) {
-            $this->clue('UpdateIngestor: update container carries no single-update members — nothing stored');
+            $this->clue("UpdateIngestor: carrier carries no single-update members in \"{$field}\" — nothing stored");
         }
 
         return $first;

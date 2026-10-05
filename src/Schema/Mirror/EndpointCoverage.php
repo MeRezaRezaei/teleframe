@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Schema\Mirror;
 
 use LogicException;
+use MeRezaRezaei\Teleframe\Schema\Generator\Model\TlConstructor;
 use MeRezaRezaei\Teleframe\Schema\Generator\Model\TlScheme;
 
 /**
@@ -76,15 +77,33 @@ use MeRezaRezaei\Teleframe\Schema\Generator\Model\TlScheme;
  *   sources carries a plain object type (`ChannelParticipant`, `BotInfo`,
  *   `MessageMedia`, …).
  *
- * A further measured population, recorded because it is a real Phase 3 input and
- * NOT a fifth kind: 8 constructors (`updates`, `updatesCombined`,
- * `updatesTooLong`, `updateShort`, `updateShortMessage`, `updateShortChatMessage`,
- * `updateShortSentMessage`, `updates.state`) are reachable ONLY as a nested
- * field of a non-update constructor — `payments.paymentResult.updates`,
- * `messages.invitedUsers.updates`, `messages.peerDialogs.state` — and the
- * catalog declares NO nested source for any of them. Under the kind definitions
- * they are correctly `unmodelled`: the CATALOG does not model them. This class
- * does not widen a kind to make them look covered.
+ * ## THE NAME PREFIX OVER-SELECTS, AND WHAT CAME OF IT (2026-10-05)
+ *
+ * The universe rule is a NAME rule — every constructor whose name starts with
+ * `update` — and a name rule cannot tell an update from an RPC that returns
+ * one. Measured on this tree, the scheme holds **175** such constructors whose
+ * **declared result types** are:
+ *
+ * | result type | count | what it is |
+ * |---|---:|---|
+ * | `Update` | 160 | an update endpoint — the honest universe |
+ * | `Updates` | 7 | `updates`, `updatesCombined`, `updatesTooLong`, `updateShort`, `updateShortMessage`, `updateShortChatMessage`, `updateShortSentMessage` |
+ * | `updates.Difference` | 4 | `updates.difference{Empty,Slice,TooLong}` |
+ * | `updates.ChannelDifference` | 3 | `updates.channelDifference{Empty,TooLong}` |
+ * | `updates.State` | 1 | `updates.state` |
+ *
+ * The 15 non-`Update` constructors are RPC RESULTS. Two of them carry real
+ * updates and were being asked to satisfy an obligation they cannot meet —
+ * the gate demanded a `tf_updates` row naming `updates`, and none was written,
+ * because `updates` is decomposed into its members rather than stored. That is
+ * why `KIND_UPDATE_CARRIER` and `KIND_RPC_RESULT` exist, and why both are
+ * decided from the parsed constructor's `resultType` and `Vector<Update>`
+ * parameters rather than from any hand-typed list.
+ *
+ * **NEITHER new kind excludes anything.** Both populations stay in the
+ * partition, so the per-kind counts still sum to the universe and the gate
+ * still asserts it. A kind that merely dropped these fifteen would be a quiet
+ * deletion of fifteen constructors from the coverage claim.
  */
 final class EndpointCoverage
 {
@@ -96,6 +115,43 @@ final class EndpointCoverage
     public const KIND_LOG_ONLY = 'log-only';
 
     public const KIND_UNMODELLED = 'unmodelled';
+
+    /**
+     * An RPC RESULT that carries real `Update`s in a `Vector<Update>` field.
+     *
+     * The obligation is UNWRAP: each member of that vector must be placed by the
+     * per-update ingest path. The carrier itself owes NO `tf_updates` row,
+     * because a carrier is not an update — `updates#74ae4240` is the reply to
+     * `updates.getDifference`, and a row naming it would record a fact that never
+     * happened as though it were one.
+     */
+    public const KIND_UPDATE_CARRIER = 'update-carrier';
+
+    /**
+     * An RPC RESULT that constructs no `Update` and carries none.
+     *
+     * `updates.state` is a pts/qts/date/seq snapshot; `updatesTooLong` and the
+     * `*Empty` / `*TooLong` results are the absence of a difference or an error
+     * about the window. None is an update endpoint, so none owes a
+     * `tf_updates` row. They are still CLASSIFIED and COUNTED — see the class
+     * docblock: a kind that merely excluded them would be a quiet deletion of ten
+     * constructors.
+     */
+    public const KIND_RPC_RESULT = 'rpc-result';
+
+    /**
+     * Every kind, in classification precedence order. A constructor with no kind
+     * is a bug in this class, and an unknown kind raises rather than inventing a
+     * bucket — see build().
+     */
+    public const KINDS = [
+        self::KIND_UPDATE_CARRIER,
+        self::KIND_RPC_RESULT,
+        self::KIND_ROOT_FACT,
+        self::KIND_NESTED_SOURCE,
+        self::KIND_LOG_ONLY,
+        self::KIND_UNMODELLED,
+    ];
 
     /**
      * @param  list<array{ctor:string,kind:string,tables:list<string>,reason:string}>  $endpoints
@@ -148,12 +204,18 @@ final class EndpointCoverage
         //    its flat ctor map is walked out of `types()`, and `TlType::constructors()`
         //    is keyed by ctor name. Nothing is excluded: the partition is total
         //    over this set, and the gate asserts the counts sum to it.
+        //
+        //    The name-prefix rule OVER-SELECTS, and both groups it pulls in are
+        //    kept rather than dropped — see the docblock. `TlConstructor` is kept
+        //    alongside each name because the two new kinds are decided from the
+        //    constructor's DECLARED SHAPE (its result type and its parameters),
+        //    never from a hand-listed name.
         $updates = [];
         foreach ($scheme->types() as $type) {
-            foreach (array_keys($type->constructors()) as $name) {
+            foreach ($type->constructors() as $name => $constructor) {
                 $name = (string) $name;
                 if (str_starts_with($name, 'update')) {
-                    $updates[$name] = true;
+                    $updates[$name] = $constructor;
                 }
             }
         }
@@ -201,11 +263,59 @@ final class EndpointCoverage
             }
         }
 
-        // 4. Partition. Precedence: root-fact, then nested-source, then
-        //    log-only, then unmodelled — and the counts MUST sum to the
-        //    universe, which the gate asserts.
+        // 4. Partition. Precedence: update-carrier and rpc-result FIRST — they
+        //    are decided by the constructor's declared RESULT TYPE, which no
+        //    catalog edge can change — then root-fact, nested-source, log-only,
+        //    then unmodelled. The counts MUST sum to the universe, which the
+        //    gate asserts.
         $endpoints = [];
-        foreach (array_keys($updates) as $ctor) {
+        foreach ($updates as $ctor => $constructor) {
+            // 4a. Not a constructor of `Update` ⇒ this is an RPC RESULT, whatever
+            //     the catalog says about it. `updates.state` returns
+            //     `updates.State`; `updatesTooLong` returns `Updates`; the
+            //     difference family returns `updates.Difference`. None of them
+            //     IS an update, so none can be a table's own row type and none
+            //     owes a `tf_updates` row.
+            if ($constructor->resultType !== 'Update' && ! self::carriesUpdateWatermark($constructor)) {
+                $fields = self::carriedUpdateFields($constructor);
+                if ($fields !== []) {
+                    $endpoints[] = [
+                        'ctor' => $ctor,
+                        'kind' => self::KIND_UPDATE_CARRIER,
+                        'tables' => ['tf_updates'],
+                        'reason' => 'this is an RPC RESULT (returns '
+                            .$constructor->resultType.', not Update), not an update endpoint. It carries real '
+                            .'updates in '.implode(', ', array_map(
+                                static fn (string $f): string => '"'.$f.':Vector<Update>"',
+                                $fields,
+                            )).', so the obligation is UNWRAP: each member of that vector must be placed '
+                            .'by the per-update ingest path under its OWN constructor. The carrier itself '
+                            .'writes no tf_updates row, because a row naming it would record a thing that '
+                            .'did not happen as though it were an update.',
+                    ];
+                } else {
+                    $endpoints[] = [
+                        'ctor' => $ctor,
+                        'kind' => self::KIND_RPC_RESULT,
+                        'tables' => [],
+                        'reason' => 'this is an RPC RESULT (returns '
+                            .$constructor->resultType.', not Update), not an update endpoint: it constructs '
+                            .'no Update and declares no Vector<Update> field, so it carries no update and owes '
+                            .'no tf_updates row. It is classified and counted here rather than excluded, so a '
+                            .'crawl which encounters it has a stated fate instead of a silence.',
+                    ];
+                }
+
+                continue;
+            }
+
+            // 4b. An `Updates`-union constructor that declares no `Update`
+            //     member BUT declares the update watermark `pts_count` is still
+            //     an update endpoint — see carriesUpdateWatermark(). The three
+            //     `*ShortMessage` forms fall here and keep their ordinary
+            //     `unmodelled` label, so this branch is only the reason they
+            //     are not routed into KIND_RPC_RESULT above.
+
             if (isset($rootFact[$ctor])) {
                 $endpoints[] = [
                     'ctor' => $ctor,
@@ -272,12 +382,12 @@ final class EndpointCoverage
             ];
         }
 
-        $counts = [
-            self::KIND_ROOT_FACT => 0,
-            self::KIND_NESTED_SOURCE => 0,
-            self::KIND_LOG_ONLY => 0,
-            self::KIND_UNMODELLED => 0,
-        ];
+        // Every key is present even at zero, so the generated document's table has a
+        // stable shape.
+        $counts = [];
+        foreach (self::KINDS as $kind) {
+            $counts[$kind] = 0;
+        }
         foreach ($endpoints as $e) {
             $kind = $e['kind'];
             if (! array_key_exists($kind, $counts)) {
@@ -292,6 +402,88 @@ final class EndpointCoverage
         }
 
         return new self($endpoints, $counts);
+    }
+
+    /**
+     * The fields through which this constructor carries a real `Update` — a
+     * `Vector<Update>` (`updates`, `updatesCombined`, the difference family) or
+     * a singular `Update` ref (`updateShort`).
+     *
+     * Read from the PARSED constructor's parameters, never from a name list:
+     * `updates` and `updatesCombined` call their field `updates`, while
+     * `updates.difference`, `updates.differenceSlice` and
+     * `updates.channelDifference` all call theirs `other_updates`, so any
+     * transcribed field name would be wrong for at least one of them.
+     *
+     * An empty result means the constructor carries no update at all, which is
+     * what separates `KIND_RPC_RESULT` from `KIND_UPDATE_CARRIER`.
+     *
+     * @return list<string>
+     */
+    private static function carriedUpdateFields(TlConstructor $constructor): array
+    {
+        $fields = [];
+        foreach ($constructor->allParams() as $param) {
+            if ($param->baseType() !== 'Update') {
+                continue;
+            }
+
+            $kind = $param->kind();
+            if ($kind === 'vector' || $kind === 'ref') {
+                $fields[] = $param->name;
+            }
+        }
+
+        return $fields;
+    }
+
+    /**
+     * TRUE when this constructor carries no update AND carries no update
+     * WATERMARK either — which is what makes it an RPC result rather than an
+     * update endpoint.
+     *
+     * ## WHY `pts_count` IS THE SECOND HALF OF THIS TEST
+     *
+     * A name prefix cannot tell an update from an RPC that returns one, and
+     * "does it carry an `Update`" alone is not enough either. Four constructors
+     * of the `Updates` union declare NO `Update` member and are still updates:
+     * `updateShortMessage`, `updateShortChatMessage`, `updateShortSentMessage`
+     * and `updateShort`. Measured on this tree:
+     *
+     * | ctor                       | result type | `Vector<Update>` | `Update` ref | `pts_count` |
+     * |----------------------------|-------------|------------------|--------------|--------------|
+     * | `updateShort`              | `Updates`   | no               | **yes**      | no           |
+     * | `updateShortMessage`       | `Updates`   | no               | no           | **yes**      |
+     * | `updateShortChatMessage`   | `Updates`   | no               | no           | **yes**      |
+     * | `updateShortSentMessage`   | `Updates`   | no               | no           | **yes**      |
+     * | `updates.state`            | `updates.State` | no          | no           | no           |
+     * | `updatesTooLong`           | `Updates`   | no               | no           | no           |
+     * | `updates.differenceEmpty`  | `updates.Difference` | no    | no           | no           |
+     *
+     * The three `*ShortMessage` forms ARE updates in substance: each is a
+     * short-poll delivery of one message and each declares `pts` AND
+     * `pts_count`, the update-watermark pair no state or error result carries.
+     * Classifying them `rpc-result` would have REMOVED a `tf_updates` row
+     * obligation from three endpoints that place one today and are green — a
+     * silent weakening dressed as a correction, which is the one thing this
+     * change must not do.
+     *
+     * So the test is two-sided and both halves are read off the parsed
+     * constructor: no carried `Update`, and no `pts_count` watermark. Measured,
+     * that leaves exactly the six constructors that genuinely carry nothing —
+     * `updates.state`, `updatesTooLong`, `updates.differenceEmpty`,
+     * `updates.differenceTooLong`, `updates.channelDifferenceEmpty`,
+     * `updates.channelDifferenceTooLong`.
+     */
+    private static function carriesUpdateWatermark(TlConstructor $constructor): bool
+    {
+        foreach ($constructor->allParams() as $param) {
+            if ($param->name === 'pts_count') {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

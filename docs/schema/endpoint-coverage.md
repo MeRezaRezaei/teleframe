@@ -38,7 +38,9 @@ to make a count agree; the per-kind counts below sum to 175, and
 
 1. Find the constructor under its `update*` name.
 2. Read its kind: `root-fact` and `nested-source` place rows in the named tables;
-   `log-only` and `unmodelled` reach `tf_updates` and nothing deeper.
+   `log-only` and `unmodelled` reach `tf_updates` and nothing deeper. An `update-carrier`
+   is an RPC result whose `Vector<Update>` members must EACH be placed under their own
+   constructor; an `rpc-result` carries no update and owes no row at all.
 3. For an `unmodelled` ctor, the reason names the missing artifact — add the ctor to a
    catalog entry's `ctors`, or declare it a nested source on its carrying parent.
 
@@ -46,10 +48,12 @@ to make a count agree; the per-kind counts below sum to 175, and
 
 | kind | constructors | what it means for storage |
 |---|---:|---|
+| `update-carrier` | 6 | an RPC RESULT carrying `Vector<Update>` — **each member must be unwrapped and placed**; the carrier writes no row of its own |
+| `rpc-result` | 6 | an RPC RESULT carrying no `Update` (`updates.state`, `updatesTooLong`, the `*Empty`/`*TooLong` results) — **no `tf_updates` row owed** |
 | `root-fact` | 0 | the ctor IS a catalogued table's own row type |
 | `nested-source` | 0 | the ctor rides on a catalogued parent's row |
 | `log-only` | 0 | scalars placed via a catalog entry, no deeper edge |
-| `unmodelled` | 175 | reaches `tf_updates` only — **the backlog** |
+| `unmodelled` | 163 | reaches `tf_updates` only — **the backlog** |
 | **total** | **175** | every `update*` constructor in the scheme |
 
 ### Measured support for the two zeros, so they are not read as stubs
@@ -72,7 +76,29 @@ to make a count agree; the per-kind counts below sum to 175, and
   no deeper edge, and none is measured to exist. Widening it to make the number look
   better would be manufacturing coverage.
 
-## unmodelled (175)
+## update-carrier (6)
+
+| constructor | tables | reason |
+|---|---|---|
+| `updateShort` | `tf_updates` | this is an RPC RESULT (returns Updates, not Update), not an update endpoint. It carries real updates in "update:Vector<Update>", so the obligation is UNWRAP: each member of that vector must be placed by the per-update ingest path under its OWN constructor. The carrier itself writes no tf_updates row, because a row naming it would record a thing that did not happen as though it were an update. |
+| `updates` | `tf_updates` | this is an RPC RESULT (returns Updates, not Update), not an update endpoint. It carries real updates in "updates:Vector<Update>", so the obligation is UNWRAP: each member of that vector must be placed by the per-update ingest path under its OWN constructor. The carrier itself writes no tf_updates row, because a row naming it would record a thing that did not happen as though it were an update. |
+| `updates.channelDifference` | `tf_updates` | this is an RPC RESULT (returns updates.ChannelDifference, not Update), not an update endpoint. It carries real updates in "other_updates:Vector<Update>", so the obligation is UNWRAP: each member of that vector must be placed by the per-update ingest path under its OWN constructor. The carrier itself writes no tf_updates row, because a row naming it would record a thing that did not happen as though it were an update. |
+| `updates.difference` | `tf_updates` | this is an RPC RESULT (returns updates.Difference, not Update), not an update endpoint. It carries real updates in "other_updates:Vector<Update>", so the obligation is UNWRAP: each member of that vector must be placed by the per-update ingest path under its OWN constructor. The carrier itself writes no tf_updates row, because a row naming it would record a thing that did not happen as though it were an update. |
+| `updates.differenceSlice` | `tf_updates` | this is an RPC RESULT (returns updates.Difference, not Update), not an update endpoint. It carries real updates in "other_updates:Vector<Update>", so the obligation is UNWRAP: each member of that vector must be placed by the per-update ingest path under its OWN constructor. The carrier itself writes no tf_updates row, because a row naming it would record a thing that did not happen as though it were an update. |
+| `updatesCombined` | `tf_updates` | this is an RPC RESULT (returns Updates, not Update), not an update endpoint. It carries real updates in "updates:Vector<Update>", so the obligation is UNWRAP: each member of that vector must be placed by the per-update ingest path under its OWN constructor. The carrier itself writes no tf_updates row, because a row naming it would record a thing that did not happen as though it were an update. |
+
+## rpc-result (6)
+
+| constructor | tables | reason |
+|---|---|---|
+| `updates.channelDifferenceEmpty` |  | this is an RPC RESULT (returns updates.ChannelDifference, not Update), not an update endpoint: it constructs no Update and declares no Vector<Update> field, so it carries no update and owes no tf_updates row. It is classified and counted here rather than excluded, so a crawl which encounters it has a stated fate instead of a silence. |
+| `updates.channelDifferenceTooLong` |  | this is an RPC RESULT (returns updates.ChannelDifference, not Update), not an update endpoint: it constructs no Update and declares no Vector<Update> field, so it carries no update and owes no tf_updates row. It is classified and counted here rather than excluded, so a crawl which encounters it has a stated fate instead of a silence. |
+| `updates.differenceEmpty` |  | this is an RPC RESULT (returns updates.Difference, not Update), not an update endpoint: it constructs no Update and declares no Vector<Update> field, so it carries no update and owes no tf_updates row. It is classified and counted here rather than excluded, so a crawl which encounters it has a stated fate instead of a silence. |
+| `updates.differenceTooLong` |  | this is an RPC RESULT (returns updates.Difference, not Update), not an update endpoint: it constructs no Update and declares no Vector<Update> field, so it carries no update and owes no tf_updates row. It is classified and counted here rather than excluded, so a crawl which encounters it has a stated fate instead of a silence. |
+| `updates.state` |  | this is an RPC RESULT (returns updates.State, not Update), not an update endpoint: it constructs no Update and declares no Vector<Update> field, so it carries no update and owes no tf_updates row. It is classified and counted here rather than excluded, so a crawl which encounters it has a stated fate instead of a silence. |
+| `updatesTooLong` |  | this is an RPC RESULT (returns Updates, not Update), not an update endpoint: it constructs no Update and declares no Vector<Update> field, so it carries no update and owes no tf_updates row. It is classified and counted here rather than excluded, so a crawl which encounters it has a stated fate instead of a silence. |
+
+## unmodelled (163)
 
 | constructor | tables | reason |
 |---|---|---|
@@ -213,7 +239,6 @@ to make a count agree; the per-kind counts below sum to 175, and
 | `updateSentPhoneCode` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateSentStoryReaction` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateServiceNotification` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
-| `updateShort` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateShortChatMessage` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateShortMessage` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateShortSentMessage` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
@@ -240,17 +265,6 @@ to make a count agree; the per-kind counts below sum to 175, and
 | `updateWebBrowserSettings` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateWebPage` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateWebViewResultSent` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
-| `updates` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
-| `updates.channelDifference` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
-| `updates.channelDifferenceEmpty` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
-| `updates.channelDifferenceTooLong` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
-| `updates.difference` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
-| `updates.differenceEmpty` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
-| `updates.differenceSlice` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
-| `updates.differenceTooLong` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
-| `updates.state` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
-| `updatesCombined` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
-| `updatesTooLong` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 
 ## Honest limits
 
@@ -262,11 +276,14 @@ to make a count agree; the per-kind counts below sum to 175, and
   constructor; Phase 3 of the plan proves that by inserting each one.
 - **This says nothing about a constructor's FIELDS.** Column-level coverage is
   `tests/Schema/Mirror/ResolvedColumnsMatchShippedDdlTest.php` (D-007).
-- **A constructor that only ever arrives NESTED is invisible to this partition.**
-  `updates`, `updatesCombined`, `updatesTooLong`, `updateShort`, `updateShortMessage`,
-  `updateShortChatMessage`, `updateShortSentMessage` and `updates.state` are carried only
-  by non-update parents (`payments.paymentResult.updates`, `messages.invitedUsers.updates`,
-  `messages.peerDialogs.state`), and the catalog declares NO nested source for any of them,
-  so they are classified `unmodelled` — correctly, because the catalog does not model them.
-  Whether a top-level update frame is even the right place to expect them is a Phase 3
-  question, not one this document can settle.
+- **The `update*` name prefix is not the same thing as "is an update".**
+  12 of the
+  175 constructors named `update*` are RPC RESULTS — the reply to an
+  `updates.getDifference` / `updates.getChannelDifference` call, or a state snapshot. They are
+  classified `update-carrier` or `rpc-result` above, from their DECLARED result type and
+  `Vector<Update>` parameters, and they are still counted: the partition is total, so nothing
+  is excluded to make a count agree.
+- **`update-carrier` writes no row of its own, by design.** A `tf_updates` row naming
+  `updates` would record a thing that never happened as though it were an update. The gate is
+  `tests/Ingest/EveryClassifiedEndpointIngestsTest.php`, which asserts per kind: a carrier's
+  members must land, an `rpc-result` owes nothing, and every other kind owes its own row.
