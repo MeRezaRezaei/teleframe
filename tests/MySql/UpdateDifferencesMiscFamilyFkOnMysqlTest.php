@@ -196,21 +196,34 @@ final class UpdateDifferencesMiscFamilyFkOnMysqlTest extends MySqlTestCase
      */
     public static function shapes(): array
     {
+        // THREE values per set, because that is what both consumers accept.
+        //
+        // A fourth was supplied and PHPUnit reported, on every run, "Data set … has
+        // more arguments (4) than the test method accepts (3)" — five times, once
+        // per shape, twice over. MEASURED on this file. It was harmless only
+        // because the fourth value was byte-identical to the first in every set
+        // (`tf_update_differences_date` = the child, `tf_updates_pts_count` = the
+        // child, and so on), so dropping it loses nothing.
+        //
+        // The alternative — widening the two signatures to four parameters — would
+        // keep a value that says the same thing twice and invite the two names to
+        // drift apart, which is precisely how a fixture starts contradicting
+        // itself.
         return [
             'shape (account_id,position)' => [
-                'tf_update_differences_date', 'tf_update_differences', 'account_id,position', 'tf_update_differences_date',
+                'tf_update_differences_date', 'tf_update_differences', 'account_id,position',
             ],
             'shape (account_id,seq,position)' => [
-                'tf_updates_pts_count', 'tf_updates_pts', 'account_id,seq,position', 'tf_updates_pts_count',
+                'tf_updates_pts_count', 'tf_updates_pts', 'account_id,seq,position',
             ],
             'shape (account_id,link)' => [
-                'tf_business_chat_links_title', 'tf_business_chat_links', 'account_id,link', 'tf_business_chat_links_title',
+                'tf_business_chat_links_title', 'tf_business_chat_links', 'account_id,link',
             ],
             'shape (account_id,saved_reaction_tag_id)' => [
-                'tf_saved_reaction_tags_title', 'tf_saved_reaction_tags', 'account_id,saved_reaction_tag_id', 'tf_saved_reaction_tags_title',
+                'tf_saved_reaction_tags_title', 'tf_saved_reaction_tags', 'account_id,saved_reaction_tag_id',
             ],
             'shape (account_id,id)' => [
-                'tf_wallpapers_settings', 'tf_wallpapers', 'account_id,id', 'tf_wallpapers_settings',
+                'tf_wallpapers_settings', 'tf_wallpapers', 'account_id,id',
             ],
         ];
     }
@@ -390,9 +403,25 @@ final class UpdateDifferencesMiscFamilyFkOnMysqlTest extends MySqlTestCase
 
         // Enforcement is read back before anything else, so a session that was
         // altered upstream cannot make every assertion below vacuously green.
+        //
+        // THE ALIAS IS BACKTICKED, and that is a fix rather than a style choice.
+        // Unquoted it was `AS on`, and `ON` is a RESERVED WORD in MySQL 8 — the
+        // read raised
+        //
+        //     SQLSTATE[42000]: Syntax error or access violation: 1064 You have an
+        //     error in your SQL syntax … near 'on' at line 1
+        //     SQL: SELECT @@SESSION.foreign_key_checks AS on)
+        //
+        // MEASURED on MySQL 8.4.11-0ubuntu0.26.04.1, six times in this file — once
+        // per data set of this test plus the withheld-dial control below. It could
+        // ONLY ever fail here: sqlite has no `ON` keyword in that position and no
+        // `@@SESSION` variable, so this line is invisible to every other lane.
+        //
+        // The alias is quoted rather than RENAMED so `->on` and the "is OFF"
+        // wording below keep reading the way the sentence reads.
         self::assertSame(
             1,
-            (int) ($db->selectOne('SELECT @@SESSION.foreign_key_checks AS on')->on ?? 0),
+            (int) ($db->selectOne('SELECT @@SESSION.foreign_key_checks AS `on`')->on ?? 0),
             'MySQL foreign_key_checks is OFF on this session. Every 1452 assertion below would be green '
             .'for the wrong reason until that is fixed.',
         );
@@ -496,16 +525,90 @@ final class UpdateDifferencesMiscFamilyFkOnMysqlTest extends MySqlTestCase
      * A migrated MySQL connection with this migration's file REMOVED from the
      * dial, and enforcement read back ON.
      *
-     * The dial comes from `UpdateIngestor::migrationPaths()` — the same list the
-     * ingest seam and the sqlite lane run — with exactly one file filtered out,
-     * deduped by real path so the two entity files that live inside the curated
-     * directory are still applied once each.
-     *
      * `MySqlTestCase::migratedMysqlConnection()` memoises the FULL dial per test
      * and drops the database in `setUp()`, so this builds its own rather than
      * reusing that connection: the whole point is a database whose dial differs.
      */
     private function connectionWithheldOfThisMigration(): Connection
+    {
+        // A DISPOSABLE DATABASE OF ITS OWN, and that is the fix for a 1050 this
+        // method used to raise on every run.
+        //
+        // It used to point at `$cfg['database']` — the database `setUp()` had
+        // already migrated with the FULL dial — and then re-ran every migration
+        // file against it. The first `Schema::create` to reach a table that
+        // already existed raised
+        //
+        //     SQLSTATE[42S01]: Base table or view already exists: 1050
+        //     Table 'tl_user_bindings' already exists
+        //
+        // MEASURED on MySQL 8.4.11-0ubuntu0.26.04.1. Only ONE 1050 appeared
+        // because `tl_user_bindings` is early in the dial: the run died at the
+        // first collision and never reached the other 265.
+        //
+        // The docblock already said why this method cannot reuse
+        // `migratedMysqlConnection()` — "the whole point is a database whose dial
+        // differs" — and pointing it at the SAME database defeated that: it was
+        // not a database whose dial differed, it was the full dial plus a second
+        // attempt at it. So it gets its own database, dropped and recreated here
+        // so no run can inherit another's schema, and dropped again in
+        // `tearDown()` so nothing is left lying around.
+        $scratch = $this->scratchDatabaseName();
+        $this->dropAndCreateMysqlDatabase($scratch);
+
+        return $this->migrateInto($scratch);
+    }
+
+    /**
+     * The disposable database the withheld-dial control migrates into.
+     *
+     * DERIVED from the configured database rather than hardcoded, so the control
+     * follows `TELEFRAME_MYSQL_DATABASE` instead of racing another lane for a
+     * fixed name, and it is validated by `dropAndCreateMysqlDatabase()` before it
+     * ever reaches DDL.
+     */
+    private function scratchDatabaseName(): string
+    {
+        return self::mysqlConnectionConfig()['database'].'_withheld';
+    }
+
+    /**
+     * Drop the withheld-dial control's scratch database.
+     *
+     * WHY THIS IS NOT A `finally` AROUND THE RETURN. The caller INSERTS ROWS AND
+     * ASSERTS on the returned connection, so the database has to outlive the
+     * method that built it; a `finally` that dropped it would hand back a
+     * connection whose database no longer exists, which fails later and further
+     * from its cause. So the lifetime is the TEST METHOD's lifetime, and it is
+     * stated here rather than left to chance.
+     */
+    private function dropDatabase(string $database): void
+    {
+        try {
+            self::mysqlLifecyclePdo()->exec("DROP DATABASE IF EXISTS `{$database}`");
+        } catch (\PDOException) {
+            // A scratch database that cannot be dropped is litter, not a failed
+            // assertion: the next run recreates it. Swallowing it keeps the
+            // harness honest about what it is proving.
+        }
+    }
+
+    protected function tearDown(): void
+    {
+        $this->dropDatabase($this->scratchDatabaseName());
+
+        parent::tearDown();
+    }
+
+    /**
+     * Run the dial, minus this family's migration, into the named database.
+     *
+     * The dial comes from `UpdateIngestor::migrationPaths()` — the same list the
+     * ingest seam and the sqlite lane run — with exactly one file filtered out,
+     * deduped by real path so the two entity files that live inside the curated
+     * directory are still applied once each.
+     */
+    private function migrateInto(string $database): Connection
     {
         $cfg = self::mysqlConnectionConfig();
 
@@ -514,7 +617,7 @@ final class UpdateDifferencesMiscFamilyFkOnMysqlTest extends MySqlTestCase
             'driver' => 'mysql',
             'host' => $cfg['host'],
             'port' => $cfg['port'],
-            'database' => $cfg['database'],
+            'database' => $database,
             'username' => $cfg['username'],
             'password' => $cfg['password'],
             'charset' => 'utf8mb4',
@@ -579,9 +682,11 @@ final class UpdateDifferencesMiscFamilyFkOnMysqlTest extends MySqlTestCase
 
         $db = $capsule->getConnection('mysql');
 
+        // Backticked for the same reason as the sibling read above: `ON` is a
+        // reserved word in MySQL 8 and an unquoted alias raises 1064 there.
         self::assertSame(
             1,
-            (int) ($db->selectOne('SELECT @@SESSION.foreign_key_checks AS on')->on ?? 0),
+            (int) ($db->selectOne('SELECT @@SESSION.foreign_key_checks AS `on`')->on ?? 0),
             'foreign_key_checks is OFF on the withheld-dial connection, so a row landing there would '
             .'prove only that nothing was checking.',
         );

@@ -259,7 +259,7 @@ trait CrawlToMessageIdOneCases
         );
         self::assertSame(
             [],
-            $db->select('PRAGMA foreign_key_check'),
+            $this->foreignKeyGraphViolations($db),
             'the stored history must satisfy the FK graph; an orphan here is the shape the tenant '
             .'FKs exist to refuse',
         );
@@ -483,7 +483,7 @@ trait CrawlToMessageIdOneCases
             ),
             'and the stored ids must be the history exactly once each',
         );
-        self::assertSame([], $db->select('PRAGMA foreign_key_check'));
+        self::assertSame([], $this->foreignKeyGraphViolations($db));
     }
 
     /**
@@ -761,5 +761,41 @@ trait CrawlToMessageIdOneCases
         return $names;
     }
 
+
+
+    // ------------------------------------------------------------------- the FK-graph probe
+
+    /**
+     * EVERY VIOLATION OF THE FOREIGN-KEY GRAPH, as rows. Empty means the stored
+     * history satisfies its parents.
+     *
+     * ## WHY THIS IS A SEAM RATHER THAN A `PRAGMA` CALL
+     *
+     * `PRAGMA foreign_key_check` is SQLite's statement for exactly this question,
+     * and it was called inline here. That works on the SQLite lane and fails on
+     * every other engine, with MySQL reporting
+     *
+     *     SQLSTATE[42000]: Syntax error or access violation: 1064 You have an
+     *     error in your SQL syntax; ... near 'PRAGMA foreign_key_check' at line 1
+     *
+     * MEASURED on MySQL 8.4.11-0ubuntu0.26.04.1, on the two call sites in this
+     * trait. There is no MySQL equivalent statement, so a subclass has to supply
+     * one "+EM+u" and the question itself is engine-independent, so the question
+     * belongs here while the ANSWER does not.
+     *
+     * This default is unchanged SQLite behaviour, so the SQLite lane is byte-for-byte
+     * unaffected. `tests/MySql/BackfillCrawlReachesMessageIdOneOnMysqlTest` overrides
+     * it with a real orphan scan rather than a `return []`.
+     *
+     * A `return []` here would have been the easy version and it would have been
+     * worthless: an empty result is exactly what a broken probe also returns, so it
+     * would have converted a red MySQL lane into a green one that proves nothing.
+     *
+     * @return list<object|array<string,mixed>>
+     */
+    protected function foreignKeyGraphViolations(Connection $db): array
+    {
+        return $db->select('PRAGMA foreign_key_check');
+    }
 
 }

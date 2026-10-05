@@ -373,6 +373,7 @@ final class TfBotFamilyFkOnMysqlTest extends MySqlTestCase
     private function discoveredFamilyRelations(Connection $db): array
     {
         $family = $this->familyTables($db);
+        $tableSet = array_flip($family);
 
         $primaryKeys = [];
         foreach ($family as $table) {
@@ -386,37 +387,67 @@ final class TfBotFamilyFkOnMysqlTest extends MySqlTestCase
                 continue;
             }
 
-            $best = null;
-            $bestKey = [];
-            foreach ($family as $candidate) {
-                if ($candidate === $table) {
+            // THE PARENT IS FOUND BY WALKING NAME SEGMENTS FROM THE RIGHT, and
+            // the parent's key must be a SUBSET of the child's — not a STRICT
+            // subset.
+            //
+            // Both halves were wrong here, and both were visible only on MySQL:
+            //
+            //  - **strict** subset. MEASURED on this engine, 22 of the family's 23
+            //    tables share the IDENTICAL primary key `(account_id, id)`. A rule
+            //    that demands `count(parent) < count(child)` therefore finds NO
+            //    parent for any of them, and discovery returned 3 relations where
+            //    the family holds 19. That surfaced as
+            //
+            //        Failed asserting that actual size 3 matches expected size 19.
+            //
+            //  - an ARBITRARY tie-break. With every 2-column key equal to every
+            //    other, "the family table with the smallest key" was whichever
+            //    sorted first, so `tf_bot_infos_commands` was assigned the parent
+            //    `tf_bot_apps` while its real FK constraint targets `tf_bot_infos`.
+            //    The fixture then planted a parent the constraint does not name,
+            //    and the WELL-PARENTED half raised 1452:
+            //
+            //        Integrity constraint violation: 1452 … `tf_bot_infos_commands`,
+            //        CONSTRAINT `tf_bot_infos_commands_bot_parent_fk`
+            //        FOREIGN KEY (`account_id`, `id`) REFERENCES `tf_bot_infos`
+            //
+            //    Two 1452s in this file were this discovery bug, not a schema
+            //    defect and not a bad fixture in the sense of a planted orphan.
+            //
+            // Walking the name segments from the right is what makes the parent
+            // DETERMINISTIC: `tf_bot_infos_commands` splits to
+            // [tf, bot, infos, commands], and the walk takes the longest family
+            // prefix that is a real table — `tf_bot_infos` — before reaching
+            // `tf_bot`. It is also the rule `tests/Schema/Mirror/
+            // TfBotFamilyForeignKeyTest::familyRelations()` uses, so this file and
+            // its SQLite sibling cannot disagree about what the family is.
+            $parts = explode('_', $table);
+            $parent = null;
+            for ($i = count($parts) - 1; $i >= 1; $i--) {
+                $candidate = implode('_', array_slice($parts, 0, $i));
+                if (! isset($tableSet[$candidate])) {
                     continue;
                 }
-
-                $candidateKey = $primaryKeys[$candidate];
-                if ($candidateKey === []) {
+                if (array_diff($primaryKeys[$candidate], $key) !== []) {
                     continue;
                 }
-
-                if (count($candidateKey) >= count($key)) {
-                    continue;
-                }
-
-                if (array_diff($candidateKey, $key) !== []) {
-                    continue;
-                }
-
-                if ($best === null || count($candidateKey) > count($bestKey)) {
-                    $best = $candidate;
-                    $bestKey = $candidateKey;
-                }
+                $parent = $candidate;
+                break;
             }
 
-            if ($best === null) {
+            if ($parent === null) {
                 continue;
             }
 
-            $relations[] = ['child' => $table, 'parent' => $best, 'columns' => $bestKey];
+            // The legs are the parent's key ORDER, which is what a FOREIGN KEY
+            // must reference — intersected with the columns the child really has.
+            $legs = [];
+            foreach ($primaryKeys[$parent] as $leg) {
+                $legs[] = $leg;
+            }
+
+            $relations[] = ['child' => $table, 'parent' => $parent, 'columns' => $legs];
         }
 
         usort($relations, static fn (array $a, array $b): int => $a['child'] <=> $b['child']);
