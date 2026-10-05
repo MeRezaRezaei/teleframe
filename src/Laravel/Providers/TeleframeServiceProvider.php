@@ -36,6 +36,7 @@ use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
 use MeRezaRezaei\Teleframe\Ingest\UpdateRoutingCache;
 use MeRezaRezaei\Teleframe\Laravel\Console\BackfillCommand;
 use MeRezaRezaei\Teleframe\Laravel\Console\BackupCommand;
+use MeRezaRezaei\Teleframe\Laravel\Console\CluesCommand;
 use MeRezaRezaei\Teleframe\Laravel\Console\DaemonCommand;
 use MeRezaRezaei\Teleframe\Laravel\Console\DoctorCommand;
 use MeRezaRezaei\Teleframe\Laravel\Console\IngestCommand;
@@ -900,6 +901,7 @@ class TeleframeServiceProvider extends ServiceProvider
                 IngestCommand::class,
                 IngestGateCommand::class,
                 BackfillCommand::class,
+                CluesCommand::class,
                 BackupCommand::class,
                 DaemonCommand::class,
                 RelayCommand::class,
