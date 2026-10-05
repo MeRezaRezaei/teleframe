@@ -26,6 +26,28 @@ final class UpdateIngestorTest extends IngestTestCase
     private const CHANNEL_ID = 1737473577;
 
     /**
+     * Tenants 7 (`ACCOUNT`) and 8 (`OTHER_ACCOUNT`).
+     *
+     * The flat-message, unknown-ctor and pts arms ingest under `ACCOUNT`; the
+     * composite-key isolation arm ingests the SAME message under
+     * `OTHER_ACCOUNT` with different text and asserts each tenant keeps its own
+     * row. `UpdateIngestor::ingest()` takes the caller's Telegram id — which
+     * `MirrorIngesterFactory.php:160` writes straight into `tf_*.account_id` —
+     * and the FK on those tables targets `telegram_accounts.user_id`, not the
+     * vault row's own `id`. Both tenants must therefore exist, or the isolation
+     * arm would describe a state ingest cannot reach.
+     *
+     * Production always plants the parent first:
+     * `VaultAddAccountCommand.php:80` writes `user_id` at account-add time.
+     *
+     * @return list<int>
+     */
+    protected function ingestTenantIds(): array
+    {
+        return [7, 8];
+    }
+
+    /**
      * Canned wire payload for message#7600b9d3: snake keys, canonical peer
      * ctor objects (peerChannel), wire-false bools absent. Only the hot-path
      * columns the curated tf_messages dial owns are persisted.

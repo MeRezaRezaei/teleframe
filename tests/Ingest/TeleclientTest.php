@@ -25,6 +25,27 @@ final class TeleclientTest extends IngestTestCase
 
     private const MESSAGE_ID = 1186;
 
+    /**
+     * Tenant 7 (`ACCOUNT`) — the only one.
+     *
+     * This file writes both a `tf_messages` row (via `Teleclient::ingest()`)
+     * and a `tf_users` row (seeded directly, because ingest drops the user
+     * difference-stream ctor). Both carry the same tenant column, whose FK
+     * targets `telegram_accounts.user_id`: `MirrorIngesterFactory.php:160`
+     * writes the caller's Telegram id straight into `account_id`, and this
+     * file passes `self::ACCOUNT` both to the ingest call and to the
+     * `Teleclient::user(self::ACCOUNT, …)` lookup that reads the row back.
+     *
+     * Production always plants the parent first:
+     * `VaultAddAccountCommand.php:80` writes `user_id` at account-add time.
+     *
+     * @return list<int>
+     */
+    protected function ingestTenantIds(): array
+    {
+        return [7];
+    }
+
     public function test_resolves_from_the_container_as_a_singleton(): void
     {
         $client = $this->app->make(Teleclient::class);

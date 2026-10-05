@@ -20,6 +20,26 @@ final class UpdateIngestorDispatchTest extends IngestTestCase
 {
     private const ACCOUNT = 7;
 
+    /**
+     * Tenant 7 (`ACCOUNT`) — the only one.
+     *
+     * Both arms call `UpdateIngestor::ingest(…, self::ACCOUNT)`, and that
+     * argument is the caller's Telegram id: `MirrorIngesterFactory.php:160`
+     * writes it straight into `tf_*.account_id`, whose FK targets
+     * `telegram_accounts.user_id` rather than the vault row's own `id`. The
+     * second arm resolves the ingestor from the container to prove the
+     * container binding carries the same tenant, so there is no second id.
+     *
+     * Production always plants the parent first:
+     * `VaultAddAccountCommand.php:80` writes `user_id` at account-add time.
+     *
+     * @return list<int>
+     */
+    protected function ingestTenantIds(): array
+    {
+        return [7];
+    }
+
     public function test_ingest_fires_update_stored_through_injected_dispatcher(): void
     {
         $captured = [];

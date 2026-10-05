@@ -33,6 +33,31 @@ use MeRezaRezaei\Teleframe\Tests\Ingest\IngestTestCase;
 class MessageSearchPlanTest extends IngestTestCase
 {
     /**
+     * Tenant 1 — the only one, verified against every call site.
+     *
+     * `seedAccount(1, …)` is called exactly once (line 180) and is the only
+     * helper that WRITES rows; the plan-shape arms read `EXPLAIN QUERY PLAN`
+     * output and the literal SQL contains `account_id = 1` without inserting
+     * anything, while `insertMessages()` is never called at all. So one parent
+     * is the whole story.
+     *
+     * `seedAccount()` writes both `tf_messages` rows and their
+     * `tf_message_search` index rows, and on both tables `account_id` is the
+     * Telegram user id — `MirrorIngesterFactory.php:160` writes the caller's
+     * Telegram id straight into it, and the FK targets `telegram_accounts.user_id`
+     * rather than the vault row's own `id`.
+     *
+     * Production always plants the parent first:
+     * `VaultAddAccountCommand.php:80` writes `user_id` at account-add time.
+     *
+     * @return list<int>
+     */
+    protected function ingestTenantIds(): array
+    {
+        return [1];
+    }
+
+    /**
      * The plan rows SQLite reports, as plain strings.
      *
      * @return list<string>

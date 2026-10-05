@@ -45,6 +45,32 @@ final class NestedIngestTest extends IngestTestCase
 
     private const USER_ID = self::FIXTURE_USER_ID;
 
+    /**
+     * Tenants 7 (`ACCOUNT`, i.e. `HasNestedUpdateFixtures::FIXTURE_ACCOUNT`) and
+     * 8 (`OTHER_ACCOUNT`).
+     *
+     * Two, not one: the brief for this file said `[8]`, but the file disagrees
+     * and the file is right. `ingestTree()` defaults to `ACCOUNT` (7) and the
+     * per-tenant arm then calls
+     * `$ingestor->ingest(…, self::OTHER_ACCOUNT)` (8) three times and asserts
+     * each tenant stored its own update and message — so arm writes under BOTH
+     * ids. Declaring only 8 would leave every other arm's rows under 7 hitting a
+     * tenant FK with no parent.
+     *
+     * `account_id` here is the caller's TELEGRAM user id, not a vault row id:
+     * `MirrorIngesterFactory.php:160` writes it straight into every `tf_*.`
+     * tenant column, and those FKs target `telegram_accounts.user_id`.
+     *
+     * Production always plants the parent first:
+     * `VaultAddAccountCommand.php:80` writes `user_id` at account-add time.
+     *
+     * @return list<int>
+     */
+    protected function ingestTenantIds(): array
+    {
+        return [7, 8];
+    }
+
     private function ingestTree(int $accountId = self::ACCOUNT): TfUpdate
     {
         $ingestor = new UpdateIngestor;

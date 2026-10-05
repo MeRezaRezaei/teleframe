@@ -34,6 +34,29 @@ final class EntityAggregatorTest extends IngestTestCase
 
     private const CHAT_ID = 220000013;
 
+    /**
+     * Tenants 7 (`ACCOUNT`) and 8 (`OTHER_ACCOUNT`).
+     *
+     * This file seeds `tf_users` and its `tf_users_*` fact tables directly
+     * rather than through ingest, but those rows carry the SAME tenant column:
+     * `tf_users.account_id` is the Telegram user id and the FK targets
+     * `telegram_accounts.user_id`, not that table's own `id`. Both tenants are
+     * declared because the isolation arms (`test_each_tenant_holds_its_own_row`
+     * and the tenant-scoped reads at the end of the channel/chat arm) write and
+     * read under `OTHER_ACCOUNT` as well as `ACCOUNT`.
+     *
+     * Production always plants the parent first: `MirrorIngesterFactory.php:160`
+     * writes the caller's Telegram id straight into `account_id`, and
+     * `VaultAddAccountCommand.php:80` writes `user_id` at account-add time —
+     * long before any row reaches this mirror.
+     *
+     * @return list<int>
+     */
+    protected function ingestTenantIds(): array
+    {
+        return [7, 8];
+    }
+
     private function seedUser(int $accountId = self::ACCOUNT, string $firstName = 'Reza', bool $deleted = false): void
     {
         $user = new TfUser([

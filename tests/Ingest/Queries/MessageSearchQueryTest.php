@@ -21,6 +21,30 @@ use MeRezaRezaei\Teleframe\Tests\Ingest\IngestTestCase;
  */
 class MessageSearchQueryTest extends IngestTestCase
 {
+    /**
+     * Tenants 1 and 2.
+     *
+     * `setUp()` indexes three messages under account 1, and
+     * `test_search_scopes_to_account` inserts AND indexes a fourth under
+     * account 2 with text that matches the account-1 query — that other-tenant
+     * row is the whole mechanism of the scoping assertion. Rows go in through
+     * `MessageSearchIndexer`, so both `tf_messages` and `tf_message_search` rows
+     * carry `account_id` = the Telegram user id;
+     * `MirrorIngesterFactory.php:160` writes the caller's Telegram id straight
+     * into that column and the FK targets `telegram_accounts.user_id`. Only
+     * account 1 is ever SEARCHED, but account 2 must still exist or the
+     * exclusion has nothing to exclude.
+     *
+     * Production always plants the parent first:
+     * `VaultAddAccountCommand.php:80` writes `user_id` at account-add time.
+     *
+     * @return list<int>
+     */
+    protected function ingestTenantIds(): array
+    {
+        return [1, 2];
+    }
+
     protected function setUp(): void
     {
         parent::setUp();

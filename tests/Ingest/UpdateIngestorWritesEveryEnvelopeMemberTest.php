@@ -45,6 +45,26 @@ final class UpdateIngestorWritesEveryEnvelopeMemberTest extends IngestTestCase
 {
     private const ACCOUNT = 42;
 
+    /**
+     * Tenant 42 (`ACCOUNT`) — the only one.
+     *
+     * The single arm ingests one `messages.messages` envelope of five messages
+     * under `self::ACCOUNT` and asserts every one of them landed. That argument
+     * is the caller's Telegram id — `MirrorIngesterFactory.php:160` writes it
+     * straight into `tf_messages.account_id` — and the FK there targets
+     * `telegram_accounts.user_id`, not the vault row's own `id`. Five rows
+     * spanning one tenant, so one tenant is all that has to exist.
+     *
+     * Production always plants the parent first:
+     * `VaultAddAccountCommand.php:80` writes `user_id` at account-add time.
+     *
+     * @return list<int>
+     */
+    protected function ingestTenantIds(): array
+    {
+        return [42];
+    }
+
     public function test_every_message_in_an_envelope_is_written(): void
     {
         $ids = [101, 102, 103, 104, 105];

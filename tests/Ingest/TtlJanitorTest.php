@@ -22,6 +22,26 @@ class TtlJanitorTest extends IngestTestCase
 {
     private const ACCOUNT = 1;
 
+    /**
+     * Tenant 1 (`ACCOUNT`, spelled as the literal `1` in both arms).
+     *
+     * `test_sweep_never_touches_curated_rows` inserts two `tf_messages` rows
+     * under account 1 — one with a live wire date, one with `date => 999` — so
+     * a date-driven sweep would delete exactly one. `tf_messages.account_id` is
+     * the Telegram user id and its FK targets `telegram_accounts.user_id`, not
+     * the vault row's own `id` (`MirrorIngesterFactory.php:160` writes the
+     * caller's Telegram id straight into `account_id`).
+     *
+     * Production always plants the parent first:
+     * `VaultAddAccountCommand.php:80` writes `user_id` at account-add time.
+     *
+     * @return list<int>
+     */
+    protected function ingestTenantIds(): array
+    {
+        return [1];
+    }
+
     public function test_curated_dial_exposes_no_ttl_sweep_surface(): void
     {
         // The legacy sweep target is gone; no curated fact table carries an

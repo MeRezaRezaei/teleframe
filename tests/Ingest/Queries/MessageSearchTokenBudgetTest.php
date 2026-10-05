@@ -47,6 +47,34 @@ use MeRezaRezaei\Teleframe\Tests\Support\ArrayLogger;
  */
 class MessageSearchTokenBudgetTest extends IngestTestCase
 {
+    /**
+     * Tenant 1 — the only one, verified against every call site.
+     *
+     * Checked before writing this: `ingest()` is called with the literal `1` at
+     * lines 89, 109, 110, 143 and 180; `MessageSearchQuery->search()` is called
+     * with `1` at lines 91, 93, 112, 136 and 145 and 182; the direct
+     * `MessageSearchIndexer->index()` calls at lines 208 and 220 pass `1`; and
+     * the row assertions read `where('account_id', 1)` / a logger context
+     * `account_id` of `1` (lines 186, 213). No other tenant id appears in the
+     * file. So one parent is the whole story.
+     *
+     * Both `tf_messages` and `tf_message_search` carry `account_id` = the
+     * Telegram user id — `MirrorIngesterFactory.php:160` writes the caller's
+     * Telegram id straight into it, and the FK targets `telegram_accounts.user_id`
+     * rather than the vault row's own `id`. Note that CASE 4 and CASE 7 assert
+     * on constants and pure tokenization and touch no table at all; declaring
+     * the tenant anyway keeps the fixture independent of which cases run.
+     *
+     * Production always plants the parent first:
+     * `VaultAddAccountCommand.php:80` writes `user_id` at account-add time.
+     *
+     * @return list<int>
+     */
+    protected function ingestTenantIds(): array
+    {
+        return [1];
+    }
+
     /** A message of $n distinct single-token words: 'w1 w2 ... w$n'. */
     private static function numbered(int $n): string
     {

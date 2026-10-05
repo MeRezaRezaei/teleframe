@@ -31,12 +31,39 @@ final class UpdateIngestorContractTest extends IngestTestCase
 {
     private const ACCOUNT = 42;
 
+    /**
+     * The tenant parent for `self::ACCOUNT` (42) is planted HERE rather than via
+     * `ingestTenantIds()`, because this file is the one place that states the
+     * vault row explicitly — declaring it twice would be two sources of truth
+     * for the same fixture.
+     *
+     * ## WHY THE SEED KEYS `user_id` AND NOT `id`
+     *
+     * Every `tf_*` tenant FK targets `telegram_accounts.user_id` — the
+     * TELEGRAM user id — not the vault row's own `id`. That is settled by
+     * `docs/decisions.md` D-005 and named by the DDL itself: migration
+     * `2026_10_04_000700_add_tenant_foreign_keys_to_mirror_tables.php` defines
+     * its parent key as `TENANT_TABLE = 'telegram_accounts'` /
+     * `PARENT_UNIQUE = 'telegram_accounts_user_id_unique'`. The shipped code
+     * agrees: `MirrorIngesterFactory.php:160` writes the caller's Telegram id
+     * straight into `account_id`, and `TeleframeClient::resolveVaultAccount()`
+     * resolves a numeric reference via `$vault->accountByUserId($userId)`. A seed
+     * on `id` therefore satisfies nothing — it occupied a column no FK reads,
+     * which is why this file passed while the database was not checking.
+     *
+     * In production the parent always exists first: `VaultAddAccountCommand.php:80`
+     * writes `user_id` when the account is added, long before any update is
+     * ingested. This seed reproduces exactly that ordering.
+     *
+     * The `label` stays keyed on `self::ACCOUNT` so it remains unique per
+     * account, as `telegram_accounts` requires.
+     */
     protected function setUp(): void
     {
         parent::setUp();
 
         DB::table('telegram_accounts')->insert([
-            'id' => self::ACCOUNT,
+            'user_id' => self::ACCOUNT,
             'label' => 'contract-'.self::ACCOUNT,
             'type' => 'user',
             'dc_id' => 2,

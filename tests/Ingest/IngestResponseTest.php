@@ -43,6 +43,29 @@ final class IngestResponseTest extends IngestTestCase
     private const CHANNEL_ID = 1737473577;
 
     /**
+     * Tenants 7 (`ACCOUNT`) and 8 (`OTHER_ACCOUNT`).
+     *
+     * Every `ingestResponse()` call in this file passes the caller's Telegram
+     * id as the account argument, which `MirrorIngesterFactory.php:160` shows
+     * is written straight into `tf_*.account_id`; the FK on those tables
+     * targets `telegram_accounts.user_id`, not the vault row's own `id`. The
+     * message-arm and the `updates.getDifference` arm both run under
+     * `ACCOUNT`, and the "same response under a second tenant" arm runs the
+     * identical payload under `OTHER_ACCOUNT` to prove the
+     * `(account_id, id)` composite key keeps the two apart.
+     *
+     * Production always plants the parent first:
+     * `VaultAddAccountCommand.php:80` writes `user_id` when the account is
+     * added, long before any response is ingested.
+     *
+     * @return list<int>
+     */
+    protected function ingestTenantIds(): array
+    {
+        return [7, 8];
+    }
+
+    /**
      * messages.getHistory response member messages.messages carrying one
      * full message tree plus the chats/users sidecar vectors — the exact
      * wire shape the legacy test family used.

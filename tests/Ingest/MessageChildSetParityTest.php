@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Tests\Ingest;
 
 use Illuminate\Container\Container;
+use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\DB;
 use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
 use MeRezaRezaei\Teleframe\Laravel\SchemaArtifacts;
@@ -79,6 +80,29 @@ final class MessageChildSetParityTest extends IngestTestCase
     private const MESSAGE_ID = 4242;
 
     private const PARENT = 'tf_messages';
+
+    /**
+     * Tenant 7 (`ACCOUNT`) — the only one.
+     *
+     * This file drives the decomposition two ways that share one tenant: the
+     * public `UpdateIngestor::ingest(…, self::ACCOUNT)` arm and the
+     * `MirrorDecomposer::decompose(self::PARENT, self::ACCOUNT, …)` arm whose
+     * writes it compares against. Both land in `tf_messages` and the catalog's
+     * child tables, all of which carry `account_id` = the Telegram user id —
+     * `MirrorIngesterFactory.php:160` writes the caller's Telegram id straight
+     * in, and the FK targets `telegram_accounts.user_id`, not the vault row's
+     * own `id`. The parity claim is about the CHILD SET, not about tenancy, so
+     * one tenant is the whole story here.
+     *
+     * Production always plants the parent first:
+     * `VaultAddAccountCommand.php:80` writes `user_id` at account-add time.
+     *
+     * @return list<int>
+     */
+    protected function ingestTenantIds(): array
+    {
+        return [7];
+    }
 
     /**
      * A realistic rich `message` — the shape backfill actually receives.
@@ -157,8 +181,8 @@ final class MessageChildSetParityTest extends IngestTestCase
             $viaDecomposer,
             $viaBackfill,
             "backfill and the mirror decomposer disagree about a message's children.\n"
-            ."only backfill: ".json_encode(array_values(array_diff($viaBackfill, $viaDecomposer)))."\n"
-            ."only decomposer: ".json_encode(array_values(array_diff($viaDecomposer, $viaBackfill))),
+            .'only backfill: '.json_encode(array_values(array_diff($viaBackfill, $viaDecomposer)))."\n"
+            .'only decomposer: '.json_encode(array_values(array_diff($viaDecomposer, $viaBackfill))),
         );
     }
 
@@ -269,7 +293,7 @@ final class MessageChildSetParityTest extends IngestTestCase
      *
      * @return list<string>
      */
-    private function childTablesHoldingARow(?\Illuminate\Database\Connection $db = null): array
+    private function childTablesHoldingARow(?Connection $db = null): array
     {
         $db ??= DB::connection();
 

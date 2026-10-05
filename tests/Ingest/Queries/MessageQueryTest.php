@@ -19,6 +19,29 @@ use MeRezaRezaei\Teleframe\Tests\Ingest\IngestTestCase;
  */
 class MessageQueryTest extends IngestTestCase
 {
+    /**
+     * Tenants 1 and 2.
+     *
+     * `setUp()` seeds four `tf_messages` rows — three under account 1 (the ones
+     * every scope/order/date assertion reads) and one under account 2 — and
+     * `test_for_account_scopes_by_account_id` inserts a fifth under account 1
+     * specifically so the scoping assertion has a second tenant to exclude.
+     * `tf_messages.account_id` is the Telegram user id, not a vault row id:
+     * `MirrorIngesterFactory.php:160` writes the caller's Telegram id straight
+     * into it, and the FK targets `telegram_accounts.user_id`. Both parents must
+     * therefore exist, or the very fixture that proves tenant isolation is the
+     * one that cannot be written.
+     *
+     * Production always plants the parent first:
+     * `VaultAddAccountCommand.php:80` writes `user_id` at account-add time.
+     *
+     * @return list<int>
+     */
+    protected function ingestTenantIds(): array
+    {
+        return [1, 2];
+    }
+
     protected function setUp(): void
     {
         parent::setUp();

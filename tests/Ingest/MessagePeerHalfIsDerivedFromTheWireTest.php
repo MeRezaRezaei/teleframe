@@ -91,6 +91,27 @@ final class MessagePeerHalfIsDerivedFromTheWireTest extends IngestTestCase
     /** A group chat id, NEGATIVE on the wire. */
     private const CHAT_ID = -500123;
 
+    /**
+     * Tenant 31 (`ACCOUNT`) — the only one.
+     *
+     * Every arm ingests under `self::ACCOUNT` and then reads `tf_messages` back
+     * scoped by it, so the tenant has to exist as a real parent: the account id
+     * an ingest call carries is the caller's TELEGRAM user id —
+     * `MirrorIngesterFactory.php:160` writes it straight into `tf_messages.account_id`
+     * — and the FK there targets `telegram_accounts.user_id`, not the vault
+     * row's own `id`. The file deliberately holds `MESSAGE_ID` constant across
+     * arms and varies only the wire `peer_id`, so no second tenant is written.
+     *
+     * Production always plants the parent first:
+     * `VaultAddAccountCommand.php:80` writes `user_id` at account-add time.
+     *
+     * @return list<int>
+     */
+    protected function ingestTenantIds(): array
+    {
+        return [31];
+    }
+
     /** A supergroup id, NEGATIVE on the wire. */
     private const CHANNEL_ID = -1001234567;
 

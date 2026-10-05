@@ -63,6 +63,30 @@ final class MirrorBusLedgerSurvivesRollbackTest extends IngestTestCase
     private const RAISE_MARKER = 'simulated write fault (rollback under test)';
 
     /**
+     * Tenant 42 (`ACCOUNT`) — the only one.
+     *
+     * Every arm in this file drives one ingest under `self::ACCOUNT` and then
+     * asserts against `tf_ingest_clues` / `tf_messages` scoped by that same
+     * id. That id is the caller's TELEGRAM user id, not a vault row id —
+     * `MirrorIngesterFactory.php:160` writes it straight into
+     * `tf_*.account_id`, and the FK on those tables targets
+     * `telegram_accounts.user_id`. This matters more here than elsewhere: the
+     * rollback arms raise at the connection boundary and assert the transaction
+     * genuinely rolled back, and a foreign-key refusal at the tenant column
+     * would be a DIFFERENT raise from the one under test, silently standing in
+     * for it. So the parent has to be real before the fault is planted.
+     *
+     * Production always plants the parent first:
+     * `VaultAddAccountCommand.php:80` writes `user_id` at account-add time.
+     *
+     * @return list<int>
+     */
+    protected function ingestTenantIds(): array
+    {
+        return [42];
+    }
+
+    /**
      * The CHILD table whose inserts the value-fault case faults: `from_rank` is
      * a direct child of `tf_messages`, declared `$table->text('from_rank')` with
      * NO default and NO nullable

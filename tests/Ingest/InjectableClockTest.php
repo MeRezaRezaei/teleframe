@@ -27,6 +27,26 @@ final class InjectableClockTest extends IngestTestCase
 {
     private const ACCOUNT = 7;
 
+    /**
+     * Tenant 7 (`ACCOUNT`) — the only one.
+     *
+     * Both `ingest()` arms in this file pass `self::ACCOUNT`, and that argument
+     * is the Telegram user id, not a vault row id: `MirrorIngesterFactory.php:160`
+     * writes the caller's Telegram id straight into `tf_messages.account_id`,
+     * whose FK targets `telegram_accounts.user_id`. The second arm re-ingests
+     * the same `id` (1186) under the same tenant to prove the upsert touches
+     * one row, so there is no second tenant to declare.
+     *
+     * Production always plants the parent first:
+     * `VaultAddAccountCommand.php:80` writes `user_id` at account-add time.
+     *
+     * @return list<int>
+     */
+    protected function ingestTenantIds(): array
+    {
+        return [7];
+    }
+
     public function test_ingest_stores_wire_timestamp_verbatim_no_clock_involved(): void
     {
         $ingestor = new UpdateIngestor;

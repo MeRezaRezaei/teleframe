@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Tests\Ingest;
 
 use Illuminate\Container\Container;
+use Illuminate\Support\Facades\DB;
 use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
 use MeRezaRezaei\Teleframe\Mirror\Models\TfMessage;
 use MeRezaRezaei\Teleframe\Mirror\Models\TfMessageService;
@@ -67,6 +68,27 @@ final class ServiceMessageHasNoTextColumnTest extends IngestTestCase
     private const SERVICE_TABLE = 'tf_messages_service';
 
     private const MESSAGES_MIGRATION = __DIR__.'/../../src/Laravel/Migrations/2026_09_14_200010_create_tf_messages_tables.php';
+
+    /**
+     * Tenant 7 (`ACCOUNT`) — the only one.
+     *
+     * The service/text arms ingest under `self::ACCOUNT` into `tf_messages` and
+     * `tf_messages_service`, and the premise arm re-runs `setUp()` to read the
+     * shipped DDL over the same tables. `account_id` on all of them is the
+     * caller's TELEGRAM user id — `MirrorIngesterFactory.php:160` writes it
+     * straight in — and the FK targets `telegram_accounts.user_id`, not the
+     * vault row's own `id`. Both message ids (`SERVICE_ID` 4243, `TEXT_ID` 4242)
+     * belong to this one tenant, so one declaration covers the file.
+     *
+     * Production always plants the parent first:
+     * `VaultAddAccountCommand.php:80` writes `user_id` at account-add time.
+     *
+     * @return list<int>
+     */
+    protected function ingestTenantIds(): array
+    {
+        return [7];
+    }
 
     /**
      * A real `messageService` — the shape the operator's history actually
@@ -216,7 +238,7 @@ final class ServiceMessageHasNoTextColumnTest extends IngestTestCase
         // Read it back the way the shipped surface is meant to be read: by
         // naming the columns. A `select *` here would be an arity error, which
         // is the same disease the migration header warns about.
-        $db = \Illuminate\Support\Facades\DB::connection();
+        $db = DB::connection();
         $row = $db->table(self::SERVICE_TABLE)
             ->where('account_id', self::ACCOUNT)
             ->where('id', self::SERVICE_ID)
@@ -279,7 +301,7 @@ final class ServiceMessageHasNoTextColumnTest extends IngestTestCase
         self::assertNotNull($root, 'the enclosing update was lost — a nested service message raised and took its transaction with it');
         self::assertSame('updateNewMessage', $root->getAttribute('constructor'));
 
-        $db = \Illuminate\Support\Facades\DB::connection();
+        $db = DB::connection();
 
         self::assertSame(
             1,
@@ -331,7 +353,7 @@ final class ServiceMessageHasNoTextColumnTest extends IngestTestCase
 
     private function countRows(string $table): int
     {
-        $db = \Illuminate\Support\Facades\DB::connection();
+        $db = DB::connection();
 
         self::assertTrue(
             $db->getSchemaBuilder()->hasTable($table),

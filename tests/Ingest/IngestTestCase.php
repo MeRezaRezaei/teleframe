@@ -24,5 +24,9 @@ abstract class IngestTestCase extends TestCase
     {
         parent::setUp();
         $this->migrateIngestSurface();
+
+        // AFTER the migration, never before: the tenant table is one of the
+        // migrated tables, so seeding first would insert into nothing.
+        $this->seedIngestTenant(...$this->ingestTenantIds());
     }
 }
