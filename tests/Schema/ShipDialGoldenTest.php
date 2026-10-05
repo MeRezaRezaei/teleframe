@@ -293,6 +293,19 @@ final class ShipDialGoldenTest extends TestCase
         // `tf_dialog_filters` depth-1 legs, refused with a measured MySQL 3780
         // (parent `id` is `int`, children `bigint`) — see docs/decisions.md D-020.
         //
+        // MOVED 53 -> 55 on 2026-10-05 for 2026_10_04_000895_widen_tf_wallpapers_id_
+        // to_bigint and 2026_10_04_001200_drop_false_sibling_foreign_keys. 55 files
+        // measured on disk. 000895's STEM is load-bearing: it must sort BEFORE
+        // 000900, which attempts the wallpapers leg and raises 3780, aborting the
+        // whole migrate run — so a widen at a later stem would be unreachable on a
+        // fresh install. See the pin in tests/Schema/MySqlDialPortabilityTest.php.
+        //
+        // 001200 REMOVES a constraint rather than adding one, which is why this
+        // bound stays on FILES while the constraint count is asserted
+        // behaviourally by the anti-rot gate: tf_messages_service ->
+        // tf_messages was never true, and a false constraint that had to be dropped
+        // is exactly the case a file count cannot see.
+        //
         // MOVED 52 -> 53 on 2026-10-05 for
         // `2026_10_04_001100_widen_tf_dialog_filters_id_to_bigint.php`. 53 files
         // measured on disk with `ls src/Laravel/Migrations/*.php | wc -l`.
@@ -307,7 +320,7 @@ final class ShipDialGoldenTest extends TestCase
         // THIS PIN AND `CURATED_DIAL_COUNT` IN tests/Schema/MySqlDialPortabilityTest.php MOVE
         // TOGETHER. Never delete a pin. If you are about to change one, grep the other and
         // change it in the same commit with the reason in BOTH comments.
-        self::assertLessThanOrEqual(53, $files, 'curated dial must stay under 54 migrations total');
+        self::assertLessThanOrEqual(55, $files, 'curated dial must stay under 56 migrations total');
     }
 
     public function test_shipped_subset_contains_curated_domains(): void

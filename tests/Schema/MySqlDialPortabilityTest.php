@@ -320,6 +320,31 @@ final class MySqlDialPortabilityTest extends TestCase
     // This pin AND `assertLessThanOrEqual` IN tests/Schema/ShipDialGoldenTest.php
     // MOVE TOGETHER. Never delete a pin. If you are about to change one, grep
     // the other and change it in the same commit with the reason in BOTH comments.
+    // MOVED 53 -> 55 on 2026-10-05 for TWO migrations, and the second one is
+    // the reason the dial works on MySQL at all:
+    //   2026_10_04_000895_widen_tf_wallpapers_id_to_bigint  (the 3780 fix)
+    //   2026_10_04_001200_drop_false_sibling_foreign_keys    (removes a FALSE FK)
+    // 55 files measured on disk with `ls src/Laravel/Migrations/*.php | wc -l`.
+    //
+    // 000895's STEM IS LOAD-BEARING, and this pin is where that gets recorded:
+    // 000900 does NOT refuse the wallpapers leg (its REFUSED is []), so it
+    // ATTEMPTS it, raises MySQL 3780, the migrate run ABORTS, and no later file
+    // executes. A widen at a late stem (001300) would therefore be unreachable on
+    // a fresh install — correct in review, green on every SQLite test, and fixing
+    // nothing on the engine that matters. 000895 sorts at index 51, before 000900
+    // at 52. Verified in-dial.
+    //
+    // WHY IT WAS NEEDED AT ALL: tf_wallpapers.id is integer() and
+    // tf_wallpapers_settings.id is bigInteger() — fourteen lines apart in the SAME
+    // shipped file (2026_09_29_000100:163 and :177). Both legs are SIGNED and it
+    // still fails: a MySQL FOREIGN KEY needs signedness AND integer width to agree.
+    // SQLite's grammar returns 'integer' for both, so the pair is indistinguishable
+    // there and the defect is structurally invisible to every SQLite gate.
+    //
+    // WHAT IT BOUGHT, measured on real MySQL 8.4.11: the dial applies (55 files,
+    // 271 tables, 476 FKs over 794 legs, foreign_key_checks=1) and tests/MySql goes
+    // from 'cannot migrate' to 60 tests / 2236 assertions / 2 failures.
+    //
     // MOVED 52 -> 53 on 2026-10-05 for
     // `2026_10_04_001100_widen_tf_dialog_filters_id_to_bigint.php`, which widens
     // tf_dialog_filters.id from int to bigint and thereby makes the family's six
@@ -344,7 +369,7 @@ final class MySqlDialPortabilityTest extends TestCase
     //
     // 53 files measured on disk with `ls src/Laravel/Migrations/*.php | wc -l`.
     //
-    private const CURATED_DIAL_COUNT = 53;
+    private const CURATED_DIAL_COUNT = 55;
 
     public function test_curated_dial_count_is_pinned(): void
     {
