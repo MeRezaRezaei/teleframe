@@ -99,3 +99,48 @@ The MySQL twin asserts the registry's **absence** on the target engine and prove
 - **No `2026_10_04_001000_*` migration exists, by decision.** The dial stays at 52.
 - `MirrorRelationPlan`'s `tf_peers` excuse is corrected to name the `(0,0)` sentinel and the missing choke point as the blockers.
 - Phase 4.3 is closed as **not achievable as specified, with evidence** — not as skipped, and not as a task quietly abandoned.
+
+## D-022 — The ingest harness ran with FK enforcement SILENTLY OFF; that is now a defect with a fix and an assertion
+
+**Date:** 2026-10-05 · **Lane:** `LIVE-ORDER` found it, L0 verified it at the source level, `FK-ENFORCE` fixes it
+
+### The mechanism, verified — not inferred
+
+`tests/Ingest/Concerns/RunsMigrations.php::defineIngestDatabase()` builds its sqlite connection as:
+
+```php
+$app['config']->set('database.connections.ingest', [
+    'driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '',
+]);
+```
+
+and Laravel's `Illuminate\Database\Connectors\SQLiteConnector::configureForeignKeyConstraints()` opens with (read from the installed source, not from memory):
+
+```php
+if (! isset($config['foreign_key_constraints'])) {
+    return;                      // bare early-out — enforcement OFF, silently
+}
+```
+
+Omit the key and `PRAGMA foreign_keys` stays `0`. **No exception, no warning, no log line.** Laravel treats the key as opt-in, so a config array that simply forgets it gets a database that accepts anything.
+
+### Why this is the most consequential finding of the session
+
+Every "no FK clue" reading in the ingest suite was measured against a database that was **not checking**. A suite that cannot detect an integrity breach cannot certify integrity — which is precisely the operator's criterion: *"the integrity of data in the database means everything."*
+
+This also explains an otherwise baffling prior observation: of 27 failures in `tests/Ingest`, **11 were the tenant-FK disease** (rows inserted at `account_id=42` with no `telegram_accounts` parent, refused by the 265 tenant FKs) and **9 more were that same disease arriving SWALLOWED into `fkClues`** — the breach caught and filed, so the test failed on an insert count instead of the FK error that actually happened. Those fixtures were broken, and they were passing **only because nothing was checking**. A swallowed integrity failure presents as an unrelated symptom; that is what "not checking" buys you.
+
+### The decision
+
+1. **Turn enforcement ON** in the harness, and **assert it is on** — read `PRAGMA foreign_keys` back and assert `1`. Without that assertion the next edit can silently disable it again, which is exactly how this defect survived. A gate that cannot prove it is enabled is not a gate.
+2. **Account for every test that changes colour, honestly.** Expect real breakage: fixture disease, and — more importantly — **VACUOUS tests**, ones that asserted an insert count which passed only because the row was silently dropped. Those are the most valuable finds in the ledger, because they were passing while checking nothing.
+3. **A red suite with an honest ledger beats a green one obtained by exemption.** Nothing gets skipped or weakened to improve the number. If a test can only pass by not enforcing, it was never a test.
+
+### Note the tension with the "no NULL FK" criterion, and how it resolves
+
+The operator wants no NULL FK after a full history. But `telegram_accounts.app_id` is **nullable and points at a never-seeded `telegram_apps`** — the schema already prefers a NULL FK there, and that is why the 175-endpoint sweep is clean. So "no NULL FK" cannot be a blanket rule; it means **no NULL FK standing in for a relation that should have been captured**. The distinction is exactly what `docs/schema/null-fk-inventory.md` is being built to make, verdict by verdict: LEGITIMATE (genuinely optional in the domain) vs DEFECT (the parent should always have been there).
+
+### What would make this wrong
+
+- If some ingest path *depends* on writing orphans — e.g. a deliberate two-phase writer that lands a child before its parent and repairs later. Measured: it does not; the 175-endpoint sweep produced zero, and re-delivery alone converges. But if a future path does, the assertion will say so loudly rather than silently permitting it.
+- If `foreign_key_constraints => true` turns out to break a legitimate deferred-FK workflow (the repo has a `DeferredFkTest` and a "legacy-track philosophy" for polymorphic peers). The polymorphic peer pair cannot be FK'd at all — one composite FK cannot branch on a type int — which is why `MirrorFactWriter` catches rather than raises. That catch stays; this decision only makes sure the *rest* of the schema is genuinely enforced around it.
