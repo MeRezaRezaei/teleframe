@@ -4331,3 +4331,21 @@
 > **HARD CONSTRAINTS (absolute):** `src/Teleframe/**` and `src/Core/**` are STRICTLY ZERO-REGEX — never propose regex there. Session strings and credentials are SECRETS — never print a real value, never read `.env`. **Redis wire keys are FROZEN — never propose renaming**: stream `tg:stream:updates`, group `teleclient`, `tg:bus:routes`, `tg:stream:dead-letter`, `tg:bus:strikes`, the reload channel. Read them from `StreamSchema`, never hardcode. Do NOT run the full suite or `composer verify`; never start Redis, docker, or any background process. At most ONE focused test, `timeout -k 5 120 vendor/bin/phpunit <single-file>`. Never propose editing an `@generated` file. EVERY command gets a real timeout. Never ask a question.
 >
 > **REPORT (terse):** number 1-5, each with `file:line` and CRITICAL/HIGH/OK. Then one line of NUGGETS. No praise, no narrative.
+
+## Session: Copy Telegram's database, do not design it
+- date: `2026-10-05`
+- source: `docs/verbatim/2026-10-05-copy-telegram-not-design-the-database.md`
+
+`2026-10-05`
+> set this goal and continue until verifying it is like i am saying and it is the clue to fixing this is telegram has desgined a database base on these data the only thing we should do is doing the same thing and we should use the real world facts about database design and use them and what ever breaks it means we did not implement like the telegram sice our job is not desgining its copying and this is your next verbatim and goal
+
+**Set as the session goal.** The clue to fixing this is that **Telegram has already designed a
+database based on this data**; the only thing we should do is the same thing, using the real-world
+facts about database design. **Whatever breaks means we did not implement like the Telegram side.**
+Our job is not designing, it is copying.
+
+This removes the *design* step, and that changes what a failure means. While we were the designers a
+failure was ambiguous — a foreign key to a sibling table could be read as "the constraint is too
+strict" or as "the writer does not create the parent", and choosing wrongly fabricated mirror data. The
+`.tl` schema **is** the specification of record, so a mismatch is not a trade-off: it is a measurement
+of how far we are from the source, and the fix is always to move TOWARD Telegram.
