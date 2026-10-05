@@ -296,10 +296,31 @@ final class MySqlDialPortabilityTest extends TestCase
     // (the tf_messages family single-parent relations, Phase 4 Task 4.2). 42
     // files measured on disk with `ls src/Laravel/Migrations/*.php | wc -l`.
     //
-    // THIS PIN AND `assertLessThanOrEqual` IN tests/Schema/ShipDialGoldenTest.php
+    // MOVED 42 -> 52 on 2026-10-05 for the NINE single-parent FK-family
+    // migrations of Phase 4.2 Task 1, added after the 42 baseline:
+    //   000810 tf_stars_transactions   000840 tf_saved_star_gifts
+    //   000820 tf_users                 000850 tf_bot_*   (5 parents)
+    //   000830 tf_channels              000860 tf_channel_participants + _updates
+    //   000870 tf_dialog_filters        000890 tf_stars_subscriptions
+    //   000880 tf_chats                 000900 update_differences + misc
+    // 52 files measured on disk with `ls src/Laravel/Migrations/*.php | wc -l`.
+    //
+    // What the ten families bought, MEASURED by the anti-rot gate
+    // (tests/Schema/Mirror/EveryFkableRelationHasAConstraintTest.php): the
+    // count of single-parent relations declared by the schema, mechanically
+    // FK-able, and carrying NO constraint fell 97 -> 6. The surviving 6 are
+    // all `tf_dialog_filters_* -> tf_dialog_filters`, refused for a MECHANICAL
+    // reason measured on real MySQL 8.4.11: the parent's `id` is `int` and the
+    // children's is `bigint`, so the FOREIGN KEY is refused with ERROR 3780.
+    // See docs/decisions.md D-020 — the refusal is deliberately UNCONDITIONAL
+    // (not driver-gated), because gating it would give SQLite a schema MySQL
+    // does not have, and a green SQLite suite would then describe constraints
+    // that do not exist on the truth-track engine.
+    //
+    // This pin AND `assertLessThanOrEqual` IN tests/Schema/ShipDialGoldenTest.php
     // MOVE TOGETHER. Never delete a pin. If you are about to change one, grep
     // the other and change it in the same commit with the reason in BOTH comments.
-    private const CURATED_DIAL_COUNT = 42;
+    private const CURATED_DIAL_COUNT = 52;
 
     public function test_curated_dial_count_is_pinned(): void
     {

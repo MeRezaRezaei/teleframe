@@ -276,10 +276,27 @@ final class ShipDialGoldenTest extends TestCase
         // (the tf_messages family single-parent relations, Phase 4 Task 4.2).
         // 42 files measured on disk with `ls src/Laravel/Migrations/*.php | wc -l`.
         //
+        // MOVED 42 -> 52 on 2026-10-05 for the NINE single-parent FK-family
+        // migrations of Phase 4.2 Task 1 (000810, 000820, 000830, 000840,
+        // 000850, 000860, 000870, 000880, 000890, 000900). 52 files measured on
+        // disk with `ls src/Laravel/Migrations/*.php | wc -l`.
+        //
+        // Nine of those ten families emit their DDL through a SHARED LINK
+        // HELPER exactly as the tenant-FK migration above does, so what this
+        // golden dial sees is one helper called many times -- and the number
+        // that matters is the number of RELATIONS CARRYING the constraint
+        // (97 -> 6 unconstrained, measured by the anti-rot gate), not the
+        // number of `$table->foreign(` occurrences a text scan would find. That
+        // is the undercount bin/generate-relation-graph.php's docblock warns
+        // about, and it is why this bound stays on FILES while the constraint
+        // count is asserted behaviourally. The 6 that remain are the
+        // `tf_dialog_filters` depth-1 legs, refused with a measured MySQL 3780
+        // (parent `id` is `int`, children `bigint`) — see docs/decisions.md D-020.
+        //
         // THIS PIN AND `CURATED_DIAL_COUNT` IN tests/Schema/MySqlDialPortabilityTest.php MOVE
         // TOGETHER. Never delete a pin. If you are about to change one, grep the other and
         // change it in the same commit with the reason in BOTH comments.
-        self::assertLessThanOrEqual(42, $files, 'curated dial must stay under 43 migrations total');
+        self::assertLessThanOrEqual(52, $files, 'curated dial must stay under 53 migrations total');
     }
 
     public function test_shipped_subset_contains_curated_domains(): void
