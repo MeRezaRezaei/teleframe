@@ -519,9 +519,9 @@ mysql-tests:
         fwrite(STDERR, "LAST ERROR: ".($last ?? "(none)")."\n");
         fwrite(STDERR, "The service container started but never accepted an authenticated\n");
         fwrite(STDERR, "connection to dbname=".getenv("TELEFRAME_MYSQL_DATABASE").".\n");
-        fwrite(STDERR, "Read the LAST ERROR line above before blaming the runner: an\n");
-        fwrite(STDERR, "'Unknown database' means MYSQL_DATABASE is not creating the database\n");
-        fwrite(STDERR, "this job asks for, and the service itself is healthy.\n");
+        fwrite(STDERR, "Read the LAST ERROR line above before blaming the runner. An\n");
+        fwrite(STDERR, "\"Unknown database\" means MYSQL_DATABASE is not creating the\n");
+        fwrite(STDERR, "database this job asks for, and the service itself is healthy.\n");
         exit(1);
       '
     - vendor/bin/phpunit tests/MySql
