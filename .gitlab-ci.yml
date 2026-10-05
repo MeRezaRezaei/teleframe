@@ -453,14 +453,27 @@ mysql-tests:
     # serve these tests. Not `mysqladmin ping` either — that answers for the
     # server, not for this PDO client with these credentials.
     #
-    # 90s, not 60s. The mysql image INITIALISES A DATA DIRECTORY on first boot
-    # (unlike postgres on a warm volume), so its time-to-listening is both
-    # longer and more variable. A fence shorter than the service's own cold-start
-    # would red a green pipeline — which is the coin this file already records
-    # refusing to flip twice.
+    # 300s, not 90s. Raised 2026-10-05 after MEASURED failure on pipeline 1588,
+    # where the fence gave up after exactly 45 attempts and reported
+    # "mysql never became ready within 90s ... no test was executed" — a service
+    # readiness failure, NOT a code failure, and it cost the MySQL truth track
+    # entirely.
+    #
+    # Why 90s was not enough, from that job's own trace: `Pulling docker image
+    # mysql:8.4` took 28s, GitLab's own service wait is capped at 30s, and the
+    # image INITIALISES A DATA DIRECTORY on first boot (unlike postgres on a warm
+    # volume) before it will accept an AUTHENTICATED connection. On the shared
+    # baremetal runner that cold start is slower still. 45 attempts was simply
+    # under budget.
+    #
+    # 300s costs nothing when the service is healthy — the loop exits on the
+    # first successful connection, so a warm run still returns in about two
+    # seconds. It only matters on the slow path, which is exactly the path that
+    # was red. The job's own `timeout: 30m` leaves ample room, so a 300s fence
+    # cannot turn a service problem into a job timeout.
     - |
       php -r '
-        $deadline = time() + 90;
+        $deadline = time() + 300;
         $dsn = sprintf("mysql:host=%s;port=%s;dbname=%s",
             getenv("TELEFRAME_MYSQL_HOST"), getenv("TELEFRAME_MYSQL_PORT"), getenv("TELEFRAME_MYSQL_DATABASE"));
         $attempt = 0;
@@ -476,7 +489,7 @@ mysql-tests:
                 sleep(2);
             }
         }
-        fwrite(STDERR, "FATAL: mysql never became ready within 90s.\n");
+        fwrite(STDERR, "FATAL: mysql never became ready within 300s.\n");
         fwrite(STDERR, "The service container started but never accepted an authenticated\n");
         fwrite(STDERR, "connection. That is a service/runner problem, not a package failure --\n");
         fwrite(STDERR, "no test was executed.\n");
