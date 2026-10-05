@@ -801,14 +801,27 @@ final class MirrorFactWriter
                     //    carries a non-primary UNIQUE index.
                     //
                     //    MEASURED 2026-10-04 over the WHOLE shipped schema, not a sample of
-                    //    it, by executing all 41 files in src/Laravel/Migrations/ in filename
+                    //    it, by executing EVERY file in src/Laravel/Migrations/ in filename
                     //    order against sqlite (:memory:) and reading getIndexes() per table:
-                    //    270 tables, 7 of which declare a unique index beyond their primary
+                    //    270 tables, of which 6 declare 7 unique indexes beyond their primary
                     //    key (telegram_accounts ×2, telegram_apps, tf_backfill_cursors,
                     //    tf_store_backup_runs, tg_update_routing, tl_user_bindings) — and
                     //    NONE of those 6 tables is named by mirror-catalog.json, whose 36
                     //    tables every production caller feeds. So the covered-key path has no
                     //    second identity to collide on.
+                    //
+                    //    The migration-file COUNT is deliberately NOT quoted here. It moves with every
+                    //    added migration and a catalogued migration, and during the 2026-10-04
+                    //    lane wave it was observed at 41, then 42, then 43 within the same
+                    //    afternoon, with the catalogued table count moving 36 → 35 and the
+                    //    total 270 → 269 as sibling lanes committed. A count in a "MEASURED"
+                    //    line that a sibling lane invalidates before the ink dries is a
+                    //    defect, which is exactly what the "41 files" this comment first
+                    //    carried had become. Re-run the command above and re-read the counts;
+                    //    the PROPERTY — zero overlap between the two sets — is what the gate
+                    //    in tests/Schema/Mirror/RejectedRowCostsOneRowTest.php asserts, and
+                    //    that gate re-measures the live schema on every run rather than
+                    //    trusting any number written here.
                     //
                     //    A previous version of this comment said "92 tables across the three
                     //    shipped mirror-fact migrations carry ZERO non-primary UNIQUE
