@@ -76,7 +76,9 @@ final class ShipDialGoldenTest extends TestCase
         // tables nothing created (tf_reactions, tf_forum_topics, tf_story_items,
         // tf_wallpapers, tf_saved_reaction_tags, tf_message_entities,
         // tf_message_medias, tf_message_actions, tf_dialog_filters) plus their
-        // synthetic-key child tables. MirrorCatalog::tableForCtor() resolves a
+        // synthetic-key child tables. tf_message_entities was among the nine and
+        // was deleted again on 2026-10-04; the count is unchanged because that
+        // edited the migration in place. MirrorCatalog::tableForCtor() resolves a
         // ctor to one of these names and inserts with no existence check, so
         // their absence turned a green migrate into a runtime no-such-table on
         // the first update carrying any of them. Guarded by

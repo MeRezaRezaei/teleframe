@@ -33,11 +33,19 @@ use PHPUnit\Framework\TestCase;
  * ## Why VALUES and never counts
  *
  * A count-only assertion passes with a zero row and proves nothing. Worse, it
- * passes on a COLLISION: `tf_message_entities` keyed on its enclosing message's
- * `id` returns `inserted=1` for three entities because the writer keeps the
- * last — `inserted` alone would read as success. So each test asserts the
- * `access_hash` / `dc_id` / `url` / `text` that could only come from this
- * particular payload, and several assert the row COUNT too, together.
+ * passes on a COLLISION: the writer converges a primary-key repeat by `upsert`
+ * and keeps the last value, so a sibling set that shared one key would return
+ * `inserted=N` while holding a single row, and `inserted` alone would read as
+ * success. So each test asserts the `access_hash` / `dc_id` / `url` / `text`
+ * that could only come from this particular payload, and several assert the row
+ * COUNT too, together.
+ *
+ * (This paragraph used to name `tf_message_entities` as the colliding table.
+ * It was deleted from the catalog and the shipped dial on 2026-10-04 — nothing
+ * ever wrote it, and its entities already ship in `tf_messages_entities`, whose
+ * key carries `position` and therefore keeps all of them. The hazard it
+ * illustrated is unchanged; it is now illustrated by `tf_message_actions`,
+ * which `MessageActionPeerScopeBiteTest` measures on the shipped path.)
  *
  * ## Provenance
  *

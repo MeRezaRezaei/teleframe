@@ -41,9 +41,18 @@ final class MirrorCatalogShipsInMigrationsTest extends TestCase
     private const SHIP_DIR = self::PACKAGE_ROOT.'/src/Laravel/Migrations';
 
     /**
-     * The nine catalog tables no shipped migration created before this cycle.
+     * The catalog tables no shipped migration created before this cycle.
      * Listed explicitly so the key-shape assertion stays scoped to the gap
      * this cycle closed rather than growing to cover unrelated divergences.
+     *
+     * Was NINE entries; it is now EIGHT. `tf_message_entities` left on
+     * 2026-10-04: it was deleted from `mirror-catalog.json` AND from
+     * `2026_09_29_000100` in the same change, because nothing ever wrote it —
+     * measured over ten payload shapes the shipped decomposer emits 0 rows
+     * into it and 18 into the positioned sibling `tf_messages_entities` — and
+     * its facts already ship there, stored without loss. A name the catalog has
+     * dropped is not a key-shape divergence; keeping it here would make this
+     * gate ask the resolver about a table that no longer exists.
      *
      * @var list<string>
      */
@@ -51,7 +60,6 @@ final class MirrorCatalogShipsInMigrationsTest extends TestCase
         'tf_dialog_filters',
         'tf_forum_topics',
         'tf_message_actions',
-        'tf_message_entities',
         'tf_message_medias',
         'tf_reactions',
         'tf_saved_reaction_tags',
@@ -75,15 +83,20 @@ final class MirrorCatalogShipsInMigrationsTest extends TestCase
      * `Schema::create` in the shipped migration set, by EXACT name.
      *
      * The comparison is exact on purpose. The singular/plural split
-     * (`tf_message_entities` in the catalog vs `tf_messages_entities` in the
+     * (`tf_message_medias` in the catalog vs `tf_messages_media` in the
      * message-scoped child migration) is NOT a spelling variant of one
      * table: the catalog parents are context-free, keyed on a synthetic id
-     * (`message_entity_id`, `reaction_id`, `saved_reaction_tag_id`,
+     * (`message_media_id`, `reaction_id`, `saved_reaction_tag_id`,
      * `message_action_id`), while the `tf_messages_*` tables are positioned
      * children of `tf_messages` keyed (account_id, id, position). Renaming
      * one into the other would silently repoint the resolver at the wrong
      * primary key, so the gap is closed by CREATING the catalog tables, not
      * by reconciling names.
+     *
+     * `tf_message_entities` was the sharpest instance of that split, and is the
+     * reason this paragraph exists. It was RESOLVED BY DELETION on 2026-10-04
+     * rather than by renaming: nothing ever wrote it and its facts already ship
+     * in `tf_messages_entities`, keyed with `position` and stored without loss.
      */
     public function test_every_catalog_table_is_created_by_a_shipped_migration(): void
     {
@@ -113,13 +126,19 @@ final class MirrorCatalogShipsInMigrationsTest extends TestCase
      * the resolver will write to: same primary key.
      *
      * This is the assertion the singular/plural trap actually needs. The
-     * catalog parent `tf_message_entities` and the message-scoped child
-     * `tf_messages_entities` are different tables — one is context-free and
-     * keyed on a synthetic `message_entity_id`, the other is a positioned
+     * catalog parent `tf_message_medias` and the message-scoped child
+     * `tf_messages_media` are different tables — one is context-free and
+     * keyed on a synthetic `message_media_id`, the other is a positioned
      * child of `tf_messages` keyed (account_id, id, position). A name-only
      * check cannot tell them apart, and reconciling them by renaming would
      * repoint the writer at the wrong key and fail on every insert. Pinning
      * the key shape makes that rename impossible to do by accident.
+     *
+     * The entity pair was the worst case and is no longer a pair:
+     * `tf_message_entities` is GONE (catalog and dial, 2026-10-04) and only
+     * `tf_messages_entities` remains. Its successor lesson is recorded in
+     * `GAP_TABLES` above — a redundant table is deleted; a live one is never
+     * renamed into it.
      *
      * Scoped to the tables this cycle closed the gap on. Four PRE-EXISTING
      * catalog tables already ship under the catalog name with a DIFFERENT
@@ -229,9 +248,9 @@ final class MirrorCatalogShipsInMigrationsTest extends TestCase
             [],
             $missing,
             sprintf(
-                "MirrorFactDecomposer::decomposeChildren() writes a row for %d direct mirror child(ren), "
+                'MirrorFactDecomposer::decomposeChildren() writes a row for %d direct mirror child(ren), '
                 .'and %d of them no shipped migration creates: %s.%s'
-                ."The insert raises no-such-table on the first payload carrying the fact, and "
+                .'The insert raises no-such-table on the first payload carrying the fact, and '
                 .'MirrorFactWriter deliberately does not absorb it (an empty column listing means the '
                 .'TABLE is missing, not the field).',
                 count($writeReachable),

@@ -23,7 +23,12 @@ use PHPUnit\Framework\TestCase;
  * with no error anywhere. Measured 2026-10-02 at `2fb2d3da`: **18 of 36**
  * catalogued tables had no edge, including `tf_documents`, `tf_photos`,
  * `tf_web_pages`, `tf_messages`, `tf_message_entities`, `tf_reactions`,
- * `tf_message_actions` and `tf_folders`.
+ * `tf_message_actions` and `tf_folders`. That is a frozen measurement of one
+ * commit, left as measured. `tf_message_entities` was DELETED from the catalog
+ * on 2026-10-04 — nothing ever wrote it, and its entities already ship stored
+ * without loss in the positioned sibling `tf_messages_entities` — so it is
+ * named here only inside that historical count and is no longer an excused
+ * table below.
  *
  * The absence is silent in the worst way: `tf_messages` filled while
  * `tf_documents`, `tf_photos` and `tf_web_pages` sat at zero rows, which reads
@@ -323,21 +328,6 @@ final class EveryCataloguedTableIsReachableTest extends TestCase
      * @var array<string, string>
      */
     private const UNREACHABLE = [
-        'tf_message_entities' => 'UNREACHABLE BY KEY COLLISION, which is worse than unreachable and is why no edge is declared. '
-            .'The edge `message.entities` VALIDATES (measured), and it walks — but the shipped DDL '
-            .'(src/Laravel/Migrations/2026_09_29_000100_create_tf_mirror_gap_tables.php:122-130) keys the '
-            .'table `primary([\'account_id\', \'message_entity_id\'])`, a column no MessageEntity constructor '
-            .'carries. `message_entity_id` can therefore only come from an enclosing context, and the only '
-            .'context the message offers is its OWN `id` — which every entity in that message shares. '
-            .'MEASURED 2026-10-02: three entities (bold offset 0 len 2, textUrl offset 3 len 4, italic '
-            .'offset 8 len 5) in ONE message produce three rows keyed `message_entity_id=4242` and '
-            .'`inserted=1`: the writer keeps the LAST and the first two are silently destroyed. Declaring '
-            .'the edge would convert an honest empty table into silent data loss. '
-            .'The fix is a key that can distinguish siblings — `(message_id, offset)` or a `position` '
-            .'column — which is a MIGRATION change, out of this task\'s scope (Task 2.2 owns migrations). '
-            .'An edge plus the `keyFrom` the writer wants is exactly the laundering the catalog validator '
-            .'exists to refuse, and it refuses this one correctly.',
-
         'tf_reactions' => 'UNREACHABLE ON THE MESSAGE PATH — its one VALID edge reaches nothing, and the fixing edge is '
             .'validator-REJECTED. The edge `reactionCount.reaction` validates (measured: OK), but it sits '
             .'TWO wrapper levels down: `ReactionCount` is carried only by `messageReactions.results`, '
@@ -554,10 +544,12 @@ final class EveryCataloguedTableIsReachableTest extends TestCase
      * the five in `UPDATE_FACT_FIELD`, which `unwrapUpdate()` replaces with
      * their inner entity before routing.
      *
-     * So "this table has ctors" is NOT routability: `tf_message_entities` lists
-     * 24 `messageEntity*` ctors, and a bare `messageEntity` payload never
-     * arrives as an update — the entities ride `message.entities`, which is
-     * exactly the nested edge the walker is for. Reading the seam's own
+     * So "this table has ctors" is NOT routability: `tf_reactions` lists
+     * 4 `reaction*` ctors, and a bare `reaction` payload never
+     * arrives as an update — a reaction rides `message.reactions.results`,
+     * which is exactly the nested edge the walker is for and which still does
+     * not reach it (see `UNREACHABLE['tf_reactions']` below for the measured
+     * reason). Reading the seam's own
      * constant (by reflection, because it is private) keeps this gate honest:
      * it cannot drift into accepting a table the write path would never
      * dispatch, which is what would silently excuse a real coverage gap.

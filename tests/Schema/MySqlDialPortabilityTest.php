@@ -73,6 +73,11 @@ final class MySqlDialPortabilityTest extends TestCase
     // tf_saved_reaction_tags, tf_message_entities, tf_message_medias,
     // tf_message_actions, tf_dialog_filters) plus their synthetic-key child
     // tables, which the ingest path resolves by name and had never created.
+    // (tf_message_entities was among the nine and was DELETED again on
+    // 2026-10-04 — it never received a row, and its facts already ship in
+    // tf_messages_entities. The count below is unchanged because that deletion
+    // edited 2026_09_29_000100 in place; no migration was added or removed, and
+    // that file is in no tag, so no install is stranded.)
     // Raised 30 -> 31 (2026-09-29, the rich-message child):
     // 2026_09_29_000200_create_tf_messages_rich_message_table.php. A mirror
     // child SYNTHESIZED by MirrorTableResolver from tf_messages'

@@ -509,15 +509,18 @@ final class MirrorDeclaredSourcesPlaceRowTest extends TestCase
      * by name rather than by line number, because that file is under active
      * edit. The old paragraph above contradicted it.
      *
-     * The other four keep their place for the same reason: `MessageEntity`,
-     * `Reaction`, `SavedReactionTag` and `TodoList` constructors carry no id of
-     * their own, and their correct key is `(message identity, position)` — a
-     * real design step, not an annotation.
+     * The other THREE keep their place for the same reason: `Reaction`,
+     * `SavedReactionTag` and `TodoList` constructors carry no id of their own,
+     * and their correct key is `(message identity, position)` — a real design
+     * step, not an annotation. `MessageEntity` was the fourth and left this
+     * list on 2026-10-04 by being DELETED outright, not repaired: its facts
+     * already ship without loss in the positioned sibling
+     * `tf_messages_entities`, so there was nothing left to key.
      */
     public function test_a_table_whose_key_no_payload_can_fill_is_left_undeclared(): void
     {
         $catalog = $this->shippedCatalog();
-        $undeclared = ['tf_message_entities', 'tf_reactions', 'tf_saved_reaction_tags', 'tf_todo_lists'];
+        $undeclared = ['tf_reactions', 'tf_saved_reaction_tags', 'tf_todo_lists'];
 
         foreach ($undeclared as $table) {
             self::assertNull(
