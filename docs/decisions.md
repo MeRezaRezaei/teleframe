@@ -189,3 +189,54 @@ Two families, one day, the identical defect, and a **third** occurrence would ha
 ### What this cost, measured
 
 Because the dial could not migrate, the MySQL truth track had **never produced a single test result** across its entire existence — and every one of the four CI-side defects found earlier (`MYSQL_DATABASE` unset, a fence broken by its own quoting, `?:` collapsing an empty password, a 30m timeout) had to be found and fixed *before* this one became visible. Four defects in front of the real one.
+
+## D-024 — The fidelity audit's OWN authority handling was defective; its output must not be acted on until fixed
+
+**Date:** 2026-10-05 · **Lane:** `FIDELITY` (tool landed at 76 KB, lane itself failed on a prompt rejection) · **L0 verified before acting**
+
+### The finding that mattered
+`bin/audit-fidelity.php` produced **2 COPYING-GAP, 0 STORAGE-TRANSLATION, 0 DELIBERATE, 255 UNEXPLAINED**, and its two largest buckets recommended destructive action. **Both buckets are wrong, and acting on either would have moved the mirror AWAY from Telegram** — the precise inversion the copy-don't-design directive exists to prevent.
+
+### Defect 1 (C5, the 255): the audit looked for descent in the wrong place
+It asked whether the CHILD table is a top-level key in `src/Schema/schema/mirror-catalog.json`, concluded "the catalog declares no path", and proposed **dropping the constraint**. But the catalog declares descent inside the **parent's `base` column spec** as an `FK→Type` marker. Measured:
+
+```
+$ python3 -c "…d['tf_bot_apps']['base']…"
+  ['photo', 'FK→Photo']
+```
+
+And the TL — the specification of record — plainly nests it:
+
+```
+botApp#95fcd1d6 … photo:Photo document:flags.0?Document … = BotApp;
+```
+
+So `tf_bot_apps_photo → tf_bot_apps` is a **faithful copy** of Telegram, and the audit proposed deleting it. Note `document:flags.0?Document` is **conditional** and carries no `FK→` marker, so that one descent genuinely is undeclared in the catalog — a real but minor catalog gap, and a different finding from the one reported.
+
+**This is the same failure shape as `tf_messages_service`**, which the copy directive was written to prevent: a key-shape/column-name heuristic overruling the catalog. Here the audit ran the heuristic *instead of* the catalog, and this time 255 constraints were in scope rather than one.
+
+### Defect 2 (C7, the key recommendations): tenant and FK-derived columns were stripped twice
+The audit reported `ours: the executed primary key, tenant column aside, is []` and recommended `make the primary key [id] in that order`. Measured:
+
+```php
+Schema::create('tf_stars_transactions_description', function (Blueprint $table) {
+    self::factKey($table, 'id');
+    $table->text('description');
+    $table->primary(['account_id', 'id']);      // <-- already the key
+});
+```
+
+The table's key is **already** `(account_id, id)`. The tool strips `account_id` as the tenant column, then strips `id` as an FK-derived column, and finds nothing — concluding "no key". Its recommendation would make the primary key `[id]` **alone**, which is wrong twice over: it is not unique across tenants, and it discards the tenant scoping the whole mirror is built on.
+
+### The rule this establishes
+**An audit's own authority handling is subject to audit, and an audit that recommends destructive action must have its recommendations verified against the engine before any of them are executed.** A tool that says "255 unexplained, drop these constraints" is a hypothesis about 255 constraints, not a verdict — and this session has now twice found that a plausible-looking mechanical verdict was inverted (`tf_messages_service`, and now the 255).
+
+Concretely, for the fidelity audit to be trustworthy:
+- **Descent must be read from the catalog's `FK→` markers on the parent's `base` spec, AND cross-checked against the TL's declared field types** — a constructor field whose type is another constructor IS the nesting. The TL is the authority; the catalog is a generated convenience artifact and is demonstrably incomplete.
+- **Tenant columns and FK-derived `id` columns must be normalised ONCE, not twice**, and a table whose PK is `(account_id, id)` must be recognised as having key `[id]` scoped by tenant — never as having no key.
+- **Conditional fields (`flags.N?Type`) must be distinguished from unconditional ones** when judging whether a descent is declared.
+
+### What is NOT in doubt
+The tool's real value is unaffected: it runs, it exits non-zero only on unexplained divergence, it reads both authorities at run time rather than from transcribed lists, and it already found **two genuine COPYING-GAPs** that stand on their own — `tf_stars_transactions_extended_media.id` declared `varchar` where the TL says `int`, and `tf_stars_transactions_stargift.id` declared `varchar` where the TL says `long` (64-bit). Both are real infidelity: a Telegram `long` is 64 bits and a 32-bit column is a **truncation, not a translation**.
+
+It also reports **1115 columns with no derivable TL provenance**, which is a coverage statement about the audit rather than a verdict, and must not be read as 1115 defects.
