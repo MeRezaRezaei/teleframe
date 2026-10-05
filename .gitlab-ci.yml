@@ -432,6 +432,21 @@ mysql-tests:
     # again reads as a package failure rather than a configuration one.
     MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
     MYSQL_ROOT_HOST: "%"
+    # THE BUG THAT KEPT THE MYSQL TRACK FROM EVER RUNNING A TEST. Added
+    # 2026-10-05. Measured on pipeline 1588 (fence gave up at 90s) and again on
+    # 1589 (fence gave up at 300s, 150 attempts) — raising the timeout could
+    # never have helped, and it is worth recording why.
+    #
+    # The mysql image creates ONE database, the one named by MYSQL_DATABASE, and
+    # creates NO others. This job set TELEFRAME_MYSQL_DATABASE but never set
+    # MYSQL_DATABASE, so `teleframe_mysql_track` was never created by the image.
+    # The fence then connects with `dbname=teleframe_mysql_track`, which MySQL
+    # answers with "Unknown database" — forever. The service was healthy the
+    # whole time; the fence was asking for a database that did not exist.
+    #
+    # So the fence was never measuring readiness. It was measuring the absence of
+    # a database, and reporting it as an unreachable service.
+    MYSQL_DATABASE: teleframe_mysql_track
     TELEFRAME_MYSQL: "1"
     TELEFRAME_MYSQL_HOST: mysql
     TELEFRAME_MYSQL_PORT: "3306"
@@ -477,6 +492,7 @@ mysql-tests:
         $dsn = sprintf("mysql:host=%s;port=%s;dbname=%s",
             getenv("TELEFRAME_MYSQL_HOST"), getenv("TELEFRAME_MYSQL_PORT"), getenv("TELEFRAME_MYSQL_DATABASE"));
         $attempt = 0;
+        $last = null;
         while (time() < $deadline) {
             $attempt++;
             try {
@@ -485,14 +501,27 @@ mysql-tests:
                 echo "mysql ready after {$attempt} attempt(s)\n";
                 exit(0);
             } catch (Throwable $e) {
-                fwrite(STDERR, "  attempt {$attempt}: not ready yet\n");
+                $last = $e->getMessage();
+                // PRINT THE REAL REASON, at first and last. The previous version
+                // of this fence printed only "not ready yet", which is why a
+                // missing database was indistinguishable from an unreachable
+                // service for two whole pipelines: 45 attempts and then 150
+                // attempts of a message that carried no information. A fence
+                // that cannot say WHY it is failing is a fence that cannot be
+                // debugged.
+                if ($attempt === 1 || $attempt % 25 === 0) {
+                    fwrite(STDERR, "  attempt {$attempt}: ".$last."\n");
+                }
                 sleep(2);
             }
         }
-        fwrite(STDERR, "FATAL: mysql never became ready within 300s.\n");
+        fwrite(STDERR, "FATAL: mysql never became ready within 300s after {$attempt} attempt(s).\n");
+        fwrite(STDERR, "LAST ERROR: ".($last ?? "(none)")."\n");
         fwrite(STDERR, "The service container started but never accepted an authenticated\n");
-        fwrite(STDERR, "connection. That is a service/runner problem, not a package failure --\n");
-        fwrite(STDERR, "no test was executed.\n");
+        fwrite(STDERR, "connection to dbname=".getenv("TELEFRAME_MYSQL_DATABASE").".\n");
+        fwrite(STDERR, "Read the LAST ERROR line above before blaming the runner: an\n");
+        fwrite(STDERR, "'Unknown database' means MYSQL_DATABASE is not creating the database\n");
+        fwrite(STDERR, "this job asks for, and the service itself is healthy.\n");
         exit(1);
       '
     - vendor/bin/phpunit tests/MySql
