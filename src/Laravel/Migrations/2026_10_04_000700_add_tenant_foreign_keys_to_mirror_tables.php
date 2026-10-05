@@ -43,7 +43,7 @@ use Illuminate\Support\Facades\Schema;
  * timestamp is 000700 for a reason: it is ordered after both prerequisites, and
  * the ordering is one-way.
  *
- * ## 265 TABLES, AND WHERE THE NUMBER COMES FROM
+ * ## 264 TABLES, AND WHERE THE NUMBER COMES FROM
  *
  * MEASURED on MySQL 8.4.11 (8.4.11-0ubuntu0.26.04.1) against a scratch
  * database created from the shipped dial, and measured independently on sqlite
@@ -55,15 +55,45 @@ use Illuminate\Support\Facades\Schema;
  *      AND COLUMN_NAME = 'account_id'
  *      AND TABLE_NAME LIKE 'tf\_%';
  *
- *     tf_with_account_id = 265
+ *     tf_with_account_id = 264
  *
  * Two adjacent counts, so the number is not mistaken for a coincidence:
  *
- *   all tables carrying an account_id column ....... 267
- *     -> tf_* ...................................... 265   <- THIS FILE
+ *   all tables carrying an account_id column ....... 266
+ *     -> tf_* ...................................... 264   <- THIS FILE
  *     -> tg_update_routing, tl_user_bindings .......   2   (not mirror; out of scope)
- *   tf_* tables in total ........................... 266
+ *   tf_* tables in total ........................... 265
  *     -> tf_accounts ...............................   1   (no account_id column at all)
+ *
+ * ## 265 -> 264, AND WHY THIS FILE'S PIN MOVED WITH A DELETION
+ *
+ * This file was written against 265. `da926d87 fix(mirror): delete the dead
+ * tf_message_entities table` dropped one `tf_*` table that carried an
+ * `account_id`, so the honest count on this tree is 264 and the constant below
+ * refuses to run against 265.
+ *
+ * That refusal is the mechanism working, not failing: it turned one sibling
+ * lane's table deletion into a red gate on THIS migration instead of a silent
+ * 264-table install whose migration log claims 265. The alternative — leaving
+ * the pin at 265 — would have recorded this migration as applied against a set
+ * nobody measured.
+ *
+ * The count was re-measured on BOTH engines rather than decremented by
+ * arithmetic:
+ *
+ *   sqlite, booting the shipped dial in memory  -> 264
+ *   MySQL 8.4.11, the same dial on a scratch db -> 264
+ *
+ * and the deletion is independently attested: `tf_message_entities` is absent
+ * from both lists. Its own commit message carries the writer-side measurement
+ * (ten decoded payload shapes emit 0 rows into it and 18 into
+ * `tf_messages_entities`, which carries `position` in its key and therefore
+ * loses nothing), so this is a DELETION OF A TABLE NOTHING WROTE, not a silent
+ * drop of a live one.
+ *
+ * `EXPECTED_TENANT_TABLES` here and `MEASURED_TENANT_TABLES` in
+ * `tests/Schema/Mirror/TenantAccountForeignKeyTest.php` are two independent
+ * implementations of one discovery, and BOTH moved to 264.
  *
  * `tf_accounts` cannot be in the list and that is not an omission. Its own
  * primary key IS the Telegram id — `2026_09_22_000100_create_tf_accounts_table.php:25`
@@ -104,13 +134,13 @@ use Illuminate\Support\Facades\Schema;
  * the mirror, so "no parent fact" says nothing about "no parent tenant". A root
  * naming a tenant that does not exist is precisely the orphan this constraint
  * exists to refuse, and it is likeliest on a root: a root has nothing else it
- * could be wrong about. All 265 are constrained, roots included.
+ * could be wrong about. All 264 are constrained, roots included.
  *
  * ## THE SIX ALREADY CARRY IT, AND ARE LEFT ALONE
  *
  * `2026_10_04_000200_retarget_tenant_foreign_keys.php` retargeted six
  * mis-aimed constraints to `user_id`, naming each `{table}_tenant_fk`. They are
- * inside the 265 and this file leaves them exactly as are — detected by READING
+ * inside the 264 and this file leaves them exactly as are — detected by READING
  * the executed schema, not by a hardcoded list, so a re-run is a no-op rather
  * than a duplicate-constraint error. That also makes the migration safe on an
  * install that already applied it.
@@ -139,7 +169,7 @@ use Illuminate\Support\Facades\Schema;
  * `differenceLink()`. Those are the shared Blueprint helpers the mirror already
  * routes every child link through, and routing this one the same way is what
  * keeps the join columns and the on-delete rule derived from a single place
- * instead of transcribed into 265 call sites. No join column list is written by
+ * instead of transcribed into 264 call sites. No join column list is written by
  * hand anywhere in this file.
  *
  * CASCADE because the tenant is the outermost boundary: a mirror row must never
@@ -188,7 +218,7 @@ return new class extends Migration
     /** The column a tenant IS — D-005, and four citations in `src/`. */
     private const TENANT_KEY = 'user_id';
 
-    /** The child column every one of the 265 carries. */
+    /** The child column every one of the 264 carries. */
     private const TENANT_LEG = 'account_id';
 
     /** The UNIQUE index on the parent column, from `2026_10_04_000100`. */
@@ -202,7 +232,7 @@ return new class extends Migration
      * as a number this file could have guessed: it is the count of tables the
      * engine reports, asserted against the count the engine reports.
      */
-    private const EXPECTED_TENANT_TABLES = 265;
+    private const EXPECTED_TENANT_TABLES = 264;
 
     /** The mirror prefix. `telegram_accounts` and `telegram_apps` are not mirror tables. */
     private const MIRROR_PREFIX = 'tf_';
@@ -282,7 +312,7 @@ return new class extends Migration
         // is deliberately not an error. What WOULD be a defect is adding fewer
         // than the discovered set minus the tables already constrained — that
         // is caught by `TenantAccountForeignKeyTest`, which asserts the
-        // declaration on every one of the 265 from the executed schema rather
+        // declaration on every one of the 264 from the executed schema rather
         // than trusting this counter.
         $this->added = $added;
     }

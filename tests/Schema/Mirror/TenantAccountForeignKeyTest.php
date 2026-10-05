@@ -97,12 +97,26 @@ final class TenantAccountForeignKeyTest extends RelationConstraintTestCase
      * 8.4.11 (see the migration docblock for the exact command), and measured
      * independently on sqlite by booting the same dial.
      *
+     * It was 265 when `2026_10_04_000700` shipped. `da926d87 fix(mirror):
+     * delete the dead tf_message_entities table` dropped one `tf_*` table that
+     * carried an `account_id`, so this is 264 — re-measured on BOTH engines,
+     * not decremented by arithmetic, and `tf_message_entities` is absent from
+     * both measurements. That commit carries the writer-side evidence: ten
+     * decoded payload shapes emit 0 rows into the deleted table and 18 into
+     * `tf_messages_entities`, which stores every entity without loss because it
+     * carries `position` in its key.
+     *
+     * This constant and `EXPECTED_TENANT_TABLES` in the migration are two
+     * INDEPENDENT implementations of one discovery. They exist to be compared:
+     * if they ever disagree, one of the two assertions here goes red naming the
+     * difference. Bump BOTH, and never one to reach a green run.
+     *
      * `tf_accounts` is not among them and cannot be: its own primary key IS
      * the Telegram id (`2026_09_22_000100_create_tf_accounts_table.php:25`, "One
      * row per Telegram account_id — NOT auto-increment, ids come from
      * Telegram"), so it has no `account_id` column to constrain.
      */
-    private const MEASURED_TENANT_TABLES = 265;
+    private const MEASURED_TENANT_TABLES = 264;
 
     /**
      * The suffix `2026_10_04_000700_add_tenant_foreign_keys_to_mirror_tables.php`
@@ -118,7 +132,7 @@ final class TenantAccountForeignKeyTest extends RelationConstraintTestCase
 
     /**
      * The six tables `2026_10_04_000200_retarget_tenant_foreign_keys.php`
-     * already carries a tenant FK for. They are inside the 265 and are asserted
+     * already carries a tenant FK for. They are inside the 264 and are asserted
      * here too — a constraint that exists is a constraint that can be deleted
      * by a later migration, and only an assertion notices.
      *
@@ -159,7 +173,7 @@ final class TenantAccountForeignKeyTest extends RelationConstraintTestCase
     private const FABRICATED_TENANT = 999999999999;
 
     /**
-     * The 265, discovered from the BUILT schema — the same discovery the
+     * The 264, discovered from the BUILT schema — the same discovery the
      * migration performs, re-implemented here on purpose.
      *
      * Two implementations of one discovery is not duplication to be removed; it
@@ -248,7 +262,7 @@ final class TenantAccountForeignKeyTest extends RelationConstraintTestCase
     }
 
     /**
-     * PROOF 2 — the DECLARATION, on every one of the 265.
+     * PROOF 2 — the DECLARATION, on every one of the 264.
      *
      * Asserted before the behaviour for the reason
      * `RelationConstraintsAreEnforcedTest` sets out: a negative test cannot
@@ -430,7 +444,7 @@ final class TenantAccountForeignKeyTest extends RelationConstraintTestCase
         );
 
         // And it refused BEFORE changing anything: a refusal that has already
-        // dropped four of the 265 is not a refusal.
+        // dropped four of the 264 is not a refusal.
         self::assertCount(
             1,
             array_filter(
