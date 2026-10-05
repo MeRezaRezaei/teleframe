@@ -8,6 +8,8 @@ use MeRezaRezaei\Teleframe\Laravel\SchemaArtifacts;
 use MeRezaRezaei\Teleframe\Schema\Generator\TlParser;
 use MeRezaRezaei\Teleframe\Schema\Mirror\EndpointCoverage;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorCatalog;
+use MeRezaRezaei\Teleframe\Tests\Ingest\Concerns\EndpointFixtures\Loader;
+use RuntimeException;
 
 /**
  * One realistic decoded payload per classified MTProto endpoint.
@@ -116,21 +118,39 @@ trait HasEndpointFixtures
     }
 
     /**
-     * ctor => a decoded payload shaped as the wire produces.
+     * THE CURATED BASE — the four worked-example payloads.
      *
-     * ## THE MISSING ~171 ARE DELIBERATE
+     * Not 175. That is deliberate and not an oversight to be tidied in one
+     * commit: `test_every_classified_endpoint_reaches_the_fact_log` names every
+     * missing one, in the failure message, as the project's real backlog made
+     * executable. Filling them with invented payloads would prove nothing — an
+     * invented payload passes against an invented expectation, and the gate
+     * would read as a safety net over 175 endpoints while actually covering
+     * four.
      *
-     * This array holds four payloads, not 175. That is not an oversight to be
-     * tidied in one commit: `test_every_classified_endpoint_reaches_the_fact_log`
-     * names every missing one, in the failure message, as the project's real
-     * backlog made executable. Filling them with invented payloads would prove
-     * nothing — an invented payload passes against an invented expectation, and
-     * the gate would read as a safety net over 175 endpoints while actually
-     * covering four.
+     * MEASURED in the task that wrote this: 175 classified endpoints, 171 with
+     * no fixture, from
+     * `vendor/bin/phpunit --no-coverage --filter test_every_classified_endpoint_reaches_the_fact_log tests/Ingest/EveryClassifiedEndpointIngestsTest.php`
+     * → `Tests: 175, Assertions: 179, Failures: 171`.
+     *
+     * ## WHY THE BASE IS SEPARATE FROM THE GROUP FILES
+     *
+     * These four are the WORKED EXAMPLE: the peer/flag/media shapes that
+     * `EveryClassifiedEndpointIngestsTest`'s nested value assertions are written
+     * against. They stay hand-written and authoritative so a sibling lane
+     * cannot redefine what `peerUser` looks like between an assertion and the
+     * payload it inspects.
+     *
+     * They also fall INSIDE the sibling letter-groups, because the group rule is
+     * the character at index 6 of the constructor name (after the `update`
+     * prefix): `updateNewMessage` → `N`, `updateDeleteMessages` → `D`,
+     * `updateUserStatus` → `U`, `updateReadHistoryInbox` → `R`. So the merge
+     * below is explicitly BASE-WINS, not last-writer-wins — otherwise four of
+     * the sibling lanes would collide with the base on every single run.
      *
      * @return array<string, array<string, mixed>>
      */
-    protected static function endpointFixtures(): array
+    protected static function baseEndpointFixtures(): array
     {
         return [
             // ---- root-fact, with nested sources beneath it ----
@@ -164,6 +184,99 @@ trait HasEndpointFixtures
                 'pts' => 103,
                 'pts_count' => 1,
             ],
+        ];
+    }
+
+    /**
+     * ctor => a decoded payload shaped as the wire produces: the curated base
+     * merged with every discoverable group file's `payloads()`.
+     *
+     * ## WHY A LOADER AND NOT A BIGGER ARRAY
+     *
+     * 175 hand-written payloads in one array is one file nobody reviews and
+     * nobody can extend in parallel. The group files under `EndpointFixtures/`
+     * are one file per letter-group, so seven lanes can each land a slice
+     * concurrently, and a group landing later needs no edit here at all.
+     *
+     * ## DUPLICATES ARE A DEFECT, NOT A MERGE
+     *
+     * Two groups claiming one constructor means one of them is wrong about
+     * ownership. `array_merge` would let the last writer win and hide it, so the
+     * collision is raised with BOTH group names instead.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    protected static function endpointFixtures(): array
+    {
+        $collected = Loader::collect();
+
+        if ($collected['duplicates'] !== []) {
+            $detail = [];
+            foreach ($collected['duplicates'] as $ctor => $groups) {
+                $detail[] = sprintf('%s claimed by %s', $ctor, implode(' and ', array_unique($groups)));
+            }
+
+            throw new RuntimeException(
+                'Two endpoint-fixture groups define the same constructor: '.implode('; ', $detail)
+                .'. Ownership is derived from the character at index 6 of the constructor name, so a '
+                .'collision means one group is claiming a letter it does not own. Fix the owning group; '
+                .'do NOT let a merge silently pick a winner.',
+            );
+        }
+
+        $base = self::baseEndpointFixtures();
+        $groups = $collected['payloads'];
+
+        // BASE WINS, deliberately: the four worked-example payloads are what the
+        // value assertions are written against. See baseEndpointFixtures().
+        foreach (array_keys($base) as $ctor) {
+            unset($groups[$ctor]);
+        }
+
+        return array_merge($base, $groups);
+    }
+
+    /**
+     * The completeness measurement, derived — never a transcribed list.
+     *
+     * Everything here is a set operation over `EndpointCoverage::classify()` and
+     * the fixtures actually present, so the counts cannot drift from reality
+     * the way a hand-written denominator does.
+     *
+     * @return array{
+     *     required: int,
+     *     present: int,
+     *     missing: list<string>,
+     *     extra: list<string>,
+     *     groups: list<string>,
+     *     skipped: list<array{group: string, reason: string}>,
+     *     duplicates: array<string, list<string>>,
+     * }
+     */
+    protected static function fixtureCoverage(): array
+    {
+        $collected = Loader::collect();
+        $fixtures = self::endpointFixtures();
+
+        $required = self::insertableEndpoints();
+        $present = array_keys($fixtures);
+
+        $missing = array_values(array_diff($required, $present));
+        sort($missing);
+
+        // A fixture for something the classifier does not know is a fabricated
+        // endpoint: it would read as coverage of a ctor that does not exist.
+        $extra = array_values(array_diff($present, $required));
+        sort($extra);
+
+        return [
+            'required' => count($required),
+            'present' => count($present),
+            'missing' => $missing,
+            'extra' => $extra,
+            'groups' => $collected['groups'],
+            'skipped' => $collected['skipped'],
+            'duplicates' => $collected['duplicates'],
         ];
     }
 
