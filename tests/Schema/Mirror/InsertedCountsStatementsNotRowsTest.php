@@ -6,6 +6,7 @@ namespace MeRezaRezaei\Teleframe\Tests\Schema\Mirror;
 
 use Illuminate\Container\Container;
 use Illuminate\Database\Connection;
+use Illuminate\Database\Schema\Blueprint;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorFactWriter;
 use MeRezaRezaei\Teleframe\Tests\Store\ShippedStoreSchema;
 use PHPUnit\Framework\TestCase;
@@ -22,10 +23,9 @@ use PHPUnit\Framework\TestCase;
  * the next reader inherits. A docblock that promises a watermark means the next
  * agent advances one, or concludes a row is stored when it is not.
  *
- * Measured 2026-10-04 on the shipped DDL, real sqlite, one `write()` call, three
- * DISTINCT facts sharing one primary key — `tf_message_entities`, whose shipped
- * key is `primary(['account_id','message_entity_id'])`, so every entity in one
- * message carries the message's own id as its entity id:
+ * Measured 2026-10-04 on real sqlite, one `write()` call, three DISTINCT facts
+ * sharing one primary key — a table keyed `primary(['account_id','fact_id'])`,
+ * so every entity in one message carries the message's own id as its fact id:
  *
  *     inserted=3   fkClues=[]   unmappedClues=[]   valueClues=[]
  *     rows held: 1   (constructor=messageEntityItalic; bold and textUrl are GONE)
@@ -34,6 +34,36 @@ use PHPUnit\Framework\TestCase;
  * exception escaped `write()`. Re-delivering the same batch returns the
  * BYTE-IDENTICAL report — `inserted=3`, still one row — so a converged rewrite
  * is INDISTINGUISHABLE from a fresh insert on every signal this method emits.
+ *
+ * ## THE COLLIDING TABLE IS HAND-BUILT — NARROWED 2026-10-04
+ *
+ * This paragraph used to claim the above was measured "on the shipped DDL", and
+ * to name `tf_message_entities` as that table. The DDL was executed, but the
+ * claim was load-bearing in the wrong direction: it said the COUNTER lesson was
+ * a property of ORDINARY TRAFFIC. It never was, and it cannot be. MEASURED
+ * 2026-10-04 over ten decoded payload shapes, the shipped `MirrorCatalog` +
+ * `MirrorFactDecomposer` emit ZERO rows into `tf_message_entities` — it had 0
+ * declared nested sources, so no edge reached it — while emitting 18 into the
+ * sibling `tf_messages_entities`, which carries `position` in its key and stores
+ * all three entities without loss.
+ *
+ * `tf_message_entities` was therefore DELETED from `mirror-catalog.json` and from
+ * the shipped dial on 2026-10-04 (it was reachable by ctor, which made it look
+ * live, and unwritable in practice). `2026_09_29_000100` is in no tag, so
+ * editing it in place stranded no install.
+ *
+ * So the colliding table below is BUILT BY THIS TEST, under the name
+ * `tf_probe_three_facts_one_key`, and is labelled as such at every use. The
+ * contrast table, `tf_message_actions_users`, IS still shipped DDL and is still
+ * executed — `ShippedStoreSchema::capsuleFor()` runs the real migration.
+ *
+ * WHAT SURVIVES, and why this file still earns its place: the lesson is about
+ * `inserted`, not about one table. ANY two decomposed rows sharing a primary key
+ * produce exactly this report — the probe is simply the cheapest way to hold
+ * three such rows in one table. `tf_messages_entities` is safe today because
+ * `position` is IN its key, which is a property of that key and not a guarantee
+ * `write()` offers. Narrowed to what is true; NOT deleted, and not weakened:
+ * every assertion below is unchanged.
  *
  * `MessageActionPeerScopeBiteTest` records the same measurement on
  * `tf_message_actions` with its narrow key, which is the case that put the lie
@@ -65,17 +95,30 @@ use PHPUnit\Framework\TestCase;
  * naming a denied tool.
  *
  * Provenance: `src/Schema/Mirror/MirrorFactWriter.php` (`write()` and
- * `placeRow()`); the migration measured is
+ * `placeRow()`); the CONTRAST table's DDL is
  * `src/Laravel/Migrations/2026_09_29_000100_create_tf_mirror_gap_tables.php`,
  * executed rather than transcribed, through `ShippedStoreSchema::capsuleFor()`.
+ * The COLLIDING table is created by this test — see the narrowing note above.
  */
 final class InsertedCountsStatementsNotRowsTest extends TestCase
 {
     private const MIG_GAP = __DIR__.'/../../../src/Laravel/Migrations/2026_09_29_000100_create_tf_mirror_gap_tables.php';
 
+    /**
+     * The colliding table, BUILT BY THIS TEST — not shipped.
+     *
+     * It reproduces the shape the retired `tf_message_entities` shipped
+     * (`primary(['account_id', <one synthetic id>])`, so siblings of one parent
+     * collapse onto one row) under an unmistakable name, because no shipped
+     * table carries that shape any more. Deliberately NOT named like a mirror
+     * table: a test that builds a table under a production name teaches the
+     * next reader that the name exists in production.
+     */
+    private const PROBE = 'tf_probe_three_facts_one_key';
+
     private const ACCOUNT = 7;
 
-    /** Every entity in one message carries the message's id as its entity id. */
+    /** Every entity in one message carries the message's id as its fact id (see PROBE). */
     private const MESSAGE_ID = 4242;
 
     private mixed $previousContainer = null;
@@ -99,7 +142,7 @@ final class InsertedCountsStatementsNotRowsTest extends TestCase
      * fails. That is the intended trip-wire — the change is then a decision to
      * make on purpose, not a bugfix to slip in under a green suite.
      */
-    public function test_three_facts_under_one_shipped_key_are_three_statements_and_one_row_and_no_clue(): void
+    public function test_three_facts_under_one_narrow_key_are_three_statements_and_one_row_and_no_clue(): void
     {
         $db = $this->shippedSchema();
 
@@ -121,15 +164,16 @@ final class InsertedCountsStatementsNotRowsTest extends TestCase
 
         self::assertSame(
             1,
-            $db->table('tf_message_entities')->count(),
-            'the shipped key is primary(account_id, message_entity_id) and every entity in one '
-            .'message shares the message id, so three facts can only ever be ONE row. This is a '
-            .'KEYING defect and it is measured here so the COUNTER defect above it stays visible.',
+            $db->table(self::PROBE)->count(),
+            'the probe key is primary(account_id, fact_id) and every entity in one message shares '
+            .'the message id, so three facts can only ever be ONE row. This is a KEYING defect and it '
+            .'is measured here so the COUNTER defect above it stays visible. The table is built by '
+            .'this test: no shipped table carries this shape, which is why it was deleted.',
         );
 
         // The two lost facts are named, not counted: the surviving row is the LAST
         // one placed, and the first two values are simply gone.
-        $held = $db->table('tf_message_entities')->first();
+        $held = $db->table(self::PROBE)->first();
         self::assertSame('messageEntityItalic', $held->constructor,
             'convergence keeps the LAST value written and destroys the earlier ones with no signal');
         self::assertSame(8, (int) $held->offset);
@@ -151,12 +195,12 @@ final class InsertedCountsStatementsNotRowsTest extends TestCase
         $rows = $this->threeFactsOneKey();
 
         $first = $writer->write($db, $rows);
-        $heldAfterFirst = $db->table('tf_message_entities')->count();
+        $heldAfterFirst = $db->table(self::PROBE)->count();
 
         // The bus is at-least-once, so this second delivery is ORDINARY and must
         // converge rather than raise — that is the writer's one non-negotiable.
         $second = $writer->write($db, $rows);
-        $heldAfterSecond = $db->table('tf_message_entities')->count();
+        $heldAfterSecond = $db->table(self::PROBE)->count();
 
         self::assertSame(
             $first,
@@ -192,7 +236,7 @@ final class InsertedCountsStatementsNotRowsTest extends TestCase
         $db = $this->shippedSchema();
 
         $colliding = (new MirrorFactWriter)->write($db, $this->threeFactsOneKey());
-        $heldAfterColliding = $db->table('tf_message_entities')->count();
+        $heldAfterColliding = $db->table(self::PROBE)->count();
 
         $distinct = (new MirrorFactWriter)->write($db, $this->threeSiblingsOneParent());
         $heldAfterDistinct = $db->table('tf_message_actions_users')->count();
@@ -282,10 +326,10 @@ final class InsertedCountsStatementsNotRowsTest extends TestCase
             ['messageEntityItalic', 8, 5],
         ] as [$constructor, $offset, $length]) {
             $rows[] = [
-                'table' => 'tf_message_entities',
+                'table' => self::PROBE,
                 'row' => [
                     'account_id' => self::ACCOUNT,
-                    'message_entity_id' => self::MESSAGE_ID,
+                    'fact_id' => self::MESSAGE_ID,
                     'constructor' => $constructor,
                     'offset' => $offset,
                     'length' => $length,
@@ -301,7 +345,7 @@ final class InsertedCountsStatementsNotRowsTest extends TestCase
      * DOES distinguish siblings, so all three land.
      *
      * `tf_message_actions_users` carries `position` in its primary key, which is
-     * exactly the column `tf_message_entities` lacks — the difference between the
+     * exactly the column the probe lacks — the difference between the
      * two branches of the measurement above, expressed in the shipped DDL rather
      * than in a hand-built schema.
      *
@@ -333,10 +377,31 @@ final class InsertedCountsStatementsNotRowsTest extends TestCase
     }
 
     /**
-     * A real in-memory sqlite whose schema IS the shipped migration.
+     * A real in-memory sqlite: the shipped migration EXECUTED, plus the probe
+     * table this test builds.
+     *
+     * The shipped part is what the CONTRAST case needs and is the only place a
+     * real table is used: `tf_message_actions_users` comes from the migration,
+     * not from a transcription. The probe is added afterwards and named so that
+     * no reader can mistake it for production DDL.
      */
     private function shippedSchema(): Connection
     {
-        return ShippedStoreSchema::capsuleFor(self::MIG_GAP)->getConnection();
+        $db = ShippedStoreSchema::capsuleFor(self::MIG_GAP)->getConnection();
+
+        $schema = $db->getSchemaBuilder();
+        $schema->create(self::PROBE, function (Blueprint $table): void {
+            $table->unsignedBigInteger('account_id');
+            $table->bigInteger('fact_id');
+            $table->text('constructor');
+            $table->integer('offset')->default(0);
+            $table->integer('length')->default(0);
+
+            // The whole point: the parent discriminator is NOT in the key, so
+            // three siblings of one parent are one identity.
+            $table->primary(['account_id', 'fact_id']);
+        });
+
+        return $db;
     }
 }

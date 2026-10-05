@@ -532,10 +532,11 @@ final class MirrorFactWriter
      * counts STATEMENTS THE WRITER PLACED, one per decomposed row that neither
      * declined nor raised. It does not count rows the mirror holds.
      *
-     * MEASURED, shipped DDL, sqlite, three DISTINCT facts sharing one primary
-     * key, one `write()` call (`tf_message_entities`, whose shipped key is
-     * `primary(['account_id','message_entity_id'])` — every entity in one
-     * message shares the message's own id):
+     * MEASURED, sqlite, three DISTINCT facts sharing one primary key, one
+     * `write()` call. The key measured is
+     * `primary(['account_id','message_entity_id'])` — the key
+     * `tf_message_entities` shipped until 2026-10-04 — so every entity in one
+     * message shared the message's own id:
      *
      *     inserted=3   fkClues=[]   unmappedClues=[]   valueClues=[]
      *     rows held: 1   (constructor=messageEntityItalic — bold and textUrl GONE)
@@ -546,6 +547,33 @@ final class MirrorFactWriter
      * INDISTINGUISHABLE from a fresh insert on every signal this method
      * emits. `MessageActionPeerScopeBiteTest` records the same measurement on
      * `tf_message_actions` with its narrow key.
+     *
+     * ## WHAT THAT MEASUREMENT IS, AND WHAT IT IS NOT — NARROWED 2026-10-04
+     *
+     * This paragraph used to say "shipped DDL", which read as ordinary-traffic
+     * loss. It is not ordinary traffic, and it cannot be. MEASURED 2026-10-04
+     * over ten decoded payload shapes (`message` with and without entities,
+     * `messageService`, fwd/reply + entities, `updateNewMessage`,
+     * `updateEditMessage`, `updateMessageID`, a two-message page, a `dialog`, a
+     * `webPage`): the shipped `MirrorCatalog` + `MirrorFactDecomposer` emit ZERO
+     * rows into `tf_message_entities` — it had 0 declared nested sources, no
+     * edge reached it — while emitting 18 into the sibling
+     * `tf_messages_entities`, which carries `position` in its key and so stores
+     * all three. No live update has ever produced the three-facts-one-key batch
+     * measured here: the rows are HAND-BUILT by the test, and the collapse is a
+     * property of THIS COUNTER, not of any traffic the engine produces.
+     *
+     * `tf_message_entities` was deleted from the catalog and from the shipped
+     * dial on 2026-10-04 for that reason — see the retirement note in
+     * `2026_09_29_000100_create_tf_mirror_gap_tables.php`.
+     *
+     * WHAT SURVIVES THE NARROWING, and is why this warning still stands: the
+     * lesson is about `inserted`, and it holds for every table. Any two
+     * decomposed rows sharing a primary key produce exactly this report.
+     * `tf_messages_entities` is safe today because `position` is IN its key —
+     * a property of that table's key, not a guarantee this method offers — so a
+     * table whose key drops the discriminator reopens the quiet loss. The gate
+     * is kept for exactly that.
      *
      * SO WHAT A CALLER MAY DO WITH IT. `inserted > 0` is a sound predicate for
      * "at least one statement was placed" — `MirrorUpdateIngester::ingest()`
