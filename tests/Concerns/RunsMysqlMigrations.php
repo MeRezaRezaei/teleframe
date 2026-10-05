@@ -73,12 +73,39 @@ trait RunsMysqlMigrations
             return self::$mysqlConfigCache;
         }
 
+        // WHY THE PASSWORD IS NOT RESOLVED LIKE ITS FOUR NEIGHBOURS.
+        //
+        // The other four use `?:`, which is correct for them: an empty host, port,
+        // database or username is meaningless, so falling back to the local value
+        // is the only sane reading. A password is DIFFERENT — an empty password is
+        // a REAL, DELIBERATE configuration, and it is exactly what the CI service
+        // uses (`mysql:8.4` with MYSQL_ALLOW_EMPTY_PASSWORD=yes gives root no
+        // password at all).
+        //
+        // MEASURED on pipeline 1592, where this bit and produced 56 errors:
+        //
+        //   PDOException: SQLSTATE[HY000] [1045] Access denied for user
+        //   'root'@'2001:db8:1::6' (using password: YES)
+        //
+        // `getenv()` returns `false` when a variable is UNSET and `''` when it is
+        // set to empty. `?:` collapses those two cases together, so CI's
+        // `TELEFRAME_MYSQL_PASSWORD: ""` was indistinguishable from "not configured"
+        // and was silently replaced by the committed loopback throwaway
+        // `TrackLocal!2026`. The harness then presented a local-only credential to a
+        // server whose root has none — hence `using password: YES` against an
+        // empty-password account.
+        //
+        // The fix is to distinguish UNSET from EMPTY, which is the only distinction
+        // that carries meaning here. `getenv()` returning `false` still selects the
+        // local default, so a developer's unconfigured run is unchanged.
+        $password = getenv('TELEFRAME_MYSQL_PASSWORD');
+
         return self::$mysqlConfigCache = [
             'host' => (string) (getenv('TELEFRAME_MYSQL_HOST') ?: '127.0.0.1'),
             'port' => (string) (getenv('TELEFRAME_MYSQL_PORT') ?: '3306'),
             'database' => (string) (getenv('TELEFRAME_MYSQL_DATABASE') ?: 'teleframe_mysql_track'),
             'username' => (string) (getenv('TELEFRAME_MYSQL_USER') ?: 'teleframe_track'),
-            'password' => (string) (getenv('TELEFRAME_MYSQL_PASSWORD') ?: 'TrackLocal!2026'),
+            'password' => $password === false ? 'TrackLocal!2026' : $password,
         ];
     }
 
