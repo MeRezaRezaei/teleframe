@@ -39,6 +39,7 @@ no Telegram call was made. A real schema may have drifted in either direction.
 | foreign-key constraints declared by all 269 tables | 471 |
 | tables that are children of no other table (`root`) | 4 |
 | relations by link kind | fk 265 · soft 0 · root 4 |
+| **single-parent relations that are FK-able but carry NO constraint** | **6** |
 | relations by cardinality | 1:1 146 · 1:N 119 |
 | tables carrying a polymorphic `{base}_type` + `{base}_id` peer pair | 71 |
 
@@ -59,6 +60,108 @@ describe the mirror's largest integrity gap, and the graph says so per row rathe
 A `soft` relation is **not** a defect on its own: it is the price of a composite key that the wire scopes per
 peer. It is recorded here so that "the mirror must never allow orphan facts" is never read as true by
 default. Enforce nothing, and nothing stops an orphan landing.
+
+## Known gaps — `soft 0` does NOT mean "everything is enforced"
+
+**Read the `soft 0` line above as a statement about this generator's classification, not about the
+schema's integrity. There are currently 6 single-parent relations that are mechanically FK-able
+and carry NO constraint.** They are listed in full below, each with the mechanical reason it is not
+constrained.
+
+### WHY THE TWO FIGURES DIFFER — `relationFor()` TAKES THE FIRST FK IT FINDS
+
+This generator derives **one relation per table** (`relationFor()`), and on a table carrying several
+constraints it can only report the **first** one. On this tree that first constraint is the tenant FK
+to `telegram_accounts`, which is present on all 264 mirror tables — so those tables classify as
+`fk` against `telegram_accounts` and their intra-mirror edge is **never examined**. A table with that
+tenant FK can therefore never reach the `soft` branch at all:
+
+> `soft` = child of a `{prefix}_…` parent whose primary key covers its own, **and no FK declared at all**.
+
+That last clause is what collapses the figure. `soft 0` means "no table reached that branch, because every
+table has an FK somewhere else", NOT "every declared parent link is enforced". The two numbers count
+different populations, so they neither agree nor contradict: `soft` is over 269 executed tables and
+reports the first FK each one has; the gap figure below is over `MirrorRelationPlan`'s derived intra-mirror
+edges and reports the ones with no constraint. **A green suite must not be read as "the mirror has no
+unconstrained relation" while this section is non-empty.**
+
+### THE GAP COUNT IS MEASURED, NOT TRANSCRIBED
+
+It comes from `MirrorRelationPlan::singleParent()` — the same class, run against the same in-memory sqlite
+connection this script already built above, in the same migration apply order — minus the relations that DO
+carry a matching FOREIGN KEY. `singleParent()` is the population whose parent key columns all exist on the
+child, i.e. mechanically FK-able today; the subtraction uses the same order-insensitive constraint
+predicate as `tests/Schema/Mirror/EveryFkableRelationHasAConstraintTest`. That gate builds its red list from
+this same class, so **the figure below and the gate's figure are the same measurement, not two that happen
+to agree** — if they ever disagree, one of them has a bug, which is the useful failure.
+
+| measure | count |
+|---|---:|
+| intra-mirror edges derived from the executed DDL (`singleParent` + `polymorphic` + `unconstrained`) | 215 |
+| &nbsp;&nbsp;of which `singleParent` | 207 |
+| &nbsp;&nbsp;of which `polymorphic` | 8 |
+| &nbsp;&nbsp;of which `unconstrained` | 0 |
+| **single-parent relations mechanically FK-able and carrying NO constraint** | **6** |
+| &nbsp;&nbsp;naming a mechanical reason | 6 |
+| &nbsp;&nbsp;with **no** recorded reason — a finding, not a formatting gap | 0 |
+
+### THE 6 UNCONSTRAINED RELATIONS
+
+| # | child | legs | parent | why no constraint |
+|---|---|---|---|---|
+| 1 | `tf_dialog_filters_color` | `account_id`, `id` | `tf_dialog_filters` | the parent key is (account_id, id) and the derived legs are exactly that, but tf_dialog_filters.id is `integer` (executed: `int`) while this child's `id` is `bigInteger` (executed: `bigint`). *(full reason below, from `2026_10_04_000870_add_tf_dialog_filters_family_foreign_keys.php`)* |
+| 2 | `tf_dialog_filters_emoticon` | `account_id`, `id` | `tf_dialog_filters` | identical to tf_dialog_filters_color: the parent key is (account_id, id) and the derived legs are exactly that, but tf_dialog_filters.id is `integer` and this child's `id` is `bigInteger`, which MySQL 8.4.11 refuses with ERROR 3780 (MEASURED: bigint→int is 3780 and bigint→bigint is accepted, with signedness identical in both cases). *(full reason below, from `2026_10_04_000870_add_tf_dialog_filters_family_foreign_keys.php`)* |
+| 3 | `tf_dialog_filters_exclude_peers` | `account_id`, `id` | `tf_dialog_filters` | identical to tf_dialog_filters_color: the parent key is (account_id, id) and the derived legs are exactly that, but tf_dialog_filters.id is `integer` and this child's `id` is `bigInteger`, which MySQL 8.4.11 refuses with ERROR 3780 (MEASURED: bigint→int is 3780 and bigint→bigint is accepted, with signedness identical in both cases). *(full reason below, from `2026_10_04_000870_add_tf_dialog_filters_family_foreign_keys.php`)* |
+| 4 | `tf_dialog_filters_include_peers` | `account_id`, `id` | `tf_dialog_filters` | identical to tf_dialog_filters_color: the parent key is (account_id, id) and the derived legs are exactly that, but tf_dialog_filters.id is `integer` and this child's `id` is `bigInteger`, which MySQL 8.4.11 refuses with ERROR 3780 (MEASURED: bigint→int is 3780 and bigint→bigint is accepted, with signedness identical in both cases). *(full reason below, from `2026_10_04_000870_add_tf_dialog_filters_family_foreign_keys.php`)* |
+| 5 | `tf_dialog_filters_pinned_peers` | `account_id`, `id` | `tf_dialog_filters` | identical to tf_dialog_filters_color: the parent key is (account_id, id) and the derived legs are exactly that, but tf_dialog_filters.id is `integer` and this child's `id` is `bigInteger`, which MySQL 8.4.11 refuses with ERROR 3780 (MEASURED: bigint→int is 3780 and bigint→bigint is accepted, with signedness identical in both cases). *(full reason below, from `2026_10_04_000870_add_tf_dialog_filters_family_foreign_keys.php`)* |
+| 6 | `tf_dialog_filters_title` | `account_id`, `id` | `tf_dialog_filters` | identical to tf_dialog_filters_color, and this is the load-bearing one: tf_dialog_filters_title is the MIDDLE HOP of the two-level chain, so refusing it means the depth-2 leg below is constrained to a parent that is itself unconstrained to its own parent. *(full reason below, from `2026_10_04_000870_add_tf_dialog_filters_family_foreign_keys.php`)* |
+
+The reason column is read by `ReflectionClass::getConstant('REFUSED')` off the migration that
+**ships** it, so it is the string the migration executes rather than a copy kept here. It is
+deliberately not re-derived here: these refusals are facts about the **target dialect** that sqlite's
+dynamic type affinity cannot express — measured, both legs of the mismatch below execute to `INTEGER`
+on this connection — so a derivation from this engine could only ever produce a plausible guess.
+A green sqlite suite must not be the thing that decides a MySQL refusal is acceptable.
+
+**Decision of record: [`D-020`](../../docs/decisions.md) in `docs/decisions.md`** — the `tf_dialog_filters`
+depth-1 refusals stay UNCONDITIONAL, and a migration must not produce a per-driver schema. It records
+the alternatives (narrow the child, widen the parent, driver-gate the refusal) and why each loses,
+including what would make it wrong. The gate at
+`tests/Schema/Mirror/EveryFkableRelationHasAConstraintTest.php` is **expected to stay red on exactly
+these 6 relations** until the parent key is widened by a migration or that decision is
+revisited. That redness is load-bearing, not a shortfall.
+
+### THE FULL REASON, PER RELATION
+
+Quoted in full from the `REFUSED` constant each migration ships, read by reflection at generation time.
+A sibling family can be refused for a DIFFERENT reason — `2026_10_04_000800` declines one relation because
+the derived leg set is wrong, where these are refused because the ENGINE rejects a correct leg set — so
+the reasons are reproduced rather than summarised into one shared sentence.
+
+- **`tf_dialog_filters_color` → `tf_dialog_filters`** *(shipped by `2026_10_04_000870_add_tf_dialog_filters_family_foreign_keys.php`)*
+
+  > the parent key is (account_id, id) and the derived legs are exactly that, but tf_dialog_filters.id is `integer` (executed: `int`) while this child's `id` is `bigInteger` (executed: `bigint`). Both legs are SIGNED, and MySQL 8.4.11 still refuses the ALTER with ERROR 3780 (HY000) "Referencing column 'id' and referenced column 'id' in foreign key constraint ... are incompatible" — MEASURED on a purpose-built four-table probe on 8.4.11, where bigint→bigint is ACCEPTED and bigint→int is 3780, with signedness identical in both cases. Landing this relation requires narrowing this child's primary-key column `id` from bigint to int, or widening the parent's. Both are key changes and are NOT shipped (Rule 2, verbatim-goals.md Cycle 44).
+
+- **`tf_dialog_filters_emoticon` → `tf_dialog_filters`** *(shipped by `2026_10_04_000870_add_tf_dialog_filters_family_foreign_keys.php`)*
+
+  > identical to tf_dialog_filters_color: the parent key is (account_id, id) and the derived legs are exactly that, but tf_dialog_filters.id is `integer` and this child's `id` is `bigInteger`, which MySQL 8.4.11 refuses with ERROR 3780 (MEASURED: bigint→int is 3780 and bigint→bigint is accepted, with signedness identical in both cases). Landing it requires a key change on the child or the parent, and neither is shipped.
+
+- **`tf_dialog_filters_exclude_peers` → `tf_dialog_filters`** *(shipped by `2026_10_04_000870_add_tf_dialog_filters_family_foreign_keys.php`)*
+
+  > identical to tf_dialog_filters_color: the parent key is (account_id, id) and the derived legs are exactly that, but tf_dialog_filters.id is `integer` and this child's `id` is `bigInteger`, which MySQL 8.4.11 refuses with ERROR 3780 (MEASURED: bigint→int is 3780 and bigint→bigint is accepted, with signedness identical in both cases). Landing it requires a key change on the child or the parent, and neither is shipped.
+
+- **`tf_dialog_filters_include_peers` → `tf_dialog_filters`** *(shipped by `2026_10_04_000870_add_tf_dialog_filters_family_foreign_keys.php`)*
+
+  > identical to tf_dialog_filters_color: the parent key is (account_id, id) and the derived legs are exactly that, but tf_dialog_filters.id is `integer` and this child's `id` is `bigInteger`, which MySQL 8.4.11 refuses with ERROR 3780 (MEASURED: bigint→int is 3780 and bigint→bigint is accepted, with signedness identical in both cases). Landing it requires a key change on the child or the parent, and neither is shipped.
+
+- **`tf_dialog_filters_pinned_peers` → `tf_dialog_filters`** *(shipped by `2026_10_04_000870_add_tf_dialog_filters_family_foreign_keys.php`)*
+
+  > identical to tf_dialog_filters_color: the parent key is (account_id, id) and the derived legs are exactly that, but tf_dialog_filters.id is `integer` and this child's `id` is `bigInteger`, which MySQL 8.4.11 refuses with ERROR 3780 (MEASURED: bigint→int is 3780 and bigint→bigint is accepted, with signedness identical in both cases). Landing it requires a key change on the child or the parent, and neither is shipped.
+
+- **`tf_dialog_filters_title` → `tf_dialog_filters`** *(shipped by `2026_10_04_000870_add_tf_dialog_filters_family_foreign_keys.php`)*
+
+  > identical to tf_dialog_filters_color, and this is the load-bearing one: tf_dialog_filters_title is the MIDDLE HOP of the two-level chain, so refusing it means the depth-2 leg below is constrained to a parent that is itself unconstrained to its own parent. The parent key is (account_id, id) and the derived legs are exactly that, but tf_dialog_filters.id is `integer` and this child's `id` is `bigInteger`, which MySQL 8.4.11 refuses with ERROR 3780 (MEASURED: bigint→int is 3780 and bigint→bigint is accepted, with signedness identical in both cases). Landing it requires a key change on the child or the parent, and neither is shipped.
+
 
 ## Inbound constraints on the five key entities
 
@@ -740,6 +843,21 @@ attribute of the row, not a different kind of parent link.
   totals exceed the `fk` link-kind tally — which counts one ROW per table — by exactly this many. The second
   constraint of such a table lives in those per-constraint counts, never in a second row.
 - **No row-level data.** No row counts, so the practical cost of a `soft` orphan window is unquantified.
+- **`soft 0` IS A CLASSIFICATION ARTEFACT, NOT AN INTEGRITY MEASURE.** `relationFor()` returns ONE
+  relation per table and takes the FIRST foreign key it finds, which on this tree is the tenant FK to
+  `telegram_accounts` on all 264 mirror tables. A table carrying that FK can never reach the `soft`
+  branch, so `soft 0` reports how many tables have NO foreign key AT ALL and must not be read as a
+  count of unenforced relations. **The honest measure of unenforced relations is the "Known gaps" figure
+  above: 6.** Both are measured; they count different populations, so they do not contradict
+  each other — and neither of them may be quoted as "the mirror enforces its relations".
+- **THE 6 UNCONSTRAINED RELATIONS ARE REFUSALS, NOT `soft` LINKS, AND WERE NOT RELABELLED.** A
+  `soft` link is joinable-by-convention; these are joinable AND mechanically FK-able, and carry no constraint
+  because a migration declined to add one and recorded why. Calling them `soft` would have been the easy way to
+  make `soft 0` consistent, and it would have been the wrong one: it would have hidden that a mechanical
+  obligation exists and is unmet, behind a category whose whole meaning is "we never wrote this down".
+  Their mechanical reasons are facts about the TARGET dialect (MySQL ERROR 3780) that this sqlite connection
+  cannot reproduce — measured, the mismatched legs execute to the same declared type here — so they are read
+  from the migrations that ship them, by reflection, and reproduced in full above.
 - **THE PEER-SCOPED KEY WIDENING IS `Schema::create`-ONLY. IT DOES NOT ALTER AN EXISTING TABLE.**
   The rows above show the primary keys as the shipped DDL DECLARES them, which is what a
   freshly-created database gets. NO ALTER adds the peer columns to `tf_messages` — the dial

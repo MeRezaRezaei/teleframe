@@ -36,6 +36,10 @@ declare(strict_types=1);
 use Illuminate\Container\Container;
 use Illuminate\Database\Capsule\Manager as Capsule;
 use Illuminate\Support\Facades\Facade;
+use MeRezaRezaei\Teleframe\Schema\Generator\TlParser;
+use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorCatalog;
+use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorRelationPlan;
+use MeRezaRezaei\Teleframe\Schema\SchemaArtifacts;
 
 $root = dirname(__DIR__);
 
@@ -60,6 +64,9 @@ Facade::clearResolvedInstances();
 $migrationFiles = glob($root.'/src/Laravel/Migrations/*.php') ?: [];
 sort($migrationFiles);
 
+/** @var array<string, object> $migrationClasses basename => the migration object it `require`d */
+$migrationClasses = [];
+
 foreach ($migrationFiles as $file) {
     $migration = require $file;
 
@@ -69,6 +76,14 @@ foreach ($migrationFiles as $file) {
     }
 
     $migration->up();
+
+    // Kept so a family migration's own `REFUSED` list can be READ by reflection
+    // below, rather than grepped out of its source. `require` has already
+    // parsed the file; `ReflectionClass::getConstant()` reads the value the
+    // class actually executes, so the reason published here is the one the
+    // migration ships — a second hand-written copy of it would drift, which is
+    // the whole reason this document is a script.
+    $migrationClasses[basename($file)] = $migration;
 }
 
 $pdo = $capsule->getConnection()->getPdo();
@@ -341,6 +356,209 @@ $multiConstraint = array_values(array_filter(
 ));
 
 // -----------------------------------------------------------------------------
+// 4b. THE GAP `soft 0` CANNOT SEE.
+//
+// WHY THIS BLOCK EXISTS — `soft 0` IS NOT "EVERY RELATION IS ENFORCED".
+//
+// `relationFor()` above returns ONE relation per table and takes the FIRST
+// foreign key it finds. On this tree that first FK is the tenant FK to
+// `telegram_accounts` on all 265 mirror tables, so every intra-mirror edge is
+// never examined and the `soft` branch is unreachable — which is why it prints
+// `soft 0`. Read naively that line says "no unenforced relation remains". It
+// does not say that, and publishing it alone is the defect this block fixes: the
+// document must not describe an integrity the schema does not have.
+//
+// The measurement is therefore NOT re-derived here. `MirrorRelationPlan` is the
+// class the anti-rot gate (`EveryFkableRelationHasAConstraintTest`) builds its
+// red list from, so wiring the generator to the SAME class on the SAME
+// already-built connection is what makes the two documents agree by
+// construction rather than by coincidence. `singleParent()` are the relations
+// whose parent's key columns all exist on the child, i.e. mechanically FK-able
+// today; the unenforced subset is those with no matching constraint.
+//
+// The `hasForeignKey()` predicate below is the gate's, including its
+// order-insensitive comparison, because a stricter or looser predicate here
+// would make the two counts disagree for a reason that is a predicate bug
+// rather than a schema fact.
+$relationPlan = MirrorRelationPlan::fromConnection(
+    $capsule->getConnection(),
+    MirrorCatalog::load(
+        SchemaArtifacts::path('mirror-catalog.json'),
+        TlParser::parseFile(SchemaArtifacts::source('api_full.tl')),
+    ),
+);
+
+/**
+ * Every FOREIGN KEY declared by `$table`, grouped — one entry per CONSTRAINT.
+ *
+ * `groupForeignKeys()` above already produced exactly this from `PRAGMA
+ * foreign_key_list`; re-reading it through the driver rather than rebuilding a
+ * second grouping keeps the two measurements on one source.
+ *
+ * @param  list<array{table: string, from: list<string>, to: list<string>, on_delete: string}>  $declared
+ * @return list<array{table: string, from: list<string>, to: list<string>, on_delete: string}>
+ */
+function constraintsDeclaredBy(string $table, array $declared): array
+{
+    return array_values(array_filter(
+        $declared,
+        static fn (array $fk): bool => $fk['table'] !== $table,
+    ));
+}
+
+/**
+ * Does `$child` carry a FOREIGN KEY to `$parent` over exactly `$columns`?
+ *
+ * Order-INSENSITIVE on both sides: SQLite emits `PRAGMA foreign_key_list` rows
+ * in REVERSE key order for a composite constraint, and a constraint that
+ * matches its target in a different declaration order is the same constraint.
+ * Mirrors the gate's own `hasForeignKey()`.
+ *
+ * @param  list<string>  $columns
+ */
+function hasForeignKey(string $child, array $columns, string $parent, array $foreignKeys): bool
+{
+    $from = $columns;
+    sort($from);
+
+    foreach (constraintsDeclaredBy($child, $foreignKeys[$child] ?? []) as $fk) {
+        if ($fk['table'] !== $parent) {
+            continue;
+        }
+
+        $legs = $fk['from'];
+        sort($legs);
+
+        if ($legs === $from) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/**
+ * Every mechanical reason a shipped migration recorded for NOT adding a
+ * constraint, keyed by the child table it names.
+ *
+ * Read by `ReflectionClass::getConstant('REFUSED')` off the migration objects
+ * this script already loaded, so the published reason is the string the
+ * migration SHIPS. It is deliberately NOT re-derived: the refusal is an
+ * engine-level fact about the target dialect (MySQL refuses a `bigint` child
+ * against an `int` parent with ERROR 3780) that sqlite's dynamic type
+ * affinity cannot see — measured, both legs execute to `INTEGER` here — so a
+ * derivation from this connection could only ever produce a plausible guess.
+ *
+ * The consequence is stated rather than hidden: a relation with no `REFUSED`
+ * entry is published with NO reason and is a finding, not a formatting gap.
+ *
+ * @param  array<string, object>  $migrationClasses
+ * @return array<string, array{reason: string, migration: string}>
+ */
+function refusedReasons(array $migrationClasses): array
+{
+    $reasons = [];
+
+    foreach ($migrationClasses as $name => $migration) {
+        $constant = (new ReflectionClass($migration))->getConstant('REFUSED');
+
+        if (! is_array($constant)) {
+            continue;
+        }
+
+        foreach ($constant as $table => $reason) {
+            $reasons[(string) $table] = [
+                'reason' => (string) $reason,
+                'migration' => $name,
+            ];
+        }
+    }
+
+    ksort($reasons);
+
+    return $reasons;
+}
+
+/**
+ * The first SENTENCE of a migration's `REFUSED` prose, for a table cell.
+ *
+ * Split at a period followed by whitespace, not at the first period: the reasons
+ * are dense with dotted identifiers (`tf_dialog_filters.id`, `bigInteger`), and
+ * a naive split there truncates the cell at "…but tf_dialog_filters." — cutting
+ * off the very mechanism (the `integer` / `bigInteger` mismatch) the cell exists
+ * to name. Measured on the tree at HEAD: a delimiter-only split loses the reason
+ * on every one of the dialog-filter rows.
+ *
+ * Returned whole when there is no sentence boundary, so a reason is never
+ * silently truncated to nothing.
+ */
+function firstSentence(string $reason): string
+{
+    $boundary = strpos($reason, '. ');
+
+    if ($boundary === false) {
+        $lastStop = strrpos($reason, '.');
+
+        return $lastStop === false ? $reason : substr($reason, 0, $lastStop + 1);
+    }
+
+    return substr($reason, 0, $boundary + 1);
+}
+
+/**
+ * A table cell naming the mechanical refusal, plus where the full text lives.
+ *
+ * The `REFUSED` prose is written for a migration's docblock and runs to several
+ * hundred characters — correct there, unreadable in a five-column table. So the
+ * cell carries the mechanism in short form and the row points at the migration
+ * that ships the full argument. The full text is reproduced in full further
+ * down, from the same measured source, so nothing is lost by abbreviating the
+ * cell: a reader who wants the whole reason gets all of it in this document.
+ *
+ * A `|` inside the cell would open a new markdown column, so it is escaped
+ * rather than allowed to corrupt the row's shape.
+ *
+ * @param  array{child:string,parent:string,columns:list<string>,reason:string,migration:string|null}  $relation
+ */
+function refusalCell(array $relation): string
+{
+    if ($relation['reason'] === '') {
+        return '**no reason recorded**';
+    }
+
+    return str_replace('|', '\|', firstSentence($relation['reason']))
+        .' *(full reason below, from `'.$relation['migration'].'`)*';
+}
+
+$refused = refusedReasons($migrationClasses);
+
+/** @var list<array{child:string,parent:string,columns:list<string>,reason:string,migration:string|null}> $unenforced */
+$unenforced = [];
+
+foreach ($relationPlan->singleParent() as $relation) {
+    if (hasForeignKey($relation['child'], $relation['columns'], $relation['parent'], $foreignKeys)) {
+        continue;
+    }
+
+    $record = $refused[$relation['child']] ?? null;
+
+    $unenforced[] = [
+        'child' => $relation['child'],
+        'parent' => $relation['parent'],
+        'columns' => $relation['columns'],
+        'reason' => $record['reason'] ?? '',
+        'migration' => $record['migration'] ?? null,
+    ];
+}
+
+$unenforcedCount = count($unenforced);
+$unenforcedWithReason = count(array_filter(
+    $unenforced,
+    static fn (array $relation): bool => $relation['reason'] !== '',
+));
+$unenforcedWithoutReason = $unenforcedCount - $unenforcedWithReason;
+
+// -----------------------------------------------------------------------------
 // 5. Emit.
 // -----------------------------------------------------------------------------
 
@@ -440,6 +658,7 @@ $md[] = '| foreign-key constraints declared BY `tf_*` tables (grouped, not per-c
 $md[] = '| foreign-key constraints declared by all '.count($tables).' tables | '.$allConstraintCount.' |';
 $md[] = '| tables that are children of no other table (`root`) | '.$linkTally['root'].' |';
 $md[] = '| relations by link kind | fk '.$linkTally['fk'].' · soft '.$linkTally['soft'].' · root '.$linkTally['root'].' |';
+$md[] = '| **single-parent relations that are FK-able but carry NO constraint** | **'.$unenforcedCount.'** |';
 $md[] = '| relations by cardinality | 1:1 '.$cardinalityTally['1:1'].' · 1:N '.$cardinalityTally['1:N'].' |';
 $md[] = '| tables carrying a polymorphic `{base}_type` + `{base}_id` peer pair | '.$polymorphicTables.' |';
 $md[] = '';
@@ -460,6 +679,112 @@ $md[] = '';
 $md[] = 'A `soft` relation is **not** a defect on its own: it is the price of a composite key that the wire scopes per';
 $md[] = 'peer. It is recorded here so that "the mirror must never allow orphan facts" is never read as true by';
 $md[] = 'default. Enforce nothing, and nothing stops an orphan landing.';
+$md[] = '';
+$md[] = '## Known gaps — `soft '.$linkTally['soft'].'` does NOT mean "everything is enforced"';
+$md[] = '';
+$md[] = '**Read the `soft '.$linkTally['soft'].'` line above as a statement about this generator\'s classification, not about the';
+$md[] = 'schema\'s integrity. There are currently '.$unenforcedCount.' single-parent relations that are mechanically FK-able';
+$md[] = 'and carry NO constraint.** They are listed in full below, each with the mechanical reason it is not';
+$md[] = 'constrained.';
+$md[] = '';
+$md[] = '### WHY THE TWO FIGURES DIFFER — `relationFor()` TAKES THE FIRST FK IT FINDS';
+$md[] = '';
+$md[] = 'This generator derives **one relation per table** (`relationFor()`), and on a table carrying several';
+$md[] = 'constraints it can only report the **first** one. On this tree that first constraint is the tenant FK';
+$md[] = 'to `telegram_accounts`, which is present on all '.$withForeignKey.' mirror tables — so those tables classify as';
+$md[] = '`fk` against `telegram_accounts` and their intra-mirror edge is **never examined**. A table with that';
+$md[] = 'tenant FK can therefore never reach the `soft` branch at all:';
+$md[] = '';
+$md[] = '> `soft` = child of a `{prefix}_…` parent whose primary key covers its own, **and no FK declared at all**.';
+$md[] = '';
+$md[] = 'That last clause is what collapses the figure. `soft '.$linkTally['soft'].'` means "no table reached that branch, because every';
+$md[] = 'table has an FK somewhere else", NOT "every declared parent link is enforced". The two numbers count';
+$md[] = 'different populations, so they neither agree nor contradict: `soft` is over '.(count($tables)).' executed tables and';
+$md[] = 'reports the first FK each one has; the gap figure below is over `MirrorRelationPlan`\'s derived intra-mirror';
+$md[] = 'edges and reports the ones with no constraint. **A green suite must not be read as "the mirror has no';
+$md[] = 'unconstrained relation" while this section is non-empty.**';
+$md[] = '';
+$md[] = '### THE GAP COUNT IS MEASURED, NOT TRANSCRIBED';
+$md[] = '';
+$md[] = 'It comes from `MirrorRelationPlan::singleParent()` — the same class, run against the same in-memory sqlite';
+$md[] = 'connection this script already built above, in the same migration apply order — minus the relations that DO';
+$md[] = 'carry a matching FOREIGN KEY. `singleParent()` is the population whose parent key columns all exist on the';
+$md[] = 'child, i.e. mechanically FK-able today; the subtraction uses the same order-insensitive constraint';
+$md[] = 'predicate as `tests/Schema/Mirror/EveryFkableRelationHasAConstraintTest`. That gate builds its red list from';
+$md[] = 'this same class, so **the figure below and the gate\'s figure are the same measurement, not two that happen';
+$md[] = 'to agree** — if they ever disagree, one of them has a bug, which is the useful failure.';
+$md[] = '';
+$md[] = '| measure | count |';
+$md[] = '|---|---:|';
+$md[] = '| intra-mirror edges derived from the executed DDL (`singleParent` + `polymorphic` + `unconstrained`) | '.(array_sum($relationPlan->counts())).' |';
+foreach ($relationPlan->counts() as $population => $count) {
+    $md[] = '| &nbsp;&nbsp;of which `'.$population.'` | '.$count.' |';
+}
+$md[] = '| **single-parent relations mechanically FK-able and carrying NO constraint** | **'.$unenforcedCount.'** |';
+$md[] = '| &nbsp;&nbsp;naming a mechanical reason | '.$unenforcedWithReason.' |';
+$md[] = '| &nbsp;&nbsp;with **no** recorded reason — a finding, not a formatting gap | '.$unenforcedWithoutReason.' |';
+$md[] = '';
+if ($unenforced === []) {
+    $md[] = 'None. Every `singleParent` relation carries a real constraint.';
+} else {
+    $md[] = '### THE '.$unenforcedCount.' UNCONSTRAINED RELATIONS';
+    $md[] = '';
+    $md[] = '| # | child | legs | parent | why no constraint |';
+    $md[] = '|---|---|---|---|---|';
+    foreach ($unenforced as $index => $relation) {
+        $md[] = '| '.($index + 1)
+            .' | `'.$relation['child'].'`'
+            .' | `'.implode('`, `', $relation['columns']).'`'
+            .' | `'.$relation['parent'].'`'
+            .' | '.refusalCell($relation)
+            .' |';
+    }
+    $md[] = '';
+    if ($unenforcedWithoutReason > 0) {
+        $md[] = '**'.$unenforcedWithoutReason.' of these carry no recorded reason.** An excuse must name the mechanism that';
+        $md[] = 'excuses it; an empty string is not an excuse. That is a finding in its own right: either the';
+        $md[] = 'migration that owns the family needs its `REFUSED` entry, or the constraint genuinely has no';
+        $md[] = 'mechanical excuse and should be landed.';
+        $md[] = '';
+    }
+    $md[] = 'The reason column is read by `ReflectionClass::getConstant(\'REFUSED\')` off the migration that';
+    $md[] = '**ships** it, so it is the string the migration executes rather than a copy kept here. It is';
+    $md[] = 'deliberately not re-derived here: these refusals are facts about the **target dialect** that sqlite\'s';
+    $md[] = 'dynamic type affinity cannot express — measured, both legs of the mismatch below execute to `INTEGER`';
+    $md[] = 'on this connection — so a derivation from this engine could only ever produce a plausible guess.';
+    $md[] = 'A green sqlite suite must not be the thing that decides a MySQL refusal is acceptable.';
+    $md[] = '';
+    $md[] = '**Decision of record: [`D-020`](../../docs/decisions.md) in `docs/decisions.md`** — the `tf_dialog_filters`';
+    $md[] = 'depth-1 refusals stay UNCONDITIONAL, and a migration must not produce a per-driver schema. It records';
+    $md[] = 'the alternatives (narrow the child, widen the parent, driver-gate the refusal) and why each loses,';
+    $md[] = 'including what would make it wrong. The gate at';
+    $md[] = '`tests/Schema/Mirror/EveryFkableRelationHasAConstraintTest.php` is **expected to stay red on exactly';
+    $md[] = 'these '.$unenforcedCount.' relations** until the parent key is widened by a migration or that decision is';
+    $md[] = 'revisited. That redness is load-bearing, not a shortfall.';
+    $md[] = '';
+    $md[] = '### THE FULL REASON, PER RELATION';
+    $md[] = '';
+    $md[] = 'Quoted in full from the `REFUSED` constant each migration ships, read by reflection at generation time.';
+    $md[] = 'A sibling family can be refused for a DIFFERENT reason — `2026_10_04_000800` declines one relation because';
+    $md[] = 'the derived leg set is wrong, where these are refused because the ENGINE rejects a correct leg set — so';
+    $md[] = 'the reasons are reproduced rather than summarised into one shared sentence.';
+    $md[] = '';
+    foreach ($unenforced as $relation) {
+        if ($relation['reason'] === '') {
+            $md[] = '**`'.$relation['child'].'` → `'.$relation['parent'].'` — no reason recorded.** No migration ships a';
+            $md[] = '`REFUSED` entry naming it, so nothing explains the absence of the constraint. That is the';
+            $md[] = 'finding: land the constraint, or record the mechanical reason.';
+            $md[] = '';
+
+            continue;
+        }
+
+        $md[] = '- **`'.$relation['child'].'` → `'.$relation['parent'].'`** *(shipped by `'.$relation['migration'].'`)*';
+        $md[] = '';
+        $md[] = '  > '.str_replace('|', '\|', $relation['reason']);
+        $md[] = '';
+    }
+}
 $md[] = '';
 $md[] = '## Inbound constraints on the five key entities';
 $md[] = '';
@@ -562,6 +887,21 @@ $md[] = '  The `foreign-key constraints declared` rows and the inbound-constrain
 $md[] = '  totals exceed the `fk` link-kind tally — which counts one ROW per table — by exactly this many. The second';
 $md[] = '  constraint of such a table lives in those per-constraint counts, never in a second row.';
 $md[] = '- **No row-level data.** No row counts, so the practical cost of a `soft` orphan window is unquantified.';
+$md[] = '- **`soft '.$linkTally['soft'].'` IS A CLASSIFICATION ARTEFACT, NOT AN INTEGRITY MEASURE.** `relationFor()` returns ONE';
+$md[] = '  relation per table and takes the FIRST foreign key it finds, which on this tree is the tenant FK to';
+$md[] = '  `telegram_accounts` on all '.$withForeignKey.' mirror tables. A table carrying that FK can never reach the `soft`';
+$md[] = '  branch, so `soft '.$linkTally['soft'].'` reports how many tables have NO foreign key AT ALL and must not be read as a';
+$md[] = '  count of unenforced relations. **The honest measure of unenforced relations is the "Known gaps" figure';
+$md[] = '  above: '.$unenforcedCount.'.** Both are measured; they count different populations, so they do not contradict';
+$md[] = '  each other — and neither of them may be quoted as "the mirror enforces its relations".';
+$md[] = '- **THE '.$unenforcedCount.' UNCONSTRAINED RELATIONS ARE REFUSALS, NOT `soft` LINKS, AND WERE NOT RELABELLED.** A';
+$md[] = '  `soft` link is joinable-by-convention; these are joinable AND mechanically FK-able, and carry no constraint';
+$md[] = '  because a migration declined to add one and recorded why. Calling them `soft` would have been the easy way to';
+$md[] = '  make `soft 0` consistent, and it would have been the wrong one: it would have hidden that a mechanical';
+$md[] = '  obligation exists and is unmet, behind a category whose whole meaning is "we never wrote this down".';
+$md[] = '  Their mechanical reasons are facts about the TARGET dialect (MySQL ERROR 3780) that this sqlite connection';
+$md[] = '  cannot reproduce — measured, the mismatched legs execute to the same declared type here — so they are read';
+$md[] = '  from the migrations that ship them, by reflection, and reproduced in full above.';
 $md[] = '- **THE PEER-SCOPED KEY WIDENING IS `Schema::create`-ONLY. IT DOES NOT ALTER AN EXISTING TABLE.**';
 $md[] = '  The rows above show the primary keys as the shipped DDL DECLARES them, which is what a';
 $md[] = '  freshly-created database gets. NO ALTER adds the peer columns to `tf_messages` — the dial';
