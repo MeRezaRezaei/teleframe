@@ -39,13 +39,45 @@ use PHPUnit\Framework\TestCase;
  *
  * Result, and these are the numbers this class asserts against:
  *
- *   - 41 migration files executed, 270 tables created.
- *   - 6 of those 270 declare a unique index beyond their primary key
+ *   - 52 migration files executed, 269 tables created.
+ *   - 6 of those 269 declare a unique index beyond their primary key
  *     (7 indexes in total): telegram_accounts, telegram_apps, tf_backfill_cursors,
  *     tf_store_backup_runs, tg_update_routing, tl_user_bindings.
- *   - 0 of those 6 are named by src/Schema/schema/mirror-catalog.json (36 tables).
- *   - All 36 catalogued tables declare a discoverable primary key, so none can take
+ *   - 0 of those 6 are named by src/Schema/schema/mirror-catalog.json (35 tables).
+ *   - All 35 catalogued tables declare a discoverable primary key, so none can take
  *     `placeRow()`'s bare-insert branch (the one branch where nothing converges a repeat).
+ *
+ * RE-MEASURED by RESIDUE-RECONCILE 2026-10-05T11:31Z, every number above, by EXECUTING the
+ * dial through ShippedStoreSchema::capsuleFor() and reading the built schema — not by grep:
+ *
+ *   migration files globbed : 52   (`glob('src/Laravel/Migrations/*.php')`; the dial grew
+ *                               42 -> 52 when ten FK-family migrations landed, 322f385f
+ *                               "move both dial pins 42 -> 52")
+ *   tables created          : 269  (sqlite_master, excluding sqlite_% internals)
+ *   catalogued tables       : 35   (array_keys of mirror-catalog.json)
+ *   non-primary uniques     : 6 tables / 7 indexes — UNCHANGED, same six names,
+ *                               telegram_accounts carrying 2 of the 7
+ *   of the 6, named by the catalog : 0 — every catalogued name starts with `tf_`, and
+ *                               none of the six is one of them
+ *   catalogued tables without a discoverable primary key : 0 of 35
+ *
+ * ## WHY THE NUMBERS ARE STAMPED TWICE, AND WHY THE FIRST STAMP WAS WRONG
+ *
+ * This block was corrected 41 -> 42 on 2026-10-05 and is now corrected 42 -> 52 on the same
+ * day, because the dial moved ten files under it in between. Both corrections are recorded
+ * rather than overwritten silently, because the failure mode is specific and it recurs: a
+ * number published in a docblock is GREEN BY CONSTRUCTION — no test fails when it drifts, and
+ * this gate does not assert the count, it only observes it. 41 was never measured at all
+ * (`git ls-tree -r 4fa73657 -- src/Laravel/Migrations/` already listed 42). 42 was measured
+ * correctly and then went stale within hours. Neither drift can fail a build; only re-running
+ * the measurement catches it, which is why the command that produced each number is recorded
+ * beside it rather than the number alone.
+ *
+ * NOTE for the next reader: these are counts, not assertions. `test_no_catalogued_table_
+ * declares_a_second_unique_index` and `test_every_catalogued_table_exposes_a_discoverable_
+ * primary_key` still FAIL if a second unique index or a missing primary key ever appears —
+ * those two are gates. The counts below are provenance for the humans reading this file, and
+ * a stale count here is a documentation defect, never a false green.
  *
  * So on the covered-key path of every table the writer actually feeds, there is no second
  * unique index for a repeat to collide on. The six are real tables with real second

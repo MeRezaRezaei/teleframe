@@ -147,10 +147,10 @@ final class MirrorTableResolver
      *     on, so the historical `{singular}_id` was a column invented from the
      *     TABLE NAME — put in the DDL, filled by no payload, and left to fail
      *     (or land on a default) far downstream of the catalog edit that caused
-     *     it. MEASURED on the shipped catalog 2026-10-03: this branch is
-     *     reached by NO shipped entry — both entries with an empty base
-     *     (tf_bot_infos, tf_message_medias) already declare an explicit `key` —
-     *     so the throw is armed and silent today.
+     *     it. MEASURED on the shipped catalog 2026-10-03, RE-MEASURED
+     *     2026-10-04: reached by NO shipped entry. It was TWO empty-base entries
+     *     then (tf_bot_infos, tf_message_medias); the widening gave tf_message_medias
+     *     a `peer_id` base, so ONE now, and it declares a `key` — the throw is armed.
      *
      * ## WHAT THE HEURISTIC STILL CANNOT SEE, AND `scoped_by` EXISTS FOR IT
      *

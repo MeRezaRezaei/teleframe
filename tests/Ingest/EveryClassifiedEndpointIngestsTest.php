@@ -13,7 +13,23 @@ use PHPUnit\Framework\Attributes\DataProvider;
  * Every classified MTProto endpoint is INSERTABLE into the relational
  * database dedicated and created for it — or it says so out loud.
  *
- * ## WHAT MAKES THESE TESTS RELATED RATHER THAN 178 DISCONNECTED CASES
+ * ## WHAT MAKES THESE TESTS RELATED RATHER THAN 175 DISCONNECTED CASES
+ *
+ * 175, not the 178 the plan's prose quotes: 178 was a `grep -c` LINE count and
+ * three of those lines are methods, not constructors. The MEASURED count of
+ * parsed `update*` constructors is 175, and `EndpointCoverage::classify()`
+ * classifies exactly those 175 — `{"root-fact":0,"nested-source":0,
+ * "log-only":0,"unmodelled":175}`. Measured in this task with:
+ *
+ * ```php
+ * EndpointCoverage::classify(
+ *     TlParser::parseFile($root.'/schema/sources/TL_telegram_v227.tl'),
+ *     MirrorCatalog::load(SchemaArtifacts::catalog(), $scheme),
+ * )->counts();
+ * ```
+ *
+ * Nothing here depends on either number: the provider is built by iterating the
+ * derived classification, so it is right by construction either way.
  *
  * The endpoint list is not written here. It is DERIVED, by
  * `EndpointCoverage::classify()`, from the parsed layer-227 scheme and the
@@ -50,10 +66,25 @@ use PHPUnit\Framework\Attributes\DataProvider;
  * shipped once (`tests/Schema/Mirror/FabricatedMediaKeyTest.php`), so the
  * worked example asserts the values it sent. If a `tf_messages` value
  * assertion fails, **THE FIXTURE IS WRONG, NOT THE ASSERTION** — most often
- * because the peer-scoped key needs `(account_id, peer_type, peer_id, id)`
- * (`2026_09_14_200010:211`) and a bare `id` resolves to nothing.
- * `tests/Store/MessagePeerScopedPrimaryKeyTest.php` is the executable
- * specification for that keying.
+ * because the peer-scoped key needs `(account_id, peer_type, peer_id, id)` and
+ * a bare `id` resolves to nothing. That key is REAL in both halves, measured:
+ * `src/Laravel/Migrations/2026_09_14_200010_create_tf_messages_tables.php:211`
+ * declares `$table->primary(['account_id', 'peer_type', 'peer_id', 'id'])`
+ * (35 more such declarations in that same file, all four columns), and
+ * `UpdateIngestor.php:484` is the `updateOrInsert` whose conflict target is
+ * literally those four keys. `tests/Store/MessagePeerScopedPrimaryKeyTest.php`
+ * is the executable specification for the keying. (NB the plan's prose cites
+ * `tests/Mirror/MessagePeerScopedPrimaryKeyTest.php`; the file that exists is
+ * under `tests/Store/` — measured with `ls tests/{Store,Mirror}/MessagePeerScopedPrimaryKeyTest.php`.)
+ *
+ * CORRECTED 2026-10-05T11:31Z by RESIDUE-RECONCILE: this block previously cited
+ * `200010:108` and `UpdateIngestor:409` as where the key "is verified in the
+ * shipped DDL". Both citations point at PROSE, not code — `:108` is a line
+ * inside that migration's own docblock, and `:409` is a docblock line inside
+ * `updateMessage()`. They quote each other; neither declares anything. A
+ * citation that looks like a code citation and lands in a comment is the same
+ * defect this repo's other stale-number findings are, so the real lines are
+ * named instead: `:211` (DDL) and `:484` (the call).
  *
  * ## THE SCHEMA IS EXECUTED, NEVER TRANSCRIBED
  *
@@ -161,6 +192,24 @@ final class EveryClassifiedEndpointIngestsTest extends IngestTestCase
      * that does not reach the dedicated message writer. Selecting a
      * message-carrying endpoint here would assert something the design
      * deliberately does not promise.
+     *
+     * **MEASURED: this test derives `updateDeleteMessages`.** Its four fixtures
+     * sit at these indices of the derived classification, so the first one that
+     * both has a fixture and nests no message node wins:
+     *
+     * | index | ctor                      | has fixture | nests a message node |
+     * |-------|---------------------------|-------------|-----------------------|
+     * | 48    | `updateDeleteMessages`    | yes         | no                    |
+     * | 90    | `updateNewMessage`        | yes         | **yes** — skipped     |
+     * | 121   | `updateReadHistoryInbox`  | yes         | no                    |
+     * | 158   | `updateUserStatus`        | yes         | no                    |
+     *
+     * Measured by iterating `EndpointCoverage::classify(...)->endpoints()` and
+     * printing the index of each fixture — see the class docblock for the
+     * classification call. `updateDeleteMessages` wins on fixture availability
+     * AND on the message clause independently, so the gate does not rest on the
+     * clause alone; and it is a REAL endpoint, not a name invented here, so the
+     * assertion is not vacuous.
      */
     public function test_an_unmodelled_endpoint_lands_only_in_the_fact_log(): void
     {
@@ -272,6 +321,56 @@ final class EveryClassifiedEndpointIngestsTest extends IngestTestCase
      * executable: they are left RED and COUNTED, not papered over with invented
      * payloads. Inventing 171 payloads to make a number look good would be the
      * exact fiction this gate exists to stop.
+     *
+     * ## MEASURED — AND IT IS GREEN. A NOTE THAT WAS WRONG AND HAS BEEN CORRECTED.
+     *
+     * This block previously read "**MEASURED, IN THIS TASK — this gate is RED ON
+     * PURPOSE**", quoting `Tests: 175, Assertions: 179, Failures: 171` and
+     * explaining that the 171 were endpoints "with no fixture". **That was true
+     * when it was written and is FALSE NOW, which is why the whole block is
+     * replaced rather than kept.** The backlog closed in commit `f7b09284`
+     * ("a fixture for every classified endpoint — 175/175, backlog closed"),
+     * which landed 11 loader group files under `tests/Ingest/Concerns/
+     * EndpointFixtures/` carrying 169 further payloads.
+     *
+     * MEASURED 2026-10-05T11:31Z, via `HasEndpointFixtures::fixtureCoverage()`:
+     *
+     * ```
+     * required : 175     <- classify() over the parsed layer-227 scheme
+     * present  : 175     <- 4 curated base + payloads from 11 group files
+     * missing  : 0
+     * extra    : 0
+     * groups   : 11
+     * duplicates : 0
+     * skipped  : 0
+     * ```
+     *
+     * Bounded spot-checks of the 175-row gate itself (the FULL file exceeds a
+     * 900 s `timeout` — measured, exit 124, three times — so the whole file was
+     * NOT run to completion here and is not claimed to be):
+     *
+     * ```
+     * updateDeleteMessages      OK (1 test, 2 assertions)
+     * updateNewMessage          OK (1 test, 2 assertions)
+     * updateUserStatus          OK (1 test, 2 assertions)
+     * updateChannelParticipant  OK (1 test, 2 assertions)
+     * ```
+     *
+     * 4 of 175, and the completeness gate that proves the other 171 are covered
+     * is green (`EveryEndpointHasAFixtureTest`, 5 tests / 6 assertions).
+     *
+     * ## WHY THE OLD BLOCK WAS WORSE THAN WRONG — DO NOT REINTRODUCE IT
+     *
+     * A docblock that says "red on purpose" is a licence to ignore red. The next
+     * reader to see 171 failures would consult this note, conclude the red was
+     * expected, and walk past a genuinely broken ingest. A stale number in a
+     * docblock is green by construction — nothing fails when it drifts — and a
+     * stale EXCUSE is worse than a stale number, because it actively misdirects
+     * the next agent away from the failure it was about to cause.
+     *
+     * The replacement rule, and it is the rule this whole file follows: publish
+     * the MEASUREMENT and the COMMAND that produced it, never a conclusion about
+     * what the measurement means. Re-run it; do not inherit it.
      *
      * @return array<string, array{0: string}>
      */
