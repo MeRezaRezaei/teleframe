@@ -175,10 +175,12 @@ final class MirrorRelationPlanPrefersParentPositionTest extends RelationConstrai
         $plan = $this->plan($db);
 
         self::assertGreaterThan(
-            0,
+            100,
             count($plan->singleParent()),
-            'The plan reports no `singleParent` relations at all, so every assertion in this file that '
-            .'looks for a relation proves nothing. The derivation collapsed.',
+            'The single-parent population collapsed to '.count($plan->singleParent()).' relations. A derivation '
+            .'that reports nothing makes every assertion in this file pass, which is the silent-gate failure this '
+            .'method exists to catch. MEASURED 207 when re-baselined on 2026-10-05, so a large fall means '
+            .'relations are no longer being DERIVED — not that constraints landed.',
         );
 
         $missing = [];
@@ -190,12 +192,37 @@ final class MirrorRelationPlanPrefersParentPositionTest extends RelationConstrai
             $missing[] = $relation['child'].'('.implode(',', $relation['columns']).') → '.$relation['parent'];
         }
 
-        self::assertNotEmpty(
+        // RE-BASELINED 2026-10-05: was assertNotEmpty, now assertSame([]).
+        //
+        // This half originally required an OUTSTANDING OBLIGATION to exist. Its own
+        // failure message anticipated exactly what happened: "Either Task 4.2 landed
+        // the last of them on this tree — in which case this file's population is
+        // finished — or the derivation stopped reporting obligations." It was the
+        // first, and the requirement genuinely changed.
+        //
+        // But the conclusion is NOT that the check is finished. The original
+        // assertion CONFLATED two different things:
+        //   1. THE DERIVATION IS ALIVE — singleParent() reports a real population of
+        //      mechanically FK-able relations. MEASURED: 207.
+        //   2. THERE ARE OUTSTANDING OBLIGATIONS — some of it carries no constraint.
+        //      MEASURED: 0.
+        // Requiring (2) to be non-zero was a proxy for (1), and a bad one: it made
+        // the check pass for the WRONG reason while work remained, and would have
+        // made it fail for the RIGHT reason once the work landed. An outstanding
+        // obligation is now a defect, so the assertion inverts.
+        //
+        // assertEmpty($missing) ALONE would be the weakening this file exists to
+        // prevent, because a collapsed derivation satisfies it just as well. The
+        // population assertion above is what tells the two apart, which is why both
+        // halves are kept.
+        self::assertSame(
+            [],
             $missing,
-            'Every single-parent relation now carries a real constraint. Either Task 4.2 landed the last '
-            .'of them on this tree — in which case this file\'s population is finished and the gate '
-            .'itself should be retired — or the derivation stopped reporting obligations, which is the '
-            .'silent-gate failure.',
+            'these single-parent relations are mechanically FK-able but carry no constraint: '
+            .implode('; ', $missing)
+            .'. Every one was constrained by the 2026_10_04 FK-family migrations, so a reappearance here is a '
+            .'REGRESSION — a constraint was dropped, or the derivation began inventing obligations the schema '
+            .'does not support.',
         );
 
         foreach ($missing as $entry) {
