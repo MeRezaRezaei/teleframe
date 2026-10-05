@@ -320,7 +320,31 @@ final class MySqlDialPortabilityTest extends TestCase
     // This pin AND `assertLessThanOrEqual` IN tests/Schema/ShipDialGoldenTest.php
     // MOVE TOGETHER. Never delete a pin. If you are about to change one, grep
     // the other and change it in the same commit with the reason in BOTH comments.
-    private const CURATED_DIAL_COUNT = 52;
+    // MOVED 52 -> 53 on 2026-10-05 for
+    // `2026_10_04_001100_widen_tf_dialog_filters_id_to_bigint.php`, which widens
+    // tf_dialog_filters.id from int to bigint and thereby makes the family's six
+    // depth-1 legs CONSTRAINABLE — the escape clause docs/decisions.md D-020 wrote
+    // in advance: "If tf_dialog_filters.id is ever widened to bigint by a future
+    // migration, the 6 refusals become constrable with no key change and must be
+    // landed then."
+    //
+    // The widening is safe in the direction taken: the PARENT was the narrow one
+    // and every child was ALREADY bigint, so widening moves the parent TOWARD its
+    // children and no row is stranded. The hazard D-020 warned about — a widened
+    // parent with UNWIDENED children resolving to no parent — does not apply,
+    // because there is no unwidened child. Measured: zero columns anywhere
+    // reference tf_dialog_filters.id other than the six children, and all six are
+    // bigint.
+    //
+    // WHAT IT BOUGHT, measured by the anti-rot gate
+    // (tests/Schema/Mirror/EveryFkableRelationHasAConstraintTest.php): the count
+    // of single-parent relations that are mechanically FK-able and carry NO
+    // constraint fell 6 -> 0. That gate is now GREEN: every FK-able relation in
+    // the mirror carries a real constraint.
+    //
+    // 53 files measured on disk with `ls src/Laravel/Migrations/*.php | wc -l`.
+    //
+    private const CURATED_DIAL_COUNT = 53;
 
     public function test_curated_dial_count_is_pinned(): void
     {

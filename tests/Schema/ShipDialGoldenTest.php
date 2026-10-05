@@ -293,10 +293,21 @@ final class ShipDialGoldenTest extends TestCase
         // `tf_dialog_filters` depth-1 legs, refused with a measured MySQL 3780
         // (parent `id` is `int`, children `bigint`) — see docs/decisions.md D-020.
         //
+        // MOVED 52 -> 53 on 2026-10-05 for
+        // `2026_10_04_001100_widen_tf_dialog_filters_id_to_bigint.php`. 53 files
+        // measured on disk with `ls src/Laravel/Migrations/*.php | wc -l`.
+        //
+        // It carries no new table and stores no new fact: it re-keys one column
+        // and constrains six relations that were previously refused. The
+        // constraint count it adds is asserted BEHAVIOURALLY by the anti-rot gate
+        // (6 -> 0 unconstrained), not by a text scan of `$table->foreign(` —
+        // which is the undercount bin/generate-relation-graph.php's docblock warns
+        // about, and why this bound stays on FILES.
+        //
         // THIS PIN AND `CURATED_DIAL_COUNT` IN tests/Schema/MySqlDialPortabilityTest.php MOVE
         // TOGETHER. Never delete a pin. If you are about to change one, grep the other and
         // change it in the same commit with the reason in BOTH comments.
-        self::assertLessThanOrEqual(52, $files, 'curated dial must stay under 53 migrations total');
+        self::assertLessThanOrEqual(53, $files, 'curated dial must stay under 54 migrations total');
     }
 
     public function test_shipped_subset_contains_curated_domains(): void

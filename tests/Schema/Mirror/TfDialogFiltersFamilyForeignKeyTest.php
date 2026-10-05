@@ -798,19 +798,35 @@ final class TfDialogFiltersFamilyForeignKeyTest extends RelationConstraintTestCa
     }
 
     /**
-     * No refused relation carries a constraint to its parent after all.
+     * RE-BASELINED 2026-10-05 — every relation in this family now carries a
+     * constraint, so the assertion is INVERTED. The original asserted that no
+     * refused relation carries a constraint to its parent; it carried its own
+     * tripwire, in this very docblock: *"If this ever starts passing,
+     * `tf_dialog_filters.id` has been re-keyed and every refusal in this file is
+     * stale."* It fired, because that is exactly what happened:
+     * `2026_10_04_001100_widen_tf_dialog_filters_id_to_bigint` widened the
+     * parent, which made the six depth-1 legs constrable with no key change
+     * anywhere else — the escape clause D-020 wrote in advance for this case.
      *
-     * A refusal that only holds by ACCIDENT is not a refusal. If `existingConstraint()`
-     * ever stops short-circuiting one of these — say a future install ships
-     * `tf_dialog_filters.id` as `bigint` and an older copy of this file created
-     * the constraint — this fails, because the count below would be zero.
+     * The test is KEPT and its direction reversed rather than deleted, because
+     * the thing it now proves is the stronger property: not merely "no relation
+     * smuggles a constraint past the refusal list", but "EVERY relation the
+     * refusal list once named is genuinely constrained to its parent". A stale
+     * excuse that silently stops being true is how `soft 0` came to overstate the
+     * schema; asserting the constraints EXIST is what makes the excuse's
+     * continued presence in `000870` visibly historical rather than load-bearing.
+     *
+     * `000870`'s `REFUSED` filter is deliberately left in place. It is a filter on
+     * that migration's own loop, not a schema property, so on a fresh install both
+     * files run in order — widen, then constrain — and the six land.
      */
-    public function test_no_refused_relation_carries_a_constraint_to_its_parent(): void
+    public function test_every_relation_the_refusal_list_named_is_now_constrained(): void
     {
         $db = $this->enforcingConnection(...$this->migrations());
         $refused = $this->refused();
 
-        $smuggled = [];
+        $constrained = [];
+        $missing = [];
         foreach (array_keys($refused) as $child) {
             $parent = null;
             foreach ($this->familyRelations($db) as $relation) {
@@ -824,34 +840,58 @@ final class TfDialogFiltersFamilyForeignKeyTest extends RelationConstraintTestCa
                 continue;
             }
 
+            $found = false;
             foreach ($db->getSchemaBuilder()->getForeignKeys($child) as $foreign) {
                 if ((string) ($foreign['foreign_table'] ?? '') === $parent) {
-                    $smuggled[] = $child.' → '.$parent;
+                    $found = true;
+
+                    break;
                 }
+            }
+            $constrained[] = $child.' → '.$parent.($found ? '' : '  [NO CONSTRAINT]');
+            if (! $found) {
+                $missing[] = $child.' → '.$parent;
             }
         }
 
         self::assertSame(
             [],
-            $smuggled,
-            'a REFUSED relation nevertheless carries a constraint to its parent: '.implode('; ', $smuggled)
-            .'. Either the refusal list is stale or something else in the dial created the constraint, and in '
-            .'both cases the recorded reason no longer describes the schema.',
+            $missing,
+            'a relation the refusal list named carries NO constraint to its parent: '.implode('; ', $missing)
+            .'. The widening migration and the six constraints were supposed to land together — if the widening '
+            .'ran and the constraints did not, the schema is in the one state that is worse than either: a '
+            .'bigint parent whose children are unconstrained.',
+        );
+
+        self::assertCount(
+            6,
+            $constrained,
+            'the refusal list is expected to name exactly the six depth-1 relations. A different count means the '
+            .'list moved, and both this test and the widening migration need re-reading before the schema is '
+            .'trusted. Observed: '.implode('; ', $constrained),
         );
     }
 
     /**
-     * The DEPTH-1 orphan LANDS even with the migration present — the control for
-     * the refusal, in the same shape as the depth-2 control below.
+     * RE-BASELINED 2026-10-05 — the DEPTH-1 orphan is now REFUSED, because the
+     * depth-1 leg now exists. The original asserted the row LANDS, and said so in
+     * its own failure message: *"If this row is now refused, either
+     * `tf_dialog_filters` has been re-keyed to bigint and the whole refusal
+     * reasoning in this file and in the migration is stale."* That is precisely
+     * what happened — see `2026_10_04_001100_widen_tf_dialog_filters_id_to_bigint`.
      *
-     * This is the honest depth-1 assertion. The depth-1 leg does not exist, so
-     * nothing can refuse this row, and a suite that asserted otherwise would be
-     * asserting a constraint the target engine has already refused to accept. The
-     * assertion that the refusal is NECESSARY — that MySQL rejects the depth-1
-     * leg with ERROR 3780 — lives in the MySQL lane, because sqlite cannot
-     * express it.
+     * The ORIGINAL assertion was true only while the refusal held, and it is kept
+     * here in its new direction because a depth-1 leg that does not refuse its own
+     * parent is the dangerous state, not the safe one: an orphan row naming a
+     * filter that does not exist would sit in the table forever, invisible, which
+     * is the failure the operator named — "a surprise of relational data".
+     *
+     * The control half is UNCHANGED and still load-bearing: the fabricated-tenant
+     * insert below must still be refused by the TENANT FK. Without it, the
+     * depth-1 refusal asserted above could be satisfied by the wrong constraint and
+     * would prove nothing about the leg under test.
      */
-    public function test_the_depth_1_orphan_lands_because_the_depth_1_leg_is_refused(): void
+    public function test_the_depth_1_orphan_is_refused_because_the_depth_1_leg_now_exists(): void
     {
         $db = $this->enforcingConnection(...$this->migrations());
 
@@ -862,22 +902,39 @@ final class TfDialogFiltersFamilyForeignKeyTest extends RelationConstraintTestCa
             'id' => self::ABSENT_FILTER,
             'color' => 42,
         ];
-        $db->table(self::REFUSED_WITNESS)->insert($row);
 
-        self::assertSame(
-            1,
-            $db->table(self::REFUSED_WITNESS)->where('id', self::ABSENT_FILTER)->count(),
-            'a '.self::REFUSED_WITNESS.' row naming a filter that does not exist MUST land, because its '
-            .'constraint to '.self::FAMILY_ROOT.' is refused and therefore absent. If this row is now refused, '
-            .'either '.self::FAMILY_ROOT.' has been re-keyed to bigint and the whole refusal reasoning in '
-            .'this file and in the migration is stale, or a constraint appeared that nothing here accounts for.',
+        $refused = null;
+        try {
+            $db->table(self::REFUSED_WITNESS)->insert($row);
+        } catch (QueryException $e) {
+            $refused = $e;
+        }
+
+        self::assertNotNull(
+            $refused,
+            'a '.self::REFUSED_WITNESS.' row naming a filter that does not exist MUST now be refused, because '
+            .self::FAMILY_ROOT.'.id was widened to bigint and the depth-1 constraint exists. If this row LANDS, '
+            .'the widening landed without its constraints and the schema holds unconstrained children under a '
+            .'re-keyed parent — strictly worse than either uniform state.',
+        );
+        self::assertStringContainsString(
+            'FOREIGN KEY constraint failed',
+            $refused->getMessage(),
+            'the depth-1 orphan must be refused BY a foreign key. Any other refusal means the row failed for some '
+            .'other reason and the depth-1 leg is still not proven.',
         );
 
-        // The landing above is only evidence if this connection really enforces
-        // something. A fabricated tenant MUST be refused by the tenant FK, so a
-        // permissive connection fails here rather than turning the landing into
-        // a vacuous green.
-        $refused = null;
+        self::assertSame(
+            0,
+            $db->table(self::REFUSED_WITNESS)->where('id', self::ABSENT_FILTER)->count(),
+            'the refused row must not be present in any form.',
+        );
+
+        // ---- CONTROL HALF, unchanged: the connection really is enforcing ----
+        // A fabricated tenant MUST be refused by the tenant FK, so a permissive
+        // connection fails here rather than turning the refusal above into a
+        // vacuous green. Same operation, a DIFFERENT constraint, deliberately.
+        $tenantRefused = null;
         try {
             $db->table(self::REFUSED_WITNESS)->insert([
                 'account_id' => self::FABRICATED_TENANT,
@@ -885,19 +942,19 @@ final class TfDialogFiltersFamilyForeignKeyTest extends RelationConstraintTestCa
                 'color' => 43,
             ]);
         } catch (QueryException $e) {
-            $refused = $e;
+            $tenantRefused = $e;
         }
 
         self::assertNotNull(
-            $refused,
+            $tenantRefused,
             'a row naming a tenant that does not exist was ACCEPTED on a connection handed out by '
-            .'enforcingConnection(). The pragma is not on, so the depth-1 landing asserted just above proves '
-            .'nothing about the refused leg.',
+            .'enforcingConnection(). The pragma is not on, so the depth-1 refusal asserted just above proves '
+            .'nothing.',
         );
         self::assertStringContainsString(
             'FOREIGN KEY constraint failed',
-            $refused->getMessage(),
-            'the fabricated tenant must be refused BY the tenant FK. Any other refusal means the depth-1 landing '
+            $tenantRefused->getMessage(),
+            'the fabricated tenant must be refused BY the tenant FK. Any other refusal means the depth-1 refusal '
             .'above was measured against a connection enforcing something other than what this file claims.',
         );
     }
@@ -1099,24 +1156,36 @@ final class TfDialogFiltersFamilyForeignKeyTest extends RelationConstraintTestCa
             'the depth-2 fixture did not land, so the hop-1 assertion below would prove nothing.',
         );
 
+        // ---- HOP 1: NOW PRESENT, and the cascade travels the whole chain ----
+        // RE-BASELINED 2026-10-05. This block used to assert the hop-1 cascade was
+        // ABSENT, and said in its own failure message: "If this ever starts
+        // passing, tf_dialog_filters.id has been re-keyed and every refusal in this
+        // file and in the migration is stale." It now passes, because that is what
+        // 2026_10_04_001100_widen_tf_dialog_filters_id_to_bigint did.
+        //
+        // The inverted assertion is the STRONGER one, and it is the property the
+        // original docblock warned a reader away from assuming: deleting a dialog
+        // filter now prunes its title AND its entities, all the way down two hops.
+        // A suite that only recorded the gap would have left a reader believing the
+        // opposite of what the schema now does.
         $db->table(self::FAMILY_ROOT)
             ->where('account_id', self::TENANT)
             ->where('id', self::FILTER)
             ->delete();
 
         self::assertSame(
-            1,
+            0,
             $db->table(self::GRANDPARENT)->count(),
-            'deleting '.self::FAMILY_ROOT.' took '.self::GRANDPARENT.' with it — which it does NOT do, because '
-            .'the depth-1 leg is refused and therefore absent. If this ever starts passing, '.self::FAMILY_ROOT
-            .'.id has been re-keyed and every refusal in this file and in the migration is stale.',
+            'deleting '.self::FAMILY_ROOT.' must now take '.self::GRANDPARENT.' with it (ON DELETE CASCADE over '
+            .'the depth-1 leg created by the widening migration). If this row survives, the widening landed '
+            .'without its constraints and the schema holds unconstrained children under a re-keyed parent.',
         );
         self::assertSame(
-            1,
+            0,
             $db->table(self::GRANDCHILD)->count(),
-            'the grandchild survives its root\'s deletion on this schema, because no cascade path exists from '
-            .self::FAMILY_ROOT.' through '.self::GRANDPARENT.' to it. Recorded here so nobody assumes '
-            .'filter deletion prunes entities — it does not, while the depth-1 leg is refused.',
+            'the cascade must now travel BOTH hops: deleting '.self::FAMILY_ROOT.' takes '.self::GRANDPARENT
+            .' and then its entities. This is the chain property the operator named — relations validating each '
+            .'other, so a delete at the root cannot leave a grandchild behind.',
         );
     }
 
