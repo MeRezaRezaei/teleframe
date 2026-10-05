@@ -110,9 +110,85 @@ use MeRezaRezaei\Teleframe\Schema\SchemaArtifacts;
  * intersected with the child's real columns, checked against the child rather
  * than assumed. The extra `position` is not lost: it is what makes the relation
  * 1:N, and it stays in the child's key. See D-017.6.
+ *
+ * ## A POSITIONED CHILD'S OWN INDEX IS NOT ITS PARENT'S KEY — D-017.7
+ *
+ * A plain intersection is wrong wherever a child carries BOTH a column named
+ * like one of its parent's key columns AND a `parent_`-prefixed reference to
+ * it. It cannot tell them apart, so the distinction has to come from the NAME,
+ * and it matters: the unqualified column on such a child is its own index at
+ * that role, and joining it would produce a constraint that REFUSES VALID DATA
+ * rather than one that is merely missing.
+ *
+ * MEASURED, 2026-10-05, this tree at HEAD `cda787a9`, SQLite, shipped DDL:
+ *
+ * ```
+ * nohup timeout -k 10 900 vendor/bin/phpunit --no-coverage \
+ *     tests/Schema/Mirror/EveryFkableRelationHasAConstraintTest.php > /tmp/rel-before.log 2>&1 &
+ * grep -oE "tf_[a-z0-9_]+\([^)]*\) → tf_[a-z0-9_]+" /tmp/rel-before.log | sort -u \
+ *     > /tmp/relations-before.txt
+ * wc -l /tmp/relations-before.txt   → 129
+ * ```
+ *
+ * and the same run against the fixed source:
+ *
+ * ```
+ * wc -l /tmp/relations-after.txt    → 128
+ * diff /tmp/relations-before.txt /tmp/relations-after.txt
+ * > tf_messages_reply_markup_rows_buttons(account_id,peer_type,peer_id,id,position) → tf_messages_reply_markup_rows
+ * < (nothing)
+ * ```
+ *
+ * | | count |
+ * |---|---:|
+ * | single-parent relations carrying NO constraint, before | 129 |
+ * | the one false positive among them | 1 |
+ * | single-parent relations carrying NO constraint, after | 128 |
+ * | relations that APPEARED in the diff | **0** |
+ *
+ * The disappearing line is `tf_messages_reply_markup_rows_buttons(account_id,peer_type,peer_id,id,position)
+ * → tf_messages_reply_markup_rows` — the legs are now
+ * `account_id,peer_type,peer_id,id,parent_position`, which is exactly what
+ * `tf_reply_markup_buttons_row_fk` has shipped since `2026_09_14`. The relation
+ * itself is NOT removed: it stays a `singleParent` relation with those legs, and
+ * it drops out of the gate's MISSING list because it is no longer missing. A
+ * narrower population is a SMALLER obligation, so the count of DERIVED relations
+ * is unchanged and only the count of genuinely-unconstrained ones falls.
+ *
+ * **Why the count moved by one and not by ten.** The D-017.6 superset case above
+ * (`tf_attach_menu_bots_icons`, `tf_attach_menu_bots_peer_types`,
+ * `tf_bot_infos_commands`) is the OPPOSITE shape: those parents' keys carry NO
+ * `position` at all, so there is nothing to prefer and nothing changes. MEASURED
+ * that `parent_`-prefixed columns are rare in the shipped dialect —
+ * `grep -rnE "\('parent_[a-z_]+'" src/Laravel/Migrations/*.php` returns ONE
+ * column, `parent_position` — so the preference's blast radius is bounded by
+ * what the executed DDL declares, not by anything transcribed here. See
+ * `legsOntoChild()` and D-017.7.
+ *
+ * **The 165 above is not the 129 here.** 165 was measured on the 2026-10-04 tree;
+ * 129 is measured on this one, after eight FK families landed real constraints
+ * underneath. Neither number was edited into the other — the earlier figure is
+ * left standing with its own date, which is D-010's rule: a superseded
+ * measurement is recorded where it was true, not quietly rewritten.
  */
 final class MirrorRelationPlan
 {
+    /**
+     * The prefix a child column carries when it names its PARENT's copy of a
+     * column rather than its own.
+     *
+     * A naming convention, not a table list: it is read out of the executed DDL
+     * like every other column name here, so a child that does not use the
+     * convention is simply never affected by it. MEASURED on the shipped
+     * dialect — `timeout -k 5 25 grep -rnE "\\('parent_[a-z_]+'" src/Laravel/Migrations/*.php` →
+     * ONE column, `parent_position` on `tf_messages_reply_markup_rows_buttons`,
+     * introduced by `2026_09_14_200010` and declared as a parent reference by
+     * `TfMessageReplyMarkupRows::buttons()` ("`parent_position` is the column
+     * that says which row a button hangs under … a button's own `position` is
+     * only its index inside the row and must never be joined here").
+     */
+    private const PARENT_PREFIX = 'parent_';
+
     /**
      * @param  list<array{child:string,parent:string,columns:list<string>,reason:string}>  $singleParent
      * @param  list<array{child:string,parent:string,columns:list<string>,reason:string}>  $polymorphic
@@ -168,13 +244,32 @@ final class MirrorRelationPlan
             // are the candidate legs — not every column the parent happens to
             // have. Falling back to the full intersection keeps a genuinely
             // joinable edge visible instead of dropping it on the floor.
-            $legs = self::intersect($parentKey, $childColumns);
+            $legs = self::legsOntoChild($parentKey, $childColumns);
             $source = 'parent key';
 
             if ($legs === []) {
-                $legs = self::intersect($parentColumns, $childColumns);
+                $legs = self::legsOntoChild($parentColumns, $childColumns);
                 $source = 'parent columns';
             }
+
+            // Recorded when a `parent_`-prefixed sibling replaced a leg, so the
+            // relation's own prose says which column carries the parent's value
+            // instead of leaving it to be re-derived.
+            $substituted = array_values(array_filter(
+                $legs,
+                static fn (string $leg): bool => str_starts_with($leg, self::PARENT_PREFIX),
+            ));
+
+            $via = $substituted === []
+                ? ''
+                : ' The parent\'s `'.implode('`, `', $substituted).'` is reached through the child\'s own '
+                    .'`'.implode('`, `', array_map(
+                        static fn (string $leg): string => substr($leg, strlen(self::PARENT_PREFIX)),
+                        $substituted,
+                    )).'` sibling, because a child that carries a `parent_`-prefixed reference to a '
+                    .'column names its PARENT\'s copy of it there — its unqualified copy of the same name '
+                    .'is its own index at that role, not the parent\'s. See D-017.7 in '
+                    .'.brain/decisions/D-017-relation-population-215-and-soft-zero-artefact.md.';
 
             if ($legs === []) {
                 $unconstrained[] = [
@@ -204,7 +299,7 @@ final class MirrorRelationPlan
                         .'on the `'.$discriminator.'_type` int, and a single FOREIGN KEY cannot branch on '
                         .'a type int. The structural fix is a `tf_peers` registry that both arms point at; '
                         .'until it ships this relation is unenforced and a join across it can return '
-                        .'nothing. Derived over the '.$source.'.',
+                        .'nothing. Derived over the '.$source.'.'.$via,
                 ];
 
                 continue;
@@ -215,7 +310,7 @@ final class MirrorRelationPlan
                 'parent' => $parent,
                 'columns' => $legs,
                 'reason' => 'one concrete parent, and every leg column exists on the child: a real FOREIGN '
-                    .'KEY applies today with no schema change. Derived over the '.$source.'.'
+                    .'KEY applies today with no schema change. Derived over the '.$source.'.'.$via
                     .self::reachability($nested),
             ];
         }
@@ -381,19 +476,77 @@ final class MirrorRelationPlan
     }
 
     /**
-     * @param  list<string>  $needles
-     * @param  list<string>  $haystack
+     * The parent's columns, resolved onto the child's OWN columns — preferring
+     * a `parent_`-prefixed sibling over the same-named local column.
+     *
+     * ## WHY THE PREFERENCE EXISTS — A POSITIONED CHILD'S OWN INDEX IS NOT ITS PARENT'S KEY
+     *
+     * A plain intersection is wrong wherever a child carries BOTH a column named
+     * like one of its parent's key columns AND a `parent_`-prefixed reference to
+     * it. MEASURED on the shipped dialect, the only such pair is
+     * `tf_messages_reply_markup_rows_buttons` under `tf_messages_reply_markup_rows`:
+     *
+     * | | columns |
+     * |---|---|
+     * | parent primary key | `account_id, peer_type, peer_id, id, position` |
+     * | child carries | the same five, PLUS `parent_position` |
+     * | intersection picked | `… , position` — the button's index WITHIN the row |
+     * | the row it hangs under | `… , parent_position` |
+     *
+     * Both are `integer`, both are declared, and the intersection cannot tell
+     * them apart — which is why the distinction has to come from the NAME. A
+     * `parent_`-prefixed column on a child names its parent's copy of that
+     * column by construction, so where a child carries one, it is the leg and
+     * the unqualified column is the child's own index at that role.
+     *
+     * The cost of getting this backwards is not a missing constraint but a
+     * constraint that REFUSES VALID DATA. An ordinary one-button-per-row
+     * keyboard puts every button at `position` 0 under rows at positions
+     * 0,1,2,… — so a FOREIGN KEY over `position` would reject button 1 of row 2
+     * because row 2's own `position` is 1. `2026_09_14_299999` already ships the
+     * correct constraint, `tf_reply_markup_buttons_row_fk`, over
+     * `(account_id,peer_type,peer_id,id,parent_position) → (…,position)`; the
+     * derived set disagreed with it, so the anti-rot gate reported a relation as
+     * missing that was already correctly constrained. A false positive is worse
+     * than silence, because it teaches you to ignore the gate.
+     *
+     * ## WHAT IT DELIBERATELY DOES NOT DO
+     *
+     * It does not ADD a leg. Substitution happens only where the plain
+     * intersection already found the column, so this cannot invent an
+     * obligation or change a relation's classification — it can only redirect a
+     * leg the parent key already demanded. The unmeasured gap it leaves is a
+     * child that carries `parent_X` and NOT `X`: there the parent key leg is
+     * absent from the child either way, and that is the KEYING gap the
+     * `unconstrained` population exists to report, not something a leg swap can
+     * repair.
+     *
+     * MEASURED that it changes exactly one relation, on the tree at HEAD
+     * `cda787a9` — see the class docblock for the before/after diff.
+     *
+     * @param  list<string>  $needles  the parent's key, or failing that its columns
+     * @param  list<string>  $childColumns  the child's real columns
      * @return list<string>
      */
-    private static function intersect(array $needles, array $haystack): array
+    private static function legsOntoChild(array $needles, array $childColumns): array
     {
-        $set = array_flip($haystack);
+        $set = array_flip($childColumns);
         $legs = [];
 
         foreach ($needles as $needle) {
-            if (isset($set[$needle])) {
-                $legs[] = $needle;
+            if (str_starts_with($needle, self::PARENT_PREFIX)) {
+                continue;
             }
+
+            // The parent's copy, where the child declares one, in the parent's
+            // key ORDER — a composite FOREIGN KEY must be declared in that order.
+            $leg = isset($set[self::PARENT_PREFIX.$needle]) ? self::PARENT_PREFIX.$needle : $needle;
+
+            if (! isset($set[$leg]) || in_array($leg, $legs, true)) {
+                continue;
+            }
+
+            $legs[] = $leg;
         }
 
         return $legs;
