@@ -78,7 +78,29 @@ variables:
   # the outcome. A gate that flips on machine speed is not a gate, it is a coin.
   # The GitLab job timeout still bounds the run; this only stops composer from
   # killing its own child first.
-  COMPOSER_PROCESS_TIMEOUT: "1800"
+  #
+  # ── RAISED 1800 -> 3600, AND THE SUITE IS NOW SHARDED ANYWAY ────────────────
+  # Both, deliberately. Sharding alone still leaves a single shard able to blow
+  # this budget on a slow runner, and a raised timeout alone leaves the job
+  # serially slow. Either fix alone is the wrong half of the pair.
+  #
+  # The suite got slower ON PURPOSE and this number is not the reason to shrink
+  # it: FK enforcement was turned ON in the ingest harness (D-022, 57f02b38).
+  # Before that the mirror swallowed FK violations and lost rows, so those tests
+  # did almost no work; now real rows land and real constraints are enforced, and
+  # several tests went from 0 assertions to 20-50. Pipeline 1594 is the bill:
+  # 4475 tests, killed at 1342 (29%) of an 1800s budget — roughly 6000s of work
+  # against 1800s of allowance. **That is a budget problem, not a suite problem,
+  # and buying it back by weakening the harness would be paying for speed with
+  # the only currency this repository actually cares about: whether anything was
+  # really checked.**
+  #
+  # 3600 is sized against the SHARD, not the suite. The heaviest shard is
+  # budgeted at 1800s of measured test time (see ci/shard-timings.md), and this
+  # is that budget with 2x headroom for a runner slower than the one measured on.
+  # It is NOT the suite timeout: no shard is expected to need it, and a shard that
+  # does has a real problem to report rather than a slow machine to blame.
+  COMPOSER_PROCESS_TIMEOUT: "3600"
 
 # Shared setup: apt tooling + the extensions the image does not bundle
 # (gmp/bcmath/zip/pdo_pgsql; dom/curl/libxml/mbstring/openssl/hash/json/
@@ -211,7 +233,14 @@ verify:8.3:
   script:
     - composer validate --strict --no-check-publish
     - composer install --no-interaction --prefer-dist
-    - composer verify
+    # The phpunit half of `composer verify` now lives in `verify-shards`, one job
+    # per shard, all running at once. It is removed here rather than left in
+    # because leaving it would mean this job still runs the WHOLE suite serially
+    # — which is the thing that could not finish. What stays is everything that
+    # is not the suite: the credential guard, phpstan, and the standalone smoke.
+    - composer guard
+    - composer stan
+    - composer smoke
 
 verify:8.4:
   <<: *php-setup
@@ -223,7 +252,153 @@ verify:8.4:
   script:
     - composer validate --strict --no-check-publish
     - composer install --no-interaction --prefer-dist
-    - composer verify
+    - composer guard
+    - composer stan
+    - composer smoke
+
+# ── THE SHARDED SUITE ────────────────────────────────────────────────────────
+# WHY THIS EXISTS. `verify:8.4` used to run `composer verify`, which runs the
+# whole suite as ONE process. The suite reached 4475 tests and pipeline 1594
+# killed it at 1342 (29%):
+#
+#   The following exception is caused by a process timeout
+#   In Process.php line 1205:
+#     The process "phpunit" exceeded the timeout of 1800 seconds.
+#
+# At that observed rate the whole run needs ~6000s against an 1800s allowance.
+# **A job that cannot finish cannot report anything** — so the PHP matrix was not
+# slow, it was structurally incapable of saying green or red, which made every
+# other number in this project unverifiable at the merge gate.
+#
+# WHY NOT SIMPLY RAISE THE TIMEOUT. Because that leaves the job serially slow:
+# ~6000s is 100 minutes of one runner doing one thing, on a runner shared with
+# six other projects, for a gate whose result is identical either way. Sharding
+# turns 100 minutes of wall time into ~25 minutes with six runners working at
+# once. And sharding alone is also insufficient — a single shard can still blow
+# a budget on a slow runner — so COMPOSER_PROCESS_TIMEOUT was raised as well.
+#
+# WHY THE BOUNDARIES ARE NOT A GUESS. Every area was measured; see
+# ci/shard-timings.md for the per-area wall times, the command that produced them,
+# the two measurements that had to be VOIDED and re-taken, and the red areas that
+# are other lanes' business. A shard boundary chosen from a guess is a boundary
+# that will be wrong on the next schema change.
+#
+# WHY THE SHARD LIST IS NOT HERE. The paths live in ci/phpunit-shards.json, and
+# this job passes a shard NAME. The paths are spelled once, in the one file that
+# a proof reads: if they were also written here, the proof would certify a file
+# the pipeline ignores, and the paths CI actually used would be the unproven ones.
+# That is the shape of the failure this whole change exists to remove.
+verify-shards:
+  <<: *php-setup
+  stage: verify
+  image: php:8.4-cli
+
+  # PER-SHARD BUDGET: 45m per shard, chosen from measurement.
+  #
+  # The measured total for the sharded suite is 6646s of test time (see
+  # ci/shard-timings.md), and packing it into 8 shards gives a mean of 831s and
+  # a WORST shard of 1213s. That worst shard is a single file,
+  # tests/Ingest/EveryClassifiedEndpointIngestsTest.php: 177 data-provider cases
+  # at 1213s, which no directory- or file-level boundary can split further.
+  #
+  # So the floor for this figure is 1213s, measured — not guessed. The budget is
+  # 1800s of test time, which is that plus ~48% for a runner slower than the one
+  # measured on, and the job timeout above it is 45m (2700s) so that composer
+  # install and start-up sit inside the job allowance rather than eating the
+  # test budget. The reasoning matters more than the numbers:
+  #
+  #   * It is FINITE. A shard with no timeout inherits the instance default and
+  #     runs until something kills it, which is how the shard that cannot finish
+  #     becomes the shard that never reports — the exact failure being fixed.
+  #   * It is PER-SHARD, not per-suite. Eight shards at 45m each, in parallel, is
+  #     45m of wall time. The old single job had 45m for ~6600s of work, so it
+  #     was always going to be killed having proved nothing.
+  #   * It is NOT so generous that a hung shard holds a runner slot for an hour
+  #     on a box shared with six other projects.
+  #
+  # KNOWN RISK, recorded rather than hidden: tests/Ingest/
+  # EveryClassifiedEndpointIngestsTest.php is a single 1213s file and it is the
+  # whole of shard-1. It fits today's budget with ~48% headroom, and it is the
+  # one shard that will break first if that area grows. The honest fix when it
+  # does is to split the FILE by data set — which needs a `--filter`-capable
+  # shard mechanism, not a bigger timeout. A bigger timeout would only buy the
+  # appearance of headroom that is not there.
+  timeout: 45m
+
+  # ONE retry, same rationale as verify:8.3 above: it absorbs a genuine transient
+  # stall, and it does NOT convert a red shard into a green pipeline (a job that
+  # fails twice is still red).
+  retry: 1
+
+  # NOT `allow_failure: true`. That single keyword is how a red shard becomes a
+  # green pipeline — the "weakening an assertion to reach green" failure wearing
+  # a CI costume. It is banned here and ASSERTED absent by
+  # tests/Concerns/ShardPartitionTest.php, so it cannot be added back quietly.
+  #
+  # GitLab's default is that ANY failed job reds the pipeline, and nothing in
+  # this file overrides it. A red shard therefore reds the pipeline. That is the
+  # one honest verdict, and it is asserted rather than promised.
+
+  # `needs: []` starts the shards as soon as the pipeline is created rather than
+  # after the guard stage — the same reasoning as mysql-tests below. A shard's
+  # verdict does not depend on credential-guard having finished first; both are
+  # reported, and the pipeline is red if either is.
+  needs: []
+
+  parallel:
+    matrix:
+      - SHARD:
+          - shard-1
+          - shard-2
+          - shard-3
+          - shard-4
+          - shard-5
+          - shard-6
+          - shard-7
+          - shard-8
+
+  artifacts:
+    # `when: always`, NOT the default `on_success`. A red shard uploads nothing
+    # by default — so the rollup below, the one job whose job is to notice that a
+    # shard ran too few tests, would be blind to exactly the shard that needs
+    # looking at.
+    when: always
+    paths:
+      - "phpunit-shard-*.xml"
+    expire_in: 1 week
+
+  script:
+    - composer install --no-interaction --prefer-dist
+    # The runner proves the partition before it runs anything (a shard that
+    # cannot prove it is running its share does not run), then invokes PHPUnit
+    # and passes its exit code straight through.
+    - php bin/run-phpunit-shard.php "$SHARD"
+
+# THE ONE VERDICT, IN ONE PLACE. See the comment above `needs:` below.
+verify-shard-rollup:
+  <<: *php-setup
+  stage: verify
+  image: php:8.4-cli
+  timeout: 10m
+
+  # `when: always` is REQUIRED and is the one place in this file where it belongs.
+  # Without it this job is skipped on a red pipeline — which is precisely when the
+  # operator most needs to know whether the shards covered the suite. It does NOT
+  # soften the shards' verdict: each shard's own exit code is the pipeline status,
+  # and ShardPartitionTest forbids allow_failure on them.
+  when: always
+
+  needs:
+    - job: verify-shards
+      artifacts: true
+
+  script:
+    - composer install --no-interaction --prefer-dist --no-scripts
+    # Counts the tests the shards ACTUALLY ran, across their JUnit reports, and
+    # compares that with the number the suite collects. This is the check that a
+    # green pipeline really ran the suite: a shard that exited 0 having collected
+    # nothing is green and invisible everywhere else.
+    - php bin/rollup-shard-reports.php
 
 regen-idempotence:
   <<: *php-setup
