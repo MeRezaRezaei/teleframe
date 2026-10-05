@@ -93,10 +93,46 @@ final class TfMessagesFamilyForeignKeyTest extends RelationConstraintTestCase
      * Both numbers are pinned so that discovery cannot silently change length in
      * either direction. If a family gains or loses a table, re-measure and bump
      * BOTH here and in the migration — never edit a count to reach a green run.
+     *
+     * RE-MEASURED 2026-10-05 by lane `SVC-FK`, and the CONSTRAINED figure is the
+     * number that moved:
+     *
+     * ```
+     * timeout -k 5 900 vendor/bin/phpunit --no-coverage \
+     *     tests/Schema/Mirror/TfMessagesFamilyForeignKeyTest.php
+     * ```
+     *
+     * `MEASURED_RELATIONS` is unchanged at 38, because this file's OWN ancestry
+     * rule is untouched by `SVC-FK` and still derives all 38 — which is the
+     * point of the second number existing.
+     *
+     * `MEASURED_CONSTRAINED` moved 37 → **36**, and not because a constraint was
+     * dropped for convenience: one relation of the 38 is a SIBLING and must not
+     * be constrained at all. See `siblingRelations()` for the full argument; the
+     * short version is that `tf_messages_service` is a member of the `Message`
+     * union split out of `tf_messages` by `MirrorCtorSplitter`, so no
+     * `tf_messages` row is ever written for a `messageService` payload and the
+     * constraint had no parent to resolve to. `2026_10_04_001200` drops it on
+     * every install that already ran `000800`.
      */
     private const MEASURED_RELATIONS = 38;
 
-    private const MEASURED_CONSTRAINED = 37;
+    private const MEASURED_CONSTRAINED = 36;
+
+    /**
+     * The one relation in this family that is a SIBLING of the root rather than a
+     * child of it, and the reason — because a named exclusion is checkable and a
+     * silent one is indistinguishable from a bug in the discovery.
+     *
+     * Read by `siblingRelations()` from `MirrorRelationPlan::sibling()` and then
+     * CROSS-CHECKED against this constant, so the two can never drift apart
+     * silently: a second sibling appearing makes the gate red here, and a
+     * sibling disappearing makes it red in the other direction.
+     */
+    private const SIBLING = ['tf_messages_service'];
+
+    /** The memoised sibling set for THIS test instance; null until derived. */
+    private ?array $siblings = null;
 
     /** A `telegram_accounts.user_id` this file plants before every fixture. */
     private const TENANT = 1724372757;
@@ -288,6 +324,112 @@ final class TfMessagesFamilyForeignKeyTest extends RelationConstraintTestCase
     }
 
     /**
+     * The family's SIBLING relations — the ones this migration must NOT
+     * constrain, cross-checked against `SIBLING` in both directions.
+     *
+     * ## WHY THIS FILE'S OWN ANCESTRY RULE IS NOT ENOUGH ANY MORE
+     *
+     * The rule above is deliberately independent of `MirrorRelationPlan` — it is
+     * the second opinion that catches the migration and the plan disagreeing. It
+     * is also, on this evidence, the very rule that produced the defect: a table's
+     * parent is the LONGEST surviving name prefix whose primary key covers its
+     * own, and `tf_messages_service` keeps `tf_messages`'s name AND carries its
+     * IDENTICAL primary key `(account_id, peer_type, peer_id, id)` — MEASURED on
+     * the executed schema, which is why `000800` could write a legal-looking
+     * constraint over it and why nothing in the DDL looked wrong.
+     *
+     * Two subject rows cannot be parent and child, and the DDL cannot tell them
+     * apart (that identical key is the proof), so the sibling classification comes
+     * from `MirrorRelationPlan::sibling()`, whose discriminator is the catalog's
+     * ctor→table routing. Independence is preserved where it matters — this file
+     * still does its own ancestry and still owns its own numbers — and the one
+     * thing it now CONSUMES is pinned both ways, so it cannot become a silent
+     * exemption.
+     *
+     * @return list<string> child table names
+     */
+    private function siblingRelations(): array
+    {
+        // MEMOISED per test instance, and deliberately so. Every call boots the
+        // whole shipped dial — `enforcingConnection()` migrates from scratch —
+        // and this helper is read by four proofs. MEASURED: without the memo
+        // `vendor/bin/phpunit --no-coverage
+        // tests/Schema/Mirror/TfMessagesFamilyForeignKeyTest.php` took 4m09s at 9
+        // tests; the derivation is a property of the SCHEMA, which does not move
+        // inside one test method, so re-deriving it per proof buys nothing and
+        // costs a full dial rebuild each time.
+        if ($this->siblings !== null) {
+            return $this->siblings;
+        }
+
+        $paths = [];
+        foreach (\MeRezaRezaei\Teleframe\Ingest\UpdateIngestor::migrationPaths() as $path) {
+            if (! is_dir($path)) {
+                $paths[] = $path;
+
+                continue;
+            }
+
+            foreach ((array) glob($path.'/*.php') as $file) {
+                $paths[] = (string) $file;
+            }
+        }
+
+        $unique = [];
+        foreach ($paths as $path) {
+            $unique[realpath($path) ?: $path] = $path;
+        }
+        $files = array_values($unique);
+        sort($files);
+
+        $derived = [];
+
+        foreach (\MeRezaRezaei\Teleframe\Schema\Mirror\MirrorRelationPlan::fromConnection(
+            $this->enforcingConnection(...$files)
+        )->sibling() as $relation) {
+            // Only the family's own siblings are this file's business.
+            if ($relation['child'] !== self::FAMILY_ROOT && ! str_starts_with($relation['child'], self::FAMILY_PREFIX)) {
+                continue;
+            }
+
+            $derived[] = $relation['child'];
+        }
+
+        sort($derived);
+
+        $this->siblings = $derived;
+
+        Assert::assertSame(
+            self::SIBLING,
+            $derived,
+            'the sibling relations inside this family are '.json_encode($derived).' and SIBLING names '
+            .json_encode(self::SIBLING).'. One side moved: either a new table in this family became a sibling — '
+            .'which means this file will go on constraining a relation that refuses every row of that surface — '
+            .'or a named sibling stopped being one. Re-derive both, never edit one to match the other.',
+        );
+
+        return $derived;
+    }
+
+    /**
+     * Everything this family deliberately does NOT constrain: the migration's own
+     * `REFUSED` list plus the SIBLING relations.
+     *
+     * Two different reasons, deliberately kept as two lists rather than merged
+     * into one: `REFUSED` is a wrong LEG SET where a correct constraint already
+     * ships, while a sibling is not a relation at all and now carries NO
+     * constraint. Merging them would let PROOF 3 — which proves the refused
+     * relation keeps the CORRECT constraint `2026_09_14_299999` ships — quietly
+     * start asserting that about a relation that must carry none.
+     *
+     * @return list<string>
+     */
+    private function unconstrainedRelations(): array
+    {
+        return array_values(array_unique([...$this->refused(), ...$this->siblingRelations()]));
+    }
+
+    /**
      * @return list<string>
      */
     private function refused(): array
@@ -367,9 +509,121 @@ final class TfMessagesFamilyForeignKeyTest extends RelationConstraintTestCase
 
         self::assertCount(
             self::MEASURED_CONSTRAINED,
-            array_diff(array_column($discovered, 'child'), $this->refused()),
-            'the number of relations this migration actually constrains is (discovered − refused). If only one '
-            .'of those two numbers moved, the constant and the REFUSED list have drifted apart.',
+            array_diff(array_column($discovered, 'child'), $this->unconstrainedRelations()),
+            'the number of relations this migration actually constrains is (discovered − refused − siblings). '
+            .'If only one of those numbers moved, MEASURED_CONSTRAINED, the migration\'s REFUSED list and '
+            .'SIBLING have drifted apart.',
+        );
+    }
+
+    /**
+     * PROOF 1b — THE SIBLING CARRIES NO CONSTRAINT TO THE ROOT, AND THE GATE SAYS
+     * WHY OUT LOUD RATHER THAN SKIPPING IT IN SILENCE.
+     *
+     * The sibling skip in PROOF 2 is the only place in this file where a relation
+     * is dropped from an obligation without a constraint existing to match it.
+     * That is exactly the shape a reviewer cannot check by reading, so it gets
+     * its own proof: the constraint is ABSENT on the executed schema, the
+     * relation is REPORTED as refused with a reason naming the constructor, and
+     * the sibling's own six children are untouched.
+     *
+     * Without this, deleting the sibling rule from `MirrorRelationPlan` would
+     * make this file's PROOF 1b go red — where PROOF 2 alone would simply start
+     * demanding the false constraint again, which is a louder but slower signal.
+     */
+    public function test_the_sibling_relation_carries_no_constraint_and_is_reported_as_refused(): void
+    {
+        $db = $this->enforcingConnection(...$this->migrations());
+
+        $siblings = $this->siblingRelations();
+
+        self::assertNotSame(
+            [],
+            $siblings,
+            'no sibling was derived for this family, so the sibling skip in PROOF 2 is dead code — and a dead '
+            .'skip is the same as no skip at all, except it also hides the fact that it is dead.',
+        );
+
+        foreach ($siblings as $child) {
+            $toRoot = [];
+            foreach ($db->getSchemaBuilder()->getForeignKeys($child) as $foreign) {
+                if ((string) ($foreign['foreign_table'] ?? '') === self::FAMILY_ROOT) {
+                    $toRoot[] = $foreign;
+                }
+            }
+
+            self::assertSame(
+                [],
+                $toRoot,
+                $child.' still declares '.count($toRoot).' foreign key(s) to '.self::FAMILY_ROOT.'. That '
+                .'constraint refuses EVERY row of this surface, because no '.self::FAMILY_ROOT.' row is ever '
+                .'written for the payload this table stores — so the mirror loses each one with inserted: 0. '
+                .'2026_10_04_001200 drops it; if it is back, the derivation has re-invented the relation.',
+            );
+        }
+
+        // And the refusal is PUBLISHED, not silent: a relation that merely
+        // vanished cannot be checked by anyone reading this file.
+        $reported = [];
+        foreach (\MeRezaRezaei\Teleframe\Schema\Mirror\MirrorRelationPlan::fromConnection($db)->sibling() as $relation) {
+            $reported[$relation['child']] = $relation['reason'];
+        }
+
+        foreach ($siblings as $child) {
+            self::assertArrayHasKey(
+                $child,
+                $reported,
+                $child.' is skipped by this gate but is not in MirrorRelationPlan::sibling(), so the skip is '
+                .'unexplained and unfalsifiable. A refusal that hides itself is indistinguishable from a '
+                .'broken derivation.',
+            );
+            self::assertStringContainsString(
+                'messageService',
+                $reported[$child],
+                $child.' is refused without naming the constructor it was split out of, so the reason does '
+                .'not say WHICH payload the constraint would have refused.',
+            );
+        }
+
+        // The six TRUE children of the sibling keep theirs — the half a
+        // "unlink the family" fix gets wrong, and the half a silent skip would
+        // have let through.
+        $service = $this->siblingRelations()[0] ?? self::FAMILY_ROOT;
+        $children = [];
+
+        foreach ($db->getSchemaBuilder()->getTableListing() as $listed) {
+            $bare = str_contains($listed, '.') ? substr($listed, (int) strrpos($listed, '.') + 1) : $listed;
+            if ($bare !== $service && ! str_starts_with($bare, $service.'_')) {
+                continue;
+            }
+            $children[] = $bare;
+        }
+
+        $prefixed = array_values(array_filter($children, static fn (string $t): bool => $t !== $service));
+        self::assertNotSame(
+            [],
+            $prefixed,
+            'nothing descends from '.$service.' any more, so the assertions below are vacuous.',
+        );
+
+        $unconstrained = [];
+        foreach ($prefixed as $table) {
+            $targets = [];
+            foreach ($db->getSchemaBuilder()->getForeignKeys($table) as $foreign) {
+                $targets[] = (string) ($foreign['foreign_table'] ?? '');
+            }
+
+            if (! in_array($service, $targets, true)) {
+                $unconstrained[] = $table;
+            }
+        }
+
+        self::assertSame(
+            [],
+            $unconstrained,
+            'these tables descend from '.$service.' but carry no constraint to it: '.implode(', ', $unconstrained)
+            .'. Their parent row is written by the same payload, so their constraint was TRUE — unlinking the '
+            .'sibling must not cost them theirs.',
         );
     }
 
@@ -381,7 +635,7 @@ final class TfMessagesFamilyForeignKeyTest extends RelationConstraintTestCase
     {
         $db = $this->enforcingConnection(...$this->migrations());
 
-        $refused = $this->refused();
+        $refused = $this->unconstrainedRelations();
         $missing = [];
         $wrong = [];
 

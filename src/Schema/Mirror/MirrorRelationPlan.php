@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Schema\Mirror;
 
 use Illuminate\Database\Connection;
+use MeRezaRezaei\Teleframe\Schema\Generator\TlParser;
 use MeRezaRezaei\Teleframe\Schema\SchemaArtifacts;
 
 /**
@@ -193,11 +194,13 @@ final class MirrorRelationPlan
      * @param  list<array{child:string,parent:string,columns:list<string>,reason:string}>  $singleParent
      * @param  list<array{child:string,parent:string,columns:list<string>,reason:string}>  $polymorphic
      * @param  list<array{child:string,parent:string,columns:list<string>,reason:string}>  $unconstrained
+     * @param  list<array{child:string,parent:string,columns:list<string>,reason:string}>  $sibling
      */
     private function __construct(
         private readonly array $singleParent,
         private readonly array $polymorphic,
         private readonly array $unconstrained,
+        private readonly array $sibling,
     ) {}
 
     /**
@@ -206,15 +209,34 @@ final class MirrorRelationPlan
      * @param  MirrorCatalog|null  $catalog  when null, the DDL is the whole
      *                                       population — useful for a caller
      *                                       that has no catalog to hand. The
-     *                                       gate passes the real one.
+     *                                       gate passes the real one. A null does
+     *                                       NOT mean the sibling rule below is
+     *                                       skipped: it is loaded from the
+     *                                       committed artifact instead. See
+     *                                       `resolvedCatalog()`.
      */
     public static function fromConnection(Connection $db, ?MirrorCatalog $catalog = null): self
     {
         $reflection = self::reflect($db);
+        $catalog ??= self::resolvedCatalog();
+
+        // The tables the CATALOG routes a top-level TL constructor to. Each of
+        // these is a SUBJECT ROW: a fact in its own right, written straight from
+        // a decoded payload node. `siblingAmong()` explains why two subject rows
+        // can never be one another's parent.
+        $subjectRows = [];
+        foreach ($catalog->tableNames() as $tfName) {
+            $entry = $catalog->table($tfName);
+
+            if ($entry->ctors !== []) {
+                $subjectRows[$tfName] = $entry->ctors;
+            }
+        }
 
         $singleParent = [];
         $polymorphic = [];
         $unconstrained = [];
+        $sibling = [];
 
         foreach ($reflection['parents'] as $child => $parent) {
             if ($child === $parent) {
@@ -233,8 +255,8 @@ final class MirrorRelationPlan
             // obligation, which is the failure mode this gate exists to prevent,
             // not a refinement of it. The catalog is the curated dial; the DDL
             // is where the other ~229 tables live and are reached. So the
-            // catalog ANNOTATES below and never filters. See
-            // `.brain/decisions/D-017-...md` D-017.5.
+            // catalog ANNOTATES below and REFUSES one class of edge; it never
+            // filters the population. See `.brain/decisions/D-017-...md` D-017.5.
             $nested = self::nestedSourceDeclaring($catalog, $child);
 
             $parentColumns = $reflection['columns'][$parent] ?? [];
@@ -270,6 +292,33 @@ final class MirrorRelationPlan
                     .'column names its PARENT\'s copy of it there — its unqualified copy of the same name '
                     .'is its own index at that role, not the parent\'s. See D-017.7 in '
                     .'.brain/decisions/D-017-relation-population-215-and-soft-zero-artefact.md.';
+
+            $siblingOf = self::siblingAmong($child, $parent, $subjectRows);
+
+            if ($siblingOf !== null) {
+                $sibling[] = [
+                    'child' => $child,
+                    'parent' => $parent,
+                    'columns' => $legs,
+                    'reason' => 'both ends are SUBJECT ROWS: the catalog routes the top-level TL constructor(s) '
+                        .implode('`, `', $subjectRows[$child]).'` to `'.$child.'` and `'
+                        .implode('`, `', $subjectRows[$parent]).'` to `'.$parent.'`, so each is written straight '
+                        .'from its own decoded payload node and neither is decomposed from the other. A table '
+                        .'produced by SPLITTING one constructor out of another is a SIBLING of it, not a child: '
+                        .'`MirrorCtorSplitter` moves `'.$siblingOf.'` out of `'.$parent
+                        .'[\'ctors\']` into a table of its own, and no part of the write path writes a `'
+                        .$parent.'` row for a `'.$siblingOf.'` payload — `UpdateIngestor::writeMessage()` routes '
+                        .'that constructor to `'.$child.'` and nowhere else. The two tables are keyed identically '
+                        .'('.implode(',', $reflection['primaryKey'][$parent] ?? []).'), which is exactly why a '
+                        .'NAME-PREFIX rule reads this edge as parent-to-child and why CONSTRAINING it refuses '
+                        .'every row of this surface: the parent row does not exist to be resolved to. Refusing '
+                        .'the edge is the only honest reading — fabricating the parent row instead would invent '
+                        .'mirror data for a message that does not exist. See '
+                        .'.brain/decisions/D-022-service-message-sibling-not-child.md.',
+                ];
+
+                continue;
+            }
 
             if ($legs === []) {
                 $unconstrained[] = [
@@ -318,8 +367,9 @@ final class MirrorRelationPlan
         ksort($singleParent);
         ksort($polymorphic);
         ksort($unconstrained);
+        ksort($sibling);
 
-        return new self($singleParent, $polymorphic, $unconstrained);
+        return new self($singleParent, $polymorphic, $unconstrained, $sibling);
     }
 
     /** @return list<array{child:string,parent:string,columns:list<string>,reason:string}> */
@@ -340,13 +390,31 @@ final class MirrorRelationPlan
         return $this->unconstrained;
     }
 
-    /** @return array{singleParent:int, polymorphic:int, unconstrained:int} */
+    /**
+     * Edges REFUSED because both ends are subject rows — SIBLINGS, not a
+     * parent and a child.
+     *
+     * A refusal is not silence and not an absence: the edge is reported, with
+     * the mechanism that refuses it, so a reader can check the claim instead of
+     * taking it on trust. `MirrorRelationPlanPrefersParentPositionTest`'s sibling
+     * in this directory asserts that a wrongly-refused edge stays reported rather
+     * than vanishing, and this population is the same discipline applied here.
+     *
+     * @return list<array{child:string,parent:string,columns:list<string>,reason:string}>
+     */
+    public function sibling(): array
+    {
+        return $this->sibling;
+    }
+
+    /** @return array{singleParent:int, polymorphic:int, unconstrained:int, sibling:int} */
     public function counts(): array
     {
         return [
             'singleParent' => count($this->singleParent),
             'polymorphic' => count($this->polymorphic),
             'unconstrained' => count($this->unconstrained),
+            'sibling' => count($this->sibling),
         ];
     }
 
@@ -473,6 +541,159 @@ final class MirrorRelationPlan
         }
 
         return null;
+    }
+
+    /**
+     * The constructor that makes `$child` a SIBLING of `$parent`, or null when
+     * the edge is a real parent/child one.
+     *
+     * ## WHY TWO SUBJECT ROWS CAN NEVER BE PARENT AND CHILD
+     *
+     * A SUBJECT ROW is a table the catalog routes a top-level TL constructor to:
+     * it is written straight from its own decoded payload node, by the write
+     * path's ctor→table routing, and nothing is decomposed out of it to produce
+     * another subject row. Two subject rows therefore have two independent
+     * origins, and no payload ever produces both — so the edge between them has
+     * no parent row to resolve to, on any input, ever.
+     *
+     * `messageService` and `message` are exactly that shape, and the wire says
+     * so. `src/Schema/schema/sources/api.tl:125` declares
+     * `messageService#7a800e0a … id:int from_id:flags.8?Peer peer_id:Peer …
+     * = Message;` — a MEMBER of the `Message` union, a PEER of `message#7600b9d3`,
+     * carrying its own `id` and its own `peer_id` and referencing no other
+     * message. `MirrorCtorSplitter` encodes the same fact mechanically: it SPLITS
+     * `messageService` out of the merged `tf_messages` catalog entry into a
+     * `tf_messages_service` entry of its own and removes it from
+     * `tf_messages['ctors']`, which is what makes the two tables peers rather
+     * than one the other's child.
+     *
+     * ## WHY THE NAME-PREFIX RULE ALONE GETS THIS WRONG, AND WHY THAT IS FATAL
+     *
+     * `reflect()` finds a parent by the LONGEST surviving table-name prefix
+     * whose primary key covers the table's. `tf_messages_service` keeps
+     * `tf_messages`'s name, and the two tables carry the SAME primary key —
+     * `(account_id, peer_type, peer_id, id)`, MEASURED on the executed schema,
+     * which is why `2026_10_04_000800` could write a legal-looking constraint
+     * over it. So the rule reads a sibling edge as a child edge, and constraining
+     * it refuses EVERY row of the surface: the parent row does not exist to be
+     * resolved to.
+     *
+     * That is not a missing constraint, it is a REFUSING one, and the symptom is
+     * silent by construction: `MirrorFactWriter::write()` catches the
+     * `QueryException` into an `fkClues` string rather than raising, so the row is
+     * lost and the batch reports `inserted: 0` — the operator's own named failure
+     * signal, firing on ordinary traffic.
+     *
+     * ## WHY NOT THE OTHER DIRECTION — THE FABRICATION
+     *
+     * The alternative is to make the constraint TRUE by writing a `tf_messages`
+     * anchor row for every `messageService`. That fabricates mirror data: such a
+     * row asserts that a `message`/`messageEmpty` of that id exists in that peer,
+     * and none does — a service message IS the message, there is no content
+     * message behind it. `MessagesUnion` reads exactly this pair, so every read
+     * receipt in the account's history would read back as a phantom content
+     * message. A dropped service message is merely ABSENT; a fabricated row is a
+     * lie the rest of the system then trusts. See
+     * `.brain/decisions/D-022-service-message-sibling-not-child.md`.
+     *
+     * ## MEASURED BLAST RADIUS, ONCE, NOT ASSUMED
+     *
+     * Every derived relation whose child AND parent are both subject rows, on
+     * this tree at HEAD `838025af`, SQLite, executed shipped DDL, read through
+     * this class's own `reflect()` and the catalog's own `tableNames()`:
+     *
+     * ```
+     * vendor/bin/phpunit --no-coverage tests/Schema/Mirror/ZProbePlanTest.php
+     * RELATIONS WHERE BOTH ENDS ARE CTOR-ROUTED (1):
+     *   tf_messages_service(account_id,peer_type,peer_id,id) -> tf_messages
+     * COUNTS: {"singleParent":207,"polymorphic":8,"unconstrained":0}
+     * ```
+     *
+     * One of 207. The rule therefore removes exactly the false edge and leaves
+     * the other 206 — including the service surface's own six children, which
+     * resolve to `tf_messages_service` and not to a subject row — untouched. The
+     * gate
+     * `tests/Schema/Mirror/TfMessagesServiceIsNotAChildTest.php` re-derives that
+     * figure on every run rather than trusting this paragraph.
+     *
+     * @param  array<string, list<string>>  $subjectRows  tf table → its top-level ctors
+     * @return string|null the constructor that was split out of `$parent`, or null
+     */
+    private static function siblingAmong(string $child, string $parent, array $subjectRows): ?string
+    {
+        if (! isset($subjectRows[$child], $subjectRows[$parent])) {
+            return null;
+        }
+
+        foreach ($subjectRows[$child] as $ctor) {
+            if (in_array($ctor, $subjectRows[$parent], true)) {
+                continue;
+            }
+
+            return $ctor;
+        }
+
+        return null;
+    }
+
+    /**
+     * The committed catalog, loaded when the caller handed none.
+     *
+     * ## WHY A NULL CATALOG MUST NOT SILENTLY DISABLE THE SIBLING RULE
+     *
+     * Thirteen shipped FK-family migrations call
+     * `MirrorRelationPlan::fromConnection($connection)` with no catalog. Under
+     * the older contract a null meant "the DDL is the whole population", which
+     * was true for the three populations and is no longer true for this one: the
+     * sibling rule NEEDS the catalog's ctor→table routing, because the DDL alone
+     * cannot tell a subject row from a decomposed child — the two tables here are
+     * keyed identically, which is the whole reason the name-prefix rule
+     * misreads them.
+     *
+     * So a null is resolved from the committed artifact instead of disabling the
+     * rule. The alternative — honouring the null as "no sibling detection" —
+     * would leave every one of those thirteen migrations one regeneration away
+     * from writing the false constraint again, which is the defect this
+     * population exists to end.
+     *
+     * MEASURED cost of doing it, so the price is on the record rather than
+     * discovered as a migration timeout:
+     *
+     * ```
+     * parse api_full.tl: 0.044s
+     * load catalog: 0.004s
+     * total: 0.048s
+     * ```
+     *
+     * Loaded once per process, because a migration that runs thirteen family
+     * derivations should pay it once rather than thirteen times.
+     *
+     * A missing artifact THROWS rather than degrading to "no sibling detection",
+     * because degrading is the silent re-invention of the bug this closes. The
+     * throw names both paths so the message is actionable on its own.
+     */
+    private static function resolvedCatalog(): MirrorCatalog
+    {
+        static $catalog = null;
+
+        if ($catalog instanceof MirrorCatalog) {
+            return $catalog;
+        }
+
+        $jsonPath = self::defaultCatalogPath();
+        $tlPath = SchemaArtifacts::source('api_full.tl');
+
+        if (! is_file($jsonPath) || ! is_file($tlPath)) {
+            throw new \RuntimeException(
+                'MirrorRelationPlan needs the committed catalog to tell a SIBLING subject row from a '
+                .'decomposed child, and it is not there: '.$jsonPath.' or '.$tlPath.' is missing. Refusing '
+                .'to derive without it, because deriving from the DDL alone re-invents the '
+                .'tf_messages_service -> tf_messages relation this class exists to refuse — and a '
+                .'constraint that refuses every row of a surface is worse than no constraint at all.',
+            );
+        }
+
+        return $catalog = MirrorCatalog::load($jsonPath, TlParser::parseFile($tlPath));
     }
 
     /**
