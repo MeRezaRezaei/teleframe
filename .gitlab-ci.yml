@@ -398,6 +398,29 @@ mysql-tests:
   image: php:8.4-cli
   timeout: 30m
 
+  # RUNS IN PARALLEL WITH `verify`, NOT AFTER IT. Added 2026-10-05.
+  #
+  # The stage list is ordered guard -> verify -> regen -> host-install -> pg ->
+  # mysql, so this job used to start only after the whole PHP matrix had finished
+  # — and `verify` alone measures 30m+ on the full suite (tests/Ingest exceeds
+  # 1800s standalone). Measured on pipeline 1586: `verify` ran 30m while
+  # `mysql-tests` sat `created / not started` for the whole of it. The MySQL truth
+  # track is the one the operator cares about most — "if a foreign key fails it
+  # hits things all" — and it was the LAST thing to report.
+  #
+  # `needs: []` starts it as soon as the pipeline is created, because it is an
+  # INDEPENDENT engine track: its own `mysql:8.4` service, its own pdo_mysql, its
+  # own database. Nothing it does depends on the PHP matrix having passed.
+  #
+  # The point is not merely speed. A red `verify` and a green `mysql-tests`
+  # LOCALISES a fault to the code rather than to the engine, which is the single
+  # most informative split this project can get — and the reverse (green verify,
+  # red mysql) says the schema is fine on SQLite and wrong on InnoDB, which is
+  # exactly the class of defect SQLite cannot express: 1452, 3780, 6125, 1059,
+  # 1170. Sequencing them together destroys that signal by letting the earlier
+  # stage's colour stand in for the later one's.
+  needs: []
+
   services:
     - name: mysql:8.4
       alias: mysql
