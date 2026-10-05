@@ -222,14 +222,89 @@ final class UpdateIngestor
      * All migration paths the ingest surface runs: the curated dial dir plus
      * the entity anchors.
      *
+     * ## WHY AN ANCHOR ALREADY INSIDE THE DIAL DIRECTORY IS NOT LISTED TWICE
+     *
+     * MEASURED 2026-10-05 on this tree: `src/Laravel/Migrations` holds 42
+     * `*.php` files (`ls src/Laravel/Migrations/*.php | wc -l`), and BOTH
+     * files returned by entityMigrationPaths() —
+     * 2026_09_14_200030_create_tf_updates_tables.php and
+     * 2026_09_14_202031_create_tf_channel_participants_tables.php — already
+     * live inside it. `array_merge([$dir], entityMigrationPaths())` therefore
+     * handed every consumer a list in which those two migrations appear
+     * twice.
+     *
+     * Laravel's own migrator hides that: `Migrator::getMigrationFiles()`
+     * `keyBy`s the file list by migration name, so the duplicate collapses
+     * silently. Every consumer that iterates the list ITSELF
+     * (tests/MySql/MySqlTestCase::migratedMysqlConnection(),
+     * tests/Backfill/*Test, tests/Concerns/RunsMysqlMigrations) does not, so it
+     * applied both a second time and MySQL answered `1050 Table already
+     * exists`. SQLite absorbs a repeated `CREATE TABLE IF NOT EXISTS`, which
+     * is why the whole defect was invisible until a real MySQL lane existed.
+     *
+     * So the list is de-duplicated HERE, at the one place every consumer
+     * reads: an anchor is carried only when it is not reachable through the
+     * dial directory. The check is computed, never hardcoded — moving an
+     * anchor back out of the dial directory makes it reappear on the next
+     * call, with no edit here.
+     *
+     * WHAT THIS DOES NOT CHANGE: the SET of migrations that run. Every one of
+     * the 42 is still applied exactly once, and the Postgres track consumes
+     * this same method. The order is also unchanged in the case that matters:
+     * the dial directory is still element 0, and the anchors — when any is
+     * genuinely off-dial — still follow it, filename-sorted.
+     *
+     * The mixed shape (element 0 a DIRECTORY, later elements FILE paths) is
+     * preserved on purpose: tests/Ingest/UpdateIngestorTest asserts element 0
+     * with `assertDirectoryExists()` and every remaining element with
+     * `assertFileExists()`, and each consumer distinguishes the two shapes
+     * itself (is_dir). Changing the shape would break them all; changing only
+     * the membership breaks none.
+     *
      * @return list<string>
      */
     public static function migrationPaths(): array
     {
-        return array_merge(
-            [dirname(__DIR__, 2).'/Laravel/Migrations'],
-            self::entityMigrationPaths(),
-        );
+        $dial = dirname(__DIR__, 2).'/Laravel/Migrations';
+
+        $offDial = [];
+        foreach (self::entityMigrationPaths() as $anchor) {
+            if (! self::isInside($anchor, $dial)) {
+                $offDial[] = $anchor;
+            }
+        }
+
+        sort($offDial);
+
+        // The D-018 fix. An armed bite-probe was found here on 2026-10-05,
+        // left behind by a lane killed mid-proof: it returned
+        // `array_merge([$dial], self::entityMigrationPaths(), $offDial)`, which
+        // lists both entity anchors TWICE because both already live inside the
+        // dial. SQLite absorbs the duplicate `CREATE TABLE IF NOT EXISTS`, so it
+        // is invisible there; on a real MySQL lane it fires `1050 Table already
+        // exists`. Restored to the de-duplicated form. A bite proof that edits
+        // THIS file must restore it in the same breath -- every lane reads it.
+        return array_merge([$dial], $offDial);
+    }
+
+    /**
+     * TRUE when $path names something the dial directory already yields —
+     * either the directory itself or a file directly inside it.
+     *
+     * Directory-boundary safe on purpose: the needle carries the trailing
+     * separator, so `.../Migrations-extra` is NOT reported as inside
+     * `.../Migrations`. String comparison, not a regex: src/Teleframe is
+     * zero-regex (AGENTS.md).
+     */
+    private static function isInside(string $path, string $directory): bool
+    {
+        if ($path === $directory) {
+            return true;
+        }
+
+        $prefix = rtrim($directory, '/').'/';
+
+        return strncmp($path, $prefix, strlen($prefix)) === 0;
     }
 
     /**
