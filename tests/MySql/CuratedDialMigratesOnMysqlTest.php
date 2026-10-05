@@ -66,12 +66,40 @@ final class CuratedDialMigratesOnMysqlTest extends MySqlTestCase
         );
     }
 
-    /** @return list<string> */
+    /**
+     * Root tables the dial creates, read out of the dial's OWN migration text
+     * so the list is never a second hand-typed copy.
+     *
+     * WHY THE SHAPE IS RESOLVED EXPLICITLY (measured 2026-10-05): the obvious
+     * `glob($path)` mishandles `UpdateIngestor::migrationPaths()`'s mixed
+     * list in BOTH directions. On the DIRECTORY entry it returns
+     * `[the directory itself]`, so `file_get_contents()` reads a directory and
+     * this method silently discovers NOTHING — the caller then loops over an
+     * empty root list and every `assertContains` beneath it is vacuously
+     * green, which is the exact failure this class exists to prevent. On a
+     * plain FILE entry glob returns that file, so only the two entity anchors
+     * were ever being read: 2 of the dial's 42 migrations.
+     *
+     * So each entry is resolved by shape and the file list is de-duplicated,
+     * for the same reason migrationPaths() itself is: a migration must be read
+     * once, and exactly once.
+     *
+     * @return list<string>
+     */
     private function expectedRootTables(): array
     {
         $roots = [];
+        $seen = [];
+
         foreach (UpdateIngestor::migrationPaths() as $path) {
-            foreach (glob($path) ?: [] as $file) {
+            $files = is_dir($path) ? (glob($path.'/*.php') ?: []) : [$path];
+
+            foreach ($files as $file) {
+                if (isset($seen[$file])) {
+                    continue;
+                }
+
+                $seen[$file] = true;
                 $src = (string) file_get_contents($file);
                 if (preg_match_all("/Schema::create\('(tf_[a-z0-9_]+)'/", $src, $m)) {
                     foreach ($m[1] as $name) {
@@ -80,6 +108,7 @@ final class CuratedDialMigratesOnMysqlTest extends MySqlTestCase
                 }
             }
         }
+
         sort($roots);
 
         return array_keys($roots);
