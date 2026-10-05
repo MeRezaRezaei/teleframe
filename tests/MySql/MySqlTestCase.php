@@ -9,7 +9,6 @@ use Illuminate\Database\Capsule\Manager as Capsule;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\Facade;
-use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
 use MeRezaRezaei\Teleframe\Tests\Concerns\RunsMysqlMigrations;
 use PHPUnit\Framework\Assert;
 use PHPUnit\Framework\TestCase;
@@ -62,6 +61,30 @@ abstract class MySqlTestCase extends TestCase
     /** The one migrated connection for THIS test; null until first use. */
     private ?Connection $migrated = null;
 
+    /**
+     * The one migrated connection for the whole PROCESS.
+     *
+     * ## WHY THIS IS STATIC AND WHY THAT IS NOT A LEAK
+     *
+     * The dial costs 100+ seconds to install (MEASURED: 7.8s drop+create plus
+     * 102-107s for 53 migrations, of which `2026_10_04_000700` alone is 38-43s).
+     * Paying that per TEST made the track unschedulable — 41 test methods at
+     * that rate is well over an hour, which is why the CI job kept dying on its
+     * own timeout. Paying it once per PROCESS is correct because the schema is
+     * the expensive artefact and the DATA is the cheap one, and
+     * `RunsMysqlMigrations::resetMysqlData()` restores the data for free
+     * between tests.
+     *
+     * A static connection is normally a smell, so the lifetime is stated rather
+     * than left to chance: it is bound to the fingerprint of the dial that built
+     * it, and `tearDown()` drops the reference whenever the fingerprint no
+     * longer matches. A changed migration set therefore cannot be served by the
+     * old connection — it is discarded and the next test rebuilds.
+     */
+    private static ?Connection $processMigrated = null;
+
+    private static ?string $processFingerprint = null;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -74,11 +97,18 @@ abstract class MySqlTestCase extends TestCase
         }
 
         $this->previousContainer = Container::getInstance();
-        $this->dropAndCreateMysqlDatabase();
+        $this->prepareMysqlSchemaForTest();
     }
 
     protected function tearDown(): void
     {
+        // Never hand the next test a connection carrying a schema this code no
+        // longer describes. See the property's docblock.
+        if (self::$processFingerprint !== null && self::$processFingerprint !== static::mysqlDialFingerprint()) {
+            self::$processMigrated = null;
+            self::$processFingerprint = null;
+        }
+
         Container::setInstance($this->previousContainer);
         Facade::clearResolvedInstances();
         $this->migrated = null;
@@ -98,6 +128,15 @@ abstract class MySqlTestCase extends TestCase
     {
         if ($this->migrated instanceof Connection) {
             return $this->migrated;
+        }
+
+        $fingerprint = static::mysqlDialFingerprint();
+
+        // The process already installed this exact dial: reuse the connection.
+        // The schema is intact because setUp() reset the DATA, and the
+        // fingerprint check means a changed dial never reaches this branch.
+        if (self::$processMigrated instanceof Connection && self::$processFingerprint === $fingerprint) {
+            return $this->migrated = self::$processMigrated;
         }
 
         $cfg = static::mysqlConnectionConfig();
@@ -135,24 +174,48 @@ abstract class MySqlTestCase extends TestCase
         Facade::clearResolvedInstances();
 
         // Run the shipped migrations through the framework, in apply order.
-        foreach (UpdateIngestor::migrationPaths() as $path) {
-            foreach ($this->migrationFilesAt($path) as $file) {
-                $migration = require $file;
+        //
+        // ONLY when the sentinel does not already prove this exact dial is
+        // installed. A warm DATABASE with no in-process connection — the state
+        // a second `phpunit` run finds — must attach to the existing schema, not
+        // migrate on top of it: re-running `Schema::create` over tables that
+        // already exist raises MySQL 223, which is the exact failure this
+        // method's own history records. Measured on that state before this
+        // branch existed: 3 errors in 0.60s, all "base table already exists".
+        //
+        // The FINGERPRINT is the right test here, deliberately, and not the full
+        // constraint-set digest: `setUp()` has already repaired anything a test
+        // left behind by then, so the only question left is whether the dial
+        // itself changed. See `prepareMysqlSchemaForTest()` for the ordering.
+        if (! static::mysqlDialIsInstalled()) {
+            foreach (static::mysqlMigrationFiles() as $file) {
+                $migration = require $this->absolutePathFor($file);
                 Assert::assertInstanceOf(
                     Migration::class,
                     $migration,
-                    "{$file} did not return a Migration",
+                    basename($file).' did not return a Migration',
                 );
                 $migration->up();
             }
-        }
 
-        $db = $capsule->getConnection('mysql');
+            $db = $capsule->getConnection('mysql');
+
+            // The dial is installed. Record the fingerprint that lets the NEXT
+            // test — and the NEXT process — skip the rebuild.
+            $this->stampMysqlDialSentinel();
+        } else {
+            $db = $capsule->getConnection('mysql');
+        }
 
         // THE ASSERTION THAT MAKES THIS CLASS WORTH ITS EXISTENCE. Read the
         // enforcement state off the engine. MySQL/InnoDB reports it in
         // information_schema, so if this reads 0 every negative assertion
         // beneath it is the vacuous green this class was written to prevent.
+        //
+        // It is asserted on the REUSED path too, deliberately: attaching to an
+        // existing schema is exactly the situation in which a session could have
+        // been altered, and a reused connection is the one a test would
+        // otherwise trust without looking.
         $reported = $db->selectOne(
             'SELECT @@SESSION.foreign_key_checks AS enabled, @@SESSION.transaction_isolation AS isolation',
         );
@@ -165,17 +228,21 @@ abstract class MySqlTestCase extends TestCase
             .'reason until it is fixed.',
         );
 
-        return $this->migrated = $db;
+        // Bind the connection to the fingerprint that describes its schema, so a
+        // changed dial can never be served from this one.
+        self::$processFingerprint = $fingerprint;
+
+        return $this->migrated = self::$processMigrated = $db;
     }
 
     /**
-     * Resolve ONE entry of `UpdateIngestor::migrationPaths()` to its migration
-     * file(s), sorted.
+     * Resolve ONE repository-relative path from `mysqlMigrationFiles()` back to
+     * an absolute, readable file, and refuse anything else LOUDLY.
      *
-     * WHY THIS EXISTS — `migrationPaths()` is deliberately MIXED. Measured on
-     * this tree: it returns one DIRECTORY (`src/Laravel/Migrations`, 41 files)
-     * plus two single FILES (`UpdateIngestor::entityMigrationPaths()`:
-     * `2026_09_14_200030_create_tf_updates_tables.php` and
+     * WHY THIS EXISTS — `UpdateIngestor::migrationPaths()` is deliberately
+     * MIXED. Measured on this tree: it returns one DIRECTORY
+     * (`src/Laravel/Migrations`) plus single FILES
+     * (`2026_09_14_200030_create_tf_updates_tables.php` and
      * `2026_09_14_200031_create_tf_channel_participants_tables.php`).
      *
      * The obvious `glob($path)` mishandles BOTH shapes, in opposite
@@ -190,37 +257,40 @@ abstract class MySqlTestCase extends TestCase
      *     exact vacuous-green this class exists to prevent, and nothing in the
      *     assertions would ever notice.
      *
-     * So the shape is distinguished explicitly rather than left to glob().
-     * A path that is neither a directory nor a readable file is a loud failure,
-     * because a silently-ignored migration path is worse than a red suite.
-     *
-     * @return list<string>
+     * `mysqlMigrationFiles()` therefore distinguishes the two shapes itself, and
+     * this method is the second gate: a path that is not a readable PHP file is
+     * a loud failure, because a silently-ignored migration path is worse than a
+     * red suite. The path arrives ABSOLUTE from `mysqlMigrationFiles()`; nothing
+     * here re-derives it from the repository root, because
+     * `migrationPaths()` is itself absolute and the two roots are not
+     * guaranteed to be the same directory.
      */
-    private function migrationFilesAt(string $path): array
+    private function absolutePathFor(string $path): string
     {
-        if (is_dir($path)) {
-            $files = glob($path.'/*.php') ?: [];
-            sort($files);
-
-            Assert::assertNotSame([], $files, "no migration files under {$path}");
-
-            return $files;
-        }
-
         Assert::assertFileIsReadable(
             $path,
-            "UpdateIngestor::migrationPaths() yielded '{$path}', which is neither a directory "
-            .'nor a readable migration file — it would have been skipped silently.',
+            "the shipped dial yielded '{$path}', which is not a readable migration file — "
+            .'it would have been skipped silently.',
         );
 
-        return [$path];
+        return $path;
     }
 
-    /** Every table MySQL actually created, from information_schema. */
+    /**
+     * Every table the DIAL created, from information_schema.
+     *
+     * The harness's own fingerprint sentinel is excluded, and deliberately so:
+     * this method is a claim about the shipped schema, and a table this harness
+     * created for its own bookkeeping must never be counted as part of it. The
+     * exclusion is stated rather than left implicit, because the alternative is
+     * a future test that reads a table count and silently includes a fixture.
+     */
     final protected function mysqlTableNames(): array
     {
         $rows = $this->migratedMysqlConnection()->select(
-            'SELECT TABLE_NAME AS name FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()',
+            'SELECT TABLE_NAME AS name FROM information_schema.TABLES '
+            ."WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME NOT IN ('"
+            .self::SENTINEL_TABLE_NAME."','".self::SENTINEL_FK_TABLE_NAME."')",
         );
 
         return array_map(static fn (object $r): string => (string) $r->name, $rows);

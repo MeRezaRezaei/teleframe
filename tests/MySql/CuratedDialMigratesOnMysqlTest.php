@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Tests\MySql;
 
 use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
+use ReflectionClass;
 
 /**
  * The shipped curated dial must APPLY on real MySQL 8.4 — not merely avoid the
@@ -36,17 +37,59 @@ final class CuratedDialMigratesOnMysqlTest extends MySqlTestCase
                 AND REFERENCED_TABLE_NAME = 'telegram_accounts'",
         )->c;
 
-        // Measured expectation: the 265 tenant FKs of 2026_10_04_000700, plus
-        // whatever 2026_10_04_000200 retargeted. Assert the FLOOR, not a
-        // transcription — a transcription here is a second copy of the dial and
-        // it drifts the moment a migration is added.
+        // Assert the FLOOR against the MIGRATION'S OWN PIN, read by reflection
+        // rather than transcribed. A transcription here is a second copy of the
+        // dial and it drifts: this test said 265 while
+        // 2026_10_04_000700's own `EXPECTED_TENANT_TABLES` had already moved to
+        // 264 (commit da926d87 deleted a table), so the test failed against a
+        // schema that was exactly right. MEASURED on real MySQL 8.4.11:
+        // 266 `tf_*` tables exist, 264 of them carry the tenant FK, and the
+        // two that do not are `tf_accounts` (it IS the tenant table) and this
+        // harness's own fingerprint sentinel. 264 is the correct number.
+        $expected = $this->expectedTenantTables();
+
         self::assertGreaterThanOrEqual(
-            265,
+            $expected,
             $count,
-            "expected at least the 265 tenant FKs of 2026_10_04_000700 on MySQL; found {$count}. "
+            "expected at least the {$expected} tenant FKs of 2026_10_04_000700 on MySQL; found {$count}. "
             .'If this is lower, the migration applied fewer constraints than it claims — which is '
             .'invisible to the SQLite track because SQLite accepts a superset.',
         );
+    }
+
+    /**
+     * The tenant-table count `2026_10_04_000700` pins in its own source.
+     *
+     * WHY IT IS READ AND NOT WRITTEN DOWN: a hard-coded number here is a second
+     * copy of a constant that already exists in the migration, and the two WILL
+     * drift — which is exactly what happened, and it cost a red MySQL track on a
+     * schema that was correct. A missing or non-integer constant is a loud
+     * failure rather than a silent default, because "the pin moved and the test
+     * did not follow" must never read as "the pin is fine".
+     */
+    private function expectedTenantTables(): int
+    {
+        $file = dirname(__DIR__, 2)
+            .'/src/Laravel/Migrations/2026_10_04_000700_add_tenant_foreign_keys_to_mirror_tables.php';
+
+        self::assertFileIsReadable($file, "the tenant-FK migration is missing at {$file}");
+
+        // The migration file RETURNS its object (that is how the dial runs it),
+        // and ReflectionClass reflects an object — it does not take a file path.
+        $migration = require $file;
+
+        self::assertIsObject($migration, "{$file} did not return a Migration object");
+
+        $constant = (new ReflectionClass($migration))->getConstant('EXPECTED_TENANT_TABLES');
+
+        self::assertIsInt(
+            $constant,
+            '2026_10_04_000700 no longer declares an integer EXPECTED_TENANT_TABLES. If the pin was '
+            .'renamed or removed, fix THIS test to follow it — never substitute a number of your own, '
+            .'because a second copy of a dial constant is what drifted in the first place.',
+        );
+
+        return $constant;
     }
 
     public function test_every_mirror_table_is_innodb(): void
@@ -84,6 +127,21 @@ final class CuratedDialMigratesOnMysqlTest extends MySqlTestCase
      * for the same reason migrationPaths() itself is: a migration must be read
      * once, and exactly once.
      *
+     * ## WHY `ksort` AND NOT `sort` — MEASURED 2026-10-05 on real MySQL 8.4.11
+     *
+     * `$roots` is a SET, built as `$roots[$tableName] = true`, so its KEYS are
+     * the table names and its VALUES are all `true`. `sort()` sorts by VALUE and
+     * REINDEXES, which throws the table names away: the array becomes `[0 => true,
+     * 1 => true, 2 => true, …]` and `array_keys()` then hands the caller the
+     * INTEGERS 0…264 instead of the names.
+     *
+     * That is not a subtle degradation, it is the test asserting nothing about
+     * the dial. Measured on a fully-migrated database with all 265 root tables
+     * present, it failed with the literal message `0 must exist on MySQL after
+     * the full dial` — a table named "0" that no migration has ever created.
+     * `ksort()` sorts by key and preserves the key/value pairing, which is what
+     * a set of names needs.
+     *
      * @return list<string>
      */
     private function expectedRootTables(): array
@@ -109,8 +167,8 @@ final class CuratedDialMigratesOnMysqlTest extends MySqlTestCase
             }
         }
 
-        sort($roots);
+        ksort($roots);
 
-        return array_keys($roots);
+        return array_map(strval(...), array_keys($roots));
     }
 }
