@@ -223,7 +223,23 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
      * catalog annotation, and the reason this list is not empty by fiat.
      */
     private const UNPLACEABLE_KEY_TABLES = [
-        'tf_message_entities' => ['message_entity_id'],
+        // `tf_message_entities` WAS HERE and was REMOVED on 2026-10-05.
+        //
+        // Its table is gone — da926d87 deleted `tf_message_entities` after
+        // measuring that nothing ever wrote it: over ten decoded payload shapes
+        // the shipped MirrorCatalog + MirrorFactDecomposer emit 0 rows into it
+        // and 18 into its sibling, and 2026_09_29_000100's docblock records the
+        // retirement. So the entry described a table that no longer exists, and
+        // this gate correctly reported the drift.
+        //
+        // It is left as a COMMENT rather than silently deleted, because a
+        // one-line removal from an allow-list is exactly the kind of edit that
+        // hides a real regression: if a future migration ever recreates
+        // `tf_message_entities`, the allow-list must be re-extended deliberately,
+        // and this is where the next person will look. The three remaining
+        // entries are unchanged and still measured.
+        //
+        // 'tf_message_entities' => ['message_entity_id'],   <- retired, table deleted
         'tf_reactions' => ['reaction_id'],
         'tf_saved_reaction_tags' => ['saved_reaction_tag_id'],
         'tf_todo_lists' => ['todo_list_id'],
