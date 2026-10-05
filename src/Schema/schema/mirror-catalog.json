@@ -988,48 +988,6 @@
   "bools": [],
   "children": []
  },
- "tf_message_entities": {
-  "tl": "MessageEntity",
-  "ctors": [
-   "messageEntityUnknown",
-   "messageEntityMention",
-   "messageEntityHashtag",
-   "messageEntityBotCommand",
-   "messageEntityUrl",
-   "messageEntityEmail",
-   "messageEntityBold",
-   "messageEntityItalic",
-   "messageEntityCode",
-   "messageEntityPre",
-   "messageEntityTextUrl",
-   "messageEntityMentionName",
-   "inputMessageEntityMentionName",
-   "messageEntityPhone",
-   "messageEntityCashtag",
-   "messageEntityUnderline",
-   "messageEntityStrike",
-   "messageEntityBankCard",
-   "messageEntitySpoiler",
-   "messageEntityCustomEmoji",
-   "messageEntityBlockquote",
-   "messageEntityFormattedDate",
-   "messageEntityDiffInsert",
-   "messageEntityDiffReplace",
-   "messageEntityDiffDelete"
-  ],
-  "base": [
-   [
-    "offset",
-    "INTEGER NOT NULL"
-   ],
-   [
-    "length",
-    "INTEGER NOT NULL"
-   ]
-  ],
-  "bools": [],
-  "children": []
- },
  "tf_message_medias": {
   "tl": "MessageMedia",
   "ctors": [

@@ -8,26 +8,73 @@ use Illuminate\Support\Facades\Schema;
 /**
  * NF5 mirror — the catalog tables no shipped migration created.
  *
- * `src/Schema/schema/mirror-catalog.json` declares 36 top-level tables. Until
+ * `src/Schema/schema/mirror-catalog.json` declares 35 top-level tables. Until
  * this migration, 27 of them had a `Schema::create` in the shipped set and
  * nine did not: tf_dialog_filters, tf_forum_topics, tf_message_actions,
  * tf_message_entities, tf_message_medias, tf_reactions,
  * tf_saved_reaction_tags, tf_story_items, tf_wallpapers.
  *
- * Why that was a production outage and not a cosmetic gap: `MirrorIngesterFactory`
+ * ## `tf_message_entities` WAS THE NINTH, AND IS NOW RETIRED — read this first
+ *
+ * It was created here on 2026-09-29 and DELETED from here on 2026-10-04,
+ * together with its `mirror-catalog.json` entry. Nothing was lost: entities are
+ * stored, correctly and without loss, in the sibling `tf_messages_entities`
+ * (`2026_09_14_200011_create_tf_message_entities_tables.php`), a positioned
+ * child of `tf_messages` keyed (account_id, peer_type, peer_id, id, position).
+ *
+ * MEASURED 2026-10-04 over ten payload shapes (`message` with and without
+ * entities, `messageService`, fwd/reply + entities, `updateNewMessage`,
+ * `updateEditMessage`, `updateMessageID`, a two-message page, a `dialog`, a
+ * `webPage`): the shipped `MirrorCatalog` / `MirrorFactDecomposer` emitted 0
+ * rows into `tf_message_entities` and 18 into `tf_messages_entities`, and the
+ * three entities of one message were stored at position 0, 1, 2 with `offset`
+ * and `length` intact. The dead table also had 0 declared nested sources — no
+ * edge reached it — yet `MirrorCatalog::tableForCtor('messageEntityBold')`
+ * still resolved to it, which is exactly what made it LOOK reachable.
+ *
+ * Why deletion and not repair. The shipped key was
+ * `primary(['account_id','message_entity_id'])` and no `MessageEntity`
+ * constructor carries an id of its own, so every entity in one message would
+ * have collapsed onto one row. Repair was attempted and CORRECTLY REFUSED:
+ * declaring `scoped_by: ["peer_type"]` raises `MirrorSchemaException:
+ * scoped_by 'peer_type' is neither a base column nor a parameter of any
+ * constructor of MessageEntity`, and the correct key — (message identity,
+ * position) — is unattainable here because `position` is minted only for vector
+ * children, which requires a `children` entry, and a context-free
+ * `MessageEntity` table has no list to be a child of. That correct shape
+ * already ships, as `tf_messages_entities`.
+ *
+ * FORCING rows through the retired key is not a loud total drop either — it is
+ * the quiet kind. With the key covered, three hand-built entity rows returned
+ * `inserted=3`, all four clue buckets EMPTY, and the table held ONE row: two
+ * facts destroyed with no error, no clue and nothing to retry on. (A row that
+ * omits `message_entity_id` does raise an `fkClues` entry instead; that is the
+ * loud shape, and it is not the one ordinary traffic would produce, because
+ * ordinary traffic produces no rows here at all.)
+ *
+ * So this migration now closes EIGHT of the nine gaps it was written for, and
+ * this note is the record of the ninth.
+ *
+ * Why the other eight were a production outage and not a cosmetic gap:
+ * `MirrorIngesterFactory`
  * resolves a decoded TL constructor to a table name through
  * `MirrorCatalog::tableForCtor()` and inserts with NO existence check, and
  * `MirrorTableResolver` resolves that name to a DDL graph whose column names and
  * primary key are the contract the write path honours. A clean `php artisan migrate`
- * therefore returned green, and the FIRST live update carrying a MessageEntity,
- * Reaction, ForumTopic, StoryItem, Wallpaper, MessageMedia, MessageAction,
- * DialogFilter or SavedReactionTag row died on insert with a no-such-table
- * error — on a host that had been told the install succeeded. There was no
- * migrate-time signal and no startup-time signal, only the first write.
+ * therefore returned green, and the FIRST live update carrying a Reaction,
+ * ForumTopic, StoryItem, Wallpaper, MessageMedia, MessageAction, DialogFilter
+ * or SavedReactionTag row died on insert with a no-such-table error — on a host
+ * that had been told the install succeeded. There was no migrate-time signal and
+ * no startup-time signal, only the first write.
  *
- * These nine are NOT the singular/plural twins of the message-scoped children
+ * (MessageEntity was in that list too, and it never actually reached this
+ * failure: see the retirement note above. Its facts land in `tf_messages_entities`,
+ * which `2026_09_14_200011` already shipped, so the no-such-table write it was
+ * created to prevent could not occur.)
+ *
+ * These are NOT the singular/plural twins of the message-scoped children
  * that already ship. The catalog parents are context-free and keyed on a
- * synthetic id (message_entity_id, message_media_id, message_action_id,
+ * synthetic id (message_media_id, message_action_id,
  * reaction_id, saved_reaction_tag_id) because their own first base column is a
  * fact, not a Telegram native id; `tf_messages_entities` / `tf_messages_media` /
  * `tf_messages_service_action` are positioned children of `tf_messages` keyed
@@ -155,16 +202,6 @@ return new class extends Migration
             $table->text('title')->default(DB::raw("('')"));
 
             $table->primary(['account_id', 'saved_reaction_tag_id']);
-        });
-
-        Schema::create('tf_message_entities', function (Blueprint $table) {
-            $table->unsignedBigInteger('account_id');
-            $table->bigInteger('message_entity_id');
-            $table->text('constructor');
-            $table->integer('offset')->default(0);
-            $table->integer('length')->default(0);
-
-            $table->primary(['account_id', 'message_entity_id']);
         });
 
         Schema::create('tf_message_medias', function (Blueprint $table) {
@@ -343,7 +380,6 @@ return new class extends Migration
         Schema::dropIfExists('tf_message_actions');
         Schema::dropIfExists('tf_message_medias_ttl_seconds');
         Schema::dropIfExists('tf_message_medias');
-        Schema::dropIfExists('tf_message_entities');
         Schema::dropIfExists('tf_saved_reaction_tags_title');
         Schema::dropIfExists('tf_saved_reaction_tags');
         Schema::dropIfExists('tf_wallpapers_settings');
