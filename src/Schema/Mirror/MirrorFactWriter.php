@@ -767,15 +767,51 @@ final class MirrorFactWriter
                     //    conclusion held; the stated evidence for it did not.
                     //
                     //    AND THE WART IS COSMETIC, which is why no fifth bucket shipped. The
-                    //    arm is UNREACHABLE on the shipped DDL: `placeRow()` converges a
+                    //    arm is UNREACHABLE ON THE COVERED-KEY PATH: `placeRow()` converges a
                     //    primary-key repeat with one atomic `upsert()` (the same fact twice
-                    //    yields `inserted: 2`, zero clues), and 92 tables across the three
-                    //    shipped mirror-fact migrations carry ZERO non-primary UNIQUE indexes.
-                    //    Where it does fire, the clue BODY discriminates — "row cannot cover
+                    //    yields `inserted: 2`, zero clues), and no table the writer feeds
+                    //    carries a non-primary UNIQUE index.
+                    //
+                    //    MEASURED 2026-10-04 over the WHOLE shipped schema, not a sample of
+                    //    it, by executing all 41 files in src/Laravel/Migrations/ in filename
+                    //    order against sqlite (:memory:) and reading getIndexes() per table:
+                    //    270 tables, 7 of which declare a unique index beyond their primary
+                    //    key (telegram_accounts ×2, telegram_apps, tf_backfill_cursors,
+                    //    tf_store_backup_runs, tg_update_routing, tl_user_bindings) — and
+                    //    NONE of those 6 tables is named by mirror-catalog.json, whose 36
+                    //    tables every production caller feeds. So the covered-key path has no
+                    //    second identity to collide on.
+                    //
+                    //    A previous version of this comment said "92 tables across the three
+                    //    shipped mirror-fact migrations carry ZERO non-primary UNIQUE
+                    //    indexes". 92 was not reproducible from any principled definition of
+                    //    "the three shipped mirror-fact migrations" (of the 17 migrations
+                    //    that create tables, only two different triples sum to 92, and
+                    //    neither is a natural grouping), and it covered roughly a third of
+                    //    the 270 tables that actually ship. The number is replaced by the
+                    //    survey above; the property it claimed survives a wider survey, so
+                    //    only the evidence was wrong.
+                    //
+                    //    REACHABILITY, stated precisely because "unreachable" was too strong:
+                    //    the arm DOES fire on `placeRow()`'s bare-insert branch, taken when
+                    //    `primaryKeyColumns()` returns null (:1318-1325). That is not
+                    //    hypothetical — `test_a_duplicate_key_costs_one_row_not_the_page`
+                    //    reproduces it — and it is the ONE reachable path this arm covers.
+                    //    On the shipped schema no catalogued table reaches that branch: all
+                    //    36 expose a discoverable primary key. The branch is reachable
+                    //    because introspection can be LOST (a restricted catalog grant, a
+                    //    proxy filtering catalog reads), not because the DDL asks for it.
+                    //
+                    //    WHERE IT DOES FIRE, the clue BODY discriminates — "row cannot cover
                     //    its own identity — the database already holds this key" plus the
                     //    driver's "Duplicate entry ... for key ..." — so it is never
                     //    byte-identical to a genuine missing parent's clue at any of the three
                     //    terminal surfaces, and nothing filters on the `bucket` column.
+                    //
+                    //    And the property is now GATED rather than asserted in prose:
+                    //    tests/Schema/Mirror/RejectedRowCostsOneRowTest.php executes the
+                    //    migrations and fails the day a catalogued table gains a second
+                    //    unique index.
                     //
                     // So the honest cost is recorded rather than hidden: the bucket's NAME
                     // says foreign key, and a UNIQUE violation is not one. That wart is
