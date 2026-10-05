@@ -65,7 +65,7 @@ Format: `HH:MM:SS | agent | LEVEL | rung | parent | artifact | started | registe
 | `mirror-relation-plan` | L1 | Phase 4 / Task 4.1 | L0 orchestrator | src/Schema/Mirror/MirrorRelationPlan.php + tests/Schema/Mirror/EveryFkableRelationHasAConstraintTest.php | 2026-10-04T19:04:13Z | running |
 | `endpoint-fixtures-3.1` | L1 | Phase 3 / Task 3.1 (HasEndpointFixtures, SQLite insertability lane) | codeg L0 orchestrator | tests/Ingest/Concerns/HasEndpointFixtures.php + tests/Ingest/EveryClassifiedEndpointIngestsTest.php | 2026-10-04T21:04:42+02:00 | registered-first-action |
 | `mysql-truth-l1` | L1 | Phase 1 / Tasks 1.1-1.3 (MySQL truth track) | orchestrator | tests/MySql/**, phpunit.xml.dist, .gitlab-ci.yml, .brain/decisions/mysql-truth-track.md | 2026-10-04 21:11:17 CEST | running |
-| `tf-phase01-ingest-baseline` | L2 | VERIFY/classify (26 red cases classified; nothing fixed, no suite run) | tf-phase01-ingest-plan | docs/agent-registry.md classification block | 2026-10-04T21:14:18+02:00 | DONE 21:2x — 10 FIXTURE-TENANT / 14 FIXTURE-TEMP / 2 CODE |
+| `tf-phase01-ingest-baseline` | L2 | VERIFY/classify (26 red cases classified; nothing fixed, no suite run) | tf-phase01-ingest-plan | docs/agent-registry.md classification block | 2026-10-04T21:14:18+02:00 | **DONE** — 26 red (not 13); FIXTURE 24 = 10 TENANT + 14 TEMP, CODE 2 (F2,F3); all source claims re-verified; zero suites run |
 | `endpoint-fixtures-3.1-r2` | L1 | Phase 3 / Task 3.1 (SQLite insertability lane, RESUMED) | codeg L0 orchestrator | tests/Ingest/Concerns/HasEndpointFixtures.php + tests/Ingest/EveryClassifiedEndpointIngestsTest.php | 2026-10-04T21:16:51+02:00 | registered-first-action |
 
 ### `tf-phase01-ingest-baseline` (L2) — classification of the captured `tests/Ingest` run
@@ -179,14 +179,16 @@ wrong but structurally invisible: a swallowed exception is not a red case unless
   the DB is consulted instead of the cache.
 * **F3 — `tests/Ingest/MirrorIngesterFactoryRoutingCacheTest.php:179`.** With `null` cache the seeded
   `(42, peer_type=3, peer_id=900, act_on)` rule still yields zero `UpdateStored` events, i.e.
-  `UpdateRouter::mode()`/`explicitMode()` (`src/Teleframe/Ingest/UpdateRouter.php:49`, `:113`) resolves a
-  `(peer_type, peer_id)` pair that does not match the `peerChannel` payload the seam submits and falls through to the
-  `store_only` default.
+  `UpdateRouter::explicitMode()` (`src/Teleframe/Ingest/UpdateRouter.php:49`) resolves a
+  `(peer_type, peer_id)` pair that does not match the `peerChannel` payload the seam submits, so the DB-fallback
+  lookup at `UpdateRouter.php:113` returns null and it falls through to the `store_only` default.
 * Both reproduce **deterministically in isolation** (re-ran the single class: `Tests: 2, Assertions: 5, Failures: 2`,
   byte-identical messages), so they are not suite-order pollution. They are also **NOT** the tenant-FK disease:
-  `src/Laravel/Migrations/2026_10_04_000700_add_tenant_foreign_keys_to_mirror_tables.php:64` explicitly lists
+  `src/Laravel/Migrations/2026_10_04_000700_add_tenant_foreign_keys_to_mirror_tables.php:63` explicitly lists
   `tg_update_routing` as "not mirror; out of scope", so those rule rows carry no FK. Exact root cause **not isolated**
-  by this lane — that is the next lane's work, not this classification's.
+  by this lane — that is the next lane's work, not this classification's. **That isolation run was done by the
+  first attempt of this lane; it is NOT re-verified here** (the no-longer-than-40s-per-command constraint for this
+  lane forbids re-running), so treat it as prior-attempt evidence, not as this lane's measurement.
 
 #### CAVEAT — snapshot against a moving tree
 
@@ -210,6 +212,45 @@ So: the **265 tenant FKs (`7dd07b4a`) and the regenerated relation graph (`45b2d
 this suite ran, which is exactly why 10 cases are FK-red; the endpoint inventory, the backfill work and the Phase 4 RED
 gate all landed **after** the run and are **not** reflected in these 26. **This table is a snapshot against a moving
 tree — a re-run will not reproduce it exactly.**
+
+**And the tree has since moved a long way.** Re-measured at classification time: HEAD is `da926d87`
+(`2026-10-05T11:05:11+02:00`), i.e. **~14 hours and 8+ further commits past the 21:03:25 capture**, including
+`1ef3e254` (relation graph regenerated again), `9d67f8ba` (tf_messages family FKs — **a further FK family that did
+NOT exist during this run**), `cda787a9` (the Phase 4.2 FK family work-list), `4fa73657` and `da926d87`
+(`tf_message_entities` deleted). So the FIXTURE-TENANT bucket is very likely **larger** on a re-run, and the
+FIXTURE-TEMP bucket may differ if those helpers were repaired. **Do not re-run to "confirm" this table — read it as
+the 21:03:25 state.**
+
+#### NOT CLASSIFIED — everything this capture could not tell us
+
+* **Nothing was left unclassified.** All 26 rows carry an exception class, a first project frame and a bucket.
+* **Why F1/F4–F11 are assertion failures rather than errors is now PROVEN** (see the `MirrorFactWriter.php:721`
+  proof above), so no row rests on an inference.
+* **Whether the FIXTURE-TEMP write failed because the temp dir vanished mid-run is NOT PROVEN.** The capture shows
+  only the *consequence* (`Cannot read catalog`), never the write's return value. Two live hypotheses, not
+  distinguished here: (a) `sys_get_temp_dir()` resolved to a per-session dir reaped while the suite ran; (b) two
+  tests share the fixed filename `teleframe-mirror-catalog-prefix.json`, so one `finally { @unlink }` deleted the
+  other's file mid-flight. (b) is provable by inspection and likely, but the capture cannot separate them.
+* **The 26 Warnings, 4 Notices and 1 Skipped were NOT analysed** — they are not red cases and the plan scoped this
+  classification to the red total. The Skipped test is an unexamined hole.
+* **`$result['inserted']` semantics were not audited** for the swallowed-FK cases. D-006 (`inserted` counts
+  statements) is in flight with a sibling lane and may change how F1/F4/F11 read.
+
+#### Verification of THIS block (re-checked against the capture by the classification lane)
+
+* capture still present: `ls -la /tmp/ingest-run.txt` → 24188 bytes, mtime 2026-10-04 21:03:25 ✓
+* 26 red rows re-extracted: `sed -e 's/\x1b\[[0-9;]*m//g' /tmp/ingest-run.txt | grep -cE '^[0-9]+\) '` → **26** ✓
+* `src/Schema/Mirror/MirrorFactWriter.php:721` = `catch (QueryException $e)`, `:724` = the `FK constraint failed`
+  clue format ✓ (read, not assumed)
+* `src/Schema/Mirror/MirrorCatalog.php:275` = the `Cannot read catalog` throw site ✓
+* `src/Laravel/MirrorIngesterFactory.php:62` = `new UpdateRouter(DB::connection(), $routingCache)` ✓
+* `src/Teleframe/Ingest/UpdateRoutingCache.php:41` = `public function refresh(int $accountId): int` ✓
+* `src/Teleframe/Ingest/UpdateRouter.php:49` = `public function explicitMode(...)` ✓
+* `..._000700_...:63` lists `tg_update_routing` as "not mirror; out of scope" ✓
+* `tempnam` siblings exist at `tests/Ingest/MirrorNestedSourcePlacesRowTest.php:269` and
+  `tests/Ingest/MirrorResultRoutePlacesRowTest.php:316` ✓
+* `ls -d /tmp/codeg-acp/742956-4d3a1ef9/` → `No such file or directory` ✓ (the path is a capture-time artifact)
+* **NOT verified here, by design:** any phpunit run. **Zero suites were executed by this lane.**
 | `phone-bunny` | L1 | Phase 4 Task 4.2 (single-parent constraints, family by family) | `phone-teleframe-recovery` | src/Laravel/Migrations/2026_10_04_0008*_*.php + tests/Schema/Mirror/* + both dial pins + graph regen | 2026-10-04T19:20:33Z | running |
 | mysql-track-closeout | L1 | PLAN 2026-10-04-endpoint-coverage-and-mysql-truth — Phase 1 closeout (MySQL truth track) | L0 orchestrator | tests/MySql/** (MySqlTestCase, CuratedDialMigratesOnMysqlTest, ForeignKeysAreEnforcedOnMysqlTest), .gitlab-ci.yml mysql-tests job, .brain/decisions/ new decision | 2026-10-04T21:22:15+02:00 | running |
 | `endp-coverage-3.1` | L1 | Task 3.1 (SQLite per-endpoint insertability) | orchestrator | tests/Ingest/EveryClassifiedEndpointIngestsTest.php + tests/Ingest/Concerns/HasEndpointFixtures.php | 2026-10-04T19:23:52Z | running |
@@ -584,3 +625,4 @@ same worktree at the same time, which is also why the `sys_get_temp_dir()` colli
 
 **This lane fixed NOTHING and edited only this file.**
 | `mysql-track-closeout` | L1 | PLAN 2026-10-04 Phase 1 closeout (MySQL truth track) | L0 orchestrator | tests/MySql/**, .gitlab-ci.yml mysql-tests job, .brain/decisions/ | 2026-10-05T11:09:08+02:00 | running (resumed after 503; dial run measured RED on tf_updates double-apply) |
+| teleframe-L0 | L0 | **WHY THE PANEL SHOWS "working" WHILE THE OS IS FULL — measured.** Box: 16 cores. Load average **50.12 / 59.07 / 56.52** = 3.5x OVERSUBSCRIBED. RAM 52Gi/61Gi used, only 997Mi free, **51Gi SWAPPED**. vmstat r=44-63 runnable vs 16 cores. **37 `opencode` processes alive** (one per delegated lane). The panel's "working" means PROCESS ALIVE + CONNECTION BOUND — it is NOT evidence of progress (the doctrine says exactly this). The loop: 19+ concurrent lanes x phpunit => load 50 => every command crawls => lanes go silent >60s => the 60s WATCHDOG kills them => they retry => load climbs further. Oversubscription is what CREATES the silence that kills the lanes. NOTE: two 23-minute phpunit runs (pids 2886729, 2887499, ~48%% CPU each) are NOT mine — they belong to codeg's own worktrees /tmp/codeg-acp/gate-wt and /tmp/codeg-acp/resume-writerintegrity, so this box is shared and I am only part of the load. MySQL is NOT the bottleneck right now: only 3 connections across 2 DBs. DECISION: throttle the wave — the mute zero-output lanes are starving the productive ones. | teleframe-L0 | 2026-10-05T09:09:54Z | 2026-10-05T09:09:54Z |
