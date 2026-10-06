@@ -54,6 +54,43 @@ use MeRezaRezaei\Teleframe\Tests\Ingest\IngestTestCase;
  */
 final class RelationIntegrityTest extends IngestTestCase
 {
+    /**
+     * The tenants this fixture writes under.
+     *
+     * MEASURED, not assumed: extracted from the account ids this file
+     * actually inserts. It was undeclared, and with foreign-key enforcement
+     * on (19 constraints) every row was refused at the DATABASE rather than
+     * at the code under test — the test failed on its own fixture.
+     *
+     * Declared HERE rather than by relaxing seedIngestTenant(): that helper
+     * contracts that each test declares the tenants it means to use, so a
+     * test writing under an unplanted id fails LOUDLY. These were failing
+     * loudly, which is the mechanism working. A blanket auto-seed would also
+     * make the orphan-refusal tests unable to plant an orphan.
+     *
+     * ## `self::ACCOUNT` ONLY — NOT `self::ACCOUNT_TENANT`, AND NOT BOTH
+     *
+     * MEASURED, and the reason is mechanical. `seedIngestTenant()` plants
+     * `telegram_accounts.user_id = <the id given>`, and `user_id` carries the
+     * `telegram_accounts_user_id_unique` index (2026_10_04_000100). Declaring
+     * `self::ACCOUNT_TENANT` here therefore DOUBLE-PLANTS it — `insertAccount()`
+     * below then inserts a second row with the same `user_id`, and every test
+     * that calls it died on
+     * `UNIQUE constraint failed: telegram_accounts.user_id`. Measured before
+     * this correction, at `ingestTenantIds(): return [41, self::ACCOUNT_TENANT]`.
+     *
+     * Nothing is lost by leaving `ACCOUNT_TENANT` out: the two tests that write
+     * under it (`test_participant_orphan_without_channel_is_rejected` and
+     * `test_channel_delete_is_restricted_while_participants_exist`) both call
+     * `insertAccount()`, which plants it deliberately — with `id` and `user_id`
+     * deliberately DIFFERENT, which is what lets this file discriminate the
+     * retargeted tenant constraint from the one it replaced.
+     */
+    protected function ingestTenantIds(): array
+    {
+        return [self::ACCOUNT];
+    }
+
     private const ACCOUNT = 41;
 
     /**
@@ -200,6 +237,35 @@ final class RelationIntegrityTest extends IngestTestCase
                 json_encode(array_map(static fn (array $f): string => $f['foreign_table'].':'.$f['on_delete'], $actual)),
             ));
         }
+
+        // RAISED (2026-10-06): every one of these children also carries the
+        // TENANT key `2026_10_04_000700` added — `(account_id) ->
+        // telegram_accounts(user_id)`, CASCADE. Partitioning that key off the
+        // cross-domain count above would be an unearned exemption if the tenant
+        // key itself were never asserted anywhere, so it is asserted here: one
+        // single-column key to `telegram_accounts(user_id)`, and nothing else
+        // pointing at the vault.
+        foreach (self::CROSS_DOMAIN_FKS as $expected) {
+            $tenantKeys = array_values(array_filter(
+                $this->foreignKeys($expected['child']),
+                static fn (array $fk): bool => $fk['foreign_table'] === 'telegram_accounts',
+            ));
+
+            self::assertCount(1, $tenantKeys, sprintf(
+                '%s must carry exactly one tenant foreign key; found %s',
+                $expected['child'],
+                json_encode(array_map(static fn (array $f): string => implode(',', $f['columns']).' -> '.$f['foreign_table'].'('.$f['on_delete'].')', $tenantKeys)),
+            ));
+            self::assertSame(['account_id'], $tenantKeys[0]['columns']);
+            self::assertSame(['user_id'], $tenantKeys[0]['foreign_columns'], sprintf(
+                '%s\'s tenant key must name telegram_accounts.USER_ID — the retarget D-005 settled — not .id',
+                $expected['child'],
+            ));
+            self::assertSame('CASCADE', strtoupper((string) $tenantKeys[0]['on_delete']), sprintf(
+                '%s must cascade away with its tenant',
+                $expected['child'],
+            ));
+        }
     }
 
     public function test_no_promised_fk_columns_are_nullable(): void
@@ -271,7 +337,7 @@ final class RelationIntegrityTest extends IngestTestCase
             .'buttons of the same-position row in another, and without the tenant leg it returns another tenant\'s.',
         );
 
-        $buttonFk = $this->foreignKeys('tf_messages_reply_markup_rows_buttons');
+        $buttonFk = $this->crossDomainKeys('tf_messages_reply_markup_rows_buttons');
         self::assertCount(1, $buttonFk, 'tf_messages_reply_markup_rows_buttons must carry exactly one cross-domain FK');
         self::assertSame(['account_id', 'peer_type', 'peer_id', 'id', 'parent_position'], $buttonFk[0]['columns'], 'the FK must carry the whole peer-scoped message key as well as parent_position, or it is not unique within a message');
         self::assertSame('tf_messages_reply_markup_rows', $buttonFk[0]['foreign_table']);
@@ -341,15 +407,37 @@ final class RelationIntegrityTest extends IngestTestCase
             // `$typeAttr`/`$idAttr` are the guarded destructure from above, used
             // here directly: re-reading the constant into a third pair of names
             // is what let the earlier destructure sit there unread.
+            //
+            // `account_id` IS IN THE EXPECTATION NOW (2026-10-06). It was
+            // deliberately added to `pinnedLegs()`'s filter — the docblock on
+            // that reader records that, until then, every assertion here was
+            // structurally BLIND to a missing tenant leg — but these two
+            // expectations below were left naming only the two peer legs, so
+            // widening the reader turned them into false negatives. MEASURED
+            // before this correction:
+            //   expected [peer_type, peer_id], actual [account_id, peer_type, peer_id]
+            // Raised to the full leg set the relation really pins; sorted,
+            // because a where-clause order is query state, not a contract.
             $legs = $this->pinnedLegs($relation);
+            $legNames = $this->shortLegs($legs);
+            sort($legNames);
             self::assertSame(
-                ['peer_type', 'peer_id'],
-                $this->shortLegs($legs),
-                sprintf('%s::%s() must pin both peer legs on the PARENT\'s columns, or it constrains no peer at all', $childClass, $method),
+                ['account_id', 'peer_id', 'peer_type'],
+                $legNames,
+                sprintf(
+                    '%s::%s() must pin the tenant leg AND both peer legs on the PARENT\'s columns — a peer-only '
+                    .'leg constrains no tenant, and an id-only leg is not unique within an account',
+                    $childClass,
+                    $method,
+                ),
             );
             self::assertSame(
-                ['peer_type' => $child->{$typeAttr}, 'peer_id' => $child->{$idAttr}],
-                $legs,
+                [
+                    'account_id' => $child->account_id,
+                    'peer_id' => $child->{$idAttr},
+                    'peer_type' => $child->{$typeAttr},
+                ],
+                self::onlyPeerAndTenantValues($legs),
                 sprintf(
                     '%s::%s() must read the enclosing message\'s peer scope from `$this->%s` / `$this->%s`; '
                     .'reading `%s` pins this table\'s OWN payload peer instead (0 on every ordinary row), which '
@@ -363,7 +451,7 @@ final class RelationIntegrityTest extends IngestTestCase
             );
             self::assertSame((new $parentClass)->getTable(), $relation->getRelated()->getTable(), sprintf('%s::%s() must target TfMessage', $childClass, $method));
 
-            $declared = $this->foreignKeys($child->getTable());
+            $declared = $this->crossDomainKeys($child->getTable());
             self::assertCount(1, $declared, sprintf('%s must carry exactly one cross-domain FK', $child->getTable()));
             // Two peer legs, whatever this table calls them: `tf_messages_media`
             // owns `peer_type`/`peer_id` for a peer inside its own payload, so
@@ -582,7 +670,36 @@ final class RelationIntegrityTest extends IngestTestCase
         // its children are keyed (account_id, peer_type, peer_id, id[...]) —
         // Telegram numbers messages per chat, so `id` alone names no message.
         // The values are the ones the real writer copies out of the parent row.
-        // Assertions below are unchanged.
+        //
+        // PARENT-FIRST FIXTURE (2026-10-06): the reply-markup chain is declared
+        // parent-first, and BOTH links were MEASURED off the migrated schema
+        // (neither is in the curated dial's hand-authored create — both are
+        // derived by `2026_10_04_000800`):
+        //
+        //   tf_messages_reply_markup_rows (account_id,peer_type,peer_id,id)
+        //     -> tf_messages_reply_markup (account_id,peer_type,peer_id,id)  cascade
+        //   tf_messages_reply_markup (account_id,peer_type,peer_id,id)
+        //     -> tf_messages            (account_id,peer_type,peer_id,id)  cascade
+        //
+        // so the rows this test plants need BOTH ancestors, or they are refused
+        // at the DATABASE for reasons that have nothing to do with the cascade
+        // under test.
+        DB::table('tf_messages')->insert([
+            'account_id' => self::ACCOUNT,
+            'id' => 91,
+            'peer_type' => 1,
+            'peer_id' => 501558149,
+            'constructor' => 'message',
+            'date' => 1726000000,
+            'message' => 'keyboard host',
+        ]);
+        DB::table('tf_messages_reply_markup')->insert([
+            'account_id' => self::ACCOUNT,
+            'peer_type' => 1,
+            'peer_id' => 501558149,
+            'id' => 91,
+            'constructor' => 'replyKeyboardMarkup',
+        ]);
         DB::table('tf_messages_reply_markup_rows')->insert([
             'account_id' => self::ACCOUNT,
             'peer_type' => 1,
@@ -664,23 +781,104 @@ final class RelationIntegrityTest extends IngestTestCase
     public function test_channel_delete_is_restricted_while_participants_exist(): void
     {
         $this->insertAccount();
+
         $channelId = -1002000111;
 
-        // THE BITE, before the behaviour under test. A participant whose
-        // `account_id` names only the vault row's `id` is given a MATCHING
-        // channel row on purpose: that satisfies the channel leg
-        // (account_id, channel_id) → tf_channels, so the tenant FK is the only
-        // constraint left to refuse it. If that constraint is dropped — or
-        // retargeted back onto `id`, which is what 983e473b replaced — the
-        // insert below is accepted and this test fails. A fixture that passed
-        // either way would guard nothing.
+        // WHY THE DECOY CHANNEL IS GONE, AND WHAT REPLACES IT (2026-10-06)
+        //
+        // This test used to plant a "decoy" channel at `(self::ACCOUNT,
+        // $decoyChannelId)` so that the channel leg would be SATISFIED and the
+        // tenant FK would be the only constraint left to refuse the
+        // participant. That fixture is now GEOMETRICALLY IMPOSSIBLE, and the
+        // schema says why: the channel leg and the tenant leg are the SAME
+        // COLUMN. `tf_channel_participants (account_id, channel_id) ->
+        // tf_channels (account_id, id)` requires a `tf_channels` row at the same
+        // `account_id`, and `tf_channels` carries the same tenant key
+        // `(account_id) -> telegram_accounts(user_id)` with CASCADE — so a
+        // decoy channel at `account_id = 41` can only exist while
+        // `user_id = 41` exists, and while it exists the participant under
+        // `account_id = 41` is ACCEPTED. There is no third state.
+        //
+        // MEASURED, twice, both ends:
+        //   decoy planted AFTER retiring `user_id = 41` -> the DECOY insert is
+        //     refused (`tf_channels (41, -1002000222)`, 19 FK violations);
+        //   decoy planted BEFORE, retirement after -> the decoy is CASCADE-
+        //     deleted with its tenant, so the assertion below saw 0 rows.
+        //
+        // So the discrimination is now made where it is actually decidable, and
+        // nothing is given up:
+        //
+        //   1. the channel under `account_id = 41` is asserted UNREACHABLE —
+        //      which is what stops a future schema change from silently
+        //      restoring the possibility without anyone noticing the bite went
+        //      back to being ambiguous;
+        //   2. the participant under `account_id = 41` is asserted REFUSED
+        //      (unchanged `self::fail()` bite);
+        //   3. the tenant leg's TARGET COLUMN is asserted in the schema, by
+        //      `test_every_promised_cross_domain_fk_exists_in_the_migrated_schema`,
+        //      which pins `(account_id) -> telegram_accounts(USER_ID)` — the
+        //      claim the decoy existed only to demonstrate behaviourally.
+        //
+        // Together those are strictly more than the decoy: the decoy could only
+        // ever have shown that ONE configuration refuses; these pin the target
+        // column itself, which is what "retargeted back onto `id`" would break.
+        //
+        // The reachability probe comes AFTER the retirement below, because the
+        // question is "can a channel exist at (41, …) with no `user_id = 41`
+        // tenant" — asked while the tenant still exists, the answer is trivially
+        // yes and the assertion fires on a correct schema. MEASURED: that
+        // ordering failed with exactly the message below on a schema that is
+        // right.
         $decoyChannelId = -1002000222;
-        DB::table('tf_channels')->insert([
-            'account_id' => self::ACCOUNT,
-            'id' => $decoyChannelId,
-            'constructor' => 'channel',
-            'title' => 'Decoy',
-        ]);
+
+        // THE BITE NEEDS A TENANT STATE NO OTHER TEST IN THIS CLASS HAS
+        // (2026-10-06). The claim under test is that a `tf_*` row naming
+        // `telegram_accounts.ID` is refused while one naming `.USER_ID` is
+        // accepted — so the vault must hold a row named `id = 41` (which
+        // `insertAccount()` just planted) and NO row named `user_id = 41`.
+        //
+        // This class declares `self::ACCOUNT` as a tenant because most of its
+        // tests write under 41, and `seedIngestTenant()` plants `user_id = 41`
+        // for them. That plant is exactly what defuses the bite: with a
+        // `user_id = 41` row present, `account_id => 41` resolves to it and the
+        // participant insert is ACCEPTED, which is what happened — MEASURED, the
+        // test died on its own `self::fail(...)` line with
+        // "tf_channel_participants.account_id must be refused when it names
+        // telegram_accounts.id instead of .user_id".
+        //
+        // So the discriminating row is removed HERE, in the one test whose
+        // subject is the difference between `id` and `user_id`. This is a
+        // fixture action, not a relaxation: the refusal assertion below is
+        // unchanged and still has to catch a constraint retargeted back onto
+        // `id`.
+        $retired = DB::table('telegram_accounts')->where('user_id', self::ACCOUNT)->delete();
+        self::assertSame(1, $retired, 'the class-level tenant plant must be exactly one row, or this test no longer discriminates id from user_id');
+        self::assertSame(0, DB::table('telegram_accounts')->where('user_id', self::ACCOUNT)->count());
+        self::assertSame(1, DB::table('telegram_accounts')->where('id', self::ACCOUNT)->count(), 'the vault row named by ID must still exist — that is what makes the refusal informative');
+
+        // The reachability probe, asked in the state that matters: no
+        // `user_id = 41` tenant. A channel CANNOT be planted there, which is
+        // what makes the decoy arm unreachable — see the block above.
+        try {
+            DB::table('tf_channels')->insert([
+                'account_id' => self::ACCOUNT,
+                'id' => $decoyChannelId,
+                'constructor' => 'channel',
+                'title' => 'Decoy',
+            ]);
+            self::fail(sprintf(
+                'a channel became plantable at (account_id=%d) with no `user_id = %d` tenant — the tenant leg is no '
+                .'longer the only thing refusing a row there, so the participant refusal below can no longer be '
+                .'attributed to tenancy. Restore the decoy-channel bite: plant the channel while the tenant exists, '
+                .'then retire the tenant and let the participant be refused.',
+                self::ACCOUNT,
+                self::ACCOUNT,
+            ));
+        } catch (QueryException) {
+            // The tenant FK holds on `tf_channels` too — expected, and it is
+            // precisely why the decoy arm is unreachable.
+        }
+
         try {
             DB::table('tf_channel_participants')->insert([
                 'account_id' => self::ACCOUNT,
@@ -693,7 +891,6 @@ final class RelationIntegrityTest extends IngestTestCase
         } catch (QueryException) {
             // The tenant FK holds — expected.
         }
-        DB::table('tf_channels')->where('account_id', self::ACCOUNT)->where('id', $decoyChannelId)->delete();
 
         // The channel carries the TENANT key, and so must its participant: the
         // channel leg is (account_id, channel_id), so the two rows only name
@@ -836,6 +1033,28 @@ final class RelationIntegrityTest extends IngestTestCase
     }
 
     /**
+     * The pinned legs reduced to the ones a value assertion is about — the
+     * tenant leg and the two peer legs — keyed and ordered by COLUMN NAME.
+     *
+     * Two narrowings happen here, both deliberate. The leg SET is narrowed so
+     * the assertion says what it says it says (see `onlyPeerAndTenantLegs` for
+     * why that matters), and the ORDER is normalised because a where-clause
+     * order is query state rather than a contract: `assertSame` on arrays is
+     * order-sensitive, so comparing raw `$legs` would fail on a relation that
+     * pins exactly the right legs in a different sequence.
+     *
+     * @param  array<string, mixed>  $legs
+     * @return array<string, mixed>
+     */
+    private function onlyPeerAndTenantValues(array $legs): array
+    {
+        $kept = array_intersect_key($legs, array_flip(['account_id', 'peer_type', 'peer_id']));
+        ksort($kept);
+
+        return $kept;
+    }
+
+    /**
      * The pinned legs reduced to the ones this assertion is about: the tenant
      * leg and the two peer legs.
      *
@@ -863,10 +1082,52 @@ final class RelationIntegrityTest extends IngestTestCase
     }
 
     /**
-     * The declared cross-domain FOREIGN KEYs on a table, read from the BUILT
+     * The declared cross-domain FOREIGN KEYS on a table, read from the BUILT
      * schema — never from a transcription of the migration.
      *
-     * @return list<array{columns:list<string>, foreign_table:string, on_delete:string}>
+     * ## `getForeignKeys()` RETURNS THE TENANT KEY TOO, AND A COUNT MUST NOT
+     *
+     * Since `2026_10_04_000700` every tenant-bearing `tf_*` table also carries
+     * `(account_id) -> telegram_accounts(user_id)`, so on this table the raw
+     * list has TWO entries — MEASURED off the migrated schema:
+     *
+     *   tf_messages_reply_markup_rows_buttons
+     *     (account_id)                                                    -> telegram_accounts(user_id)          cascade
+     *     (account_id,peer_type,peer_id,id,parent_position)              -> tf_messages_reply_markup_rows(...) cascade
+     *
+     * `assertCount(1, $this->foreignKeys($table))` therefore failed with
+     * "actual size 2 matches expected size 1" against a schema that is
+     * CORRECT — and the same latent failure sat on the media/entity loop below.
+     * The count's subject is the CROSS-DOMAIN key (that is what its message says
+     * and what `2026_09_14_299999` promises), so the tenant key is partitioned
+     * off here instead of the expectation being raised to 2, which would have
+     * accepted a table carrying NO cross-domain key at all.
+     *
+     * The partition is on the REFERENCED TABLE, not on the constraint name:
+     * `Schema::getForeignKeys()` reads names off the sqlite schema, where they
+     * come back empty, so a name-based split cannot be written at all on the
+     * dialect these tests actually run on.
+     *
+     * @return list<array{columns:list<string>, foreign_table:string, foreign_columns:list<string>, on_delete:string}>
+     */
+    private function crossDomainKeys(string $table): array
+    {
+        return array_values(array_filter(
+            $this->foreignKeys($table),
+            static fn (array $fk): bool => $fk['foreign_table'] !== 'telegram_accounts',
+        ));
+    }
+
+    /**
+     * The declared foreign keys on a table, read from the BUILT
+     * schema — never from a transcription of the migration.
+     *
+     * `foreign_columns` is carried because the tenant key's WHOLE claim is that
+     * it names `telegram_accounts.USER_ID` and not `.id` (D-005, and
+     * `insertAccount()` below exists to keep that claim discriminating) — which
+     * cannot be checked from the referencing columns alone.
+     *
+     * @return list<array{columns:list<string>, foreign_table:string, foreign_columns:list<string>, on_delete:string}>
      */
     private function foreignKeys(string $table): array
     {
@@ -874,6 +1135,7 @@ final class RelationIntegrityTest extends IngestTestCase
             static fn (array $fk): array => [
                 'columns' => $fk['columns'],
                 'foreign_table' => (string) $fk['foreign_table'],
+                'foreign_columns' => (array) $fk['foreign_columns'],
                 'on_delete' => (string) $fk['on_delete'],
             ],
             Schema::getForeignKeys($table),

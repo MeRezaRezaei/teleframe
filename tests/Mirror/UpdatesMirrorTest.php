@@ -23,6 +23,39 @@ use MeRezaRezaei\Teleframe\Tests\Ingest\IngestTestCase;
  */
 final class UpdatesMirrorTest extends IngestTestCase
 {
+    /**
+     * The tenants this fixture writes under.
+     *
+     * MEASURED, not assumed: extracted from the account ids this file
+     * actually inserts. It was undeclared, and with foreign-key enforcement
+     * on (19 constraints) every row was refused at the DATABASE rather than
+     * at the code under test — the test failed on its own fixture.
+     *
+     * Declared HERE rather than by relaxing seedIngestTenant(): that helper
+     * contracts that each test declares the tenants it means to use, so a
+     * test writing under an unplanted id fails LOUDLY. These were failing
+     * loudly, which is the mechanism working. A blanket auto-seed would also
+     * make the orphan-refusal tests unable to plant an orphan.
+     *
+     * ## 8 IS WRITTEN UNDER BY A LITERAL IN THE BODY, NOT BY A CONSTANT
+     *
+     * `test_rows_are_tenant_scoped_by_composite_key` loops
+     * `foreach ([self::ACCOUNT, 8] as $account)` — the second tenant is a bare
+     * literal, so anything that reads the file's `const` declarations sees only
+     * `self::ACCOUNT` and misses it. MEASURED: with `[7]` alone that test died
+     * on `insert into "tf_updates" ("account_id", …) values (8, 1, 0, …)` —
+     * `19 FOREIGN KEY constraint failed`.
+     *
+     * Note the loop's own `updateOrInsert(['id' => $account], …)` does NOT plant
+     * the tenant: the tenant key is `telegram_accounts.USER_ID` (D-005), and that
+     * upsert names `id`. Only the `ingestTenantIds()` declaration here does, and
+     * that indirection is exactly why the id has to be declared.
+     */
+    protected function ingestTenantIds(): array
+    {
+        return [self::ACCOUNT, 8];
+    }
+
     private const ACCOUNT = 7;
 
     private const UPDATE_TABLES = [
@@ -226,6 +259,22 @@ final class UpdatesMirrorTest extends IngestTestCase
 
     public function test_channel_difference_and_participant_facts_round_trip(): void
     {
+        // PARENT-FIRST FIXTURE (2026-10-06): `tf_channel_participants` carries a
+        // DECLARED `(account_id, channel_id) -> tf_channels(account_id, id)`
+        // foreign key, RESTRICT (2026_09_14_299999; MEASURED off the migrated
+        // schema, not read off the source). The participant below is refused at
+        // the DATABASE without its channel parent — a refusal with nothing to do
+        // with the round-trip this test is about — so the parent is planted
+        // first. Deliberately NOT `seedIngestPeer()`: nothing here needs an
+        // access_hash row, and planting one would add a fact this test does not
+        // assert and would have to then keep true.
+        DB::table('tf_channels')->insert([
+            'account_id' => self::ACCOUNT,
+            'id' => 999,
+            'constructor' => 'channel',
+            'title' => 'Participant Parent',
+        ]);
+
         $diff = new TfChannelUpdate([
             'account_id' => self::ACCOUNT,
             'channel_id' => 999,
