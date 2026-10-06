@@ -397,3 +397,38 @@ Every `AccountContext::for(` / `::set()` in the repository is inside **`tests/`*
 2. **Make trait engagement real.** Boot the trait on the child-model chain, and give the 45 ungoverned tables and ~15 raw query paths their own tenant discipline.
 3. **Only then** flip. And note `where($col, null)` compiles to `whereNull` and still names the column, so a `where($col, null)`-shaped flip is a **hard SQL error**, not a quiet empty — the flip must use a constant predicate or throw deliberately. `TfAccounts.php:21` (table `tf_accounts`, no `account_id`, zero consumers) needs handling regardless.
 4. `set()` is **never called anywhere in `src/`**, so the whole `for()`/`set()` API is unused in production — the seam was routed around rather than relied upon. That is the finding, not a detail.
+
+## D-028 — ONE canonical model layer, and BOTH of them must pin the tenant leg
+
+**Date:** 2026-10-05 · **Lanes:** `ELOC-MODELS` (265 models) + `TENANT-LEAK` (255 models) · **Integrator decision**
+
+### The situation
+Two independently-generated model layers now exist for the **same** mirror tables:
+
+| layer | count | namespace | produced by |
+|---|---:|---|---|
+| `src/Schema/Generated/Models/` | **265** | `Schema\Generated\Models` | `bin/generate-mirror-shape.php` |
+| `src/Teleframe/Mirror/Models/` | **255** | `Teleframe\Mirror\Models` | a sibling generator |
+
+Both carry relations. Neither is canonical yet, and **both were built without the tenant leg** — which is not a style difference but a security defect (D-026).
+
+### The decision: `src/Teleframe/Mirror/Models/` is canonical
+Chosen because it is the layer that **already has the tenant fix and the tenant gate**, and because `src/Schema/Generated/Models` is a `@generated` tree that `SchemaRegenerator::wipe()` **deletes wholesale** — a location that a security invariant should not depend on.
+
+**The rule this establishes: a security property must not live only in a regenerable tree.** If a property can be erased by running a documented command, it is not a property of the system; it is an artefact of one generation run. The tenant pin belongs in a hand-maintained base class (`TfMirrorModel` / a shared trait) that every regenerated model inherits, so regeneration cannot remove it.
+
+So the sequence is:
+1. **Apply `PinsDeclaredForeignKeyLegs` to the generated layer as well** — derived from `MirrorShape::foreignKeys()`, positionally paired, never transcribed. 0 of 265 currently carry it, so all **422** relations there are un-gated for exactly the leak just closed.
+2. **Then** collapse the two layers onto one canonical namespace, so there is a single model class per table and no consumer can pick the ungated one by accident.
+3. **Then** teach `SchemaRegenerator` to pass the `MirrorShape` — see below.
+
+### `teleframe:regenerate` is a landmine and must be fixed before anyone runs it
+`SchemaRegenerator::wipe()` (line 396-400) deletes `src/Schema/Generated/Models`, and the call site (line 120) constructs `new ModelGenerator` with **no** `MirrorShape`. Running `artisan teleframe:regenerate` today would **wipe all 265 models and regenerate only the 11 anchor models**, with no error. The generator has a safety gate at line 211 ("refuse to wipe the generated tree when the ctor count") — **that gate counts constructors, not mirror tables, so it will not catch this.** A command that silently deletes 254 files is worse than one that refuses to run.
+
+### What is NOT decided here
+Whether the 264 `account_id → telegram_accounts.user_id` relations should exist at all. `telegram_accounts` is the **credential vault** (encrypted `session`/`bot_token`), so pointing a mirror `belongsTo` at it is a cross-layer security-surface question with a real answer — but it is the operator's call on data-boundary policy, not a mechanical fix, and it stays open rather than being decided by whichever lane touches it last.
+
+### Related, and still open
+- `tf_accounts` is a **declared orphan**: 0 constraints reference it, it declares 0, while 264 mirror tables carry their tenant leg to `telegram_accounts`. **Two account registries exist, and the mirror's tenant FK bypasses the mirror's own.** That is a fidelity divergence from Telegram's model — Telegram has one account — and per the copy-don't-design directive the mirror should have one too.
+- **Eager loading is not fixed and cannot be** with Laravel's `addEagerConstraints()`, which matches one `whereIn` key. Named, not hidden.
+- `AccountScope` remains a **dead constraint** (D-027): zero producers in production. The model layer being correct does not help while the runtime scope is inert.
