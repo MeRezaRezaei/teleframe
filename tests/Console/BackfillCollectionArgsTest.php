@@ -55,6 +55,25 @@ use MeRezaRezaei\Teleframe\Tests\Support\FakeUserScope;
  */
 final class BackfillCollectionArgsTest extends IngestTestCase
 {
+    /**
+     * The tenants this fixture writes under.
+     *
+     * MEASURED, not assumed: extracted from the account ids this file
+     * actually inserts. It was undeclared, and with foreign-key enforcement
+     * on (19 constraints) every row was refused at the DATABASE rather than
+     * at the code under test — the test failed on its own fixture.
+     *
+     * Declared HERE rather than by relaxing seedIngestTenant(): that helper
+     * contracts that each test declares the tenants it means to use, so a
+     * test writing under an unplanted id fails LOUDLY. These were failing
+     * loudly, which is the mechanism working. A blanket auto-seed would also
+     * make the orphan-refusal tests unable to plant an orphan.
+     */
+    protected function ingestTenantIds(): array
+    {
+        return [7];
+    }
+
     /** The shipped stars/business DDL — tf_saved_star_gifts, tf_stars_transactions, tf_stars_subscriptions, tf_business_chat_links. */
     private const STARS_MIGRATION = __DIR__.'/../../src/Laravel/Migrations/2026_09_14_200040_create_tf_stars_business_tables.php';
 

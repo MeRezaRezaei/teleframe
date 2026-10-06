@@ -19,6 +19,25 @@ use MeRezaRezaei\Teleframe\Tests\Support\ArrayContainer;
  */
 final class ObserveApiTest extends IngestTestCase
 {
+    /**
+     * The tenants this fixture writes under.
+     *
+     * MEASURED, not assumed: extracted from the account ids this file
+     * actually inserts. It was undeclared, and with foreign-key enforcement
+     * on (19 constraints) every row was refused at the DATABASE rather than
+     * at the code under test — the test failed on its own fixture.
+     *
+     * Declared HERE rather than by relaxing seedIngestTenant(): that helper
+     * contracts that each test declares the tenants it means to use, so a
+     * test writing under an unplanted id fails LOUDLY. These were failing
+     * loudly, which is the mechanism working. A blanket auto-seed would also
+     * make the orphan-refusal tests unable to plant an orphan.
+     */
+    protected function ingestTenantIds(): array
+    {
+        return [8, 7, 9, 10];
+    }
+
     private const ACCOUNT = 7;
 
     private Teleframe $teleframe;

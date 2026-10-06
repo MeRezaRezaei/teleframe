@@ -115,6 +115,7 @@ use RuntimeException;
  */
 final class CluedFactIsObservableTest extends IngestTestCase
 {
+
     private const ACCOUNT = 42;
 
     /**
