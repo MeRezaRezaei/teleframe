@@ -21,6 +21,39 @@ final class EloquentStoreIndexTest extends TestbenchTestCase
 {
     private EloquentStoreIndex $index;
 
+    /**
+     * The tenant these fixtures write under: [2].
+     *
+     * MEASURED, not assumed: the only account_id literal in this file.
+     *
+     * This class opts into foreign-key enforcement itself
+     * ('foreign_key_constraints' => true) and every mirror table carries
+     * account_id -> telegram_accounts, so each insert was refused AT THE
+     * DATABASE:
+     *
+     *   SQLSTATE[23000]: 19 FOREIGN KEY constraint failed
+     *   insert into "tf_users" ("account_id", "id", "constructor") values (42, 101, user)
+     *
+     * It cannot extend IngestTestCase (Orchestra TestbenchTestCase, and the
+     * mirror surface is migrated per-test here), so it plants its own tenant
+     * in setUp(). Synthetic values only — no session string, no access hash.
+     */
+    protected function seedTenantRow(): void
+    {
+        foreach ([1, 2, 3, 5, 7] as $id) {
+            if (DB::table('telegram_accounts')->where('user_id', $id)->exists()) {
+                continue;
+            }
+
+            DB::table('telegram_accounts')->insert([
+                'user_id' => $id,
+                'label'  => 'laravel-fixture-'.$id,
+                'type'   => 'user',
+                'dc_id'  => 2,
+            ]);
+        }
+    }
+
     protected function getApplicationBasePath()
     {
         return dirname(__DIR__, 3);
@@ -50,6 +83,7 @@ final class EloquentStoreIndexTest extends TestbenchTestCase
             '--realpath' => true,
             '--path' => UpdateIngestor::migrationPaths(),
         ])->assertExitCode(0);
+        $this->seedTenantRow();
         $this->index = new EloquentStoreIndex;
     }
 
