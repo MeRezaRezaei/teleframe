@@ -24,10 +24,17 @@ use PHPUnit\Framework\TestCase;
  * Wave 9 (data-core slice, 2026-09-24): the declaration-driven passes
  * (Validator|Request|EventGenerator) join the pipeline — Validators/,
  * Requests/, Events/ land in src/Schema/Generated and the manifest counts
- * gain validators/requests/events. COMMITTED_MANIFEST_SHA256 below moves
- * ONLY when the wave gate re-runs regen and commits the real produced
- * manifest; until then the pin/dirs/counts assertions fail loudly by
- * design (plan §7 — never fake or disable them).
+ * gain validators/requests/events.
+ *
+ * Lane REGEN-SAFE (2026-10-06): the Models pass is now driven by the
+ * measured MirrorShape, so regeneration reproduces the FULL mirror layer —
+ * 265 models, 422 relations — instead of the 12-anchor scheme projection it
+ * used to emit over a 265-file tree. Three consequences visible here:
+ * the models band moves 5..50 → 200..300 (the pre-existing 50 ceiling was
+ * ALREADY red against the committed 265), the manifest records
+ * counts.models / model_relations / mirror_tables, and the pin moves.
+ * `0 tables` / `0 fks` keep their post-purge meaning (nothing derived from
+ * the TL scheme); the mirror's numbers live under their own keys.
  */
 final class RegenerationGoldenTest extends TestCase
 {
@@ -35,8 +42,15 @@ final class RegenerationGoldenTest extends TestCase
 
     private const MANIFEST = self::PACKAGE_ROOT.'/src/Schema/Generated/schema-manifest.json';
 
-    /** sha256 of the committed generated/schema-manifest.json (full-run pin). */
-    private const COMMITTED_MANIFEST_SHA256 = 'fcb5007d75641e3c96fd03fa5eef797359287827b3a5b226ff32e5373feddb7f';
+    /** sha256 of the committed generated/schema-manifest.json (full-run pin).
+     *
+     *  Moved 2026-10-06 (lane REGEN-SAFE): the manifest now records the
+     *  mirror layer's own population — `counts.models` / `counts.model_relations`
+     *  / `counts.mirror_tables` — so the file states what the Models tree is
+     *  instead of leaving it inferable only by counting files. The previous
+     *  pin predates the mirror shape being wired into `teleframe:regenerate`,
+     *  when the Models pass emitted the scheme-only 12-file projection. */
+    private const COMMITTED_MANIFEST_SHA256 = '08978fa5ef094b38b2788907c8cf16841752dffe31e955d9d415f5286bcc2cfe';
 
     public function test_committed_manifest_exists_and_pins_layer_227(): void
     {
@@ -83,8 +97,8 @@ final class RegenerationGoldenTest extends TestCase
         $requests = self::phpFiles(self::PACKAGE_ROOT.'/src/Schema/Generated/Requests');
         $events = self::phpFiles(self::PACKAGE_ROOT.'/src/Schema/Generated/Events');
 
-        self::assertGreaterThan(5, count($models), 'models lower bound (Tl* legacy)');
-        self::assertLessThan(50, count($models), 'models upper bound');
+        self::assertGreaterThan(200, count($models), 'models lower bound (one per mirror table)');
+        self::assertLessThan(300, count($models), 'models upper bound (one per mirror table)');
         self::assertGreaterThan(2800, count($dtos), 'dtos lower bound');
         self::assertLessThan(3400, count($dtos), 'dtos upper bound');
         self::assertGreaterThan(5, count($factories), 'factories lower bound (Tl* legacy)');

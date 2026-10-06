@@ -9,8 +9,10 @@ use MeRezaRezaei\Teleframe\DataCore\Declaration\DataDeclaration;
 use MeRezaRezaei\Teleframe\DataCore\Declaration\DeclarationRegistry;
 use MeRezaRezaei\Teleframe\DataCore\Declarations\TlMirrorDeclarationFactory;
 use MeRezaRezaei\Teleframe\Schema\Generator\Model\TlScheme;
+use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorShape;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
+use RuntimeException;
 
 /**
  * Regeneration engine (spec §7): loads the metamodel from teleframe's
@@ -68,7 +70,63 @@ final class SchemaRegenerator
     }
 
     /**
-     * @return array{counts: array{types:int,constructors:int,methods:int,files:int,tables:int,fks:int,validators:int,requests:int,events:int}, manifest: array, ship?: array{namespaces:list<string>,count:int,dir:string,left:list<string>}}
+     * Mirror-shape artifact path. Overridable so a caller (or a test proving
+     * the refusal path) can point at a different measurement; null means the
+     * committed artifact.
+     */
+    private ?string $mirrorShapePath = null;
+
+    /** @param string|null $path null = the committed artifact */
+    public function mirrorShapePath(?string $path): self
+    {
+        $this->mirrorShapePath = $path;
+
+        return $this;
+    }
+
+    /**
+     * The reflected shape of the shipped DDL, or a refusal.
+     *
+     * `artisan teleframe:regenerate` cannot be the thing that boots MySQL to
+     * measure the shape (the dial is 55 migrations and ~100s against a live
+     * server), so it reads back the artifact `bin/generate-mirror-shape.php`
+     * measured. That makes the artifact a HARD PRECONDITION rather than an
+     * optional input: without it there is no producer for the mirror model
+     * layer, and the run would otherwise wipe the tree and emit only the
+     * scheme-only anchor projection — a silent loss of 253 files.
+     *
+     * So this throws rather than degrades. `--force` does not bypass it:
+     * force means "I accept the constructor-count drift", not "delete files
+     * whose producer I could not run".
+     */
+    private function mirrorShape(): MirrorShape
+    {
+        $path = $this->mirrorShapePath ?? MirrorShape::artifactPath();
+        if (! is_file($path)) {
+            throw new TlRegenerateException(sprintf(
+                'refusing to regenerate: the mirror shape artifact is missing (%s).'
+                .' The mirror model layer is generated FROM it, and without it this run'
+                .' would delete %s and emit only the scheme-only anchor projection.'
+                .' Produce it with: php bin/generate-mirror-shape.php --write-models',
+                $path,
+                'src/Schema/Generated/Models',
+            ));
+        }
+
+        try {
+            return MirrorShape::load($path);
+        } catch (RuntimeException $e) {
+            throw new TlRegenerateException(sprintf(
+                'refusing to regenerate: the mirror shape artifact at %s is unreadable or has no `tables` object (%s).'
+                .' Produce it with: php bin/generate-mirror-shape.php --write-models',
+                $path,
+                $e->getMessage(),
+            ), 0, $e);
+        }
+    }
+
+    /**
+     * @return array{counts: array{types:int,constructors:int,methods:int,files:int,tables:int,fks:int,validators:int,requests:int,events:int,models:int,model_relations:int,mirror_tables:int}, manifest: array, ship?: array{namespaces:list<string>,count:int,dir:string,left:list<string>}}
      */
     public function regenerate(string $schemasDir, string $outputDir): array
     {
@@ -97,29 +155,50 @@ final class SchemaRegenerator
 
         $this->gate($combined, $outputDir);
 
+        // The mirror model layer is generated from the REFLECTED shape of the
+        // shipped DDL, not from the TL scheme. The scheme carries no columns
+        // and no foreign keys, so a Models pass constructed without this emits
+        // only the scheme-only anchor projection (12 files, 0 relations) over a
+        // tree that holds one model per mirror table — which is precisely how
+        // a regeneration used to delete 253 models and report success.
+        //
+        // Refuses (not degrades) when the artifact is unavailable, so the
+        // wipe below is unreachable without a producer for what it wipes.
+        $shape = $this->mirrorShape();
+
         // N-pass pipeline (data-core plan §3): the extension hook is exactly
         // this list — pass class => target dir under src/Schema/Generated/.
         // The declaration-driven emitters (Validator|Request|EventGenerator)
         // receive the merged DeclarationRegistry in their constructor and dial
         // their own emission surface; the legacy generators take no args and
-        // keep their existing generate(TlScheme) contract.
+        // keep their existing generate(TlScheme) contract. ModelGenerator is
+        // the one pass that takes the MirrorShape instead.
         $registry = $this->declarations($combined);
+
+        $buckets['Models'] = (new ModelGenerator($shape))->generate($combined);
 
         /** @var list<array{0:class-string,1:string,2?:DeclarationRegistry}> $passes */
         $passes = [
-            [ModelGenerator::class, 'Models'],
             [DtoGenerator::class, 'Data'],
             [FactoryGenerator::class, 'Factories'],
             [ValidatorGenerator::class, 'Validators', $registry],
             [RequestGenerator::class, 'Requests', $registry],
             [EventGenerator::class, 'Events', $registry],
         ];
-        $buckets = [];
         foreach ($passes as $pass) {
             $class = $pass[0];
             $generator = isset($pass[2]) ? new $class($pass[2]) : new $class;
             $buckets[$pass[1]] = $generator->generate($combined);
         }
+        ksort($buckets);
+
+        $mirrorTables = count($shape->tableNames());
+        $modelRelations = self::countRelations($buckets['Models']);
+
+        // The coverage gate, BEFORE the wipe. See gateMirrorCoverage() for the
+        // population it compares and why a constructor count cannot stand in
+        // for it.
+        $this->gateMirrorCoverage($shape, $buckets['Models'], $modelRelations, $outputDir);
 
         $this->wipe($outputDir);
         foreach ($buckets as $dir => $files) {
@@ -131,6 +210,13 @@ final class SchemaRegenerator
         $counts['validators'] = count($buckets['Validators']);
         $counts['requests'] = count($buckets['Requests']);
         $counts['events'] = count($buckets['Events']);
+        // The mirror layer's own population, recorded so the manifest states
+        // what the Models tree is rather than leaving it inferable only from a
+        // file count. `tables`/`fks` keep their post-purge meaning (nothing
+        // derived from the scheme); these three are the measured ones.
+        $counts['models'] = count($buckets['Models']);
+        $counts['model_relations'] = $modelRelations;
+        $counts['mirror_tables'] = $mirrorTables;
 
         $manifest = Manifest::build(
             $combined->layer,
@@ -389,6 +475,133 @@ final class SchemaRegenerator
                 self::MAX_CTOR_DRIFT_RATIO * 100,
                 $prevCtors,
                 $now,
+            ));
+        }
+    }
+
+    /**
+     * Relation count over an emitted Models bucket, measured the same way
+     * `bin/generate-mirror-shape.php` measures it: a relation is a body line
+     * beginning `return $this->hasMany(`, `hasOne(` or `belongsTo(`.
+     *
+     * @param  array<string,string>  $models
+     */
+    private static function countRelations(array $models): int
+    {
+        $relations = 0;
+        foreach ($models as $content) {
+            foreach (explode("\n", $content) as $line) {
+                $trimmed = ltrim($line);
+                if (str_starts_with($trimmed, 'return $this->hasMany(')
+                    || str_starts_with($trimmed, 'return $this->hasOne(')
+                    || str_starts_with($trimmed, 'return $this->belongsTo(')
+                ) {
+                    $relations++;
+                }
+            }
+        }
+
+        return $relations;
+    }
+
+    /**
+     * THE POPULATION THIS GATE COMPARES, stated so nobody has to guess:
+     *
+     *   A. the mirror tables in the measured shape  (`MirrorShape::tableNames()`)
+     *   B. the model files this run is about to write (`count($models)`)
+     *   C. the model files currently on disk in the output tree
+     *      (`glob(<out>/src/Schema/Generated/Models/*.php)`)
+     *
+     * A is the AUTHORITY: the generator's own docblock states the table→class
+     * map is a bijection onto the reflected table names, so A and B must be
+     * EQUAL — not merely close, not within a drift band. Any shortfall means
+     * the Models pass was not driven by the shape, which is the defect this
+     * gate exists to catch.
+     *
+     * WHY A CONSTRUCTOR COUNT CANNOT STAND IN. The pre-existing gate compares
+     * TL constructor counts against the previous manifest, ±30%. That
+     * population is unaffected by the mirror layer: the mirror is measured
+     * from executed DDL, not from the scheme, so a run that wiped 253 mirror
+     * models and rewrote 12 anchors changed the constructor count by ZERO and
+     * sailed through the gate. A gate that cannot tell 265 mirror tables from
+     * 11 anchors is not a gate.
+     *
+     * WHAT MAKES IT REFUSE (any one of these):
+     *
+     *   1. `B < A` — the run cannot reproduce the mirror layer. Today B is 12
+     *      and A is 265: exactly the landmine. Refuses.
+     *   2. `C > B` — the tree on disk holds MORE model files than this run
+     *      emits, so the wipe would DELETE files nothing recreates. This is
+     *      the check that makes the refusal hold even if the shape is
+     *      deliberately narrowed: 265 on disk vs 11 emitted refuses. Refuses
+     *      regardless of `--force`, because force means "I accept the
+     *      constructor-count drift", not "delete files whose producer did not
+     *      run".
+     *   3. `A > 0 && relations === 0` — a shape that declares in-layer foreign
+     *      keys must yield relations. The anchor-only projection declares none,
+     *      which is how coverage collapsed to 0 relations without an error.
+     *
+     * A DEGENERATE SHAPE is the fourth refusal: an artifact that parses but
+     * measures zero tables would satisfy `B == A == 0` and let the wipe
+     * proceed with an empty Models bucket. Zero tables is never a legitimate
+     * measurement of a 265-table dial.
+     *
+     * @param  array<string,string>  $models
+     */
+    private function gateMirrorCoverage(MirrorShape $shape, array $models, int $relations, string $outputDir): void
+    {
+        $mirrorTables = count($shape->tableNames());
+        $emitted = count($models);
+        $modelDir = $outputDir.'/src/Schema/Generated/Models';
+        $onDisk = count(glob($modelDir.'/*.php') ?: []);
+
+        if ($mirrorTables === 0) {
+            throw new TlRegenerateException(
+                'refusing to regenerate: the mirror shape measures 0 tables.'
+                .' A degenerate shape would pass an equality check against an empty'
+                .' Models bucket and let the wipe delete the model layer.'
+                .' Re-measure with: php bin/generate-mirror-shape.php --write-models'
+            );
+        }
+
+        if ($emitted < $mirrorTables) {
+            throw new TlRegenerateException(sprintf(
+                'refusing to wipe: the Models pass emitted %d model file(s) for %d mirror table(s).'
+                .' The table→class map is a bijection onto the reflected tables, so this is a shortfall of %d.'
+                .' Wiping now would delete model files this run cannot reproduce.'
+                .' Produce the artifact with: php bin/generate-mirror-shape.php --write-models',
+                $emitted,
+                $mirrorTables,
+                $mirrorTables - $emitted,
+            ));
+        }
+
+        if ($onDisk > $emitted) {
+            throw new TlRegenerateException(sprintf(
+                'refusing to wipe: src/Schema/Generated/Models holds %d model file(s) but this run emits only %d.'
+                .' Wiping would delete %d file(s) that nothing in this run recreates.'
+                .' Re-measure the artifact with: php bin/generate-mirror-shape.php --write-models',
+                $onDisk,
+                $emitted,
+                $onDisk - $emitted,
+            ));
+        }
+
+        $inLayer = 0;
+        foreach ($shape->tableNames() as $table) {
+            foreach ($shape->foreignKeys($table) as $fk) {
+                if ($shape->has($fk['to_table'])) {
+                    $inLayer++;
+                }
+            }
+        }
+
+        if ($inLayer > 0 && $relations === 0) {
+            throw new TlRegenerateException(sprintf(
+                'refusing to wipe: the shape declares %d in-layer foreign key(s) but the Models pass emitted 0 relations.'
+                .' Relations come only from declared constraints, so a 0 here means the Models pass'
+                .' was not driven by the shape.',
+                $inLayer,
             ));
         }
     }
