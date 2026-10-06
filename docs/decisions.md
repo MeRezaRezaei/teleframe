@@ -274,3 +274,49 @@ This is not caution, it is a measured scar: a name-prefix match produced a **fal
 
 ### What "done" means for this
 Not "models exist". It is: **every foreign key reachable through a declared relation**, proven **behaviourally** — an update ingested through the production path and read back through Eloquent, with the chain validating each other (row → parent → parent's parent → a child of the row), and an orphan **not** readable through the graph. A declared-but-broken relation returns null and is indistinguishable from an absent one, so source inspection alone cannot close this.
+
+## D-026 — CROSS-TENANT DATA LEAK in `TfMessage::entities()`: the relation constrains 3 of a 4-leg FK
+
+**Date:** 2026-10-05 · **Found by:** lane `ELOC-REACH`, in the behavioural read-back test · **Severity: high — data disclosure between tenants** · **NOT FIXED, reported**
+
+### The defect, verified at the source
+```php
+// src/Teleframe/Mirror/Models/TfMessage.php:136-139
+public function entities(): HasMany
+{
+    return $this->pinPeerScope($this->hasMany(TfMessageEntity::class, 'id', 'id'));
+}
+
+// src/Teleframe/Mirror/Models/ResolvesMessagePeerScope.php:98-104
+private function pinPeerScope(HasOneOrMany $relation): HasOneOrMany
+{
+    $relation->where('peer_type', $this->peer_type);
+    $relation->where('peer_id', $this->peer_id);
+
+    return $relation;
+}
+```
+
+The declared foreign key on `tf_message_entities` is **four columns**: `(account_id, peer_type, peer_id, id)`. The relation constrains **three**: `id`, then `peer_type`, `peer_id`. **`account_id` is never added.**
+
+`AccountScoped::forAccount()` scopes the **root query only**. A relation re-queries from the parent's key, and that key carries **no tenant leg** — so the tenant boundary is silently absent from every message-scoped relation built through `pinPeerScope`.
+
+### Why it leaks, concretely
+A Telegram message id is unique **per peer**, not globally. Two accounts legitimately hold the same `(peer_type, peer_id, id)`. The relation's three-leg predicate therefore matches across tenants. `ELOC-REACH` demonstrated it: **a message under tenant 7 returned 3 entity rows belonging to tenant 8.**
+
+`tests/Schema/AccountIsolationTest.php` does not cover this, and no gate could have: **every gate written before today tests the DDL, never the Eloquent**, and the DDL is correct here — the constraint genuinely exists. Only *traversing* the relation exposes it.
+
+### Why it matters against the operator's criterion
+> *"integrity of data in database means everything here since we are dealing with another live server doing things"*
+
+This is the direct violation of that sentence. The mirror is multi-tenant by construction — 265 tenant foreign keys onto `telegram_accounts.user_id` — and this relation hands one tenant another's message entities.
+
+### The rule this establishes
+**A relation must constrain every leg of the foreign key it stands for, including the tenant.** Pinning "the peer legs" is not sufficient, because the peer legs do not include the tenant. Where a child is keyed `(account_id, …)` and the parent's local key is not itself tenant-unique, the relation **must** carry `account_id`.
+
+Corollary: **`pinPeerScope` is the wrong abstraction name and the wrong contract.** It pins exactly two of the legs that matter and silently drops the one that enforces isolation. Anything routed through it is suspect until measured.
+
+### How it was found, which is the transferable part
+Not by reading the relation. By a test that **ingested real rows for two tenants and then traversed the relation**. A declared-but-broken relation returns rows rather than null, so it is indistinguishable from a working one under any assertion short of actually reading it — and this one returned **the wrong tenant's data**, which only a cross-tenant fixture can reveal.
+
+**A relation gate that seeds one tenant cannot find this class of bug at all.** Every relation fixture must seed **two tenants with colliding local keys**.
