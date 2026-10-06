@@ -39,21 +39,21 @@ final class Naming
      */
     private const TYPE_TO_DOMAIN = [
         // Core entities
-        'User'                  => 'users',
-        'Chat'                  => 'chats',
-        'Channel'               => 'channels',
-        'Message'               => 'messages',
-        'MessageService'        => 'messages',
-        'Dialog'                => 'dialogs',
-        'Document'              => 'documents',
-        'Photo'                 => 'photos',
-        'StickerSet'            => 'sticker_sets',
-        'StoryItem'             => 'stories',
-        'WallPaper'             => 'wallpapers',
-        'WallPaperSolid'        => 'wallpapers',
-        'ChannelParticipant'    => 'channel_participants',
+        'User' => 'users',
+        'Chat' => 'chats',
+        'Channel' => 'channels',
+        'Message' => 'messages',
+        'MessageService' => 'messages',
+        'Dialog' => 'dialogs',
+        'Document' => 'documents',
+        'Photo' => 'photos',
+        'StickerSet' => 'sticker_sets',
+        'StoryItem' => 'stories',
+        'WallPaper' => 'wallpapers',
+        'WallPaperSolid' => 'wallpapers',
+        'ChannelParticipant' => 'channel_participants',
         // Update namespace
-        'Update'                => 'updates',
+        'Update' => 'updates',
     ];
 
     /**
@@ -64,8 +64,8 @@ final class Naming
      * @var array<string, string>
      */
     private const NAMESPACE_TO_DOMAIN = [
-        'updates'   => 'updates',
-        'stories'   => 'stories',
+        'updates' => 'updates',
+        'stories' => 'stories',
     ];
 
     /**
@@ -78,6 +78,7 @@ final class Naming
         // Exact name match
         if (isset(self::TYPE_TO_DOMAIN[$tlType])) {
             $domain = self::TYPE_TO_DOMAIN[$tlType];
+
             return ['domain' => $domain, 'is_entity' => true];
         }
 
@@ -108,6 +109,7 @@ final class Naming
     public static function domainForType(string $tlType): ?string
     {
         $classification = self::classifyType($tlType);
+
         return $classification['domain'] ?? null;
     }
 
@@ -116,7 +118,7 @@ final class Naming
      */
     public static function domainTable(string $domain): string
     {
-        return 'tf_' . $domain;
+        return 'tf_'.$domain;
     }
 
     /**
@@ -127,7 +129,7 @@ final class Naming
      * @var array<string, string> ctor name => domain name (without tf_ prefix)
      */
     private const CTOR_DOMAIN_OVERRIDES = [
-        'channel'          => 'channels',
+        'channel' => 'channels',
         'channelForbidden' => 'channels',
     ];
 
@@ -141,6 +143,7 @@ final class Naming
     {
         if (isset(self::CTOR_DOMAIN_OVERRIDES[$ctorName])) {
             $domain = self::CTOR_DOMAIN_OVERRIDES[$ctorName];
+
             return ['domain' => $domain, 'is_entity' => true];
         }
 
@@ -155,19 +158,37 @@ final class Naming
      * @var array<string, string>
      */
     private const DOMAIN_MODEL_NAMES = [
-        'users'                => 'User',
-        'chats'                => 'Chat',
-        'channels'             => 'Channel',
-        'messages'             => 'Message',
-        'dialogs'              => 'Dialog',
-        'updates'              => 'Update',
-        'documents'            => 'Document',
-        'photos'               => 'Photo',
-        'sticker_sets'         => 'StickerSet',
-        'stories'              => 'Story',
-        'wallpapers'           => 'Wallpaper',
+        'users' => 'User',
+        'chats' => 'Chat',
+        'channels' => 'Channel',
+        'messages' => 'Message',
+        'dialogs' => 'Dialog',
+        'updates' => 'Update',
+        'documents' => 'Document',
+        'photos' => 'Photo',
+        'sticker_sets' => 'StickerSet',
+        'stories' => 'Story',
+        'wallpapers' => 'Wallpaper',
         'channel_participants' => 'ChannelParticipant',
     ];
+
+    /**
+     * The domains that own a generated anchor model, in ksort order.
+     *
+     * Exposed so a consumer that must decide whether a table is an anchor
+     * reads THIS map rather than keeping its own list of domain names. A
+     * second list would be a second copy of the rule, and it would drift the
+     * moment a domain is added here.
+     *
+     * @return list<string>
+     */
+    public static function domainModelNames(): array
+    {
+        $domains = array_keys(self::DOMAIN_MODEL_NAMES);
+        sort($domains);
+
+        return $domains;
+    }
 
     /**
      * Model class name for a domain: 'users' → 'TlUser', 'messages' → 'TlMessage'.
@@ -175,7 +196,7 @@ final class Naming
     public static function domainModel(string $domain): string
     {
         if (isset(self::DOMAIN_MODEL_NAMES[$domain])) {
-            return 'Tl' . self::DOMAIN_MODEL_NAMES[$domain];
+            return 'Tl'.self::DOMAIN_MODEL_NAMES[$domain];
         }
 
         // Fallback for unknown domains: strip one trailing 's', StudlyCase.
@@ -184,7 +205,8 @@ final class Naming
             static fn (string $s): string => ucfirst($s),
             explode('_', $singular),
         ));
-        return 'Tl' . $studly;
+
+        return 'Tl'.$studly;
     }
 
     /**
@@ -192,7 +214,7 @@ final class Naming
      */
     public static function domainModelFqcn(string $domain): string
     {
-        return 'MeRezaRezaei\\Teleframe\\Schema\\Generated\\Models\\' . self::domainModel($domain);
+        return 'MeRezaRezaei\\Teleframe\\Schema\\Generated\\Models\\'.self::domainModel($domain);
     }
 
     /**
@@ -200,7 +222,7 @@ final class Naming
      */
     public static function model(string $tlType): string
     {
-        return 'Tl' . self::pascal($tlType);
+        return 'Tl'.self::pascal($tlType);
     }
 
     // ── Per-constructor naming (legacy, used by old generators) ──────
@@ -214,7 +236,8 @@ final class Naming
         $typeSnake = self::snake($tlType);
         $ctorName = self::stripTypePrefix($tlType, $ctorName);
         $ctorSnake = self::snake($ctorName);
-        return 'tl_' . $typeSnake . '_' . $ctorSnake;
+
+        return 'tl_'.$typeSnake.'_'.$ctorSnake;
     }
 
     /**
@@ -222,7 +245,7 @@ final class Naming
      */
     public static function childTable(string $parentTable, string $column): string
     {
-        return $parentTable . '__' . $column;
+        return $parentTable.'__'.$column;
     }
 
     /**
@@ -231,7 +254,8 @@ final class Naming
     public static function ctorModel(string $tlType, string $ctorName): string
     {
         $ctorName = self::stripTypePrefix($tlType, $ctorName);
-        return 'Tl' . self::pascal($tlType) . self::pascal($ctorName);
+
+        return 'Tl'.self::pascal($tlType).self::pascal($ctorName);
     }
 
     /**
@@ -240,7 +264,8 @@ final class Naming
     public static function dataClass(string $ctorName): string
     {
         $pascal = self::pascal($ctorName);
-        return str_contains($ctorName, '.') ? 'Tl' . $pascal . 'Data' : $pascal . 'Data';
+
+        return str_contains($ctorName, '.') ? 'Tl'.$pascal.'Data' : $pascal.'Data';
     }
 
     /**
@@ -248,7 +273,7 @@ final class Naming
      */
     public static function abstractDataClass(string $tlType): string
     {
-        return 'Tl' . self::pascal($tlType) . 'AbstractData';
+        return 'Tl'.self::pascal($tlType).'AbstractData';
     }
 
     /**
@@ -257,7 +282,8 @@ final class Naming
     public static function ctorDto(string $tlType, string $ctorName): string
     {
         $ctorName = self::stripTypePrefix($tlType, $ctorName);
-        return 'Tl' . self::pascal($tlType) . self::pascal($ctorName) . 'Data';
+
+        return 'Tl'.self::pascal($tlType).self::pascal($ctorName).'Data';
     }
 
     /**
@@ -273,6 +299,7 @@ final class Naming
                 return substr($ctorName, strlen($prefix));
             }
         }
+
         return $ctorName;
     }
 
@@ -282,7 +309,8 @@ final class Naming
     public static function column(string $param): string
     {
         $snake = self::snake($param);
-        return in_array($snake, self::RESERVED, true) ? 'tl_' . $snake : $snake;
+
+        return in_array($snake, self::RESERVED, true) ? 'tl_'.$snake : $snake;
     }
 
     /**
@@ -291,8 +319,9 @@ final class Naming
     public static function dbType(TlParam $p, bool $precision = false): string
     {
         if ($p->kind() === 'vector' || $p->kind() === 'generic') {
-            throw new \InvalidArgumentException('param "' . $p->name . '" is a vector/generic — use tl_data JSONB, not a column');
+            throw new \InvalidArgumentException('param "'.$p->name.'" is a vector/generic — use tl_data JSONB, not a column');
         }
+
         return match ($p->baseType()) {
             'int' => 'integer',
             'long' => 'bigint',
@@ -323,7 +352,8 @@ final class Naming
     }
 
     /**
-     * @param list<string> $names
+     * @param  list<string>  $names
+     *
      * @throws RuntimeException on duplicates
      */
     public static function assertUnique(array $names, string $kind): void
@@ -345,6 +375,7 @@ final class Naming
             static fn (string $s): string => strtolower(self::camelToSnake($s)),
             $parts,
         );
+
         return implode('_', $snaked);
     }
 
@@ -358,6 +389,7 @@ final class Naming
             }
             $out .= $ch;
         }
+
         return $out;
     }
 
@@ -366,6 +398,7 @@ final class Naming
     {
         $dotted = str_replace('_', '.', $dotted);
         $parts = explode('.', $dotted);
+
         return implode('', array_map(
             static fn (string $s): string => ucfirst($s),
             $parts,
