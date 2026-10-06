@@ -1128,7 +1128,37 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
     {
         $keys = [];
         foreach (glob(self::SHIP_DIR.'/*.php') ?: [] as $file) {
-            $body = (string) file_get_contents($file);
+            // COMMENTS ARE STRIPPED FIRST, and that is the whole point — the same
+            // defect class the sibling gate `MirrorCatalogShipsInMigrationsTest`
+            // carried, found and fixed on 2026-10-06 (commit 594d1c44). This gate
+            // had the IDENTICAL `strpos`-over-the-raw-body parser.
+            //
+            // `2026_10_04_000895_widen_tf_wallpapers_id_to_bigint.php` QUOTES the
+            // original create in its docblock:
+            //
+            //     line 163   Schema::create('tf_wallpapers', …)   $table->integer('id');
+            //     line 177   Schema::create('tf_wallpapers_settings', …)
+            //
+            // Parsing the raw file read those two PROSE LINES as creates. Because
+            // the loop assigns `$keys[$name] = …` and that file sorts AFTER
+            // 2026_09_29_000100_create_tf_mirror_gap_tables.php — which really does
+            // declare `$table->primary(['account_id', 'id'])` at its line 172 — the
+            // quoted line OVERWROTE the correct entry with a block containing no
+            // `primary([...])`. Both failures below were that one artefact:
+            //
+            //     test_every_catalog_table_ships_the_key_the_resolver_writes
+            //         {"tf_wallpapers":{"resolver":["account_id","id"],"shipped":[]}}
+            //     test_the_scope_awaiting_migration_set_is_exactly_the_measured_one
+            //         expected [] but got ['tf_wallpapers']
+            //
+            // Both read as a real fidelity gap — a shipped mirror table missing the
+            // primary key its resolver writes, the exact infidelity this project
+            // exists to prevent — and neither was true. The FALSE PASS is worse
+            // than the false failure: a migration that documents a table WITHOUT
+            // quoting its key would have passed here while that table genuinely had
+            // no primary key. A gate that reads prose cannot tell a documented table
+            // from a shipped one, so it must not read prose.
+            $body = $this->stripPhpComments((string) file_get_contents($file));
             $offset = 0;
             while (($start = strpos($body, "Schema::create('", $offset)) !== false) {
                 $start += strlen("Schema::create('");
@@ -1147,6 +1177,59 @@ final class MirrorResolverKeyMatchesShippedDdlTest extends TestCase
         }
 
         return $keys;
+    }
+
+    /**
+     * Remove `//`, `#` and `/* *\/` comments while preserving every offset.
+     *
+     * Offsets are preserved because the callers slice this string to delimit
+     * `Schema::create(…)` blocks; collapsing lines or changing length would move
+     * every boundary. Comments become equivalent runs of spaces and newlines
+     * instead, so the remaining text keeps its exact geometry.
+     */
+    private function stripPhpComments(string $source): string
+    {
+        $out = '';
+        $length = strlen($source);
+        $i = 0;
+
+        while ($i < $length) {
+            $two = substr($source, $i, 2);
+
+            // Line comment: consume to end of line, keep the newline itself.
+            if ($two === '//' || ($source[$i] ?? '') === '#') {
+                while ($i < $length && $source[$i] !== "\n") {
+                    $out .= ' ';
+                    $i++;
+                }
+
+                continue;
+            }
+
+            // Block comment: consume to the terminator, keeping every newline.
+            if ($two === '/*') {
+                $out .= '  ';
+                $i += 2;
+
+                while ($i < $length) {
+                    if (substr($source, $i, 2) === '*/') {
+                        $out .= '  ';
+                        $i += 2;
+                        break;
+                    }
+
+                    $out .= ($source[$i] === "\n") ? "\n" : ' ';
+                    $i++;
+                }
+
+                continue;
+            }
+
+            $out .= $source[$i];
+            $i++;
+        }
+
+        return $out;
     }
 
     /**

@@ -11,9 +11,15 @@ use PHPUnit\Framework\TestCase;
  * this repository's history and this repository's baseline.
  *
  * CredentialGuardTest pins behaviour in throwaway repos. This file pins the two
- * things that only exist here: that the real tree is clean, and that the two
- * receipted 2026-09-14 exposures are still printed on every run rather than
- * quietly absorbed by the baseline.
+ * things that only exist here: that the real tree is clean, and that every
+ * receipted exposure still on file is printed on every run rather than quietly
+ * absorbed by the baseline.
+ *
+ * The receipt set is NOT hardcoded to a count: the two SEC-1 verbatim blobs plus
+ * the synthetic over-long probe receipted in 4a182bc9. The assertion is
+ * set-equality between the baseline file and the guard's ACCEPTED lines, so an
+ * honest receipt can be added without rotting the suite while a silenced receipt
+ * — or a finding pardoned by anything other than the baseline — still fails.
  */
 final class RepositoryGuardTest extends TestCase
 {
@@ -74,12 +80,29 @@ final class RepositoryGuardTest extends TestCase
         self::assertStringContainsString('coverage:', $r['out'], 'the limits line is not optional');
     }
 
-    public function test_the_two_receipted_exposures_are_printed_on_every_run(): void
+    public function test_every_receipted_exposure_is_printed_on_every_run(): void
     {
         // .credential-guard-baseline exists because SEC-3 (revoke + purge) is
         // user-gated and still open. A baseline that silenced the finding
         // instead of printing it would be the exact defect this suite exists to
         // prevent, so it is asserted, not assumed.
+        //
+        // THE COUNT IS NOT HARDCODED, and that is the correction. This used to
+        // assert `assertCount(2, $entries, 'two blobs, as the SEC-1 audit
+        // recorded')`. Commit 4a182bc9 ("fix(guard): a synthetic 300-char probe
+        // string was tripping the credential guard") legitimately added a THIRD
+        // receipt — the over-long probe in tests/MySql, a documented FALSE
+        // POSITIVE — and did not update this pin. The suite went red on a
+        // baseline change that was correct.
+        //
+        // A hardcoded number cannot survive an honest receipt being added, and it
+        // should not: the property worth protecting is not "how many receipts are
+        // on file" but "the file and the guard's output agree in BOTH directions" —
+        // every receipt is printed (a silenced receipt is the regression), AND
+        // nothing is printed that is not receipted (a finding quietly pardoned by
+        // something other than the baseline is the same regression wearing a
+        // different hat). Equality of the two sets is strictly stronger than
+        // either half alone and cannot rot when an honest receipt is added.
         $baseline = dirname(__DIR__, 2).'/.credential-guard-baseline';
         self::assertFileExists($baseline);
 
@@ -94,7 +117,18 @@ final class RepositoryGuardTest extends TestCase
             array_map('trim', explode("\n", (string) file_get_contents($baseline))),
             static fn (string $l): bool => $l !== '' && ! str_starts_with($l, '#'),
         ));
-        self::assertCount(2, $entries, 'two blobs, as the SEC-1 audit recorded');
+
+        $printed = array_values(array_filter(
+            explode("\n", $r['out']),
+            static fn (string $l): bool => str_contains($l, 'ACCEPTED')
+        ));
+
+        self::assertNotSame([], $entries, 'the baseline must receipt something');
+        self::assertSame(
+            count($entries),
+            count($printed),
+            'every baseline receipt is printed AND nothing else claims ACCEPTED: '.count($entries).' receipt(s), '.count($printed).' ACCEPTED line(s)'
+        );
         foreach ($entries as $entry) {
             self::assertStringContainsString(substr(explode(' ', $entry)[0], 0, 12), $r['out'], 'each receipt names its blob');
         }
@@ -102,8 +136,8 @@ final class RepositoryGuardTest extends TestCase
 
     public function test_dropping_the_baseline_makes_this_repository_fail(): void
     {
-        // Proves the two ACCEPTED lines are load-bearing and not decoration:
-        // with the baseline refused, the guard is red on this repo.
+        // Proves the ACCEPTED lines are load-bearing and not decoration: with the
+        // baseline refused, the guard is red on this repo.
         $r = self::guard_run(['--history-baseline=none']);
 
         self::assertSame(1, $r['code'], 'history hits must fail when nothing is receipted');
