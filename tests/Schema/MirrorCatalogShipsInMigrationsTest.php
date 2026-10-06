@@ -332,7 +332,30 @@ final class MirrorCatalogShipsInMigrationsTest extends TestCase
     {
         $keys = [];
         foreach (glob(self::SHIP_DIR.'/*.php') ?: [] as $file) {
-            $body = (string) file_get_contents($file);
+            // COMMENTS ARE STRIPPED FIRST, and that is the whole point.
+            //
+            // `2026_10_04_000895_widen_tf_wallpapers_id_to_bigint.php` QUOTES the
+            // original create in its docblock:
+            //
+            //     line 163   Schema::create('tf_wallpapers', …)   $table->integer('id');
+            //     line 177   Schema::create('tf_wallpapers_settings', …)
+            //
+            // Parsing the raw file treated those two PROSE LINES as creates. Because
+            // the loop assigns `$keys[$name] = …` and this file sorts AFTER the one
+            // that really creates the table, the quoted line OVERWROTE the correct
+            // entry with a block that contains no `primary([...])`. The gate then
+            // reported:
+            //
+            //     {"tf_wallpapers":{"expected":["account_id","id"],"shipped":[]}}
+            //
+            // which reads as a real fidelity gap — a shipped table missing the key
+            // its resolver writes — and is entirely a parsing artefact.
+            //
+            // The failure mode is worse than the false positive it produced: a
+            // migration that documents a table WITHOUT quoting its key would have
+            // passed here while that table genuinely had no primary key. A gate that
+            // reads prose cannot tell those two apart, so it must not read prose.
+            $body = $this->stripPhpComments((string) file_get_contents($file));
             $offset = 0;
             while (($start = strpos($body, "Schema::create('", $offset)) !== false) {
                 $start += strlen("Schema::create('");
@@ -351,6 +374,59 @@ final class MirrorCatalogShipsInMigrationsTest extends TestCase
         }
 
         return $keys;
+    }
+
+    /**
+     * Remove `//`, `#` and `/* *\/` comments while preserving every offset.
+     *
+     * Offsets are preserved because the callers slice this string to delimit
+     * `Schema::create(…)` blocks; collapsing lines or changing length would move
+     * every boundary. Comments become equivalent runs of spaces and newlines
+     * instead, so the remaining text keeps its exact geometry.
+     */
+    private function stripPhpComments(string $source): string
+    {
+        $out = '';
+        $length = strlen($source);
+        $i = 0;
+
+        while ($i < $length) {
+            $two = substr($source, $i, 2);
+
+            // Line comment: consume to end of line, keep the newline itself.
+            if ($two === '//' || ($source[$i] ?? '') === '#') {
+                while ($i < $length && $source[$i] !== "\n") {
+                    $out .= ' ';
+                    $i++;
+                }
+
+                continue;
+            }
+
+            // Block comment: consume to the terminator, keeping every newline.
+            if ($two === '/*') {
+                $out .= '  ';
+                $i += 2;
+
+                while ($i < $length) {
+                    if (substr($source, $i, 2) === '*/') {
+                        $out .= '  ';
+                        $i += 2;
+                        break;
+                    }
+
+                    $out .= ($source[$i] === "\n") ? "\n" : ' ';
+                    $i++;
+                }
+
+                continue;
+            }
+
+            $out .= $source[$i];
+            $i++;
+        }
+
+        return $out;
     }
 
     /**
