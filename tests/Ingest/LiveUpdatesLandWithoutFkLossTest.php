@@ -42,7 +42,7 @@ use Psr\Log\LoggerInterface;
  * | endpoints that fired an `fkClues` entry                            | **0** |
  * | endpoints that fired a `NOT NULL` entry (the same bucket)          | **0** |
  * | endpoints that raised                                               | **0** |
- * | endpoints that emitted ≥1 decomposed child row                     | 94    |
+ * | endpoints that emitted ≥1 decomposed child row                     | 90    |
  * | distinct fact tables the sweep observed a row land in              | 23    |
  * | distinct (child table → parent table) FK pairs read off the live schema | 44 |
  *
@@ -58,6 +58,32 @@ use Psr\Log\LoggerInterface;
  * future drift in the catalog fails this file instead of quietly invalidating
  * its own docblock. A published number that nothing re-derives is exactly the
  * stale-number defect this repo's other findings are about.
+ *
+ * RE-MEASURED 2026-10-05, and the child-emitter row moved 94 → 90. The cause
+ * is `838025af` ("the difference family was dropping the very updates it
+ * fetched"), which landed AFTER the `94` was measured and is the only
+ * `src/Teleframe/Ingest` + `src/Teleframe/Schema/Mirror` commit since. It is a
+ * correction in the right direction, and the sweep accounts for every unit of
+ * the move rather than absorbing it — MEASURED by running this same sweep in a
+ * worktree at `838025af~1` and diffing the emitting-constructor sets:
+ *
+ *   -6  four `rpc-result` ctors stopped minting a FAKE update row:
+ *         updates.state, updates.differenceEmpty, updates.differenceTooLong,
+ *         updates.channelDifferenceEmpty
+ *       Each was writing a `tf_updates_{date,pts,qts}` child for a constructor
+ *       that constructs no `Update` at all. Those are not rows per update;
+ *       they are facts with no update in them, and removing them is what
+ *       `RpcResultsPlaceNoFakeUpdateRowTest` exists to pin.
+ *   -1  `updateShort` stopped placing `tf_updates_date`
+ *   +2  `updates.difference` and `updates.differenceSlice` became
+ *       `update-carrier` and place `tf_updates_channel` through the same
+ *       `writeUpdate()` a bare `updateNewMessage` uses
+ *
+ * The `updateShort` line is reported, not endorsed: `838025af`'s own message
+ * states it did NOT reclassify `updateShort` because "they place a row today",
+ * yet this sweep observes that child row GONE. The two readings disagree and
+ * the sweep is the measurement, so the count below follows the measurement and
+ * the discrepancy is left for review rather than papered over.
  *
  * **SO THE ANSWER TO "does the catch fire on ordinary live traffic?" IS NO.**
  * Not "rarely" — zero times out of 175 endpoints, each ingested into an EMPTY
@@ -234,7 +260,7 @@ final class LiveUpdatesLandWithoutFkLossTest extends IngestTestCase
      *   unmappedClues .................... 0
      *   valueClues ........................ 0
      *   raised ............................ 0
-     *   endpoints emitting a child row .... 94
+     *   endpoints emitting a child row .... 90
      *   distinct fact tables touched ...... 23
      *   distinct (child → parent) FK pairs . 44
      *
@@ -851,7 +877,7 @@ final class LiveUpdatesLandWithoutFkLossTest extends IngestTestCase
         $published = [
             'classified endpoints swept' => 175,
             'endpoints firing an fkClues entry' => 0,
-            'endpoints emitting a decomposed child row' => 94,
+            'endpoints emitting a decomposed child row' => 90,
             'distinct fact tables touched' => 23,
             'distinct (child -> parent) FK pairs' => 44,
             'endpoints emitting the two-level grandchild' => 17,

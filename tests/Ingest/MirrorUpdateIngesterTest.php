@@ -12,15 +12,16 @@ use MeRezaRezaei\Teleframe\Ingest\RoutingEventGateway;
 use MeRezaRezaei\Teleframe\Ingest\SelfOriginatedClassifier;
 use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
 use MeRezaRezaei\Teleframe\Ingest\UpdateRouter;
-use MeRezaRezaei\Teleframe\Laravel\SchemaArtifacts;
 use MeRezaRezaei\Teleframe\Laravel\Models\UpdateRoutingRule;
 use MeRezaRezaei\Teleframe\Laravel\Providers\TeleframeServiceProvider;
+use MeRezaRezaei\Teleframe\Laravel\SchemaArtifacts;
 use MeRezaRezaei\Teleframe\Mirror\Models\TfMessage;
 use MeRezaRezaei\Teleframe\Schema\Generator\TlParser;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorCatalog;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorFactDecomposer;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorFactWriter;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver;
+use MeRezaRezaei\Teleframe\Tests\Ingest\Concerns\RunsMigrations;
 use Orchestra\Testbench\TestCase as TestbenchTestCase;
 
 /**
@@ -32,6 +33,28 @@ use Orchestra\Testbench\TestCase as TestbenchTestCase;
  */
 final class MirrorUpdateIngesterTest extends TestbenchTestCase
 {
+    use RunsMigrations;
+
+    /**
+     * The tenants this fixture writes under.
+     *
+     * MEASURED: every account id written here is the literal 42 (the
+     * `hydrateMessage()` default and every `account_id` in the payloads and
+     * the routing rows). With foreign-key enforcement on, `tf_messages` and
+     * `tg_update_routing` both carry `account_id -> telegram_accounts`, so the
+     * write was refused at the DATABASE and the tests failed on their own
+     * fixture — the fact count came back 0.
+     *
+     * Declared HERE rather than by relaxing `seedIngestTenant()`: that helper
+     * contracts that each test declares the tenants it means to use, so a
+     * test writing under an unplanted id fails LOUDLY. A blanket auto-seed
+     * would also rob the orphan-refusal tests of their ability to plant one.
+     */
+    protected function ingestTenantIds(): array
+    {
+        return [42];
+    }
+
     private array $dispatched = [];
 
     private MirrorUpdateIngester $ingester;
@@ -121,6 +144,10 @@ final class MirrorUpdateIngesterTest extends TestbenchTestCase
             '--realpath' => true,
             '--path' => UpdateIngestor::migrationPaths(),
         ])->assertExitCode(0);
+
+        // AFTER the migration, never before: `telegram_accounts` is one of the
+        // migrated tables, so seeding first would insert into nothing.
+        $this->seedIngestTenant(...$this->ingestTenantIds());
     }
 
     private function hydrateMessage(): callable

@@ -10,6 +10,7 @@ use MeRezaRezaei\Teleframe\Ingest\PtsWatermark;
 use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
 use MeRezaRezaei\Teleframe\Laravel\Console\IngestGateCommand;
 use MeRezaRezaei\Teleframe\Laravel\Providers\TeleframeServiceProvider;
+use MeRezaRezaei\Teleframe\Tests\Ingest\Concerns\RunsMigrations;
 use MeRezaRezaei\Teleframe\Tests\Support\ArrayRedis;
 use Orchestra\Testbench\TestCase as TestbenchTestCase;
 
@@ -22,6 +23,29 @@ use Orchestra\Testbench\TestCase as TestbenchTestCase;
  */
 final class IngestGateCommandTest extends TestbenchTestCase
 {
+    use RunsMigrations;
+
+    /**
+     * The tenants this fixture writes under.
+     *
+     * MEASURED: the gate runs for the literal account `'42'` (both
+     * `$this->artisan(...)` calls) and the fixture chunk writes `tf_messages`,
+     * `tf_chats`, `tf_users` and the `tf_ingest_clues` clue rows under that
+     * same account. With foreign-key enforcement on, every one of those tables
+     * carries `account_id -> telegram_accounts`, so the command blew up at the
+     * DATABASE (`SQLSTATE[23000] ... 19 FOREIGN KEY constraint failed`)
+     * instead of reporting on the surface it exists to gate.
+     *
+     * Declared HERE rather than by relaxing `seedIngestTenant()`: that helper
+     * contracts that each test declares the tenants it means to use, so a test
+     * writing under an unplanted id fails LOUDLY. A blanket auto-seed would
+     * also rob the orphan-refusal tests of their ability to plant an orphan.
+     */
+    protected function ingestTenantIds(): array
+    {
+        return [42];
+    }
+
     private ?ArrayRedis $redis = null;
 
     protected function getApplicationBasePath()
@@ -52,6 +76,10 @@ final class IngestGateCommandTest extends TestbenchTestCase
             '--realpath' => true,
             '--path' => UpdateIngestor::migrationPaths(),
         ])->assertExitCode(0);
+
+        // AFTER the migration, never before: `telegram_accounts` is one of the
+        // migrated tables, so seeding first would insert into nothing.
+        $this->seedIngestTenant(...$this->ingestTenantIds());
     }
 
     private function fixtureFetcher(): ChunkFetcher

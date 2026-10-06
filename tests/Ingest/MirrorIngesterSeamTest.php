@@ -12,6 +12,7 @@ use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
 use MeRezaRezaei\Teleframe\Ingest\UpdateRoutingCache;
 use MeRezaRezaei\Teleframe\Laravel\Console\DaemonCommand;
 use MeRezaRezaei\Teleframe\Laravel\Providers\TeleframeServiceProvider;
+use MeRezaRezaei\Teleframe\Tests\Ingest\Concerns\RunsMigrations;
 use MeRezaRezaei\Teleframe\Tests\Support\ArrayRedis;
 use Orchestra\Testbench\TestCase as TestbenchTestCase;
 
@@ -24,6 +25,28 @@ use Orchestra\Testbench\TestCase as TestbenchTestCase;
  */
 final class MirrorIngesterSeamTest extends TestbenchTestCase
 {
+    use RunsMigrations;
+
+    /**
+     * The tenants this fixture writes under.
+     *
+     * MEASURED: every account id written here is the literal 42 — the second
+     * argument to each `$ingester(...)` call and every `account_id` in the
+     * `tg_update_routing` rows. With foreign-key enforcement on, `tf_messages`
+     * and `tg_update_routing` both carry `account_id -> telegram_accounts`, so
+     * each write was refused at the DATABASE and these tests failed on their
+     * own fixture (0 rows where 1 was asserted).
+     *
+     * Declared HERE rather than by relaxing `seedIngestTenant()`: that helper
+     * contracts that each test declares the tenants it means to use, so a test
+     * writing under an unplanted id fails LOUDLY. A blanket auto-seed would
+     * also rob the orphan-refusal tests of their ability to plant an orphan.
+     */
+    protected function ingestTenantIds(): array
+    {
+        return [42];
+    }
+
     protected function getApplicationBasePath()
     {
         return dirname(__DIR__, 2);
@@ -52,6 +75,10 @@ final class MirrorIngesterSeamTest extends TestbenchTestCase
             '--realpath' => true,
             '--path' => UpdateIngestor::migrationPaths(),
         ])->assertExitCode(0);
+
+        // AFTER the migration, never before: `telegram_accounts` is one of the
+        // migrated tables, so seeding first would insert into nothing.
+        $this->seedIngestTenant(...$this->ingestTenantIds());
     }
 
     public function test_default_seam_ingests_into_the_mirror(): void
