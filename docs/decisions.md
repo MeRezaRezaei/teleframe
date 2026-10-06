@@ -320,3 +320,52 @@ Corollary: **`pinPeerScope` is the wrong abstraction name and the wrong contract
 Not by reading the relation. By a test that **ingested real rows for two tenants and then traversed the relation**. A declared-but-broken relation returns rows rather than null, so it is indistinguishable from a working one under any assertion short of actually reading it — and this one returned **the wrong tenant's data**, which only a cross-tenant fixture can reveal.
 
 **A relation gate that seeds one tenant cannot find this class of bug at all.** Every relation fixture must seed **two tenants with colliding local keys**.
+
+## D-027 — `AccountScope` is FAIL-OPEN by design: with no active context it returns every tenant's rows
+
+**Date:** 2026-10-05 · **Found by:** integrator, reading the scope while triaging D-026 · **Status: recorded, blast radius NOT yet measured**
+
+### The code, and its own docblock
+```php
+// src/Schema/Eloquent/AccountScope.php
+/**
+ * Global Eloquent scope that filters by `account_id` matching the
+ * current {@see AccountContext}.  When no context is active the scope
+ * is a no-op (returns all rows).
+ */
+public function apply(Builder $builder, Model $model): void
+{
+    $accountId = AccountContext::current();
+
+    if ($accountId !== null) {
+        $builder->where($model->qualifyColumn('account_id'), $accountId);
+    }
+}
+```
+
+and
+
+```php
+// src/Schema/Eloquent/AccountContext.php
+return $instance->current ?? self::configDefault();
+```
+
+So the tenant boundary is **opt-in**: it exists only while something has set an `AccountContext`. If nothing has — a controller that forgot, a console command, a queue worker, a test — the scope applies **no constraint at all** and the query returns **every tenant's rows**. `AccountScoped::forAccount()` reinforces the shape: it calls `withoutGlobalScope(AccountScope::class)` and adds its own predicate, and a separate wrapper exists whose stated purpose is to "see all accounts".
+
+### Why this is more consequential than D-026
+D-026 leaks across tenants **through a relation even when a context is active**. This one leaks **across tenants on the root query when no context is active** — which is the far more common path, and the one no existing gate can see: a test that sets a context is testing the *scoped* case by construction. `AccountIsolationTest` covers `AccountContext::set(42)` and `reset()`; it cannot cover "a caller never set one", because that caller's behaviour is indistinguishable from an intentional administrative read.
+
+The mirror is multi-tenant by construction — **265 tenant foreign keys** onto `telegram_accounts.user_id` — so the DDL's isolation guarantee is only as good as this runtime scope. A schema that refuses cross-tenant inserts, behind an ORM that silently returns cross-tenant rows, has not achieved the integrity the operator asked for:
+> *"integrity of data in database means everything here since we are dealing with another live server doing things"*
+
+### The decision, and it is NOT "flip it and hope"
+Fail-closed is the correct default — **but only if nothing legitimately depends on the open case**, and that has not been measured. Flipping it blind would break every administrative path: backfill, the ingest gate, exports, migrations, and the console commands that are *supposed* to see all accounts.
+
+So the shape of the fix is fixed now, and the measurement decides the sequencing:
+1. **Measure the blast radius first** — every call site that queries an `AccountScoped` model with no active context. Until that number exists, this is a *suspected* defect, not a confirmed one, and the decision record must not pretend otherwise.
+2. **Fail closed by default**, and make the cross-account read an **explicit, named opt-in** — which the codebase already has. The dangerous direction is a boundary that is silently off; the safe direction is one that is silently on.
+3. **Every legitimate administrative path must be found and made explicit**, not preserved by accident. A path that only works because isolation was off is a path whose behaviour nobody has ever stated.
+
+### What would make this wrong
+- If the package's contract is deliberately "an unbound context means an administrative console", then fail-open is a **documented, intended** property and the fix is not to flip it but to make the administrative path the only way to get it — plus a loud warning when a context-free query happens in a request rather than a console.
+- If a real consumer legitimately runs context-free per-request queries today, flipping it breaks them, and that break is worth surfacing loudly rather than papering over with a default that re-opens the hole.
