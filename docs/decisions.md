@@ -369,3 +369,31 @@ So the shape of the fix is fixed now, and the measurement decides the sequencing
 ### What would make this wrong
 - If the package's contract is deliberately "an unbound context means an administrative console", then fail-open is a **documented, intended** property and the fix is not to flip it but to make the administrative path the only way to get it — plus a loud warning when a context-free query happens in a request rather than a console.
 - If a real consumer legitimately runs context-free per-request queries today, flipping it breaks them, and that break is worth surfacing loudly rather than papering over with a default that re-opens the hole.
+
+### D-027 AMENDED — MEASURED. The scope is not "fail-open", it is a DEAD CONSTRAINT: zero producers in production.
+Lane `SCOPE-BLAST`, 2026-10-05. **The lane did not flip the scope, and that was correct.**
+
+```bash
+timeout -k 5 30 grep -rnE "AccountContext::(for|set)\(" src/     # → exit 1, ZERO producers
+```
+Every `AccountContext::for(` / `::set()` in the repository is inside **`tests/`**. `TeleframeServiceProvider.php:117` **binds** the singleton and never **sets** it, and `src/Laravel/Http/Middleware/` contains **zero** `AccountContext` references. So `AccountScope::apply()` contributes **no filtering to production at all** — it is not a boundary that fails open, it is a boundary that was routed around.
+
+**Proved by executed SQL, with a control half** (`AccountScopeFailOpenProofTest`, OK 11 tests / 38 assertions):
+- fail-open half → `select * from "scope_blast_anchors"` — **no `account_id` predicate at all**, `rows=3 tenants=[101,202]`, tenant B's row returned;
+- control half → `AccountContext::for(101, …)` → `where "…"."account_id" = ?`, `rows=2 tenants=[101]`;
+- default half → `config('teleframe.primary_account_id')=NULL` with the key genuinely **present** (`present=YES`, `bound=YES`), so the null comes from the shipped default, not absent config.
+
+**Blast radius, 38 call sites** (15 EXPLICIT-ADMIN survive · **19 LEGITIMATE-ADMINISTRATIVE would BREAK** · 3 LATENT-LEAK · 5 UNPROVEN). The lane flagged its own arithmetic: **15+19+3 = 37, not 38**, a residual it refused to force into the total. That honesty is why the number is usable.
+
+**Bucket C is not a fail-open leak.** All three sit on `TelegramAccount` / `TelegramApp`, the tenant registry, which carries **no `account_id`** and was never governed by this scope. `RelayTicketController.php:83` returns `dc_id` for the named account behind ticket possession; `AppsController.php:52` is deliberate with a written DB-UNIQUE rationale. **The mirror domain surface is not leaking**: `TgController` uses `forAccount()` at all four mirror sites, and `ConcernsScopesVault` is already fail-closed.
+
+**The worse second endpoint.** When `TELEFRAME_PRIMARY_ACCOUNT_ID` *is* set, `current()` silently pins **every read of every tenant to one account** — no error, and it looks like working multi-tenant code.
+
+**A global scope will NEVER cover all of it.** **45 ungoverned models** carry tenant rows without the trait — the `Model → TfMirrorModel → TfChildModel → MirrorChildModel` chain **boots nothing**, so governance is per-file — plus **~15 raw `DB::table`/`DB::query` bypasses**. Any future flip would leave those untouched by construction.
+
+### The verdict: sequence, do not flip
+**There is no working isolation to harden — only two bad endpoints and a dead constraint.** Flipping now breaks the 19 legitimate-administrative sites and the 5 unproven ones, and fixes **zero** mirror leaks. Required order:
+1. **Establish a context in production** — request middleware plus queue/daemon. Nothing sets one today, so a fail-closed flip returns zero rows nearly everywhere. Prerequisite #1.
+2. **Make trait engagement real.** Boot the trait on the child-model chain, and give the 45 ungoverned tables and ~15 raw query paths their own tenant discipline.
+3. **Only then** flip. And note `where($col, null)` compiles to `whereNull` and still names the column, so a `where($col, null)`-shaped flip is a **hard SQL error**, not a quiet empty — the flip must use a constant predicate or throw deliberately. `TfAccounts.php:21` (table `tf_accounts`, no `account_id`, zero consumers) needs handling regardless.
+4. `set()` is **never called anywhere in `src/`**, so the whole `for()`/`set()` API is unused in production — the seam was routed around rather than relied upon. That is the finding, not a detail.
