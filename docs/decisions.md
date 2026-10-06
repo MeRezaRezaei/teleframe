@@ -453,3 +453,40 @@ The tenant pin must exist in **both** model layers. The first copy is `src/Telef
 2. **It also claims the inverse side "passes the FULL composite column arrays."** All 211 `hasMany` pass **two scalar strings** — `tenantPair()` returns one pair. The claimed asymmetry does not exist.
 
 A generated document that repeats a false claim 682 times is worse than no document: it converts an unverified assumption into an apparent authority. Both are corrected at the generator, which is the only place a fix survives regeneration.
+
+## D-029 — `teleframe:regenerate` was deleting 253 models on every CI push, and the idempotence gate certified the mutilation
+
+**Date:** 2026-10-05 · **Lane:** `REGEN-SAFE` · **Fixed:** `76545272`
+
+### The defect, and why the green build hid it
+`SchemaRegenerator::wipe()` deleted `src/Schema/Generated/Models`, and the Models pass constructed `ModelGenerator` with **no `MirrorShape`** — so regeneration emitted the 11 anchors and nothing else. Before: **12 models, 0 relations**. After: **265 models, 422 relations**.
+
+The part that matters is not the command, it is the pipeline. `.gitlab-ci.yml:414` ran
+
+```yaml
+- php bin/regenerate            # no --out: IN-REPO, on every push
+```
+and `:419` then asserted the generated tree was clean.
+
+**So CI deleted all 265 models, regenerated 11 anchors, and reported the mutilated tree as idempotent.** The idempotence gate could not catch the deletion **because the deletion was the operation under test** — it compared a destroyed tree against itself and called that a pass. This is the third instance today of the same shape: a gate that is *green about the wrong population* (the 255 "unexplained" audit rows, the 184 tables judged with no key read, and now this).
+
+### The coverage gate compares three populations, and only one is authoritative
+| | population | rule |
+|---|---|---|
+| **A** | mirror tables in the measured shape (`MirrorShape::tableNames()`) | **the authority** |
+| **B** | model files about to be written | must **equal** A — the table→class map is a bijection |
+| **C** | model files currently on disk | refuse if **C > B** |
+
+Measured refusing values: `B=12, A=265` → refuses (shortfall 253 — the historical landmine); `C=265, B=3` → refuses; `A=0` → refuses; `A>0` with `0` relations → refuses. `--force` does **not** bypass the narrowing arm: force means "accept the constructor drift", **not** "delete files whose producer did not run".
+
+### The old ±30% gate could not work, and was deliberately not widened
+Constructor counts come from the **TL scheme**; the model layer comes from the **executed DDL**. Truncating the mirror therefore moved that number by **exactly zero**. A gate that cannot tell 265 from 11 is not a gate, and widening a constant would have hidden the defect rather than fixed it.
+
+### The rule this adds
+**A gate's population must be the one the property is actually about, and a destructive step must never be the thing a gate is verifying.** If a check runs the very operation whose damage it is meant to detect, the check is a rubber stamp. The idempotence assertion is now valid only because regeneration reproduces the tree byte-for-byte (`diff -rq` empty across 3397 files; two runs share hash `b8924e46`).
+
+### Named and still owed
+- `.gitlab-ci.yml:414` still runs a destructive in-repo step. Now harmless because regeneration is faithful, but a pipeline should not delete a tree to prove it can rebuild it — the two `--out` runs at `:411-412` already prove reproducibility without touching the repo.
+- `src/Schema/Generated/migrations` remains in the wipe list while `MigrationGenerator` has **zero callers**, so a hand-placed file there would be deleted and never recreated.
+- `tests/Concerns/RunsPostgresMigrations.php:200` still feeds that path.
+- `RegenerationGoldenTest` was **already red** before this change (a stale `assertLessThan(50)` against 265 on disk) — re-derived to a measured 200–300 band.
