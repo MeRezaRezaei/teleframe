@@ -1227,7 +1227,7 @@ final class EveryClassifiedEndpointIngestsOnMysqlTest extends MySqlTestCase
     }
 
     /** The over-long value for the truncation pair: MEASURED 300 characters into a `varchar(255)`. */
-    private const MYSQL_TRUNCATION_LABEL = 'teleframe truncation probe: this value is deliberately longer than the 255 character column so that a strict session refuses it with 1406 while a non strict session truncates it instead. It is synthetic filler, carries no secret, and exists only to be over long. still synthetic filler text.';
+    private const MYSQL_TRUNCATION_LABEL = 'teleframe truncation probe: this value is deliberately longer than the 255 character column so that a strict session refuses it with 1406 while a non strict session truncates it instead. It is synthetic filler, carries no secret, and exists only to be over long. still synthetic filler text. still sy';
 
     /**
      * Every classified endpoint grouped by the obligation it owes, so the sweep
