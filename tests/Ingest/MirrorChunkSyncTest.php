@@ -8,8 +8,8 @@ use Illuminate\Support\Facades\DB;
 use MeRezaRezaei\Teleframe\Ingest\ChunkFetcher;
 use MeRezaRezaei\Teleframe\Ingest\MirrorChunkSync;
 use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
-use MeRezaRezaei\Teleframe\Laravel\SchemaArtifacts;
 use MeRezaRezaei\Teleframe\Laravel\Providers\TeleframeServiceProvider;
+use MeRezaRezaei\Teleframe\Laravel\SchemaArtifacts;
 use MeRezaRezaei\Teleframe\Schema\Generator\TlParser;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorCatalog;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorChunkDecomposer;
@@ -110,6 +110,19 @@ final class MirrorChunkSyncTest extends TestbenchTestCase
     public function test_session_register_sync_ingests_the_big_update(): void
     {
         $this->migrateMirror();
+
+        // The tenant must EXIST before the chunk is synced. Every mirror table
+        // carries `account_id → telegram_accounts`, and foreign-key enforcement is
+        // on, so without this row every decomposed fact is refused and the report
+        // reads zero:
+        //   Failed asserting that 0 is identical to 3.
+        //
+        // This class extends TestbenchTestCase rather than IngestTestCase, so it
+        // does not inherit `seedIngestTenant()` and has to plant its own. Synthetic
+        // values only — no session string, no access hash.
+        DB::table('telegram_accounts')->insert([
+            'user_id' => 42, 'label' => 'mirror-chunk-sync-fixture', 'type' => 'user', 'dc_id' => 2,
+        ]);
 
         $report = $this->sync->sync(DB::connection(), 42, $this->fixtureFetcher());
 

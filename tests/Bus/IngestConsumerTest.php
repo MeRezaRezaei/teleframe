@@ -8,7 +8,6 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use LogicException;
 use MeRezaRezaei\Teleframe\Bus\IngestConsumer;
-use MeRezaRezaei\Teleframe\Bus\RedisConnectionContract;
 use MeRezaRezaei\Teleframe\Bus\RedisStreamSink;
 use MeRezaRezaei\Teleframe\Bus\RouteTable;
 use MeRezaRezaei\Teleframe\Bus\StreamSchema;
@@ -29,6 +28,35 @@ final class IngestConsumerTest extends IngestTestCase
     private const ACCOUNT = 7;
 
     private const USER_ID = 501558149;
+
+    /**
+     * The tenant this fixture writes under.
+     *
+     * MEASURED, not assumed: every payload here carries
+     * `'account_id' => (string) self::ACCOUNT`, i.e. 7.
+     *
+     * It was undeclared, and with foreign-key enforcement on (19 constraints) one
+     * of the three ingests in each test was refused at the database rather than at
+     * the code under test:
+     *
+     *   Failed asserting that two arrays are identical.
+     *   -    'processed' => 3,
+     *   +    'processed' => 2,
+     *
+     * which is 4 failures in CI shard-4. The silent part is the dangerous part: the
+     * consumer still reported success for the two it could write, so the report
+     * simply had one fewer row in it and nothing said a constraint had fired.
+     *
+     * The fix is HERE rather than in `seedIngestTenant`, because that helper's
+     * contract is deliberate — "each test declares the tenants it means to use, so a
+     * test that writes under an unplanted id fails loudly instead of being rescued."
+     * This test was writing under an unplanted id, and the loud failure is the
+     * mechanism working.
+     */
+    protected function ingestTenantIds(): array
+    {
+        return [self::ACCOUNT];
+    }
 
     private ArrayRedis $redis;
 

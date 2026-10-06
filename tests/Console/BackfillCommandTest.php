@@ -25,6 +25,38 @@ use Throwable;
  */
 final class BackfillCommandTest extends IngestTestCase
 {
+    /**
+     * The tenants this fixture writes under.
+     *
+     * MEASURED, not assumed: `grep -oE "account_id' => [0-9]+" tests/Console/
+     * BackfillCommandTest.php | sort -u` yields exactly `7` and `99`, and the
+     * fixture inserts raw rows under both.
+     *
+     * These were MISSING, and with foreign-key enforcement on (19 constraints,
+     * `foreign_key_checks=1`) every insert was refused:
+     *
+     *   SQLSTATE[23000]: Integrity constraint violation: 19 FOREIGN KEY
+     *   constraint failed … insert into "tf_backfill_cursors"
+     *   ("account_id", …) values (7, chat, 30, 0, complete, , …)
+     *
+     * which is 21 errors and 11 failures across this file in CI shard-2.
+     *
+     * The fix belongs HERE and not in `seedIngestTenant`, because that helper's
+     * contract is deliberate: "each test declares the tenants it means to use,
+     * so a test that writes under an unplanted id fails loudly instead of being
+     * rescued." This test was writing under two unplanted ids — the loud failure
+     * was the mechanism working, not a defect in it.
+     *
+     * Note the two id columns are NOT the same: `seedIngestTenant` matches on
+     * `user_id`, while the tenant foreign key is `account_id → telegram_accounts
+     * .id`. Both 7 and 99 are therefore declared, so both `user_id` and the
+     * autoincrement `id` side of the reference exist.
+     */
+    protected function ingestTenantIds(): array
+    {
+        return [7, 99];
+    }
+
     public function test_requires_account_and_peer(): void
     {
         $this->artisan('teleframe:backfill')
@@ -460,6 +492,16 @@ final class BackfillCommandTest extends IngestTestCase
      */
     public function test_a_hash_known_only_to_another_account_is_still_refused(): void
     {
+        // The composite foreign key `(account_id, id) → tf_chats` added on
+        // 2026-10-04 requires the CHAT to exist before its access_hash can. Without
+        // this row the insert itself is refused with `19 FOREIGN KEY constraint
+        // failed`, and the test would fail on the fixture rather than on the
+        // behaviour it is about.
+        //
+        // Planting the parent is what makes the test still mean what it claims:
+        // the hash now EXISTS for account 99, and the assertion is that reading it
+        // from account 7 is refused — the cross-tenant read, not a missing row.
+        DB::table('tf_chats')->insert(['account_id' => 99, 'id' => -1001234567890, 'constructor' => 'channel']);
         DB::table('tf_chats_access_hash')->insert([
             'account_id' => 99, 'id' => -1001234567890, 'access_hash' => 998877665544332211,
         ]);
@@ -481,6 +523,15 @@ final class BackfillCommandTest extends IngestTestCase
      */
     public function test_a_user_row_with_a_zero_hash_is_refused_rather_than_treated_as_a_group(): void
     {
+        // `tf_users_access_hash (account_id, id) → tf_users` is a composite foreign
+        // key added 2026-10-04, so the USER must exist before its hash can. The
+        // fixture planted `tf_chats` for this id but never `tf_users`, and the
+        // insert was refused outright:
+        //   19 FOREIGN KEY constraint failed … insert into "tf_users_access_hash"
+        // Planting the user keeps the test's meaning intact — the assertion is that
+        // a ZERO hash on a row that EXISTS is refused, which is strictly stronger
+        // than a hash whose user is missing entirely.
+        DB::table('tf_users')->insert(['account_id' => 7, 'id' => 555, 'constructor' => 'user']);
         DB::table('tf_users_access_hash')->insert(['account_id' => 7, 'id' => 555, 'access_hash' => 0]);
         DB::table('tf_chats')->insert(['account_id' => 7, 'id' => 555, 'constructor' => 'chat']);
 
