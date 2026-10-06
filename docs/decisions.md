@@ -432,3 +432,24 @@ Whether the 264 `account_id → telegram_accounts.user_id` relations should exis
 - `tf_accounts` is a **declared orphan**: 0 constraints reference it, it declares 0, while 264 mirror tables carry their tenant leg to `telegram_accounts`. **Two account registries exist, and the mirror's tenant FK bypasses the mirror's own.** That is a fidelity divergence from Telegram's model — Telegram has one account — and per the copy-don't-design directive the mirror should have one too.
 - **Eager loading is not fixed and cannot be** with Laravel's `addEagerConstraints()`, which matches one `whereIn` key. Named, not hidden.
 - `AccountScope` remains a **dead constraint** (D-027): zero producers in production. The model layer being correct does not help while the runtime scope is inert.
+
+### D-028 AMENDED — why the derivation is deliberately DUPLICATED rather than imported (lane `ELOC-TENANT`)
+The tenant pin must exist in **both** model layers. The first copy is `src/Teleframe/Mirror/Models/PinsDeclaredForeignKeyLegs.php` (committed `01c174bf`); the second is `src/Schema/Eloquent/PinsDeclaredForeignKeyLegs.php` (committed `aa1b2f37`), `use`d by `TfMirrorModel.php:33` and `TlAnchorModel.php:39`.
+
+**Why not one trait in a shared parent?** Because `src/Schema/` has **zero code references to `src/Teleframe/`** — all 30 apparent hits were prose in `skills/*.md`. Importing the Teleframe trait upward would **invert the layering**, putting the higher layer's dependency into the lower one. So the copy is the correct call, and it is kept honest three ways:
+1. **The executable-code diff is 3 deltas, all semantically null** — namespace, an inlined local, explicit parens on a `??`/`===`.
+2. **The widened gate scans BOTH layers with one predicate and one population**, so drift between the copies fails a test rather than accumulating silently. Proved it can fail: with the pin removed, `EveryRelationConstrainsItsWholeDeclaredKeyTest` reports `Failures: 1` with every offender in `Schema\Generated\Models`.
+3. **phpstan's 36 added errors of the same generic-variance class the committed trait already contributes were deliberately NOT chased.** Whole-`src` is already 3303 red; deviating from the canonical copy to shave a count on an already-red gate is precisely the drift the widened gate exists to catch.
+
+**The generalisable rule: when duplication is forced by layering, compensate with a gate that reads both copies — never with a refactor that inverts the dependency, and never by editing one copy until it stops matching the other.**
+
+**The placement rule, proven rather than argued:** the pin is `use`d by the two **base classes**, never written into the 265 emitted files. `git status` shows **0 modifications** under `src/Schema/Generated/Models`, and regenerating reproduced the tree byte-for-byte (md5 `25f6f379` before and after) with the two-tenant test still green. That is D-028's requirement satisfied in the only way that counts — **a security property that a regeneration can erase is an artefact of one generation run, not a property of the system.**
+
+### The `teleframe:regenerate` landmine — STILL LIVE, and the pin does not defuse it
+`SchemaRegenerator` constructs `ModelGenerator` with **no** `MirrorShape`. Running `artisan teleframe:regenerate` would wipe `src/Schema/Generated/Models` and emit only the 11 anchors. The pin **survives** the wipe — the emitted models still `extends TfMirrorModel` — but only **254 models would exist to inherit it instead of 265**, and the 11 anchors declare **0 relations**. So the leak does not return; the **coverage** collapses. Fixing this is urgent on its own schedule and is deliberately not absorbed into a tenant-pin lane.
+
+### Two docblocks that assert things the code does not do — recorded so they are not believed
+1. **The generator's docblock says the dropped `account_id` leg "is enforced by `AccountScope`."** False: `AccountScope::apply()` no-ops without a context, and `AccountContext::set()`/`::for()` have **zero callers in `src/`** (D-027). **All 682 docblock lines in the generated layer defer to that false claim.**
+2. **It also claims the inverse side "passes the FULL composite column arrays."** All 211 `hasMany` pass **two scalar strings** — `tenantPair()` returns one pair. The claimed asymmetry does not exist.
+
+A generated document that repeats a false claim 682 times is worse than no document: it converts an unverified assumption into an apparent authority. Both are corrected at the generator, which is the only place a fix survives regeneration.
