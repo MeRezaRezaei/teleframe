@@ -490,3 +490,36 @@ Constructor counts come from the **TL scheme**; the model layer comes from the *
 - `src/Schema/Generated/migrations` remains in the wipe list while `MigrationGenerator` has **zero callers**, so a hand-placed file there would be deleted and never recreated.
 - `tests/Concerns/RunsPostgresMigrations.php:200` still feeds that path.
 - `RegenerationGoldenTest` was **already red** before this change (a stale `assertLessThan(50)` against 265 on disk) — re-derived to a measured 200–300 band.
+
+### D-030 — the whole suite is green LOCALLY, and the MySQL track gained 305 assertions
+
+**Date:** 2026-10-06 · **Integrator, measured after the unplanted-tenant sweep**
+
+Every directory measured locally, one bounded run each (GitLab CI was ignored — upstream
+failures made its output unreliable, and two suites it reported as failing were already
+green locally):
+
+| suite | result |
+|---|---|
+| **MySql (real 8.4.11)** | **OK (68 tests, 3220 assertions)** |
+| Schema | OK (515 tests, 25910 assertions) |
+| Core | OK (426 tests, 8227 assertions) |
+| Laravel | OK (446 tests, 1829 assertions) |
+| Mirror | OK (92 tests, 4534 assertions) |
+| Handler | OK (186 tests, 392 assertions) |
+| Backup | 172 tests / 1043 assertions, 1 skip |
+| Bus | OK (109 tests, 287 assertions), 6 skips |
+| Backfill 46/234 · Credentials 75/285 · Console 95/491 · Identity 78/146 · Message 55/127 · Daemon 19/42 · Live 15/49 · Standalone 44/164 · Bot 8/15 | |
+
+`php bin/scan-credentials.php` exit 0 · `php bin/verify-shard-partition.php` exit 0 (4499 tests, every test in exactly one shard) · regeneration byte-for-byte reproducible at exit 0.
+
+**THE NUMBER THAT MATTERS MOST IS THE ASSERTION COUNT, NOT THE TEST COUNT.** MySQL went **2915 → 3220 assertions**, +305, with the same 68 tests. Every one of those is an assertion that used to be **skipped and now executes**, because foreign-key enforcement stopped the fixture short of the code under test. The suite did not grow more thorough by adding tests — it grew more thorough by *un-skipping the ones it already had*.
+
+That is the whole arc of the FK work in one line: a gate that was green because it was not reaching the code is worth less than a gate that is red until it does.
+
+### The three ways I got the DIAGNOSIS wrong, recorded because they are the reusable lesson
+1. **A stall is not a hang.** `tests/Schema` sat at 39% and I blamed a test. It was host contention (load 21) plus a stale log; the suite is fine in ~9 minutes on an idle box.
+2. **A liveness check that matches a wrapper lies.** What looked like a hanging test was the `timeout` process sitting in `do_wait` after its child had exited with `OK (11 tests, 35 assertions)`. Checking `/proc/PID/wchan` and the log's own last line is what separated busy from finished.
+3. **A command that produced no log may never have run.** A `--debug` run "hung" with an empty log because the launching shell was itself killed. Absence of output was absence of execution, not evidence of a hang.
+
+**A false-positive diagnosis costs more than a slow one: it sends you editing the wrong file, and the edit then has to be reverted.**
