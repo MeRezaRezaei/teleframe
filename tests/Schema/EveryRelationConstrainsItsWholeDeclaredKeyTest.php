@@ -352,7 +352,25 @@ final class EveryRelationConstrainsItsWholeDeclaredKeyTest extends TestCase
     {
         $population = [];
 
-        foreach (['src/Teleframe/Mirror/Models', 'src/Laravel/Models'] as $directory) {
+        foreach ([
+            'src/Teleframe/Mirror/Models',
+            'src/Laravel/Models',
+            // The `@generated` Eloquent layer. Scanned by this gate because it was
+            // NOT scanned before, which is precisely why 422 un-pinned relations
+            // there were invisible to a gate that had already proved the
+            // hand-written layer clean. A gate that skips a layer reads as
+            // coverage of the system; it is coverage of half of it.
+            //
+            // Scanning a generated tree is sound here precisely because the pin
+            // it depends on does NOT live in that tree: it lives on the
+            // hand-written `TfMirrorModel`/`TlAnchorModel` bases, so
+            // `SchemaRegenerator::wipe()` cannot remove it. Were the pin emitted
+            // into these files, this assertion would be asserting that a
+            // regenerable artefact still looks right — which is not a property of
+            // the system, and would go red on the next `teleframe:regenerate`
+            // without anything actually having changed.
+            'src/Schema/Generated/Models',
+        ] as $directory) {
             foreach (glob($directory.'/*.php') ?: [] as $file) {
                 $class = $this->modelClassFor($file);
                 if ($class === null) {
@@ -424,6 +442,10 @@ final class EveryRelationConstrainsItsWholeDeclaredKeyTest extends TestCase
         foreach ([
             'MeRezaRezaei\\Teleframe\\Mirror\\Models\\',
             'MeRezaRezaei\\Teleframe\\Laravel\\Models\\',
+            // Mirrors the directory list in relations() exactly — the two must
+            // not drift, or a class whose directory is scanned is never resolved
+            // and its relations are silently absent from the population.
+            'MeRezaRezaei\\Teleframe\\Schema\\Generated\\Models\\',
         ] as $namespace) {
             $class = $namespace.basename($file, '.php');
             if (class_exists($class)) {
