@@ -20,6 +20,8 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TfChildModel;
  */
 final class TfUsersStoriesMaxId extends TfChildModel
 {
+    use PinsDeclaredForeignKeyLegs;
+
     use AccountScoped;
 
     protected $table = 'tf_users_stories_max_id';

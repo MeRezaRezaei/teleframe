@@ -22,6 +22,8 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TfChildModel;
  */
 final class TfThemeSetting extends TfChildModel
 {
+    use PinsDeclaredForeignKeyLegs;
+
     use AccountScoped;
 
     protected $table = 'tf_themes_settings';

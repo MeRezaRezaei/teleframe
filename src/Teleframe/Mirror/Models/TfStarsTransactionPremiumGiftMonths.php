@@ -10,6 +10,8 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TfChildModel;
 
 final class TfStarsTransactionPremiumGiftMonths extends TfChildModel
 {
+    use PinsDeclaredForeignKeyLegs;
+
     use AccountScoped;
 
     protected $table = 'tf_stars_transactions_premium_gift_months';

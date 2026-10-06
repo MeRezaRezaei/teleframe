@@ -44,6 +44,8 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TfChildModel;
  */
 final class TfSavedReactionTagTitle extends TfChildModel
 {
+    use PinsDeclaredForeignKeyLegs;
+
     use AccountScoped;
 
     protected $table = 'tf_saved_reaction_tags_title';

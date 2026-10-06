@@ -25,6 +25,8 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TfChildModel;
  */
 final class TfTodoItemTitle extends TfChildModel
 {
+    use PinsDeclaredForeignKeyLegs;
+
     use AccountScoped;
 
     protected $table = 'tf_todo_items_title';

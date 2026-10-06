@@ -21,6 +21,8 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TfMirrorModel;
  */
 final class TfStarsSubscription extends TfMirrorModel
 {
+    use PinsDeclaredForeignKeyLegs;
+
     use AccountScoped;
 
     protected $table = 'tf_stars_subscriptions';

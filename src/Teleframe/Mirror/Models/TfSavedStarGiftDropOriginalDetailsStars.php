@@ -10,6 +10,8 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TfChildModel;
 
 final class TfSavedStarGiftDropOriginalDetailsStars extends TfChildModel
 {
+    use PinsDeclaredForeignKeyLegs;
+
     use AccountScoped;
 
     protected $table = 'tf_saved_star_gifts_drop_original_details_stars';

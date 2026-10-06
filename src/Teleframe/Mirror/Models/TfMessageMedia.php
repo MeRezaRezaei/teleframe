@@ -32,6 +32,8 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TfChildModel;
  */
 final class TfMessageMedia extends TfChildModel
 {
+    use PinsDeclaredForeignKeyLegs;
+
     use AccountScoped;
     use ResolvesMessagePeerScope;
 

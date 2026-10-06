@@ -14,6 +14,8 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TfChildModel;
  */
 final class TfMessageEntity extends TfChildModel
 {
+    use PinsDeclaredForeignKeyLegs;
+
     use ResolvesMessagePeerScope;
 
     use AccountScoped;

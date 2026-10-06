@@ -17,6 +17,8 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TfMirrorModel;
  */
 final class TfTodoItem extends TfMirrorModel
 {
+    use PinsDeclaredForeignKeyLegs;
+
     use AccountScoped;
 
     protected $table = 'tf_todo_items';

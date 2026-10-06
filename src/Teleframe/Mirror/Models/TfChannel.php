@@ -60,6 +60,8 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TfMirrorModel;
  */
 final class TfChannel extends TfMirrorModel
 {
+    use PinsDeclaredForeignKeyLegs;
+
     use AccountScoped;
 
     protected $table = 'tf_channels';

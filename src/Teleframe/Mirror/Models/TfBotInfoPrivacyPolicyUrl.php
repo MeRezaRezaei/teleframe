@@ -10,6 +10,8 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TfChildModel;
 
 final class TfBotInfoPrivacyPolicyUrl extends TfChildModel
 {
+    use PinsDeclaredForeignKeyLegs;
+
     use AccountScoped;
 
     protected $table = 'tf_bot_infos_privacy_policy_url';

@@ -10,6 +10,8 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TfMirrorModel;
 
 final class TfWebPage extends TfMirrorModel
 {
+    use PinsDeclaredForeignKeyLegs;
+
     use AccountScoped;
 
     protected $table = 'tf_web_pages';

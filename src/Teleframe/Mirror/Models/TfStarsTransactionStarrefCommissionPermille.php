@@ -10,6 +10,8 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TfChildModel;
 
 final class TfStarsTransactionStarrefCommissionPermille extends TfChildModel
 {
+    use PinsDeclaredForeignKeyLegs;
+
     use AccountScoped;
 
     protected $table = 'tf_stars_transactions_starref_commission_permille';

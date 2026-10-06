@@ -230,10 +230,11 @@ final class RelationIntegrityTest extends IngestTestCase
         self::assertSame('id', $media->getLocalKeyName());
         self::assertSame('tf_messages_media', $media->getRelated()->getTable());
         self::assertSame(
-            ['message_peer_type', 'message_peer_id'],
+            ['account_id', 'message_peer_type', 'message_peer_id'],
             $this->shortLegs($this->pinnedLegs($media)),
-            'TfMessage::media() must pin BOTH peer legs, on the PREFIXED columns — this table already owns '
-            .'peer_type/peer_id for a peer inside its own payload, so the enclosing message\'s scope cannot reuse the short names',
+            'TfMessage::media() must pin the tenant leg AND both peer legs, on the PREFIXED columns — this table '
+            .'already owns peer_type/peer_id for a peer inside its own payload, so the enclosing message\'s scope '
+            .'cannot reuse the short names.',
         );
 
         $entities = $message->entities();
@@ -242,9 +243,12 @@ final class RelationIntegrityTest extends IngestTestCase
         self::assertSame('id', $entities->getLocalKeyName());
         self::assertSame('tf_messages_entities', $entities->getRelated()->getTable());
         self::assertSame(
-            ['peer_type', 'peer_id'],
+            ['account_id', 'peer_type', 'peer_id'],
             $this->shortLegs($this->pinnedLegs($entities)),
-            'TfMessage::entities() must pin both peer legs: an id-only leg returns the same fact out of a DIFFERENT dialog',
+            'TfMessage::entities() must pin the WHOLE declared key — the tenant leg AND both peer legs. '
+            .'The foreign key is (account_id, peer_type, peer_id, id): an id-only leg returns the same fact out '
+            .'of a DIFFERENT dialog, and a peer-only-but-tenantless leg returns ANOTHER TENANT\'s fact, which is '
+            .'a cross-tenant leak rather than a wrong-dialog read.',
         );
 
         // The button relation is the one whose key is NOT a single column: it
@@ -260,10 +264,11 @@ final class RelationIntegrityTest extends IngestTestCase
         self::assertSame('position', $buttons->getLocalKeyName(), 'the row side of the relation must be the row\'s position');
         self::assertSame('tf_messages_reply_markup_rows_buttons', $buttons->getRelated()->getTable());
         self::assertSame(
-            ['peer_type', 'peer_id'],
-            $this->shortLegs($this->pinnedLegs($buttons)),
-            'the buttons relation must pin both peer legs as well as the id leg, or a row in one dialog returns '
-            .'the buttons of the same-position row in another',
+            ['account_id', 'peer_id', 'peer_type'],
+            $this->onlyPeerAndTenantLegs($this->shortLegs($this->pinnedLegs($buttons))),
+            'the buttons relation must pin the tenant leg and both peer legs as well as the id leg. The declared '
+            .'key is (account_id, peer_type, peer_id, id, parent_position): a row in one dialog otherwise returns the '
+            .'buttons of the same-position row in another, and without the tenant leg it returns another tenant\'s.',
         );
 
         $buttonFk = $this->foreignKeys('tf_messages_reply_markup_rows_buttons');
@@ -778,12 +783,26 @@ final class RelationIntegrityTest extends IngestTestCase
      * the two — it accepts `message_peer_type`/`message_peer_id` too, which
      * the trait's own two-column filter would have thrown away.
      *
+     * ## `account_id` IS IN THE FILTER NOW, AND ITS ABSENCE WAS THE DEFECT
+     *
+     * Until 2026-10-06 this reader's `$wanted` list held the two peer columns
+     * and the two prefixed ones — and NOT `account_id`. Every assertion using it
+     * was therefore structurally BLIND to the missing tenant leg, and could not
+     * have failed over it however wrong the relation was. That is not a
+     * hypothetical: the relation omitted `account_id` while the declared foreign
+     * key is `(account_id, peer_type, peer_id, id)`, and this file's assertions
+     * passed on the three-leg answer because three is all they were able to see.
+     *
+     * A reader whose filter decides what a test CAN look at is load-bearing, not
+     * a convenience — narrowing it silently narrows the test. `account_id` is
+     * added here for exactly that reason, and the assertions above now require it.
+     *
      * @param  mixed  $relation
      * @return array<string, mixed>
      */
     private function pinnedLegs($relation): array
     {
-        $wanted = ['peer_type', 'peer_id', 'message_peer_type', 'message_peer_id'];
+        $wanted = ['account_id', 'peer_type', 'peer_id', 'message_peer_type', 'message_peer_id'];
         $legs = [];
         foreach ($relation->getQuery()->getQuery()->wheres as $where) {
             $column = $where['column'] ?? null;
@@ -814,6 +833,33 @@ final class RelationIntegrityTest extends IngestTestCase
     private function shortLegs(array $legs): array
     {
         return array_keys($legs);
+    }
+
+    /**
+     * The pinned legs reduced to the ones this assertion is about: the tenant
+     * leg and the two peer legs.
+     *
+     * A two-column KEY equality also lands in the query's `wheres` — the parent's
+     * local key is joined against the child's foreign key as `local = foreign` —
+     * so a raw list of every pinned column also contains that leg, which is not
+     * a claim this assertion makes. Narrowing to the three columns under test
+     * keeps the assertion about what it says it is about, and keeps the
+     * `assertSame` order-independent by sorting.
+     *
+     * @param  list<string>  $legs
+     * @return list<string>
+     */
+    private function onlyPeerAndTenantLegs(array $legs): array
+    {
+        $kept = [];
+        foreach ($legs as $leg) {
+            if (in_array($leg, ['account_id', 'peer_type', 'peer_id'], true)) {
+                $kept[] = $leg;
+            }
+        }
+        sort($kept);
+
+        return $kept;
     }
 
     /**

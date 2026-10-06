@@ -59,6 +59,8 @@ use MeRezaRezaei\Teleframe\Schema\Generated\Models\TlWallpaper;
  */
 final class TfWallpaperSettings extends TfChildModel
 {
+    use PinsDeclaredForeignKeyLegs;
+
     use AccountScoped;
 
     protected $table = 'tf_wallpapers_settings';

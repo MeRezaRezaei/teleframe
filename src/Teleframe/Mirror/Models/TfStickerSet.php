@@ -11,6 +11,8 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TfMirrorModel;
 
 final class TfStickerSet extends TfMirrorModel
 {
+    use PinsDeclaredForeignKeyLegs;
+
     use AccountScoped;
 
     protected $table = 'tf_sticker_sets';

@@ -23,6 +23,8 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TfChildModel;
  */
 final class TfMessageReplyMarkupRows extends TfChildModel
 {
+    use PinsDeclaredForeignKeyLegs;
+
     use ResolvesMessagePeerScope;
 
     use AccountScoped;

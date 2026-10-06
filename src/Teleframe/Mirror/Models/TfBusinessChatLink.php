@@ -25,6 +25,7 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TfMirrorModel;
 final class TfBusinessChatLink extends TfMirrorModel
 {
     use AccountScoped;
+    use PinsDeclaredForeignKeyLegs;
 
     protected $table = 'tf_business_chat_links';
 
