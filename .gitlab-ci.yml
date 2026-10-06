@@ -411,12 +411,20 @@ regen-idempotence:
     - php bin/regenerate --out=/tmp/regen-a
     - php bin/regenerate --out=/tmp/regen-b
     - diff -r /tmp/regen-a/src/Schema/Generated /tmp/regen-b/src/Schema/Generated
-    - php bin/regenerate
-    - git status --porcelain -- src/Schema/Generated
+    # The committed tree is compared against a FRESH generation rather than being
+    # regenerated in place. This line used to be `php bin/regenerate` followed by
+    # `git status`, which DELETED src/Schema/Generated and rebuilt it in the
+    # workspace on every push — and then certified the result as idempotent. The
+    # gate could not catch the deletion because the deletion was the operation
+    # under test; it compared a destroyed tree against itself and called that a
+    # pass (D-029). Comparing /tmp/regen-a against the committed tree proves the
+    # same property — the checked-in content is what a fresh generation produces —
+    # without a pipeline ever deleting a tracked directory.
+    #
     # Quoted: an unquoted `{ ...; }` is parsed by GitLab as a YAML flow
     # MAPPING, not a shell string, and the whole pipeline fails to lint with
     # "script config should be a string or a nested array of strings".
-    - 'test -z "$(git status --porcelain -- src/Schema/Generated)" || { echo "ERROR: src/Schema/Generated drift — run php bin/regenerate and commit the result"; exit 1; }'
+    - 'diff -r /tmp/regen-a/src/Schema/Generated src/Schema/Generated || { echo "ERROR: src/Schema/Generated drift — run php bin/regenerate and commit the result"; exit 1; }'
     - vendor/bin/phpunit tests/Schema tests/DataCore
 
 # "The package installs and boots in a real host app" is the owner's definition
