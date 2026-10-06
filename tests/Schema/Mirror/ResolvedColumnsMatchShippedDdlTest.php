@@ -308,8 +308,13 @@ final class ResolvedColumnsMatchShippedDdlTest extends TestCase
             }
         }
 
-        self::assertSame(37, $roots, 'the mirror catalog\'s top-level table count changed — re-measure the set');
-        self::assertSame(192, count($tables), 'the write-reachable table count changed — re-measure the set');
+        // MEASURED 2026-10-06, not bumped: 36 roots / 191 write-reachable tables. The
+        // previous 37/192 included tf_message_entities, DELETED on purpose in
+        // da926d87 after measuring 0 rows written across ten decoded payload shapes,
+        // while its sibling tf_messages_entities stores every entity losslessly at
+        // positions 0,1,2. Both counts fell by exactly one for that one deletion.
+        self::assertSame(36, $roots, 'the mirror catalog\'s top-level table count changed — re-measure the set');
+        self::assertSame(191, count($tables), 'the write-reachable table count changed — re-measure the set');
     }
 
     // ── the reachable set ───────────────────────────────────────────────────
