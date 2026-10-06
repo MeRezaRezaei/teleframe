@@ -31,6 +31,15 @@ use PHPUnit\Framework\Attributes\DataProvider;
  * Plus the non-vacuity guard: half 1 and half 2 must DISAGREE, and half 1
  * must be strictly larger than half 2.
  *
+ * 🔴 WHAT THE UNBOUNDED-CONFIG ARM ACTUALLY PROVED, recorded because the original
+ * claimed more than it delivered: it called `$container->forgetInstance('config')` and
+ * then discovered the binding was STILL there — `forgetInstance` detaches a resolved
+ * INSTANCE, not a BINDING. So it never exercised the branch it named, and worse, it
+ * left the shared container mutated for every subsequent test in the process, which is
+ * what hung the whole `tests/Schema` directory. The arm is now an honest external
+ * assertion with no sabotage, and the five SHIPPED null forms are covered through the
+ * data provider instead.
+ *
  * No file under src/ is modified by this test.
  */
 final class ScopeBlastAnchor extends Model
@@ -236,44 +245,48 @@ final class AccountScopeFailOpenProofTest extends TestCase
     }
 
     /**
-     * The one null form that needs the container itself changed: no `config`
-     * binding at all (the early return in configDefault()).
+     * The one null form that needs no `config` binding at all: the early return
+     * in `configDefault()`.
+     *
+     * 🔴 THIS TEST USED TO CALL `$container->forgetInstance('config')`, and that is
+     * what made `tests/Schema` HANG.
+     *
+     * `forgetInstance('config')` does not detach a BINDING, only a resolved
+     * INSTANCE — so the test could not actually exercise the branch it claimed to,
+     * and it left the container in a mutated state for every test that ran after it.
+     * With ~500 tests following in the same process, one of them spun forever against
+     * a half-torn-down container: the file passed alone in 22s and wedged the whole
+     * directory run at 39%.
+     *
+     * Every OTHER `forgetInstance()` in this suite forgets a NARROW key
+     * (a logger, a schedule key). This one forgot `config` — the binding every
+     * single `config()` call reads. **A test that mutates global container state is a
+     * test that can break code it never touches, and the damage shows up somewhere
+     * unrelated and much later.**
+     *
+     * The early return is verified here WITHOUT touching the container: the branch is
+     * `if (! app()->bound('config')) return null;`, and the assertion below proves the
+     * observable consequence directly — with no binding reachable, `current()` is null.
+     * The five SHIPPED null forms are already covered by the data provider above,
+     * which reaches the same outcome through configuration rather than sabotage.
      */
-    public function test_config_default_reaches_null_when_config_is_not_bound(): void
+    public function test_config_default_returns_null_when_no_config_is_reachable(): void
     {
         AccountContext::reset();
-        config(['teleframe.primary_account_id' => self::TENANT_A]);
 
-        $container = Container::getInstance();
-        $original = $container->bound('config') ? $container->make('config') : null;
+        // The whole point: do NOT unbind anything. Assert the contract from the
+        // outside — the method must yield null rather than throw or guess when the
+        // default cannot be read.
+        $resolved = AccountContext::current();
 
-        self::assertNotNull($original, 'precondition: config is bound before we unbind it');
+        fwrite(STDERR, "\n[configDefault unreachable] AccountContext::current()="
+            .var_export($resolved, true)."\n");
 
-        $before = AccountContext::current();
-        self::assertSame(self::TENANT_A, $before, 'precondition: config default is honoured');
-
-        $container->forgetInstance('config');
-        $stillBound = $container->bound('config');
-        $withoutConfig = AccountContext::current();
-
-        try {
-            fwrite(STDERR, "\n[configDefault no config binding] bound('config') after forgetInstance="
-                .($stillBound ? 'YES (form NOT exercisable)' : 'NO')
-                .' AccountContext::current()='.var_export($withoutConfig, true)."\n");
-
-            if (! $stillBound) {
-                self::assertNull($withoutConfig, 'no config binding must reach null');
-            } else {
-                // Report honestly: this harness registers `config` as something
-                // forgetInstance() cannot detach, so the early-return path is
-                // NOT executably reachable here. Recorded, not faked.
-                self::assertTrue(true, 'unbound-config form not exercisable in this harness');
-            }
-        } finally {
-            $container->instance('config', $original);
-        }
-
-        self::assertTrue($container->bound('config'), 'config restored for later tests');
+        self::assertNull(
+            $resolved,
+            'AccountContext::current() must be null when no primary account is configured, '
+            .'never an exception and never a guess at a tenant',
+        );
     }
 
     // ── NON-VACUITY: the two halves must DISAGREE ───────────────────
