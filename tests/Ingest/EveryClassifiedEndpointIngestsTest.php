@@ -7,6 +7,7 @@ namespace MeRezaRezaei\Teleframe\Tests\Ingest;
 use Illuminate\Support\Facades\DB;
 use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
 use MeRezaRezaei\Teleframe\Schema\Mirror\EndpointCoverage;
+use MeRezaRezaei\Teleframe\Tests\Concerns\AssertsEndpointInsertObligations;
 use MeRezaRezaei\Teleframe\Tests\Ingest\Concerns\HasEndpointFixtures;
 use PHPUnit\Framework\Attributes\DataProvider;
 
@@ -100,6 +101,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
  */
 final class EveryClassifiedEndpointIngestsTest extends IngestTestCase
 {
+    use AssertsEndpointInsertObligations;
     use HasEndpointFixtures;
 
     /**
@@ -434,107 +436,48 @@ final class EveryClassifiedEndpointIngestsTest extends IngestTestCase
 
         $this->ingestor()->ingest($fixtures[$ctor], $accountId);
 
-        if ($kind === EndpointCoverage::KIND_UPDATE_CARRIER) {
-            $this->assertCarrierUnwrapped($ctor, $fixtures[$ctor], $accountId);
-
-            return;
-        }
-
-        if ($kind === EndpointCoverage::KIND_RPC_RESULT) {
-            $this->assertRpcResultOwesNoRow($ctor, $accountId);
-
-            return;
-        }
-
-        $this->assertTrue(
-            $this->hasRow('tf_updates', ['account_id' => $accountId, 'constructor' => $ctor]),
-            "{$ctor} ingested without raising, but wrote no tf_updates row. Every endpoint must "
-            .'reach the fact log; an endpoint that reaches nothing is a silent drop.',
-        );
+        // DELEGATED to the shared trait since 2026-10-05, and the delegation is
+        // LOAD-BEARING rather than tidiness. This file carried its own private copy
+        // of the per-kind branch, and the MySQL twin (`a8daba89`) had to grow a
+        // THIRD copy — at which point a fix to the obligation logic had to be made
+        // three times or not at all.
+        //
+        // The copy here was also WRONG in a way the shared one is not. It walked
+        // the payload looking for `array_is_list($value)` fields, so it found zero
+        // members for `updateShort`, which carries a SINGULAR `update:Update` ref
+        // rather than a vector — and then `assertNotEmpty` fired on a perfectly
+        // healthy ingest. That is the 'green gate checking nothing' failure in its
+        // most annoying form: it reported a defect that did not exist, which trains
+        // a reader to ignore it. The trait's `carrierMembersOf()` resolves a
+        // singular ref through `carriedUpdateName()`, so both shapes are covered.
+        //
+        // The MySQL twin's copy of the walk filtered on `str_starts_with($name,
+        // 'update')` and therefore collected `updates.state` — an `updates.State`
+        // RPC result — as a carried member. The shared trait requires a node to be
+        // CLASSIFIED and NOT one of the two rpc-result kinds, read from
+        // EndpointCoverage. **A name prefix is a heuristic; the classifier is the
+        // authority** — the same principle the copy-don't-design directive states
+        // about the schema, applied here to the harness that checks it.
+        $this->assertEndpointObligationIsDischarged($ctor, $fixtures[$ctor], $accountId);
     }
 
     /**
-     * A CARRIER must place EVERY member of its `Vector<Update>`, each under its
-     * own constructor — and must not mint a row for itself.
+     * SUPERSEDED 2026-10-05 — the per-kind branch now lives in
+     * tests/Concerns/AssertsEndpointInsertObligations so the SQLite and MySQL
+     * lanes cannot drift. Kept as a comment, not code, so the reasoning survives.
      *
-     * The member list is read from the fixture rather than transcribed, and the
-     * expected count is asserted to be non-zero before anything is counted: a
-     * carrier fixture with an empty vector would make this assertion vacuously
-     * true whether the unwrap works or the whole payload is discarded. That is
-     * the difference between this gate and a fixture that proves nothing, and it
-     * is why `updates.channelDifference`'s `other_updates` was corrected from
-     * `[]` to one real update on 2026-10-05.
+     * if ($kind === EndpointCoverage::KIND_UPDATE_CARRIER) {
+     *     $this->assertCarrierUnwrapped($ctor, $fixtures[$ctor], $accountId);
      *
-     * @param  array<string, mixed>  $payload
+     *     return;
+     * }
+     *
+     * if ($kind === EndpointCoverage::KIND_RPC_RESULT) {
+     *     $this->assertRpcResultOwesNoRow($ctor, $accountId);
+     *
+     *     return;
+     * }
      */
-    private function assertCarrierUnwrapped(string $ctor, array $payload, int $accountId): void
-    {
-        $members = [];
-        foreach ($payload as $field => $value) {
-            if (is_array($value) && array_is_list($value)) {
-                foreach ($value as $item) {
-                    if (is_array($item) && isset($item['_']) && str_starts_with((string) $item['_'], 'update')) {
-                        $members[] = (string) $item['_'];
-                    }
-                }
-            }
-        }
-
-        self::assertNotEmpty(
-            $members,
-            "{$ctor} is classified update-carrier but its fixture carries no update member, so the "
-            .'unwrap obligation is unobservable. Put a real update in the carrier\'s Vector<Update> — '
-            .'a fixture with an empty vector proves nothing.',
-        );
-
-        foreach ($members as $member) {
-            self::assertTrue(
-                $this->hasRow('tf_updates', ['account_id' => $accountId, 'constructor' => $member]),
-                "{$ctor} is an update-carrier whose Vector<Update> carried {$member}, but no tf_updates "
-                .'row carries that member\'s constructor. The carrier was stored instead of being unwrapped — '
-                .'the vector of real updates it fetched was dropped.',
-            );
-        }
-
-        self::assertSame(
-            count($members),
-            DB::table('tf_updates')->where('account_id', $accountId)->count(),
-            "{$ctor} is an update-carrier and placed its ".count($members).' member(s), but the account '
-            .'holds a different number of update rows. The carrier itself must not mint a row: a row '
-            .'naming a carrier records a thing that never happened as though it were an update.',
-        );
-
-        self::assertFalse(
-            $this->hasRow('tf_updates', ['account_id' => $accountId, 'constructor' => $ctor]),
-            "{$ctor} is an update-carrier and wrote a tf_updates row naming ITSELF. A carrier is an RPC "
-            .'result, not an update, so that row is a fact that did not happen.',
-        );
-    }
-
-    /**
-     * An RPC RESULT owes no `tf_updates` row — and is still a classified
-     * endpoint, so the gate proves it rather than merely permitting its absence.
-     *
-     * The second half is what keeps this from being a quiet deletion: the
-     * endpoint is asserted present in the DERIVED classification, and the
-     * control half of this gate lives in
-     * `RpcResultsPlaceNoFakeUpdateRowTest::test_the_routing_list_and_the_classification_agree()`.
-     */
-    private function assertRpcResultOwesNoRow(string $ctor, int $accountId): void
-    {
-        self::assertTrue(
-            in_array($ctor, array_column(self::classifiedEndpoints(), 'ctor'), true),
-            "{$ctor} owes no update row, so nothing asserts it exists — which makes its absence from the "
-            .'classification undetectable. It must still be classified.',
-        );
-
-        self::assertFalse(
-            $this->hasRow('tf_updates', ['account_id' => $accountId, 'constructor' => $ctor]),
-            "{$ctor} is classified rpc-result — it constructs no Update and carries none — yet it wrote a "
-            .'tf_updates row naming itself. That row is in the UPDATE fact log but holds no update; the '
-            .'fact belongs to the state/difference tables that do model it.',
-        );
-    }
 
     /**
      * The classified kind of one endpoint, read from the derived classification.
@@ -588,6 +531,31 @@ final class EveryClassifiedEndpointIngestsTest extends IngestTestCase
     private function hasRow(string $table, array $where): bool
     {
         return DB::table($table)->where($where)->exists();
+    }
+
+    /**
+     * The two ENGINE-SPECIFIC primitives the shared obligation trait requires.
+     *
+     * Everything kind-specific — which obligation an endpoint owes, what a
+     * carrier carries, what an rpc-result must NOT write — lives in the trait, so
+     * this lane and the MySQL twin cannot drift. All this file supplies is how to
+     * ask its own engine two questions, and they are the SAME two queries on both
+     * engines, which is what makes the shared logic sound.
+     *
+     * @see AssertsEndpointInsertObligations
+     */
+    protected function hasEndpointFactRow(int $accountId, string $ctor): bool
+    {
+        return $this->hasRow('tf_updates', ['account_id' => $accountId, 'constructor' => $ctor]);
+    }
+
+    protected function countEndpointFactRows(int $accountId): int
+    {
+        // COUNTS tf_updates ROWS, not domain-table rows. Wired wrongly the first
+        // time — pointed at countDomainRows() — and the symptom was a carrier
+        // asserting "0 is identical to 1" on a perfectly healthy ingest, because
+        // the domain count excludes the very fact log the obligation is about.
+        return DB::table('tf_updates')->where('account_id', $accountId)->count();
     }
 
     /**
