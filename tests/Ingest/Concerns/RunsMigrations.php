@@ -117,6 +117,44 @@ trait RunsMigrations
      *
      * Synthetic values only — no session string, no bot token.
      */
+    /**
+     * Plant a PEER the way the mirror writes it: the entity row first, then its
+     * access hash, because `tf_users_access_hash (account_id, id) -> tf_users` and
+     * `tf_chats_access_hash (account_id, id) -> tf_chats` are composite foreign keys
+     * and the hash cannot exist without the entity it hashes.
+     *
+     * Added because fixtures across tests/Console had been growing these rows by
+     * hand, and each one silently skipped a parent until foreign-key enforcement
+     * was switched on — at which point the test failed on its own fixture rather
+     * than on the behaviour it exists to prove. Centralising the PAIR means the next
+     * fixture cannot get only half of it, which is exactly the failure that happened.
+     *
+     * $accessHash is int|string because a Telegram access_hash is a 64-bit value
+     * that does not always fit a PHP int and may be negative on the wire; the
+     * column is a string and the fixtures must be able to express that.
+     *
+     * Synthetic values only — no session string, no real access hash.
+     */
+    protected function seedIngestPeer(int $accountId, int $id, string $kind = 'chat', int|string $accessHash = 5512378901644): void
+    {
+        $entity = $kind === 'user' ? 'tf_users' : 'tf_chats';
+        $hashes = $kind === 'user' ? 'tf_users_access_hash' : 'tf_chats_access_hash';
+
+        if (! DB::table($entity)->where('account_id', $accountId)->where('id', $id)->exists()) {
+            DB::table($entity)->insert([
+                'account_id' => $accountId,
+                'id'         => $id,
+                'constructor' => $kind,
+            ]);
+        }
+
+        DB::table($hashes)->insert([
+            'account_id'  => $accountId,
+            'id'          => $id,
+            'access_hash' => $accessHash,
+        ]);
+    }
+
     protected function seedIngestTenant(int ...$userIds): void
     {
         foreach ($userIds as $userId) {

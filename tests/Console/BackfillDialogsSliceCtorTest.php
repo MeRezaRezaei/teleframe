@@ -47,6 +47,27 @@ use MeRezaRezaei\Teleframe\Tests\Support\FakeUserScope;
  */
 final class BackfillDialogsSliceCtorTest extends IngestTestCase
 {
+    /**
+     * The tenant this fixture writes under.
+     *
+     * MEASURED, not assumed: every row inserted here carries
+     * `account_id = 7` (self::ACCOUNT).
+     *
+     * It was undeclared. With foreign-key enforcement on, every insert was
+     * refused at the DATABASE rather than at the code under test — the test
+     * failed on its own fixture and reported nothing about the behaviour it
+     * exists to prove.
+     *
+     * Declared HERE rather than by relaxing seedIngestTenant(), because that
+     * helper contracts that each test declares the tenants it means to use, so
+     * a test writing under an unplanted id fails LOUDLY. These were failing
+     * loudly, which is the mechanism working.
+     */
+    protected function ingestTenantIds(): array
+    {
+        return [self::ACCOUNT];
+    }
+
     private const ACCOUNT = 7;
 
     /**

@@ -52,6 +52,27 @@ use MeRezaRezaei\Teleframe\Tests\Ingest\IngestTestCase;
  */
 final class BackfillPeerIdentityTest extends IngestTestCase
 {
+    /**
+     * The tenant this fixture writes under.
+     *
+     * MEASURED, not assumed: every row inserted here carries
+     * `account_id = 7` (self::ACCOUNT).
+     *
+     * It was undeclared. With foreign-key enforcement on, every insert was
+     * refused at the DATABASE rather than at the code under test — the test
+     * failed on its own fixture and reported nothing about the behaviour it
+     * exists to prove.
+     *
+     * Declared HERE rather than by relaxing seedIngestTenant(), because that
+     * helper contracts that each test declares the tenants it means to use, so
+     * a test writing under an unplanted id fails LOUDLY. These were failing
+     * loudly, which is the mechanism working.
+     */
+    protected function ingestTenantIds(): array
+    {
+        return [self::ACCOUNT, self::ACCOUNT + 1];
+    }
+
     private const ACCOUNT = 7;
 
     /** The operator's real measured channel id — POSITIVE, as MTProto spells it. */
@@ -143,31 +164,42 @@ final class BackfillPeerIdentityTest extends IngestTestCase
     public function test_peer_type_selects_the_table_and_a_peer_never_reaches_the_other_table(): void
     {
         //  - peer_type 1 (a USER) whose id ALSO exists in the channel table.
+        //
+        // Both `tf_users_access_hash (account_id, id) -> tf_users` and
+        // `tf_chats_access_hash (account_id, id) -> tf_chats` are composite foreign
+        // keys added 2026-10-04, so BOTH entity rows must exist before either hash
+        // can be written. They were missing here, so the insert was refused:
+        //   19 FOREIGN KEY constraint failed … insert into "tf_users_access_hash"
+        //   ("account_id", "id", "access_hash") values (7, 8329480050, …)
+        //
+        // Planting both parents is what keeps the test meaningful: its whole claim is
+        // that ONE id can appear as BOTH a user and a chat, and that peer_type — not
+        // the id — selects which one is read.
+        DB::table('tf_users')->insert([
+            'account_id' => self::ACCOUNT, 'id' => self::USER_ID, 'constructor' => 'user',
+        ]);
+        DB::table('tf_chats')->insert([
+            'account_id' => self::ACCOUNT, 'id' => self::USER_ID, 'constructor' => 'channel',
+        ]);
         DB::table('tf_dialogs')->insert([
             'account_id' => self::ACCOUNT, 'peer_type' => 1, 'peer_id' => self::USER_ID,
             'constructor' => 'user', 'top_message' => 7,
         ]);
-        DB::table('tf_users_access_hash')->insert([
-            'account_id' => self::ACCOUNT, 'id' => self::USER_ID, 'access_hash' => self::USER_HASH,
-        ]);
-        DB::table('tf_chats_access_hash')->insert([
-            'account_id' => self::ACCOUNT, 'id' => self::USER_ID, 'access_hash' => '-1111111111111111111',
-        ]);
+        $this->seedIngestPeer(self::ACCOUNT, self::USER_ID, 'user', self::USER_HASH);
+        $this->seedIngestPeer(self::ACCOUNT, self::USER_ID, 'chat', '-1111111111111111111');
 
         //  - peer_type 3 (a CHANNEL) whose id ALSO exists in the user table.
         DB::table('tf_dialogs')->insert([
             'account_id' => self::ACCOUNT, 'peer_type' => 3, 'peer_id' => self::CHANNEL_ID,
             'constructor' => 'channel', 'top_message' => 38826534,
         ]);
-        DB::table('tf_chats')->insert([
-            'account_id' => self::ACCOUNT, 'id' => self::CHANNEL_ID, 'constructor' => 'channel',
-        ]);
-        DB::table('tf_chats_access_hash')->insert([
-            'account_id' => self::ACCOUNT, 'id' => self::CHANNEL_ID, 'access_hash' => self::CHANNEL_HASH,
-        ]);
-        DB::table('tf_users_access_hash')->insert([
-            'account_id' => self::ACCOUNT, 'id' => self::CHANNEL_ID, 'access_hash' => '2222222222222222222',
-        ]);
+        // Entity-then-hash, because tf_chats_access_hash (account_id, id) -> tf_chats
+        // is a composite foreign key: the hash cannot exist without the chat.
+        $this->seedIngestPeer(self::ACCOUNT, self::CHANNEL_ID, 'chat', self::CHANNEL_HASH);
+        // The SAME id also exists as a USER, with a DIFFERENT hash. peer_type = 3
+        // must select the chat and never read this one — that is the assertion. The
+        // entity row is required because the hash is a composite child of tf_users.
+        $this->seedIngestPeer(self::ACCOUNT, self::CHANNEL_ID, 'user', '2222222222222222222');
 
         $scope = $this->bind(new DiscoveryScope);
 
@@ -245,6 +277,21 @@ final class BackfillPeerIdentityTest extends IngestTestCase
         );
 
         // And the zero hash, on the same peer, in a second account.
+        //
+        // `tf_chats_access_hash (account_id, id) -> tf_chats` is a composite key, so
+        // the CHAT must exist under this account too — otherwise the insert itself
+        // fails with '19 FOREIGN KEY constraint failed' and the test fails on its
+        // fixture instead of on the zero-hash behaviour.
+        //
+        // The CHAT is planted WITHOUT a hash, deliberately. This test asserts that a
+        // ZERO access_hash is refused (`peer_without_access_hash`, exit 1), and the
+        // resolver reads tf_chats as a hash source too — so seeding the pair through
+        // seedIngestPeer here would make the peer RESOLVE, and the test would fail
+        // having quietly lost the thing it exists to prove. seedIngestPeer's docblock
+        // says the pair travels together; this is the case where it must not.
+        DB::table('tf_chats')->insert([
+            'account_id' => self::ACCOUNT + 1, 'id' => self::CHANNEL_ID, 'constructor' => 'channel',
+        ]);
         DB::table('tf_chats_access_hash')->insert([
             'account_id' => self::ACCOUNT + 1, 'id' => self::CHANNEL_ID, 'access_hash' => 0,
         ]);
@@ -345,12 +392,9 @@ final class BackfillPeerIdentityTest extends IngestTestCase
             'account_id' => self::ACCOUNT, 'peer_type' => 3, 'peer_id' => self::CHANNEL_ID,
             'constructor' => 'channel', 'top_message' => 38826534,
         ]);
-        DB::table('tf_chats')->insert([
-            'account_id' => self::ACCOUNT, 'id' => self::CHANNEL_ID, 'constructor' => 'channel',
-        ]);
-        DB::table('tf_chats_access_hash')->insert([
-            'account_id' => self::ACCOUNT, 'id' => self::CHANNEL_ID, 'access_hash' => self::CHANNEL_HASH,
-        ]);
+        // Entity-then-hash, because tf_chats_access_hash (account_id, id) -> tf_chats
+        // is a composite foreign key: the hash cannot exist without the chat.
+        $this->seedIngestPeer(self::ACCOUNT, self::CHANNEL_ID, 'chat', self::CHANNEL_HASH);
     }
 
     /**
