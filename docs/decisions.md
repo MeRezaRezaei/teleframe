@@ -240,3 +240,37 @@ Concretely, for the fidelity audit to be trustworthy:
 The tool's real value is unaffected: it runs, it exits non-zero only on unexplained divergence, it reads both authorities at run time rather than from transcribed lists, and it already found **two genuine COPYING-GAPs** that stand on their own — `tf_stars_transactions_extended_media.id` declared `varchar` where the TL says `int`, and `tf_stars_transactions_stargift.id` declared `varchar` where the TL says `long` (64-bit). Both are real infidelity: a Telegram `long` is 64 bits and a 32-bit column is a **truncation, not a translation**.
 
 It also reports **1115 columns with no derivable TL provenance**, which is a coverage statement about the audit rather than a verdict, and must not be read as 1115 defects.
+
+## D-025 — The Eloquent layer is the operator's stated FINAL RESULT, and it is essentially unbuilt: 476 FKs, 0 relations
+
+**Date:** 2026-10-05 · **Lane:** integrator measurement, `ELOC-MODELS` + `ELOC-REACH` dispatched
+
+### The measurement
+The operator's criterion names the deliverable explicitly:
+> *"the final result is the laravel eloquent model containing all data and relations can ingest whatever update comes to the system"*
+
+Measured on this tree, the same commit that proves 476 foreign keys on real MySQL 8.4.11:
+
+| measure | value |
+|---|---:|
+| `grep -rn "function hasMany\|function belongsTo" src/` | **0** |
+| models in `src/Laravel/Models/` | 3 |
+| models in `src/Schema/Generated/Models/` | **12**, for **265** mirror tables |
+| repo-wide `extends Model` | 15 |
+| size of a generated model | **20 lines** — `protected $table`, `protected $guarded = []` |
+
+**So the relational truth exists, is proven on two engines, and is reachable from nothing.** Every hour of FK work made the DDL a correct copy of Telegram's data model and made it *more* correct — and simultaneously built it further from the object graph an application actually traverses. The gap between "the schema is right" and "the models contain the data and relations" is the whole of the remaining work, and it was invisible because every gate written so far tests the **DDL**, never the **Eloquent**.
+
+### Why this is the natural end of the copy-don't-design arc
+Telegram's `.tl` is not only a column list — it is a **graph**: every `Vector<X>` and every `X field` in a constructor declares that X is an entity *related to* the entity holding it. A mirror that stores the columns but declares none of those relationships has copied Telegram's **shapes** and not its **structure**. That is precisely the infidelity the directive names, in the one place it had not yet been measured: *"our job is not designing, it is copying"* — and a relational store that cannot traverse its own foreign keys has copied the nouns and thrown away the verbs.
+
+### The rule relations are derived by — and it is not optional
+A relation must correspond to a **real declared FOREIGN KEY read from the executed schema**. Never infer one from a **name prefix** or a column-shape guess.
+
+This is not caution, it is a measured scar: a name-prefix match produced a **false foreign key between two tables Telegram stores as siblings** (`tf_messages_service → tf_messages`), which silently discarded **every `messageService` update** and rolled back 18 rows apiece. **A name prefix is a heuristic; the declared FK is the authority.** And where a table has no FK, it gets **no relation** — inventing one fabricates a relationship Telegram does not have.
+
+### Cardinality is derived from the executed key, never from the class name
+`hasOne` is only correct when the child's key is **unique**. A child keyed `(account_id, id, position)` is `hasMany`, and reading it as `hasOne` silently returns one arbitrary row. That confusion already cost this project once today: a `oneToOne` test that was really reading "fk legs == parent PK", true for **208 of 211** edges, which produced **23 false copying-gaps**.
+
+### What "done" means for this
+Not "models exist". It is: **every foreign key reachable through a declared relation**, proven **behaviourally** — an update ingested through the production path and read back through Eloquent, with the chain validating each other (row → parent → parent's parent → a child of the row), and an orphan **not** readable through the graph. A declared-but-broken relation returns null and is indistinguishable from an absent one, so source inspection alone cannot close this.
