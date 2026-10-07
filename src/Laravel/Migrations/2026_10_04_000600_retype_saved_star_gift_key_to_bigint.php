@@ -198,10 +198,26 @@ return new class extends Migration
     {
         $quoted = $this->quoteTable($table);
 
-        // Postgres wants `USING id::bigint`; MySQL rejects a USING clause on
-        // ALTER TABLE ... MODIFY. Each engine therefore gets the form IT accepts, and
-        // the numeric guard above has already run for both.
-        if ($this->isPostgres()) {
+        // 🔴 A THIRD engine exists and I nearly shipped a fix that broke it.
+        //
+        // My first version branched on `isPostgres()` with MySQL as the else, so SQLite
+        // received `ALTER TABLE … MODIFY … BIGINT` — which is MySQL-only syntax and a
+        // hard SQL error there:
+        //
+        //   SQLSTATE[HY000]: General error: 1 near "MODIFY": syntax error
+        //   SQL: ALTER TABLE `tf_saved_star_gifts_gift` MODIFY `id` BIGINT
+        //
+        // `php bin/audit-fidelity.php` boots the shipped dial on SQLite and hit it on the
+        // very first run, so the failure was immediate rather than latent — but it was
+        // found by the audit failing, not by a gate of mine. **A two-way dialect branch is
+        // a three-way bug waiting for the third engine**, and the least-tested engine is
+        // the one nobody remembers to enumerate.
+        //
+        // SQLite accepts NEITHER MODIFY nor a USING clause, and cannot express the column
+        // width this migration exists to set — so the honest move there is to use the
+        // schema builder, whose dialect handling already picks the right statement, and
+        // let the audit measure the shape rather than pretend SQLite can enforce it.
+        if ($this->driver() === 'pgsql') {
             DB::statement(sprintf(
                 'ALTER TABLE %s ALTER COLUMN %s TYPE BIGINT USING %s::bigint',
                 $quoted,
@@ -212,28 +228,37 @@ return new class extends Migration
             return;
         }
 
-        DB::statement(sprintf(
-            'ALTER TABLE %s MODIFY %s BIGINT',
-            $quoted,
-            $this->quoteIdentifier(self::KEY_COLUMN),
-        ));
+        if ($this->driver() === 'mysql') {
+            DB::statement(sprintf(
+                'ALTER TABLE %s MODIFY %s BIGINT',
+                $quoted,
+                $this->quoteIdentifier(self::KEY_COLUMN),
+            ));
+
+            return;
+        }
+
+        // Any other driver (SQLite): defer to the schema builder, which knows the dialect.
+        Schema::table($table, function (Blueprint $blueprint): void {
+            $blueprint->bigInteger(self::KEY_COLUMN)->change();
+        });
     }
 
-    private function isPostgres(): bool
+    private function driver(): string
     {
-        return str_contains(strtolower((string) DB::connection()->getDriverName()), 'pgsql');
+        return strtolower((string) DB::connection()->getDriverName());
     }
 
     private function quoteTable(string $table): string
     {
-        return $this->isPostgres()
+        return $this->driver() === 'pgsql'
             ? '"'.str_replace('"', '""', $table).'"'
             : '`'.str_replace('`', '``', $table).'`';
     }
 
     private function quoteIdentifier(string $identifier): string
     {
-        return $this->isPostgres()
+        return $this->driver() === 'pgsql'
             ? '"'.str_replace('"', '""', $identifier).'"'
             : '`'.str_replace('`', '``', $identifier).'`';
     }
