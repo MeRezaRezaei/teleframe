@@ -608,3 +608,51 @@ what cannot be done by widening a column after the fact.
 touching 42 tables and their children, entangled with C5's fabricated `gift_num` child table.
 It cannot be landed as a drive-by. It needs its own plan, and until that plan runs, `tests/Pg`
 is the gate that will keep saying so — which is precisely why it must not stay opt-in.
+
+## D-032 — "the other engines" is where assumptions live: three dialect defects, ONE shape
+
+**Date:** 2026-10-06 · **Integrator · closed at `66ed903f`**
+
+Three separate defects in one session shared a single shape: **a branch written for the two
+engines you happened to test, silently wrong on the third.**
+
+| # | code assumed | reality | who found it |
+|---|---|---|---|
+| 1 | `->change()` emits a legal ALTER | Postgres needs `USING id::bigint`; MySQL widens silently | `tests/Pg` on its first run |
+| 2 | seeding `telegram_accounts.id` plants the tenant | the retargeted FK reads `user_id` (D-022) | `tests/Pg` |
+| 3 | `isPostgres()` ⇒ else is MySQL | the **else** was SQLite, and `MODIFY` is MySQL-only | **`bin/audit-fidelity.php` crashing** |
+
+Number 3 was mine, introduced while fixing number 1, and it is the one worth remembering:
+
+```
+SQLSTATE[HY000]: General error: 1 near "MODIFY": syntax error
+SQL: ALTER TABLE `tf_saved_star_gifts_gift` MODIFY `id` BIGINT
+```
+
+A two-way dialect branch is a three-way bug waiting for the third engine, **and the
+least-tested engine is the one nobody remembers to enumerate.** It was caught by the fidelity
+audit *crashing* — not by a gate of mine reporting a problem, which is the worst way to
+discover your own regression: the tool that was previously producing a report produced
+nothing at all, and only the exit code said so.
+
+### The rule, and it replaces hand-written dialect pairs
+**Enumerate every driver explicitly and let an unrecognised one fall through to the schema
+builder, which already knows the dialect.** Never let `else` mean "MySQL". The fix:
+
+```php
+if ($this->driver() === 'pgsql') { /* … USING id::bigint … */ return; }
+if ($this->driver() === 'mysql') { /* … MODIFY … BIGINT … */  return; }
+// any other driver, SQLite included: the builder already knows the dialect
+Schema::table($table, fn (Blueprint $b) => $b->bigInteger('id')->change());
+```
+
+SQLite accepts neither form and cannot express the width at all — so letting the builder
+choose is not a fallback, it is the **correct** answer for that engine, and the audit then
+*measures* the shape instead of the migration pretending to enforce it.
+
+### Why this belongs in doctrine and not a commit message
+The identical shape already appeared in test fixtures, where a literal scan for
+`'account_id' => N` missed every id delivered as a **method argument** (`upsertBucket(7, …)`),
+and in a table-count pin that was only ever re-measured on the engine whose number was
+believed. **All four were invisible on the engine that was green.** The common defect is not
+dialect-specific: it is treating the surface you tested as the surface that exists.
