@@ -162,10 +162,80 @@ return new class extends Migration
             // same trade 2026_10_04_000100 made and documented.
             $this->refuseUnconvertibleKeys($table);
 
-            Schema::table($table, function (Blueprint $blueprint): void {
-                $blueprint->bigInteger(self::KEY_COLUMN)->change();
-            });
+            // 🔴 Postgres REFUSES the cast Laravel emits; MySQL performs it silently.
+            //
+            // `$blueprint->bigInteger(…)->change()` compiles to
+            //     alter table "…" alter column "id" type bigint
+            // with NO `USING` clause. The key column is VARCHAR(255) (factKey() at
+            // 2026_09_14_200040:559 declares string($key, 255)), and Postgres will not
+            // cast varchar -> bigint implicitly:
+            //
+            //     SQLSTATE[42804]: Datatype mismatch: 7 ERROR:  column "id" cannot be
+            //     cast automatically to type bigint
+            //     HINT:  You might need to specify "USING id::bigint".
+            //
+            // MySQL silently widens, so tests/MySql was green — OK (68 tests, 3220
+            // assertions) on real 8.4.11 — and stayed green while this migration could
+            // not run at all on the other target. Only Postgres could report it.
+            //
+            // The USING form is valid on BOTH engines, so this is one statement for
+            // both rather than a dialect fork. It is emitted only AFTER
+            // refuseUnconvertibleKeys() has proven every value is decimal digits inside
+            // signed 64-bit — that guard is the only thing stopping a corrupt value
+            // being silently rewritten, and it is deliberately left in front.
+            $this->retypeWithExplicitCast($table);
         }
+    }
+
+    /**
+     * Retype `id` to BIGINT with an explicit USING cast.
+     *
+     * Emits the ALTER directly rather than through `Blueprint::change()`, because the
+     * schema builder cannot express a USING clause at all. Kept as its own method so the
+     * reason for bypassing the builder is stated next to the code that needs it.
+     */
+    private function retypeWithExplicitCast(string $table): void
+    {
+        $quoted = $this->quoteTable($table);
+
+        // Postgres wants `USING id::bigint`; MySQL rejects a USING clause on
+        // ALTER TABLE ... MODIFY. Each engine therefore gets the form IT accepts, and
+        // the numeric guard above has already run for both.
+        if ($this->isPostgres()) {
+            DB::statement(sprintf(
+                'ALTER TABLE %s ALTER COLUMN %s TYPE BIGINT USING %s::bigint',
+                $quoted,
+                $this->quoteIdentifier(self::KEY_COLUMN),
+                $this->quoteIdentifier(self::KEY_COLUMN),
+            ));
+
+            return;
+        }
+
+        DB::statement(sprintf(
+            'ALTER TABLE %s MODIFY %s BIGINT',
+            $quoted,
+            $this->quoteIdentifier(self::KEY_COLUMN),
+        ));
+    }
+
+    private function isPostgres(): bool
+    {
+        return str_contains(strtolower((string) DB::connection()->getDriverName()), 'pgsql');
+    }
+
+    private function quoteTable(string $table): string
+    {
+        return $this->isPostgres()
+            ? '"'.str_replace('"', '""', $table).'"'
+            : '`'.str_replace('`', '``', $table).'`';
+    }
+
+    private function quoteIdentifier(string $identifier): string
+    {
+        return $this->isPostgres()
+            ? '"'.str_replace('"', '""', $identifier).'"'
+            : '`'.str_replace('`', '``', $identifier).'`';
     }
 
     public function down(): void
