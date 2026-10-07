@@ -33,6 +33,10 @@ final class StoreTfTablesPgTest extends PgTestCase
     public function test_store_index_upsert_is_idempotent_and_account_isolated_on_pg(): void
     {
         $index = new EloquentStoreIndex;
+        // Tenant rows for 7 and 2 — the ids arrive as METHOD ARGUMENTS here, never as
+        // an 'account_id' => literal, so they cannot be found by scanning for one.
+        $this->seedPgTenants(7, 2);
+
         $index->upsertBucket(7, 'media-pool', ['kind' => 'store', 'channel_id' => 101, 'access_hash' => 202, 'created_at_unix' => 1000]);
         $index->upsertBucket(7, 'media-pool', ['kind' => 'store', 'channel_id' => 303, 'access_hash' => 404, 'created_at_unix' => 1000]);
         $index->upsertBucket(2, 'media-pool', ['kind' => 'backup', 'channel_id' => 5, 'access_hash' => 0, 'created_at_unix' => 1000]);

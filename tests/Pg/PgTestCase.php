@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Tests\Pg;
 
+use Illuminate\Support\Facades\DB;
 use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
 use MeRezaRezaei\Teleframe\Tests\Concerns\RunsPostgresMigrations;
 use MeRezaRezaei\Teleframe\Tests\Schema\TestCase;
@@ -69,6 +70,51 @@ abstract class PgTestCase extends TestCase
         }
         parent::setUp();
         static::ensurePostgresSchema();
+    }
+
+    /**
+     * Plant tenants so tenant-scoped inserts are not refused.
+     *
+     * 🔴 WHY THIS EXISTS, and it is the same defect three times over.
+     *
+     * The mirror carries TWO notions of tenant key and they genuinely disagree:
+     * seven migrations point the tenant FK at `telegram_accounts.ID`, while
+     * `2026_10_04_000200_retarget_tenant_foreign_keys.php:125` sets
+     * `TENANT_KEY = 'user_id'` and retargets six tables onto `.USER_ID` (D-022).
+     *
+     * A fixture that seeds only `id` leaves `user_id` NULL, and the retargeted
+     * constraint correctly refuses:
+     *
+     *   SQLSTATE[23503]: Key (account_id)=(7) is not present in table "telegram_accounts"
+     *
+     * MySQL plants the row and reports nothing — which is why every one of these
+     * failures was invisible until the Postgres lane ran at all.
+     *
+     * So the helper writes **both** columns: the fixture is then valid under either
+     * target instead of silently encoding one engine's key choice as the schema's
+     * truth. Ids are passed explicitly per test — they often arrive as method
+     * ARGUMENTS (`upsertBucket(7, …)`) and never as an `'account_id' =>` literal, so
+     * they cannot be discovered by scanning for literals.
+     *
+     * Synthetic values only — no session string, no access hash.
+     */
+    protected function seedPgTenants(int ...$accountIds): void
+    {
+        foreach ($accountIds as $accountId) {
+            $exists = DB::table('telegram_accounts')->where('id', $accountId)->exists();
+
+            if ($exists) {
+                continue;
+            }
+
+            DB::table('telegram_accounts')->insert([
+                'id' => $accountId,
+                'user_id' => $accountId,
+                'label' => 'pg-fixture-'.$accountId,
+                'type' => 'user',
+                'dc_id' => 2,
+            ]);
+        }
     }
 
     /** Env-forced ON, or the configured server is reachable. */

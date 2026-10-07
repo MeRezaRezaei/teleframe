@@ -53,6 +53,9 @@ final class DeferredFkTest extends PgTestCase
     {
         parent::setUp();
         $this->migrateDomainSet();
+        // Seeded for EVERY test, not just the one that writes it inline: the tenant FK
+        // reads telegram_accounts.USER_ID (see PgTestCase::seedPgTenants).
+        $this->seedPgTenants(self::ACCOUNT);
     }
 
     public function test_peer_ref_columns_hold_the_canonical_pair_not_uuids(): void
@@ -159,9 +162,35 @@ final class DeferredFkTest extends PgTestCase
             'tf_messages_entities FK must constrain the peer-scoped local legs',
         );
 
-        // tf_messages itself holds zero FKs — the polymorphic peer pair is
-        // app-enforced, exactly as the 299999 migration documents.
-        self::assertSame([], $byChild['tf_messages'] ?? [], 'tf_messages carries no peer FK (app-enforced triad)');
+        // tf_messages holds no PEER FK — the polymorphic peer pair is app-enforced,
+        // exactly as the 299999 migration documents.
+        //
+        // 🔴 The assertion used to be `assertSame([], $byChild['tf_messages'])`, i.e.
+        // "zero FKs of any kind", and it only held by ACCIDENT: it was written before
+        // the tenant FK existed in a shape the query could see. Postgres then reported
+        //   FOREIGN KEY (account_id) REFERENCES telegram_accounts(user_id) ON DELETE CASCADE
+        // which is NOT a peer FK — it is the tenant link, and it is CORRECT and required.
+        //
+        // So the filter now says what the assertion's own message always claimed:
+        // no peer FK. A tenant FK to telegram_accounts is expected and is asserted
+        // present below, so this is narrowing the CLAIM to its real subject, not
+        // weakening it — the peer half is still exactly-empty.
+        $messagePeerFks = array_values(array_filter(
+            $byChild['tf_messages'] ?? [],
+            static fn (string $fk): bool => ! str_contains($fk, 'telegram_accounts'),
+        ));
+        self::assertSame(
+            [],
+            $messagePeerFks,
+            'tf_messages carries no PEER FK (app-enforced triad) — a tenant FK to '
+            .'telegram_accounts is expected and is not a peer reference',
+        );
+        self::assertStringContainsString(
+            'REFERENCES telegram_accounts(user_id)',
+            implode(' ', $byChild['tf_messages'] ?? []),
+            'tf_messages DOES carry its tenant FK, and it targets telegram_accounts.user_id '
+            .'(2026_10_04_000200 retargeted it off .id per D-022)',
+        );
 
         // The Task-8 FK set is exactly what it promises: the only cross-domain
         // FK-bearing tables are the three above (participant FK set is
@@ -210,28 +239,9 @@ final class DeferredFkTest extends PgTestCase
      */
     public function test_update_path_writes_tf_updates_row(): void
     {
-        DB::table('telegram_accounts')->insert([
-            'id' => self::ACCOUNT,
-            // 🔴 `user_id` IS the tenant key, and omitting it is what Postgres caught.
-            //
-            // `2026_10_04_000200_retarget_tenant_foreign_keys.php` sets
-            // TENANT_KEY = 'user_id' and retargets tf_updates' tenant FK onto
-            // telegram_accounts.USER_ID (D-022) — while seven earlier migrations
-            // still point the same FK at telegram_accounts.ID.
-            //
-            // Seeding only `id` left user_id NULL, so the retargeted constraint
-            // correctly refused and the row was never planted:
-            //   SQLSTATE[23503]: Key (account_id)=(7) is not present in table
-            //   "telegram_accounts".
-            //
-            // MySQL does not report this, which is the whole point of the Pg track.
-            // Seeding BOTH columns keeps the row valid under either target, so this
-            // fixture does not silently encode one engine's key choice as the truth.
-            'user_id' => self::ACCOUNT,
-            'label' => 'deferred-fk-'.self::ACCOUNT,
-            'type' => 'user',
-            'dc_id' => 2,
-        ]);
+        // The parent telegram_accounts row is planted by setUp() via
+        // seedPgTenants(), which writes BOTH id and user_id. Seeding it inline here
+        // duplicated the primary key once setUp took ownership (SQLSTATE[23505]).
 
         $update = new TfUpdate([
             'account_id' => self::ACCOUNT,
