@@ -255,8 +255,22 @@ final class FullMirrorPgTest extends PgTestCase
     private function insertAccounts(int ...$accountIds): void
     {
         foreach ($accountIds as $accountId) {
+            // 🔴 BOTH key columns, or the retargeted tenant FK refuses the row.
+            //
+            // The mirror carries TWO notions of tenant key and they genuinely disagree:
+            //   - seven earlier migrations point the tenant FK at telegram_accounts.ID
+            //   - 2026_10_04_000200_retarget_tenant_foreign_keys.php:125 sets
+            //     TENANT_KEY = 'user_id' and retargets six tables onto .USER_ID (D-022)
+            //
+            // Seeding only `id` left user_id NULL, so every tenant-scoped insert failed
+            // on Postgres with SQLSTATE[23503] "Key (account_id)=(N) is not present in
+            // table telegram_accounts" — while MySQL planted the row and stayed green.
+            //
+            // Writing both makes the fixture valid under either target instead of
+            // silently encoding one engine's choice as the schema's truth.
             DB::table('telegram_accounts')->updateOrInsert(['id' => $accountId], [
                 'id' => $accountId,
+                'user_id' => $accountId,
                 'label' => 'full-mirror-pg-'.$accountId,
                 'type' => 'user',
                 'dc_id' => 2,
