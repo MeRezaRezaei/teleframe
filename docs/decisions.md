@@ -577,3 +577,34 @@ audit *less* honest, not more.
 is why a defect a Postgres migration hits on its first execution sat open. **A gate nobody
 runs is not a gate** — the same sentence as D-029's shard partition, arriving from the other
 direction.
+
+### D-031 ADDENDUM — the root cause is a shared helper, and it affects 42 tables, not one
+Measured, not inferred:
+```php
+// src/Laravel/Migrations/2026_09_14_200040_create_tf_stars_business_tables.php:559
+private static function factKey(Blueprint $table, string $key): void
+{
+    $table->unsignedBigInteger('account_id');
+    $table->string($key, 255);        // ← $table->id is varchar(255)
+}
+```
+`grep -c "factKey($table"` → **42 call sites**. So `tf_saved_star_gifts_gift.id` is not one
+mistyped column: it is the output of a helper that types **every** union-parent key as
+`varchar(255)` because the TL calls those constructors `scalar`, and a scalar was given the
+most permissive column that would hold it.
+
+**That is the actual infidelity, stated plainly: `scalar` in the `.tl` means "one value of
+unspecified width", and the mirror resolved that ambiguity by choosing `varchar` for
+everything — which is safe to write and wrong to read.** A Telegram `long` arriving through
+that path becomes text, and a Postgres migration that later tries to give it back its real
+type has no numeric guarantee to cast from.
+
+So the fix is NOT one `USING id::bigint`. It is a **typing decision per TL constructor**:
+each `scalar` field must be resolved to the width the wire actually uses (`long` → bigint,
+`int` → integer), which is exactly the work the fidelity audit's C3 row describes and exactly
+what cannot be done by widening a column after the fact.
+
+**Consequence for sequencing, and it is the important part:** this is a schema-wide decision
+touching 42 tables and their children, entangled with C5's fabricated `gift_num` child table.
+It cannot be landed as a drive-by. It needs its own plan, and until that plan runs, `tests/Pg`
+is the gate that will keep saying so — which is precisely why it must not stay opt-in.
