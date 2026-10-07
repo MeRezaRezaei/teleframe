@@ -212,6 +212,22 @@ final class DeferredFkTest extends PgTestCase
     {
         DB::table('telegram_accounts')->insert([
             'id' => self::ACCOUNT,
+            // 🔴 `user_id` IS the tenant key, and omitting it is what Postgres caught.
+            //
+            // `2026_10_04_000200_retarget_tenant_foreign_keys.php` sets
+            // TENANT_KEY = 'user_id' and retargets tf_updates' tenant FK onto
+            // telegram_accounts.USER_ID (D-022) — while seven earlier migrations
+            // still point the same FK at telegram_accounts.ID.
+            //
+            // Seeding only `id` left user_id NULL, so the retargeted constraint
+            // correctly refused and the row was never planted:
+            //   SQLSTATE[23503]: Key (account_id)=(7) is not present in table
+            //   "telegram_accounts".
+            //
+            // MySQL does not report this, which is the whole point of the Pg track.
+            // Seeding BOTH columns keeps the row valid under either target, so this
+            // fixture does not silently encode one engine's key choice as the truth.
+            'user_id' => self::ACCOUNT,
             'label' => 'deferred-fk-'.self::ACCOUNT,
             'type' => 'user',
             'dc_id' => 2,
