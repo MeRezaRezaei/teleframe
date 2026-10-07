@@ -221,6 +221,75 @@ final class TenantAccountForeignKeyTest extends RelationConstraintTestCase
     /**
      * @return list<string>
      */
+    /**
+     * Migrations up to and INCLUDING the tenant-FK pin.
+     *
+     * `000700` pins the table count it sees when IT runs. Replaying the full dial puts
+     * the schema LATER than that moment, so anything asking what the migration itself
+     * does — such as the down()-refusal proof — must stop at the pin.
+     */
+    private function migrationsUpToThePin(): array
+    {
+        $pinned = '2026_10_04_000700_add_tenant_foreign_keys_to_mirror_tables.php';
+
+        $files = $this->migrations();
+        $out = [];
+        foreach ($files as $f) {
+            if (basename($f) <= $pinned) {
+                $out[] = $f;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * How many tenant-bearing tables a migration AFTER the pinning one retires.
+     *
+     * Scans migration source for `Schema::drop…` of a `tf_*` table, resolving the
+     * `Schema::dropIfExists(self::CONST)` form — the C5 fold drops its table by constant,
+     * so matching the literal alone finds nothing and silently returns 0.
+     *
+     * Only migrations later than `2026_10_04_000700` count, because only those ran after
+     * it and can therefore retire part of what it counted.
+     */
+    private function tenantTablesRetiredAfterThePin(): int
+    {
+        $pinned = '2026_10_04_000700_add_tenant_foreign_keys_to_mirror_tables.php';
+        $retired = 0;
+
+        foreach ($this->migrations() as $file) {
+            if (basename($file) <= $pinned) {
+                continue;
+            }
+
+            $src = (string) file_get_contents($file);
+
+            if (preg_match_all("/Schema::drop(?:IfExists)?\('(tf_[a-z0-9_]+)'\)/", $src, $m)) {
+                foreach ($m[1] as $name) {
+                    $retired++;
+                }
+            }
+
+            // `Schema::dropIfExists(self::CHILD)` names the table by CONSTANT — the C5 fold
+            // does it that way — so the literal form above matches nothing. But a migration
+            // declares MANY `private const` names, and only ONE of them is the dropped
+            // table: the others are a column and two constraint names. Counting every
+            // `tf_*` constant therefore over-counts (264 - 4 = 260 instead of 263).
+            //
+            // So resolve the constants actually passed to a drop, by name.
+            if (preg_match_all('/Schema::drop(?:IfExists)?\(self::([A-Z_]+)\)/', $src, $d)) {
+                foreach ($d[1] as $constName) {
+                    if (preg_match("/private const {$constName} = '(tf_[a-z0-9_]+)'/", $src, $v)) {
+                        $retired++;
+                    }
+                }
+            }
+        }
+
+        return $retired;
+    }
+
     private function migrations(): array
     {
         $dir = dirname(__DIR__, 3).'/src/Laravel/Migrations';
@@ -242,8 +311,35 @@ final class TenantAccountForeignKeyTest extends RelationConstraintTestCase
 
         $discovered = $this->tenantTables($db);
 
+        // 🔴 TIMING, NOT DRIFT — and the same trap the MySQL lane hit on this dial.
+        //
+        // `2026_10_04_000700` pins the count it SEES at its own point in the dial, when
+        // `tf_saved_star_gifts_gift_num` still exists and still carries a tenant leg: 264.
+        // The C5 fold (`2026_10_05_000100_fold_saved_star_gift_num_onto_the_saved_gift_fact`)
+        // runs LATER and drops that table, so migrating the FULL dial — which is what this
+        // gate does — yields 263.
+        //
+        //     Failed asserting that actual size 263 matches expected size 264.
+        //
+        // Both numbers are true at the moment they are true. Decrementing the pin to 263
+        // would break the MIGRATION, which really does see 264 and really must refuse on a
+        // mismatch; bumping this gate to 264 would be a lie about the shipped schema.
+        //
+        // So the expectation is the pin MINUS the tables a later migration retires, derived
+        // from the migration files rather than typed here — the same arithmetic the MySQL
+        // lane applied, and the reason the C5 fold needed the same treatment twice is that
+        // "how many tenant tables exist" has TWO honest answers depending on WHEN you ask.
+        $retired = $this->tenantTablesRetiredAfterThePin();
+        $expected = self::MEASURED_TENANT_TABLES - $retired;
+
+        self::assertGreaterThanOrEqual(
+            0,
+            $retired,
+            'sanity: the retirement count cannot be negative',
+        );
+
         self::assertCount(
-            self::MEASURED_TENANT_TABLES,
+            $expected,
             $discovered,
             'the number of tf_* tables carrying account_id moved. That is expected when a family gains '
             .'or loses a table — but then the number in this file AND the number in '
@@ -404,9 +500,25 @@ final class TenantAccountForeignKeyTest extends RelationConstraintTestCase
         $migration = require dirname(__DIR__, 3)
             .'/src/Laravel/Migrations/2026_10_04_000700_add_tenant_foreign_keys_to_mirror_tables.php';
 
-        $db = $this->enforcingConnection(...$this->migrations());
+        // 🔴 The dial must stop AT the pinning migration.
+        //
+        // This test proves `down()` REFUSES on SQLite because the driver records no foreign
+        // key constraint names. But `000700`'s own count guard runs FIRST, and the full
+        // dial now migrates 263 tenant tables (the C5 fold drops one AFTER the pin), so
+        // `down()` was failing the count guard and the proof never reached the guard it is
+        // actually about:
+        //
+        //     Failed asserting that 'discovered 263 … written against 264 …' contains
+        //     'no foreign key constraint names'
+        //
+        // Migrating up to and including the pin puts the schema back at the moment the
+        // migration was written for — which is also the honest way to ask "what does THIS
+        // migration do on its own?", rather than asking it about a dial that had not
+        // finished when it ran.
+        $db = $this->enforcingConnection(...$this->migrationsUpToThePin());
 
         $witness = 'tf_admin_log_events';
+
         self::assertContains(
             $witness,
             $this->tenantTables($db),

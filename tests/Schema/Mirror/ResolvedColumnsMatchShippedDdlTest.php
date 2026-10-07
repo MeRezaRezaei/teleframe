@@ -313,8 +313,19 @@ final class ResolvedColumnsMatchShippedDdlTest extends TestCase
         // da926d87 after measuring 0 rows written across ten decoded payload shapes,
         // while its sibling tf_messages_entities stores every entity losslessly at
         // positions 0,1,2. Both counts fell by exactly one for that one deletion.
+        //
+        // Re-measured 2026-10-05: 36 roots / 190 write-reachable tables. One CHILD
+        // left the reachable set — `tf_saved_star_gifts_gift_num`, dropped by
+        // `2026_10_05_000100_fold_saved_star_gift_num_onto_the_saved_gift_fact.php`
+        // because `savedStarGift#41df43fc … gift_num:flags.19?int` is a single int
+        // and a child table there asserted an object the wire does not nest. The
+        // ROOT count is unchanged at 36 because `tf_saved_star_gifts` itself is
+        // still a root: the value moved onto it as a column rather than moving
+        // out of the graph. Same shape as the deletion above — the reachable count
+        // falls by exactly one for exactly one table, and the root count does not
+        // move, because the table that left was a child.
         self::assertSame(36, $roots, 'the mirror catalog\'s top-level table count changed — re-measure the set');
-        self::assertSame(191, count($tables), 'the write-reachable table count changed — re-measure the set');
+        self::assertSame(190, count($tables), 'the write-reachable table count changed — re-measure the set');
     }
 
     // ── the reachable set ───────────────────────────────────────────────────

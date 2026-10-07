@@ -16,10 +16,19 @@ use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorRelationPlan;
  * A saved-star-gift fact (`StarGift`, the parent `tf_saved_star_gifts`) plus the
  * flat child tables the mirror decomposer emits for its fields — the gift itself,
  * the saved message, the `from_id` pair, the four `can_*_at` dates, the star
- * amounts, the `msg_id` / `saved_id` coordinates, and so on — plus one second-level
- * child (`tf_saved_star_gifts_gift_num`) hanging off the gift.
+ * amounts, the `msg_id` / `saved_id` coordinates, and so on.
  *
- * `MirrorRelationPlan::singleParent()` MEASURED 16 single-parent relations in this
+ * It USED to also carry one second-level child, `tf_saved_star_gifts_gift_num`,
+ * hanging off the gift rather than off the root — the only relation in the family
+ * that did. It was never a second-level child: `savedStarGift#41df43fc …
+ * gift_num:flags.19?int` is a single int, so the table asserted an object the wire
+ * does not nest, and its value is a COLUMN on `tf_saved_star_gifts` as of
+ * `2026_10_05_000100_fold_saved_star_gift_num_onto_the_saved_gift_fact.php`. This
+ * file needed no code change for that — `familyRelations()` DISCOVERS what exists,
+ * so a table that is no longer created is simply no longer found. Only these
+ * counts changed.
+ *
+ * `MirrorRelationPlan::singleParent()` MEASURED 15 single-parent relations in this
  * family on 2026-10-05, by running the anti-rot gate's own derivation and
  * filtering to this family's two parents:
  *
@@ -28,13 +37,14 @@ use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorRelationPlan;
  *       tests/Schema/Mirror/EveryFkableRelationHasAConstraintTest.php 2>&1 \
  *       | grep -oE "tf_[a-z0-9_]+\([^)]*\) → tf_[a-z0-9_]+" | sort -u \
  *       | grep -E "→ tf_saved_star_gifts(_gift)?$" | wc -l
- *     → 16
+ *     → 15
  *
- * which agrees with the work-list's sizing figure. Fifteen hang under
- * `tf_saved_star_gifts`; one (`tf_saved_star_gifts_gift_num`) hangs under
- * `tf_saved_star_gifts_gift`, which is itself a member of this family BY NAME
- * PREFIX. So ONE root and ONE prefix cover both parents — no second hand-written
- * parent list, which is why `FAMILY_ROOT`/`FAMILY_PREFIX` are enough here.
+ * The measurement was 16 before 2026-10-05 and the grep still carries `(_gift)?`
+ * because `tf_saved_star_gifts_gift` — the union flattened as the 1:1 child — is
+ * still a member of this family and is still a parent of nothing but the root's
+ * own key. ALL FIFTEEN now hang under `tf_saved_star_gifts`; there is no
+ * second-level child left, so one root and one prefix still cover every parent and
+ * no second hand-written parent list is needed.
  *
  * ## ⭐ THE FAMILY-SPECIFIC HAZARD, AND WHAT WAS ACTUALLY FOUND
  *
@@ -129,7 +139,7 @@ use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorRelationPlan;
  * ## NO RELATION IN THIS FAMILY IS REFUSED — MEASURED, NOT ASSUMED
  *
  * `REFUSED` below is EMPTY, and that is a measurement rather than an omission:
- * all 16 relations carry the parent's own `(account_id, id)` leg set, so none of
+ * all 15 relations carry the parent's own `(account_id, id)` leg set, so none of
  * them needs an exception. The constant is kept, and the filter that reads it is
  * kept, because the sibling `tf_messages` family DOES carry a refusal
  * (`tf_messages_reply_markup_rows_buttons`, whose parent-key intersection picks
@@ -173,11 +183,16 @@ use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorRelationPlan;
  * (TEXT in a PRIMARY KEY) at all, and four of those five would have shipped green
  * in a sqlite-only suite. That is not hypothetical for THIS family:
  * `2026_10_04_000600_retype_saved_star_gift_key_to_bigint.php` deliberately
- * retyped the sixteen children's `id` to BIGINT and deliberately left the PARENT
+ * retyped the sixteen children's `id` to BIGINT (that list still names
+ * `tf_saved_star_gifts_gift_num`, which was live when 000600 ran and is dropped by
+ * 2026_10_05_000100 — the entry is harmless, because 000600 skips a table that is
+ * not there) and deliberately left the PARENT
  * `tf_saved_star_gifts` out of that list, so parent and child leg types are only
  * comparable on a real engine. MEASURED there, because it was the open risk:
- * parent `account_id` is `bigint unsigned` and `id` is `bigint`, and all sixteen
- * children read identically — 0 of 16 at risk of 3780. The gate that proves this
+ * parent `account_id` is `bigint unsigned` and `id` is `bigint`, and every one of
+ * the sixteen children that existed then read identically — 0 of 16 at risk of
+ * 3780. Fifteen of those sixteen tables still exist; the measurement stands for
+ * the fifteen. The gate that proves this
  * migration is ACCEPTED by the target engine is the MySQL lane
  * (`tests/MySql/TfSavedStarGiftsFamilyFkOnMysqlTest.php`), not this file's own
  * sqlite exercise. The sqlite gate proves the constraints BITE — declared,
@@ -187,7 +202,7 @@ use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorRelationPlan;
  *
  * Each `ALTER TABLE … ADD CONSTRAINT` is a separate, non-atomic rebuild on InnoDB.
  * `2026_10_04_000700` measured 265 of them at a 23.35 s floor on empty tables;
- * these 16 are the same shape.
+ * these 15 are the same shape.
  */
 return new class extends Migration
 {
@@ -199,9 +214,15 @@ return new class extends Migration
      *
      * This is also what pulls `tf_saved_star_gifts_gift` INTO the family, which is
      * how one root covers both parents: the gift is a descendant of the root by
-     * name, so its own child `tf_saved_star_gifts_gift_num` has its parent inside
-     * the family without a second hand-written list. MEASURED on the built schema:
+     * name. MEASURED on the built schema:
      * `str_starts_with('tf_saved_star_gifts_gift', 'tf_saved_star_gifts_')` is true.
+     *
+     * The prefix's ORIGINAL reason — that the gift's own child
+     * `tf_saved_star_gifts_gift_num` then had its parent inside the family too —
+     * is gone, because that child is gone. The prefix is kept because it is how the
+     * gift gets into the family at all, and because it is what makes a table created
+     * by some future migration in this family be found without a second list. It is
+     * a discovery mechanism, not an inventory, so it needs no reason beyond that.
      */
     private const FAMILY_PREFIX = 'tf_saved_star_gifts_';
 

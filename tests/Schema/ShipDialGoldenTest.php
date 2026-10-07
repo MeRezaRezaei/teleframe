@@ -317,10 +317,17 @@ final class ShipDialGoldenTest extends TestCase
         // which is the undercount bin/generate-relation-graph.php's docblock warns
         // about, and why this bound stays on FILES.
         //
+        // MOVED 55 -> 56 on 2026-10-05 for the C5 fold
+        // `2026_10_05_000100_fold_saved_star_gift_num_onto_the_saved_gift_fact.php`,
+        // which retires `tf_saved_star_gifts_gift_num` and folds its value onto
+        // `tf_saved_star_gifts`. It carries no new table, so this bound — which is
+        // on FILES — moves only because the dial grew one file; the table count
+        // itself is asserted three ways in ModelGeneratorTest / schema-manifest.
+        //
         // THIS PIN AND `CURATED_DIAL_COUNT` IN tests/Schema/MySqlDialPortabilityTest.php MOVE
         // TOGETHER. Never delete a pin. If you are about to change one, grep the other and
         // change it in the same commit with the reason in BOTH comments.
-        self::assertLessThanOrEqual(55, $files, 'curated dial must stay under 56 migrations total');
+        self::assertLessThanOrEqual(56, $files, 'curated dial must stay under 57 migrations total');
     }
 
     public function test_shipped_subset_contains_curated_domains(): void

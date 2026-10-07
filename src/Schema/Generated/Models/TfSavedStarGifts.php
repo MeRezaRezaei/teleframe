@@ -57,6 +57,7 @@ final class TfSavedStarGifts extends TfMirrorModel
         'can_upgrade' => 'boolean',
         'pinned_to_top' => 'boolean',
         'upgrade_separate' => 'boolean',
+        'gift_num' => 'int',
     ];
 
     /** Declared foreign key (1:N): `tf_saved_star_gifts_can_craft_at`(account_id, id) -> `tf_saved_star_gifts`(account_id, id), ON DELETE CASCADE. Keyed on `id` = `id`; the `account_id` leg is enforced by AccountScope and the full constraint by the database. */

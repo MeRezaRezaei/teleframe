@@ -27,17 +27,17 @@ with the catalog, the catalog wins and the heuristic is the defect.
 | measure | value |
 | --- | --- |
 | engine | `sqlite` |
-| tables | 269 |
-| mirror_tables | 265 |
-| columns | 2082 |
-| foreign_keys | 476 |
+| tables | 268 |
+| mirror_tables | 264 |
+| columns | 2080 |
+| foreign_keys | 474 |
 | catalog_entries | 36 |
-| resolver_tables | 400 |
-| attributed_columns | 1209 |
-| unattributed_columns | 531 |
-| tables_with_primary_key | 268 |
-| comparisons | 82 |
-| COPYING-GAP | 6 |
+| resolver_tables | 399 |
+| attributed_columns | 1211 |
+| unattributed_columns | 530 |
+| tables_with_primary_key | 267 |
+| comparisons | 81 |
+| COPYING-GAP | 5 |
 | STORAGE-TRANSLATION | 25 |
 | DELIBERATE | 0 |
 | UNEXPLAINED | 51 |
@@ -55,7 +55,7 @@ with the catalog, the catalog wins and the heuristic is the defect.
 | C6 | cardinality against the wire | yes |
 | C7 | primary key against the wire identity | yes |
 
-## COPYING-GAP (6) — we differ from Telegram and there is no storage reason
+## COPYING-GAP (5) — we differ from Telegram and there is no storage reason
 
 | check | table | column / relation | what Telegram declares | what we do | minimal move toward the source |
 | --- | --- | --- | --- | --- | --- |
@@ -64,7 +64,6 @@ with the catalog, the catalog wins and the heuristic is the defect.
 | C5 | `tf_channel_participants_inviter` | `fk:tf_channel_participants_inviter->tf_channel_participants` | the TL: `ChannelParticipant` declares `inviter_id` as a plain `scalar` — a single long value, so the wire nests nothing there | a live foreign key on [account_id,channel_id,user_id] makes `tf_channel_participants` the parent of a row, so a child TABLE exists where the wire holds a single value | store the scalar on `tf_channel_participants` as the column the TL names, and drop the child table and its constraint — the wire has no object there to store |
 | C5 | `tf_channel_participants_kicked_by` | `fk:tf_channel_participants_kicked_by->tf_channel_participants` | the TL: `ChannelParticipant` declares `kicked_by` as a plain `scalar` — a single long value, so the wire nests nothing there | a live foreign key on [account_id,channel_id,user_id] makes `tf_channel_participants` the parent of a row, so a child TABLE exists where the wire holds a single value | store the scalar on `tf_channel_participants` as the column the TL names, and drop the child table and its constraint — the wire has no object there to store |
 | C5 | `tf_channel_participants_promoted_by` | `fk:tf_channel_participants_promoted_by->tf_channel_participants` | the TL: `ChannelParticipant` declares `promoted_by` as a plain `scalar` — a single long value, so the wire nests nothing there | a live foreign key on [account_id,channel_id,user_id] makes `tf_channel_participants` the parent of a row, so a child TABLE exists where the wire holds a single value | store the scalar on `tf_channel_participants` as the column the TL names, and drop the child table and its constraint — the wire has no object there to store |
-| C5 | `tf_saved_star_gifts_gift_num` | `fk:tf_saved_star_gifts_gift_num->tf_saved_star_gifts_gift` | the TL: `StarGift` declares `num` as a plain `scalar` — a single int value, so the wire nests nothing there | a live foreign key on [account_id,id] makes `tf_saved_star_gifts_gift` the parent of a row, so a child TABLE exists where the wire holds a single value | store the scalar on `tf_saved_star_gifts_gift` as the column the TL names, and drop the child table and its constraint — the wire has no object there to store |
 
 ## UNEXPLAINED (51) — a divergence nothing names a fact for
 
@@ -180,8 +179,8 @@ where nothing in this repository is checking us against Telegram. They are count
 an unmeasured table is not a verified one.
 
 - mirror tables with no catalog entry and no resolver provenance: 71
-- mirror tables with no catalog entry: 229
-- columns no TL field could be attributed to: 531
+- mirror tables with no catalog entry: 228
+- columns no TL field could be attributed to: 530
 
 <details><summary>the unattributed columns</summary>
 
@@ -236,22 +235,22 @@ an unmeasured table is not a verified one.
 - `tf_messages_service_action.new_creator_id`, `tf_messages_service_action.bot_id`, `tf_messages_service_action.months`, `tf_messages_service_from_id.from_id_type`, `tf_messages_service_from_id.from_id_id`, `tf_messages_service_saved_peer_id.saved_peer_id_type`, `tf_messages_service_saved_peer_id.saved_peer_id_id`, `tf_messages_service_ttl_period.ttl_period`
 - `tf_messages_suggested_post.price_amount`, `tf_messages_suggested_post.price_nanos`, `tf_messages_summary_from_language.summary_from_language`, `tf_messages_ttl_period.ttl_period`, `tf_messages_via_bot_id.via_bot_id`, `tf_messages_via_business_bot_id.via_business_bot_id`, `tf_messages_views.views`, `tf_phone_calls_receive_date.receive_date`
 - `tf_saved_reaction_tags_title.title`, `tf_saved_star_gifts_can_craft_at.can_craft_at`, `tf_saved_star_gifts_can_export_at.can_export_at`, `tf_saved_star_gifts_can_resell_at.can_resell_at`, `tf_saved_star_gifts_can_transfer_at.can_transfer_at`, `tf_saved_star_gifts_collection_id.value`, `tf_saved_star_gifts_convert_stars.convert_stars`, `tf_saved_star_gifts_drop_original_details_stars.drop_original_details_stars`
-- `tf_saved_star_gifts_from_id.from_id_type`, `tf_saved_star_gifts_from_id.from_id_id`, `tf_saved_star_gifts_gift_num.gift_num`, `tf_saved_star_gifts_msg_id.msg_id`, `tf_saved_star_gifts_prepaid_upgrade_hash.prepaid_upgrade_hash`, `tf_saved_star_gifts_saved_id.saved_id`, `tf_saved_star_gifts_transfer_stars.transfer_stars`, `tf_saved_star_gifts_upgrade_stars.upgrade_stars`
-- `tf_stars_subscriptions_chat_invite_hash.chat_invite_hash`, `tf_stars_subscriptions_invoice_slug.invoice_slug`, `tf_stars_subscriptions_title.title`, `tf_stars_transactions_ads_proceeds_from_date.ads_proceeds_from_date`, `tf_stars_transactions_ads_proceeds_to_date.ads_proceeds_to_date`, `tf_stars_transactions_bot_payload.bot_payload`, `tf_stars_transactions_description.description`, `tf_stars_transactions_floodskip_number.floodskip_number`
-- `tf_stars_transactions_giveaway_post_id.giveaway_post_id`, `tf_stars_transactions_msg_id.msg_id`, `tf_stars_transactions_paid_messages.paid_messages`, `tf_stars_transactions_premium_gift_months.premium_gift_months`, `tf_stars_transactions_starref_commission_permille.starref_commission_permille`, `tf_stars_transactions_starref_peer.starref_peer_type`, `tf_stars_transactions_starref_peer.starref_peer_id`, `tf_stars_transactions_subscription_period.subscription_period`
-- `tf_stars_transactions_title.title`, `tf_stars_transactions_transaction_date.transaction_date`, `tf_stars_transactions_transaction_url.transaction_url`, `tf_sticker_sets_installed_date.installed_date`, `tf_sticker_sets_thumb_dc_id.thumb_dc_id`, `tf_sticker_sets_thumb_document_id.thumb_document_id`, `tf_sticker_sets_thumb_version.thumb_version`, `tf_store_backup_runs.bucket`
-- `tf_store_backup_runs.peer_type`, `tf_store_backup_runs.driver`, `tf_store_backup_runs.database`, `tf_store_backup_runs.object_name`, `tf_store_backup_runs.bytes`, `tf_store_backup_runs.chunks`, `tf_store_backup_runs.sha256`, `tf_store_backup_runs.mode`
-- `tf_store_backup_runs.status`, `tf_store_backup_runs.heartbeat_at_unix`, `tf_store_backup_runs.created_at`, `tf_store_backup_runs.updated_at`, `tf_store_buckets.kind`, `tf_store_buckets.channel_id`, `tf_store_buckets.access_hash`, `tf_store_buckets.created_at_unix`
-- `tf_store_buckets.peer_type`, `tf_store_media.media_type`, `tf_store_media.doc_id`, `tf_store_media.access_hash`, `tf_store_media.file_reference`, `tf_store_media.size`, `tf_store_media.mime`, `tf_store_media.content_sha256`
-- `tf_store_media.indexed_at_unix`, `tf_store_objects.mode`, `tf_store_objects.size`, `tf_store_objects.chunks`, `tf_store_objects.metadata`, `tf_store_objects.created_at_unix`, `tf_store_objects.updated_at_unix`, `tf_themes_document.document_id`
-- `tf_themes_emoticon.emoticon`, `tf_themes_installs_count.installs_count`, `tf_todo_lists_title.title`, `tf_update_differences_date.date`, `tf_update_differences_pts.pts`, `tf_update_differences_seq.seq`, `tf_update_differences_state.pts`, `tf_update_differences_state.qts`
-- `tf_update_differences_state.date`, `tf_update_differences_state.seq`, `tf_update_differences_state.unread_count`, `tf_update_routing.msg_id`, `tf_update_routing_ack.acked`, `tf_update_routing_ack.acked_at`, `tf_update_routing_date.date`, `tf_update_routing_seq_start.seq_start`
-- `tf_update_state.pts`, `tf_update_state.qts`, `tf_update_state.date`, `tf_update_state.seq`, `tf_update_state.unread_count`, `tf_updates_action.progress`, `tf_updates_action.emoticon`, `tf_updates_action.msg_id`
-- `tf_updates_action.random_id`, `tf_updates_channel.channel_id`, `tf_updates_chat.chat_id`, `tf_updates_date.date`, `tf_updates_folder_id.folder_id`, `tf_updates_from.peer_type`, `tf_updates_from.peer_id`, `tf_updates_max_id.max_id`
-- `tf_updates_message.peer_type`, `tf_updates_message.peer_id`, `tf_updates_message.message_id`, `tf_updates_messages.message_id`, `tf_updates_peer.peer_type`, `tf_updates_peer.peer_id`, `tf_updates_pts.pts`, `tf_updates_pts_count.pts_count`
-- `tf_updates_qts.qts`, `tf_updates_status.by_me`, `tf_updates_status.expires`, `tf_updates_status.was_online`, `tf_updates_still_unread_count.still_unread_count`, `tf_updates_top_msg_id.top_msg_id`, `tf_updates_user.user_id`, `tf_users_access_hash.access_hash`
-- `tf_users_bot_active_users.bot_active_users`, `tf_users_bot_info_version.bot_info_version`, `tf_users_bot_inline_placeholder.bot_inline_placeholder`, `tf_users_bot_verification_icon.bot_verification_icon`, `tf_users_first_name.first_name`, `tf_users_lang_code.lang_code`, `tf_users_last_name.last_name`, `tf_users_phone.phone`
-- `tf_users_send_paid_messages_stars.send_paid_messages_stars`, `tf_users_username.username`, `tf_web_pages_url.url`
+- `tf_saved_star_gifts_from_id.from_id_type`, `tf_saved_star_gifts_from_id.from_id_id`, `tf_saved_star_gifts_msg_id.msg_id`, `tf_saved_star_gifts_prepaid_upgrade_hash.prepaid_upgrade_hash`, `tf_saved_star_gifts_saved_id.saved_id`, `tf_saved_star_gifts_transfer_stars.transfer_stars`, `tf_saved_star_gifts_upgrade_stars.upgrade_stars`, `tf_stars_subscriptions_chat_invite_hash.chat_invite_hash`
+- `tf_stars_subscriptions_invoice_slug.invoice_slug`, `tf_stars_subscriptions_title.title`, `tf_stars_transactions_ads_proceeds_from_date.ads_proceeds_from_date`, `tf_stars_transactions_ads_proceeds_to_date.ads_proceeds_to_date`, `tf_stars_transactions_bot_payload.bot_payload`, `tf_stars_transactions_description.description`, `tf_stars_transactions_floodskip_number.floodskip_number`, `tf_stars_transactions_giveaway_post_id.giveaway_post_id`
+- `tf_stars_transactions_msg_id.msg_id`, `tf_stars_transactions_paid_messages.paid_messages`, `tf_stars_transactions_premium_gift_months.premium_gift_months`, `tf_stars_transactions_starref_commission_permille.starref_commission_permille`, `tf_stars_transactions_starref_peer.starref_peer_type`, `tf_stars_transactions_starref_peer.starref_peer_id`, `tf_stars_transactions_subscription_period.subscription_period`, `tf_stars_transactions_title.title`
+- `tf_stars_transactions_transaction_date.transaction_date`, `tf_stars_transactions_transaction_url.transaction_url`, `tf_sticker_sets_installed_date.installed_date`, `tf_sticker_sets_thumb_dc_id.thumb_dc_id`, `tf_sticker_sets_thumb_document_id.thumb_document_id`, `tf_sticker_sets_thumb_version.thumb_version`, `tf_store_backup_runs.bucket`, `tf_store_backup_runs.peer_type`
+- `tf_store_backup_runs.driver`, `tf_store_backup_runs.database`, `tf_store_backup_runs.object_name`, `tf_store_backup_runs.bytes`, `tf_store_backup_runs.chunks`, `tf_store_backup_runs.sha256`, `tf_store_backup_runs.mode`, `tf_store_backup_runs.status`
+- `tf_store_backup_runs.heartbeat_at_unix`, `tf_store_backup_runs.created_at`, `tf_store_backup_runs.updated_at`, `tf_store_buckets.kind`, `tf_store_buckets.channel_id`, `tf_store_buckets.access_hash`, `tf_store_buckets.created_at_unix`, `tf_store_buckets.peer_type`
+- `tf_store_media.media_type`, `tf_store_media.doc_id`, `tf_store_media.access_hash`, `tf_store_media.file_reference`, `tf_store_media.size`, `tf_store_media.mime`, `tf_store_media.content_sha256`, `tf_store_media.indexed_at_unix`
+- `tf_store_objects.mode`, `tf_store_objects.size`, `tf_store_objects.chunks`, `tf_store_objects.metadata`, `tf_store_objects.created_at_unix`, `tf_store_objects.updated_at_unix`, `tf_themes_document.document_id`, `tf_themes_emoticon.emoticon`
+- `tf_themes_installs_count.installs_count`, `tf_todo_lists_title.title`, `tf_update_differences_date.date`, `tf_update_differences_pts.pts`, `tf_update_differences_seq.seq`, `tf_update_differences_state.pts`, `tf_update_differences_state.qts`, `tf_update_differences_state.date`
+- `tf_update_differences_state.seq`, `tf_update_differences_state.unread_count`, `tf_update_routing.msg_id`, `tf_update_routing_ack.acked`, `tf_update_routing_ack.acked_at`, `tf_update_routing_date.date`, `tf_update_routing_seq_start.seq_start`, `tf_update_state.pts`
+- `tf_update_state.qts`, `tf_update_state.date`, `tf_update_state.seq`, `tf_update_state.unread_count`, `tf_updates_action.progress`, `tf_updates_action.emoticon`, `tf_updates_action.msg_id`, `tf_updates_action.random_id`
+- `tf_updates_channel.channel_id`, `tf_updates_chat.chat_id`, `tf_updates_date.date`, `tf_updates_folder_id.folder_id`, `tf_updates_from.peer_type`, `tf_updates_from.peer_id`, `tf_updates_max_id.max_id`, `tf_updates_message.peer_type`
+- `tf_updates_message.peer_id`, `tf_updates_message.message_id`, `tf_updates_messages.message_id`, `tf_updates_peer.peer_type`, `tf_updates_peer.peer_id`, `tf_updates_pts.pts`, `tf_updates_pts_count.pts_count`, `tf_updates_qts.qts`
+- `tf_updates_status.by_me`, `tf_updates_status.expires`, `tf_updates_status.was_online`, `tf_updates_still_unread_count.still_unread_count`, `tf_updates_top_msg_id.top_msg_id`, `tf_updates_user.user_id`, `tf_users_access_hash.access_hash`, `tf_users_bot_active_users.bot_active_users`
+- `tf_users_bot_info_version.bot_info_version`, `tf_users_bot_inline_placeholder.bot_inline_placeholder`, `tf_users_bot_verification_icon.bot_verification_icon`, `tf_users_first_name.first_name`, `tf_users_lang_code.lang_code`, `tf_users_last_name.last_name`, `tf_users_phone.phone`, `tf_users_send_paid_messages_stars.send_paid_messages_stars`
+- `tf_users_username.username`, `tf_web_pages_url.url`
 
 </details>
 
@@ -263,24 +262,24 @@ one of the storage translations that is listed rather than enumerated.
 ```json fidelity-audit
 {
     "counts": {
-        "comparisons": 82,
-        "COPYING-GAP": 6,
+        "comparisons": 81,
+        "COPYING-GAP": 5,
         "STORAGE-TRANSLATION": 25,
         "DELIBERATE": 0,
         "UNEXPLAINED": 51,
         "faithful": 0
     },
     "measured": {
-        "tables": 269,
-        "mirror_tables": 265,
-        "columns": 2082,
-        "foreign_keys": 476,
+        "tables": 268,
+        "mirror_tables": 264,
+        "columns": 2080,
+        "foreign_keys": 474,
         "catalog_entries": 36,
-        "resolver_tables": 400,
-        "attributed_columns": 1209,
-        "unattributed_columns": 531,
-        "tables_with_primary_key": 268
+        "resolver_tables": 399,
+        "attributed_columns": 1211,
+        "unattributed_columns": 530,
+        "tables_with_primary_key": 267
     },
-    "digest": "43dae950709f135dc87064fbfb68b07e9cec1a11"
+    "digest": "986517a83727fc5f84c40d193f6c5d42cf1bf065"
 }
 ```

@@ -1288,6 +1288,10 @@
    [
     "gift",
     "FK\u2192StarGift"
+   ],
+   [
+    "gift_num",
+    "INTEGER NOT NULL"
    ]
   ],
   "bools": [
@@ -1350,10 +1354,6 @@
    [
     "drop_original_details_stars",
     "BIGINT NOT NULL"
-   ],
-   [
-    "gift_num",
-    "INTEGER NOT NULL"
    ],
    [
     "can_craft_at",

@@ -140,20 +140,24 @@ final class TfSavedStarGiftsFamilyForeignKeyTest extends RelationConstraintTestC
      *       tests/Schema/Mirror/EveryFkableRelationHasAConstraintTest.php 2>&1 \
      *       | grep -oE "tf_[a-z0-9_]+\([^)]*\) → tf_[a-z0-9_]+" | sort -u \
      *       | grep -E "→ tf_saved_star_gifts(_gift)?$" | wc -l
-     *     → 16
+     *     → 15
      *
-     * 15 of the 16 hang under `tf_saved_star_gifts`; one
-     * (`tf_saved_star_gifts_gift_num`) hangs under `tf_saved_star_gifts_gift`,
-     * which is itself a member of this family by prefix — so one root and one
-     * prefix cover both parents without a second hand-written list.
+     * All 15 hang under `tf_saved_star_gifts`. There is no longer a second-level
+     * child: `tf_saved_star_gifts_gift_num` was a child TABLE for
+     * `savedStarGift#41df43fc … gift_num:flags.19?int`, a single int, so the table
+     * asserted an object the wire does not nest and its FK pointed at
+     * `tf_saved_star_gifts_gift` while every other relation in this family —
+     * and the resolver, and the hand-written model — all said the root. Its value
+     * is a COLUMN on `tf_saved_star_gifts` now; see
+     * `2026_10_05_000100_fold_saved_star_gift_num_onto_the_saved_gift_fact.php`.
      *
      * Both numbers are pinned so discovery cannot silently change length in either
      * direction. If the family gains or loses a table, re-measure and bump BOTH
      * here and in the migration — never edit a count to reach a green run.
      */
-    private const MEASURED_RELATIONS = 16;
+    private const MEASURED_RELATIONS = 15;
 
-    private const MEASURED_CONSTRAINED = 16;
+    private const MEASURED_CONSTRAINED = 15;
 
     /** A `telegram_accounts.user_id` this file plants before every fixture. */
     private const TENANT = 1724372757;

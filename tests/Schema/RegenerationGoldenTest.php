@@ -49,8 +49,17 @@ final class RegenerationGoldenTest extends TestCase
      *  / `counts.mirror_tables` — so the file states what the Models tree is
      *  instead of leaving it inferable only by counting files. The previous
      *  pin predates the mirror shape being wired into `teleframe:regenerate`,
-     *  when the Models pass emitted the scheme-only 12-file projection. */
-    private const COMMITTED_MANIFEST_SHA256 = '08978fa5ef094b38b2788907c8cf16841752dffe31e955d9d415f5286bcc2cfe';
+     *  when the Models pass emitted the scheme-only 12-file projection.
+     *
+     *  Moved 2026-10-05 (audit row C5): the C5 fold
+     *  (`2026_10_05_000100_fold_saved_star_gift_num_onto_the_saved_gift_fact`)
+     *  retired one mirror table, so `mirror_tables` / `models` fell 265 -> 264
+     *  and `model_relations` fell 422 -> 420 (the retired table's own model and
+     *  the two relations that reached it). One table out, three numbers — and
+     *  the sibling assertion that a fresh run reproduces the committed manifest
+     *  is what makes this a re-pin of a REPRODUCIBLE artifact rather than a
+     *  number typed to reach green. */
+    private const COMMITTED_MANIFEST_SHA256 = '9d224887ebef2103ced33f41dea91d4570386499372c77c97b27915e1e7669ca';
 
     public function test_committed_manifest_exists_and_pins_layer_227(): void
     {

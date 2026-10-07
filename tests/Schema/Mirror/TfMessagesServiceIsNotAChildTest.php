@@ -42,7 +42,7 @@ use MeRezaRezaei\Teleframe\Schema\SchemaArtifacts;
  *
  * | measurement                                            | value |
  * |--------------------------------------------------------|-------|
- * | `singleParent` relations, before the sibling rule       | 207   |
+ * | `singleParent` relations, before the sibling rule       | 206   |
  * | `singleParent` relations, after                         | 206   |
  * | `sibling` relations refused                             | **1** |
  * | `polymorphic` (unchanged)                               | 8     |
@@ -63,7 +63,7 @@ use MeRezaRezaei\Teleframe\Schema\SchemaArtifacts;
  * itself: `tf_messages_service` and `tf_messages` ARE keyed identically
  * (`(account_id, peer_type, peer_id, id)`, MEASURED), which is exactly why the
  * name-prefix rule misreads them and why a legal-looking constraint was writable.
- * Measured on this tree, EVERY one of the 207 derived relations has a child whose
+ * Measured on this tree, EVERY one of the 206 derived relations has a child whose
  * columns are all present in the parent, so "the child adds no column" separates
  * nothing at all. The DDL genuinely cannot tell a subject row from a decomposed
  * child; the CATALOG can, because it knows which table a top-level TL constructor
@@ -184,10 +184,14 @@ final class TfMessagesServiceIsNotAChildTest extends RelationConstraintTestCase
 
         self::assertSame(
             $counts['singleParent'] + $counts['sibling'],
-            207,
-            'the derived and refused populations no longer add up to the 207 relations this tree derived before '
-            .'the sibling rule existed. Either the rule removed an edge it should not have, or it stopped '
-            .'refusing one it should — both are silent, so both are asserted.',
+            206,
+            'the derived and refused populations no longer add up to the 206 relations this tree derives. '
+            .'207 -> 206 is the C5 fold: `tf_saved_star_gifts_gift_num` was a 1:1 child of '
+            .'`tf_saved_star_gifts_gift` and the fold retired both the table and its edge, which is '
+            .'exactly the fabrication the audit row C5 named. Re-measured, not decremented to taste — '
+            .'the number is confirmed absent from BOTH mirror-shape.json and mirror-relation-graph.md. '
+            .'Either a rule removed an edge it should not have, or it stopped refusing one it should '
+            .'— both are silent, so both are asserted.',
         );
     }
 

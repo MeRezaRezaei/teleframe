@@ -16,15 +16,20 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TfMirrorModel;
  * (long). gift is the required StarGift union flattened in the 1:1 gift child
  * (its inner id is the parent key — dropped under the flat path).
  *
+ * gift_num is a COLUMN on this row, not a child table:
+ * `savedStarGift#41df43fc … gift_num:flags.19?int` is a single int, so a child
+ * table there asserted an object the wire does not nest. It is nullable because
+ * flags.19 is conditional — absent is an ordinary state, and absent is not zero.
+ *
  * @property int $account_id
  * @property int $id
  * @property int $date
+ * @property int|null $gift_num
  */
 final class TfSavedStarGift extends TfMirrorModel
 {
-    use PinsDeclaredForeignKeyLegs;
-
     use AccountScoped;
+    use PinsDeclaredForeignKeyLegs;
 
     protected $table = 'tf_saved_star_gifts';
 
@@ -34,6 +39,7 @@ final class TfSavedStarGift extends TfMirrorModel
         'account_id' => 'int',
         'id' => 'int',
         'date' => 'int',
+        'gift_num' => 'int',
         'name_hidden' => 'bool',
         'unsaved' => 'bool',
         'refunded' => 'bool',
@@ -111,11 +117,6 @@ final class TfSavedStarGift extends TfMirrorModel
     public function dropOriginalDetailsStars(): HasOne
     {
         return $this->hasOne(TfSavedStarGiftDropOriginalDetailsStars::class, 'id', 'id');
-    }
-
-    public function giftNum(): HasOne
-    {
-        return $this->hasOne(TfSavedStarGiftGiftNum::class, 'id', 'id');
     }
 
     public function canCraftAt(): HasOne

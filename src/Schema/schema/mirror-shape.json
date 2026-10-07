@@ -4,16 +4,16 @@
         "source": "src/Laravel/Migrations/*.php executed in filename order, then reflected",
         "column_types_from": "mysql information_schema.COLUMNS.COLUMN_TYPE",
         "mysql_server": "8.4.11-0ubuntu0.26.04.1",
-        "sqlite_tables": 265,
-        "sqlite_columns": 2043,
-        "sqlite_foreign_keys": 475,
-        "mysql_tables": 265,
-        "mysql_columns": 2043,
-        "mysql_foreign_keys": 475,
+        "sqlite_tables": 264,
+        "sqlite_columns": 2041,
+        "sqlite_foreign_keys": 473,
+        "mysql_tables": 264,
+        "mysql_columns": 2041,
+        "mysql_foreign_keys": 473,
         "engines_agree_on_foreign_key_graph": true,
-        "in_layer_foreign_keys": 211,
+        "in_layer_foreign_keys": 210,
         "cross_layer_foreign_keys": {
-            "telegram_accounts": 264
+            "telegram_accounts": 263
         }
     },
     "tables": {
@@ -12692,6 +12692,12 @@
                     "nullable": false,
                     "primary": false,
                     "ordinal": 9
+                },
+                "gift_num": {
+                    "type": "int",
+                    "nullable": true,
+                    "primary": false,
+                    "ordinal": 10
                 }
             },
             "primary_key": [
@@ -13473,58 +13479,6 @@
                         "id"
                     ],
                     "to_table": "tf_saved_star_gifts",
-                    "to": [
-                        "account_id",
-                        "id"
-                    ],
-                    "on_delete": "CASCADE"
-                }
-            ]
-        },
-        "tf_saved_star_gifts_gift_num": {
-            "columns": {
-                "account_id": {
-                    "type": "bigint unsigned",
-                    "nullable": false,
-                    "primary": true,
-                    "ordinal": 1
-                },
-                "id": {
-                    "type": "bigint",
-                    "nullable": false,
-                    "primary": true,
-                    "ordinal": 2
-                },
-                "gift_num": {
-                    "type": "int",
-                    "nullable": false,
-                    "primary": false,
-                    "ordinal": 3
-                }
-            },
-            "primary_key": [
-                "account_id",
-                "id"
-            ],
-            "foreign_keys": [
-                {
-                    "name": "tf_saved_star_gifts_gift_num_acc_tenant_fk",
-                    "from": [
-                        "account_id"
-                    ],
-                    "to_table": "telegram_accounts",
-                    "to": [
-                        "user_id"
-                    ],
-                    "on_delete": "CASCADE"
-                },
-                {
-                    "name": "tf_saved_star_gifts_gift_num_ssg_parent_fk",
-                    "from": [
-                        "account_id",
-                        "id"
-                    ],
-                    "to_table": "tf_saved_star_gifts_gift",
                     "to": [
                         "account_id",
                         "id"

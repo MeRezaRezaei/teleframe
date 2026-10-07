@@ -367,9 +367,20 @@ final class MySqlDialPortabilityTest extends TestCase
     // constraint fell 6 -> 0. That gate is now GREEN: every FK-able relation in
     // the mirror carries a real constraint.
     //
-    // 53 files measured on disk with `ls src/Laravel/Migrations/*.php | wc -l`.
+    // 55 files measured on disk with `ls src/Laravel/Migrations/*.php | wc -l`.
     //
-    private const CURATED_DIAL_COUNT = 55;
+    // MOVED 55 -> 56 on 2026-10-05 for audit row C5, the fold
+    // `2026_10_05_000100_fold_saved_star_gift_num_onto_the_saved_gift_fact.php`.
+    // That file carries NO new table — it retires one — which is why the count
+    // that matters is not this one: the mirror's own table count is asserted
+    // three ways elsewhere (264 in `mirror-shape.json`, in
+    // `schema-manifest.json`'s `mirror_tables`/`models`, and in the model tree
+    // itself), and `tests/Schema/ModelGeneratorTest.php` proves the bijection.
+    // This pin is on FILES, so it moves only because the dial grew a file.
+    //
+    // 56 files measured on disk with `ls src/Laravel/Migrations/*.php | wc -l`.
+    //
+    private const CURATED_DIAL_COUNT = 56;
 
     public function test_curated_dial_count_is_pinned(): void
     {

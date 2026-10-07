@@ -289,11 +289,24 @@ trait PinsDeclaredForeignKeyLegs
      * tf_messages_reply_markup_rows`, but `TfMessage::replyMarkupRows()` names
      * `tf_messages` as the parent directly, skipping the middle table — so there
      * is NO `tf_messages_reply_markup_rows → tf_messages` constraint to read.
-     * The same shape appears on the `tf_bot_infos_description*`,
-     * `tf_dialog_filters_title_entities` and `tf_saved_star_gifts_gift_num`
-     * families. The derivation above has nothing to mirror for them and would
-     * otherwise leave the tenant leg off, which is the defect this whole trait
-     * exists to remove.
+     * The same shape appears on the `tf_bot_infos_description*` and
+     * `tf_dialog_filters_title_entities` families.
+     *
+     * `tf_saved_star_gifts_gift_num` USED TO be named here as a fourth example,
+     * and it was counted in the 10 above. It is gone, and not because it was
+     * migrated onto a correct second hop: it was never a second hop at all.
+     * `savedStarGift#41df43fc … gift_num:flags.19?int` is a single int, so the
+     * table asserted an object the wire does not nest; its value is a COLUMN on
+     * `tf_saved_star_gifts` now (see
+     * `2026_10_05_000100_fold_saved_star_gift_num_onto_the_saved_gift_fact.php`).
+     * Removing it takes this family from four to three, so the measured 10 is
+     * now 9 — and `EveryRelationConstrainsItsWholeDeclaredKeyTest` asserts this
+     * as a BOUND rather than an exact count precisely so that losing a family
+     * does not have to be restated as a magic number here.
+     *
+     * The derivation above has nothing to mirror for the remaining families and
+     * would otherwise leave the tenant leg off, which is the defect this whole
+     * trait exists to remove.
      *
      * ## WHY THE TENANT IS STILL A DECLARED FACT ON THESE TABLES
      *

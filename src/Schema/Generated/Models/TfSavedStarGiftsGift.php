@@ -7,7 +7,6 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Schema\Generated\Models;
 
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Database\Eloquent\Relations\HasMany;
 use MeRezaRezaei\Teleframe\Schema\Eloquent\AccountScoped;
 use MeRezaRezaei\Teleframe\Schema\Eloquent\TfMirrorModel;
 
@@ -18,7 +17,7 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TfMirrorModel;
  * transcribed and not inferred from names — see ModelGenerator. A relation
  * appears here only where the engine DECLARES a foreign key.
  *
- * Relations declared on this table: 2.
+ * Relations declared on this table: 1.
  */
 final class TfSavedStarGiftsGift extends TfMirrorModel
 {
@@ -106,11 +105,5 @@ final class TfSavedStarGiftsGift extends TfMirrorModel
     public function savedStarGifts(): BelongsTo
     {
         return $this->belongsTo(TfSavedStarGifts::class, 'id', 'id');
-    }
-
-    /** Declared foreign key (1:N): `tf_saved_star_gifts_gift_num`(account_id, id) -> `tf_saved_star_gifts_gift`(account_id, id), ON DELETE CASCADE. Keyed on `id` = `id`; the `account_id` leg is enforced by AccountScope and the full constraint by the database. */
-    public function savedStarGiftsGiftNum(): HasMany
-    {
-        return $this->hasMany(TfSavedStarGiftsGiftNum::class, 'id', 'id');
     }
 }
