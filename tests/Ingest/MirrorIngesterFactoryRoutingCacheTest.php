@@ -36,6 +36,51 @@ use Orchestra\Testbench\TestCase as TestbenchTestCase;
  */
 final class MirrorIngesterFactoryRoutingCacheTest extends TestbenchTestCase
 {
+    /** The tenant every fixture here writes under. */
+    private const ACCOUNT = 42;
+
+    /**
+     * Plant the tenant these fixtures write under, BEFORE the mirror is migrated.
+     *
+     * MEASURED: the only account_id literal in this file is 42, used by both the
+     * `tg_update_routing` insert and the `$cache->refresh(42)` call.
+     *
+     * It was unplanted, and `tg_update_routing` carries
+     * `account_id → telegram_accounts`, so `refresh()` had nothing to cache and the
+     * hot path answered from the DATABASE instead:
+     *
+     *   the seam answered the routing question from the Redis cache
+     *   Failed asserting that an array contains 'tg:routing:rules:42'.
+     *
+     * The assertion caught a real broken path rather than passing vacuously, which is
+     * why the defect surfaced here instead of hiding: the test's whole claim is that
+     * the CACHE wins over a flipped DB rule, and with an empty cache it was proving
+     * the opposite while looking green.
+     *
+     * This class extends Orchestra TestbenchTestCase, so it has no
+     * `ingestTenantIds()` seam and plants its own. Synthetic values only — no
+     * session string, no access hash.
+     */
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->artisan('migrate', [
+            '--force' => true,
+            '--realpath' => true,
+            '--path' => UpdateIngestor::migrationPaths(),
+        ])->assertExitCode(0);
+
+        if (! DB::table('telegram_accounts')->where('user_id', self::ACCOUNT)->exists()) {
+            DB::table('telegram_accounts')->insert([
+                'user_id' => self::ACCOUNT,
+                'label' => 'routing-cache-fixture',
+                'type' => 'user',
+                'dc_id' => 2,
+            ]);
+        }
+    }
+
     protected function getApplicationBasePath()
     {
         return dirname(__DIR__, 2);
