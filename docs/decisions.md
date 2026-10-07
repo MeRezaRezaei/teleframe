@@ -523,3 +523,57 @@ That is the whole arc of the FK work in one line: a gate that was green because 
 3. **A command that produced no log may never have run.** A `--debug` run "hung" with an empty log because the launching shell was itself killed. Absence of output was absence of execution, not evidence of a hang.
 
 **A false-positive diagnosis costs more than a slow one: it sends you editing the wrong file, and the edit then has to be reverted.**
+
+## D-031 — POSTGRES FOUND A REAL FIDELITY GAP THAT MySQL COULD NOT: `int` cannot auto-cast to `bigint`
+
+**Date:** 2026-10-06 · **Integrator, first local `tests/Pg` run** · **UNRESOLVED, reported**
+
+### The finding
+```
+SQLSTATE[42804]: Datatype mismatch: 7 ERROR:  column "id" cannot be cast automatically to type bigint
+HINT:  You might need to specify "USING id::bigint".
+SQL: alter table "tf_saved_star_gifts_gift" alter column "id" type bigint, …
+```
+Six of four files' tests fail this way. `2026_10_04_000600_retype_saved_star_gift_key_to_bigint.php` is *trying* to repair the key and **fails on Postgres**.
+
+### Why this is exactly the infidelity the copy directive is about
+`src/Schema/schema/mirror-catalog.json` and the fidelity audit already record it as **C3**:
+
+| | |
+|---|---|
+| table | `tf_stars_transactions_stargift` / `tf_saved_star_gifts_gift` |
+| TL says | `long` — "a signed 64-bit value" |
+| the column is | **varchar** |
+| the audit's own verdict | *"declare it int width 64; a Telegram `long` is 64 bits and a 32-bit column is a truncation, not a translation"* |
+
+So the column is not merely narrow, it is the **wrong type entirely** — a `varchar` standing in for a 64-bit integer. And the migration attempting the repair cannot complete it.
+
+### 🔴 WHY MYSQL NEVER FOUND IT, AND WHY THAT IS THE POINT
+MySQL **silently widens** `int → bigint`. The MySQL track is green — OK (68 tests, 3220
+assertions) on real 8.4.11 — and it will stay green while this is wrong, because on that
+engine the retype *succeeds*. **Postgres refuses the implicit cast, so it is the only one of
+the two engines that can tell us the column was never the right type.**
+
+This is the strongest evidence yet for the standing rule that **SQLite alone is not a
+sufficient truth gate**: SQLite reports `integer` for both `integer()` and `bigInteger()`,
+MySQL widens quietly, and only Postgres raises 42804. Three engines, three different
+silences, one defect.
+
+### The decision NOT taken here
+The repair needs `USING id::bigint` **and** the data present must be castable — a varchar
+holding a non-numeric value would fail the `USING` cast too. So the honest order is:
+1. measure what `tf_saved_star_gifts_gift.id` actually contains,
+2. if numeric, retype via `bigint` with an explicit `USING`,
+3. if not, the column's *contents* are the infidelity, not its type, and the data is wrong
+   before the schema is.
+
+**I have not touched the migration.** Changing a shipped column type is a schema decision,
+and this one is entangled with an already-recorded fidelity gap (C3) and its sibling (C5,
+where the audit says `gift_num` is a scalar on the wire but a live child table exists here
+— a fabricated relationship). Landing a partial fix for C3 while C5 is open would make the
+audit *less* honest, not more.
+
+`tests/Pg` is opt-in per `AGENTS.md` and has therefore never run on a regular loop, which
+is why a defect a Postgres migration hits on its first execution sat open. **A gate nobody
+runs is not a gate** — the same sentence as D-029's shard partition, arriving from the other
+direction.
