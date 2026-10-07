@@ -1,7 +1,7 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "model": "opencode-omniroute/opencode/space-bunny-free",
-  "small_model": "opencode-omniroute/opencode/space-bunny-free",
+  "model": "opencode-omniroute/oc/space-bunny-free",
+  "small_model": "opencode-omniroute/oc/space-bunny-free",
   "default_agent": "build",
   "autoupdate": false,
   "formatter": false,
@@ -15,27 +15,27 @@
     "auto": true,
     "prune": true,
     "tail_turns": 2,
-    "preserve_recent_tokens": 200000,
-    "reserved": 200000
+    "preserve_recent_tokens": 80000,
+    "reserved": 40000
   },
   "agent": {
     "build": {
-      "model": "opencode-omniroute/opencode/space-bunny-free",
+      "model": "opencode-omniroute/oc/space-bunny-free",
       "steps": 1000000000
     },
     "plan": {
-      "model": "opencode-omniroute/opencode/space-bunny-free",
+      "model": "opencode-omniroute/oc/space-bunny-free",
       "steps": 1000000000
     },
     "explore": {
       "mode": "subagent",
-      "model": "opencode-omniroute/opencode/space-bunny-free",
+      "model": "opencode-omniroute/oc/space-bunny-free",
       "description": "Read-only recon/analysis subagent: search, read, report.",
       "steps": 200000
     },
     "general": {
       "mode": "subagent",
-      "model": "opencode-omniroute/opencode/space-bunny-free",
+      "model": "opencode-omniroute/oc/space-bunny-free",
       "description": "General execution subagent: one deliverable, its own file slice, its own verification command.",
       "steps": 200000
     }
@@ -64,11 +64,8 @@
         "apiKey": "{env:OMNIROUTE_API_KEY_READ}"
       },
       "models": {
-        "opencode/space-bunny-free": {
-          "name": "space-bunny-free (OmniRoute)"
-        },
-        "opencode/big-pickle": {
-          "name": "big-pickle (OmniRoute)"
+        "oc/space-bunny-free": {
+          "name": "space-bunny-free (OmniRoute / oc = full opencode provider)"
         }
       }
     }
