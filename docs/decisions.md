@@ -656,3 +656,37 @@ The identical shape already appeared in test fixtures, where a literal scan for
 and in a table-count pin that was only ever re-measured on the engine whose number was
 believed. **All four were invisible on the engine that was green.** The common defect is not
 dialect-specific: it is treating the surface you tested as the surface that exists.
+
+### C5 CLOSED — and the lesson is that ONE table broke FOUR gates, each reporting a DIFFERENT honest number
+
+**Date:** 2026-10-06, committed `5cfa93ed`. The audit is the proof:
+`comparisons=82 COPYING-GAP=6` → `comparisons=81 COPYING-GAP=5`.
+
+Folding `gift_num` onto `tf_saved_star_gifts_gift` retired a table **and** an edge, and every
+gate that touched it reported a different **true** number:
+
+| gate | what it said | the truth |
+|---|---|---|
+| `CuratedDialMigratesOnMysqlTest` | the table must exist | it scraped `Schema::create` — history, not survival |
+| MySQL tenant-FK floor | 264 expected, 263 found | `000700` pins what **it** saw; the final dial has one less |
+| `TenantAccountForeignKeyTest` | count mismatch | its `down()`-refusal proof never reached the guard it exists to test |
+| `TfMessagesServiceIsNotAChildTest` | 207 ≠ 206 | one derived relation legitimately disappeared |
+
+**"How many tenant tables exist" has TWO honest answers depending on WHEN you ask**, and no
+single constant can hold both. So the migration keeps **264** — genuinely what it saw, and it
+must refuse on a mismatch by design — while the two gates that measure the **final** dial take
+pin-minus-retired.
+
+### The two wrong first attempts, kept because they are the reusable part
+1. **Decrementing the pin to 263.** `000700` really does discover 264 at its point in the dial
+   and refuses on a mismatch. Moving the pin does not fix a run; it **breaks an install**.
+2. **Counting every `tf_*` constant.** The fold declares `CHILD`, a column, and two constraint
+   names; my first retirement scan matched all four and computed `264 - 4 = 260`. Only what is
+   passed to a `drop` counts. **A migration's constants are not its table list** — and a scan
+   that treats them as one returns a *plausible* wrong number, which is the most expensive
+   kind of wrong.
+
+### A near-miss worth recording
+A gate that scrapes `Schema::create` to assert what the dial **produces** is really asserting
+what it once **created**. Until the first migration dropped a table, those two questions were
+indistinguishable — so the assertion looked airtight right up until it became wrong.
