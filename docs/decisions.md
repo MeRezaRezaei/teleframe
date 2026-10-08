@@ -690,3 +690,97 @@ pin-minus-retired.
 A gate that scrapes `Schema::create` to assert what the dial **produces** is really asserting
 what it once **created**. Until the first migration dropped a table, those two questions were
 indistinguishable — so the assertion looked airtight right up until it became wrong.
+
+---
+
+## D-033 — the canonical tenant key is `telegram_accounts.user_id`, and all 264 tenant FKs already point at it
+
+**What was decided.** `telegram_accounts.user_id` — the bare 64-bit `long` Telegram user id — is the
+canonical tenant key. Every mirror table's `account_id` FK references it. No tenant FK targets
+`telegram_accounts.id`. `id` remains an auto-increment surrogate for local row addressing only.
+
+**This closes D-028, and it closes it in the direction the fix already went.** The open question was
+which of two columns the tenant FKs should aim at. They should aim at `user_id`, and after the
+`000100` (unsigned + unique parent fix) → `000200` (retarget the six) → `000700` (bulk add the rest)
+sequence they already do. So D-028 was never a pending migration; it was a **pending justification**.
+
+### The TL evidence, and why it settles the question rather than merely supporting it
+
+```
+src/Schema/schema/sources/api_full.tl:88   userEmpty#d3bc4b7a id:long = User;
+src/Schema/schema/sources/api_full.tl:89   user#31774388 flags:# … bot:flags.14?true … id:long access_hash:flags.0?long … = User;
+src/Schema/schema/sources/api_full.tl:22   inputUser#f21158c6 user_id:long access_hash:long = InputUser;
+src/Schema/schema/sources/api_full.tl:73   peerUser#59511722 user_id:long = Peer;
+```
+
+1. **`id:long` is unconditional.** It carries no `flags.N?` qualifier, so every `user` — including
+   `userEmpty` — has one. It is the only unconditional numeric field in the constructor.
+2. **`account_id` occurs 0 times** in `api_full.tl`, `api.tl`, `mtproto.tl` and `mtproto_full.tl`.
+   **Telegram has no notion of an account id distinct from a user id.** This is the decisive line,
+   and it is independent of any convention this repo invented.
+3. **There is no box type.** `longUserId` / `LongUserId` / `UserId` occur 0 times across all four
+   files. The 64-bit width is declared bare: `long ? = Long;` (mtproto.tl:4).
+4. **A bot is a user.** `bot:flags.14?true` is a *flag on `user`*, with `id:long` unconditional
+   beside it. Bots share the id space, so a tenant key cannot be bot-vs-user distinct.
+5. **The auth-key layer is disjoint from the user-identity layer.** `authorization#ad01d61d`
+   (api_full.tl:656) carries `hash:long`, not a user id; the identity arrives only nested in a
+   `User` via `auth.authorization#2ea2c0d4 … user:User` (api_full.tl:232). So an account's "auth
+   identity" and its "tenant identity" are different things, and only the latter is a real key.
+
+### The repo facts, measured
+
+`telegram_accounts`: `id` = BIGINT UNSIGNED auto-increment PK (`2026_09_09_000201:24`);
+`user_id` = nullable `bigInteger` at create (`:28`), made UNSIGNED **and UNIQUE** by
+`2026_10_04_000100_make_user_id_unsigned_unique.php`. Nothing back-fills one from the other, so a
+row may legitimately be `id=1, user_id=NULL` — the surrogate exists to address the row, the natural
+key exists to be referenced.
+
+The six `.ID` declarations survive only as **shipped history**. `2026_10_04_000200_retarget_tenant_foreign_keys.php`
+retargets exactly those six (`tf_updates`, `tf_update_routing`, `tf_update_state`,
+`tf_channel_participants`, `tf_channel_updates`, `tf_update_differences`) to `user_id`; `000700` adds
+`{table}_acc_tenant_fk → user_id` for the remaining 258 via a discovery loop asserting
+`EXPECTED_TENANT_TABLES = 264`. **6 + 258 = 264, and 0 effective FKs point at `.ID`.**
+
+### Why the signedness coupling forces this migration ORDER (not just this target)
+
+Create ships `user_id` **signed** while every `tf_*.account_id` is **unsigned**, and MySQL rejects
+that pairing at DDL with **ERROR 3780**. The parent must therefore be fixed *before* the children
+reference it, and a child cannot reference `user_id` until it is UNIQUE. Hence the three-step order
+`000100` (unsigned+unique) → `000200` (retarget the six) → `000700` (bulk add). The order is not
+stylistic; each step is a precondition of the next.
+
+### What the gates already assert (so nothing needed changing)
+
+`TenantForeignKeyTargetTest`, `TenantAccountForeignKeyTest:393`, `RelationIntegrityTest:260` and
+`Pg/DeferredFkTest:188` all assert `user_id` already. `CuratedDialMigratesOnMysqlTest` filters on
+count only, not on `REFERENCED_COLUMN_NAME`, so it is target-agnostic and passes either way — worth
+knowing, because it means that gate could **not** have caught a regression here.
+
+### Alternatives considered and rejected
+
+- **`.ID` as the tenant key.** Rejected: it is an auto-increment surrogate absent from the TL, it is
+  not Telegram's identity, and it makes every install's tenant ids depend on insertion order.
+- **A separate `account_id` concept.** Rejected by a direct negative: the string occurs zero times
+  in all four TL files.
+- **Making `user_id` NOT NULL.** Deliberately **not** done. A tenant-less credential row is a real
+  state here (an authorized session not yet bound to a user id), and forcing NOT NULL would trade a
+  representable state for a migration-order hazard. NULL is what the create migration already says.
+
+### What would make this wrong
+
+- Evidence that Telegram distinguishes an account from a user anywhere in a layer **above** 227, or
+  in the server's SQL schema (the `.tl` files describe the wire API, not Telegram's own tables).
+  That would reopen the question of what a *tenant* means, though not of what a *user id* is.
+- Evidence that an install must accept two accounts sharing one `user_id` — which would falsify the
+  UNIQUE in `000100` and with it the FK target's required parent uniqueness.
+- A real FK observed in the wild pointing at `telegram_accounts(id)` for a `tf_*` table, which would
+  mean the retarget was wrong rather than merely later.
+
+### One correction recorded, because a wrong premise is more expensive than a wrong answer
+
+The research brief asserted `schema/sources/TL_telegram_v227.tl` was the file of record and that it
+does not exist. **Both halves were wrong: the path exists**, and the layer-227 schema is *also*
+present at `src/Schema/schema/sources/api_full.tl` (self-identifying `// LAYER 227` at line 3039;
+`api.tl` is layer 229). The substantive conclusion was re-verified against the real file — `account_id`
+0 occurrences, `id:long` unconditional — before being accepted. **A lane that reports "your premise is
+wrong" must be checked on the premise before its conclusion is used.**
