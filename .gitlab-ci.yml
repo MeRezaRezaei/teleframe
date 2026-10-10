@@ -409,9 +409,20 @@ warm-live-host:
     # afterwards. This lane is `when: never` today, so it must not become the
     # next job to die on an apt exit code when it is eventually switched on.
     - apt-get update -qq || echo "apt-get update FAILED on this runner — if the next line fails too, this is a RUNNER problem, not a package problem"
-    - apt-get install -y -qq --no-install-recommends git curl unzip libgmp-dev libzip-dev libpq-dev >/dev/null || { echo "FATAL — apt could not install the REQUIRED build deps for the warm lane."; exit 1; }
+    # `libicu-dev` + `intl` are NOT optional here, and the `|| true` below is what
+    # made that invisible for months. composer.json requires ext-intl, so a warm
+    # lane without it dies on a composer platform-requirement failure that reads
+    # like a dependency problem rather than a missing extension. This lane is
+    # `when: never` today, which is exactly why the defect survived: nothing ran
+    # it. The port of the cold lanes to .github/workflows/verify-php.yml hit the
+    # same bug and fixed it; these two lines are that fix, carried back here.
+    - apt-get install -y -qq --no-install-recommends git curl unzip libgmp-dev libzip-dev libpq-dev libicu-dev >/dev/null || { echo "FATAL — apt could not install the REQUIRED build deps for the warm lane."; exit 1; }
     - apt-get clean && rm -rf /var/lib/apt/lists/*
-    - docker-php-ext-install bcmath gmp zip pdo_pgsql sockets >/dev/null || true
+    # `|| true` REMAINS and is still wrong on its own: it masks a failed extension
+    # build exactly like the missing one. Kept for now because removing it is a
+    # behaviour change to a live-credential lane that cannot be tested without a
+    # real session — see docs/decisions.md D-035, "named, not fixed".
+    - docker-php-ext-install bcmath gmp zip pdo_pgsql sockets intl >/dev/null || true
     - 'printf "memory_limit=1G\n" > /usr/local/etc/php/conf.d/ci-memory.ini'
     - curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer --quiet
     - composer --version
