@@ -324,10 +324,40 @@ final class ShipDialGoldenTest extends TestCase
         // on FILES — moves only because the dial grew one file; the table count
         // itself is asserted three ways in ModelGeneratorTest / schema-manifest.
         //
+        // MOVED 56 -> 60 on 2026-10-10. Measured on disk with
+        // `ls src/Laravel/Migrations/*.php | wc -l` -> 60, which is also what
+        // `UpdateIngestor::migrationPaths()` expands to once the two entity
+        // FILES it yields alongside the directory are folded in.
+        //
+        // Four files arrived since the 56 pin, and only ONE of them is the
+        // migration this lane wrote. Recording all four by name is the point:
+        // a file-count bound that moves for another lane's migration and is
+        // then "fixed" by widening the number without saying so is how a bound
+        // stops being a bound.
+        //
+        //   + `2026_10_08_000100_fold_channel_participant_scalars_onto_the_participant_fact.php`
+        //       — folds the channel-participant scalars onto the participant
+        //         fact. Another lane's, not this one's.
+        //   + `2026_10_08_000200_widen_bytes_columns_to_unbounded_text.php`
+        //       — the curated TL `bytes` columns become UNBOUNDED TEXT instead
+        //         of `varchar(2048)`, a 1024-raw-byte ceiling. Another lane's.
+        //   + `2026_10_10_000100_fold_update_scalar_children_onto_the_update_fact.php`
+        //       — folds the fabricated `tf_updates_*` scalar child tables onto
+        //         `tf_updates`. Another lane's.
+        //   + `2026_10_10_000200_require_tf_todo_lists_title_text.php`
+        //       — THIS lane's, and the only reason this file moved at all by
+        //         anything this lane did. It makes `tf_todo_lists_title.text`
+        //         NOT NULL, because `todoList.title:TextWithEntities` and the
+        //         `textWithEntities.text:string` inside it are both declared
+        //         without a conditional marker and are therefore ALWAYS present
+        //         on the wire. It adds NO table and NO column — one column
+        //         changes nullability — so, as with every entry above, this
+        //         bound moves because the dial grew a FILE.
+        //
         // THIS PIN AND `CURATED_DIAL_COUNT` IN tests/Schema/MySqlDialPortabilityTest.php MOVE
         // TOGETHER. Never delete a pin. If you are about to change one, grep the other and
         // change it in the same commit with the reason in BOTH comments.
-        self::assertLessThanOrEqual(56, $files, 'curated dial must stay under 57 migrations total');
+        self::assertLessThanOrEqual(60, $files, 'curated dial must stay under 61 migrations total');
     }
 
     public function test_shipped_subset_contains_curated_domains(): void

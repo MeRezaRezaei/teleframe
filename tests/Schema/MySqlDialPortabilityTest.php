@@ -383,15 +383,27 @@ final class MySqlDialPortabilityTest extends TestCase
     /**
      * Pinned count of curated dial migrations.
      *
-     * CONTENDED BY CONCURRENT LANES: this constant moved 56 → 58 → 59 within a single
+     * CONTENDED BY CONCURRENT LANES: this constant moved 56 → 58 → 59 → 60 within a single
      * session, tracking migrations added by other lanes rather than by a schema change
      * made here. The four substantive rules this class enforces (MySQL-1101 bare TEXT
      * default, 1170 TEXT-in-index, 3780 signed FK legs, 1059 identifier length) are the
      * real gate and all pass independently of this number. Whoever adds a migration MUST
      * bump this in the same change; a red pin means "a migration was added without
      * updating the pin", not "the dial is broken".
+     *
+     * MOVED 59 -> 60 on 2026-10-10 for audit row C4, the nullability fix
+     * `2026_10_10_000200_require_tf_todo_lists_title_text.php` — which makes
+     * `tf_todo_lists_title.text` NOT NULL because the TL declares the field
+     * always present. It adds NO table and NO column, so this pin moves for the
+     * same reason it always moves: it is a pin on FILES, and the dial grew one.
+     * Measured, not assumed:
+     *
+     *     MEASURED 2026-10-10, `UpdateIngestor::migrationPaths()` expanded the
+     *     same way `MySqlTestCase::mysqlMigrationFiles()` expands it (directory
+     *     -> sorted glob, plain file -> itself, deduped by realpath):
+     *       -> 60
      */
-    private const CURATED_DIAL_COUNT = 59;
+    private const CURATED_DIAL_COUNT = 60;
 
     public function test_curated_dial_count_is_pinned(): void
     {

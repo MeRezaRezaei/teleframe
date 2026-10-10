@@ -1,0 +1,13 @@
+{
+    "_comment": "Declarations reclassify a fidelity finding. A declaration may ONLY claim STORAGE-TRANSLATION or DELIBERATE — the loader exits with EXIT_USAGE on any other verdict, so a divergence can never declare itself a defect away. Every declaration must carry a named `fact` and a `cites` file; one without both is refused.",
+    "declarations": [
+        {
+            "check": "C3",
+            "table": "tf_dialog_filters",
+            "subject": "column:id",
+            "verdict": "DELIBERATE",
+            "fact": "The divergence is in the SAFE direction, so it is headroom and not infidelity. `dialogFilter` declares `id:int` in the TL — a signed 32-bit wire value — while the shipped column is BIGINT, so the column is WIDER than the wire, never narrower. The C3 rule as written fires on a width mismatch in either direction and its remedy text ('a 32-bit column is a truncation, not a translation') describes the NARROW direction only. A 64-bit column cannot truncate a 32-bit value, so no Telegram id is altered by this divergence. Widening was deliberate and is required: `id` is the second column of the composite PRIMARY KEY (account_id, id) and is the PARENT leg of six declared constraints, because the child tables in this family declare `$table->bigInteger('id')`. MEASURED on MySQL 8.4.11 by direct probe against the shipped dial: `ALTER TABLE tf_dialog_filters MODIFY id INT NOT NULL` raises errno 3780, SQLSTATE HY000, 'Referencing column id and referenced column id in foreign key constraint tf_dialog_filters_color_df_widen_fk are incompatible' — and `SET SESSION foreign_key_checks = 0` does NOT bypass it (same 3780, measured). Every table in the eight-table family is simultaneously a child and, except the leaf, a parent, so no ordering avoids dropping the seven constraints first. Narrowing is therefore not merely undesirable, it is unreachable without tearing the family's constraints down and rebuilding them. SQLite cannot judge this column at all: its grammar maps both typeInteger() and typeBigInteger() to 'integer' (SQLiteGrammar.php:774,785), which is why a SQLite run reports COPYING-GAP=0 and only the MySQL engine surfaces the row. This declaration does not excuse a truncation anywhere else — it covers exactly one subject, `column:id` on one table.",
+            "cites": "tests/Schema/Mirror/TfDialogFiltersIdWidenTest.php"
+        }
+    ]
+}

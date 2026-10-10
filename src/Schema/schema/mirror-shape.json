@@ -17234,7 +17234,7 @@
                 },
                 "text": {
                     "type": "text",
-                    "nullable": true,
+                    "nullable": false,
                     "primary": false,
                     "ordinal": 4
                 }

@@ -31,6 +31,76 @@ use ReflectionMethod;
  * wider one, and that therefore widening moves the parent TOWARD its children
  * and strands nothing.
  *
+ * ## THE WIDENING IS A DECLARED DIVERGENCE — RECORDED HERE, NOT REVERTED
+ *
+ * `bin/audit-fidelity.php --engine=mysql` reports this column as a C3 width
+ * divergence:
+ *
+ *     C3  tf_dialog_filters  column:id
+ *         TL `int` — a signed 32-bit value
+ *         ours: bigint (64)
+ *
+ * The authority is `schema/sources/TL_telegram_v227.tl:1367`:
+ *
+ *     dialogFilter#aa472651 flags:# ... id:int title:TextWithEntities ...
+ *
+ * `id:int` is 32 bits and the column is 64, so the store can admit values the
+ * wire cannot produce. The tool's C3 rule fires on a width mismatch in EITHER
+ * direction and its own remedy text ("a 32-bit column is a truncation, not a
+ * translation") describes the NARROW direction only, which is why this section
+ * exists rather than leaving the next reader to assume the widening was
+ * verified faithful.
+ *
+ * **THE DIVERGENCE IS NOW DECLARED, and the declaration is the authority — not
+ * this docblock.** `docs/schema/fidelity-declarations.json` carries a
+ * `DELIBERATE` declaration for exactly one subject, `column:id` on exactly one
+ * table, and it names THIS FILE as its `cites`. With it in place the MySQL audit
+ * reads `COPYING-GAP=0 DELIBERATE=1` (MEASURED 2026-10-10). Two properties of
+ * the mechanism matter and are the reason a declaration is not simply a quieter
+ * way to hide a finding:
+ *
+ *  - a declaration may ONLY claim `STORAGE-TRANSLATION` or `DELIBERATE` — the
+ *    loader exits `EXIT_USAGE` on any other verdict, so a divergence cannot
+ *    declare itself away; and
+ *  - every declaration must carry a named `fact` and a `cites` file, or it is
+ *    refused.
+ *
+ * THE FACTS THE DECLARATION RESTS ON, re-measured here independently on MySQL
+ * 8.4.11 against the shipped dial:
+ *
+ *     ALTER TABLE tf_dialog_filters MODIFY id INT NOT NULL;
+ *       -> errno 3780, SQLSTATE HY000
+ *          Referencing column 'id' and referenced column 'id' in foreign key
+ *          constraint 'tf_dialog_filters_color_df_widen_fk' are incompatible.
+ *
+ * `id` is the SECOND column of this table's composite PRIMARY KEY
+ * `(account_id, id)` and is the PARENT leg of the SIX constraints this very file
+ * proves are declared. MySQL requires the size and sign of fixed-precision types
+ * to match across a foreign key, so the root cannot narrow without all six
+ * children narrowing with it — and `SET SESSION foreign_key_checks = 0` does NOT
+ * bypass that (measured: the same 3780). Every table in the eight-table family is
+ * simultaneously a child and, except the leaf, a parent, so no ordering avoids
+ * dropping the seven constraints first. D-020 recorded the same shape as
+ * REJECTED in its alternative A: *"Narrow a CHILD's `id` from `bigint` to `int`.
+ * Rejected: a primary-key change… Explicitly forbidden by the plan's rule 2."*
+ *
+ * WHAT THIS FILE THEREFORE DOES, and what it deliberately does NOT do:
+ *
+ *  - it keeps every assertion it had. The widening happened, the six
+ *    constraints are declared, and those are facts about this tree that must
+ *    keep being proved;
+ *  - it does NOT soften, skip or range any count to accommodate the divergence.
+ *    Loosening this file would silence the evidence that the six constraints
+ *    exist, which is the opposite of what a declared divergence calls for;
+ *  - it does not restate the declaration. If the declaration is edited or
+ *    withdrawn, this docblock's evidence is still the measurement, and the
+ *    audit's verdict follows the declaration, not this prose.
+ *
+ * The sibling that CAN see the width, `tests/MySql/TfDialogFiltersFamilyFkOnMysqlTest`,
+ * is where an engine-level verdict on this column belongs; this file's own
+ * position — that sqlite collapses both widths to `integer` and therefore cannot
+ * judge the column either way — is unchanged and is still asserted below.
+ *
  * ## sqlite CANNOT PROVE THE WIDTH, AND THIS FILE DOES NOT PRETEND OTHERWISE
  *
  * MEASURED on this tree, from the vendor grammar that decides the spelling:
