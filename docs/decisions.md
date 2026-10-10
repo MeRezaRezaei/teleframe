@@ -784,3 +784,281 @@ present at `src/Schema/schema/sources/api_full.tl` (self-identifying `// LAYER 2
 `api.tl` is layer 229). The substantive conclusion was re-verified against the real file — `account_id`
 0 occurrences, `id:long` unconditional — before being accepted. **A lane that reports "your premise is
 wrong" must be checked on the premise before its conclusion is used.**
+
+---
+
+## D-034 — Heavy Telegram data stays RELATIONAL, and the archive answer is "a bounded replay buffer, not a document store"
+
+**Date:** 2026-10-08 · **Lane:** L0, from a 4-lane read-only research wave (storage inventory · charset/collation audit · TL→SQL type audit · online architecture research) · **Supersedes:** nothing
+
+### The question asked
+
+The operator asked two questions: (1) should heavy Telegram data live in an **archive store**, and if the
+relations are certain, can it be archived anyway or must it stay in a relational DB? (2) the data-type and
+utf-charset selections need to be efficient and correct.
+
+The second question had a real defect inside it, and finding it is part of this decision.
+
+### Decision 1 — RELATIONAL is the store. No document store, no ClickHouse, no Parquet lake.
+
+Telegram's relations are not merely "certain"; they are **first-party documented and stable**. The authority
+says so in the protocol itself:
+
+- `https://core.telegram.org/api/peers` — the peer `id` is "a unique 64-bit ID… **This field should be used as
+  primary key** in the channel, chat and user databases."
+- `https://core.telegram.org/api/bots/ids` — the user/chat/channel id sequences **overlap**, so the type leg
+  is mandatory. This is why `peer_type` + `peer_id` travel together everywhere in the mirror.
+- `https://core.telegram.org/tdlib/getting-started` — "Each message belongs to some chat and has a unique
+  identifier within that chat." That is exactly why `tf_messages` is keyed
+  `(account_id, peer_type, peer_id, id)` and **not** `(account_id, id)`: a 2-column key silently overwrote
+  **80.98%** of a real account's history (`src/Teleframe/Ingest/UpdateIngestor.php:590-604`).
+
+The decisive evidence is Telegram's **own reference client**. TDLib's `MessageDb.cpp`:
+
+```sql
+CREATE TABLE IF NOT EXISTS messages (dialog_id INT8, message_id INT8, …, data BLOB, …, text STRING, …,
+  PRIMARY KEY (dialog_id, message_id))
+```
+
+**One row per message, keyed on the documented stable relation, with the payload as one opaque blob.** That is
+Telegram answering this exact question, and the answer is a **hybrid**: relations for identity, a blob for
+payload, one denormalised text column plus an FTS5 external-content index.
+
+A document store is disqualified by its own vendor documentation. ClickHouse:
+"[ClickHouse] has no notion of foreign keys… referential integrity is left to the user to manage at an
+application level" (`clickhouse.com/docs/guides/clickhouse/data-modelling/schema-design`); its own
+denormalisation rules say "**Avoid denormalizing high cardinality relationships**" and "**Avoid
+denormalization on frequently updated data**" — and a Telegram message has `views`, `forwards` and
+`reactions` counters that mutate for years, with unbounded nested 1:N (`entities`, media, reactions). Those
+are precisely the two shapes ClickHouse tells you not to denormalise. It also cannot serve B-tree secondary
+indexes, because "there are no individual rows on the disk to add to the index".
+
+**The honest limit of this evidence, recorded because a decision built on hearsay is worthless:** the widely
+quoted Telegram "64 clusters, sharded MySQL, denormalised message rows" figures are **secondhand**. A
+first-party fetch of `/api/datacenter`, `/techfaq`, `/api/peers`, `/api/entities`, `/constructor/message`,
+`/api/bots/ids` and `/faq` returned **no** cluster count, shard count, MySQL version or denormalisation
+rationale, and `core.telegram.org/api/schema` + `/library/storages` are 404. The server source is closed. **This
+decision does not rest on those numbers** — it rests on the protocol documentation and TDLib above, which are
+first-party and fetched.
+
+### Decision 2 — the "archive" is a BOUNDED REPLAY BUFFER, and it already exists.
+
+The operator's "archive or not" is the wrong axis, because the repo already answered it. **The raw update is
+never archived at all.** The raw JSON lives only in the Redis stream until ack, then is gone; only decomposed
+columns persist.
+
+- Split point: `src/Teleframe/Bus/IngestConsumer.php:464-478`.
+- The legacy JSONB column was deliberately removed — `src/Teleframe/Ingest/UpdateIngestor.php:28-31`:
+  "Phase C re-pointed the write path off the legacy contract (constructor_id FK, **tl_data JSONB**, extracted
+  legacy columns…)" and "**No tl_data**, no constructor_id".
+- `tf_updates` is the update fact log and has **four** columns, none of them the payload
+  (`2026_09_14_200030_create_tf_updates_tables.php:40-46`), with the rule at `:25-26`: "Optional flag-gated
+  fields become 1:1 child tables (zero nullable, **zero JSON**)".
+
+So the existing design is already the right one: bounded stream (≈50 000 entries, `RedisStreamSink.php:31`) +
+dead-letter (10 000, `IngestConsumer.php:89`) + unbounded decomposed mirror + **no TTL** (`TtlJanitor.php:24-29`
+— `TTL_TABLES` is an explicitly empty array). `docs/bus.md:42` states the intent outright: "Postgres is the
+truth — **do not treat the stream as update history**."
+
+**Adding an archive store would be net-negative:** it duplicates the truth, and the one thing an archive is
+for — replaying what you no longer have — is already served by `src/Teleframe/Backfill/` (quota-sliced
+`messages.getHistory`) with its cursor in `tf_backfill_cursors`.
+
+### Decision 3 — the certain/opaque split, which is where the data-type rules live
+
+**Certain → typed integer + index + real FK.** `account_id` (`bigint`, FK → `telegram_accounts.user_id`,
+260 cross-layer FKs); `peer_id`+`peer_type`; `from_id_type`/`from_id_id`; `reply_to_*`; `channel_id`,
+`max_id`, `read_max_id`; `document_id`; `access_hash` (`bigint` — "required to generate InputPeer");
+`dc_id` (`int`, a file is downloadable only from its DC).
+
+**Opaque → TEXT/bytes, never relationally indexed.** `file_reference` and `waveform` (TL `bytes`);
+`quote_text`; `entities.language`/`url`/`old_text`; the whole `tf_message_medias` subtree; the `constructor`
+discriminator tag.
+
+**The one that must never be joined:** `tf_messages_entities.offset`/`length` are **UTF-16 code-unit** offsets
+(`EntityParser.php:392-398` computes them via `mb_convert_encoding(…'UTF-16LE')/2`). They are therefore **not**
+byte or codepoint offsets into `tf_messages.message` and can never serve as a join key.
+
+### Decision 4 — the data-type corrections this research forces
+
+1. **`bytes` → lowercase hex in `TEXT` is CORRECT and stays.** Zero `binary`/`blob`/`varbinary` columns exist
+   across all 57 migrations; `bin2hex()` at `MirrorFactDecomposer.php:717` is the only encode, `hex2bin()` at
+   the MTProto call. Rationale (`bin/audit-fidelity.php:673-677`): MySQL/InnoDB cannot index a BLOB without a
+   prefix length, and hex is pure ASCII so the utf8mb4 4-bytes-per-char reservation never applies.
+2. **⚠ THE TWO "COPYING-GAP" ID COLUMNS ARE A FALSE POSITIVE — DO NOT RETYPE THEM.** The committed
+   `docs/schema/fidelity-audit.md` demands `tf_stars_transactions_extended_media.id` and
+   `tf_stars_transactions_stargift.id` become INT/BIGINT. **They must not.** Both are the **parent key leg**
+   carried down by `factKey()` → `string($key, 255)`, i.e. `starsTransaction#13659eb0 … id:string`, an opaque
+   Telegram handle. The audit compared it against an unrelated union member's `id`. The tool's own uncommitted
+   diff measures the real consequence on MySQL 8.4.11: `ALTER … MODIFY id BIGINT NOT NULL` →
+   `SQLSTATE[HY000] 3780 Referencing column 'id' and referenced column 'id' … are incompatible`, and "were it
+   possible it would **TRUNCATE** Telegram's opaque transaction id into an integer — the exact infidelity this
+   tool exists to catch, committed by the tool that was reporting it." **Blast radius if acted on wrongly: 21
+   sibling children of `tf_stars_transactions` all carry the same leg.**
+3. **`message.id` is TL `int` (32-bit), and `integer()` is CORRECT.** `message#7600b9d3 … id:int date:int`.
+   13 `->integer('id')` occurrences are right, not defects. What is `long`: `user.id`, `chat.id`, `channel.id`,
+   `via_bot_id`, `paid_message_stars`, `effect`, `grouped_id`.
+4. **Money is not double.** The 4 `double` columns are all durations (`tf_documents.duration`,
+   `video_start_ts`×2, `tf_photos.video_start_ts`). Stars are integer-units + `nanos`
+   (`starsAmountColumns()`, `2026_09_14_200040:574-579`).
+5. **`int128`/`int256` → TEXT → PHP `string` is currently LATENT, not live.** Zero occurrences in
+   `mirror-catalog.json`/`mirror-shape.json`; they exist only in the MTProto layer and on two API methods'
+   `public_key`, which reaches no `tf_*` table. It becomes live the moment a `public_key` field is mirrored —
+   at which point `numeric(39,0)`/`numeric(77,0)` is the fix. (The repo's `int256` width of 78 is over by one
+   digit; signed 2²⁵⁵−1 is **77** digits, verified locally via GMP. Harmless, but asymmetric with `int128`'s
+   exact 39.)
+6. **`!X` drives NOTHING in the mirror.** `TlParam::isAny()` has exactly two callers repo-wide, both in
+   `DtoGenerator.php`. Nullability comes entirely from the hand-curated shape string's `NOT NULL` suffix, so
+   `flags.N?X` conditional fields and bare `%X` are **indistinguishable from the storage layer**. That is the
+   structural gap; C4 currently reports 0 findings because it compares against the same curation.
+
+### Alternatives considered and rejected
+
+- **ClickHouse for messages.** Rejected on its own docs: no FKs, no B-tree secondary indexes, and its
+  denormalisation guidance is violated by the exact shape of the data. Independent research found **no**
+  published ClickHouse Telegram-message schema — a query for one returned "No results found". The pattern is
+  unproven for this workload, not merely suboptimal.
+- **MongoDB.** Could not be evaluated: all four MongoDB manual URLs returned 404 to the fetcher. **Any claim
+  about MongoDB here is uncited and undecided**, and this decision does not rest on it.
+- **Archive the decomposed mirror to object storage (Parquet/S3 Glacier).** Rejected **for now**, on cost
+  arithmetic rather than principle: archived objects carry **40 KB** of metadata each and Glacier tiers carry
+  **90-day / 180-day** minimum durations (aws.amazon.com/s3/pricing), so per-message files are a bad fit —
+  it would need large batched files. **Revisit when a retention window is actually declared**, which the repo
+  currently states nowhere.
+- **A hybrid storing the payload as a blob beside the relations (TDLib's exact shape).** **Not rejected — it
+  is the strongest candidate and is NOT yet decided.** It would collapse the permitted 40-rows-per-message
+  footprint toward TDLib's 1. But it trades away queryable decomposed columns, and the repo's own value
+  proposition is the decomposed mirror. **This is the live fork, and it needs the operator's call** — see below.
+- **Switching search to an engine-native FTS.** Rejected: the repo's documented position (`…000300:19-39`) is
+  that the three shipped drivers have structurally divergent full-text stories and that tokenising in PHP is
+  the only path byte-identical on all three. That remains correct. Note the FTS5 objection is **narrower than
+  the docblock implies** — Telegram's own client uses `CREATE VIRTUAL TABLE messages_fts USING fts5(text,
+  content='messages', …)` with delete/insert triggers — so "not expressible portably" is a choice about the
+  three drivers, not a property of SQLite.
+
+### What would make this wrong
+
+- **The one genuine fork, for the operator to decide:** keep full decomposition (40 tables reachable per
+  message, everything queryable) **or** adopt TDLib's hybrid (1 row + a payload blob + a denormalised text
+  column, dramatically fewer rows, payload opaque until parsed). The deciding number is **how many of the 40
+  tables a typical channel post actually touches** — the schema *permits* 40, but a plain text post may touch
+  6. **That is measurable only against live mirror data, and it is the measurement I would take before
+  revisiting this.**
+- Measured data access patterns that never touch the child tables would falsify the decomposition's value.
+- A retention requirement that exceeds what Postgres on one host holds — the repo states **no** row volume, no
+  growth rate and no retention window anywhere in `docs/scaling.md`, which is itself the finding: every cost
+  comparison above is conditional on a window nobody has declared.
+- Evidence that Telegram's own server has moved off MySQL. **No first-party evidence either way exists.**
+
+### Two live defects found by this research that are NOT part of the decision
+
+Recorded here because they are facts, cheap to fix, and each would silently corrupt data:
+
+1. **⚠ `bytes` is `string('bytes', 2048)` in the curated dial ⇒ a hard cap of 1024 raw bytes**, because the
+   content is hex-ASCII. Three columns (`2026_09_14_200020:68`, `…021:36`, `…023:56`). **No docblock justifies
+   the 2048**, and the audit's own canonical expectation for `bytes` is unbounded `text`. Overflow raises MySQL
+   1406/1265 — both in `VALUE_NOT_STORABLE_MYSQL_CODES` (`MirrorFactWriter.php:349`) — so such a row is
+   **silently skipped as a per-row degradation**, not surfaced. `MirrorFieldDecomposer::hexLengthForBytes()`
+   returns 0 unconditionally and is **never called**.
+2. **⚠ No Unicode normalisation exists anywhere in `src/`.** `mb_strtolower()` is the only case-folding and it
+   produces neither NFC nor NFD, so a decomposed `é` (e+U+0301) and a precomposed `é` (U+00E9) index as two
+   different tokens and neither matches the other — the exact failure UAX #15 exists to prevent. The search
+   path depends on byte-identical agreement between writer and reader tokenizer
+   (`src/Teleframe/Ingest/MessageSearchIndexer.php:175-181`), so canonical equivalence breaks it **silently, in
+   the direction that produces false negatives**. UAX #15: "If two strings x and y are canonical equivalents, then
+   `toNFC(x) = toNFC(y)`" — and normalisation "is also used **when storing text** to ensure that the text is
+   stored in a consistent representation". Apply **NFC only**; UAX #15 warns Normalization Forms KC and KD
+   "must not be blindly applied to arbitrary text" because they erase formatting distinctions and break
+   round-tripping.
+
+### Correction recorded, because a wrong premise costs more than a wrong answer
+
+**A second premise error, found by the lane that fixed defect 2, and it was mine.** I cited
+`src/Teleframe/Message/MessageSearchIndexer.php` in the dispatch brief. **That file does not exist.** The real
+path is **`src/Teleframe/Ingest/MessageSearchIndexer.php`** — it lives under `Ingest/`, not `Message/`. The
+executing lane checked the path instead of trusting the brief, found the real file, and worked there; a lane
+that had obeyed the brief literally would have created a duplicate class at a path nothing autoloads from the
+package root. **An agent that verifies a brief's paths against the tree is worth more than one that obeys it.**
+
+The brief's premise that `varchar(191)` is this repo's convention is **false**. It occurs **exactly once**, on
+an **unindexed** column (`tf_store_objects.mime`), and matches MySQL's *legacy* 767-byte arithmetic. The
+enforced rule is **`string(…, 255)`** — `tests/Schema/MySqlDialPortabilityTest.php:577-578`: "string PK column
+must be `string('id', 255)`". A second premise correction: MySQL's docs never state "255 utf8mb4 chars = 1020
+bytes" as a rule; the documented DYNAMIC ceiling is **768 characters** (3072 bytes). The repo's arithmetic is
+correct and conservative (255 ≪ 768), but its phrasing describes a byte count the docs do not present as a
+threshold.
+
+---
+
+## D-035 — GitHub Actions is the only CI runner; GitLab is reduced to the private/public separation, and the split is enforced by a gate
+
+**Date:** 2026-10-08 · **Lane:** L0 (platform decision, made directly by the operator) · **Supersedes:** the implicit "GitLab CE is the CI of record" posture carried by `.gitlab-ci.yml`
+
+### The decision
+
+1. **All CI/CD moves to GitHub Actions** on GitHub-hosted runners. `origin`
+   (`https://github.com/MeRezaRezaei/teleframe`) becomes the code of record for CI, not a read-only mirror.
+2. **GitLab is demoted to exactly one job: private/public separation.** It keeps the full private repository
+   (`teleframe-private`) and the job that produces the public tree. Every verification lane — the PHP 8.3/8.4
+   matrix, the sharded suite, the pg and mysql tracks, regen idempotence, the credential guard — leaves GitLab.
+3. **The public repository contains zero internal scaffolding.** `.brain/`, `.ledger/`, `.opencode-ci/`,
+   `inspection-snapshot/`, `docs/verbatim/`, `docs/subagents/`, `docs/evidence/`, `docs/agent-registry.md`,
+   `docs/agent-identities.md`, `docs/decisions.md`, `docs/plans/`, `HANDOFF.md`, `.warm-ledger.json` and
+   `.credential-guard-baseline` are private-only, and **a gate fails the build if any of them is tracked.**
+4. **The public tree is produced by an explicit ALLOWLIST, not a denylist.** A denylist is a list of the
+   internal things we remembered; an allowlist is a list of the things that are genuinely public, and it fails
+   closed when something new is added.
+
+### Why
+
+The decisive fact is not a feature comparison — it is that **the self-hosted GitLab instance is the thing that
+is cooking.** On the operator's own host, `ruby` (the GitLab monolith) holds ~1.1 GB RSS and a
+`runner-refejash-*` container is live on a box reporting ~811 MB free of 63 GB, alongside two Qdrant instances,
+the Laravel stack, and several long-running agent processes. GitHub-hosted runners move every job off that box
+entirely, and GitLab's genuine advantages (integrated registry/packages/SAST) sit in the Ultimate tier, which a
+free CE instance does not have — so the current arrangement buys the RAM cost and none of the payoff.
+
+The cost side is genuinely zero: this repository is public, and GitHub's own billing reference states Actions
+usage "is free for self-hosted runners and for public repositories that use standard GitHub-hosted runners."
+Not a free tier — free.
+
+The porting cost is real but mechanical: `.gitlab-ci.yml` is 1272 lines across 9 stages and 14 job groups, and it
+carries a large amount of hard-won institutional knowledge (shard timings, the 3600 s composer budget, the 1 G
+`memory_limit`, `GIT_DEPTH: 0` as a coverage requirement rather than a speed setting). That knowledge is
+preserved in the port as comments — a port that keeps the commands and drops the reasoning would produce a
+pipeline that cannot be reasoned about later, which is worse than the pipeline it replaces.
+
+The allowlist over the denylist is the load-bearing part of point 4: this repository has 5568 tracked files and
+gained 442 files under `docs/` alone. A denylist would have let `docs/agent-registry.md` and `.warm-ledger.json`
+through, and would keep passing as the internal surface grew.
+
+### Alternatives considered and rejected
+
+- **Keep self-hosted GitLab and tune it.** Rejected: the constraint is the host, not the configuration. Six other
+  projects share that runner, and the honest fix for "it competes with its neighbours" is more runners or no
+  runner.
+- **GitLab.com SaaS.** Rejected as a migration of equal cost: it re-solves the same problem with a different
+  vendor, and public-repository CI minutes are not free there, whereas on GitHub they are.
+- **Another self-hosted CI server (Woodpecker, Forgejo Actions, Drone).** Rejected: it is strictly *more*
+  infrastructure to maintain than the thing being replaced, which is the opposite of the operator's stated goal.
+  This remains the right answer only if a future requirement forbids any code leaving the host — at which point
+  it becomes a `needs`-on-network decision, not a default.
+- **History rewrite (`git filter-repo`) to strip the private paths.** Rejected: rewriting history would
+  invalidate every existing open reference and break GitHub pull requests, in exchange for a tidier log. The split
+  is done with a forward strip commit plus a per-path `merge=ours` attribute, so both repositories keep a
+  shared, mergeable history.
+
+### What would make this wrong
+
+- **If GitHub ever rate-limits or deprecates free Actions on public repositories**, or the operator needs
+  ephemeral-runner isolation guarantees that hosted runners do not provide, the cost model inverts and
+  Woodpecker/Forgejo become the answer. The vendor's own billing page is the tripwire.
+- **If public PR contribution volume grows enough that a hand-cherry-picked merge-back becomes a real queue**,
+  the one-way private→public direction becomes the bottleneck and a second sync direction is owed.
+- **If a private path must be *shared* with the public repo** (a spec, a changelog entry, a security advisory),
+  the allowlist must gain a documented exception rather than the file leaking into a denylist gap.
+
+**Open, and deliberately not decided here:** whether the private repository is a superset *branch* of the public
+one or a separate repository entirely. The first keeps a single mergeable history; the second keeps zero coupling.
+The strip commit plus per-path `merge=ours` makes the superset branch viable today, and that is the shape
+implemented.

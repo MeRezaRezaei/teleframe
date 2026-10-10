@@ -24,3 +24,38 @@ bootstrap/cache/
 
 # runtime logs
 /storage/logs/*.log
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Internal agent / derived artefacts. Appended by D-035; nothing above was
+# changed, and nothing here may be reverted — these are untracked BY DESIGN and
+# each one is also listed in bin/check-public-surface.php's private-only set.
+#
+# NOTE ON WHAT IS DELIBERATELY ABSENT: `.credential-guard-baseline` is NOT
+# ignored. It is a tracked receipt that the credential guard READS to ratchet
+# its findings, not a suppression list — ignoring it would make the guard's
+# baseline disappear from a fresh clone and silently reset what it has already
+# proven. It is a private-only path (so it carries `merge=ours` in
+# .gitattributes), but "private" and "untracked" are different things.
+#
+# MECHANICAL NOTE, because it is a real trap in this file's syntax: a `#` only
+# starts a comment at the BEGINNING of a line. A trailing `# text` becomes part
+# of the PATTERN, so every entry below puts its comment on its own line above
+# the path rather than after it. `git check-ignore` is the gate for that.
+
+# agent working state (private, never published)
+.ai/
+
+# generated knowledge graph — derived, rebuilt by `graphify update .`
+graphify-out/
+
+# local inspection snapshots of the real app
+inspection-snapshot/
+
+# per-commit warm/ledger indexes (see also the TRACKED .warm-ledger.json)
+.ledger/
+
+# the brain docs subtree: verbatims, missions, goals, plans, registry
+.brain/
+
+# the agent's own CI config + AGENTS.md copy, read by the opencode CI lanes
+.opencode-ci/
