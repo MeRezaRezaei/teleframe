@@ -198,18 +198,21 @@ final class TfDialogFiltersFamilyFkOnMysqlTest extends MySqlTestCase
      */
     private function familyRelations(Connection $db): array
     {
-        $prefix = $db->getTablePrefix();
-
-        $tables = [];
-        foreach ($db->getSchemaBuilder()->getTableListing() as $listed) {
-            $bare = str_contains($listed, '.')
-                ? substr($listed, (int) strrpos($listed, '.') + 1)
-                : $listed;
-            if ($prefix !== '' && str_starts_with($bare, $prefix)) {
-                $bare = substr($bare, strlen($prefix));
-            }
-            $tables[] = $bare;
-        }
+        // 🔴 SCOPED TO THIS DATABASE, 2026-10-10 — the same defect the sibling
+        // `TfChannelParticipantsFamilyFkOnMysqlTest` had, fixed there in this commit.
+        // On this engine `getSchemaBuilder()->getTableListing()` returns entries for
+        // EVERY schema on the server, schema-qualified (MEASURED on this host:
+        // `ai_brain.cache`, `websv_football.matches`, and
+        // `/tmp/llp-drill/full/restored.sqlite.cache`, a PATH that merely contains a
+        // dot). Stripping everything left of the last dot imports identically-named
+        // tables from OTHER databases into a list this method then READS COLUMNS AND
+        // PRIMARY KEYS FROM — so it was inspecting another application's schema.
+        // `MySqlTestCase::mysqlTableNames()` reads
+        // `information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()`, is scoped by
+        // construction, returns bare names needing no normalisation, and excludes the
+        // harness sentinel tables. Same answer `BackfillCrawlReachesMessageIdOneOnMysqlTest`
+        // already adopted; reused so this lane has ONE way of asking the question.
+        $tables = $this->mysqlTableNames();
         sort($tables);
         $tableSet = array_flip($tables);
 

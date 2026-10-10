@@ -370,26 +370,33 @@ final class PolymorphicRelationsResolveThroughTfPeersTest extends IngestTestCase
     }
 
     /**
-     * THE ARM TABLES CANNOT SUPPLY THE REGISTRY.
+     * EVERY CONSTRUCTOR LANDS IN EXACTLY ONE TABLE, AND NO ARM CARRIES A DISCRIMINATOR.
      *
-     * `tf_peers` keyed `(account_id, peer_type, peer_id)` only works if a
-     * `(type, id)` pair can be *attributed* to a real peer fact, which needs a
-     * table carrying BOTH halves. MEASURED on this tree:
+     * `tf_peers` keyed `(account_id, peer_type, peer_id)` needs a `(type, id)`
+     * pair that is *attributable* from storage alone. Two things guarantee
+     * that, and both are asserted here as data rather than as prose:
      *
-     *  - `tf_users` primary key is `(account_id, id)` — no `peer_type`, no `peer_id`.
-     *  - `tf_chats` primary key is `(account_id, id)` — same absence.
-     *  - `tf_channels` primary key is `(account_id, id)` — same absence.
-     *  - `src/Schema/schema/mirror-catalog.json` holds 35 tables and
-     *    **`tf_channels` is NOT one of them**, while `tf_chats.ctors` is
-     *    `["chatEmpty","chat","chatForbidden","channel","channelForbidden"]`.
+     * 1. **Ctor exclusivity across the whole catalog.** `mirror-catalog.json`
+     *    is the authority on which Telegram constructor lands in which table.
+     *    If a constructor is claimed by TWO entries, every consumer reading the
+     *    catalog has to guess, and — worse — a table can absorb arms belonging
+     *    to different peer kinds (`peer_type` 2 vs 3) with no column to tell
+     *    them apart. This scan covers EVERY entry and EVERY ctor, so the whole
+     *    bug class is covered, not just the `Chat` union that motivated it.
+     *    MEASURED on this tree: 39 entries, 180 distinct constructors, 0 ctor
+     *    claimed by more than one entry. `Chat` is split by ctor family —
+     *    `tf_chats = [chatEmpty, chat, chatForbidden]`,
+     *    `tf_channels = [channel, channelForbidden]` — which is a storage
+     *    translation, not a collision.
+     * 2. **No arm carries a discriminator column.** `tf_users`, `tf_chats` and
+     *    `tf_channels` are keyed `(account_id, id)`; none of them carries
+     *    `peer_type` or `peer_id`, so a registry still cannot be read back out
+     *    of the arms and remains a child-write-only attribution.
      *
-     * So `peer_type = 2` (chat) and `peer_type = 3` (channel) land in the SAME
-     * row-space of the SAME table and no column distinguishes them. A registry
-     * cannot be populated FROM the arm tables — the attribution does not exist
-     * there — so it could only ever be populated by the CHILD write, which
-     * makes the registry say "some child claimed this pair", never "this peer
-     * exists". That is the limit Task 4 Step 4 of the plan asks to be stated,
-     * stated here as an assertion so it cannot be quietly outgrown.
+     * The exclusivity scan is deliberately a WHOLE-CATALOG loop rather than
+     * two hand-written per-table assertions: a hand-written pair would have
+     * caught `Chat` and nothing else, which is exactly the regression shape
+     * that let the original finding go stale.
      */
     public function test_the_arm_tables_carry_no_discriminator_so_the_registry_cannot_be_derived_from_them(): void
     {
@@ -427,29 +434,104 @@ final class PolymorphicRelationsResolveThroughTfPeersTest extends IngestTestCase
         $catalog = json_decode((string) file_get_contents($catalogPath), true);
         self::assertIsArray($catalog, 'mirror-catalog.json did not decode to an array');
 
-        self::assertArrayNotHasKey(
-            'tf_channels',
-            $catalog,
-            'tf_channels is now a catalog entry, so the "no arm carries a discriminator" finding may '
-            .'have changed. Re-measure before assuming the registry is still underivable from the arms.',
+        self::assertSame(
+            [],
+            self::ctorCollisions($catalog),
+            'Every constructor must be claimed by EXACTLY ONE catalog entry. A ctor claimed by two '
+            .'entries means the table-to-constructor mapping is ambiguous, and a table absorbing arms '
+            .'of different peer kinds has no column to attribute them. Offenders are listed as '
+            .'`<ctor> -> <tables>`, sorted. Split the ctor families apart as the catalog already does '
+            .'for `Chat` (tf_chats / tf_channels), or re-derive whether the registry is underivable.',
         );
 
-        // chatEmpty/chat/chatForbidden AND channel/channelForbidden in ONE entry is
-        // the collision: two distinct peer_type values, one table, no column to
-        // tell them apart.
-        $chatCtors = (array) ($catalog['tf_chats']['ctors'] ?? []);
-        self::assertContains(
-            'chat',
-            $chatCtors,
-            'tf_chats no longer declares the `chat` constructor, so the chat-vs-channel collision this '
-            .'assertion rests on may have been resolved by the catalog. Re-measure.',
+        // The real split, asserted as the positive half of the scan: if the
+        // scan above ever passes, these two lists are what it passed ON, so
+        // they are named here rather than left implicit.
+        self::assertSame(
+            ['chat', 'chatEmpty', 'chatForbidden'],
+            self::normalizedCtors($catalog, 'tf_chats'),
+            'tf_chats must own exactly the chat-only constructor family. Re-measure the split.',
         );
-        self::assertContains(
-            'channel',
-            $chatCtors,
-            'tf_chats no longer declares the `channel` constructor. If channels moved to tf_channels, '
-            .'the arms became attributable and this whole finding needs re-deriving.',
+        self::assertSame(
+            ['channel', 'channelForbidden'],
+            self::normalizedCtors($catalog, 'tf_channels'),
+            'tf_channels must own exactly the channel-only constructor family. Re-measure the split.',
         );
+    }
+
+    /**
+     * Every ctor in the catalog, mapped to the DISTINCT entries that claim it.
+     *
+     * Distinct, not counted: `tf_updates` lists `updateChannelTooLong` twice
+     * inside its OWN ctor list, and a repeated name in one entry is not a
+     * collision — only a name claimed by two different tables is.
+     *
+     * @param  array<string, mixed>  $catalog
+     * @return array<string, list<string>>
+     */
+    private static function ctorClaims(array $catalog): array
+    {
+        $claims = [];
+        foreach ($catalog as $table => $entry) {
+            if (! is_array($entry)) {
+                continue;
+            }
+            foreach ((array) ($entry['ctors'] ?? []) as $ctor) {
+                if (! is_string($ctor) || $ctor === '') {
+                    continue;
+                }
+                $claims[$ctor][(string) $table] = true;
+            }
+        }
+
+        return array_map(
+            static fn (array $tables): array => array_keys($tables),
+            $claims,
+        );
+    }
+
+    /**
+     * The offenders, sorted, rendered for the failure message.
+     *
+     * Kept as its own method so the negative control can exercise the exact
+     * same logic outside PHPUnit — see the scratch-copy run in the plan.
+     *
+     * @param  array<string, mixed>  $catalog
+     * @return list<string>
+     */
+    private static function ctorCollisions(array $catalog): array
+    {
+        $offenders = [];
+        foreach (self::ctorClaims($catalog) as $ctor => $tables) {
+            if (count($tables) > 1) {
+                sort($tables);
+                $offenders[] = $ctor.' -> '.implode(', ', $tables);
+            }
+        }
+        sort($offenders);
+
+        return $offenders;
+    }
+
+    /**
+     * One entry's ctor list, de-duplicated and sorted.
+     *
+     * @param  array<string, mixed>  $catalog
+     * @return list<string>
+     */
+    private static function normalizedCtors(array $catalog, string $table): array
+    {
+        $entry = is_array($catalog[$table] ?? null) ? $catalog[$table] : [];
+        $ctors = array_values(array_unique(array_filter(
+            array_map(
+                static fn ($ctor): string => is_string($ctor) ? $ctor : '',
+                (array) ($entry['ctors'] ?? []),
+            ),
+            static fn (string $ctor): bool => $ctor !== '',
+        )));
+        sort($ctors);
+
+        return $ctors;
     }
 
     /**

@@ -140,8 +140,31 @@ final class CuratedDialMigratesOnMysqlTest extends MySqlTestCase
                 // kind of quietly-wrong helper this whole finding is about.
                 $dropped = $this->tablesDroppedBy($src);
 
-                if (in_array('tf_saved_star_gifts_gift_num', $dropped, true)) {
-                    $retired++;
+                // 🔴 2026-10-08: a NAME LIST, deliberately, and not the C5 name alone.
+                //
+                // This helper is the MySQL half of the "how many tenant FKs exist" pair, and
+                // the floor it feeds is the pin MINUS what a LATER migration retires. The C5
+                // fold retired one table; the participant fold
+                // (2026_10_08_000100_fold_channel_participant_scalars_onto_the_participant_fact)
+                // retires three more, so the floor moves 264-1=263 -> 264-4=260.
+                //
+                // It has to be a list because `tenantFksRetiredAfterThePin()` asks a
+                // per-TABLE question ("did a later migration retire THIS table's tenant
+                // FK?") while the SQLite twin
+                // (`TenantAccountForeignKeyTest::tenantTablesRetiredAfterThePin()`) asks the
+                // per-MIGRATION one and counts generically. The two are pinned to the same
+                // arithmetic on purpose: a name present in one and absent from the other is
+                // exactly how these two floors silently disagree, which is the failure
+                // 2026_10_04_000700's own docblock was written to stop.
+                //
+                // Every name here must have BOTH halves in the same shipped set — a
+                // `Schema::create` somewhere and the `Schema::dropIfExists` in the fold. A
+                // name with no matching drop would lower the floor and mask a constraint
+                // the migration genuinely failed to apply.
+                foreach (self::DROPPED_BY_THE_DIAL as $retiredTable) {
+                    if (in_array($retiredTable, $dropped, true)) {
+                        $retired++;
+                    }
                 }
             }
         }
@@ -299,5 +322,45 @@ final class CuratedDialMigratesOnMysqlTest extends MySqlTestCase
         // different field on a different ctor. See the migration's docblock for the
         // three-way measurement that settles the parent.
         'tf_saved_star_gifts_gift_num',
+
+        // C5, audit rows C5 x3: `channelParticipantSelf#a9478a1a … inviter_id:long`,
+        // `channelParticipantAdmin#34c3bb53 … promoted_by:long` and
+        // `channelParticipantBanned#d5f0ad91 … kicked_by:long` are each a bare `long` on
+        // ONE constructor — no `Vector<>`, no element ordinal, so there is no list and
+        // nothing for a child TABLE to hold.
+        // `2026_10_08_000100_fold_channel_participant_scalars_onto_the_participant_fact`
+        // folds each value onto `tf_channel_participants` and drops these tables.
+        //
+        // MEASURED, not assumed: the assertion failed and printed
+        // `tf_channel_participants_inviter must exist on MySQL after the full dial`
+        // before these three were listed. Each name below has BOTH halves — a
+        // `Schema::create` in 2026_09_14_200031 and a `Schema::dropIfExists` in the
+        // 2026-10-08 fold.
+        //
+        // NOT `tf_channel_participants_{rank,subscription_until_date,peer}`: those are the
+        // same shape of over-decomposition, but the audit does not name them — `tf_channels`
+        // is one of its eight BLIND parents, and a blind row may NOT be acted on. Listing
+        // them here would delete a table on the strength of my own reading rather than a
+        // finding, which is the exact move the blind-bucket rule forbids.
+        'tf_channel_participants_inviter',
+        'tf_channel_participants_kicked_by',
+        'tf_channel_participants_promoted_by',
+
+        // C5, audit rows C5 x3: `updateChannelTooLong#108d941f flags:# channel_id:long`,
+        // `updateChatUserTyping#83487af0 chat_id:long` and `updateUserStatus#e5bdf8de
+        // user_id:long` are each a bare `long` on `Update` — no `Vector<>`, no element
+        // ordinal, so there is no list and nothing for a child TABLE to hold.
+        // `2026_10_10_000100_fold_update_scalar_children_onto_the_update_fact` folds each
+        // value onto `tf_updates` and drops these tables. Measured, not assumed: the
+        // assertion fails with `tf_updates_channel must exist on MySQL after the full
+        // dial` if these are absent from this list.
+        //
+        // NOT `tf_updates_from`: `from_id` is `Peer` on every `Update` constructor that
+        // declares it, so that table is a correct nested storage translation and still
+        // exists after the dial. `tf_updates_peer` likewise survives. See the fold
+        // migration's docblock for the measurement that settles `from_id`.
+        'tf_updates_channel',
+        'tf_updates_chat',
+        'tf_updates_user',
     ];
 }

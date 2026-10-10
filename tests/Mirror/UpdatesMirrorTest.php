@@ -66,9 +66,17 @@ final class UpdatesMirrorTest extends IngestTestCase
         'tf_updates_date',
         'tf_updates_message',
         'tf_updates_messages',
-        'tf_updates_channel',
-        'tf_updates_chat',
-        'tf_updates_user',
+        // `tf_updates_{channel,chat,user}` were retired 2026-10-10: the TL declares
+        // `channel_id` / `chat_id` / `user_id` as a bare `long` on `Update`, so the
+        // wire nests nothing there. Their values are COLUMNS on `tf_updates` now, and
+        // that table is still in this list — so the NF5-clean assertion above covers
+        // the folded columns, including that they are NOT NULL (declared
+        // `NOT NULL DEFAULT 0`, the same convention `date` already uses here).
+        // `2026_10_10_000100_fold_update_scalar_children_onto_the_update_fact`.
+        //
+        // `tf_updates_from` and `tf_updates_peer` STAY: `from_id`/`peer` are `Peer`
+        // on every `Update` constructor that declares them, so those two tables are
+        // correct nested storage translations, not fabrications.
         'tf_updates_peer',
         'tf_updates_from',
         'tf_updates_max_id',
@@ -84,9 +92,13 @@ final class UpdatesMirrorTest extends IngestTestCase
         'tf_update_state',
         'tf_channel_participants',
         'tf_channel_participants_peer',
-        'tf_channel_participants_inviter',
-        'tf_channel_participants_promoted_by',
-        'tf_channel_participants_kicked_by',
+        // `tf_channel_participants_{inviter,kicked_by,promoted_by}` were retired
+        // 2026-10-08: the TL declares `inviter_id` / `promoted_by` / `kicked_by`
+        // as bare `long` on one constructor each, so the wire nests nothing there.
+        // Their values are COLUMNS on `tf_channel_participants` now, and that table
+        // is still in this list — so the NF5-clean assertion above now covers the
+        // folded columns, including that they are NOT NULL (declared
+        // `NOT NULL DEFAULT 0`, the same convention `date` already uses here).
         'tf_channel_participants_subscription_until_date',
         'tf_channel_participants_rank',
         'tf_channel_updates',

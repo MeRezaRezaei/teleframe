@@ -18,7 +18,7 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TlAnchorModel;
  * transcribed and not inferred from names — see ModelGenerator. A relation
  * appears here only where the engine DECLARES a foreign key.
  *
- * Relations declared on this table: 7.
+ * Relations declared on this table: 4.
  */
 final class TlChannelParticipant extends TlAnchorModel
 {
@@ -58,30 +58,15 @@ final class TlChannelParticipant extends TlAnchorModel
         'is_self' => 'boolean',
         'can_edit' => 'boolean',
         'is_left' => 'boolean',
+        'inviter_id' => 'int',
+        'kicked_by' => 'int',
+        'promoted_by' => 'int',
     ];
-
-    /** Declared foreign key (1:N): `tf_channel_participants_inviter`(account_id, channel_id, user_id) -> `tf_channel_participants`(account_id, channel_id, user_id), ON DELETE CASCADE. Keyed on `user_id` = `user_id`; the `account_id` leg is enforced by AccountScope and the full constraint by the database. */
-    public function channelParticipantsInviter(): HasMany
-    {
-        return $this->hasMany(TfChannelParticipantsInviter::class, 'user_id', 'user_id');
-    }
-
-    /** Declared foreign key (1:N): `tf_channel_participants_kicked_by`(account_id, channel_id, user_id) -> `tf_channel_participants`(account_id, channel_id, user_id), ON DELETE CASCADE. Keyed on `user_id` = `user_id`; the `account_id` leg is enforced by AccountScope and the full constraint by the database. */
-    public function channelParticipantsKickedBy(): HasMany
-    {
-        return $this->hasMany(TfChannelParticipantsKickedBy::class, 'user_id', 'user_id');
-    }
 
     /** Declared foreign key (1:N): `tf_channel_participants_peer`(account_id, channel_id, user_id) -> `tf_channel_participants`(account_id, channel_id, user_id), ON DELETE CASCADE. Keyed on `user_id` = `user_id`; the `account_id` leg is enforced by AccountScope and the full constraint by the database. */
     public function channelParticipantsPeer(): HasMany
     {
         return $this->hasMany(TfChannelParticipantsPeer::class, 'user_id', 'user_id');
-    }
-
-    /** Declared foreign key (1:N): `tf_channel_participants_promoted_by`(account_id, channel_id, user_id) -> `tf_channel_participants`(account_id, channel_id, user_id), ON DELETE CASCADE. Keyed on `user_id` = `user_id`; the `account_id` leg is enforced by AccountScope and the full constraint by the database. */
-    public function channelParticipantsPromotedBy(): HasMany
-    {
-        return $this->hasMany(TfChannelParticipantsPromotedBy::class, 'user_id', 'user_id');
     }
 
     /** Declared foreign key (1:N): `tf_channel_participants_rank`(account_id, channel_id, user_id) -> `tf_channel_participants`(account_id, channel_id, user_id), ON DELETE CASCADE. Keyed on `user_id` = `user_id`; the `account_id` leg is enforced by AccountScope and the full constraint by the database. */

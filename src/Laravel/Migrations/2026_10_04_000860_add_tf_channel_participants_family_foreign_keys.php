@@ -35,6 +35,36 @@ use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorRelationPlan;
  *   tf_channel_updates_pts(account_id,channel_id,position)          → tf_channel_updates
  *   tf_channel_updates_timeout(account_id,channel_id,position)      → tf_channel_updates
  *
+ * 🔴 THIS MIGRATION STILL ADDS NINE — but only SIX SURVIVE, and that is not drift.
+ *
+ * This list was MEASURED at 2026-10-05 and it is still what this migration does:
+ * `inviter`, `kicked_by` and `promoted_by` are discovered and constrained here, and
+ * this file is NOT edited to remove them. On 2026-10-08 a LATER migration,
+ * `2026_10_08_000100_fold_channel_participant_scalars_onto_the_participant_fact`,
+ * retired those three tables: `channelParticipantSelf#a9478a1a … inviter_id:long`,
+ * `channelParticipantAdmin#34c3bb53 … promoted_by:long` and
+ * `channelParticipantBanned#d5f0ad91 … kicked_by:long` are each a bare `long` on ONE
+ * constructor, so the wire nests nothing there and the child TABLE asserted an object
+ * that does not exist (audit row C5, three times). Their values are COLUMNS on
+ * `tf_channel_participants` now.
+ *
+ * So the final schema has SIX relations in this family, and every count that reads
+ * the END STATE says six — `TfChannelParticipantsFamilyForeignKeyTest::MEASURED_RELATIONS`
+ * and the 203 derived relations in `TfMessagesServiceIsNotAChildTest`. Both were
+ * re-MEASURED from a failing assertion, not decremented to taste:
+ *
+ *     Failed asserting that actual size 6 matches expected size 9.
+ *
+ * The two numbers are both true at the moment they are true, and this list is the
+ * STAGE one. It is left saying nine on purpose: editing a shipped migration to match
+ * a later state would make it a lie about what it did on an install that had already
+ * run it before the fold existed. The same reasoning, in the same shape, is why the
+ * C5 fold left `2026_10_04_000840` untouched when it retired its own table.
+ *
+ * The prose after this list — "every one of its nine constraints", "at all nine
+ * sites", "all nine as missing" — describes what THIS migration did when it ran, and
+ * stays as written for the same reason.
+ *
  * ## WHY THE FAMILY HAS TWO ROOTS, AND WHY A SINGLE-ROOT READING IS A SILENT LOSS
  *
  * `tf_messages` is a prefix family: one root, and every descendant named after

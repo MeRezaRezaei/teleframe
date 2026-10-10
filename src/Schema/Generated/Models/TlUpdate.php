@@ -17,7 +17,7 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TlAnchorModel;
  * transcribed and not inferred from names — see ModelGenerator. A relation
  * appears here only where the engine DECLARES a foreign key.
  *
- * Relations declared on this table: 17.
+ * Relations declared on this table: 14.
  */
 final class TlUpdate extends TlAnchorModel
 {
@@ -52,24 +52,15 @@ final class TlUpdate extends TlAnchorModel
         'seq' => 'int',
         'position' => 'int',
         'constructor' => 'string',
+        'channel_id' => 'int',
+        'chat_id' => 'int',
+        'user_id' => 'int',
     ];
 
     /** Declared foreign key (1:N): `tf_updates_action`(account_id, seq, position) -> `tf_updates`(account_id, seq, position), ON DELETE CASCADE. Keyed on `position` = `position`; the `account_id` leg is enforced by AccountScope and the full constraint by the database. */
     public function updatesAction(): HasMany
     {
         return $this->hasMany(TfUpdatesAction::class, 'position', 'position');
-    }
-
-    /** Declared foreign key (1:N): `tf_updates_channel`(account_id, seq, position) -> `tf_updates`(account_id, seq, position), ON DELETE CASCADE. Keyed on `position` = `position`; the `account_id` leg is enforced by AccountScope and the full constraint by the database. */
-    public function updatesChannel(): HasMany
-    {
-        return $this->hasMany(TfUpdatesChannel::class, 'position', 'position');
-    }
-
-    /** Declared foreign key (1:N): `tf_updates_chat`(account_id, seq, position) -> `tf_updates`(account_id, seq, position), ON DELETE CASCADE. Keyed on `position` = `position`; the `account_id` leg is enforced by AccountScope and the full constraint by the database. */
-    public function updatesChat(): HasMany
-    {
-        return $this->hasMany(TfUpdatesChat::class, 'position', 'position');
     }
 
     /** Declared foreign key (1:N): `tf_updates_date`(account_id, seq, position) -> `tf_updates`(account_id, seq, position), ON DELETE CASCADE. Keyed on `position` = `position`; the `account_id` leg is enforced by AccountScope and the full constraint by the database. */
@@ -148,11 +139,5 @@ final class TlUpdate extends TlAnchorModel
     public function updatesTopMsgId(): HasMany
     {
         return $this->hasMany(TfUpdatesTopMsgId::class, 'position', 'position');
-    }
-
-    /** Declared foreign key (1:N): `tf_updates_user`(account_id, seq, position) -> `tf_updates`(account_id, seq, position), ON DELETE CASCADE. Keyed on `position` = `position`; the `account_id` leg is enforced by AccountScope and the full constraint by the database. */
-    public function updatesUser(): HasMany
-    {
-        return $this->hasMany(TfUpdatesUser::class, 'position', 'position');
     }
 }

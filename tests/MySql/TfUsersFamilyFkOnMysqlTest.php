@@ -244,15 +244,23 @@ final class TfUsersFamilyFkOnMysqlTest extends MySqlTestCase
         // to it is an unconstrained family member. The list is READ OFF the
         // engine, never transcribed, so a sibling lane landing a new tf_users_*
         // table is caught here rather than being silently skipped.
-        $prefix = $db->getTablePrefix();
+        //
+        // 🔴 SCOPED TO THIS DATABASE, 2026-10-10 — the same defect the sibling
+        // `TfChannelParticipantsFamilyFkOnMysqlTest` had, fixed there in this commit.
+        // On this engine `getSchemaBuilder()->getTableListing()` returns entries for
+        // EVERY schema on the server, schema-qualified (MEASURED on this host:
+        // `ai_brain.cache`, `websv_football.matches`, and
+        // `/tmp/llp-drill/full/restored.sqlite.cache`, a PATH that merely contains a
+        // dot). Stripping everything left of the last dot imports identically-named
+        // tables from OTHER databases, while `$constraints` above is correctly
+        // restricted by `kcu.CONSTRAINT_SCHEMA = DATABASE()` — so the two halves
+        // disagree by construction. `MySqlTestCase::mysqlTableNames()` reads
+        // `information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()`, is scoped by
+        // construction, returns bare names needing no normalisation, and excludes the
+        // harness sentinel tables. Same answer `BackfillCrawlReachesMessageIdOneOnMysqlTest`
+        // already adopted; reused so this lane has ONE way of asking the question.
         $family = [];
-        foreach ($db->getSchemaBuilder()->getTableListing() as $listed) {
-            $bare = str_contains($listed, '.')
-                ? substr($listed, (int) strrpos($listed, '.') + 1)
-                : $listed;
-            if ($prefix !== '' && str_starts_with($bare, $prefix)) {
-                $bare = substr($bare, strlen($prefix));
-            }
+        foreach ($this->mysqlTableNames() as $bare) {
             if ($bare === 'tf_users' || str_starts_with($bare, 'tf_users_')) {
                 $family[$bare] = true;
             }

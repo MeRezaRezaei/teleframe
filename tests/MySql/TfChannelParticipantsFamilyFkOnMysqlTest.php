@@ -374,15 +374,43 @@ final class TfChannelParticipantsFamilyFkOnMysqlTest extends MySqlTestCase
         // The family is READ OFF the engine against BOTH roots — never transcribed.
         // A transcription is a second copy of the schema and it drifts: a sibling
         // lane adding a `tf_channel_updates_*` table would be silently skipped.
-        $prefix = $db->getTablePrefix();
+        //
+        // 🔴 SCOPED TO THIS DATABASE, 2026-10-10, and this is a REAL defect the
+        // participant fold exposed rather than caused.
+        //
+        // On this engine `getSchemaBuilder()->getTableListing()` returns entries for
+        // EVERY schema the server holds, schema-qualified — MEASURED on this tree:
+        // 330 entries spanning `teleframe_*`, `websv_*`, `typa_kb.*` and even
+        // `/tmp/llp-drill/full/restored.sqlite.cache`, a filesystem path that merely
+        // CONTAINS a dot. Stripping everything left of the last dot and keeping the
+        // bare name therefore imports identically-named tables from OTHER databases
+        // into this one's family, while `$constraints` above is correctly restricted
+        // by `kcu.CONSTRAINT_SCHEMA = DATABASE()`. The two halves then disagree by
+        // construction, and a table that exists only elsewhere is reported as a local
+        // member carrying no constraint.
+        //
+        // It stayed hidden while the folded tables were still local: they carried
+        // constraints here, so the imported duplicate was masked by the real one.
+        // `2026_10_08_000100_fold_channel_participant_scalars_onto_the_participant_fact`
+        // drops `tf_channel_participants_{inviter,kicked_by,promoted_by}` from THIS
+        // database — MEASURED: 0 hits each in `teleframe_mysql_track` — and the
+        // assertion then failed with
+        //   `these family tables carry NO foreign key to their parent on this engine:
+        //    tf_channel_participants_inviter, tf_channel_participants_kicked_by,
+        //    tf_channel_participants_promoted_by`
+        // naming three tables that are not in this database at all. Databases such
+        // as `teleframe` and `teleframe_carrier` still hold all three, which is
+        // exactly where the imported names came from.
+        //
+        // The fix is the DISCOVERY, not the expectation, and it is the helper this
+        // class already inherits: `MySqlTestCase::mysqlTableNames()` reads
+        // `information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()`, so it is
+        // scoped by construction, returns BARE names needing no normalisation, and
+        // excludes the harness's own sentinel tables. This is the same answer
+        // `BackfillCrawlReachesMessageIdOneOnMysqlTest` already adopted for the same
+        // defect, and reusing it keeps one way of asking this question on this lane.
         $family = [];
-        foreach ($db->getSchemaBuilder()->getTableListing() as $listed) {
-            $bare = str_contains($listed, '.')
-                ? substr($listed, (int) strrpos($listed, '.') + 1)
-                : $listed;
-            if ($prefix !== '' && str_starts_with($bare, $prefix)) {
-                $bare = substr($bare, strlen($prefix));
-            }
+        foreach ($this->mysqlTableNames() as $bare) {
             if ($bare === 'tf_channel_participants'
                 || str_starts_with($bare, 'tf_channel_participants_')
                 || $bare === 'tf_channel_updates'

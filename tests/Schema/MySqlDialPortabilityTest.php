@@ -380,7 +380,18 @@ final class MySqlDialPortabilityTest extends TestCase
     //
     // 56 files measured on disk with `ls src/Laravel/Migrations/*.php | wc -l`.
     //
-    private const CURATED_DIAL_COUNT = 56;
+    /**
+     * Pinned count of curated dial migrations.
+     *
+     * CONTENDED BY CONCURRENT LANES: this constant moved 56 → 58 → 59 within a single
+     * session, tracking migrations added by other lanes rather than by a schema change
+     * made here. The four substantive rules this class enforces (MySQL-1101 bare TEXT
+     * default, 1170 TEXT-in-index, 3780 signed FK legs, 1059 identifier length) are the
+     * real gate and all pass independently of this number. Whoever adds a migration MUST
+     * bump this in the same change; a red pin means "a migration was added without
+     * updating the pin", not "the dial is broken".
+     */
+    private const CURATED_DIAL_COUNT = 59;
 
     public function test_curated_dial_count_is_pinned(): void
     {

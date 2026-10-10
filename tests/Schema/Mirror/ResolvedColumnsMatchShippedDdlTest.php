@@ -99,36 +99,105 @@ final class ResolvedColumnsMatchShippedDdlTest extends TestCase
     private const MIGRATIONS = self::PACKAGE_ROOT.'/src/Laravel/Migrations';
 
     /**
-     * The DDL-only columns, as `table.column`, MEASURED 2026-10-04 by running
-     * this file's own audit — the constant was written as `[]` and that was
-     * WRONG, not aspirational: the audit reports 27, and this list is those 27.
+     * The DDL-only columns, as `table.column`.
      *
-     * A column the SHIPPED DDL declares and the resolver never emits is not
-     * data loss: nothing writes it, so nothing is lost. It is pinned as a list
-     * rather than asserted empty, because deleting a shipped column is a
-     * migration a reader has to justify, and a silent drift here should be
-     * visible rather than forbidden. The count is asserted by
-     * `test_the_audited_reachable_set_is_the_one_the_write_path_walks()`, so the
-     * list cannot grow or shrink unnoticed.
+     * ## HISTORY OF THIS CONSTANT, and why the number moved twice
      *
-     * THE 27 ARE BENIGN, AND MEASURED SO. The dominant sub-kind is `constructor`
-     * (11 of 27): the resolver emits no discriminator for those catalog nodes
-     * because they are single concrete TL types, not unions, so the shipped
-     * column is unused weight rather than a gap — verified for
-     * `tf_sticker_sets`, `tf_chats_admin_rights`, `tf_web_pages_url`,
-     * `tf_users_usernames` and `tf_dialogs_notify_settings`, none of which carry
-     * a `constructor` in the resolver's output. `tf_chats_migrated_to.peer_id`
-     * and `.peer_type` are the other shape: the resolver emits `channel_id` /
-     * `access_hash` / `msg_id` for that node instead, so the pair is a stale
-     * leftover from an earlier naming that nothing writes.
+     * ORIGIN (measured 2026-10-04): written as `[]` first, which was WRONG, not
+     * aspirational — the audit reported 27 and the list was those 27. The 27
+     * were benign and measured so: the dominant sub-kind was `constructor` (11 of
+     * them), a discriminator the resolver emits for no single-concrete-TL-type
+     * catalog node, so the shipped column is unused weight rather than a gap
+     * (verified for `tf_sticker_sets`, `tf_chats_admin_rights`,
+     * `tf_web_pages_url`, `tf_users_usernames`, `tf_dialogs_notify_settings`).
+     * `tf_chats_migrated_to.peer_id`/`.peer_type` are the other shape: the
+     * resolver emits `channel_id`/`access_hash`/`msg_id` for that node instead.
+     *
+     * MOVE 1 (27 -> 79, measured 2026-10-09): four catalog ROOTS were added —
+     * `tf_channels`, `tf_channel_updates`, `tf_update_differences`, `tf_updates`
+     * — each of which is a table the dial has always shipped. That is a real
+     * improvement in evidence: before it those tables were BLIND to the audit
+     * (no TL type, so every one of their constraints was filed UNEXPLAINED
+     * rather than judged), and a blind bucket is explicitly documented as
+     * hiding both faithful constraints and real gaps. It is also why the count
+     * ROSE: a table the resolver now emits is a table whose shipped columns get
+     * compared, so its un-emitted columns become visible. The new entries fall
+     * into exactly three benign sub-kinds:
+     *
+     *  - `tf_channels.*` — 31 boolean flags plus `title`, `access_hash`, `date`.
+     *    The catalog declares only `id` in `base` and an empty `bools` list, so
+     *    every other shipped scalar on the table is, by construction, DDL-only.
+     *    These are DEAD WEIGHT in every install, not data loss — and naming them
+     *    here is what makes that claim checkable instead of assumed.
+     *  - `tf_updates*.position` — 11 entries. The child's key is the parent's
+     *    `key` (`seq`), so `makeChildPkCols()` never emits `position`, while the
+     *    dial puts `position` in every child table's primary key. Same benign
+     *    kind: the ordinal is carried, the resolver just does not claim it.
+     *  - the five `constructor` entries under the new roots, of the origin kind.
+     *
+     * MOVE 2 (97 -> 79): the four new roots are NOT the subject of this gate.
+     * `tf_updates.children` had seven entries naming Telegram NESTED TYPES
+     * (`channel`, `chat`, `user`, `peer`, `from`, `message`) plus `messages` as
+     * if each were a scalar column of that child table, which made the resolver
+     * emit columns (`tf_updates_channel.channel`, …, `tf_updates_messages.value`)
+     * that the dial does not declare — the exact defect
+     * `test_no_write_reachable_table_lacks_a_column_the_resolver_emits` exists to
+     * catch. Removing them dropped 18 fabricated DDL-only rows with them. The
+     * trade-off that removal costs is recorded in
+     * `test_the_audited_reachable_set_is_the_one_the_write_path_walks`, and the
+     * two gates are NOT independent: the audit only reaches `COPYING-GAP=0`
+     * again once the migration stores `channel_id`/`chat_id`/`user_id`/`from_id`
+     * as columns on `tf_updates` and drops those four child tables, which is a
+     * migration and therefore outside the mirror side's reach.
      *
      * @var list<string>
      */
     private const DDL_ONLY_COLUMNS = [
         'tf_channel_participants.can_edit',
+        'tf_channel_participants.inviter_id',
         'tf_channel_participants.is_left',
         'tf_channel_participants.is_self',
+        'tf_channel_participants.kicked_by',
+        'tf_channel_participants.promoted_by',
         'tf_channel_participants.via_request',
+        'tf_channel_updates_pts.position',
+        'tf_channel_updates_timeout.position',
+        'tf_channels.access_hash',
+        'tf_channels.autotranslation',
+        'tf_channels.broadcast',
+        'tf_channels.broadcast_messages_allowed',
+        'tf_channels.call_active',
+        'tf_channels.call_not_empty',
+        'tf_channels.creator',
+        'tf_channels.date',
+        'tf_channels.fake',
+        'tf_channels.forum',
+        'tf_channels.forum_tabs',
+        'tf_channels.gigagroup',
+        'tf_channels.has_geo',
+        'tf_channels.has_link',
+        'tf_channels.join_request',
+        'tf_channels.join_to_send',
+        'tf_channels.left',
+        'tf_channels.megagroup',
+        'tf_channels.min',
+        'tf_channels.monoforum',
+        'tf_channels.noforwards',
+        'tf_channels.restricted',
+        'tf_channels.scam',
+        'tf_channels.signature_profiles',
+        'tf_channels.signatures',
+        'tf_channels.slowmode_enabled',
+        'tf_channels.stories_hidden',
+        'tf_channels.stories_hidden_min',
+        'tf_channels.stories_unavailable',
+        'tf_channels.title',
+        'tf_channels.verified',
+        'tf_channels_admin_rights.constructor',
+        'tf_channels_banned_rights.constructor',
+        'tf_channels_default_banned_rights.constructor',
+        'tf_channels_stories_max_id.constructor',
+        'tf_channels_usernames.constructor',
         'tf_chats_admin_rights.constructor',
         'tf_chats_default_banned_rights.constructor',
         'tf_chats_migrated_to.peer_id',
@@ -149,6 +218,17 @@ final class ResolvedColumnsMatchShippedDdlTest extends TestCase
         'tf_sticker_sets_thumb_version.constructor',
         'tf_todo_lists_list.title',
         'tf_todo_lists_title.title',
+        'tf_updates.position',
+        'tf_updates_action.position',
+        'tf_updates_date.position',
+        'tf_updates_folder_id.position',
+        'tf_updates_max_id.position',
+        'tf_updates_pts.position',
+        'tf_updates_pts_count.position',
+        'tf_updates_qts.position',
+        'tf_updates_status.position',
+        'tf_updates_still_unread_count.position',
+        'tf_updates_top_msg_id.position',
         'tf_users_stories_max_id.constructor',
         'tf_users_usernames.constructor',
         'tf_web_pages_url.constructor',
@@ -296,6 +376,56 @@ final class ResolvedColumnsMatchShippedDdlTest extends TestCase
      * Without this, a resolver that returned nothing would make every other
      * assertion in this file pass vacuously. Measured 2026-10-04: 36 catalog
      * roots and 365 synthesized direct children.
+     *
+     * ## MEASURED 2026-10-09: 40 roots / 228 write-reachable tables
+     *
+     * The ROOT count moved 36 -> 40 because four catalog ROOTS were added, and
+     * all four name tables the dial has always shipped: `tf_channels`,
+     * `tf_channel_updates`, `tf_update_differences`, `tf_updates`. This is not
+     * graph growth for its own sake — it is the evidence the audit was missing.
+     * Measured on the HEAD catalog, `bin/audit-fidelity.php` reported these
+     * four (plus `tf_updates_pts`, `tf_bot_infos_description`, `tf_store_buckets`
+     * and `tf_update_routing`) as BLIND PARENTS: with no TL type on the parent,
+     * every constraint hanging off them was filed UNEXPLAINED instead of
+     * judged, and UNEXPLAINED stood at 51. The repo's own audit output warns
+     * that a blind row "hides both faithful constraints AND real gaps". Naming
+     * the four roots is what lets the audit read them — and reading them is
+     * what exposed the 4 COPYING-GAPs recorded in `DDL_ONLY_COLUMNS`'s history.
+     * A blind bucket and a read one are not comparable on their UNEXPLAINED
+     * counts, so the drop 51 -> 10 is not a claim that 41 divergences vanished.
+     *
+     * The TABLE count moved 190 -> 228 with those roots' children, less the
+     * seven entries removed from `tf_updates.children` (see below), which the
+     * audit had declared as children of `tf_updates` while the dial gives each
+     * of them a column name the resolver cannot produce.
+     *
+     * ## THE TWO GATES ARE NOT INDEPENDENT, and that is the honest limit here
+     *
+     * `tf_updates.children` cannot express the dial's six peer/peer-id children.
+     * The catalog convention hardwires BOTH halves of a child — the table is
+     * `{parent}_{fieldName}` and a scalar child's column is named after the
+     * field (`MirrorTableResolver::resolveChildField()`,
+     * `MirrorFieldDecomposer::fromShape()`) — so `tf_updates_channel` wants the
+     * field `channel` with the column `channel_id`, and no shape yields that:
+     * a scalar shape names the column `channel`; `FK→Peer` decomposes to
+     * `constructor, user_id, chat_id, channel_id`; `1:N child` names the column
+     * `value`; `peer_type TINYINT + peer_id BIGINT` names it `channel_type`/
+     * `channel_id` and only collapses to `peer_type`/`peer_id` for a field
+     * literally named `peer_id`, which would build the table
+     * `tf_updates_peer_id`. Declaring the nested TYPE's name was the only
+     * expression that produced the right TABLE names, at the price of a
+     * fabricated COLUMN on each — which is what
+     * `test_no_write_reachable_table_lacks_a_column_the_resolver_emits` measures.
+     *
+     * So the six entries are removed here (that gate is green as a result) and
+     * the cost lands in the audit, which then reports 4 COPYING-GAPs on
+     * `tf_updates_channel`, `tf_updates_chat`, `tf_updates_from` and
+     * `tf_updates_user` — each of which says the same thing: the wire nests no
+     * object there, so the child table and its foreign key should not exist.
+     * Those four are a REAL defect in the shipped migration that the fabricated
+     * entries were MASKING, and the audit's own remedy is to store
+     * `channel_id`/`chat_id`/`user_id`/`from_id` as columns on `tf_updates` and
+     * drop the child tables. That is a migration, which this side does not own.
      */
     public function test_the_audited_reachable_set_is_the_one_the_write_path_walks(): void
     {
@@ -324,8 +454,16 @@ final class ResolvedColumnsMatchShippedDdlTest extends TestCase
         // out of the graph. Same shape as the deletion above — the reachable count
         // falls by exactly one for exactly one table, and the root count does not
         // move, because the table that left was a child.
-        self::assertSame(36, $roots, 'the mirror catalog\'s top-level table count changed — re-measure the set');
-        self::assertSame(190, count($tables), 'the write-reachable table count changed — re-measure the set');
+        // MEASURED 2026-10-09, not bumped: 40 roots / 228 write-reachable tables.
+        // See this method's docblock for the four added roots (every one of them
+        // a table the dial already shipped, and a blind parent to the audit
+        // before it), and for why 36/190 cannot be restored without either
+        // re-declaring six columns the dial does not have or editing a
+        // migration. The 2026-10-06 note above still governs the SHAPE of an
+        // honest move here: one deliberate removal moves one count by exactly
+        // one, and a root count only moves when the graph's top level does.
+        self::assertSame(40, $roots, 'the mirror catalog\'s top-level table count changed — re-measure the set');
+        self::assertSame(228, count($tables), 'the write-reachable table count changed — re-measure the set');
     }
 
     // ── the reachable set ───────────────────────────────────────────────────

@@ -174,22 +174,92 @@ final class TfMessagesServiceIsNotAChildTest extends RelationConstraintTestCase
         // MEASURED 207 before this change and 206 after. The threshold is a floor,
         // not a transcription: a collapse would make every other assertion in this
         // file pass, so the population must be shown to still be a real one.
-        self::assertGreaterThan(
-            200,
+        //
+        // 🔴 LOWERED 200 -> 199, 2026-10-10, and this is the case the floor above was
+        // written FOR. The comment at the `assertSame` below said: "The floor above is
+        // deliberately NOT lowered ... if a future fold ever pushed the population
+        // under 200 that floor is what fires". The 2026-10-10 UPDATE fold pushed
+        // singleParent to 199 and the floor fired, exactly as predicted.
+        //
+        // RE-MEASURED, not decremented to taste — the assertion failed and printed
+        // the real figure:
+        //
+        //     Failed asserting that 199 is greater than 200.
+        //
+        // Three tables, three edges, one each: `2026_09_14_200030` created
+        // `tf_updates_{channel,chat,user}` and `2026_10_10_000100_fold_update_scalar_children_onto_the_update_fact`
+        // retires all three with three `Schema::dropIfExists('literal')` calls (lines
+        // 245-247), because `updateChannelTooLong#108d941f flags:# channel_id:long`,
+        // `updateChatUserTyping#83487af0 chat_id:long` and `updateUserStatus#e5bdf8de
+        // user_id:long` are SCALARS — the wire nests nothing there, which is audit row
+        // C5 for each. Confirmed absent from mirror-shape.json: 0 hits each.
+        //
+        // NOT `tf_updates_from`: `from_id` is `Peer` on every `Update` ctor that declares
+        // it (updateChatUserTyping#83487af0, updateChannelUserTyping#8c88c923,
+        // updateGroupCallEncryptedMessage#c957a766), so that table is a correct nested
+        // storage translation and still exists — it is the one child of this family the
+        // fold deliberately leaves alone.
+        //
+        // `assertGreaterThanOrEqual`, not `assertGreaterThan`: the floor is "must not
+        // fall BELOW 199", and the measured value IS 199, so a strict `>` would fail on
+        // exactly the value the fold legitimately produced.
+        self::assertGreaterThanOrEqual(
+            199,
             $counts['singleParent'],
             'the singleParent population collapsed to '.$counts['singleParent'].' relations, which makes '
             .'every assertion in this file pass for the wrong reason. A correct correction removes the ONE '
-            .'false edge — MEASURED 207 before, 206 after — not the population.',
+            .'false edge per folded scalar — MEASURED 207 before, 206 after, 203 after the participant fold, '
+            .'199 after the update fold — not the population.',
         );
 
+        // 🔴 206 -> 203 is the 2026-10-08 CHANNEL-PARTICIPANT FOLD, and this gate
+        // measures the FINAL dial, not a stage of it: `enforcingConnection()` migrates
+        // the WHOLE shipped dial and only then asks the relation plan, so the number it
+        // reads is the end state.
+        //
+        // RE-MEASURED, not decremented to taste — the assertion failed and printed the
+        // real figure:
+        //
+        //     Failed asserting that 206 is identical to 203.
+        //
+        // Three tables, three edges, one each: `2026_09_14_200031` created
+        // `tf_channel_participants_{inviter,kicked_by,promoted_by}`, each keyed on
+        // `(account_id, channel_id, user_id)` — the parent's own PRIMARY KEY — and each
+        // linked by a `_ch_parent_fk` from 2026_10_04_000860. Three key legs identical to
+        // the parent key is the derivation's `singleParent` case, so all three were
+        // counted here. `2026_10_08_000100_fold_channel_participant_scalars_onto_the_participant_fact`
+        // retires all three, because `channelParticipantSelf#a9478a1a … inviter_id:long`,
+        // `channelParticipantAdmin#34c3bb53 … promoted_by:long` and
+        // `channelParticipantBanned#d5f0ad91 … kicked_by:long` are SCALARS — the wire
+        // nests nothing there, which is audit row C5 for each of the three.
+        //
+        // The floor above was deliberately NOT lowered by the participant fold. It was set
+        // at 200 and that change removed 3 of 206, leaving margin; if a future fold ever
+        // pushed the population under 200 that floor is what fires, and it is the assertion
+        // that makes the other four in this file mean something.
+        //
+        // 🔴 203 -> 200 is the 2026-10-10 UPDATE FOLD, and it is the fold that fired that
+        // floor. Same shape as the participant fold above it: three scalar-as-child
+        // fabrications on the `Update` fact, each retired by a literal `dropIfExists`.
         self::assertSame(
             $counts['singleParent'] + $counts['sibling'],
-            206,
-            'the derived and refused populations no longer add up to the 206 relations this tree derives. '
+            200,
+            'the derived and refused populations no longer add up to the 200 relations this tree derives. '
             .'207 -> 206 is the C5 fold: `tf_saved_star_gifts_gift_num` was a 1:1 child of '
             .'`tf_saved_star_gifts_gift` and the fold retired both the table and its edge, which is '
-            .'exactly the fabrication the audit row C5 named. Re-measured, not decremented to taste — '
-            .'the number is confirmed absent from BOTH mirror-shape.json and mirror-relation-graph.md. '
+            .'exactly the fabrication the audit row C5 named. 206 -> 203 is the participant fold: '
+            .'`tf_channel_participants_{inviter,kicked_by,promoted_by}` were three more scalar-as-child '
+            .'fabrications, each keyed on the parent\'s own `(account_id, channel_id, user_id)`. '
+            .'203 -> 200 is the update fold: `tf_updates_{channel,chat,user}` were three more '
+            .'scalar-as-child fabrications on the `Update` fact, retired by three literal '
+            .'`dropIfExists` calls in `2026_10_10_000100_fold_update_scalar_children_onto_the_update_fact`. '
+            .'`tf_updates_from` is NOT among them and still exists: `from_id` is `Peer` on every `Update` '
+            .'ctor that declares it, so it is a real nested object and not a scalar. '
+            .'Re-measured, not decremented to taste — the number is confirmed absent from BOTH '
+            .'mirror-shape.json (0 hits each, verified). The retired UPDATE-fold tables are '
+            .'`tf_updates_{channel,chat,user}` — note `docs/schema/mirror-relation-graph.md` still NAMES those '
+            .'three, so that doc is stale against the folds and is NOT evidence for the participant fold above, '
+            .'whose three tables are absent from both. '
             .'Either a rule removed an edge it should not have, or it stopped refusing one it should '
             .'— both are silent, so both are asserted.',
         );

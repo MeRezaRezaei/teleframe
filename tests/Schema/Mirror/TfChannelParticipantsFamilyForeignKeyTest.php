@@ -135,15 +135,33 @@ final class TfChannelParticipantsFamilyForeignKeyTest extends RelationConstraint
      *
      * This matches the plan's table for family 6 exactly. It is pinned anyway so
      * that a silent discovery change in either direction fails here.
+     *
+     * 🔴 9 -> 6 on 2026-10-08, and the assertion's own failure printed the figure:
+     *
+     *     Failed asserting that actual size 6 matches expected size 9.
+     *
+     * Three tables, three relations, one each: `inviter`, `kicked_by` and
+     * `promoted_by`. The TL declares `channelParticipantSelf#a9478a1a … inviter_id:long`,
+     * `channelParticipantAdmin#34c3bb53 … promoted_by:long` and
+     * `channelParticipantBanned#d5f0ad91 … kicked_by:long` as bare `long` on ONE
+     * constructor each — no `Vector<>`, so no element ordinal, so nothing for a
+     * child TABLE to hold — and each was keyed on the parent's own
+     * `(account_id, channel_id, user_id)`, which is exactly the derivation's
+     * single-parent case. `2026_10_08_000100_fold_channel_participant_scalars_onto_the_participant_fact`
+     * retires all three (audit row C5, three rows of the same kind).
+     *
+     * This gate measures the FINAL dial: discovery runs against the fully migrated
+     * schema, so what it reads is the end state, not a stage.
      */
-    private const MEASURED_RELATIONS = 9;
+    private const MEASURED_RELATIONS = 6;
 
     /**
      * Relations this family REFUSES to constrain.
      *
-     * MEASURED: 0. Every one of the nine is constrained, because every parent's
+     * MEASURED: 0. Every one of the six is constrained, because every parent's
      * own key is also its child's key, so no leg set needs narrowing and no
-     * primary key needs changing.
+     * primary key needs changing. (Was nine until 2026-10-08; see the
+     * MEASURED_RELATIONS docblock for the three that were retired.)
      *
      * The constant exists and is asserted rather than omitted, because its
      * ABSENCE is the thing worth pinning: an unnamed or vanished refusal in this
@@ -717,7 +735,7 @@ final class TfChannelParticipantsFamilyForeignKeyTest extends RelationConstraint
             self::MEASURED_RELATIONS,
             $this->familyRelations($db),
             'discovery found a different population, so the empty REFUSED list above is filtering '
-            .'something other than the nine relations this file names. Re-measure.',
+            .'something other than the '.self::MEASURED_RELATIONS.' relations this file names. Re-measure.',
         );
     }
 

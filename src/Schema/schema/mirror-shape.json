@@ -4,16 +4,16 @@
         "source": "src/Laravel/Migrations/*.php executed in filename order, then reflected",
         "column_types_from": "mysql information_schema.COLUMNS.COLUMN_TYPE",
         "mysql_server": "8.4.11-0ubuntu0.26.04.1",
-        "sqlite_tables": 264,
-        "sqlite_columns": 2041,
-        "sqlite_foreign_keys": 473,
-        "mysql_tables": 264,
-        "mysql_columns": 2041,
-        "mysql_foreign_keys": 473,
+        "sqlite_tables": 258,
+        "sqlite_columns": 2023,
+        "sqlite_foreign_keys": 461,
+        "mysql_tables": 258,
+        "mysql_columns": 2023,
+        "mysql_foreign_keys": 461,
         "engines_agree_on_foreign_key_graph": true,
-        "in_layer_foreign_keys": 210,
+        "in_layer_foreign_keys": 204,
         "cross_layer_foreign_keys": {
-            "telegram_accounts": 263
+            "telegram_accounts": 257
         }
     },
     "tables": {
@@ -2232,6 +2232,24 @@
                     "nullable": false,
                     "primary": false,
                     "ordinal": 9
+                },
+                "inviter_id": {
+                    "type": "bigint",
+                    "nullable": false,
+                    "primary": false,
+                    "ordinal": 10
+                },
+                "kicked_by": {
+                    "type": "bigint",
+                    "nullable": false,
+                    "primary": false,
+                    "ordinal": 11
+                },
+                "promoted_by": {
+                    "type": "bigint",
+                    "nullable": false,
+                    "primary": false,
+                    "ordinal": 12
                 }
             },
             "primary_key": [
@@ -2260,128 +2278,6 @@
                     ],
                     "to_table": "telegram_accounts",
                     "to": [
-                        "user_id"
-                    ],
-                    "on_delete": "CASCADE"
-                }
-            ]
-        },
-        "tf_channel_participants_inviter": {
-            "columns": {
-                "account_id": {
-                    "type": "bigint unsigned",
-                    "nullable": false,
-                    "primary": true,
-                    "ordinal": 1
-                },
-                "channel_id": {
-                    "type": "bigint",
-                    "nullable": false,
-                    "primary": true,
-                    "ordinal": 2
-                },
-                "user_id": {
-                    "type": "bigint",
-                    "nullable": false,
-                    "primary": true,
-                    "ordinal": 3
-                },
-                "inviter_id": {
-                    "type": "bigint",
-                    "nullable": false,
-                    "primary": false,
-                    "ordinal": 4
-                }
-            },
-            "primary_key": [
-                "account_id",
-                "channel_id",
-                "user_id"
-            ],
-            "foreign_keys": [
-                {
-                    "name": "tf_channel_participants_inviter_acc_tenant_fk",
-                    "from": [
-                        "account_id"
-                    ],
-                    "to_table": "telegram_accounts",
-                    "to": [
-                        "user_id"
-                    ],
-                    "on_delete": "CASCADE"
-                },
-                {
-                    "name": "tf_channel_participants_inviter_ch_parent_fk",
-                    "from": [
-                        "account_id",
-                        "channel_id",
-                        "user_id"
-                    ],
-                    "to_table": "tf_channel_participants",
-                    "to": [
-                        "account_id",
-                        "channel_id",
-                        "user_id"
-                    ],
-                    "on_delete": "CASCADE"
-                }
-            ]
-        },
-        "tf_channel_participants_kicked_by": {
-            "columns": {
-                "account_id": {
-                    "type": "bigint unsigned",
-                    "nullable": false,
-                    "primary": true,
-                    "ordinal": 1
-                },
-                "channel_id": {
-                    "type": "bigint",
-                    "nullable": false,
-                    "primary": true,
-                    "ordinal": 2
-                },
-                "user_id": {
-                    "type": "bigint",
-                    "nullable": false,
-                    "primary": true,
-                    "ordinal": 3
-                },
-                "kicked_by": {
-                    "type": "bigint",
-                    "nullable": false,
-                    "primary": false,
-                    "ordinal": 4
-                }
-            },
-            "primary_key": [
-                "account_id",
-                "channel_id",
-                "user_id"
-            ],
-            "foreign_keys": [
-                {
-                    "name": "tf_channel_participants_kicked_by_acc_tenant_fk",
-                    "from": [
-                        "account_id"
-                    ],
-                    "to_table": "telegram_accounts",
-                    "to": [
-                        "user_id"
-                    ],
-                    "on_delete": "CASCADE"
-                },
-                {
-                    "name": "tf_channel_participants_kicked_by_ch_parent_fk",
-                    "from": [
-                        "account_id",
-                        "channel_id",
-                        "user_id"
-                    ],
-                    "to_table": "tf_channel_participants",
-                    "to": [
-                        "account_id",
-                        "channel_id",
                         "user_id"
                     ],
                     "on_delete": "CASCADE"
@@ -2440,67 +2336,6 @@
                 },
                 {
                     "name": "tf_channel_participants_peer_ch_parent_fk",
-                    "from": [
-                        "account_id",
-                        "channel_id",
-                        "user_id"
-                    ],
-                    "to_table": "tf_channel_participants",
-                    "to": [
-                        "account_id",
-                        "channel_id",
-                        "user_id"
-                    ],
-                    "on_delete": "CASCADE"
-                }
-            ]
-        },
-        "tf_channel_participants_promoted_by": {
-            "columns": {
-                "account_id": {
-                    "type": "bigint unsigned",
-                    "nullable": false,
-                    "primary": true,
-                    "ordinal": 1
-                },
-                "channel_id": {
-                    "type": "bigint",
-                    "nullable": false,
-                    "primary": true,
-                    "ordinal": 2
-                },
-                "user_id": {
-                    "type": "bigint",
-                    "nullable": false,
-                    "primary": true,
-                    "ordinal": 3
-                },
-                "promoted_by": {
-                    "type": "bigint",
-                    "nullable": false,
-                    "primary": false,
-                    "ordinal": 4
-                }
-            },
-            "primary_key": [
-                "account_id",
-                "channel_id",
-                "user_id"
-            ],
-            "foreign_keys": [
-                {
-                    "name": "tf_channel_participants_promoted_by_acc_tenant_fk",
-                    "from": [
-                        "account_id"
-                    ],
-                    "to_table": "telegram_accounts",
-                    "to": [
-                        "user_id"
-                    ],
-                    "on_delete": "CASCADE"
-                },
-                {
-                    "name": "tf_channel_participants_promoted_by_ch_parent_fk",
                     "from": [
                         "account_id",
                         "channel_id",
@@ -6743,7 +6578,7 @@
                     "ordinal": 8
                 },
                 "bytes": {
-                    "type": "varchar(2048)",
+                    "type": "text",
                     "nullable": false,
                     "primary": false,
                     "ordinal": 9
@@ -12253,7 +12088,7 @@
                     "ordinal": 8
                 },
                 "bytes": {
-                    "type": "varchar(2048)",
+                    "type": "text",
                     "nullable": false,
                     "primary": false,
                     "ordinal": 9
@@ -16446,7 +16281,7 @@
                     "ordinal": 8
                 },
                 "bytes": {
-                    "type": "varchar(2048)",
+                    "type": "text",
                     "nullable": false,
                     "primary": false,
                     "ordinal": 9
@@ -18028,6 +17863,24 @@
                     "nullable": false,
                     "primary": false,
                     "ordinal": 4
+                },
+                "channel_id": {
+                    "type": "bigint",
+                    "nullable": false,
+                    "primary": false,
+                    "ordinal": 5
+                },
+                "chat_id": {
+                    "type": "bigint",
+                    "nullable": false,
+                    "primary": false,
+                    "ordinal": 6
+                },
+                "user_id": {
+                    "type": "bigint",
+                    "nullable": false,
+                    "primary": false,
+                    "ordinal": 7
                 }
             },
             "primary_key": [
@@ -18119,128 +17972,6 @@
                 },
                 {
                     "name": "tf_updates_action_account_id_seq_position_foreign",
-                    "from": [
-                        "account_id",
-                        "seq",
-                        "position"
-                    ],
-                    "to_table": "tf_updates",
-                    "to": [
-                        "account_id",
-                        "seq",
-                        "position"
-                    ],
-                    "on_delete": "CASCADE"
-                }
-            ]
-        },
-        "tf_updates_channel": {
-            "columns": {
-                "account_id": {
-                    "type": "bigint unsigned",
-                    "nullable": false,
-                    "primary": true,
-                    "ordinal": 1
-                },
-                "seq": {
-                    "type": "int",
-                    "nullable": false,
-                    "primary": true,
-                    "ordinal": 2
-                },
-                "position": {
-                    "type": "smallint",
-                    "nullable": false,
-                    "primary": true,
-                    "ordinal": 3
-                },
-                "channel_id": {
-                    "type": "bigint",
-                    "nullable": false,
-                    "primary": false,
-                    "ordinal": 4
-                }
-            },
-            "primary_key": [
-                "account_id",
-                "seq",
-                "position"
-            ],
-            "foreign_keys": [
-                {
-                    "name": "tf_updates_channel_acc_tenant_fk",
-                    "from": [
-                        "account_id"
-                    ],
-                    "to_table": "telegram_accounts",
-                    "to": [
-                        "user_id"
-                    ],
-                    "on_delete": "CASCADE"
-                },
-                {
-                    "name": "tf_updates_channel_account_id_seq_position_foreign",
-                    "from": [
-                        "account_id",
-                        "seq",
-                        "position"
-                    ],
-                    "to_table": "tf_updates",
-                    "to": [
-                        "account_id",
-                        "seq",
-                        "position"
-                    ],
-                    "on_delete": "CASCADE"
-                }
-            ]
-        },
-        "tf_updates_chat": {
-            "columns": {
-                "account_id": {
-                    "type": "bigint unsigned",
-                    "nullable": false,
-                    "primary": true,
-                    "ordinal": 1
-                },
-                "seq": {
-                    "type": "int",
-                    "nullable": false,
-                    "primary": true,
-                    "ordinal": 2
-                },
-                "position": {
-                    "type": "smallint",
-                    "nullable": false,
-                    "primary": true,
-                    "ordinal": 3
-                },
-                "chat_id": {
-                    "type": "bigint",
-                    "nullable": false,
-                    "primary": false,
-                    "ordinal": 4
-                }
-            },
-            "primary_key": [
-                "account_id",
-                "seq",
-                "position"
-            ],
-            "foreign_keys": [
-                {
-                    "name": "tf_updates_chat_acc_tenant_fk",
-                    "from": [
-                        "account_id"
-                    ],
-                    "to_table": "telegram_accounts",
-                    "to": [
-                        "user_id"
-                    ],
-                    "on_delete": "CASCADE"
-                },
-                {
-                    "name": "tf_updates_chat_account_id_seq_position_foreign",
                     "from": [
                         "account_id",
                         "seq",
@@ -19098,67 +18829,6 @@
                 },
                 {
                     "name": "tf_updates_top_msg_id_account_id_seq_position_foreign",
-                    "from": [
-                        "account_id",
-                        "seq",
-                        "position"
-                    ],
-                    "to_table": "tf_updates",
-                    "to": [
-                        "account_id",
-                        "seq",
-                        "position"
-                    ],
-                    "on_delete": "CASCADE"
-                }
-            ]
-        },
-        "tf_updates_user": {
-            "columns": {
-                "account_id": {
-                    "type": "bigint unsigned",
-                    "nullable": false,
-                    "primary": true,
-                    "ordinal": 1
-                },
-                "seq": {
-                    "type": "int",
-                    "nullable": false,
-                    "primary": true,
-                    "ordinal": 2
-                },
-                "position": {
-                    "type": "smallint",
-                    "nullable": false,
-                    "primary": true,
-                    "ordinal": 3
-                },
-                "user_id": {
-                    "type": "bigint",
-                    "nullable": false,
-                    "primary": false,
-                    "ordinal": 4
-                }
-            },
-            "primary_key": [
-                "account_id",
-                "seq",
-                "position"
-            ],
-            "foreign_keys": [
-                {
-                    "name": "tf_updates_user_acc_tenant_fk",
-                    "from": [
-                        "account_id"
-                    ],
-                    "to_table": "telegram_accounts",
-                    "to": [
-                        "user_id"
-                    ],
-                    "on_delete": "CASCADE"
-                },
-                {
-                    "name": "tf_updates_user_account_id_seq_position_foreign",
                     "from": [
                         "account_id",
                         "seq",

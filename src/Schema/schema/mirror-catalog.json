@@ -334,9 +334,7 @@
   "ctors": [
    "chatEmpty",
    "chat",
-   "chatForbidden",
-   "channel",
-   "channelForbidden"
+   "chatForbidden"
   ],
   "sources": [
    {
@@ -1936,4 +1934,263 @@
    ]
   ]
  }
-}
+,
+ "tf_channel_updates": {
+  "tl": "updates.ChannelDifference",
+  "ctors": [
+   "updates.channelDifferenceEmpty",
+   "updates.channelDifferenceTooLong",
+   "updates.channelDifference"
+  ],
+  "key": [
+   "channel_id"
+  ],
+  "base": [
+   [
+    "channel_id",
+    "BIGINT NOT NULL"
+   ],
+   [
+    "position",
+    "INTEGER NOT NULL"
+   ],
+   [
+    "constructor",
+    "TEXT NOT NULL"
+   ]
+  ],
+  "bools": [
+   "is_final"
+  ],
+  "children": [
+   [
+    "pts",
+    "INTEGER NOT NULL"
+   ],
+   [
+    "timeout",
+    "INTEGER NOT NULL"
+   ],
+   [
+    "dialog",
+    "FK→Dialog"
+   ]
+  ]
+ },
+ "tf_channels": {
+  "tl": "Chat",
+  "ctors": [
+   "channel",
+   "channelForbidden"
+  ],
+  "key": [
+   "id"
+  ],
+  "base": [
+   [
+    "id",
+    "BIGINT NOT NULL"
+   ]
+  ],
+  "bools": [],
+  "children": [
+   [
+    "username",
+    "TEXT NOT NULL"
+   ],
+   [
+    "photo",
+    "FK→ChatPhoto"
+   ],
+   [
+    "admin_rights",
+    "FK→ChatAdminRights"
+   ],
+   [
+    "banned_rights",
+    "FK→ChatBannedRights"
+   ],
+   [
+    "default_banned_rights",
+    "FK→ChatBannedRights"
+   ],
+   [
+    "restriction_reason",
+    "1:N child"
+   ],
+   [
+    "participants_count",
+    "INTEGER NOT NULL"
+   ],
+   [
+    "usernames",
+    "1:N child"
+   ],
+   [
+    "stories_max_id",
+    "FK→RecentStory"
+   ],
+   [
+    "color",
+    "FK→PeerColor"
+   ],
+   [
+    "profile_color",
+    "FK→PeerColor"
+   ],
+   [
+    "emoji_status",
+    "FK→EmojiStatus"
+   ],
+   [
+    "level",
+    "INTEGER NOT NULL"
+   ],
+   [
+    "subscription_until_date",
+    "INTEGER NOT NULL"
+   ],
+   [
+    "bot_verification_icon",
+    "BIGINT NOT NULL"
+   ],
+   [
+    "send_paid_messages_stars",
+    "BIGINT NOT NULL"
+   ],
+   [
+    "linked_monoforum_id",
+    "BIGINT NOT NULL"
+   ],
+   [
+    "until_date",
+    "INTEGER NOT NULL"
+   ]
+  ]
+ },
+ "tf_update_differences": {
+  "tl": "updates.Difference",
+  "ctors": [
+   "updates.differenceEmpty",
+   "updates.difference",
+   "updates.differenceSlice",
+   "updates.differenceTooLong"
+  ],
+  "key": [
+   "position"
+  ],
+  "base": [
+   [
+    "position",
+    "INTEGER NOT NULL"
+   ],
+   [
+    "constructor",
+    "TEXT NOT NULL"
+   ]
+  ],
+  "bools": [],
+  "children": [
+   [
+    "date",
+    "INTEGER NOT NULL"
+   ],
+   [
+    "seq",
+    "INTEGER NOT NULL"
+   ],
+   [
+    "pts",
+    "INTEGER NOT NULL"
+   ],
+   [
+    "state",
+    "FK→updates.State"
+   ]
+  ]
+ },
+ "tf_updates": {
+  "tl": "Update",
+  "_folded_scalar_note": "channel_id / chat_id / user_id are COLUMNS here, not children. `Update` declares each as a bare `long` (api.tl:395, :318, :320), so the wire nests nothing there; `2026_10_10_000100_fold_update_scalar_children_onto_the_update_fact.php` dropped the `tf_updates_{channel,chat,user}` child tables and moved the values up here. `tf_updates_from` is deliberately NOT folded: `from_id` is `Peer` on every `Update` ctor that declares it, so that table is a correct nested storage translation and survives.",
+  "ctors": [
+   "updateNewMessage",
+   "updateEditMessage",
+   "updateNewChannelMessage",
+   "updateEditChannelMessage",
+   "updateDeleteMessages",
+   "updateUserStatus",
+   "updateUserTyping",
+   "updateChatUserTyping",
+   "updateChannelUserTyping",
+   "updateChannelParticipant",
+   "updateChannelTooLong"
+  ],
+  "key": [
+   "seq"
+  ],
+  "base": [
+   [
+    "seq",
+    "INTEGER NOT NULL"
+   ],
+   [
+    "constructor",
+    "TEXT NOT NULL"
+   ],
+   [
+    "channel_id",
+    "BIGINT NOT NULL"
+   ],
+   [
+    "chat_id",
+    "BIGINT NOT NULL"
+   ],
+   [
+    "user_id",
+    "BIGINT NOT NULL"
+   ]
+  ],
+  "bools": [],
+  "children": [
+   [
+    "pts",
+    "INTEGER NOT NULL"
+   ],
+   [
+    "pts_count",
+    "INTEGER NOT NULL"
+   ],
+   [
+    "qts",
+    "INTEGER NOT NULL"
+   ],
+   [
+    "date",
+    "INTEGER NOT NULL"
+   ],
+   [
+    "max_id",
+    "INTEGER NOT NULL"
+   ],
+   [
+    "top_msg_id",
+    "INTEGER NOT NULL"
+   ],
+   [
+    "folder_id",
+    "INTEGER NOT NULL"
+   ],
+   [
+    "still_unread_count",
+    "INTEGER NOT NULL"
+   ],
+   [
+    "status",
+    "FK→UserStatus"
+   ],
+[
+     "action",
+     "FK→SendMessageAction"
+    ]
+   ]
+  }}

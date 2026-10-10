@@ -14,6 +14,14 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TfMirrorModel;
  * peer-carrying ctors (channelParticipantBanned / Left; the exact pair lives
  * in TfChannelParticipantPeer). date defaults to 0 for channelParticipantCreator.
  *
+ * inviter_id, promoted_by and kicked_by are COLUMNS here and were TABLES until
+ * 2026-10-08. `channelParticipantSelf#a9478a1a … inviter_id:long`,
+ * `channelParticipantAdmin#34c3bb53 … promoted_by:long` and
+ * `channelParticipantBanned#d5f0ad91 … kicked_by:long` are each a bare `long` on one
+ * constructor, so the wire nests nothing there and a child table asserted an object
+ * that does not exist — audit row C5, three times over. They follow the same
+ * convention `date` already uses: 0 means "this constructor declares no such field".
+ *
  * @property int $account_id
  * @property int $channel_id
  * @property int $user_id
@@ -23,6 +31,9 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TfMirrorModel;
  * @property bool $is_self
  * @property bool $can_edit
  * @property bool $is_left
+ * @property int $inviter_id
+ * @property int $kicked_by
+ * @property int $promoted_by
  */
 final class TfChannelParticipant extends TfMirrorModel
 {
@@ -43,6 +54,9 @@ final class TfChannelParticipant extends TfMirrorModel
         'is_self',
         'can_edit',
         'is_left',
+        'inviter_id',
+        'kicked_by',
+        'promoted_by',
     ];
 
     /** @var array<string, string> */
@@ -55,6 +69,9 @@ final class TfChannelParticipant extends TfMirrorModel
         'is_self' => 'bool',
         'can_edit' => 'bool',
         'is_left' => 'bool',
+        'inviter_id' => 'int',
+        'kicked_by' => 'int',
+        'promoted_by' => 'int',
     ];
 
     /**
