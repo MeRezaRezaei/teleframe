@@ -4,7 +4,7 @@
 > for Version One is that this package integrates into *another project*
 > ("since i need it to get integrated into other project i need you to
 > organize task to reach that state" —
-> [verbatim 2026-09-25](../verbatim/2026-09-25-notes.md)). The proof used to
+> [verbatim 2026-09-25](/.brain/verbatim/2026-09-25-notes.md)). The proof used to
 > live in a throwaway directory that was deleted. It now lives in
 > `bin/prove-host-install.php`, a gate, and this page is the friction list that
 > gate produces. **Friction nobody wrote down is friction the next integrator

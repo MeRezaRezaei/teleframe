@@ -3,9 +3,9 @@
 Snapshot: **2026-09-21, management pass** (after several crashed sessions).
 HEAD: `main` — see `git log -1` for the exact commit. This file is the
 single entry point for "where does this repo stand and what happens next".
-Companion docs: `docs/what-has-been-done.md` (full done-report),
-`docs/verbatim-report.md` (extracted-vs-completed goal ledger),
-`docs/verbatim-coverage.md` (verbatim coverage ledger).
+Companion docs: `.brain/what-has-been-done.md` (full done-report),
+`.brain/verbatim-report.md` (extracted-vs-completed goal ledger),
+`.brain/verbatim-coverage.md` (verbatim coverage ledger).
 
 ## 1. Repo shape — NOW (one clean lane)
 
@@ -71,17 +71,17 @@ pushed to `origin` together with `main`.
 | Handler substrate | `src/Teleframe/Handler/` |
 | Console commands | `src/Laravel/Console/` |
 | tgweb patches | `tgweb-patches/`, `bin/build-tgweb.sh` |
-| Specs / plans / roadmap | `docs/superpowers/specs/`, `docs/superpowers/plans/` (`2026-09-07-master-roadmap.md`) |
-| Status / reports | `docs/repo-status.md` (this), `docs/what-has-been-done.md`, `docs/verbatim-report.md` |
-| Verbatim fixed-point | `docs/verbatim.md` + `docs/verbatim/<day>.md` (byte-preserved) |
+| Specs / plans / roadmap | `.brain/superpowers/specs/`, `.brain/superpowers/plans/` (`2026-09-07-master-roadmap.md`) |
+| Status / reports | `.brain/repo-status.md` (this), `.brain/what-has-been-done.md`, `.brain/verbatim-report.md` |
+| Verbatim fixed-point | `.brain/verbatim.md` + `.brain/verbatim/<day>.md` (byte-preserved) |
 
 ## 5. Status of the work (what shipped, what is open)
 
 - **Done** — the full engine (wire + schema + services + exceptions), the
   consumer layer (Ingest/Bus/Daemon/Backfill/Backup/Store), handler substrate,
   control layer C1–C8, storage directive S1–S11, tgweb hooks. Details + commit
-  refs: `docs/what-has-been-done.md`; extracted-vs-completed ledger:
-  `docs/verbatim-report.md`.
+  refs: `.brain/what-has-been-done.md`; extracted-vs-completed ledger:
+  `.brain/verbatim-report.md`.
 - **Gates green today (re-run this pass):** `composer verify` **1335 tests /
   16294 assertions / 8 skipped, PHPStan level 5 clean (526 files)**,
   `php bin/standalone-smoke.php` exit 0. (`composer verify` = `@test` +
@@ -105,8 +105,8 @@ pushed to `origin` together with `main`.
    bake dist, verify against the harness, author the second (binary) bridging
    patch, then wire the patched client to `account:{id}:updates` / relay.
 2. Keep the goal-chain rule: on each goal completion re-read
-   `docs/verbatim.md`, extract the next goal, update
-   `docs/verbatim-coverage.md` + `docs/verbatim-report.md`, continue.
+   `.brain/verbatim.md`, extract the next goal, update
+   `.brain/verbatim-coverage.md` + `.brain/verbatim-report.md`, continue.
 3. Re-run gates (`composer verify`, `php bin/standalone-smoke.php`,
    `TELEFRAME_PG=1 vendor/bin/phpunit tests/Pg`) before any merge.
 4. Repo hygiene going forward: merge work via short-lived branches, delete

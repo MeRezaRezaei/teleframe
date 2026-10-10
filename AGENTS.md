@@ -125,8 +125,11 @@ Control, Daemon and Realtime nest under `tests/Teleframe/`.
 
 ## Specs and plans
 
-Design specs live in `docs/superpowers/specs/` and implementation plans in
-`docs/superpowers/plans/` (dated filenames); the roadmap is
-`docs/superpowers/plans/2026-09-07-master-roadmap.md`. Read the relevant spec
-before touching the wire layer, the schema pipeline, or the handler substrate —
-the zero-regex and generated-artifact rules originate there.
+Design specs, implementation plans, the roadmap, and the operator's verbatim
+archive are kept in the operator's private repository and are deliberately not
+published here. `docs/` therefore contains only user-facing module
+documentation: `quickstart.md`, `usage/`, `reference/`, `schema/`, `skills/`,
+and the per-module pages named in `llms.txt`. Treat "Hard rules" and "Generated
+artifacts" above as the shipped contract for the wire layer, the schema
+pipeline and the handler substrate — no design record is reachable from this
+repository.

@@ -212,7 +212,7 @@ off).
   offline defaults, so the CLI and tests run without credentials,
   RabbitMQ, MinIO, or Temporal.
 
-See `docs/superpowers/specs/2026-09-20-telegram-store-design.md` for
-the design, `docs/superpowers/plans/2026-09-20-telegram-store.md` for
+See `.brain/superpowers/specs/2026-09-20-telegram-store-design.md` for
+the design, `.brain/superpowers/plans/2026-09-20-telegram-store.md` for
 the wave breakdown, and `tests/Store` + `tests/Laravel/{Console,Realtime}`
 for the coverage.

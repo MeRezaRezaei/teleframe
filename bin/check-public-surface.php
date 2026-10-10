@@ -61,27 +61,33 @@ $privateOnly = [
     '.openclaude/',
     'graphify-out/',
     'inspection-snapshot/',
+    'HANDOFF.md',
+    '.warm-ledger.json',
+    '.credential-guard-baseline',
+    // The agent's own documentation moved OUT of docs/ and INTO .brain/ (the
+    // operator's ruling: docs/ was the old system; .brain is his brain). The
+    // names below no longer exist as tracked paths, and they are kept here
+    // deliberately: a `git mv` that half-happens, or a file restored from an
+    // old checkout, must still fail the gate rather than land in the public
+    // tree. A strip-set entry for a path that does not exist costs nothing and
+    // catches the regression that would otherwise publish it.
     'docs/subagents/',
     'docs/verbatim/',
+    'docs/verbatims/',
     'docs/evidence/',
     'docs/test-reports/',
     'docs/plans/',
+    'docs/superpowers/',
     'docs/decisions.md',
+    'docs/decisions/',
     'docs/agent-registry.md',
     'docs/agent-identities.md',
     'docs/verbatim.md',
     'docs/verbatim-report.md',
     'docs/verbatim-goals.md',
     'docs/verbatim-coverage.md',
-    'docs/verbatims/',
-    'docs/what-has-been-done.md',
     'docs/repo-status.md',
-    'HANDOFF.md',
-    '.warm-ledger.json',
-    '.credential-guard-baseline',
-    // `llms.txt` is NOT here. It is a clean public description of the package
-    // (what it is, how it is laid out, how it is verified) and the manifest
-    // lists it. It was in an earlier revision of this set by mistake.
+    'docs/what-has-been-done.md',
 ];
 
 $usage = <<<'TXT'

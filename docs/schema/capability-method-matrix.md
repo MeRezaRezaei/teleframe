@@ -8,7 +8,7 @@ cannot: *for each of the six Version One milestones, which methods must the inge
 call, in what order, and what exactly prevents it today.*
 
 Read this when you are about to build the ingest stage and want to "request for any missing data
-while you ingest" (the owner's words, `docs/verbatim-goals.md`, Version One readiness section).
+while you ingest" (the owner's words, `.brain/verbatim-goals.md`, Version One readiness section).
 This table is that request list, per capability, and it says plainly which of the six requests are
 impossible under the current live-endpoint policy.
 
@@ -19,7 +19,7 @@ impossible under the current live-endpoint policy.
 | `src/Schema/schema/methods-mtproto.json` | 823 methods; `{id, params, return, errors, wire:{callable, reason}}` | parsed directly |
 | `src/Teleframe/Warm/LiveEndpointPolicy.php` | the allowlist — exactly **six** entries | read whole file |
 | `src/Schema/schema/sources/api_full.tl` | the wire truth, layer 227 | `inputUser#f21158c6` at `:22` |
-| `docs/verbatim-goals.md` | the V1.1–V1.6 readiness table | read |
+| `.brain/verbatim-goals.md` | the V1.1–V1.6 readiness table | read |
 
 Nothing here was executed against Telegram. No live RPC, no warm lane, no database, no
 credentials. `wire.callable` values are read from the catalog's own flag, never assumed.
@@ -49,13 +49,13 @@ The policy is deny-by-default: `refusalReason()` returns a non-null string for a
 names a method that cannot be called because it is not in the catalog at all, so the entry can
 never do what its docblock claims. Its own comment at `:89-90` says it "does not begin the flow
 and cannot invalidate the session", which is true of a method that does not exist. Already
-recorded at `docs/evidence/v1-live-reachability.md:50`. Left unfixed — this lane may not alter the
+recorded at `.brain/evidence/v1-live-reachability.md:50`. Left unfixed — this lane may not alter the
 allowlist.
 
 ## 1. The five blocking categories — used verbatim, never conflated
 
 The owner was explicit that conflating these produced a wrong finding earlier in the project
-(`docs/verbatim-goals.md`, Cycle 38). Each row below uses exactly one, and the definitions are
+(`.brain/verbatim-goals.md`, Cycle 38). Each row below uses exactly one, and the definitions are
 narrow on purpose:
 
 | category | definition — what it means and what it does NOT mean |
@@ -141,7 +141,7 @@ which lands it on V1.2's blockers.
 
 | method | catalog id | callable | in allowlist | why V1.3 needs it | blocked by |
 |---|---|---|---|---|---|
-| *(no Telegram method)* | — | — | — | The DB dump itself is local: worker shipped per `docs/verbatim-goals.md` (commits `2350ff61`, `9c44f927`, `c536d77b`). | — |
+| *(no Telegram method)* | — | — | — | The DB dump itself is local: worker shipped per `.brain/verbatim-goals.md` (commits `2350ff61`, `9c44f927`, `c536d77b`). | — |
 | *(no Telegram method)* | — | — | — | Chunk sizing is `ChunkPlanner::PART_SIZE = 524288` (512 KiB, `src/Teleframe/Store/ChunkPlanner.php:47`), with `PREMIUM_CAP = 4194304000` bytes = **3.90625 GiB** (`:55`) and `FREE_CAP` = 1.953125 GiB (`:53`, the default). Note the recorded "4-GiB chunks" is 4×10⁹ bytes, not 4 GiB. | — |
 | `upload.getFile` | `0xbe5335be` | true | no | Only if the dump is stored *in* Telegram. | **NOT-ALLOWLISTED** + verb-denied |
 | `messages.search` | `0x29ee847a` | true | no | Same, for lookup. | **NOT-ALLOWLISTED** |
@@ -155,14 +155,14 @@ under a 3.90625 GiB premium cap (`:55`). 4. write chunks to the configured drive
 
 **V1.3 is the one capability whose Telegram-independent half is fully available.** Two independent
 blockers remain, and neither is a method blocker: the default dumper stays `'null'` so a stock
-install cannot dump a production DB (`docs/verbatim-goals.md`, V1.3 row), and the Telegram driver
+install cannot dump a production DB (`.brain/verbatim-goals.md`, V1.3 row), and the Telegram driver
 half is V1.2's blocker.
 
 ### V1.4 — mtproto-all (whatever Telegram activity is needed, user and bot)
 
 V1.4 is enforced by a test, not by a live call — `vendor/bin/phpunit
 tests/Core/Methods/UncurlatedMethodResolutionTest.php` → `OK (13 tests, 89 assertions)` per
-`docs/verbatim-goals.md`. So V1.4 needs **no allowlisted method at all**.
+`.brain/verbatim-goals.md`. So V1.4 needs **no allowlisted method at all**.
 
 | method | catalog id | callable | in allowlist | why V1.4 needs it | blocked by |
 |---|---|---|---|---|---|
@@ -199,8 +199,8 @@ field errors — *not implemented at all*.
 allowlist would not make V1.5 work, because step 1's output has to be read by a person. This is
 also the recorded live finding: `GET /api/passport/start` returns HTTP 200 with a live nonce but
 `"bot_id":0` and `"telegram_url":null`, because Passport is a *bot* feature and nothing in the app
-supplies a bot id (`docs/verbatim-goals.md`, "Passport hot test" section;
-`docs/evidence/passport-hot-test-2026-10-01.md`).
+supplies a bot id (`.brain/verbatim-goals.md`, "Passport hot test" section;
+`.brain/evidence/passport-hot-test-2026-10-01.md`).
 
 ### V1.6 — Bot/user app framework (AI answering, observers, Redis hot reload)
 
@@ -246,7 +246,7 @@ sources. Every source of a fresh `access_hash` — `messages.getDialogs`, `messa
 obtained without an allowed method, and an allowed method cannot be used without one.** Circular,
 therefore structurally unprovable. This is confirmed independently at
 `docs/schema/mtproto-data-shape-map.md:142-155` and
-`docs/evidence/v1-live-reachability.md`.
+`.brain/evidence/v1-live-reachability.md`.
 
 **V1.1.1 — what read-only DOES buy, precisely.** Three of the six allowlisted entries take `[]`:
 `help.getConfig` (`params=[]`), `help.getNearestDc` (`params=[]`), `account.getPassword`
@@ -383,7 +383,7 @@ circularity (peers), by policy (messages, media, chunks), or by the absence of a
 6. **Set `teleframe.backup.driver` to `s3`/`ftp`/`rsync`** — this makes V1.3's Telegram-independent
    half usable immediately and dodges V1.2's impossible chain entirely.
 7. **Set a non-`'null'` DB dumper** — the shipped default cannot dump a production database
-   (`docs/verbatim-goals.md`, V1.3 row).
+   (`.brain/verbatim-goals.md`, V1.3 row).
 8. **Set `teleframe.passport.bot_id`** to a real bot id — without it `botId()` returns 0 and
    `telegram_url` is `null`, so the Passport flow has nowhere to send the user.
 
@@ -391,7 +391,7 @@ circularity (peers), by policy (messages, media, chunks), or by the absence of a
 
 9. **A RoadRunner (or Temporal activity-execution) binary.** A live Temporal server exists at
    `127.0.0.1:7233` and dispatches this package's workflow types
-   (`docs/evidence/v1-live-reachability.md:149-179`), but without the worker binary **activities
+   (`.brain/evidence/v1-live-reachability.md:149-179`), but without the worker binary **activities
    cannot execute**. This blocks no capability's *method* access — it is an environment gap, and
    it is the reason some V1.2/V1.3 backing work cannot be proven even where the methods would be
    allowed.
@@ -427,4 +427,4 @@ circularity (peers), by policy (messages, media, chunks), or by the absence of a
   configuration key — I report the `'null'` default as recorded, not a key I read.
   (d) The exact `PassportConfig` file:line for `botId()`; I read the behaviour from the recorded
   live response, not from source, so it is cited to
-  `docs/evidence/passport-hot-test-2026-10-01.md` rather than to a line I confirmed.
+  `.brain/evidence/passport-hot-test-2026-10-01.md` rather than to a line I confirmed.

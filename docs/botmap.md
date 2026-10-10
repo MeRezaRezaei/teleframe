@@ -194,5 +194,5 @@ API. The vault tests use `MeRezaRezaei\Teleframe\Backup\InMemoryVault` +
 - `src/Teleframe/BotMap/TokenVault.php` — encrypted token vault over the Backup seam
 - `src/Teleframe/BotMap/BotTransport.php` — cross-bot / handler-to-bot seam
 - `src/Teleframe/BotMap/Http/BotMapController.php` — HMAC-authenticated HTTP exposure
-- Design spec: `docs/superpowers/specs/2026-09-08-bot-map-design.md`
-- Plan: `docs/superpowers/plans/2026-09-08-phase5f-bot-map.md`
+- Design spec: `.brain/superpowers/specs/2026-09-08-bot-map-design.md`
+- Plan: `.brain/superpowers/plans/2026-09-08-phase5f-bot-map.md`

@@ -12,11 +12,11 @@ same bytes. There is no duplication and therefore no copy drift.
 
 | Skill path | Real file | What it is |
 |---|---|---|
-| `.brain/verbatim.md` | `docs/verbatim.md` | **The cumulative archive.** Index, then every day's full raw user text in chronological order. Never replaced by a newer day. |
-| `.brain/verbatim/` | `docs/verbatim/` | 31 dated snapshot files — 21 generated day files + 10 curated. The same bytes as the aggregate, split for reading. |
-| `.brain/verbatim-goals.md` | `docs/verbatim-goals.md` | The goals index. Every goal extracted from the verbatim, check-marked when done, with evidence. **This file IS the extracted-vs-completed half of the management report.** |
-| `.brain/verbatim-coverage.md` | `docs/verbatim-coverage.md` | The coverage ledger: verbatim chunk → `done` / `in-progress` / `remaining` / `deferred` + the ruling. Curated by the main agent, never regenerated. |
-| `.brain/verbatim-report.md` | `docs/verbatim-report.md` | The report deliverable. |
+| `.brain/verbatim.md` | `.brain/verbatim.md` | **The cumulative archive.** Index, then every day's full raw user text in chronological order. Never replaced by a newer day. |
+| `.brain/verbatim/` | `.brain/verbatim/` | 31 dated snapshot files — 21 generated day files + 10 curated. The same bytes as the aggregate, split for reading. |
+| `.brain/verbatim-goals.md` | `.brain/verbatim-goals.md` | The goals index. Every goal extracted from the verbatim, check-marked when done, with evidence. **This file IS the extracted-vs-completed half of the management report.** |
+| `.brain/verbatim-coverage.md` | `.brain/verbatim-coverage.md` | The coverage ledger: verbatim chunk → `done` / `in-progress` / `remaining` / `deferred` + the ruling. Curated by the main agent, never regenerated. |
+| `.brain/verbatim-report.md` | `.brain/verbatim-report.md` | The report deliverable. |
 
 `.brain/verbatim/.agent-text-review.md` is written by
 `bin/build-verbatim-teleframe.py` on every run: every `role=user` part the

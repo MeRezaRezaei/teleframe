@@ -1,6 +1,6 @@
 # What Has Been Done — teleframe
 
-Recovery report for crashed sessions. Compiled 2026-09-21 from the repo itself (`git log`, `src/`, `docs/`), the memory corpus (`docs/verbatim-report.md`, `docs/verbatim-coverage.md`), the master roadmap, and the latest handoffs. Claims cite a short commit hash or the doc they came from. Items I could not verify from the repo are marked **[UNVERIFIED]**.
+Recovery report for crashed sessions. Compiled 2026-09-21 from the repo itself (`git log`, `src/`, `docs/`), the memory corpus (`.brain/verbatim-report.md`, `.brain/verbatim-coverage.md`), the master roadmap, and the latest handoffs. Claims cite a short commit hash or the doc they came from. Items I could not verify from the repo are marked **[UNVERIFIED]**.
 
 ## 1. Repo at a glance
 
@@ -39,7 +39,7 @@ Recovery report for crashed sessions. Compiled 2026-09-21 from the repo itself (
 
 ### Control layer C1–C8 — relay seam ("sit in the middle")
 
-| # | Chunk | Status (source: `docs/verbatim-report.md`) |
+| # | Chunk | Status (source: `.brain/verbatim-report.md`) |
 |---|---|---|
 | C1 | Obfuscated2 relay terminal (`RelayServer`, `Obfuscated2Codec`/`Cipher`, spec-fixed `b0c127b6`) | done ✓ `c8fd1d38` / `1b21b016` |
 | C2 | Observe/modify/filter onion + lazy `AccountRelay` (`RelayMessage`, `RelayFilter`, `RelayPipeline`) | done ✓ `622ae6a6` |
@@ -83,7 +83,7 @@ All chunks done ✓; Wave 9 landing `506f5bc7`, migration `2026_09_20_000100_cre
 
 ## 4. Verification evidence
 
-Documented green at the 2026-09-21 control-layer checkpoints (`8c9f1a6e`/`6432417c`; `docs/verbatim-report.md` + both handoffs):
+Documented green at the 2026-09-21 control-layer checkpoints (`8c9f1a6e`/`6432417c`; `.brain/verbatim-report.md` + both handoffs):
 
 - `composer verify` — **1335 tests / 16294 assertions / 8 skipped**, exit 0 (re-run **2026-09-21 management pass**, `@test` + `@stan`; regeneration idempotence is the separate regen gate, not part of `composer verify`).
 - PHPStan level 5 — **526 files, no errors**.
@@ -94,7 +94,7 @@ Documented green at the 2026-09-21 control-layer checkpoints (`8c9f1a6e`/`643241
 
 ## 5. Known gaps / not done
 
-From `docs/verbatim-report.md` Gaps + AGENTS.md known-limitations, with repo checks:
+From `.brain/verbatim-report.md` Gaps + AGENTS.md known-limitations, with repo checks:
 
 - **C7 Wave D live bake** — not done; needs real `TELEGRAM_API_ID`/`TELEGRAM_API_HASH` build env + real harness. Shell exports none; harness `.env` holds creds but the audit found **0 sqlite session rows**. Never fake it (`a342af06`).
 - **Proxy tunneling** — **VERIFIED IMPLEMENTED 2026-09-21**: `src/Core/MTProto/Transport/StreamSocket.php` has full `connectViaProxy` + `httpTunnel` (HTTP CONNECT) + `socks5Tunnel` (RFC 1928, user/pass + no-auth, domain and IP bind replies), TLS applied to the tunneled stream not the proxy hop, missing host/port falls back to direct (`f64b3da2`, 09-16/18). `verbatim-report.md` + old AGENTS.md "inert @todo" lines were **stale** — corrected in AGENTS.md this pass.
@@ -107,6 +107,6 @@ From `docs/verbatim-report.md` Gaps + AGENTS.md known-limitations, with repo che
 From the three `2026-09-21-*` handoffs:
 
 1. **Wave D live bake (C7)** — the only remaining verbatim ask (2026-09-17: "let it connect to our system … see the accounts in action"). When the operator supplies `TELEGRAM_API_ID`/`TELEGRAM_API_HASH`: run `bin/build-tgweb.sh`, bake the dist, verify end-to-end against the real harness, author the second **binary** bridging patch (NOT JSON, preserving the `0001` getDC hook), then finish the tgweb patch to the `account:{id}:updates` / relay endpoints.
-2. **Goal-chain rule** (verbatim 2026-09-20): on completion re-read `docs/verbatim.md` tail, extract the next goal, and continue; keep `docs/verbatim-coverage.md` + `docs/verbatim-report.md` current.
+2. **Goal-chain rule** (verbatim 2026-09-20): on completion re-read `.brain/verbatim.md` tail, extract the next goal, and continue; keep `.brain/verbatim-coverage.md` + `.brain/verbatim-report.md` current.
 3. Confirm/close the proxy + deep-PSR-3 **[UNVERIFIED]** items above.
 4. **Operator-gated infra** (not CI): MinIO `127.0.0.1:9010`, RabbitMQ `tstore.upload`, Temporal `127.0.0.1:7233`.

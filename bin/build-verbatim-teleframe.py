@@ -2,8 +2,8 @@
 """
 build-verbatim-teleframe.py — reproducible teleframe verbatim extractor.
 
-Re-generates docs/verbatim/YYYY-MM-DD-<slug>.md + docs/verbatim.md from the
-opencode chat store, per the ruling in docs/verbatim-coverage.md:
+Re-generates .brain/verbatim/YYYY-MM-DD-<slug>.md + .brain/verbatim.md from
+the opencode chat store, per the ruling in .brain/verbatim-coverage.md:
   - verbatim = role=user text parts of main-agent sessions (build/goal/codeg)
     for this repo, across the 4 teleframe dirs PLUS the recorded
     teleframe-origin sessions (projects/tele / /home/me);
@@ -14,23 +14,23 @@ opencode chat store, per the ruling in docs/verbatim-coverage.md:
     synthetic control-plane text (synthetic=1), <pty_exited> process-exit
     blocks, and the 2 known agent-authored dispatch-prompt fingerprints.
 
-Run:  python3 bin/build-verbatim-teleframe.py            # -> docs/verbatim
+Run:  python3 bin/build-verbatim-teleframe.py            # -> .brain/verbatim
 Regen check (idempotence; generated files must be byte-identical):
   rm -rf /tmp/vregen && mkdir -p /tmp/vregen
   VERBATIM_OUT=/tmp/vregen/verbatim VERBATIM_MD_OUT=/tmp/vregen/verbatim.md \
     python3 bin/build-verbatim-teleframe.py
-  diff -r docs/verbatim /tmp/vregen/verbatim   # only the 10 curated files
-                                               # may be "Only in docs/…":
+  diff -r .brain/verbatim /tmp/vregen/verbatim   # only the 10 curated files
+                                               # may be "Only in .brain/…":
                                                # they are hand-written and the
                                                # generator never writes them.
-  diff docs/verbatim.md /tmp/vregen/verbatim.md
+  diff .brain/verbatim.md /tmp/vregen/verbatim.md
 
 Security: every extracted text is passed through redact() before it reaches
 disk (same base64-shaped-run rule as bin/scan-credentials.php), so a
 regeneration can never re-commit a Telegram session string. Only a sha256
 prefix is ever printed. Set VERBATIM_MIN_RUN to change the threshold (200).
 
-The coverage ledger (docs/verbatim-coverage.md) is curated — not regenerated.
+The coverage ledger (.brain/verbatim-coverage.md) is curated — not regenerated.
 """
 
 import hashlib
@@ -44,7 +44,7 @@ from datetime import datetime, timezone
 
 DB = os.environ.get("VERBATIM_DB", "/home/me/.local/share/opencode/opencode.db")
 ROOT = os.environ.get("VERBATIM_ROOT", "/home/me/Documents/projects/teleframe")
-VDIR = os.environ.get("VERBATIM_OUT", f"{ROOT}/docs/verbatim")
+VDIR = os.environ.get("VERBATIM_OUT", f"{ROOT}/.brain/verbatim")
 
 # The 4 committed teleframe dirs + the teleframe-origin sessions recorded in
 # the coverage ledger §1 (origin sessions live under projects/tele and /home/me;
@@ -89,7 +89,7 @@ MAIN_AGENTS = (
 #      store, anchored to the start of the part.
 #
 # Content markers are a maintenance surface, so they are never silent: EVERY
-# dropped part is recorded in docs/verbatim/.agent-text-review.md with its
+# dropped part is recorded in .brain/verbatim/.agent-text-review.md with its
 # session id, timestamp and first line, and the run prints the count. Nothing
 # the user said can disappear quietly — a false positive is visible in that
 # review file on the very next run.
@@ -148,7 +148,7 @@ AGENT_SKILL_DOC_HEADERS = (
     "# Multi-Parallel Nested Sub-Agent Goal-Driven Development",
     "# The Brain — Master Autonomous Companion",
 )
-AGENT_REVIEW_PATH = f"{ROOT}/docs/verbatim/.agent-text-review.md"
+AGENT_REVIEW_PATH = f"{ROOT}/.brain/verbatim/.agent-text-review.md"
 
 # ---------------------------------------------------------------------------
 # Credential guard (mirrors bin/scan-credentials.php rule 1).
@@ -446,15 +446,15 @@ for d, rs in sorted(by_date.items()):
     day_files.append((d, fn))
     print("day:", d, os.path.basename(fn), len(rs), "entries")
 
-# docs/verbatim.md — the cumulative aggregate (see the H[] block near the end)
+# .brain/verbatim.md — the cumulative aggregate (see the H[] block near the end)
 latest_d = max(by_date)
 
 # Curated (manually written) files in the repo's verbatim dir that the extractor
-# does not produce. They are indexed too, so `docs/verbatim.md` is a complete
+# does not produce. They are indexed too, so `.brain/verbatim.md` is a complete
 # per-file index of the archive. Scanned from the REPO dir on purpose: it makes
 # the index identical whether we regenerate in place or into a temp dir for the
 # idempotence check.
-REPO_VDIR = f"{ROOT}/docs/verbatim"
+REPO_VDIR = f"{ROOT}/.brain/verbatim"
 day_names = {os.path.basename(fn) for _d, fn in day_files}
 supplementals = []
 if os.path.isdir(REPO_VDIR):
@@ -533,13 +533,13 @@ H.append(
     "> The user's raw words are the fixed point of the work. This file is the "
     "CUMULATIVE archive: the index, then every day's full raw text in "
     "chronological order. Nothing is ever replaced by a newer day. The same "
-    "content is split per day into `docs/verbatim/YYYY-MM-DD-<slug>.md` for "
-    "reading. See `docs/verbatim-coverage.md` for the source inventory and "
+    "content is split per day into `.brain/verbatim/YYYY-MM-DD-<slug>.md` for "
+    "reading. See `.brain/verbatim-coverage.md` for the source inventory and "
     "coverage ledger."
 )
 H.append("")
 H.append(
-    "> Repo-side verbatim (pre-dates the chat extraction era): `docs/verbatims/teleframe-vision.md` — the "
+    "> Repo-side verbatim (pre-dates the chat extraction era): `.brain/verbatims/teleframe-vision.md` — the "
     "framework vision (Laravel patterns copied into a Telegram framework), committed 2026-09-13 as "
     "`6be43eb5`. It is the earliest raw vision; the chat extraction below spans 2026-09-03 → "
     f"{latest_d} (extended 2026-09-20 to the teleframe-origin sessions; see the coverage ledger)."
@@ -550,7 +550,7 @@ H.append("")
 H.append("| Date | File | Verbatim entries |")
 H.append("|---|---|---|")
 for d, fn in sorted(day_files):
-    H.append(f"| {d} | `docs/verbatim/{os.path.basename(fn)}` | {len(by_date[d])} |")
+    H.append(f"| {d} | `.brain/verbatim/{os.path.basename(fn)}` | {len(by_date[d])} |")
 H.append("")
 if supplementals:
     H.append("## History index — curated files (manually written, indexed in full)")
@@ -562,7 +562,7 @@ if supplementals:
         note = "curated"
         if "harness-app-fact" in name:
             note = "NOT verbatim — relocated agent note"
-        H.append(f"| {d} | `docs/verbatim/{name}` | {entry_count(name)} | {note} |")
+        H.append(f"| {d} | `.brain/verbatim/{name}` | {entry_count(name)} | {note} |")
     H.append("")
 H.append("---")
 H.append("")
@@ -580,7 +580,7 @@ for _d, fn in sorted(day_files):
     )
     H.append("")
 
-verbatim_md_path = os.environ.get("VERBATIM_MD_OUT", f"{ROOT}/docs/verbatim.md")
+verbatim_md_path = os.environ.get("VERBATIM_MD_OUT", f"{ROOT}/.brain/verbatim.md")
 with open(verbatim_md_path, "w") as f:
     f.write("\n".join(H).rstrip("\n") + "\n")
 

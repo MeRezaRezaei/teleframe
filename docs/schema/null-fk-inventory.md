@@ -236,7 +236,7 @@ its `_type` companion, `tf_stars_transactions_peer.peer_id`, and the mirror of t
 peer, and no FK could express it — a composite FK cannot branch on `_type`, and the three
 peer tables disagree in key column count. A sentinel here is *semantics*, not a gap.
 
-**This is also the documented, already-closed position.** `docs/decisions.md` **D-021**
+**This is also the documented, already-closed position.** `.brain/decisions.md` **D-021**
 records that a registry of *resolved* peers has no `(account_id, 0, 0)` row, so an FK there
 **would reject a real Telegram message**. That reasoning is correct and is not
 re-litigated by this inventory: the `(0,0)` pair is the right encoding, and the cost is
@@ -644,7 +644,7 @@ in the schema distinguishes them.
 Per the L1 contract — **report, do not fix.** This lane:
 
 - created, edited, or regenerated **no** migration;
-- touched **no** file under `src/`, `tests/`, `bin/`, or `docs/decisions.md`;
+- touched **no** file under `src/`, `tests/`, `bin/`, or `.brain/decisions.md`;
 - did not modify `docs/schema/mirror-relation-graph.md` — the `soft 0` finding is reported
   here for the generator's owner to fix **at the generator**, never in the doc;
 - ran **no** MySQL and **no** Postgres, and never set `TELEFRAME_MYSQL`;

@@ -1062,3 +1062,80 @@ through, and would keep passing as the internal surface grew.
 one or a separate repository entirely. The first keeps a single mergeable history; the second keeps zero coupling.
 The strip commit plus per-path `merge=ours` makes the superset branch viable today, and that is the shape
 implemented.
+
+---
+
+## D-036 — The agent's documentation moves OUT of `docs/` and INTO `.brain/`; `docs/` is retired as a location and keeps only user-facing module documentation
+
+**Date:** 2026-10-08 · **Lane:** L0 (operator's ruling, executed by a 2-lane wave) · **Supersedes:** the split of D-035 only in one respect — it names `.brain/**` as the agent's home instead of describing the agent's docs as living "under docs/"
+
+### The decision
+
+The operator's words: *"inside all of those repos the docs must be merged into .brain the docs is the
+old system and the codeg superpowers default not my brain and not suitable for keeping in project
+publicly."*
+
+`docs/` was two things at once: a public documentation surface and the private home of the agent's
+own doctrine. Sixteen paths moved from the first into the second:
+
+```
+docs/verbatim.md  docs/verbatim/  docs/verbatims/     -> .brain/
+docs/verbatim-{report,coverage,goals}.md              -> .brain/
+docs/superpowers/  docs/subagents/  docs/evidence/    -> .brain/
+docs/test-reports/  docs/plans/  docs/decisions.md    -> .brain/
+docs/agent-registry.md  docs/agent-identities.md     -> .brain/
+docs/repo-status.md  docs/what-has-been-done.md      -> .brain/
+```
+
+`docs/` keeps 37 files: `quickstart.md`, the per-module pages, and `usage/`, `reference/`, `schema/`,
+`skills/`. Those are documentation for someone USING the package, and they ship.
+
+### Why
+
+`docs/` was the old system and `.brain/` is the operator's own. The codeg `superpowers` corpus under
+`docs/superpowers/` is a vendored default, not his brain, and it is not what should be kept in a public
+project. The split is not merely tidiness: `docs/` is inside the public allowlist's blast radius, and
+442 tracked files there meant the public surface was defined by "whatever is not on the denylist"
+rather than by intent. Moving the agent's material to `.brain/` — which is unconditionally private —
+means the public `docs/` is now a short, explicit list.
+
+### The two things this had to get right, and how
+
+**1. Six symlinks pointed the other way.** `.brain/verbatim`, `.brain/plans` and four
+`verbatim-*.md` files were symlinks INTO `docs/`. After the move they would have been dangling, and
+`.brain/verbatim -> ../docs/verbatim` would have pointed at itself once the real directory arrived at
+`.brain/verbatim`. They were removed as links — `rm`, verified with `[ -L ]` first — and the real
+files placed underneath. `find .brain -xtype l` is empty.
+
+**2. The verbatim generator writes to hardcoded paths.** `bin/build-verbatim-teleframe.py` had four
+output paths (`VDIR`, `REPO_VDIR`, `AGENT_REVIEW_PATH`, `verbatim_md_path`) plus six path strings it
+EMITS into the generated file. Changing only the four outputs would have produced a `.brain/verbatim.md`
+whose own index still pointed at `docs/verbatim/`. All ten were changed, and the generator was re-run
+to prove it is idempotent at its new home and that it creates nothing back under `docs/`.
+
+### Alternatives considered and rejected
+
+- **Keep `docs/superpowers/` public as design documentation.** Rejected: it is a vendored default, not
+  the operator's own work, and publishing 107 files of it is exactly the "not suitable for keeping in
+  project publicly" case.
+- **Symlink `docs/` internal paths at `.brain/` instead of moving.** Rejected: git tracks symlinks, so
+  a symlink in the public tree is a public link into a private path — and the allowlist would have to
+  permit a symlink whose target the public repository does not have.
+- **Rewrite the residual ~5,860 path references inside the raw verbatim archive.** Rejected: those are
+  quoted historical text. Rewriting paths inside them alters recorded history, which is the one thing
+  the archive exists to prevent. Navigational references (115 of them, in `ENTRYPOINT.md`,
+  `repo-status.md`, `verbatim-coverage.md` and the `verbatim.md` index region) were fixed; the quoted
+  body was not, and that boundary is deliberate.
+
+### What would make this wrong
+
+- **If a public reader needs the design specs**, this makes them unreachable from the public repository
+  and the honest fix is a written `docs/superpowers/README.md` saying so — which `AGENTS.md`'s new
+  "Specs and plans" section now does in prose.
+- **If a tool outside this repository reads `docs/verbatim.md`**, it now finds nothing. The only known
+  consumer is the generator, which was changed.
+- **If a `.gitattributes` or a CI job hardcodes a `docs/` path**, this move breaks it silently. The
+  known consumers were checked and updated; a path outside this repository would not be caught.
+
+**Result:** 442 → 37 files in `docs/`, 11 → 411 in `.brain/`, and the exported public tree re-verified
+green by the same gate — 5085 published, 488 held back, zero leaks.

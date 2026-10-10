@@ -35,7 +35,7 @@ composer require merezarezaei/teleframe
 > the NF5 mirror catalogue (`src/Schema/schema/mirror-catalog.json`) and the
 > migrations are the package. Nothing under `docs/` is read at runtime: the
 > mirror catalogue used to live at
-> `docs/superpowers/specs/2026-09-11-telegram-mirror-catalog.json` and was
+> `.brain/superpowers/specs/2026-09-11-telegram-mirror-catalog.json` and was
 > therefore absent from every dist install, which broke the whole NF5
 > ingest path at the first update while `tl()` kept working.
 

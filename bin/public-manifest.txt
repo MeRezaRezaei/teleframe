@@ -37,7 +37,9 @@
 #
 # NEVER ADD THESE, AT ANY TIME, FOR ANY REASON
 #
-#   .brain/**              the agent's own doctrine, goals and plans
+#   .brain/**              the agent's own doctrine, goals, plans AND — after
+#                          D-036 — all of its documentation, which used to live
+#                          under docs/
 #   docs/verbatim/**       the operator's raw words
 #   docs/verbatim.md       the pointer to them
 #
@@ -58,13 +60,17 @@
 #                           is also NOT gitignored — private and untracked are
 #                           different things.
 #   .warm-ledger.json       per-commit internal ledger
-#   docs/subagents/**       per-lane agent transcripts (218 files)
-#   docs/evidence/**        internal audit working notes
-#   docs/test-reports/**    internal run artefacts
-#   docs/plans/**           internal plans
-#   docs/decisions.md       internal decision log (D-0NN entries)
-#   docs/agent-registry.md  internal agent registry
-#   docs/agent-identities.md  internal agent identities
+#   docs/<the old names>    the agent's documentation used to live here and now
+#                          lives in .brain/: subagents/ (per-lane transcripts),
+#                          verbatim/ + verbatims/ (the operator's own words),
+#                          superpowers/ (plans, specs, extractions, analysis),
+#                          evidence/, test-reports/, plans/, decisions.md,
+#                          agent-registry.md, agent-identities.md,
+#                          repo-status.md, what-has-been-done.md.
+#                          Every one of those NAMES is still in the strip set of
+#                          bin/check-public-surface.php even though no tracked
+#                          path carries it, so a restore from an old checkout
+#                          fails the gate instead of landing in the public tree.
 #   inspection-snapshot/**  local snapshots of the real deployment
 #   .ledger/**, .opencode-ci/**  agent working state
 #
@@ -104,23 +110,33 @@ check-contract.php
 .github/**
 
 # --- documentation -----------------------------------------------------------
-# One glob per public doc subtree, NOT `docs/**`. The four subtrees below are
-# agent working state, not documentation, and a single `docs/**` would publish
-# every one of them.
+# The agent's own documentation MOVED OUT of docs/ into .brain/ (D-036). What
+# remains here is the user-facing module documentation only: quickstart, the
+# per-module pages, usage/, reference/, schema/ and skills/.
 #
-# `docs/*.md` publishes the module documentation (bus, ingest, identity,
-# handlers, miniapp, keyboards, backup, store, scaling, …). Three root-level
-# docs/*.md files are NOT documentation and are held back by the strip set in
-# bin/check-public-surface.php, which fails them even though this glob matches
-# them: docs/repo-status.md, docs/what-has-been-done.md and
-# docs/verbatim-report.md are internal session-recovery reports that cite the
-# verbatim corpus by name. Strip-set membership wins over an allowlist match —
-# see rule 2 in the checker.
-docs/*.md
-docs/schema/**
-docs/superpowers/**
+# There is deliberately no `docs/**` glob and no `docs/*.md` glob. Both would
+# republish the old system the moment anything landed there, and the whole
+# point of the move is that docs/ is now a small, explicit, public surface.
+docs/quickstart.md
+docs/index.md
+docs/bus.md
+docs/ingest.md
+docs/identity.md
+docs/botmap.md
+docs/bot-client.md
+docs/handlers.md
+docs/stages.md
+docs/store.md
+docs/backup.md
+docs/keyboards.md
+docs/miniapp.md
+docs/scaling.md
+docs/templates.md
+docs/telegram-passport.md
+docs/user-client.md
 docs/usage/**
 docs/reference/**
+docs/schema/**
 docs/skills/**
 
 # --- public top-level documents ----------------------------------------------

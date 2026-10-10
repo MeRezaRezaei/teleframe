@@ -54,8 +54,19 @@ inspection-snapshot/
 # per-commit warm/ledger indexes (see also the TRACKED .warm-ledger.json)
 .ledger/
 
-# the brain docs subtree: verbatims, missions, goals, plans, registry
-.brain/
+# `.brain/` IS NOT IGNORED, and that is deliberate.
+#
+# It used to be listed here, back when it held a handful of files while the
+# agent's real documentation lived under docs/ (D-035). D-036 moved that
+# documentation INTO .brain/, which makes it the canonical, TRACKED home: the
+# verbatim archive, the decision log, the plans, the registry and the per-lane
+# transcripts all live there and must version with the repository.
+#
+# Gitignore is not privacy. Nothing here is kept out of the PUBLIC repository by
+# being ignored — it is kept out by bin/public-manifest.txt and by the strip set
+# in bin/check-public-surface.php, both of which fail the build when an internal
+# path reaches the public tree. Ignoring .brain/ would only have had the effect
+# of silently dropping new files from the agent's own history.
 
 # the agent's own CI config + AGENTS.md copy, read by the opencode CI lanes
 .opencode-ci/

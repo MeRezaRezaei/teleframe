@@ -2,7 +2,7 @@
 
 **Lane:** `RESIDUE-RECONCILE` (child L1) · **Parent:** `teleframe-L0-v2resume` (L0)
 **First written:** 2026-10-05T08:53Z · **RE-VERIFIED AND CORRECTED:** 2026-10-05T11:31Z
-**Plan:** `docs/superpowers/plans/2026-10-05-endpoint-coverage-and-mysql-truth-v2.md` Task 5
+**Plan:** `.brain/superpowers/plans/2026-10-05-endpoint-coverage-and-mysql-truth-v2.md` Task 5
 
 > **READ THIS BEFORE THE OLD CONTENT.** This document was written twice. The first pass
 > (08:53Z) reasoned correctly about its own measurements but was written against a tree
@@ -203,7 +203,7 @@ Three further facts, so the deletion is not a judgement call made on the name:
 1. **Nothing in the repository references it.** `grep -rn "TmpRedProof"` across `*.php`,
    `*.md`, `*.json`, `*.xml`, `*.yml`, `*.yaml` returns **zero** hits outside the file.
 2. **The shipping sibling is referenced, repeatedly** — in both plan documents and four
-   times in `docs/agent-registry.md`. So this is not the survivor of a rename; it is the
+   times in `.brain/agent-registry.md`. So this is not the survivor of a rename; it is the
    discarded mutant of a file that won.
 3. **It is not a weakened version of anything.** Both files assert identically; the `Tmp`
    copy asserts the *opposite* of the shipping copy on the load-bearing line. Deleting it
@@ -429,7 +429,7 @@ Findings, not passes.
   early when the family root is absent, so a rename yields **zero constraints and no error**.
 - **Concurrent-writer convergence under REPEATABLE READ** — the property `upsert()` was
   introduced to close. SQLite cannot show it (no MVCC; a sequential probe deadlocks with
-  `database is locked`). Recorded in `docs/decisions.md` D-002; needs a live MySQL and a
+  `database is locked`). Recorded in `.brain/decisions.md` D-002; needs a live MySQL and a
   second writer.
 - **Whether the driver honours the conflict target.** MySQL ignores `$uniqueBy` entirely and
   emits `on duplicate key update`, firing on ANY unique key. Not provable from inside this

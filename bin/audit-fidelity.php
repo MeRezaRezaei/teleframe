@@ -1344,23 +1344,110 @@ $resolveColumnParam = static function (string $table, string $column) use ($prov
  * declares no field of that name. `StarGift.id` is declared `long` by `StarGift`,
  * so that column is the child's own field and C3 must judge it.
  *
+ * 🔴 AND THAT REPAIR WAS ALSO WRONG — a THIRD defect underneath, measured
+ * 2026-10-08 on MySQL 8.4.11.
+ *
+ * "The child's own TL type declares a field of that name" is a NAME test, and for
+ * an `FK>`/`1:N` child it is the wrong question. A child's key columns are its
+ * PARENT'S identity, carried down by `factKey()`, whatever the child's own union
+ * happens to call a field of the same name. The two are unrelated:
+ *
+ *   tf_stars_transactions.id            is `starsTransaction#13659eb0 … id:string`
+ *                                       — an opaque Telegram transaction id
+ *   tf_stars_transactions_stargift      is an `FK>`StarGift CHILD, so its `id` leg
+ *     .id                                  holds that same transaction id, AND its
+ *                                         own TL type `StarGift` independently
+ *                                         declares an unrelated `id:long`
+ *   tf_stars_transactions_extended_media  is a `Vector<MessageMedia>` child, so its
+ *     .id                                  `id` leg holds that same transaction id,
+ *                                         AND `messageMediaStory#68cb6283`
+ *                                         declares an unrelated `id:int`
+ *
+ * So the name test sent C3 to the union member's `id` and asked it to judge the
+ * PARENT's key leg against a field that has nothing to do with it.
+ *
+ * IT WAS NOT CLOSE, AND IT WAS NOT COSMETIC. MEASURED on the shipped dial on real
+ * MySQL 8.4.11, against the executed schema:
+ *
+ *   ALTER TABLE tf_stars_transactions_stargift MODIFY id BIGINT NOT NULL;
+ *     -> SQLSTATE[HY000] 3780 Referencing column 'id' and referenced column 'id'
+ *        in foreign key constraint 'tf_stars_transactions_stargift_st_parent_fk'
+ *        are incompatible.
+ *   ALTER TABLE tf_stars_transactions_extended_media MODIFY id INT NOT NULL;
+ *     -> SQLSTATE[HY000] 3780 (same constraint family)
+ *
+ * The child's `id` IS a foreign key leg into `tf_stars_transactions(id)`, which is
+ * `VARCHAR(255)` because the TL says `string`. Retyping it is not merely refused by
+ * the engine: were it possible it would TRUNCATE Telegram's opaque transaction id
+ * into an integer — the exact infidelity this tool exists to catch, committed by
+ * the tool that was reporting it.
+ *
+ * AND THE TELL IS IN THE ARITHMETIC, NOT IN AN ARGUMENT. The family has TWENTY-ONE
+ * children of `tf_stars_transactions`, and all twenty-one carry the identical
+ * inherited `id` leg with the identical parent FK. The old rule judged NINETEEN of
+ * them structural and exactly TWO unstructural — and the two it picked out were the
+ * two whose union coincidentally declares a field named `id`. A rule that separates
+ * nineteen identical cases from two, on the strength of a name, is not reading
+ * provenance; it is reading a coincidence and calling it evidence.
+ *
+ * SO THE CONDITION IS NOW DERIVED FROM THE SCHEMA, not from a name: a key column
+ * that participates in a foreign key leg pointing at THIS TABLE'S OWN PARENT is an
+ * inherited parent identity. It belongs to the parent's TL field, and C1/C7 compare
+ * it there. The parent's provenance parent is read from the walk, not guessed from
+ * a prefix, so this cannot fire on a table that has no parent to inherit from.
+ *
+ * WHAT IT DELIBERATELY DOES NOT TOUCH, and the check that proves it: the folded
+ * columns this same audit asked for. `tf_channel_participants.inviter_id` is NOT a
+ * key column of `tf_channel_participants` and is NOT a foreign key leg, so C3 and C4
+ * still judge it — which is why the fold's `NOT NULL DEFAULT 0` and its `BIGINT`
+ * are measured, not exempted. A repair that silenced a verdict is not a repair; a
+ * repair that redirects it to the authority that actually owns the field is.
+ *
  * @param  array<string,TlParam>|null  $resolved  the child's OWN TL field for this
  *                                                column, already resolved, or
  *                                                null when it has none
  */
-$structural = static function (string $table, string $column, ?array $resolved) use ($tenantColumn, $schema): bool {
+$structural = static function (string $table, string $column, ?array $resolved) use ($tenantColumn, $schema, $provenance): bool {
     if ($column === $tenantColumn) {
         return true;
     }
     if ($column === 'constructor' || $column === 'position' || $column === 'constructor_name') {
         return true;
     }
-    // A key column that the child's OWN TL type declares is the child's own field
-    // and is judged by C3/C4 like any other. Only a key column with NO field of its
-    // own is an inherited parent identity, and that one belongs to the parent's TL
-    // field, which C1 and C7 compare at the parent.
-    if ($resolved === null && in_array($column, $schema['primaryKey'][$table] ?? [], true)) {
+    // Only a KEY column can be an inherited identity, and only a key column the
+    // child's own TL type does NOT declare falls through on the pre-existing test.
+    if (! in_array($column, $schema['primaryKey'][$table] ?? [], true)) {
+        return false;
+    }
+    if ($resolved === null) {
         return true;
+    }
+
+    // 🔴 The name test above is NOT sufficient, and the comment it used to carry was
+    // wrong: a child that reuses its parent's identity is still judged by the name
+    // of a field its own union declares for an unrelated purpose. The FK leg is the
+    // authority — it is what makes the value in this column the parent's value.
+    //
+    // NON-VACUITY, PROVEN BY POISON rather than asserted. With this branch removed,
+    // both `tf_stars_transactions_{stargift,extended_media}.id` rows RETURN
+    // (MEASURED 2026-10-08: COPYING-GAP 1 -> 2, and the two added rows are exactly
+    // those two), so the branch is load-bearing and not a coincidence of some other
+    // edit in the same tree. The companion proof runs the OTHER way: declaring the
+    // folded columns `string(64)` instead of `bigInteger` in
+    // 2026_10_08_000100_fold_channel_participant_scalars_onto_the_participant_fact
+    // turns C3 RED on all three of them with `TL long — a signed 64-bit value`,
+    // which is what proves this branch did not quietly exempt them.
+    $parent = $provenance[$table]['parent'] ?? '';
+    if ($parent === '') {
+        return false; // a root table has no identity to inherit
+    }
+    foreach ($schema['foreignKeys'] ?? [] as $fk) {
+        if ($fk['child'] !== $table || $fk['parent'] !== $parent) {
+            continue;
+        }
+        if (in_array($column, $fk['columns'], true)) {
+            return true;
+        }
     }
 
     return false;
