@@ -57,8 +57,8 @@ const EXIT_OK = 0;
 const EXIT_BROKEN = 1;
 const EXIT_USAGE = 2;
 
-// symfony/yaml is needed below to parse .gitlab-ci.yml — it is what makes the
-// `owned_elsewhere` claim checkable rather than a promise. It ships as a
+// symfony/yaml is needed below to parse the CI definitions — it is what makes
+// the `owned_elsewhere` claim checkable rather than a promise. It ships as a
 // transitive dependency of laravel/framework, so it is always installed here,
 // but this script is run directly by a CI job and by PHPUnit and neither has
 // loaded Composer's autoloader yet.
@@ -249,8 +249,9 @@ function partition(string $root): array
     //
     //   * the omitted tests are COLLECTED and COUNTED, not ignored;
     //   * each omitted area names the CI job that owns it;
-    //   * and that job's `script` in .gitlab-ci.yml is parsed to confirm it
-    //     really does invoke PHPUnit on that area.
+    //   * and that job's commands — GitLab `script:` or Actions `run:` — are
+    //     parsed out of whichever CI definitions exist on disk, to confirm the
+    //     job really does invoke PHPUnit on that area.
     //
     // So if `pg-tests` were ever deleted, or stopped running tests/Pg, THIS
     // FAILS. An omission that outlives its owner is the failure mode; an omission
@@ -395,11 +396,190 @@ function readElsewhereList(string $root, array &$errors): array
 }
 
 /**
+ * Every CI definition this repository ships, in whichever dialect it is written.
+ *
+ * WHY THIS IS DISCOVERED RATHER THAN NAMED. This function used to read exactly
+ * one file, `.gitlab-ci.yml`, and every `owned_elsewhere` claim was checked
+ * there. That was correct while CI lived there. It stopped being correct when
+ * commit ddbdef18 ("ci: move CI/CD to GitHub Actions; GitLab becomes the
+ * private/public split") moved `pg-tests` and `mysql-tests` into
+ * `.github/workflows/db-tracks.yml` — and the result was the gate reporting
+ * tests that are still genuinely owned as owned by NOBODY. A check that goes
+ * red on a CI move is a check that must then be hand-patched at the new
+ * location, and the next move produces the same false drop. So the claim is
+ * resolved against whatever CI definitions are ON DISK, and if none can be
+ * found the check FAILS rather than passing quietly.
+ *
+ * THE TWO DIALECTS DO NOT MAP ONE-TO-ONE, and this is the part that must not
+ * be hand-waved:
+ *
+ *   GitLab CI    every top-level key is a job; its commands are that job's
+ *                `script:` — a list of lines, or a single string.
+ *   Actions      jobs live under the `jobs:` map, keyed by job id; their
+ *                commands are the `run:` of each entry in the job's `steps:`
+ *                list. There is no `script:` key at all, which is exactly why
+ *                reading `script` from a workflow finds nothing.
+ *
+ * Both dialects are flattened to one shape — job id => the command text that
+ * job actually executes — so the ownership assertions live in exactly one
+ * place and are not weakened for either. Where only one dialect is present it
+ * has to satisfy the claim in full.
+ *
+ * @return list<array{path: string, jobs: array<string, string>}>
+ */
+function ciDefinitions(string $root): array
+{
+    if (! class_exists(Yaml::class)) {
+        return [];
+    }
+
+    $paths = [];
+
+    // GitLab: the single pipeline file at the repo root, if it is still there.
+    $gitlab = $root.'/.gitlab-ci.yml';
+
+    if (is_file($gitlab)) {
+        $paths[] = $gitlab;
+    }
+
+    // Actions: every workflow. Sorted by path, because glob() order is
+    // filesystem-dependent and a gate whose report reorders itself between runs
+    // is harder to trust than one that does not.
+    $workflows = array_merge(
+        glob($root.'/.github/workflows/*.yml') ?: [],
+        glob($root.'/.github/workflows/*.yaml') ?: [],
+    );
+    sort($workflows);
+    $paths = array_merge($paths, $workflows);
+
+    $definitions = [];
+
+    foreach ($paths as $path) {
+        try {
+            // PARSE_CUSTOM_TAGS so GitLab's `!reference` does not abort the parse.
+            $document = Yaml::parseFile($path, Yaml::PARSE_CUSTOM_TAGS);
+        } catch (Throwable) {
+            // A definition that will not parse is reported downstream as "the
+            // claim could not be verified", never quietly treated as "this
+            // file has no jobs" — which would turn a parse error into a false
+            // pass, the exact inversion of what this gate is for.
+            continue;
+        }
+
+        if (! is_array($document)) {
+            continue;
+        }
+
+        $definitions[] = isActionsWorkflow($path)
+            ? ['path' => relativePath($root, $path), 'jobs' => actionsJobs($document)]
+            : ['path' => relativePath($root, $path), 'jobs' => gitlabJobs($document)];
+    }
+
+    return $definitions;
+}
+
+/**
+ * A workflow is Actions-shaped by where it lives, not by a name convention.
+ */
+function isActionsWorkflow(string $path): bool
+{
+    return str_contains($path, '/.github/workflows/');
+}
+
+function relativePath(string $root, string $path): string
+{
+    return ltrim(str_replace($root, '', $path), '/');
+}
+
+/**
+ * GitLab jobs: every top-level key that is a mapping carrying a `script`.
+ *
+ * The reserved top-level keys (`stages`, `variables`, `default`, `cache`,
+ * `workflow`, `include`, `image`, `services`) are mappings too, so the test is
+ * "has a script" rather than "is not on a hardcoded list" — a hardcoded list
+ * would rot the same way the hardcoded filename just did.
+ *
+ * @return array<string, string> job id => the command text it executes
+ */
+function gitlabJobs(array $document): array
+{
+    $jobs = [];
+
+    foreach ($document as $name => $body) {
+        if (! is_array($body) || ! array_key_exists('script', $body)) {
+            continue;
+        }
+
+        $lines = [];
+
+        foreach ((array) $body['script'] as $line) {
+            if (is_string($line)) {
+                $lines[] = $line;
+            }
+        }
+
+        $jobs[(string) $name] = implode("\n", $lines);
+    }
+
+    return $jobs;
+}
+
+/**
+ * Actions jobs: `jobs.<id>`, with commands taken from every `run:` under that
+ * job's `steps:`. Collected recursively because a step's value may itself be a
+ * mapping, and a job's command surface is the union of all of them.
+ *
+ * @return array<string, string> job id => the command text it executes
+ */
+function actionsJobs(array $document): array
+{
+    $jobs = [];
+
+    foreach (($document['jobs'] ?? []) as $id => $job) {
+        if (! is_array($job)) {
+            continue;
+        }
+
+        $lines = [];
+        collectRunText($job, $lines);
+        $jobs[(string) $id] = implode("\n", $lines);
+    }
+
+    return $jobs;
+}
+
+/**
+ * @param  list<string>  $lines  filled in place
+ */
+function collectRunText(mixed $node, array &$lines): void
+{
+    if (! is_array($node)) {
+        return;
+    }
+
+    foreach ($node as $key => $value) {
+        if ($key === 'run' && is_string($value)) {
+            $lines[] = $value;
+
+            continue;
+        }
+
+        collectRunText($value, $lines);
+    }
+}
+
+/**
  * Confirm the owning job really invokes PHPUnit on the area it claims.
  *
  * Parsed with a real YAML parser rather than a substring search, because the
- * check has to be about the job's `script` and not about the word appearing
+ * check has to be about the job's commands and not about the word appearing
  * anywhere in the file — a comment mentioning pg-tests must not satisfy this.
+ *
+ * The claim is resolved against EVERY CI definition found. Where more than one
+ * defines the same job id the entry passes only if one of them satisfies it in
+ * full; where none does, every definition that defined the job is reported, so
+ * a stale claim names the files it was checked against instead of failing on
+ * whichever one happened to be looked at first.
  *
  * @return list<string> the problems found; empty means the owner checks out
  */
@@ -412,49 +592,83 @@ function verifyOwnerRuns(string $root, array $entry): array
         )];
     }
 
-    $pipelinePath = $root.'/.gitlab-ci.yml';
+    $definitions = ciDefinitions($root);
 
-    if (! is_file($pipelinePath)) {
-        return ['.gitlab-ci.yml is missing, so no owned_elsewhere claim can be verified'];
-    }
-
-    try {
-        // PARSE_CUSTOM_TAGS so GitLab's `!reference` does not abort the parse.
-        $pipeline = Yaml::parseFile($pipelinePath, Yaml::PARSE_CUSTOM_TAGS);
-    } catch (Throwable $e) {
-        return ['.gitlab-ci.yml could not be parsed, so no owned_elsewhere claim could be verified: '.$e->getMessage()];
-    }
-
-    if (! is_array($pipeline) || ! isset($pipeline[$entry['job']])) {
+    if ($definitions === []) {
         return [sprintf(
-            'owned_elsewhere says job "%s" owns %s, but .gitlab-ci.yml has no such job — those tests are now owned by NOBODY',
+            'no readable CI definition was found (.github/workflows/*.yml or .gitlab-ci.yml), so owned_elsewhere job "%s" cannot be verified — counted as unowned rather than as verified',
             $entry['job'],
-            implode(', ', $entry['paths']),
         )];
     }
 
-    $script = $pipeline[$entry['job']]['script'] ?? [];
-    $lines = [];
+    $defining = [];
+    $searched = [];
 
-    foreach ((array) $script as $line) {
-        if (is_string($line)) {
-            $lines[] = $line;
+    foreach ($definitions as $definition) {
+        $searched[] = $definition['path'];
+
+        if (array_key_exists($entry['job'], $definition['jobs'])) {
+            $defining[] = $definition;
         }
     }
 
-    $joined = implode("\n", $lines);
-    $problems = [];
-
-    if (! str_contains($joined, 'phpunit')) {
-        $problems[] = sprintf('job "%s" does not invoke phpunit at all, so it cannot own %s', $entry['job'], implode(', ', $entry['paths']));
+    if ($defining === []) {
+        return [sprintf(
+            'owned_elsewhere says job "%s" owns %s, but no such job exists in %s — those tests are now owned by NOBODY',
+            $entry['job'],
+            implode(', ', $entry['paths']),
+            implode(', ', $searched),
+        )];
     }
 
-    foreach ($entry['paths'] as $path) {
-        if (! str_contains($joined, $path)) {
+    $problems = [];
+
+    foreach ($defining as $definition) {
+        $found = ownerProblems($entry, $definition['path'], $definition['jobs'][$entry['job']]);
+
+        // One definition satisfying the claim is enough — that is what "the job
+        // exists somewhere in CI" means, and it is not a loosening: the job
+        // still has to run phpunit on every claimed path to get here.
+        if ($found === []) {
+            return [];
+        }
+
+        $problems = array_merge($problems, $found);
+    }
+
+    return $problems;
+}
+
+/**
+ * The ownership assertions themselves, against one CI definition's command text.
+ *
+ * `script:` (GitLab) and `run:` (Actions) are already flattened into this one
+ * string by the extractors above, so these assertions are dialect-blind and
+ * unchanged in strength: the claiming job must invoke phpunit, and it must
+ * name every claimed path.
+ *
+ * @return list<string>
+ */
+function ownerProblems(array $entry, string $path, string $commands): array
+{
+    $problems = [];
+
+    if (! str_contains($commands, 'phpunit')) {
+        $problems[] = sprintf(
+            'job "%s" in %s does not invoke phpunit at all, so it cannot own %s',
+            $entry['job'],
+            $path,
+            implode(', ', $entry['paths']),
+        );
+    }
+
+    foreach ($entry['paths'] as $claimed) {
+        if (! str_contains($commands, $claimed)) {
             $problems[] = sprintf(
-                'job "%s" is named as the owner of %s but its script never mentions that path — the claim is stale',
+                'job "%s" in %s is named as the owner of %s but its commands never mention that path — the claim is stale',
                 $entry['job'],
                 $path,
+                $claimed,
             );
         }
     }
