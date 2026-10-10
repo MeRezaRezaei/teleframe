@@ -182,9 +182,6 @@ final class UpdateIngestor
         'tf_updates_date',
         'tf_updates_message',
         'tf_updates_messages',
-        'tf_updates_channel',
-        'tf_updates_chat',
-        'tf_updates_user',
         'tf_updates_peer',
         'tf_updates_from',
         'tf_updates_max_id',
@@ -283,10 +280,21 @@ final class UpdateIngestor
         'tf_updates_still_unread_count' => ['field' => 'still_unread_count', 'column' => 'still_unread_count'],
         'tf_updates_top_msg_id' => ['field' => 'top_msg_id', 'column' => 'top_msg_id'],
         'tf_updates_folder_id' => ['field' => 'folder_id', 'column' => 'folder_id'],
-        'tf_updates_channel' => ['field' => 'channel_id', 'column' => 'channel_id'],
-        'tf_updates_chat' => ['field' => 'chat_id', 'column' => 'chat_id'],
-        'tf_updates_user' => ['field' => 'user_id', 'column' => 'user_id'],
     ];
+
+    /**
+     * Update scalars the fold moved ONTO `tf_updates` as real columns.
+     *
+     * `channel_id` / `chat_id` / `user_id` were 1:1 child TABLES holding a
+     * single long where the wire declares a single long — the same fabrication
+     * `2026_10_10_000100_fold_update_scalar_children_onto_the_update_fact`
+     * closed. They are parent COLUMNS now, so they are written with the parent
+     * row and must NOT appear in UPDATE_CHILD_TABLES or UPDATE_SCALAR_CHILDREN:
+     * a name in either list is deleted from and inserted into as a TABLE.
+     *
+     * @var list<string> payload field, in the same order the fold declares them
+     */
+    private const UPDATE_FOLDED_SCALARS = ['channel_id', 'chat_id', 'user_id'];
 
     /** 1:1 peer-shaped update children — child table → payload field. */
     private const UPDATE_PEER_CHILDREN = [
@@ -812,7 +820,14 @@ final class UpdateIngestor
     {
         $key = ['account_id' => $accountId, 'seq' => $seq, 'position' => $position];
 
-        DB::table('tf_updates')->updateOrInsert($key, [...$key, 'constructor' => $ctor]);
+        $row = [...$key, 'constructor' => $ctor];
+        foreach (self::UPDATE_FOLDED_SCALARS as $field) {
+            $value = $payload[$field] ?? null;
+            if ($value !== null) {
+                $row[$field] = (int) $value;
+            }
+        }
+        DB::table('tf_updates')->updateOrInsert($key, $row);
 
         // The FK parent now exists for the key, so the purge is safe: drop
         // the prior update's children, then write this ctor's facts fresh.
