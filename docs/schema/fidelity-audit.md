@@ -27,20 +27,20 @@ with the catalog, the catalog wins and the heuristic is the defect.
 | measure | value |
 | --- | --- |
 | engine | `sqlite` |
-| tables | 265 |
-| mirror_tables | 261 |
-| columns | 2071 |
-| foreign_keys | 468 |
+| tables | 262 |
+| mirror_tables | 258 |
+| columns | 2062 |
+| foreign_keys | 462 |
 | catalog_entries | 40 |
-| resolver_tables | 476 |
-| attributed_columns | 1395 |
-| unattributed_columns | 388 |
-| tables_with_primary_key | 264 |
-| comparisons | 57 |
+| resolver_tables | 469 |
+| attributed_columns | 1400 |
+| unattributed_columns | 386 |
+| tables_with_primary_key | 261 |
+| comparisons | 51 |
 | COPYING-GAP | 0 |
-| STORAGE-TRANSLATION | 48 |
+| STORAGE-TRANSLATION | 41 |
 | DELIBERATE | 0 |
-| UNEXPLAINED | 9 |
+| UNEXPLAINED | 10 |
 | faithful | 0 |
 
 ## The checks
@@ -59,14 +59,14 @@ with the catalog, the catalog wins and the heuristic is the defect.
 
 _none measured_
 
-## UNEXPLAINED (9) — a divergence nothing names a fact for
+## UNEXPLAINED (10) — a divergence nothing names a fact for
 
 This is the only bucket that makes the tool exit non-zero. A row here is not a verdict: it is
 the absence of one.
 
 | residual split | rows | what it means |
 | --- | --- | --- |
-| read the authority, it stayed silent | 1 | a statement about **Telegram** — an authority was consulted and does not declare this |
+| read the authority, it stayed silent | 2 | a statement about **Telegram** — an authority was consulted and does not declare this |
 | **this audit is blind** | 8 | a confession about **the tool** — it holds no TL type for the parent, so it did not look |
 
 Blind parent tables (4): `tf_bot_infos_description`, `tf_store_buckets`, `tf_update_routing`, `tf_updates_pts`
@@ -88,9 +88,10 @@ Blind parent tables (4): `tf_bot_infos_description`, `tf_store_buckets`, `tf_upd
 | C5 | `tf_update_routing_ack` | `fk:tf_update_routing_ack->tf_update_routing` | this audit holds NO TL type for `tf_update_routing`, so it cannot read what Telegram nests there — that is an absence of evidence in the AUDIT, not a statement that Telegram nests nothing | a live foreign key on [account_id,seq,position] | do NOT drop this on the strength of this row — establish `tf_update_routing`'s TL type in the catalog and re-run. This row CANNOT distinguish a faithful constraint it failed to read from an unfaithful one, so it may report a gap but it may not recommend destroying a constraint over one |
 | C5 | `tf_update_routing_date` | `fk:tf_update_routing_date->tf_update_routing` | this audit holds NO TL type for `tf_update_routing`, so it cannot read what Telegram nests there — that is an absence of evidence in the AUDIT, not a statement that Telegram nests nothing | a live foreign key on [account_id,seq,position] | do NOT drop this on the strength of this row — establish `tf_update_routing`'s TL type in the catalog and re-run. This row CANNOT distinguish a faithful constraint it failed to read from an unfaithful one, so it may report a gap but it may not recommend destroying a constraint over one |
 | C5 | `tf_update_routing_seq_start` | `fk:tf_update_routing_seq_start->tf_update_routing` | this audit holds NO TL type for `tf_update_routing`, so it cannot read what Telegram nests there — that is an absence of evidence in the AUDIT, not a statement that Telegram nests nothing | a live foreign key on [account_id,seq,position] | do NOT drop this on the strength of this row — establish `tf_update_routing`'s TL type in the catalog and re-run. This row CANNOT distinguish a faithful constraint it failed to read from an unfaithful one, so it may report a gap but it may not recommend destroying a constraint over one |
+| C5 | `tf_updates_peer` | `fk:tf_updates_peer->tf_updates` | neither authority states this descent: the TL of `tf_updates` (`Update`) declares no nested constructor at `peer`, and `tf_updates` declares no `FK→` marker for it in its own column spec | a live foreign key on [account_id,seq,position] | do NOT drop this on the strength of this row — establish `tf_updates`'s TL type in the catalog and re-run. This row CANNOT distinguish a faithful constraint it failed to read from an unfaithful one, so it may report a gap but it may not recommend destroying a constraint over one |
 | C5 | `tf_updates_pts_count` | `fk:tf_updates_pts_count->tf_updates_pts` | this audit holds NO TL type for `tf_updates_pts`, so it cannot read what Telegram nests there — that is an absence of evidence in the AUDIT, not a statement that Telegram nests nothing | a live foreign key on [account_id,seq,position] | do NOT drop this on the strength of this row — establish `tf_updates_pts`'s TL type in the catalog and re-run. This row CANNOT distinguish a faithful constraint it failed to read from an unfaithful one, so it may report a gap but it may not recommend destroying a constraint over one |
 
-## STORAGE-TRANSLATION (48) — each with the database-design fact that requires it
+## STORAGE-TRANSLATION (41) — each with the database-design fact that requires it
 
 | check | table | column / relation | what Telegram declares | what we do | the fact |
 | --- | --- | --- | --- | --- | --- |
@@ -124,22 +125,15 @@ Blind parent tables (4): `tf_bot_infos_description`, `tf_store_buckets`, `tf_upd
 | C7 | `tf_todo_lists_list` | `key:account_id+todo_list_id+position` | the wire field is a `Vector<...>`, and a list has no array type in a relational store, so the element index becomes the column `position` | the executed key is [account_id, todo_list_id, position] — the identity [todo_list_id] plus that ordinal, tenant-scoped | A relational store has no array type, so a `Vector<X>` must become a child table, and the element index — which is part of the wire value — must become a column that is part of the key, or the list cannot be represented at all. |
 | C7 | `tf_updates` | `key:account_id+seq+position` | the wire field is a `Vector<...>`, and a list has no array type in a relational store, so the element index becomes the column `position` | the executed key is [account_id, seq, position] — the identity [seq] plus that ordinal, tenant-scoped | A relational store has no array type, so a `Vector<X>` must become a child table, and the element index — which is part of the wire value — must become a column that is part of the key, or the list cannot be represented at all. |
 | C7 | `tf_updates_action` | `key:account_id+seq+position` | the wire field is a `Vector<...>`, and a list has no array type in a relational store, so the element index becomes the column `position` | the executed key is [account_id, seq, position] — the identity [seq] plus that ordinal, tenant-scoped | A relational store has no array type, so a `Vector<X>` must become a child table, and the element index — which is part of the wire value — must become a column that is part of the key, or the list cannot be represented at all. |
-| C7 | `tf_updates_channel` | `key:account_id+seq+position` | the wire field is a `Vector<...>`, and a list has no array type in a relational store, so the element index becomes the column `position` | the executed key is [account_id, seq, position] — the identity [seq] plus that ordinal, tenant-scoped | A relational store has no array type, so a `Vector<X>` must become a child table, and the element index — which is part of the wire value — must become a column that is part of the key, or the list cannot be represented at all. |
-| C7 | `tf_updates_chat` | `key:account_id+seq+position` | the wire field is a `Vector<...>`, and a list has no array type in a relational store, so the element index becomes the column `position` | the executed key is [account_id, seq, position] — the identity [seq] plus that ordinal, tenant-scoped | A relational store has no array type, so a `Vector<X>` must become a child table, and the element index — which is part of the wire value — must become a column that is part of the key, or the list cannot be represented at all. |
 | C7 | `tf_updates_date` | `key:account_id+seq+position` | the wire field is a `Vector<...>`, and a list has no array type in a relational store, so the element index becomes the column `position` | the executed key is [account_id, seq, position] — the identity [seq] plus that ordinal, tenant-scoped | A relational store has no array type, so a `Vector<X>` must become a child table, and the element index — which is part of the wire value — must become a column that is part of the key, or the list cannot be represented at all. |
 | C7 | `tf_updates_folder_id` | `key:account_id+seq+position` | the wire field is a `Vector<...>`, and a list has no array type in a relational store, so the element index becomes the column `position` | the executed key is [account_id, seq, position] — the identity [seq] plus that ordinal, tenant-scoped | A relational store has no array type, so a `Vector<X>` must become a child table, and the element index — which is part of the wire value — must become a column that is part of the key, or the list cannot be represented at all. |
-| C7 | `tf_updates_from` | `key:account_id+seq+position` | the wire field is a `Vector<...>`, and a list has no array type in a relational store, so the element index becomes the column `position` | the executed key is [account_id, seq, position] — the identity [seq] plus that ordinal, tenant-scoped | A relational store has no array type, so a `Vector<X>` must become a child table, and the element index — which is part of the wire value — must become a column that is part of the key, or the list cannot be represented at all. |
 | C7 | `tf_updates_max_id` | `key:account_id+seq+position` | the wire field is a `Vector<...>`, and a list has no array type in a relational store, so the element index becomes the column `position` | the executed key is [account_id, seq, position] — the identity [seq] plus that ordinal, tenant-scoped | A relational store has no array type, so a `Vector<X>` must become a child table, and the element index — which is part of the wire value — must become a column that is part of the key, or the list cannot be represented at all. |
-| C7 | `tf_updates_message` | `key:account_id+seq+position` | the wire field is a `Vector<...>`, and a list has no array type in a relational store, so the element index becomes the column `position` | the executed key is [account_id, seq, position] — the identity [seq] plus that ordinal, tenant-scoped | A relational store has no array type, so a `Vector<X>` must become a child table, and the element index — which is part of the wire value — must become a column that is part of the key, or the list cannot be represented at all. |
-| C7 | `tf_updates_messages` | `key:account_id+seq+position+message_position` | the wire field is a `Vector<...>`, and a list has no array type in a relational store, so the element index becomes the column `position`, `message_position` | the executed key is [account_id, seq, position, message_position] — the identity [seq] plus that ordinal, tenant-scoped | A relational store has no array type, so a `Vector<X>` must become a child table, and the element index — which is part of the wire value — must become a column that is part of the key, or the list cannot be represented at all. |
-| C7 | `tf_updates_peer` | `key:account_id+seq+position` | the wire field is a `Vector<...>`, and a list has no array type in a relational store, so the element index becomes the column `position` | the executed key is [account_id, seq, position] — the identity [seq] plus that ordinal, tenant-scoped | A relational store has no array type, so a `Vector<X>` must become a child table, and the element index — which is part of the wire value — must become a column that is part of the key, or the list cannot be represented at all. |
 | C7 | `tf_updates_pts` | `key:account_id+seq+position` | the wire field is a `Vector<...>`, and a list has no array type in a relational store, so the element index becomes the column `position` | the executed key is [account_id, seq, position] — the identity [seq] plus that ordinal, tenant-scoped | A relational store has no array type, so a `Vector<X>` must become a child table, and the element index — which is part of the wire value — must become a column that is part of the key, or the list cannot be represented at all. |
 | C7 | `tf_updates_pts_count` | `key:account_id+seq+position` | the wire field is a `Vector<...>`, and a list has no array type in a relational store, so the element index becomes the column `position` | the executed key is [account_id, seq, position] — the identity [seq] plus that ordinal, tenant-scoped | A relational store has no array type, so a `Vector<X>` must become a child table, and the element index — which is part of the wire value — must become a column that is part of the key, or the list cannot be represented at all. |
 | C7 | `tf_updates_qts` | `key:account_id+seq+position` | the wire field is a `Vector<...>`, and a list has no array type in a relational store, so the element index becomes the column `position` | the executed key is [account_id, seq, position] — the identity [seq] plus that ordinal, tenant-scoped | A relational store has no array type, so a `Vector<X>` must become a child table, and the element index — which is part of the wire value — must become a column that is part of the key, or the list cannot be represented at all. |
 | C7 | `tf_updates_status` | `key:account_id+seq+position` | the wire field is a `Vector<...>`, and a list has no array type in a relational store, so the element index becomes the column `position` | the executed key is [account_id, seq, position] — the identity [seq] plus that ordinal, tenant-scoped | A relational store has no array type, so a `Vector<X>` must become a child table, and the element index — which is part of the wire value — must become a column that is part of the key, or the list cannot be represented at all. |
 | C7 | `tf_updates_still_unread_count` | `key:account_id+seq+position` | the wire field is a `Vector<...>`, and a list has no array type in a relational store, so the element index becomes the column `position` | the executed key is [account_id, seq, position] — the identity [seq] plus that ordinal, tenant-scoped | A relational store has no array type, so a `Vector<X>` must become a child table, and the element index — which is part of the wire value — must become a column that is part of the key, or the list cannot be represented at all. |
 | C7 | `tf_updates_top_msg_id` | `key:account_id+seq+position` | the wire field is a `Vector<...>`, and a list has no array type in a relational store, so the element index becomes the column `position` | the executed key is [account_id, seq, position] — the identity [seq] plus that ordinal, tenant-scoped | A relational store has no array type, so a `Vector<X>` must become a child table, and the element index — which is part of the wire value — must become a column that is part of the key, or the list cannot be represented at all. |
-| C7 | `tf_updates_user` | `key:account_id+seq+position` | the wire field is a `Vector<...>`, and a list has no array type in a relational store, so the element index becomes the column `position` | the executed key is [account_id, seq, position] — the identity [seq] plus that ordinal, tenant-scoped | A relational store has no array type, so a `Vector<X>` must become a child table, and the element index — which is part of the wire value — must become a column that is part of the key, or the list cannot be represented at all. |
 | C7 | `tf_users_restriction_reason` | `key:account_id+id+position` | the wire field is a `Vector<...>`, and a list has no array type in a relational store, so the element index becomes the column `position` | the executed key is [account_id, id, position] — the identity [id] plus that ordinal, tenant-scoped | A relational store has no array type, so a `Vector<X>` must become a child table, and the element index — which is part of the wire value — must become a column that is part of the key, or the list cannot be represented at all. |
 | C7 | `tf_users_usernames` | `key:account_id+id+position` | the wire field is a `Vector<...>`, and a list has no array type in a relational store, so the element index becomes the column `position` | the executed key is [account_id, id, position] — the identity [id] plus that ordinal, tenant-scoped | A relational store has no array type, so a `Vector<X>` must become a child table, and the element index — which is part of the wire value — must become a column that is part of the key, or the list cannot be represented at all. |
 
@@ -153,9 +147,9 @@ A table the catalog does not route, and a column no TL field can be named for, a
 where nothing in this repository is checking us against Telegram. They are counted here because
 an unmeasured table is not a verified one.
 
-- mirror tables with no catalog entry and no resolver provenance: 23
-- mirror tables with no catalog entry: 221
-- columns no TL field could be attributed to: 388
+- mirror tables with no catalog entry and no resolver provenance: 27
+- mirror tables with no catalog entry: 218
+- columns no TL field could be attributed to: 386
 
 <details><summary>the unattributed columns</summary>
 
@@ -203,11 +197,11 @@ an unmeasured table is not a verified one.
 - `tf_store_media.access_hash`, `tf_store_media.file_reference`, `tf_store_media.size`, `tf_store_media.mime`, `tf_store_media.content_sha256`, `tf_store_media.indexed_at_unix`, `tf_store_objects.mode`, `tf_store_objects.size`
 - `tf_store_objects.chunks`, `tf_store_objects.metadata`, `tf_store_objects.created_at_unix`, `tf_store_objects.updated_at_unix`, `tf_themes_document.document_id`, `tf_themes_emoticon.emoticon`, `tf_themes_installs_count.installs_count`, `tf_todo_lists_title.title`
 - `tf_update_differences_date.date`, `tf_update_differences_pts.pts`, `tf_update_differences_seq.seq`, `tf_update_routing.msg_id`, `tf_update_routing_ack.acked`, `tf_update_routing_ack.acked_at`, `tf_update_routing_date.date`, `tf_update_routing_seq_start.seq_start`
-- `tf_update_state.pts`, `tf_update_state.qts`, `tf_update_state.date`, `tf_update_state.seq`, `tf_update_state.unread_count`, `tf_updates.seq`, `tf_updates_channel.channel_id`, `tf_updates_chat.chat_id`
-- `tf_updates_date.date`, `tf_updates_folder_id.folder_id`, `tf_updates_from.peer_type`, `tf_updates_from.peer_id`, `tf_updates_max_id.max_id`, `tf_updates_message.peer_type`, `tf_updates_message.message_id`, `tf_updates_messages.message_id`
-- `tf_updates_peer.peer_type`, `tf_updates_peer.peer_id`, `tf_updates_pts.pts`, `tf_updates_pts_count.pts_count`, `tf_updates_qts.qts`, `tf_updates_still_unread_count.still_unread_count`, `tf_updates_top_msg_id.top_msg_id`, `tf_updates_user.user_id`
-- `tf_users_access_hash.access_hash`, `tf_users_bot_active_users.bot_active_users`, `tf_users_bot_info_version.bot_info_version`, `tf_users_bot_inline_placeholder.bot_inline_placeholder`, `tf_users_bot_verification_icon.bot_verification_icon`, `tf_users_first_name.first_name`, `tf_users_lang_code.lang_code`, `tf_users_last_name.last_name`
-- `tf_users_phone.phone`, `tf_users_send_paid_messages_stars.send_paid_messages_stars`, `tf_users_username.username`, `tf_web_pages_url.url`
+- `tf_update_state.pts`, `tf_update_state.qts`, `tf_update_state.date`, `tf_update_state.seq`, `tf_update_state.unread_count`, `tf_updates.seq`, `tf_updates_date.date`, `tf_updates_folder_id.folder_id`
+- `tf_updates_from.peer_type`, `tf_updates_from.peer_id`, `tf_updates_max_id.max_id`, `tf_updates_message.peer_type`, `tf_updates_message.peer_id`, `tf_updates_message.message_id`, `tf_updates_messages.message_id`, `tf_updates_peer.peer_type`
+- `tf_updates_peer.peer_id`, `tf_updates_pts.pts`, `tf_updates_pts_count.pts_count`, `tf_updates_qts.qts`, `tf_updates_still_unread_count.still_unread_count`, `tf_updates_top_msg_id.top_msg_id`, `tf_users_access_hash.access_hash`, `tf_users_bot_active_users.bot_active_users`
+- `tf_users_bot_info_version.bot_info_version`, `tf_users_bot_inline_placeholder.bot_inline_placeholder`, `tf_users_bot_verification_icon.bot_verification_icon`, `tf_users_first_name.first_name`, `tf_users_lang_code.lang_code`, `tf_users_last_name.last_name`, `tf_users_phone.phone`, `tf_users_send_paid_messages_stars.send_paid_messages_stars`
+- `tf_users_username.username`, `tf_web_pages_url.url`
 
 </details>
 
@@ -219,24 +213,24 @@ one of the storage translations that is listed rather than enumerated.
 ```json fidelity-audit
 {
     "counts": {
-        "comparisons": 57,
+        "comparisons": 51,
         "COPYING-GAP": 0,
-        "STORAGE-TRANSLATION": 48,
+        "STORAGE-TRANSLATION": 41,
         "DELIBERATE": 0,
-        "UNEXPLAINED": 9,
+        "UNEXPLAINED": 10,
         "faithful": 0
     },
     "measured": {
-        "tables": 265,
-        "mirror_tables": 261,
-        "columns": 2071,
-        "foreign_keys": 468,
+        "tables": 262,
+        "mirror_tables": 258,
+        "columns": 2062,
+        "foreign_keys": 462,
         "catalog_entries": 40,
-        "resolver_tables": 476,
-        "attributed_columns": 1395,
-        "unattributed_columns": 388,
-        "tables_with_primary_key": 264
+        "resolver_tables": 469,
+        "attributed_columns": 1400,
+        "unattributed_columns": 386,
+        "tables_with_primary_key": 261
     },
-    "digest": "90f30ad0b2d6a27d5bc4a842ad53d6c764d42fd4"
+    "digest": "764bc719d713eaa5a8b9a264365adc87b43bb589"
 }
 ```

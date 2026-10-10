@@ -58,8 +58,36 @@ final class RegenerationGoldenTest extends TestCase
      *  the two relations that reached it). One table out, three numbers — and
      *  the sibling assertion that a fresh run reproduces the committed manifest
      *  is what makes this a re-pin of a REPRODUCIBLE artifact rather than a
-     *  number typed to reach green. */
-    private const COMMITTED_MANIFEST_SHA256 = '9d224887ebef2103ced33f41dea91d4570386499372c77c97b27915e1e7669ca';
+     *  number typed to reach green.
+     *
+     *  Moved 2026-10-10 (the six-table fold, `05e1488d` + `b69a7ce2`): the pin
+     *  did NOT move and the COMMITTED MANIFEST was the stale artifact — the
+     *  opposite of every previous entry above, and worth stating because the
+     *  usual reflex is to move the pin.
+     *
+     *  The pin was RIGHT. `counts` fell `mirror_tables` 264 -> 258,
+     *  `models` 264 -> 258 and `model_relations` 420 -> 408, and the committed
+     *  manifest still said 264/264/420 while the committed `Models/` tree it
+     *  describes held 258 files. The manifest had been left behind by the fold;
+     *  the tree had moved and the file claiming to describe it had not.
+     *
+     *  So the repair was to run the generator (`php bin/regenerate`), never to
+     *  hand-edit the manifest, and then to re-pin to what it wrote. Determinism
+     *  was proved BEFORE the pin moved: two independent runs into separate
+     *  `--out` dirs (`/tmp/regen-a`, `/tmp/regen-b`) produced
+     *  `a31d1062b742cf0e354c3e7755f1a4fe497f30c6c7845b238c9e72ae18cb8c71`
+     *  for BOTH, a third run into the package root produced the same value, and
+     *  `diff -r` over the whole 3390-file tree found the manifest to be the ONLY
+     *  differing file — every generated class was already byte-identical. The
+     *  pin below is therefore a measurement of a deterministic generator, not a
+     *  number chosen to make a gate go green.
+     *
+     *  A gate that had moved its pin here would have gone green while the
+     *  committed manifest continued to misdescribe the committed tree by six
+     *  models and twelve relations — and `test_committed_artifact_files_within_
+     *  bands_and_marked_generated` would not have caught it either, because a
+     *  band is a range and 258 sits inside it. */
+    private const COMMITTED_MANIFEST_SHA256 = 'a31d1062b742cf0e354c3e7755f1a4fe497f30c6c7845b238c9e72ae18cb8c71';
 
     public function test_committed_manifest_exists_and_pins_layer_227(): void
     {

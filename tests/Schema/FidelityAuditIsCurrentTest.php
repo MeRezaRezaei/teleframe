@@ -59,7 +59,12 @@ use RuntimeException;
  *     one run: a scope with no unexplained divergence exits 0, and the SAME
  *     scope with one divergence injected exits 1. Without this pair the exit
  *     code is folklore.
- *  4. THE COMMITTED REPORT IS THE TOOL'S OUTPUT — the machine block inside
+ *  4. KNOWN-TRUE FINDINGS ARE PINNED, and the two column checks are asserted to
+ *     be COMPARING rather than merely reporting — see
+ *     `test_the_known_true_findings_are_still_reported_and_the_column_checks_still_compare`,
+ *     which also records why the two `varchar`-for-numeric-id fixtures it used to
+ *     pin were investigated, dismissed, and replaced rather than deleted.
+ *  5. THE COMMITTED REPORT IS THE TOOL'S OUTPUT — the machine block inside
  *     `docs/schema/fidelity-audit.md` is compared field by field against a fresh
  *     run, and a digest over EVERY finding (including the storage translations
  *     that are not listed in full) catches a row edited by hand.
@@ -347,7 +352,8 @@ final class FidelityAuditIsCurrentTest extends TestCase
     }
 
     /**
-     * THE TWO CONFIRMED `varchar`-for-numeric-id FINDINGS MUST BE PRESENT.
+     * KNOWN-TRUE FINDINGS MUST STILL BE REPORTED, AND THE COLUMN CHECKS MUST
+     * STILL BE COMPARING SOMETHING.
      *
      * A regression gate for a near-miss that is worth recording. Repairing a
      * silently-disabled rule in `$structural()` made it fire for the first time —
@@ -361,41 +367,167 @@ final class FidelityAuditIsCurrentTest extends TestCase
      * have been reviewed, and repairing the defect that was hiding it can expose a
      * second defect underneath rather than a clean rule.
      *
-     * Both columns are `varchar(255)` where the TL says `int` / `long` — a
-     * Telegram `long` is 64 bits, so this is a truncation, not a translation.
+     * ## WHY THE TWO ORIGINAL FIXTURES ARE GONE, AND WHY THIS IS NOT A LOST FINDING
+     *
+     * This test used to pin exactly two COPYING-GAPs:
+     *
+     *   tf_stars_transactions_extended_media.id   varchar where the rule judged `int`
+     *   tf_stars_transactions_stargift.id         varchar where the rule judged `long`
+     *
+     * Both fixtures are now DISPROVEN, and they are disproven by the source of
+     * record rather than by opinion:
+     *
+     *   `schema/sources/TL_telegram_v227.tl:1936` — `starsTransaction#13659eb0 … id:string …`
+     *
+     * The `id` on `tf_stars_transactions` is `string`. BOTH of those child tables are
+     * `FK>`/Vector children of `tf_stars_transactions`, so their `id` legs hold that same
+     * opaque Telegram transaction id and are foreign-key legs into
+     * `tf_stars_transactions(id)`, which is `VARCHAR(255)` because the TL says `string`.
+     * The names `int` and `long` came from the CHILDREN'S OWN unions —
+     * `messageMediaStory#68cb6283 … id:int` and `starGift#313a9547 … id:long` — which
+     * describe a DIFFERENT field that happens to share the name. That is the name test
+     * the auditor's own header calls wrong, and it was wrong here.
+     *
+     * The retypes were investigated and DISMISSED, deliberately:
+     *
+     *   1. MySQL refuses them outright: `ALTER TABLE tf_stars_transactions_stargift
+     *      MODIFY id BIGINT NOT NULL` → `SQLSTATE[HY000] 3780` (referencing and
+     *      referenced column incompatible), because the child `id` IS a foreign key
+     *      leg. Measured on MySQL 8.4.11.
+     *   2. Where a retype would be accepted it would TRUNCATE an opaque transaction id
+     *      into an integer, across the twenty-one children of `tf_stars_transactions`
+     *      that all carry the identical inherited `id` leg. That is precisely the
+     *      infidelity this audit exists to catch, committed by the tool reporting it.
+     *   3. The arithmetic is the tell: the old rule judged NINETEEN of those
+     *      twenty-one children structural and exactly TWO unstructural, and the two it
+     *      singled out were exactly the two whose union coincidentally declares a
+     *      field named `id`. A rule separating nineteen identical cases from two on a
+     *      name is reading a coincidence.
+     *
+     * So this is a deliberate NON-ACTION, and the fixtures are replaced rather than
+     * deleted: a guard that cannot fail is the failure this test warns about. The
+     * replacements below are findings the tool reports TODAY, each verified against
+     * the TL, and — critically — one of them is on `tf_stars_transactions_extended_media`
+     * itself, so the table whose retypes were dismissed is STILL under observation, on a
+     * reason that is actually true.
+     *
+     * ## WHY PINS ALONE ARE NOT ENOUGH — MEASURED, NOT ASSUMED
+     *
+     * Each fixture below was chosen against a POISONED copy of the auditor under
+     * `/tmp` (the repo's `bin/audit-fidelity.php` is never edited for a test), because
+     * a guard that only pins findings cannot see the historical defect at all:
+     *
+     *   - `$structural()` forced to `return true` — C3/C4 `compared` collapse to 0
+     *     while `counts` stay at 51/0/41/0/10, UNCHANGED. No findings move. A
+     *     findings-only pin is blind to the exact bug this test was written for, so
+     *     the non-vacuity assertions on the two column checks below are load-bearing
+     *     and are not decoration.
+     *   - the C7 ordinal rule disabled — the pinned C7 rows SURVIVE with the same
+     *     table and subject but flip `STORAGE-TRANSLATION` → `UNEXPLAINED`, so the
+     *     verdict is pinned alongside the identity.
+     *   - `declaredDescent()` forced to always report `declared` — all three pinned C5
+     *     rows VANISH and the run exits 0. A blindness that silences a check is
+     *     exactly what must fail here.
      */
-    public function test_the_two_confirmed_numeric_ids_stored_as_varchar_are_still_reported(): void
+    public function test_the_known_true_findings_are_still_reported_and_the_column_checks_still_compare(): void
     {
         $report = $this->audit(['--format=json', '--no-write']);
 
+        // ---- 1. THE COLUMN CHECKS MUST BE COMPARING SOMETHING. -------------
+        //
+        // `COPYING-GAP` is 0 on this tree, which is a real result and not a
+        // licence to check nothing. These two counts are what a blinded C3/C4
+        // destroys silently: measured, `$structural()` returning true for every
+        // column drops both to 0 and leaves every other number in the report
+        // untouched, so the run still looks clean and still exits 1 for
+        // unrelated reasons.
+        $compared = [];
+        foreach ($report['checks'] as $check) {
+            if (($check['id'] ?? '') === 'C3' || ($check['id'] ?? '') === 'C4') {
+                $compared[$check['id']] = (int) ($check['compared'] ?? 0);
+            }
+        }
+
+        self::assertArrayHasKey('C3', $compared, 'the audit publishes no C3 comparison count, so a C3 that compared nothing is indistinguishable from a C3 that found nothing');
+        self::assertArrayHasKey('C4', $compared, 'the audit publishes no C4 comparison count, so a C4 that compared nothing is indistinguishable from a C4 that found nothing');
+
+        foreach ($compared as $id => $n) {
+            self::assertGreaterThan(
+                0,
+                $n,
+                "{$id} compared ZERO columns. This is the shape of the defect this gate was written for: "
+                    .'a rule that fires for the first time blinded C3 to every key column in the database, the '
+                    .'run still reported a clean verdict tally, and the only observable symptom was a count '
+                    .'nobody was asserting. A check that compared nothing must be unable to pass this file.',
+            );
+        }
+
+        // ---- 2. THE KNOWN-TRUE FINDINGS. -----------------------------------
+        //
+        // Each row is [check, table, subject, verdict, substring of `telegram`].
+        // The substring is part of the pin on purpose: it is what makes the pin a
+        // claim about TELEGRAM rather than a claim about a row that happens to
+        // exist, so a row that survives with drifted reasoning is still a failure.
         $wanted = [
-            'tf_stars_transactions_extended_media.id' => 'int',
-            'tf_stars_transactions_stargift.id' => 'long',
+            // C5 — the tool's OWN BLINDNESS, spoken aloud. TRUE because
+            // `storeBucket` does not exist anywhere in the v227 TL (measured: 0
+            // occurrences), so there is genuinely no TL type to read and the row
+            // honestly confesses it rather than accusing Telegram.
+            ['C5', 'tf_store_media', 'fk:tf_store_media->tf_store_buckets', 'UNEXPLAINED', 'holds NO TL type for `tf_store_buckets`'],
+
+            // C5 — read the authority, it stayed silent. TRUE because `Chat`'s five
+            // constructors declare NO field whose type nests another constructor
+            // (measured), so the catalog's `tf_channel_participants` child table is
+            // an over-decomposition no authority sanctions.
+            ['C5', 'tf_channel_participants', 'fk:tf_channel_participants->tf_channels', 'UNEXPLAINED', 'neither authority states this descent'],
+
+            // C7 — the `Vector` → `position` ordinal mapping. TRUE because
+            // `message#7600b9d3 … entities:flags.7?Vector<MessageEntity>` (TL:121) is
+            // a Vector, a relational store has no array type, and the element index
+            // is part of the wire value — so a child table keyed on `position` is
+            // correct and the row says so instead of recommending a fix.
+            ['C7', 'tf_messages_entities', 'key:account_id+peer_type+peer_id+id+position', 'STORAGE-TRANSLATION', 'the element index becomes the column `position`'],
+
+            // C7 — THE SAME TABLE whose two `id` retypes were investigated and
+            // dismissed above. It is still reported, and for a reason that is
+            // actually true: `starsTransaction#13659eb0 … extended_media:flags.9?
+            // Vector<MessageMedia>` (TL:1936) is a Vector, so the child table needs
+            // its ordinal in the key. The dismissed retypes were about the `id` leg
+            // and said nothing about this one; keeping the table pinned here is what
+            // proves the dismissal did not also silence it.
+            ['C7', 'tf_stars_transactions_extended_media', 'key:account_id+id+position', 'STORAGE-TRANSLATION', 'the element index becomes the column `position`'],
         ];
 
         $seen = [];
         foreach ($report['findings'] as $finding) {
-            if (($finding['verdict'] ?? '') !== 'COPYING-GAP' || ($finding['check'] ?? '') !== 'C3') {
-                continue;
-            }
-            $subject = (string) ($finding['subject'] ?? '');
-            if (str_starts_with($subject, 'column:')) {
-                $seen[$finding['table'].'.'.substr($subject, 7)] = (string) $finding['telegram'];
-            }
+            $seen[$finding['check'].'|'.$finding['table'].'|'.$finding['subject']] = $finding;
         }
 
-        foreach ($wanted as $column => $tlType) {
+        foreach ($wanted as [$check, $table, $subject, $verdict, $because]) {
+            $key = $check.'|'.$table.'|'.$subject;
+
             self::assertArrayHasKey(
-                $column,
+                $key,
                 $seen,
-                "{$column} is declared varchar where the TL says `{$tlType}`, and that COPYING-GAP is no "
-                    .'longer reported. A rule that fires for the first time can swallow findings as easily '
-                    .'as it can reveal them, so the known-true findings are pinned here.',
+                "{$check} no longer reports {$table} / {$subject} as {$verdict}. A rule that fires for the "
+                    .'first time can swallow findings as easily as it can reveal them, so the known-true '
+                    .'findings are pinned here — and this row is currently true: '.$because,
             );
+
+            self::assertSame(
+                $verdict,
+                (string) $seen[$key]['verdict'],
+                "{$table} / {$subject} is still reported by {$check}, but its verdict drifted to "
+                    ."'{$seen[$key]['verdict']}'. The verdict is the reader's instruction: a "
+                    .'STORAGE-TRANSLATION that reads as UNEXPLAINED (or the reverse) is the tool changing '
+                    .'its mind without saying why.',
+            );
+
             self::assertStringContainsString(
-                $tlType,
-                $seen[$column],
-                "{$column} is reported, but not against the TL type `{$tlType}` — the finding drifted",
+                $because,
+                (string) $seen[$key]['telegram'],
+                "{$table} / {$subject} is reported, but no longer against the authority that makes it true "
+                    ."— the reasoning drifted. Expected it to still read: {$because}",
             );
         }
     }
