@@ -362,5 +362,18 @@ final class CuratedDialMigratesOnMysqlTest extends MySqlTestCase
         'tf_updates_channel',
         'tf_updates_chat',
         'tf_updates_user',
+
+        // C5, audit row C5: `botInfo#4d8a0299 … description:flags.1?string` is a
+        // bare `string` on ONE constructor — no `Vector<>`, no element ordinal, so
+        // there is nothing for a child TABLE to hold.
+        // `2026_10_11_000100_fold_bot_infos_description_onto_the_bot_info_fact`
+        // folds the value onto `tf_bot_infos.description` and drops this table.
+        //
+        // NOT `tf_bot_infos_description_{photo,document}`: those are genuine
+        // `Vector<Photo>` / `Vector<Document>` nested collections and still exist
+        // after the dial — only their `*_bot_parent_fk` was re-pointed from
+        // `(account_id,id)` on this table to `(account_id,id)` on `tf_bot_infos`.
+        // Listing them here would delete two tables the schema still calls for.
+        'tf_bot_infos_description',
     ];
 }

@@ -203,6 +203,7 @@
     "tests/Schema/Mirror/MessagesUnionTest.php",
     "tests/Schema/Mirror/TfChannelParticipantsFamilyForeignKeyTest.php",
     "tests/Schema/Mirror/TfDialogFiltersIdWidenTest.php",
+    "tests/Schema/Mirror/TfTodoListsTitleTextRequiredTest.php",
     "tests/Schema/ModelGeneratorTest.php",
     "tests/Schema/NamingTest.php",
     "tests/Schema/PeerIdToolTest.php",

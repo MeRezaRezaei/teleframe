@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Tests\Console;
 
 use Illuminate\Database\Capsule\Manager as Capsule;
+use Illuminate\Database\Connection;
+use Illuminate\Support\Facades\Facade;
 use MeRezaRezaei\Teleframe\Backfill\MemoryCursorStore;
 use MeRezaRezaei\Teleframe\Core\Services\UserAccountScope;
 use MeRezaRezaei\Teleframe\Laravel\Console\BackfillCommand;
@@ -68,6 +70,20 @@ final class MirrorResultSyncPlacesRowTest extends IngestTestCase
     /** The shipped bots DDL — the only migration this suite's capsule runs. */
     private const BOTS_MIGRATION = __DIR__.'/../../src/Laravel/Migrations/2026_09_14_200041_create_tf_bots_tables.php';
 
+    /**
+     * The fold that drops `tf_bot_infos_description` and adds `tf_bot_infos.description`.
+     *
+     * 🔴 THIS SUITE MUST EXECUTE IT, and not 200041 alone. With the bots DDL alone
+     * this capsule still carried `tf_bot_infos_description` and no
+     * `tf_bot_infos.description` column — a table the shipped dial DROPS. Reading
+     * `value('description')` off a parent with no such column returns the LITERAL
+     * STRING `'description'` on SQLite rather than raising (MEASURED), so an
+     * assertion re-pointed at the parent without this migration is one that can
+     * never fail. Running the fold keeps the schema the shipped end-state and keeps
+     * the assertion load-bearing.
+     */
+    private const FOLD = __DIR__.'/../../src/Laravel/Migrations/2026_10_11_000100_fold_bot_infos_description_onto_the_bot_info_fact.php';
+
     private const ACCOUNT = 7;
 
     private const BOT = 424242;
@@ -111,11 +127,11 @@ final class MirrorResultSyncPlacesRowTest extends IngestTestCase
         // `db` — which is what makes the command's `DB::connection()` resolve
         // to a database whose schema came from the migration file rather than
         // from this file.
-        $this->capsule = ShippedStoreSchema::capsuleFor(self::BOTS_MIGRATION);
+        $this->capsule = ShippedStoreSchema::capsuleFor(self::BOTS_MIGRATION, self::FOLD);
         ShippedStoreSchema::restoreFacadeApplication($this->app);
         $this->app->instance('db', $this->capsule->getDatabaseManager());
         $this->app['config']->set('database.default', 'default');
-        \Illuminate\Support\Facades\Facade::clearResolvedInstances();
+        Facade::clearResolvedInstances();
     }
 
     /**
@@ -154,8 +170,8 @@ final class MirrorResultSyncPlacesRowTest extends IngestTestCase
         );
         self::assertSame(
             'does things, loudly',
-            (string) $db->table('tf_bot_infos_description')->where('account_id', self::ACCOUNT)->value('description'),
-            'the 1:1 child fact reached its shipped table',
+            (string) $db->table('tf_bot_infos')->where('account_id', self::ACCOUNT)->value('description'),
+            'the description fact reached its folded column on the parent row',
         );
         self::assertSame(
             'start',
@@ -230,7 +246,7 @@ final class MirrorResultSyncPlacesRowTest extends IngestTestCase
         return $scope;
     }
 
-    private function db(): \Illuminate\Database\Connection
+    private function db(): Connection
     {
         return $this->capsule->getConnection();
     }

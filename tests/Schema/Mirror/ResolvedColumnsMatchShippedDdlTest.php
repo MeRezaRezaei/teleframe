@@ -150,6 +150,24 @@ final class ResolvedColumnsMatchShippedDdlTest extends TestCase
      * as columns on `tf_updates` and drops those four child tables, which is a
      * migration and therefore outside the mirror side's reach.
      *
+     * MOVE 3 (79 -> 80 -> 79, measured 2026-10-11): this count briefly went to
+     * 80 and is back at 79, and the round trip is the record worth keeping.
+     *
+     * `2026_10_11_000100_fold_bot_infos_description_onto_the_bot_info_fact.php`
+     * folded `tf_bot_infos_description` onto `tf_bot_infos.description`. While
+     * `mirror-catalog.json` still listed `["description","TEXT NOT NULL"]` in
+     * `tf_bot_infos.children`, the resolver kept synthesizing the dropped child
+     * table and kept emitting `description` as THAT CHILD's column — so the
+     * column showed up here as DDL-only, AND `MirrorFactWriter` raised
+     * "no such table: tf_bot_infos_description" on every `botInfo` ingest. A
+     * green count would have hidden a production break, which is exactly what
+     * this constant exists to make visible.
+     *
+     * The catalog now declares `description` in `tf_bot_infos.base`, so the
+     * resolver emits it as a PARENT column and the DDL-only set is 79 again.
+     * The count returning to its original value is the evidence the fold is
+     * complete rather than merely recorded.
+     *
      * @var list<string>
      */
     private const DDL_ONLY_COLUMNS = [
@@ -454,6 +472,18 @@ final class ResolvedColumnsMatchShippedDdlTest extends TestCase
         // out of the graph. Same shape as the deletion above — the reachable count
         // falls by exactly one for exactly one table, and the root count does not
         // move, because the table that left was a child.
+        // MOVE 4, 2026-10-11: 228 -> 227, measured. One deliberate removal moves
+        // one count by exactly one, and this removal is deliberate:
+        // `2026_10_11_000100_fold_bot_infos_description_onto_the_bot_info_fact.php`
+        // dropped `tf_bot_infos_description` and moved its value onto
+        // `tf_bot_infos.description`, which `mirror-catalog.json` now declares in
+        // `tf_bot_infos.base`. `tf_bot_infos_description` was a CHILD, so — exactly
+        // as with the saved-star-gifts deletion above — the ROOT count does not
+        // move and only the reachable count does. The two genuine unions it wrongly
+        // parented, `tf_bot_infos_description_photo` and `_document`, are NOT in
+        // this removal: they are re-parented onto `tf_bot_infos` and remain
+        // write-reachable, so 227 is 228 minus one table, not minus three.
+        //
         // MEASURED 2026-10-09, not bumped: 40 roots / 228 write-reachable tables.
         // See this method's docblock for the four added roots (every one of them
         // a table the dial already shipped, and a blind parent to the audit
@@ -463,7 +493,7 @@ final class ResolvedColumnsMatchShippedDdlTest extends TestCase
         // honest move here: one deliberate removal moves one count by exactly
         // one, and a root count only moves when the graph's top level does.
         self::assertSame(40, $roots, 'the mirror catalog\'s top-level table count changed — re-measure the set');
-        self::assertSame(228, count($tables), 'the write-reachable table count changed — re-measure the set');
+        self::assertSame(227, count($tables), 'the write-reachable table count changed — re-measure the set');
     }
 
     // ── the reachable set ───────────────────────────────────────────────────

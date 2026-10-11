@@ -21,9 +21,8 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TfMirrorModel;
  */
 final class TfBotInfo extends TfMirrorModel
 {
-    use PinsDeclaredForeignKeyLegs;
-
     use AccountScoped;
+    use PinsDeclaredForeignKeyLegs;
 
     protected $table = 'tf_bot_infos';
 
@@ -35,6 +34,7 @@ final class TfBotInfo extends TfMirrorModel
         'account_id' => 'int',
         'id' => 'int',
         'has_preview_medias' => 'bool',
+        'description' => 'string',
     ];
 
     public function userId(): HasOne
@@ -42,11 +42,18 @@ final class TfBotInfo extends TfMirrorModel
         return $this->hasOne(TfBotInfoUserId::class, 'id', 'id');
     }
 
-    public function description(): HasOne
-    {
-        return $this->hasOne(TfBotInfoDescription::class, 'id', 'id');
-    }
-
+    /**
+     * `description` is a COLUMN here, not a child relation.
+     *
+     * `botInfo#4d8a0299` declares `description:flags.1?string` — a plain
+     * `string` scalar (`schema/sources/TL_telegram_v227.tl:697`). It was a
+     * `hasOne` to a one-row-per-bot child table until
+     * `2026_10_11_000100_fold_bot_infos_description_onto_the_bot_info_fact.php`
+     * folded that fabricated scalar table onto this fact row. The value is now
+     * read as `$botInfo->description`.
+     *
+     * @property string $description
+     */
     public function descriptionPhoto(): HasOne
     {
         return $this->hasOne(TfBotInfoDescriptionPhoto::class, 'id', 'id');

@@ -106,8 +106,27 @@ final class TfBotFamilyFkOnMysqlTest extends MySqlTestCase
      * constrains all 19. Asserted as a COUNT read back from this engine, because
      * "the migration ran" and "the migration did its work" are different claims
      * and only the count separates them.
+     *
+     * MOVE, measured 2026-10-11: 19 -> 18, and the engine is the authority for
+     * the new figure — re-read from `information_schema` + `MirrorRelationPlan`
+     * on a freshly migrated database, not reasoned from the migration.
+     *
+     * ONE table left the family and TWO relations changed shape, which is why
+     * the net is minus one and not minus three:
+     *   - `2026_10_11_000100_fold_bot_infos_description_onto_the_bot_info_fact.php`
+     *     dropped `tf_bot_infos_description` (a `flags.1?string` scalar on
+     *     `botInfo`, so a fabricated table), removing the relation
+     *     `tf_bot_infos_description -> tf_bot_infos`.        (-1)
+     *   - `tf_bot_infos_description_photo` and `tf_bot_infos_description_document`
+     *     were RE-PARENTED from that fabricated table onto `tf_bot_infos`, which
+     *     is where `mirror-catalog.json` declared them all along. They stay in
+     *     the family, so the count does not move for them.               (+0)
+     *
+     * The two unions are still constrained — the count proves the family shrank,
+     * not that it lost coverage, and `EveryFkableRelationHasAConstraintTest`
+     * independently refuses any single-parent relation with no constraint.
      */
-    private const MEASURED_CONSTRAINED = 19;
+    private const MEASURED_CONSTRAINED = 18;
 
     // ------------------------------------------------------------------
     // the two proofs

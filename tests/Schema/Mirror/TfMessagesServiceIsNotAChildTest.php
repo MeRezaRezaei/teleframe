@@ -200,16 +200,36 @@ final class TfMessagesServiceIsNotAChildTest extends RelationConstraintTestCase
         // storage translation and still exists — it is the one child of this family the
         // fold deliberately leaves alone.
         //
+        // 🔴 LOWERED 199 -> 198, 2026-10-11, by the BOT-INFO DESCRIPTION FOLD. Same
+        // shape as every move above it: ONE false edge, re-measured, never
+        // decremented to taste. The assertion failed and printed the real figure:
+        //
+        //     Failed asserting that 198 is equal to 199 or is greater than 199.
+        //
+        // `2026_10_11_000100_fold_bot_infos_description_onto_the_bot_info_fact.php`
+        // retires `tf_bot_infos_description` with one `Schema::dropIfExists('literal')`
+        // call, removing exactly one edge — `tf_bot_infos_description -> tf_bot_infos`.
+        // It is a false edge for a measured reason: `botInfo` declares
+        // `description:flags.1?string` (`schema/sources/TL_telegram_v227.tl:697`), a
+        // plain `string` scalar, so the wire nests nothing there and a child TABLE
+        // asserting an object is over-decomposition — audit row C5.
+        //
+        // WHY THE COUNT FELL BY ONE AND NOT THREE. The same migration re-parented
+        // `tf_bot_infos_description_{photo,document}` from that fabricated table onto
+        // `tf_bot_infos`. Both are still single-parent relations — they were before
+        // and they are now — so the population is unchanged for them, and only the
+        // dropped parent leaves it. 198 is 199 minus ONE table, not minus three.
+        //
         // `assertGreaterThanOrEqual`, not `assertGreaterThan`: the floor is "must not
-        // fall BELOW 199", and the measured value IS 199, so a strict `>` would fail on
+        // fall BELOW 198", and the measured value IS 198, so a strict `>` would fail on
         // exactly the value the fold legitimately produced.
         self::assertGreaterThanOrEqual(
-            199,
+            198,
             $counts['singleParent'],
             'the singleParent population collapsed to '.$counts['singleParent'].' relations, which makes '
             .'every assertion in this file pass for the wrong reason. A correct correction removes the ONE '
             .'false edge per folded scalar — MEASURED 207 before, 206 after, 203 after the participant fold, '
-            .'199 after the update fold — not the population.',
+            .'199 after the update fold, 198 after the bot-info description fold — not the population.',
         );
 
         // 🔴 206 -> 203 is the 2026-10-08 CHANNEL-PARTICIPANT FOLD, and this gate
@@ -241,10 +261,19 @@ final class TfMessagesServiceIsNotAChildTest extends RelationConstraintTestCase
         // 🔴 203 -> 200 is the 2026-10-10 UPDATE FOLD, and it is the fold that fired that
         // floor. Same shape as the participant fold above it: three scalar-as-child
         // fabrications on the `Update` fact, each retired by a literal `dropIfExists`.
+        //
+        // 🔴 200 -> 199 is the 2026-10-11 BOT-INFO DESCRIPTION FOLD, and it is ONE edge,
+        // not three, for the reason the floor above now spells out: dropping
+        // `tf_bot_infos_description` removes the edge `tf_bot_infos_description ->
+        // tf_bot_infos`, while `tf_bot_infos_description_{photo,document}` were only
+        // RE-PARENTED onto `tf_bot_infos` and remain derived relations. Re-measured —
+        // the assertion printed the real figure: "Failed asserting that 200 is identical
+        // to 199". The `sibling` population is unchanged at 1, so the total moves by
+        // exactly the singleParent delta.
         self::assertSame(
             $counts['singleParent'] + $counts['sibling'],
-            200,
-            'the derived and refused populations no longer add up to the 200 relations this tree derives. '
+            199,
+            'the derived and refused populations no longer add up to the 199 relations this tree derives. '
             .'207 -> 206 is the C5 fold: `tf_saved_star_gifts_gift_num` was a 1:1 child of '
             .'`tf_saved_star_gifts_gift` and the fold retired both the table and its edge, which is '
             .'exactly the fabrication the audit row C5 named. 206 -> 203 is the participant fold: '

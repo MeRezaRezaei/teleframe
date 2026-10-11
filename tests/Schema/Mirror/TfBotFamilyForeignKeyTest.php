@@ -143,18 +143,28 @@ final class TfBotFamilyForeignKeyTest extends RelationConstraintTestCase
      *       --filter test_every_single_parent_relation_has_a_real_constraint \
      *       tests/Schema/Mirror/EveryFkableRelationHasAConstraintTest.php 2>&1 \
      *       | grep -oE "tf_[a-z0-9_]+\([^)]*\) → tf_[a-z0-9_]+" | sort -u \
-     *       | grep -E "→ tf_bot_infos(_description)?$|→ tf_bot_inline_results$|→ tf_bot_apps$|→ tf_attach_menu_bots$" \
+     *       | grep -E "→ tf_bot_infos$|→ tf_bot_inline_results$|→ tf_bot_apps$|→ tf_attach_menu_bots$" \
      *       | wc -l
-     *     → 19
+     *     → 18
      *
      * and independently, from the built schema rather than the gate's RED list:
-     * 23 family tables, of which 5 are parents, so 23 − 5 + 1 = 19 children.
+     * 22 family tables, of which 5 are parents, so 22 − 5 + 1 = 18 children.
      *
      * Both numbers are pinned so that discovery cannot silently change length in
      * either direction. If a family gains or loses a table, re-measure and bump
      * BOTH here and in the migration — never edit a count to reach a green run.
+     *
+     * MOVE, measured 2026-10-11: 19 -> 18, from
+     * `2026_10_11_000100_fold_bot_infos_description_onto_the_bot_info_fact.php`.
+     * `tf_bot_infos_description` was a fabricated table for `botInfo`'s
+     * `description:flags.1?string` scalar; dropping it takes the family from 23
+     * tables to 22 and the relation count from 19 to 18. The RED-list grep above
+     * lost its `tf_bot_infos(_description)?` alternative on purpose: after the
+     * fold nothing ends in `→ tf_bot_infos_description`, because
+     * `tf_bot_infos_description_{photo,document}` were re-parented onto
+     * `tf_bot_infos` — which is where the catalog declared them all along.
      */
-    private const MEASURED_RELATIONS = 19;
+    private const MEASURED_RELATIONS = 18;
 
     /**
      * `MEASURED_RELATIONS − REFUSED`.
@@ -165,7 +175,7 @@ final class TfBotFamilyForeignKeyTest extends RelationConstraintTestCase
      * docblock — so nothing is declined. See PROOF 4, which is where that
      * measurement is proved from the built schema instead.
      */
-    private const MEASURED_CONSTRAINED = 19;
+    private const MEASURED_CONSTRAINED = 18;
 
     /** A `telegram_accounts.user_id` this file plants, so the tenant FK cannot refuse. */
     private const TENANT = 1724372757;

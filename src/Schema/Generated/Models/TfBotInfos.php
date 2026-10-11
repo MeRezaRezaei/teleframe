@@ -17,7 +17,7 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TfMirrorModel;
  * transcribed and not inferred from names — see ModelGenerator. A relation
  * appears here only where the engine DECLARES a foreign key.
  *
- * Relations declared on this table: 7.
+ * Relations declared on this table: 8.
  */
 final class TfBotInfos extends TfMirrorModel
 {
@@ -51,6 +51,7 @@ final class TfBotInfos extends TfMirrorModel
         'account_id' => 'int',
         'id' => 'int',
         'has_preview_medias' => 'boolean',
+        'description' => 'string',
     ];
 
     /** Declared foreign key (1:N): `tf_bot_infos_app_settings`(account_id, id) -> `tf_bot_infos`(account_id, id), ON DELETE CASCADE. Keyed on `id` = `id`; the `account_id` leg is enforced by AccountScope and the full constraint by the database. */
@@ -65,10 +66,16 @@ final class TfBotInfos extends TfMirrorModel
         return $this->hasMany(TfBotInfosCommands::class, 'id', 'id');
     }
 
-    /** Declared foreign key (1:N): `tf_bot_infos_description`(account_id, id) -> `tf_bot_infos`(account_id, id), ON DELETE CASCADE. Keyed on `id` = `id`; the `account_id` leg is enforced by AccountScope and the full constraint by the database. */
-    public function botInfosDescription(): HasMany
+    /** Declared foreign key (1:N): `tf_bot_infos_description_document`(account_id, id) -> `tf_bot_infos`(account_id, id), ON DELETE CASCADE. Keyed on `id` = `id`; the `account_id` leg is enforced by AccountScope and the full constraint by the database. */
+    public function botInfosDescriptionDocument(): HasMany
     {
-        return $this->hasMany(TfBotInfosDescription::class, 'id', 'id');
+        return $this->hasMany(TfBotInfosDescriptionDocument::class, 'id', 'id');
+    }
+
+    /** Declared foreign key (1:N): `tf_bot_infos_description_photo`(account_id, id) -> `tf_bot_infos`(account_id, id), ON DELETE CASCADE. Keyed on `id` = `id`; the `account_id` leg is enforced by AccountScope and the full constraint by the database. */
+    public function botInfosDescriptionPhoto(): HasMany
+    {
+        return $this->hasMany(TfBotInfosDescriptionPhoto::class, 'id', 'id');
     }
 
     /** Declared foreign key (1:N): `tf_bot_infos_menu_button`(account_id, id) -> `tf_bot_infos`(account_id, id), ON DELETE CASCADE. Keyed on `id` = `id`; the `account_id` leg is enforced by AccountScope and the full constraint by the database. */

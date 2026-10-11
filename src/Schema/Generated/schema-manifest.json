@@ -10,9 +10,9 @@
         "validators": 1,
         "requests": 1,
         "events": 1,
-        "models": 264,
-        "model_relations": 420,
-        "mirror_tables": 264
+        "models": 258,
+        "model_relations": 408,
+        "mirror_tables": 258
     },
     "tables": [],
     "fk_count": 0,
@@ -46,7 +46,7 @@
             "computed": "393b120f"
         }
     },
-    "hash": "74810854b20e3b74bbd9f8f11daeceb239d8fad1635957919053bd7e66b0eea8",
+    "hash": "00f0e060417dff896b4e34bbfb433731cfbb1c63f8c35d7071cfafcfdc85d374",
     "sources": [
         "TL_mtproto_v1.tl",
         "TL_secret.tl",

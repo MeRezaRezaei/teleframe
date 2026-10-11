@@ -59,9 +59,9 @@ final class TfBotInfosDescriptionDocument extends TfMirrorModel
         'dc_id' => 'int',
     ];
 
-    /** Declared foreign key: `tf_bot_infos_description_document`(account_id, id) -> `tf_bot_infos_description`(account_id, id). Keyed on `id` = `id`; the `account_id` leg is enforced by AccountScope and the full constraint by the database. */
-    public function botInfosDescription(): BelongsTo
+    /** Declared foreign key: `tf_bot_infos_description_document`(account_id, id) -> `tf_bot_infos`(account_id, id). Keyed on `id` = `id`; the `account_id` leg is enforced by AccountScope and the full constraint by the database. */
+    public function botInfos(): BelongsTo
     {
-        return $this->belongsTo(TfBotInfosDescription::class, 'id', 'id');
+        return $this->belongsTo(TfBotInfos::class, 'id', 'id');
     }
 }

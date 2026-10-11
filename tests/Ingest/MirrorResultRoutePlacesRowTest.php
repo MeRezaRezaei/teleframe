@@ -64,6 +64,21 @@ final class MirrorResultRoutePlacesRowTest extends TestCase
     /** Bots migration — the shipped tf_bot_infos DDL and its child tables. */
     private const MIGRATION = __DIR__.'/../../src/Laravel/Migrations/2026_09_14_200041_create_tf_bots_tables.php';
 
+    /**
+     * The fold that drops `tf_bot_infos_description` and adds `tf_bot_infos.description`.
+     *
+     * 🔴 THIS SUITE MUST EXECUTE IT, and not 200041 alone. The schema a test builds
+     * is the schema its assertions describe: with 200041 alone this suite still had
+     * `tf_bot_infos_description` and no `tf_bot_infos.description` column, which is a
+     * table the shipped dial DROPS. Reading `value('description')` off a parent that
+     * has no such column then returns the LITERAL STRING `'description'` on SQLite
+     * rather than raising — MEASURED, and it turns a re-pointed assertion into one that
+     * can never fail. That is worse than a red test: it is a green one that proves
+     * nothing. Running the fold keeps the schema the shipped end-state and keeps the
+     * assertion load-bearing.
+     */
+    private const FOLD = __DIR__.'/../../src/Laravel/Migrations/2026_10_11_000100_fold_bot_infos_description_onto_the_bot_info_fact.php';
+
     private const TL = __DIR__.'/../../schema/sources/TL_telegram_v227.tl';
 
     private const CATALOG = __DIR__.'/../../src/Schema/schema/mirror-catalog.json';
@@ -102,7 +117,7 @@ final class MirrorResultRoutePlacesRowTest extends TestCase
         // BEFORE — the catalog cannot say a result-only table is filled from
         // anywhere, so the walker finds nothing and the row never places. This
         // is the state the tree shipped: correct DDL, correct model, no data.
-        $preFix = ShippedStoreSchema::capsuleFor(self::MIGRATION)->getConnection();
+        $preFix = ShippedStoreSchema::capsuleFor(self::MIGRATION, self::FOLD)->getConnection();
         $before = $this->route($this->catalogWithoutResultSources())->ingest(
             $preFix,
             self::ACCOUNT,
@@ -116,7 +131,7 @@ final class MirrorResultRoutePlacesRowTest extends TestCase
         self::assertSame(0, $before['inserted']);
 
         // AFTER — the shipped catalog, driven through the RPC-result route.
-        $db = ShippedStoreSchema::capsuleFor(self::MIGRATION)->getConnection();
+        $db = ShippedStoreSchema::capsuleFor(self::MIGRATION, self::FOLD)->getConnection();
         $after = $this->route($this->shippedCatalog())->ingest(
             $db,
             self::ACCOUNT,
@@ -138,8 +153,8 @@ final class MirrorResultRoutePlacesRowTest extends TestCase
         );
         self::assertSame(
             'does things, loudly',
-            $db->table('tf_bot_infos_description')->where('account_id', self::ACCOUNT)->value('description'),
-            'the child text must be the real payload text',
+            $db->table('tf_bot_infos')->where('account_id', self::ACCOUNT)->value('description'),
+            'the description text must be the real payload text, on the folded parent column',
         );
         self::assertSame(
             'https://example.test/privacy',
@@ -156,7 +171,7 @@ final class MirrorResultRoutePlacesRowTest extends TestCase
      */
     public function test_a_vector_carrier_result_places_one_row_per_bot_info(): void
     {
-        $db = ShippedStoreSchema::capsuleFor(self::MIGRATION)->getConnection();
+        $db = ShippedStoreSchema::capsuleFor(self::MIGRATION, self::FOLD)->getConnection();
 
         $this->route($this->shippedCatalog())->ingest($db, self::ACCOUNT, [
             '_' => 'channelFull',
@@ -245,7 +260,7 @@ final class MirrorResultRoutePlacesRowTest extends TestCase
      */
     public function test_a_result_carrying_no_declared_fact_writes_nothing(): void
     {
-        $db = ShippedStoreSchema::capsuleFor(self::MIGRATION)->getConnection();
+        $db = ShippedStoreSchema::capsuleFor(self::MIGRATION, self::FOLD)->getConnection();
 
         $result = $this->route($this->shippedCatalog())->ingest($db, self::ACCOUNT, [
             '_' => 'messages.affectedMessages',

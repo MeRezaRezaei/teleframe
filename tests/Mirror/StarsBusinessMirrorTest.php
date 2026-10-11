@@ -75,7 +75,6 @@ final class StarsBusinessMirrorTest extends TestbenchTestCase
         'tf_bot_apps_document',
         'tf_bot_infos',
         'tf_bot_infos_user_id',
-        'tf_bot_infos_description',
         'tf_bot_infos_description_photo',
         'tf_bot_infos_description_document',
         'tf_bot_infos_commands',
@@ -131,6 +130,26 @@ final class StarsBusinessMirrorTest extends TestbenchTestCase
 
         foreach (glob(dirname(__DIR__, 2).'/src/Laravel/Migrations/2026_09_14_2000*.php') ?: [] as $file) {
             copy($file, $out.'/'.basename($file));
+        }
+
+        // 🔴 THE FOLD MUST TRAVEL WITH THE CREATION MIGRATIONS, and not be left
+        // out as "a later migration". `2026_09_14_200041` CREATES
+        // `tf_bot_infos_description` and ships `tf_bot_infos` WITHOUT a
+        // `description` column; `2026_10_11_000100` drops the first and adds the
+        // second. Copying only the 2000* glob therefore builds a schema the
+        // shipped dial no longer has — and this suite's assertions are about
+        // shipped tables, so it must run to the shipped END STATE, which is the
+        // whole point of the `STARS_BUSINESS_TABLES` list it checks.
+        //
+        // `artisan migrate` orders by filename, so 2026_10_11 runs after
+        // 2026_09_14 with no further work. Its `reparentChildren()` is a no-op on
+        // this subset: the `{child}_bot_parent_fk` constraints it moves are added
+        // by `2026_10_04_000850`, which this subset does not run, so
+        // `declaredConstraint()` finds nothing to re-point — and the drop still
+        // proceeds, which is the correct result for a schema that never had them.
+        $fold = dirname(__DIR__, 2).'/src/Laravel/Migrations/2026_10_11_000100_fold_bot_infos_description_onto_the_bot_info_fact.php';
+        if (is_file($fold)) {
+            copy($fold, $out.'/'.basename($fold));
         }
 
         try {
@@ -407,14 +426,17 @@ final class StarsBusinessMirrorTest extends TestbenchTestCase
     {
         $this->migrateStarsBusiness();
 
+        // `description` is a COLUMN on `tf_bot_infos` since the
+        // 2026_10_11_000100 fold, not a `hasOne` child — so it is written here in
+        // the parent's own `create()`, alongside the other parent facts.
         $info = TfBotInfo::create([
             'account_id' => 42,
             'id' => 5000,
             'has_preview_medias' => true,
+            'description' => 'I am a bot',
         ]);
 
         $info->userId()->create([...$info->childKey(), 'user_id' => 5000]);
-        $info->description()->create([...$info->childKey(), 'description' => 'I am a bot']);
 
         $info->commands()->create([...$info->childKey(), 'position' => 0, 'command' => 'start', 'description' => 'Begin']);
         $info->commands()->create([...$info->childKey(), 'position' => 1, 'command' => 'help', 'description' => 'Assist']);
@@ -437,7 +459,7 @@ final class StarsBusinessMirrorTest extends TestbenchTestCase
 
         $stored = TfBotInfo::forAccount(42)->sole();
         self::assertSame(5000, (int) $stored->id);
-        self::assertSame('I am a bot', $stored->description->description);
+        self::assertSame('I am a bot', $stored->description);
         self::assertSame(2, $stored->commands()->count());
         self::assertSame('start', $stored->commands()->orderBy('position')->first()->command);
         self::assertSame('botMenuButton', $stored->menuButton->getAttribute('constructor'));
