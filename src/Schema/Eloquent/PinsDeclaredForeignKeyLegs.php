@@ -143,16 +143,51 @@ trait PinsDeclaredForeignKeyLegs
     private const TENANT_KEY = 'user_id';
 
     /**
-     * Declared foreign keys per "connection|child|parent|column", memoised.
+     * Declared foreign keys per CONNECTION INSTANCE, memoised for the process.
      *
      * Schema introspection is a round trip per relation and relations are built
-     * in loops. Keyed by CONNECTION as well as table, so a test that swaps
-     * connections — this suite runs several sqlite databases in one process —
-     * cannot read a previous database's constraints.
+     * in loops.
      *
-     * @var array<string, list<array{columns: list<string>, foreign_columns: list<string>}>>
+     * ## WHY THIS IS A `WeakMap` AND NOT A STRING-KEYED ARRAY
+     *
+     * This used to be `array<string, …>` keyed by
+     * `$connection->getName().'|'.$childTable.'|'.$parentTable.'|'.$foreignKeyColumn`,
+     * on the stated reasoning that naming the connection was enough to stop one
+     * database's constraints being read for another's. It is not, and the failure
+     * it caused is the one this comment exists to prevent.
+     *
+     * A connection NAME is a label, not an identity, and this repo proves it:
+     * `tests/Schema/Mirror/MessageMirrorTest.php:23` and
+     * `tests/Ingest/Concerns/RunsMigrations.php:43` BOTH register a connection
+     * called `ingest`, both sqlite, both `:memory:` — and they migrate DIFFERENT
+     * schemas. Testbench builds a fresh `Connection` per test, so two databases in
+     * one process genuinely shared one cache key. The first to be introspected
+     * filled that key, and every later database read the first one's answer: a
+     * schema with no declared keys yielded `[]`, which silently pins NO legs and
+     * re-opens the cross-tenant leak this trait exists to close.
+     *
+     * The memo is keyed by the `Connection` OBJECT, weakly: `WeakMap` means the
+     * entry dies with the connection that produced it, so a per-test in-memory
+     * database cannot outlive itself in the cache. `$connection->getName()` is
+     * still carried INSIDE each key, purely so a debug dump names the connection;
+     * it no longer identifies anything.
+     *
+     * @var \WeakMap<object, array<string, list<array{columns: list<string>, foreign_columns: list<string>}>>>
      */
-    private static array $declaredKeyLegs = [];
+    private static ?\WeakMap $declaredKeyLegs = null;
+
+    /**
+     * The memo for `$connection`, created on first use.
+     *
+     * A static property cannot hold a `WeakMap` literal, so it is initialised here
+     * rather than inline.
+     *
+     * @return \WeakMap<object, array<string, list<array{columns: list<string>, foreign_columns: list<string>}>>>
+     */
+    private static function declaredKeyLegsMemo(): \WeakMap
+    {
+        return self::$declaredKeyLegs ??= new \WeakMap;
+    }
 
     /**
      * Whether Eloquent is currently ADDING constraints.
@@ -185,10 +220,14 @@ trait PinsDeclaredForeignKeyLegs
     private static function declaredKeyLegs(string $childTable, string $parentTable, string $foreignKeyColumn): array
     {
         $connection = Schema::getConnection();
+        $memo = self::declaredKeyLegsMemo();
+
+        /** @var array<string, list<array{columns: list<string>, foreign_columns: list<string>}>> $byKey */
+        $byKey = $memo[$connection] ?? [];
         $cacheKey = $connection->getName().'|'.$childTable.'|'.$parentTable.'|'.$foreignKeyColumn;
 
-        if (isset(self::$declaredKeyLegs[$cacheKey])) {
-            return self::$declaredKeyLegs[$cacheKey];
+        if (array_key_exists($cacheKey, $byKey)) {
+            return $byKey[$cacheKey];
         }
 
         $legs = [];
@@ -200,7 +239,13 @@ trait PinsDeclaredForeignKeyLegs
             // has a model whose table is still being migrated. Returning nothing
             // leaves the relation exactly as Eloquent built it, which is the
             // honest answer: there is no constraint to mirror.
-            return self::$declaredKeyLegs[$cacheKey] = [];
+            //
+            // NOT MEMOISED, deliberately: "the table is not there" is the one
+            // answer here expected to become FALSE later in the same process — a
+            // migration runs, the table appears, and the answer must change with
+            // it. Caching it is what turned a transient absence into a permanent
+            // wrong-row leak (see {@see self::$declaredKeyLegs}).
+            return [];
         }
 
         foreach ($foreignKeys as $foreignKey) {
@@ -220,7 +265,10 @@ trait PinsDeclaredForeignKeyLegs
             $legs[] = ['columns' => $columns, 'foreign_columns' => $foreignColumns];
         }
 
-        return self::$declaredKeyLegs[$cacheKey] = $legs;
+        $byKey[$cacheKey] = $legs;
+        $memo[$connection] = $byKey;
+
+        return $legs;
     }
 
     /**
