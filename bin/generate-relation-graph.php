@@ -204,6 +204,8 @@ foreach ($tables as $table) {
  * @param  array<string, string>  $polymorphicBase  table => the `{base}` of its first `{base}_type` pair
  * @return array{parent: ?string, join: list<string>, cardinality: string, link: string}
  */
+const TENANT_PARENT = 'telegram_accounts';
+
 function relationFor(
     string $table,
     array $foreignKeys,
@@ -218,7 +220,27 @@ function relationFor(
     ));
 
     if ($subjectForeignKeys !== []) {
-        $fk = $subjectForeignKeys[0];
+        // DETERMINISTIC TIE-BREAK. `$subjectForeignKeys[0]` was whatever
+        // `PRAGMA foreign_key_list` happened to return first, and SQLite
+        // assigns `foreign_key_list.id` in REVERSE declaration order — so the
+        // published parent was a function of migration declaration order
+        // rather than of the schema. Demonstrated: two trees differing only by
+        // an unrelated column-widening migration published DIFFERENT parents
+        // for the same table (`tf_documents_thumbs` -> `telegram_accounts` with
+        // 60 migrations, -> `tf_documents` with 61). An artefact that moves
+        // when an unrelated file lands is not a measurement.
+        //
+        // Every tenant-bearing table declares `account_id ->
+        // telegram_accounts`, so that constraint is the TENANT leg and never the
+        // structural parent edge; 202 tables declare more than one outbound
+        // constraint and on 43 of them the tenant leg won the slot. Prefer any
+        // other leg, and fall back to the tenant leg for the tables whose ONLY
+        // constraint is that one — there it genuinely is the parent.
+        $structural = array_values(array_filter(
+            $subjectForeignKeys,
+            static fn (array $fk): bool => $fk['table'] !== TENANT_PARENT,
+        ));
+        $fk = $structural[0] ?? $subjectForeignKeys[0];
         $one = count($primaryKey[$table]) === count($fk['from'])
             && array_diff($primaryKey[$table], $fk['from']) === [];
 

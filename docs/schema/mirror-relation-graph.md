@@ -40,7 +40,7 @@ no Telegram call was made. A real schema may have drifted in either direction.
 | tables that are children of no other table (`root`) | 4 |
 | relations by link kind | fk 257 · soft 0 · root 4 |
 | **single-parent relations that are FK-able but carry NO constraint** | **0** |
-| relations by cardinality | 1:1 144 · 1:N 113 |
+| relations by cardinality | 1:1 173 · 1:N 84 |
 | tables carrying a polymorphic `{base}_type` + `{base}_id` peer pair | 71 |
 
 ## What the three link kinds mean
@@ -123,7 +123,7 @@ None. Every `singleParent` relation carries a real constraint.
 One `erDiagram` per core family. Edge labels state the cardinality and the link kind, because a bare
 mermaid edge hides exactly the distinction this document exists to record.
 
-### `tf_messages` (message — tf_messages plus 28 measured child tables)
+### `tf_messages` (message — tf_messages plus 30 measured child tables)
 
 ```mermaid
 erDiagram
@@ -137,6 +137,9 @@ erDiagram
         bigint account_id "PK"
     }
     tf_messages_effect {
+        bigint account_id "PK"
+    }
+    tf_messages_entities {
         bigint account_id "PK"
     }
     tf_messages_factcheck {
@@ -161,6 +164,9 @@ erDiagram
         bigint account_id "PK"
     }
     tf_messages_guestchat_via_from {
+        bigint account_id "PK"
+    }
+    tf_messages_media {
         bigint account_id "PK"
     }
     tf_messages_paid_message_stars {
@@ -219,6 +225,7 @@ erDiagram
     }
     tf_messages ||--|| tf_messages_edit_date : "1:1 fk"
     tf_messages ||--|| tf_messages_effect : "1:1 fk"
+    tf_messages ||--o{ tf_messages_entities : "1:N fk"
     tf_messages ||--|| tf_messages_factcheck : "1:1 fk"
     tf_messages ||--|| tf_messages_forwards : "1:1 fk"
     tf_messages ||--|| tf_messages_from_boosts_applied : "1:1 fk"
@@ -227,6 +234,7 @@ erDiagram
     tf_messages ||--|| tf_messages_fwd_from : "1:1 fk"
     tf_messages ||--|| tf_messages_grouped_id : "1:1 fk"
     tf_messages ||--|| tf_messages_guestchat_via_from : "1:1 fk"
+    tf_messages ||--|| tf_messages_media : "1:1 fk"
     tf_messages ||--|| tf_messages_paid_message_stars : "1:1 fk"
     tf_messages ||--|| tf_messages_post_author : "1:1 fk"
     tf_messages ||--|| tf_messages_quick_reply_shortcut_id : "1:1 fk"
@@ -394,13 +402,16 @@ database enforces it. `soft` = this parent's PK covers the child's and no constr
 so it is joinable and unenforced. A bare diagram would hide exactly that difference, which is the
 difference this document exists to record.
 
-### `tf_channels` (channel — tf_channels plus 18 measured child tables)
+### `tf_channels` (channel — tf_channels plus 19 measured child tables)
 
 ```mermaid
 erDiagram
     tf_channels {
         bigint account_id "PK"
         bigint id "PK"
+    }
+    tf_channel_participants {
+        bigint account_id "PK"
     }
     tf_channels_admin_rights {
         bigint account_id "PK"
@@ -456,6 +467,7 @@ erDiagram
     tf_channels_usernames {
         bigint account_id "PK"
     }
+    tf_channels ||--o{ tf_channel_participants : "1:N fk"
     tf_channels ||--|| tf_channels_admin_rights : "1:1 fk"
     tf_channels ||--|| tf_channels_banned_rights : "1:1 fk"
     tf_channels ||--|| tf_channels_bot_verification_icon : "1:1 fk"
@@ -495,7 +507,7 @@ attribute of the row, not a different kind of parent link.
 | 2 | `telegram_apps` | — | `id` | — | `root` | yes — `owner_type` / `owner_id` | `id` |
 | 3 | `tf_accounts` | — | `id` | — | `root` | no | `id` |
 | 4 | `tf_admin_log_events` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `id` |
-| 5 | `tf_admin_log_events_action` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `id` |
+| 5 | `tf_admin_log_events_action` | `tf_admin_log_events` | `account_id`, `id` | 1:1 | `fk` | no | `account_id`, `id` |
 | 6 | `tf_attach_menu_bots` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `bot_id` |
 | 7 | `tf_attach_menu_bots_icons` | `tf_attach_menu_bots` | `account_id`, `bot_id` | 1:N | `fk` | no | `account_id`, `bot_id`, `position` |
 | 8 | `tf_attach_menu_bots_peer_types` | `tf_attach_menu_bots` | `account_id`, `bot_id` | 1:N | `fk` | no | `account_id`, `bot_id`, `position` |
@@ -522,7 +534,7 @@ attribute of the row, not a different kind of parent link.
 | 29 | `tf_business_chat_links` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `link` |
 | 30 | `tf_business_chat_links_entities` | `tf_business_chat_links` | `account_id`, `link` | 1:N | `fk` | no | `account_id`, `link`, `position` |
 | 31 | `tf_business_chat_links_title` | `tf_business_chat_links` | `account_id`, `link` | 1:1 | `fk` | no | `account_id`, `link` |
-| 32 | `tf_channel_participants` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `channel_id`, `user_id` |
+| 32 | `tf_channel_participants` | `tf_channels` | `account_id`, `channel_id` | 1:N | `fk` | no | `account_id`, `channel_id`, `user_id` |
 | 33 | `tf_channel_participants_peer` | `tf_channel_participants` | `account_id`, `channel_id`, `user_id` | 1:1 | `fk` | yes — `peer_type` / `peer_id` | `account_id`, `channel_id`, `user_id` |
 | 34 | `tf_channel_participants_rank` | `tf_channel_participants` | `account_id`, `channel_id`, `user_id` | 1:1 | `fk` | no | `account_id`, `channel_id`, `user_id` |
 | 35 | `tf_channel_participants_subscription_until_date` | `tf_channel_participants` | `account_id`, `channel_id`, `user_id` | 1:1 | `fk` | no | `account_id`, `channel_id`, `user_id` |
@@ -571,12 +583,12 @@ attribute of the row, not a different kind of parent link.
 | 78 | `tf_dialogs_pts` | `telegram_accounts` | `account_id` | 1:N | `fk` | yes — `peer_type` / `peer_id` | `account_id`, `peer_type`, `peer_id` |
 | 79 | `tf_dialogs_ttl_period` | `telegram_accounts` | `account_id` | 1:N | `fk` | yes — `peer_type` / `peer_id` | `account_id`, `peer_type`, `peer_id` |
 | 80 | `tf_documents` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `id` |
-| 81 | `tf_documents_attributes` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `id`, `position` |
+| 81 | `tf_documents_attributes` | `tf_documents` | `account_id`, `id` | 1:N | `fk` | no | `account_id`, `id`, `position` |
 | 82 | `tf_documents_thumbs` | `tf_documents` | `account_id`, `id` | 1:N | `fk` | no | `account_id`, `id`, `position` |
-| 83 | `tf_documents_video_thumbs` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `id`, `position` |
+| 83 | `tf_documents_video_thumbs` | `tf_documents` | `account_id`, `id` | 1:N | `fk` | no | `account_id`, `id`, `position` |
 | 84 | `tf_encrypted_chats` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `id` |
 | 85 | `tf_folders` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `id` |
-| 86 | `tf_folders_photo` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `id` |
+| 86 | `tf_folders_photo` | `tf_folders` | `account_id`, `id` | 1:1 | `fk` | no | `account_id`, `id` |
 | 87 | `tf_forum_topics` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `id` |
 | 88 | `tf_group_calls` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `id` |
 | 89 | `tf_ingest_clues` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | **none** |
@@ -588,7 +600,7 @@ attribute of the row, not a different kind of parent link.
 | 95 | `tf_messages` | `telegram_accounts` | `account_id` | 1:N | `fk` | yes — `peer_type` / `peer_id` | `account_id`, `peer_type`, `peer_id`, `id` |
 | 96 | `tf_messages_edit_date` | `tf_messages` | `account_id`, `peer_type`, `peer_id`, `id` | 1:1 | `fk` | yes — `peer_type` / `peer_id` | `account_id`, `peer_type`, `peer_id`, `id` |
 | 97 | `tf_messages_effect` | `tf_messages` | `account_id`, `peer_type`, `peer_id`, `id` | 1:1 | `fk` | yes — `peer_type` / `peer_id` | `account_id`, `peer_type`, `peer_id`, `id` |
-| 98 | `tf_messages_entities` | `telegram_accounts` | `account_id` | 1:N | `fk` | yes — `peer_type` / `peer_id` | `account_id`, `peer_type`, `peer_id`, `id`, `position` |
+| 98 | `tf_messages_entities` | `tf_messages` | `account_id`, `peer_type`, `peer_id`, `id` | 1:N | `fk` | yes — `peer_type` / `peer_id` | `account_id`, `peer_type`, `peer_id`, `id`, `position` |
 | 99 | `tf_messages_factcheck` | `tf_messages` | `account_id`, `peer_type`, `peer_id`, `id` | 1:1 | `fk` | yes — `peer_type` / `peer_id` | `account_id`, `peer_type`, `peer_id`, `id` |
 | 100 | `tf_messages_forwards` | `tf_messages` | `account_id`, `peer_type`, `peer_id`, `id` | 1:1 | `fk` | yes — `peer_type` / `peer_id` | `account_id`, `peer_type`, `peer_id`, `id` |
 | 101 | `tf_messages_from_boosts_applied` | `tf_messages` | `account_id`, `peer_type`, `peer_id`, `id` | 1:1 | `fk` | yes — `peer_type` / `peer_id` | `account_id`, `peer_type`, `peer_id`, `id` |
@@ -597,7 +609,7 @@ attribute of the row, not a different kind of parent link.
 | 104 | `tf_messages_fwd_from` | `tf_messages` | `account_id`, `peer_type`, `peer_id`, `id` | 1:1 | `fk` | yes — `saved_from_peer_type` / `saved_from_peer_id` | `account_id`, `peer_type`, `peer_id`, `id` |
 | 105 | `tf_messages_grouped_id` | `tf_messages` | `account_id`, `peer_type`, `peer_id`, `id` | 1:1 | `fk` | yes — `peer_type` / `peer_id` | `account_id`, `peer_type`, `peer_id`, `id` |
 | 106 | `tf_messages_guestchat_via_from` | `tf_messages` | `account_id`, `peer_type`, `peer_id`, `id` | 1:1 | `fk` | yes — `guestchat_via_from_type` / `guestchat_via_from_id` | `account_id`, `peer_type`, `peer_id`, `id` |
-| 107 | `tf_messages_media` | `telegram_accounts` | `account_id` | 1:N | `fk` | yes — `message_peer_type` / `message_peer_id` | `account_id`, `message_peer_type`, `message_peer_id`, `id` |
+| 107 | `tf_messages_media` | `tf_messages` | `account_id`, `message_peer_type`, `message_peer_id`, `id` | 1:1 | `fk` | yes — `message_peer_type` / `message_peer_id` | `account_id`, `message_peer_type`, `message_peer_id`, `id` |
 | 108 | `tf_messages_paid_message_stars` | `tf_messages` | `account_id`, `peer_type`, `peer_id`, `id` | 1:1 | `fk` | yes — `peer_type` / `peer_id` | `account_id`, `peer_type`, `peer_id`, `id` |
 | 109 | `tf_messages_post_author` | `tf_messages` | `account_id`, `peer_type`, `peer_id`, `id` | 1:1 | `fk` | yes — `peer_type` / `peer_id` | `account_id`, `peer_type`, `peer_id`, `id` |
 | 110 | `tf_messages_quick_reply_shortcut_id` | `tf_messages` | `account_id`, `peer_type`, `peer_id`, `id` | 1:1 | `fk` | yes — `peer_type` / `peer_id` | `account_id`, `peer_type`, `peer_id`, `id` |
@@ -605,7 +617,7 @@ attribute of the row, not a different kind of parent link.
 | 112 | `tf_messages_replies` | `tf_messages` | `account_id`, `peer_type`, `peer_id`, `id` | 1:1 | `fk` | yes — `recent_repliers_type` / `recent_repliers_id` | `account_id`, `peer_type`, `peer_id`, `id` |
 | 113 | `tf_messages_reply_markup` | `tf_messages` | `account_id`, `peer_type`, `peer_id`, `id` | 1:1 | `fk` | yes — `peer_type` / `peer_id` | `account_id`, `peer_type`, `peer_id`, `id` |
 | 114 | `tf_messages_reply_markup_rows` | `tf_messages_reply_markup` | `account_id`, `peer_type`, `peer_id`, `id` | 1:N | `fk` | yes — `peer_type` / `peer_id` | `account_id`, `peer_type`, `peer_id`, `id`, `position` |
-| 115 | `tf_messages_reply_markup_rows_buttons` | `telegram_accounts` | `account_id` | 1:N | `fk` | yes — `peer_type` / `peer_id` | `account_id`, `peer_type`, `peer_id`, `id`, `position`, `parent_position` |
+| 115 | `tf_messages_reply_markup_rows_buttons` | `tf_messages_reply_markup_rows` | `account_id`, `peer_type`, `peer_id`, `id`, `parent_position` | 1:N | `fk` | yes — `peer_type` / `peer_id` | `account_id`, `peer_type`, `peer_id`, `id`, `position`, `parent_position` |
 | 116 | `tf_messages_reply_to` | `tf_messages` | `account_id`, `peer_type`, `peer_id`, `id` | 1:1 | `fk` | yes — `reply_to_peer_id_type` / `reply_to_peer_id_id` | `account_id`, `peer_type`, `peer_id`, `id` |
 | 117 | `tf_messages_report_delivery_until_date` | `tf_messages` | `account_id`, `peer_type`, `peer_id`, `id` | 1:1 | `fk` | yes — `peer_type` / `peer_id` | `account_id`, `peer_type`, `peer_id`, `id` |
 | 118 | `tf_messages_restriction_reason` | `tf_messages` | `account_id`, `peer_type`, `peer_id`, `id` | 1:N | `fk` | yes — `peer_type` / `peer_id` | `account_id`, `peer_type`, `peer_id`, `id`, `position` |
@@ -626,11 +638,11 @@ attribute of the row, not a different kind of parent link.
 | 133 | `tf_messages_via_business_bot_id` | `tf_messages` | `account_id`, `peer_type`, `peer_id`, `id` | 1:1 | `fk` | yes — `peer_type` / `peer_id` | `account_id`, `peer_type`, `peer_id`, `id` |
 | 134 | `tf_messages_views` | `tf_messages` | `account_id`, `peer_type`, `peer_id`, `id` | 1:1 | `fk` | yes — `peer_type` / `peer_id` | `account_id`, `peer_type`, `peer_id`, `id` |
 | 135 | `tf_phone_calls` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `id` |
-| 136 | `tf_phone_calls_protocol` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `id` |
-| 137 | `tf_phone_calls_receive_date` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `id` |
+| 136 | `tf_phone_calls_protocol` | `tf_phone_calls` | `account_id`, `id` | 1:1 | `fk` | no | `account_id`, `id` |
+| 137 | `tf_phone_calls_receive_date` | `tf_phone_calls` | `account_id`, `id` | 1:1 | `fk` | no | `account_id`, `id` |
 | 138 | `tf_photos` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `id` |
 | 139 | `tf_photos_sizes` | `tf_photos` | `account_id`, `id` | 1:N | `fk` | no | `account_id`, `id`, `position` |
-| 140 | `tf_photos_video_sizes` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `id`, `position` |
+| 140 | `tf_photos_video_sizes` | `tf_photos` | `account_id`, `id` | 1:N | `fk` | no | `account_id`, `id`, `position` |
 | 141 | `tf_quick_replies` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `shortcut_id` |
 | 142 | `tf_reactions` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `reaction_id` |
 | 143 | `tf_saved_dialogs` | `telegram_accounts` | `account_id` | 1:N | `fk` | yes — `peer_type` / `peer_id` | `account_id`, `peer_type`, `peer_id` |
@@ -681,25 +693,25 @@ attribute of the row, not a different kind of parent link.
 | 188 | `tf_stars_transactions_transaction_date` | `tf_stars_transactions` | `account_id`, `id` | 1:1 | `fk` | no | `account_id`, `id` |
 | 189 | `tf_stars_transactions_transaction_url` | `tf_stars_transactions` | `account_id`, `id` | 1:1 | `fk` | no | `account_id`, `id` |
 | 190 | `tf_sticker_sets` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `id` |
-| 191 | `tf_sticker_sets_installed_date` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `id` |
-| 192 | `tf_sticker_sets_thumb_dc_id` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `id` |
-| 193 | `tf_sticker_sets_thumb_document_id` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `id` |
-| 194 | `tf_sticker_sets_thumb_version` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `id` |
+| 191 | `tf_sticker_sets_installed_date` | `tf_sticker_sets` | `account_id`, `id` | 1:1 | `fk` | no | `account_id`, `id` |
+| 192 | `tf_sticker_sets_thumb_dc_id` | `tf_sticker_sets` | `account_id`, `id` | 1:1 | `fk` | no | `account_id`, `id` |
+| 193 | `tf_sticker_sets_thumb_document_id` | `tf_sticker_sets` | `account_id`, `id` | 1:1 | `fk` | no | `account_id`, `id` |
+| 194 | `tf_sticker_sets_thumb_version` | `tf_sticker_sets` | `account_id`, `id` | 1:1 | `fk` | no | `account_id`, `id` |
 | 195 | `tf_sticker_sets_thumbs` | `tf_sticker_sets` | `account_id`, `id` | 1:N | `fk` | no | `account_id`, `id`, `position` |
 | 196 | `tf_store_backup_runs` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `id` |
 | 197 | `tf_store_buckets` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `bucket` |
-| 198 | `tf_store_media` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `bucket`, `msg_id` |
-| 199 | `tf_store_objects` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `bucket`, `name` |
+| 198 | `tf_store_media` | `tf_store_buckets` | `account_id`, `bucket` | 1:N | `fk` | no | `account_id`, `bucket`, `msg_id` |
+| 199 | `tf_store_objects` | `tf_store_buckets` | `account_id`, `bucket` | 1:N | `fk` | no | `account_id`, `bucket`, `name` |
 | 200 | `tf_story_items` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `id` |
 | 201 | `tf_themes` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `id` |
-| 202 | `tf_themes_document` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `id` |
-| 203 | `tf_themes_emoticon` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `id` |
-| 204 | `tf_themes_installs_count` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `id` |
-| 205 | `tf_themes_settings` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `id`, `position` |
+| 202 | `tf_themes_document` | `tf_themes` | `account_id`, `id` | 1:1 | `fk` | no | `account_id`, `id` |
+| 203 | `tf_themes_emoticon` | `tf_themes` | `account_id`, `id` | 1:1 | `fk` | no | `account_id`, `id` |
+| 204 | `tf_themes_installs_count` | `tf_themes` | `account_id`, `id` | 1:1 | `fk` | no | `account_id`, `id` |
+| 205 | `tf_themes_settings` | `tf_themes` | `account_id`, `id` | 1:N | `fk` | no | `account_id`, `id`, `position` |
 | 206 | `tf_todo_items` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `id` |
-| 207 | `tf_todo_items_title` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `id` |
+| 207 | `tf_todo_items_title` | `tf_todo_items` | `account_id`, `id` | 1:1 | `fk` | no | `account_id`, `id` |
 | 208 | `tf_todo_lists` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `todo_list_id` |
-| 209 | `tf_todo_lists_list` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `todo_list_id`, `position` |
+| 209 | `tf_todo_lists_list` | `tf_todo_lists` | `account_id`, `todo_list_id` | 1:N | `fk` | no | `account_id`, `todo_list_id`, `position` |
 | 210 | `tf_todo_lists_title` | `tf_todo_lists` | `account_id`, `todo_list_id` | 1:1 | `fk` | no | `account_id`, `todo_list_id` |
 | 211 | `tf_update_differences` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `position` |
 | 212 | `tf_update_differences_date` | `tf_update_differences` | `account_id`, `position` | 1:1 | `fk` | no | `account_id`, `position` |
@@ -707,25 +719,25 @@ attribute of the row, not a different kind of parent link.
 | 214 | `tf_update_differences_seq` | `tf_update_differences` | `account_id`, `position` | 1:1 | `fk` | no | `account_id`, `position` |
 | 215 | `tf_update_differences_state` | `tf_update_differences` | `account_id`, `position` | 1:1 | `fk` | no | `account_id`, `position` |
 | 216 | `tf_update_routing` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `seq`, `position` |
-| 217 | `tf_update_routing_ack` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `seq`, `position` |
-| 218 | `tf_update_routing_date` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `seq`, `position` |
-| 219 | `tf_update_routing_seq_start` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `seq`, `position` |
+| 217 | `tf_update_routing_ack` | `tf_update_routing` | `account_id`, `seq`, `position` | 1:1 | `fk` | no | `account_id`, `seq`, `position` |
+| 218 | `tf_update_routing_date` | `tf_update_routing` | `account_id`, `seq`, `position` | 1:1 | `fk` | no | `account_id`, `seq`, `position` |
+| 219 | `tf_update_routing_seq_start` | `tf_update_routing` | `account_id`, `seq`, `position` | 1:1 | `fk` | no | `account_id`, `seq`, `position` |
 | 220 | `tf_update_state` | `telegram_accounts` | `account_id` | 1:1 | `fk` | no | `account_id` |
 | 221 | `tf_updates` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `seq`, `position` |
-| 222 | `tf_updates_action` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `seq`, `position` |
-| 223 | `tf_updates_date` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `seq`, `position` |
-| 224 | `tf_updates_folder_id` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `seq`, `position` |
-| 225 | `tf_updates_from` | `telegram_accounts` | `account_id` | 1:N | `fk` | yes — `peer_type` / `peer_id` | `account_id`, `seq`, `position` |
-| 226 | `tf_updates_max_id` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `seq`, `position` |
-| 227 | `tf_updates_message` | `telegram_accounts` | `account_id` | 1:N | `fk` | yes — `peer_type` / `peer_id` | `account_id`, `seq`, `position` |
-| 228 | `tf_updates_messages` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `seq`, `position`, `message_position` |
-| 229 | `tf_updates_peer` | `telegram_accounts` | `account_id` | 1:N | `fk` | yes — `peer_type` / `peer_id` | `account_id`, `seq`, `position` |
-| 230 | `tf_updates_pts` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `seq`, `position` |
+| 222 | `tf_updates_action` | `tf_updates` | `account_id`, `seq`, `position` | 1:1 | `fk` | no | `account_id`, `seq`, `position` |
+| 223 | `tf_updates_date` | `tf_updates` | `account_id`, `seq`, `position` | 1:1 | `fk` | no | `account_id`, `seq`, `position` |
+| 224 | `tf_updates_folder_id` | `tf_updates` | `account_id`, `seq`, `position` | 1:1 | `fk` | no | `account_id`, `seq`, `position` |
+| 225 | `tf_updates_from` | `tf_updates` | `account_id`, `seq`, `position` | 1:1 | `fk` | yes — `peer_type` / `peer_id` | `account_id`, `seq`, `position` |
+| 226 | `tf_updates_max_id` | `tf_updates` | `account_id`, `seq`, `position` | 1:1 | `fk` | no | `account_id`, `seq`, `position` |
+| 227 | `tf_updates_message` | `tf_updates` | `account_id`, `seq`, `position` | 1:1 | `fk` | yes — `peer_type` / `peer_id` | `account_id`, `seq`, `position` |
+| 228 | `tf_updates_messages` | `tf_updates` | `account_id`, `seq`, `position` | 1:N | `fk` | no | `account_id`, `seq`, `position`, `message_position` |
+| 229 | `tf_updates_peer` | `tf_updates` | `account_id`, `seq`, `position` | 1:1 | `fk` | yes — `peer_type` / `peer_id` | `account_id`, `seq`, `position` |
+| 230 | `tf_updates_pts` | `tf_updates` | `account_id`, `seq`, `position` | 1:1 | `fk` | no | `account_id`, `seq`, `position` |
 | 231 | `tf_updates_pts_count` | `tf_updates_pts` | `account_id`, `seq`, `position` | 1:1 | `fk` | no | `account_id`, `seq`, `position` |
-| 232 | `tf_updates_qts` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `seq`, `position` |
-| 233 | `tf_updates_status` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `seq`, `position` |
-| 234 | `tf_updates_still_unread_count` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `seq`, `position` |
-| 235 | `tf_updates_top_msg_id` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `seq`, `position` |
+| 232 | `tf_updates_qts` | `tf_updates` | `account_id`, `seq`, `position` | 1:1 | `fk` | no | `account_id`, `seq`, `position` |
+| 233 | `tf_updates_status` | `tf_updates` | `account_id`, `seq`, `position` | 1:1 | `fk` | no | `account_id`, `seq`, `position` |
+| 234 | `tf_updates_still_unread_count` | `tf_updates` | `account_id`, `seq`, `position` | 1:1 | `fk` | no | `account_id`, `seq`, `position` |
+| 235 | `tf_updates_top_msg_id` | `tf_updates` | `account_id`, `seq`, `position` | 1:1 | `fk` | no | `account_id`, `seq`, `position` |
 | 236 | `tf_users` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `id` |
 | 237 | `tf_users_access_hash` | `tf_users` | `account_id`, `id` | 1:1 | `fk` | no | `account_id`, `id` |
 | 238 | `tf_users_bot_active_users` | `tf_users` | `account_id`, `id` | 1:1 | `fk` | no | `account_id`, `id` |
@@ -749,7 +761,7 @@ attribute of the row, not a different kind of parent link.
 | 256 | `tf_wallpapers` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `id` |
 | 257 | `tf_wallpapers_settings` | `tf_wallpapers` | `account_id`, `id` | 1:1 | `fk` | no | `account_id`, `id` |
 | 258 | `tf_web_pages` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `id` |
-| 259 | `tf_web_pages_url` | `telegram_accounts` | `account_id` | 1:N | `fk` | no | `account_id`, `id` |
+| 259 | `tf_web_pages_url` | `tf_web_pages` | `account_id`, `id` | 1:1 | `fk` | no | `account_id`, `id` |
 | 260 | `tg_update_routing` | — | `id` | — | `root` | yes — `peer_type` / `peer_id` | `id` |
 | 261 | `tl_user_bindings` | — | `id` | — | `root` | yes — `user_type` / `user_id` | `id` |
 

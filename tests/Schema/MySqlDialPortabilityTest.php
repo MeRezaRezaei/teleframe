@@ -439,14 +439,22 @@ final class MySqlDialPortabilityTest extends TestCase
      *   `UpdateIngestor::migrationPaths()` expanded + realpath-deduped  -> 61
      *
      * WHAT WOULD MAKE THIS WRONG, stated so a later reader can tell a settled
-     * pin from a stale one: this constant now counts a file that is still
-     * UNTRACKED in git, i.e. one that belongs to a concurrent lane. If that
-     * lane reverts or renames `2026_10_08_000200_widen_bytes_columns_to_unbounded_text.php`
-     * instead of committing it, the honest count is 60 again and THIS constant
-     * must come back down with it. A pin left at 61 over a 60-file dial is the
-     * same defect in the other direction, so the two must move as one.
+     * pin from a stale one: the 61 written here counted
+     * `2026_10_08_000200_widen_bytes_columns_to_unbounded_text.php`, a file
+     * belonging to a concurrent lane and NOT committed. It was measured in the
+     * working tree, where that file was present, and then committed — so the
+     * pin shipped describing a dial no checkout of this commit contains. That is
+     * the same defect as a generated artifact measured on a dirty tree: it
+     * passed locally and failed on a clean clone.
+     *
+     * CORRECTED to 60 on a clean clone of HEAD, where
+     * `git ls-files src/Laravel/Migrations/ | wc -l` = 60. The migration above
+     * is a real fix and still deserves committing, but it is NOT part of this
+     * commit: **if and when it is committed, this constant goes to 61 in that
+     * same commit.** A pin and the file set it counts must move as one — in
+     * either direction.
      */
-    private const CURATED_DIAL_COUNT = 61;
+    private const CURATED_DIAL_COUNT = 60;
 
     public function test_curated_dial_count_is_pinned(): void
     {

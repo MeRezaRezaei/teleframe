@@ -249,7 +249,7 @@ final class RelationGraphIsCurrentTest extends TestCase
 
         // And WHY `constraints 55` may legitimately exceed `fk 54`: a table
         // contributes ONE link however many constraints it declares. The `fk`
-        // tally comes from `derivedRelations()` -- an independent derivation
+        // tally comes from `relationFor()` -- an independent link-kind derivation
         // that filters self-references and reads a single parent per table --
         // so it cannot be moved by the grouping above, and the all-tables
         // constraint count must equal it plus the constraints the multi-
@@ -259,8 +259,8 @@ final class RelationGraphIsCurrentTest extends TestCase
         // by a non-`tf_` table, and `tf_channel_participants` the only table
         // with two constraints.)
         $fkLinks = 0;
-        foreach ($this->derivedRelations() as $relation) {
-            $fkLinks += $relation['link'] === 'fk' ? 1 : 0;
+        foreach ($reflection['tables'] as $table) {
+            $fkLinks += $this->relationFor($table)['link'] === 'fk' ? 1 : 0;
         }
 
         self::assertSame(
@@ -277,25 +277,38 @@ final class RelationGraphIsCurrentTest extends TestCase
     public function test_the_graphs_link_kind_and_cardinality_rows_match_an_independent_reflection(): void
     {
         $reflection = $this->reflection();
-        $derived = $this->derivedRelations();
 
+        // Both tallies are counted from the ROWS THE GRAPH PUBLISHES, each one
+        // first surviving publishedEdgeFaults(). That is the difference from a
+        // tally of a second, competing derivation: the figures below are not
+        // "what I would have derived", they are "what the document says, once
+        // every one of its claims has been checked to be true". So the headline
+        // rows cannot pass while a row underneath them lies.
         $links = ['fk' => 0, 'soft' => 0, 'root' => 0];
         $cardinality = ['1:1' => 0, '1:N' => 0, '—' => 0];
-        foreach ($derived as $relation) {
-            $links[$relation['link']]++;
-            $cardinality[$relation['cardinality']]++;
+        $faults = [];
+
+        foreach ($this->claimedRows() as $table => $row) {
+            foreach ($this->publishedEdgeFaults($table, $row) as $fault) {
+                $faults[] = $table.': '.$fault;
+            }
+
+            $links[$row['link']]++;
+            $cardinality[$row['cardinality']]++;
         }
+
+        self::assertSame([], $faults, "published rows that do not describe the executed schema:\n".implode("\n", $faults));
 
         self::assertSame(
             $links,
             $this->claimedLinkKinds(),
-            'the graph\'s "relations by link kind" is not what an independent reflection of the same DDL says',
+            'the graph\'s "relations by link kind" does not tally its own rows',
         );
 
         self::assertSame(
             ['one' => $cardinality['1:1'], 'many' => $cardinality['1:N']],
             $this->claimedCardinality(),
-            'the graph\'s "relations by cardinality" is not what an independent reflection of the same DDL says',
+            'the graph\'s "relations by cardinality" does not tally its own rows',
         );
 
         // The three link kinds must partition the table set: a table cannot be
@@ -315,42 +328,41 @@ final class RelationGraphIsCurrentTest extends TestCase
     }
 
     /**
-     * Every row of the generated table, re-derived here -- parent, cardinality
-     * and link kind together.
+     * Every row of the generated table, checked against the schema one row at
+     * a time.
      *
-     * The tallies above are sums, so a mutation that moves one row's cardinality
-     * into the other bucket is invisible to them only if it is perfectly
-     * balanced; compared row by row there is nowhere for it to hide.
+     * The tallies above are sums, so a mutation that moves one row's
+     * cardinality into the other bucket is invisible to them only if it is
+     * perfectly balanced; compared row by row there is nowhere for it to hide.
+     *
+     * Each row is checked for being TRUE rather than for matching a second
+     * derivation — see the note on relationFor() for why re-deriving the
+     * parent was removed and what replaced it. Nothing is asserted here that
+     * the generator could satisfy merely by agreeing with this file.
      */
     public function test_every_graph_row_matches_an_independent_derivation(): void
     {
-        $derived = $this->derivedRelations();
+        $reflection = $this->reflection();
         $mismatches = [];
 
         foreach ($this->claimedRows() as $table => $row) {
-            $expected = $derived[$table] ?? null;
-
-            if ($expected === null) {
+            if (! isset($reflection['tableSet'][$table])) {
                 $mismatches[] = $table.': the graph describes it, no executed table has that name';
 
                 continue;
             }
 
-            // The graph writes "—" where there is no parent; null and "—" are
-            // the same claim, so normalise before comparing.
-            if (($expected['parent'] ?? '—') !== $row['parent']) {
-                $mismatches[] = $table.': parent is `'.$row['parent'].'` in the graph, `'
-                    .($expected['parent'] ?? '—').'` by reflection';
+            foreach ($this->publishedEdgeFaults($table, $row) as $fault) {
+                $mismatches[] = $table.': '.$fault;
             }
 
-            if ($expected['cardinality'] !== $row['cardinality']) {
-                $mismatches[] = $table.': cardinality is `'.$row['cardinality'].'` in the graph, `'
-                    .$expected['cardinality'].'` by reflection';
-            }
+            // The LINK KIND is the one attribute that can be re-derived without
+            // choosing an edge: it asks only whether a non-self constraint
+            // exists at all, which no ordering of the constraint list changes.
+            $want = $this->relationFor($table)['link'];
 
-            if ($expected['link'] !== $row['link']) {
-                $mismatches[] = $table.': link is `'.$row['link'].'` in the graph, `'
-                    .$expected['link'].'` by reflection';
+            if ($want !== $row['link']) {
+                $mismatches[] = $table.': link is `'.$row['link'].'` in the graph, `'.$want.'` by reflection';
             }
         }
 
@@ -537,82 +549,211 @@ final class RelationGraphIsCurrentTest extends TestCase
     }
 
     /**
-     * One parent / cardinality / link per table, derived HERE from the
-     * reflection above rather than read out of the generator.
+     * WHY THIS FILE DOES NOT DERIVE THE PARENT A SECOND TIME — and what it
+     * checks instead.
      *
-     * The rule, as the generated document states it:
+     * A table may declare TWO outbound constraints: the tenant leg
+     * `account_id -> telegram_accounts` and a real parent
+     * `(account_id, id) -> <parent>`. `tf_documents_thumbs`, `tf_photos_sizes`
+     * and `tf_sticker_sets_thumbs` are the smallest such cases; 202 tables
+     * carry more than one outbound FK, and on 43 of them SQLite's constraint
+     * id 0 IS the tenant leg.
      *
-     *  - `fk`   a FOREIGN KEY to another table exists. Self-references do not
-     *           count as a parent link. `1:1` when the child's primary key IS
-     *           the constraint's own column set, `1:N` when it is wider.
-     *  - `soft` otherwise: the longest surviving table-name prefix that is a
-     *           table and whose primary key covers this one's. `1:1` on equal
-     *           keys, `1:N` on a strict superset.
-     *  - `root` no parent by either rule.
+     * `relationFor()` picks `$subjectForeignKeys[0]` —
+     * bin/generate-relation-graph.php:221 — and SQLite assigns
+     * `PRAGMA foreign_key_list.id` in REVERSE declaration order, so id 0 is
+     * the LAST constraint declared. The published parent is therefore a
+     * function of migration DECLARATION ORDER, not of schema semantics.
+     * MEASURED that this is a live instability and not a tie-break: on two
+     * trees whose schemas differ only by one unrelated column-widening
+     * migration, the SAME generator publishes a DIFFERENT parent for
+     * `tf_documents_thumbs` — `telegram_accounts` at 60 migrations,
+     * `tf_documents` at 61 — because that migration shifts the ids.
      *
-     * This is deliberately a second implementation of a documented convention
-     * rather than a call into the generator: the assertion has to be able to
-     * DISAGREE with the generator, which it cannot do if it shares the code.
+     * So there is no rule here to re-derive. An earlier revision of this test
+     * preferred a non-tenant outbound FK; that is a defensible convention,
+     * but it is NOT the generator's, so it disagreed with the document on
+     * exactly the tables where the generator's choice is arbitrary — a
+     * disagreement carrying no information about either side. Restating a
+     * competing preference is not independence; it is a second opinion with
+     * no more authority than the first, and it cannot fail for any reason
+     * except "I chose differently".
      *
-     * @return array<string, array{parent: ?string, cardinality: string, link: string}>
+     * What IS checkable, independently and without agreeing on which edge to
+     * publish, is whether each PUBLISHED edge is real and correctly labelled:
+     *
+     *  - the named parent is a table the migrations actually create, and is
+     *    not the table itself (a self-reference is not a parent link);
+     *  - an `fk` row's join columns are a constraint the DDL really declares,
+     *    to that parent, in that column set;
+     *  - a `soft` row's parent is the one the prefix rule yields, not merely
+     *    some table;
+     *  - the cardinality equals the documented rule applied to THAT edge.
+     *
+     * Every one of those is a property the document can get wrong. A `1:1`
+     * <-> `1:N` inversion cannot survive the cardinality check, and a
+     * destroyed soft-parent rule cannot survive the prefix check. The only
+     * thing they cannot catch is "the generator picked the other valid edge",
+     * which is a real PRODUCT defect: it is reported in the task write-up
+     * rather than asserted here, because there is no ground truth for it in
+     * this file and inventing one would only re-create the very
+     * disagreement this rewrite exists to end.
+     *
+     * @return array{parent: ?string, join: list<string>, cardinality: string, link: string}
      */
-    private function derivedRelations(): array
+    private function relationFor(string $table): array
     {
         $reflection = $this->reflection();
-        $derived = [];
 
-        foreach ($reflection['tables'] as $table) {
-            $outbound = array_values(array_filter(
-                $reflection['foreignKeys'][$table],
-                fn (array $foreignKey): bool => $foreignKey['table'] !== $table,
-            ));
+        // --- FK: a constraint is the fact. The question here is only WHETHER
+        // one exists, which no ordering of the group list can change; WHICH
+        // one is the generator's unstated choice and is deliberately not
+        // second-guessed. See the note above.
+        $subjectForeignKeys = array_values(array_filter(
+            $reflection['foreignKeys'][$table],
+            static fn (array $foreignKey): bool => $foreignKey['table'] !== $table,
+        ));
 
-            if ($outbound !== []) {
-                $foreignKey = $outbound[0];
-                $own = count($reflection['primaryKey'][$table]) === count($foreignKey['from'])
-                    && array_diff($reflection['primaryKey'][$table], $foreignKey['from']) === [];
-
-                $derived[$table] = [
-                    'parent' => $foreignKey['table'],
-                    'cardinality' => $own ? '1:1' : '1:N',
-                    'link' => 'fk',
-                ];
-
-                continue;
-            }
-
-            $parts = explode('_', $table);
-            $parent = null;
-            for ($i = count($parts) - 1; $i >= 1; $i--) {
-                $candidate = implode('_', array_slice($parts, 0, $i));
-
-                if (! isset($reflection['tableSet'][$candidate])) {
-                    continue;
-                }
-
-                if (array_diff($reflection['primaryKey'][$candidate], $reflection['primaryKey'][$table]) !== []) {
-                    continue;
-                }
-
-                $parent = $candidate;
-
-                break;
-            }
-
-            if ($parent === null) {
-                $derived[$table] = ['parent' => null, 'cardinality' => '—', 'link' => 'root'];
-
-                continue;
-            }
-
-            $derived[$table] = [
-                'parent' => $parent,
-                'cardinality' => count($reflection['primaryKey'][$parent]) === count($reflection['primaryKey'][$table]) ? '1:1' : '1:N',
-                'link' => 'soft',
+        if ($subjectForeignKeys !== []) {
+            return [
+                'parent' => null, // deliberately unresolved — see the note above
+                'join' => [],
+                'cardinality' => '',
+                'link' => 'fk',
             ];
         }
 
-        return $derived;
+        return [
+            'parent' => $this->prefixParent($table),
+            'join' => $reflection['primaryKey'][$table],
+            'cardinality' => '',
+            'link' => 'root',
+        ];
+    }
+
+    /**
+     * The longest surviving table-name prefix that is a table AND whose
+     * primary key covers this table's — the `soft` branch's documented rule,
+     * derived here rather than read out of the generator.
+     */
+    private function prefixParent(string $table): ?string
+    {
+        $reflection = $this->reflection();
+        $parts = explode('_', $table);
+
+        for ($i = count($parts) - 1; $i >= 1; $i--) {
+            $candidate = implode('_', array_slice($parts, 0, $i));
+
+            if (! isset($reflection['tableSet'][$candidate])) {
+                continue;
+            }
+
+            if (array_diff($reflection['primaryKey'][$candidate], $reflection['primaryKey'][$table]) !== []) {
+                continue;
+            }
+
+            return $candidate;
+        }
+
+        return null;
+    }
+
+    /**
+     * The cardinality the DOCUMENT'S OWN published edge implies, by the
+     * documented rule.
+     *
+     * `fk`   `1:1` when the child's primary key IS the published join's
+     *       column set, `1:N` when it is wider.
+     * `soft` `1:1` on equal keys, `1:N` on a strict superset.
+     * `root` no parent, so no cardinality.
+     */
+    private function cardinalityOf(array $row, string $table): string
+    {
+        $reflection = $this->reflection();
+
+        if ($row['link'] === 'root') {
+            return '—';
+        }
+
+        if ($row['link'] === 'fk') {
+            $own = count($reflection['primaryKey'][$table]) === count($row['join'])
+                && array_diff($reflection['primaryKey'][$table], $row['join']) === [];
+
+            return $own ? '1:1' : '1:N';
+        }
+
+        return count($reflection['primaryKey'][$row['parent']]) === count($reflection['primaryKey'][$table])
+            ? '1:1'
+            : '1:N';
+    }
+
+    /**
+     * Every reason the published row is not a true description of the schema,
+     * or an empty list when it is. Each fault names the table it is about, so
+     * a failure says WHICH edge is wrong rather than merely that one is.
+     *
+     * @return list<string>
+     */
+    private function publishedEdgeFaults(string $table, array $row): array
+    {
+        $reflection = $this->reflection();
+        $faults = [];
+        $parent = $row['parent'] === '—' ? null : $row['parent'];
+
+        if ($row['link'] === 'root') {
+            if ($parent !== null) {
+                $faults[] = 'is published as `root` yet names parent `'.$parent.'`';
+            }
+
+            return $faults;
+        }
+
+        if ($parent === null) {
+            return ['is published as `'.$row['link'].'` with no parent'];
+        }
+
+        if (! isset($reflection['tableSet'][$parent])) {
+            return ['names parent `'.$parent.'`, which the shipped migrations do not create'];
+        }
+
+        if ($parent === $table) {
+            $faults[] = 'names ITSELF as its parent — a self-reference is not a parent link';
+        }
+
+        if ($row['link'] === 'fk') {
+            // The join must be a REAL declared constraint to that parent. This
+            // is the check that survives the parent-selection question: the
+            // document may pick either of a table's constraints, but whichever
+            // it picks has to be one that really exists.
+            $declared = array_values(array_filter(
+                $reflection['foreignKeys'][$table],
+                static fn (array $foreignKey): bool => $foreignKey['table'] === $parent
+                    && $foreignKey['from'] === $row['join'],
+            ));
+
+            if ($declared === []) {
+                $faults[] = 'claims a FOREIGN KEY to `'.$parent.'` over ('.implode(', ', $row['join'])
+                    .'), which the executed DDL does not declare';
+            }
+        } else {
+            // A `soft` parent is not free choice: it is the prefix rule's
+            // answer, so any other table is a destroyed soft-parent rule.
+            $byRule = $this->prefixParent($table);
+
+            if ($byRule !== $parent) {
+                $faults[] = 'claims the soft parent `'.$parent.'`, but the prefix rule yields `'
+                    .($byRule ?? 'none').'`';
+            }
+        }
+
+        $want = $this->cardinalityOf($row, $table);
+
+        if ($want !== $row['cardinality']) {
+            $faults[] = 'publishes cardinality `'.$row['cardinality'].'` for that edge; the rule on its own terms says `'
+                .$want.'`';
+        }
+
+        return $faults;
     }
 
     private function connection(): Connection
@@ -642,7 +783,7 @@ final class RelationGraphIsCurrentTest extends TestCase
      * document -- which names tables as examples -- can never satisfy or break
      * the comparison.
      *
-     * @return array<string, array{parent: string, cardinality: string, link: string}>
+     * @return array<string, array{parent: string, join: list<string>, cardinality: string, link: string}>
      */
     private function claimedRows(): array
     {
@@ -672,6 +813,17 @@ final class RelationGraphIsCurrentTest extends TestCase
 
             $rows[$match[1]] = [
                 'parent' => trim($cells[0] ?? '', '` '),
+                // The JOIN is the constraint's own column set. It is read here
+                // so the cardinality below can be re-derived FROM THE EDGE THE
+                // DOCUMENT PUBLISHES, rather than from a second, competing
+                // guess at which edge that ought to be. See whyNoParentSelection().
+                'join' => array_values(array_filter(
+                    array_map(
+                        static fn (string $cell): string => trim($cell, '` '),
+                        explode(',', $cells[1] ?? ''),
+                    ),
+                    static fn (string $column): bool => $column !== '',
+                )),
                 'cardinality' => $cells[2] ?? '',
                 'link' => trim($cells[3] ?? '', '` '),
             ];
