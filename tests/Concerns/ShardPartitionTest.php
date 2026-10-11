@@ -6,7 +6,6 @@ namespace MeRezaRezaei\Teleframe\Tests\Concerns;
 
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
-use Symfony\Component\Yaml\Yaml;
 
 /**
  * THE CI SHARDS ARE A TOTAL PARTITION, AND THE PIPELINE ACTUALLY RUNS THEM.
@@ -24,25 +23,26 @@ use Symfony\Component\Yaml\Yaml;
  * asserts the WIRING, not the arithmetic — and it reads the wiring out of the
  * real YAML rather than trusting that a future edit kept it.
  *
- * The four claims:
+ * THE FIVE CLAIMS
  *
  *   1. THE PARTITION IS TOTAL AND DISJOINT. Delegates to the same script CI runs,
  *      so there is ONE implementation of the proof rather than two that can
  *      disagree. Fails on a dropped test, a duplicated test, a path that does not
  *      exist, or an empty shard.
  *
- *   2. THE CI MATRIX RUNS EXACTLY THE SHARDS THE CONFIG DECLARES. Read from
- *      `.gitlab-ci.yml` → the shard job's `parallel.matrix`. No more, no fewer:
- *      a shard in the JSON with no matrix entry is a suite that exists and never
- *      executes, and a matrix entry with no shard is a job that fails on a name
- *      that does not resolve.
+ *   2. THE CI MATRIX RUNS EXACTLY THE SHARDS THE CONFIG DECLARES. Read from the
+ *      real matrix — GitLab's `parallel.matrix`, Actions' `strategy.matrix` — so
+ *      no more, no fewer: a shard in the JSON with no matrix entry is a suite
+ *      that exists and never executes, and a matrix entry with no shard is a job
+ *      that fails on a name that does not resolve.
  *
- *   3. NO SHARD IS PERMITTED TO FAIL QUIETLY. GitLab's default is that any failed
- *      job reds the pipeline, and `allow_failure: true` is the one keyword that
- *      turns a red shard into a green pipeline. That is the "weakening an
- *      assertion to reach green" failure wearing a CI costume, so it is banned by
- *      assertion rather than by convention. `exit_codes` is the same escape with
- *      more steps and is banned too.
+ *   3. NO SHARD IS PERMITTED TO FAIL QUIETLY. By default any failed job reds the
+ *      pipeline, and `allow_failure: true` (GitLab) / `continue-on-error: true`
+ *      (Actions, on the job OR on any single step) are the keywords that turn a
+ *      red shard into a green pipeline. `exit_codes` is the same escape with more
+ *      steps. So is a fail-fast matrix, which cancels the sibling shards and
+ *      destroys the very reports the rollup exists to count. All are banned by
+ *      assertion rather than by convention.
  *
  *   4. THE SHARDS REALLY ARE INVOKED, AND THE ROLLUP REALLY COUNTS THEM. A shard
  *      job that stopped calling bin/run-phpunit-shard.php would collect nothing
@@ -50,17 +50,57 @@ use Symfony\Component\Yaml\Yaml;
  *      reports. Both are asserted, because "the job exists" is not "the job
  *      checks anything" — the failure this repository has shipped twice.
  *
+ *   5. THE ROLLUPS RUNS ON A RED PIPELINE. The rollup's job is to say "the
+ *      shards together ran N of N tests", and on a red pipeline that sentence is
+ *      the most useful thing in the log.
+ *
+ * WHY THE CI IS READ DIALECT-BLIND, AND WHY IT IS NOT THIS FILE'S VOCABULARY
+ * -------------------------------------------------------------------------
+ * This file used to parse exactly one path, `.gitlab-ci.yml`, and look for
+ * GitLab keys that stopped existing when commit ddbdef18 moved CI to GitHub
+ * Actions. The result was four failures here — and, worse, the one assertion
+ * that would have caught them (`assertNotSame([], $inMatrix, …)`) firing on an
+ * EMPTY read. A gate that finds nothing and asserts nothing has not passed; it
+ * has stopped looking, and it looks exactly like a pass.
+ *
+ * So the CI surface is DISCOVERED (`.github/workflows/*.{yml,yaml}` plus
+ * `.gitlab-ci.yml`, whichever exist) and both dialects are flattened onto one
+ * shape, and that vocabulary lives in bin/ci-definitions.php — the same file
+ * bin/verify-shard-partition.php reads. One vocabulary, two claimants. A second
+ * copy is a second thing to forget at the next CI move, and the last move is the
+ * proof that this is not a hypothetical cost.
+ *
+ * The claims below are deliberately NOT weakened for the new dialect. Each one
+ * that GitLab expressed with a single keyword is now asserted against EVERY
+ * spelling its dialect offers, and one of them (`fail-fast`) is asserted against
+ * its own safe default, because Actions defaults it to the dangerous value.
+ *
  * This is a PHPUnit test rather than only a CI script on purpose: it lives in the
  * suite, so a broken partition fails the same run that was supposed to prove it,
  * on a developer's machine as well as on the runner.
  */
 final class ShardPartitionTest extends TestCase
 {
+    /**
+     * bin/ is not on Composer's autoload path — it holds runnable gates, not a
+     * library — so the shared CI-dialect reader is loaded explicitly. It is the
+     * same file bin/verify-shard-partition.php loads.
+     */
+    private static bool $readerLoaded = false;
+
+    public static function setUpBeforeClass(): void
+    {
+        if (self::$readerLoaded) {
+            return;
+        }
+
+        require_once dirname(__DIR__, 2).'/bin/ci-definitions.php';
+        self::$readerLoaded = true;
+    }
+
     private const CONFIG = 'ci/phpunit-shards.json';
 
-    private const PIPELINE = '.gitlab-ci.yml';
-
-    /** The job whose `parallel.matrix` enumerates the shards. */
+    /** The job whose matrix enumerates the shards. */
     private const SHARD_JOB = 'verify-shards';
 
     private const RUNNER = 'bin/run-phpunit-shard.php';
@@ -104,8 +144,6 @@ final class ShardPartitionTest extends TestCase
         $declared = $this->declaredShardNames();
         $inMatrix = $this->shardNamesInMatrix();
 
-        self::assertNotSame([], $inMatrix, 'no shard matrix found in '.self::PIPELINE.' — the parse is wrong, not the repo');
-
         $missingFromCi = array_values(array_diff($declared, $inMatrix));
         $missingFromConfig = array_values(array_diff($inMatrix, $declared));
 
@@ -127,47 +165,60 @@ final class ShardPartitionTest extends TestCase
     #[Test]
     public function no_shard_is_permitted_to_fail_without_failing_the_pipeline(): void
     {
-        $pipeline = $this->pipeline();
-        $shardJob = $pipeline[self::SHARD_JOB] ?? null;
+        $jobs = $this->jobDefinitions(self::SHARD_JOB);
 
-        self::assertIsArray($shardJob, 'the '.self::SHARD_JOB.' job must exist — without it there are no shards');
+        foreach ($jobs as $found) {
+            $where = sprintf('`%s` in %s', self::SHARD_JOB, $found['path']);
 
-        // GitLab's own semantics: `allow_failure` may also arrive as
-        // `exit_codes`, which is the same escape with more steps.
-        self::assertArrayNotHasKey(
-            'allow_failure',
-            $shardJob,
-            self::SHARD_JOB.' sets allow_failure. That is how a red shard becomes a green pipeline — the '
-            .'"weakening an assertion to reach green" failure wearing a CI costume. Remove it, or record in '
-            .'the commit message why this shard is allowed to lie.',
-        );
+            foreach (\ciJobSoftFailures($found['job']) as $escape) {
+                self::fail(sprintf(
+                    '%s: %s. That is how a red shard becomes a green pipeline — the "weakening an assertion '
+                    .'to reach green" failure wearing a CI costume. Remove it, or record in the commit '
+                    .'message why this shard is allowed to lie.',
+                    $where,
+                    $escape,
+                ));
+            }
 
-        self::assertArrayNotHasKey(
-            'exit_codes',
-            $shardJob,
-            self::SHARD_JOB.' sets exit_codes, which is allow_failure spelled differently.',
-        );
+            // A shard job decides the suite verdict, so it must run when the
+            // pipeline runs — otherwise it contributes nothing to a red pipeline
+            // and cannot contribute one to a green pipeline either.
+            $condition = \ciJobCondition($found['job']);
 
-        foreach (['always', 'on_failure'] as $when) {
-            self::assertNotSame(
-                $when,
-                $shardJob['when'] ?? null,
-                self::SHARD_JOB.' is `when: '.$when.'`. A shard job decides the suite verdict, so it must run '
-                .'when the pipeline runs — otherwise it contributes nothing to a red pipeline and cannot '
-                .'contribute one to a green pipeline either.',
+            self::assertNotContains(
+                $condition,
+                ['always', 'onfailure', 'failure'],
+                $where.' is conditioned `'.($condition ?? 'null').'`. A shard job decides the suite verdict, '
+                .'so it must run when the pipeline runs — otherwise it contributes nothing to a red pipeline '
+                .'and cannot contribute one to a green pipeline either.',
             );
-        }
 
-        // Every shard carries its own timeout; a job with no timeout inherits
-        // the instance default, which on a shared runner is "forever". That is
-        // how the shard that cannot finish becomes the shard that never
-        // reports — the exact failure this change was made to end.
-        self::assertArrayHasKey(
-            'timeout',
-            $shardJob,
-            self::SHARD_JOB.' has no timeout, so a shard that hangs holds a runner slot until the instance '
-            .'default kills it. An unbounded shard is a shard that cannot say red.',
-        );
+            // Every shard carries its own timeout; a job with no timeout inherits
+            // the runner default, which on a shared runner is "forever". That is
+            // how the shard that cannot finish becomes the shard that never
+            // reports — the exact failure this change was made to end.
+            self::assertNotNull(
+                \ciJobTimeout($found['job']),
+                $where.' has no timeout, so a shard that hangs holds a runner slot until the runner default '
+                .'kills it. An unbounded shard is a shard that cannot say red.',
+            );
+
+            // A fail-fast matrix cancels its siblings, destroying exactly the
+            // shard reports the rollup counts. Absence is NOT a pass: the
+            // Actions default is the dangerous value, so a matrix that never
+            // mentions `fail-fast` is reported too.
+            $failsFast = \ciJobFailsFast($found['job']);
+
+            if ($failsFast !== null) {
+                self::assertFalse(
+                    $failsFast,
+                    $where.' runs a fail-fast matrix. The first failing leg cancels the siblings, so the '
+                    .'reports that survive describe fewer shards than the matrix declared. The rollup then '
+                    .'counts a partial run and the pipeline is red for a reason that looks like flakiness. '
+                    .'Set `fail-fast: false`.',
+                );
+            }
+        }
     }
 
     #[Test]
@@ -178,73 +229,80 @@ final class ShardPartitionTest extends TestCase
         self::assertFileExists($root.'/'.self::RUNNER, 'the shard runner is what turns a shard name into a PHPUnit invocation');
         self::assertFileExists($root.'/'.self::PROOF, 'the partition proof must exist as a runnable script');
 
-        $shardJob = $this->pipeline()[self::SHARD_JOB] ?? null;
-        self::assertIsArray($shardJob);
+        foreach ($this->jobDefinitions(self::SHARD_JOB) as $found) {
+            $where = sprintf('`%s` in %s', self::SHARD_JOB, $found['path']);
 
-        $script = implode("\n", array_map(
-            static fn (mixed $line): string => is_scalar($line) ? (string) $line : '',
-            (array) ($shardJob['script'] ?? []),
-        ));
+            self::assertStringContainsString(
+                self::RUNNER,
+                $found['commands'],
+                $where.' never invokes '.self::RUNNER.', so every shard job it creates would collect '
+                .'nothing, exit 0, and be green. A job that runs no tests is not a passing job.',
+            );
 
-        self::assertStringContainsString(
-            self::RUNNER,
-            $script,
-            self::SHARD_JOB.' never invokes '.self::RUNNER.', so every shard job it creates would collect '
-            .'nothing, exit 0, and be green. A job that runs no tests is not a passing job.',
-        );
-
-        // Without artifacts the rollup has nothing to merge, and the one check
-        // that catches a shard silently running zero tests goes with it.
-        self::assertArrayHasKey(
-            'artifacts',
-            $shardJob,
-            self::SHARD_JOB.' publishes no artifacts, so '.self::ROLLUP.' cannot merge the shard reports and '
-            .'the "did the shards actually run the suite" check has no data to work on.',
-        );
-
-        $artifacts = $shardJob['artifacts'];
-
-        self::assertSame(
-            'always',
-            is_array($artifacts) ? ($artifacts['when'] ?? null) : null,
-            self::SHARD_JOB.' artifacts must be uploaded `when: always`. The default (`on_success`) uploads '
-            .'nothing from a RED shard — so the rollup, which is the job that would notice a shard ran too '
-            .'few tests, would be blind to exactly the shard that needs looking at.',
-        );
+            // Without a report published on EVERY outcome the rollup has nothing
+            // to merge, and the one check that catches a shard silently running
+            // zero tests goes with it. GitLab uploads on `on_success` by default
+            // and Actions skips an unguarded step after an earlier failure — so
+            // both dialects lose the failing shard's report without being asked.
+            self::assertTrue(
+                \ciJobPublishesAlways($found['job']),
+                $where.' publishes its JUnit report only on success, so '.self::ROLLUP.' cannot merge it and '
+                .'the "did the shards actually run the suite" check has no data to work on. The default '
+                .'(`on_success` / an unguarded upload step) uploads nothing from a RED shard — so the rollup, '
+                .'which is the job that would notice a shard ran too few tests, would be blind to exactly the '
+                .'shard that needs looking at.',
+            );
+        }
     }
 
     #[Test]
     public function the_rollup_job_merges_the_shard_reports_and_runs_even_when_a_shard_is_red(): void
     {
-        $rollup = $this->pipeline()[self::ROLLUP] ?? null;
+        $rollups = $this->jobDefinitions(self::ROLLUP);
 
-        self::assertIsArray($rollup, self::ROLLUP.' must exist: it is the one job that states the suite verdict in one place');
+        self::assertNotSame([], $rollups, self::ROLLUP.' must exist: it is the one job that states the suite verdict in one place');
 
-        self::assertArrayHasKey(
-            'needs',
-            $rollup,
-            self::ROLLUP.' must declare `needs`, or it is scheduled by stage order and says nothing about the shards.',
-        );
+        foreach ($rollups as $found) {
+            $where = sprintf('`%s` in %s', self::ROLLUP, $found['path']);
 
-        $needs = array_column((array) $rollup['needs'], 'job');
+            // `when: always` (GitLab) / `if: always()` (Actions) is REQUIRED here
+            // and is the one place it belongs: the rollup's job is to say "the
+            // shards together ran N of N tests", and on a red pipeline that
+            // sentence is the most useful thing in the log. It does not mask the
+            // shard's own red verdict — that verdict is the pipeline status, and
+            // claim 3 above forbids this file from softening it.
+            self::assertSame(
+                'always',
+                \ciJobCondition($found['job']),
+                $where.' must run unconditionally (`when: always` / `if: always()`). Without it the rollup is '
+                .'skipped on a red pipeline — which is precisely when the operator most needs to know whether '
+                .'the shards covered the suite.',
+            );
 
-        self::assertContains(
-            self::SHARD_JOB,
-            $needs,
-            self::ROLLUP.' does not depend on '.self::SHARD_JOB.', so it cannot be reporting on the shards.',
-        );
+            self::assertContains(
+                self::SHARD_JOB,
+                \ciJobNeeds($found['job']),
+                $where.' does not depend on '.self::SHARD_JOB.', so it cannot be reporting on the shards.',
+            );
 
-        // `when: always` is REQUIRED here and is the one place it belongs: the
-        // rollup's job is to say "the shards together ran N of N tests", and on
-        // a red pipeline that sentence is the most useful thing in the log. It
-        // does not mask the shard's own red verdict — that verdict is the
-        // pipeline status, and claim 3 above forbids this file from softening it.
-        self::assertSame(
-            'always',
-            $rollup['when'] ?? null,
-            self::ROLLUP.' must be `when: always`. Without it the rollup is skipped on a red pipeline — which '
-            .'is precisely when the operator most needs to know whether the shards covered the suite.',
-        );
+            // A dependency that does not FETCH the artifacts orders the two jobs
+            // and nothing more, and the rollup would then count reports it never
+            // received — which is indistinguishable from "the shards ran nothing".
+            self::assertTrue(
+                \ciJobDownloadsArtifacts($found['job']),
+                $where.' does not fetch '.self::SHARD_JOB.'\'s artifacts, so it has no shard reports to '
+                .'merge. It will report on zero shards and that reads exactly like a suite that ran nothing.',
+            );
+
+            // And the rollup must actually run the counting script, or the
+            // dependency it just proved is decorative.
+            self::assertStringContainsString(
+                'bin/rollup-shard-reports.php',
+                $found['commands'],
+                $where.' never invokes bin/rollup-shard-reports.php, so it downloads the shard reports and '
+                .'counts nothing. The rollup is the only job that states the suite verdict in one place.',
+            );
+        }
     }
 
     /**
@@ -275,67 +333,90 @@ final class ShardPartitionTest extends TestCase
     }
 
     /**
-     * The shard names the pipeline will actually run, read from the real YAML.
+     * Every CI definition on disk, parsed in whichever dialect wrote it.
      *
-     * @return list<string>
+     * A CI move is a fact about the repository, not about this file, so the
+     * paths are discovered rather than named. The assertion on the result is
+     * the load-bearing part: a reader that finds nothing must FAIL, or the four
+     * claims below quietly stop being checked while still reporting success.
+     *
+     * @return list<array{path: string, dialect: string, jobs: array<string, array>, commands: array<string, string>}>
      */
-    private function shardNamesInMatrix(): array
+    private function ciDefinitions(): array
     {
-        $shardJob = $this->pipeline()[self::SHARD_JOB] ?? [];
-        $matrix = is_array($shardJob) ? ($shardJob['parallel']['matrix'] ?? []) : [];
+        $definitions = \ciDefinitions(dirname(__DIR__, 2));
 
-        self::assertIsArray($matrix, self::SHARD_JOB.' must declare parallel.matrix');
+        self::assertNotSame(
+            [],
+            $definitions,
+            'no CI definition could be read from .github/workflows/*.{yml,yaml} or .gitlab-ci.yml — without one '
+            .'of those, every claim in this file is vacuous. That is the failure this file exists to prevent, '
+            .'so it is reported rather than passed over.',
+        );
 
-        $found = [];
+        return $definitions;
+    }
 
-        foreach ($matrix as $row) {
-            if (! is_array($row) || ! isset($row['SHARD'])) {
-                continue;
-            }
+    /**
+     * Every place the given job id is defined, across every CI definition.
+     *
+     * A job defined twice — once with an escape hatch on it — is a real hole,
+     * and reading only the first definition would report the clean one.
+     *
+     * @return list<array{path: string, dialect: string, job: array, commands: string}>
+     */
+    private function jobDefinitions(string $jobId): array
+    {
+        $found = \ciJobDefinitions($this->ciDefinitions(), $jobId);
 
-            // A matrix row's SHARD may be a single value or a list; both spell
-            // the same thing to GitLab, so both are read.
-            foreach ((array) $row['SHARD'] as $shard) {
-                $found[] = (string) $shard;
-            }
-        }
-
-        sort($found);
+        self::assertNotSame(
+            [],
+            $found,
+            sprintf(
+                'no CI job named `%s` was found in %s — without it there are no shards, and a claim about a '
+                .'job that does not exist is not a claim that passed.',
+                $jobId,
+                implode(', ', array_column($this->ciDefinitions(), 'path')),
+            ),
+        );
 
         return $found;
     }
 
     /**
-     * @return array<string, mixed>
+     * The shard names the pipeline will actually run, read from the real matrix.
+     *
+     * GitLab spells it `parallel.matrix[*].SHARD`; Actions spells it
+     * `strategy.matrix.shard`. Both are read by ciJobMatrixShardNames(), which
+     * is shared with nothing else and exists precisely so the spelling lives in
+     * one place.
+     *
+     * The non-empty assertion is not decoration. This method returned `[]` for
+     * every shard after CI moved to Actions, and the test that consumed it
+     * passed — because it compared two empty arrays and called that agreement.
+     * A gate that finds nothing must say so.
+     *
+     * @return list<string>
      */
-    private function pipeline(): array
+    private function shardNamesInMatrix(): array
     {
-        $root = dirname(__DIR__, 2);
-        $path = $root.'/'.self::PIPELINE;
+        $names = [];
 
-        self::assertFileExists($path);
-
-        // PARSE_CUSTOM_TAGS is what makes `!reference` loadable: without it the
-        // parser throws on a tag it does not know, and this file is full of
-        // them. That is why this is a real YAML parser and not a plain
-        // yaml.safe_load, which fails on this file.
-        $parsed = Yaml::parseFile($path, Yaml::PARSE_CUSTOM_TAGS);
-
-        self::assertIsArray($parsed, self::PIPELINE.' must parse as a mapping');
-
-        $reserved = ['stages', 'workflow', 'variables', 'cache', 'default', 'include'];
-        $jobs = [];
-
-        foreach ($parsed as $key => $value) {
-            if (in_array((string) $key, $reserved, true)) {
-                continue;
-            }
-
-            $jobs[(string) $key] = $value;
+        foreach ($this->jobDefinitions(self::SHARD_JOB) as $found) {
+            $names = array_merge($names, \ciJobMatrixShardNames($found['job']));
         }
 
-        self::assertNotSame([], $jobs, 'no jobs parsed out of '.self::PIPELINE);
+        $names = array_values(array_unique($names));
+        sort($names);
 
-        return $jobs;
+        self::assertNotSame(
+            [],
+            $names,
+            'no shard matrix found for `'.self::SHARD_JOB.'` in any CI definition — neither '
+            .'`parallel.matrix[*].SHARD` (GitLab) nor `strategy.matrix.shard` (Actions) yielded a name. The '
+            .'parse is wrong, not the repo, and this test will not read an empty matrix as agreement.',
+        );
+
+        return $names;
     }
 }
