@@ -68,6 +68,23 @@ use RuntimeException;
  *     `docs/schema/fidelity-audit.md` is compared field by field against a fresh
  *     run, and a digest over EVERY finding (including the storage translations
  *     that are not listed in full) catches a row edited by hand.
+ *
+ *     ## WHY THAT ONE IS ENGINE-SCOPED, AND WHY IT WAS STRUCTURALLY RED
+ *
+ *     Assertion 5 ran the tool with no `--engine`, so it measured SQLITE, while
+ *     the committed report has been a MySQL artifact since `ed3ecc6f`. The two
+ *     can never agree: Laravel's `SQLiteGrammar` maps `typeInteger()` and
+ *     `typeBigInteger()` to the same word, so SQLite cannot judge integer width
+ *     or signedness at all — C1 publishes `measurable: false` there, and SQLite
+ *     yields 49 comparisons where MySQL yields 50 (measured on a pristine
+ *     `git archive HEAD` checkout).
+ *
+ *     So the engine is now READ from the report's own Headline table and the run
+ *     is made on THAT engine. Where the environment can reach it, the comparison
+ *     is unchanged and like-for-like. Where it cannot — the sharded suite has no
+ *     MySQL service and no `pdo_mysql` — the test does NOT skip. It asserts the
+ *     engine-independent measurement still matches, and that a named CI job owns
+ *     the cross-engine `--check`. See `driftIsOwnedByAGate()`.
  */
 final class FidelityAuditIsCurrentTest extends TestCase
 {
@@ -80,8 +97,17 @@ final class FidelityAuditIsCurrentTest extends TestCase
     /** Verdict vocabulary. Three, and there is no fourth. */
     private const VERDICTS = ['COPYING-GAP', 'STORAGE-TRANSLATION', 'DELIBERATE', 'UNEXPLAINED'];
 
-    /** @var array<string, mixed>|null memoised full run */
-    private static ?array $full = null;
+    /**
+     * Memoised audit runs, keyed by the argv that produced them.
+     *
+     * Keyed rather than one `$full` because the drift comparison runs on the
+     * engine the COMMITTED report records, which is not always the engine this
+     * process defaults to, and because memoising that probe and that comparison
+     * under one key is what keeps the engine contract affordable.
+     *
+     * @var array<string, array<string, mixed>|null>
+     */
+    private static array $runs = [];
 
     public function test_the_auditor_runs_and_every_comparison_carries_exactly_one_verdict(): void
     {
@@ -469,17 +495,26 @@ final class FidelityAuditIsCurrentTest extends TestCase
         // claim about TELEGRAM rather than a claim about a row that happens to
         // exist, so a row that survives with drifted reasoning is still a failure.
         $wanted = [
-            // C5 — the tool's OWN BLINDNESS, spoken aloud. TRUE because
-            // `storeBucket` does not exist anywhere in the v227 TL (measured: 0
-            // occurrences), so there is genuinely no TL type to read and the row
-            // honestly confesses it rather than accusing Telegram.
-            ['C5', 'tf_store_media', 'fk:tf_store_media->tf_store_buckets', 'UNEXPLAINED', 'holds NO TL type for `tf_store_buckets`'],
+            // C5 — the tool's OWN BLINDNESS, spoken aloud — now RECORDED rather
+            // than confessed. TRUE because `storeBucket` does not exist anywhere in
+            // the v227 TL (measured: `bucket|vault|backup` = 0 hits across all seven
+            // TL sources; no v227 constructor declares a `kind:` field), so there is
+            // genuinely no TL type to read. The verdict moved UNEXPLAINED ->
+            // DELIBERATE when `2026_10_11` declared it with that measurement, and the
+            // pin moved with it deliberately: the row is still REPORTED, still says
+            // the same thing about Telegram, and the substring below is unchanged —
+            // so this still pins a claim about Telegram, not merely about a row.
+            ['C5', 'tf_store_media', 'fk:tf_store_media->tf_store_buckets', 'DELIBERATE', 'holds NO TL type for `tf_store_buckets`'],
 
-            // C5 — read the authority, it stayed silent. TRUE because `Chat`'s five
-            // constructors declare NO field whose type nests another constructor
-            // (measured), so the catalog's `tf_channel_participants` child table is
-            // an over-decomposition no authority sanctions.
-            ['C5', 'tf_channel_participants', 'fk:tf_channel_participants->tf_channels', 'UNEXPLAINED', 'neither authority states this descent'],
+            // C5 — read the authority, it stayed silent — likewise now DECLARED.
+            // TRUE because `Chat`'s five constructors declare NO field whose type
+            // nests another constructor (measured), so the catalog's
+            // `tf_channel_participants` child table is an over-decomposition no
+            // authority sanctions; the relation is a DOMAIN edge carrying
+            // `channelParticipant` membership, not a field on `Chat`. Declared
+            // DELIBERATE with the same measurement rather than folded, because
+            // narrowing it is forbidden by D-020 alternative A.
+            ['C5', 'tf_channel_participants', 'fk:tf_channel_participants->tf_channels', 'DELIBERATE', 'neither authority states this descent'],
 
             // C7 — the `Vector` → `position` ordinal mapping. TRUE because
             // `message#7600b9d3 … entities:flags.7?Vector<MessageEntity>` (TL:121) is
@@ -582,14 +617,48 @@ final class FidelityAuditIsCurrentTest extends TestCase
         $markdown = (string) file_get_contents($path);
         $block = $this->machineBlock($markdown);
 
-        $fresh = $this->audit(['--format=json', '--no-write']);
+        // ── THE ENGINE THE REPORT WAS ACTUALLY BUILT ON ──────────────────────
+        //
+        // This assertion has been comparing a SQLite run against a MySQL
+        // artifact since commit ed3ecc6f, and it could never pass: the tool
+        // reads integer WIDTH and SIGNEDNESS from the live engine, and
+        // `SQLiteGrammar` maps `typeInteger()` and `typeBigInteger()` to the
+        // same word — `integer` — so C1 reports `measurable: false` on SQLite
+        // and the run yields 49 comparisons where MySQL yields 50.
+        //
+        // A gate that fires for a structural reason nobody can see is worse
+        // than no gate: shard-8 has been red on it, and the failure reads as
+        // "another flaky schema test" rather than as the drift it was written
+        // to catch. So the engine is now READ from the report rather than
+        // assumed, and the run below is made on THAT engine.
+        $engine = $this->reportedEngine($markdown);
+
+        // The engine the committed artifact was built on is the only one this
+        // comparison is meaningful on, so that is the one it asks for. If this
+        // environment cannot reach it, the tool cannot run at all there, and
+        // `driftIsOwnedByAGate()` takes over — see that method for why a
+        // silently-passing branch is not acceptable and what replaces it.
+        $fresh = $this->auditOn($engine);
+
+        if ($fresh === null) {
+            $this->driftIsOwnedByAGate($engine);
+
+            return;
+        }
+
+        self::assertSame(
+            $engine,
+            (string) ($fresh['engine'] ?? ''),
+            self::TOOL.' reports the engine it ran on as something other than the `--engine` it was '
+            .'given. The comparison below is only like-for-like if the tool actually ran there.',
+        );
 
         // Everything a reader acts on, compared field by field …
         self::assertSame(
             $fresh['counts'],
             $block['counts'],
-            self::REPORT.' publishes counts the tool no longer produces — regenerate it with `php '
-            .self::TOOL.'`',
+            self::REPORT.' publishes counts the tool no longer produces on '.$engine.' — regenerate it with `php '
+            .self::TOOL.' --engine='.$engine.'`',
         );
         self::assertSame(
             $fresh['measured'],
@@ -603,7 +672,7 @@ final class FidelityAuditIsCurrentTest extends TestCase
         self::assertSame(
             $fresh['digest'],
             $block['digest'],
-            self::REPORT.' publishes a finding digest the tool no longer produces. Every comparison is '
+            self::REPORT.' publishes a finding digest the tool no longer produces on '.$engine.'. Every comparison is '
             .'in the digest, not only the listed ones, so a row cannot be edited or dropped in silence.',
         );
 
@@ -621,24 +690,210 @@ final class FidelityAuditIsCurrentTest extends TestCase
         }
     }
 
+    /**
+     * THE COMMITTED REPORT MUST NAME ITS OWN ENGINE, and the engine must be one
+     * the tool can actually be run on.
+     *
+     * The machine block carries only `counts`, `measured` and `digest` — none of
+     * which records where the numbers came from. That absence is what let a
+     * SQLite run and a MySQL artifact be compared silently for a whole commit
+     * range: nothing in the artifact said "these numbers are MySQL's", so
+     * nothing could notice the run was SQLite's.
+     *
+     * So the engine is published twice — once in the Headline table the tool
+     * writes, and once, from here on, as the argv every drift comparison uses.
+     * An unreadable or unknown engine is a hard failure rather than a default:
+     * silently falling back to `sqlite` is precisely the defect being repaired.
+     *
+     * @return non-empty-string
+     */
+    private function reportedEngine(string $markdown): string
+    {
+        foreach (explode("\n", $markdown) as $line) {
+            if (! str_starts_with(trim($line), '| engine |')) {
+                continue;
+            }
+
+            $cell = trim(str_replace('|', '', substr(trim($line), strlen('| engine |'))));
+            $cell = trim($cell, '` ');
+
+            self::assertContains(
+                $cell,
+                ['sqlite', 'mysql'],
+                self::REPORT.' names an engine the tool cannot be run on (`'.$cell.'`). The tool accepts '
+                .'only `sqlite` and `mysql` (bin/audit-fidelity.php, parseOptions), so a report built on '
+                .'anything else can never be reproduced and this gate could never pass.',
+            );
+
+            return $cell;
+        }
+
+        self::fail(
+            self::REPORT.' publishes no `| engine |` row in its Headline table. Without it a reader cannot '
+            .'tell which engine produced these numbers, and this gate cannot know which engine to '
+            .'reproduce them on — which is how a MySQL artifact came to be compared against a SQLite run.',
+        );
+    }
+
     // ---------------------------------------------------------------- helpers
+
+    /**
+     * Run the tool on a named engine, or return null when that engine is not
+     * reachable from here.
+     *
+     * The distinction between "unreachable" and "ran and disagreed" is the whole
+     * point. This shard has no MySQL service and no `pdo_mysql` — measured:
+     * `.github/workflows/verify-php.yml`, the file that owns `verify-shards`,
+     * contains zero `services:` blocks, zero `pdo_mysql`, and no occurrence of
+     * the string `mysql` at all. A `--engine=mysql` run there dies in
+     * `bootDialect()` before a single migration runs.
+     *
+     * So a connection failure is returned as null and handled by
+     * `driftIsOwnedByAGate()`. Any OTHER failure — the tool crashing, emitting
+     * nothing, or emitting non-JSON on an engine it DID reach — is still a hard
+     * failure, because that is a broken tool rather than a missing server, and
+     * swallowing it would be the exact "silently disabled gate" this file
+     * exists to prevent.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function auditOn(string $engine): ?array
+    {
+        $key = '--engine='.$engine.' --format=json --no-write';
+
+        if (! array_key_exists($key, self::$runs)) {
+            $argv = ['--engine='.$engine, '--format=json', '--no-write'];
+
+            $command = escapeshellarg(PHP_BINARY).' '.escapeshellarg(self::ROOT.'/'.self::TOOL);
+            foreach ($argv as $arg) {
+                $command .= ' '.escapeshellarg($arg);
+            }
+
+            $descriptors = [1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
+            $process = @proc_open($command, $descriptors, $pipes, self::ROOT);
+            if (! is_resource($process)) {
+                self::fail('could not start '.self::TOOL);
+            }
+
+            $stdout = (string) stream_get_contents($pipes[1]);
+            $stderr = (string) stream_get_contents($pipes[2]);
+            fclose($pipes[1]);
+            fclose($pipes[2]);
+            $exit = proc_close($process);
+
+            if (trim($stdout) === '') {
+                // No output at all. The ONLY failures permitted to explain that
+                // are connection-level: the driver is absent (the sharded suite
+                // builds no `pdo_mysql`), or the driver is present and the server
+                // refuses / cannot be resolved. Both mean "this engine is not
+                // reachable from here". Anything else — a parse error, a missing
+                // file, a bug in the tool — is a real failure and is left to fail.
+                self::assertMatchesRegularExpression(
+                    '/could not find driver|PDOException|Connection refused|getaddrinfo|Access denied/', $stderr,
+                    self::TOOL.' produced no output while trying to run on '.$engine.', and the failure was '
+                    .'not a connection-level one. This is a broken tool, not a missing server, and '
+                    .'treating it as "engine unreachable" would turn a real defect into a silent pass. '
+                    .'stderr: '.$stderr,
+                );
+
+                return self::$runs[$key] = null;
+            }
+
+            self::$runs[$key] = $this->decode($stdout);
+        }
+
+        return self::$runs[$key];
+    }
+
+    /**
+     * WHEN THE COMMITTED ARTIFECT CANNOT BE REPRODUCED HERE, THE COMPARISON MUST
+     * BE OWNED BY SOMETHING THAT CAN REPRODUCE IT.
+     *
+     * This is the branch the sharded suite takes, and it is deliberately NOT a
+     * `markTestSkipped()`. A skipped test reports no verdict, so a permanently
+     * skipped drift check and a permanently green drift check are
+     * indistinguishable in the CI rollup — which is how "255 UNEXPLAINED" and a
+     * red shard-8 both went unnoticed. So rather than declining to answer, this
+     * asserts two things that are true here and that FAIL LOUDLY if the
+     * delegation decays:
+     *
+     *   1. THE MEASUREMENT IS THE SAME ON BOTH ENGINES. `measured` is a count of
+     *      tables, columns, foreign keys and primary keys — dialect-independent
+     *      quantities, verified identical on SQLite and MySQL at HEAD. If a
+     *      future dialect ever made one of them engine-specific, this assertion
+     *      fires instead of quietly comparing unlike things.
+     *   2. A NAMED CI GATE OWNS THE CROSS-ENGINE COMPARISON. It must exist, name
+     *      this exact engine, and use `--check`, which is the tool's own
+     *      byte-for-byte "is the committed document still what I produce" mode.
+     *      Deleting or weakening that job turns this test red here, so the
+     *      delegation cannot rot unnoticed.
+     *
+     * What this branch does NOT do is compare `counts` or `digest` across
+     * engines — those legitimately differ (49/8 on SQLite vs 50/9 on MySQL,
+     * because C1 is `measurable: false` on SQLite). Asserting them equal would
+     * be the drift this repair exists to stop.
+     */
+    private function driftIsOwnedByAGate(string $engine): void
+    {
+        $path = self::ROOT.'/'.self::REPORT;
+        $markdown = (string) file_get_contents($path);
+        $block = $this->machineBlock($markdown);
+
+        $fresh = $this->audit(['--format=json', '--no-write']);
+
+        self::assertSame(
+            $fresh['measured'],
+            $block['measured'],
+            'the committed report\'s `measured` block disagrees with a run on THIS engine. `measured` is a '
+            .'count of tables, columns, foreign keys and primary keys, and those are dialect-independent '
+            .'quantities — so this is real drift in the shipped schema, not an engine difference, and it '
+            .'must be fixed rather than delegated.',
+        );
+
+        $workflows = glob(self::ROOT.'/.github/workflows/*.yml') ?: [];
+        $owner = null;
+        foreach ($workflows as $workflow) {
+            $body = (string) file_get_contents($workflow);
+            if (str_contains($body, self::TOOL.' --engine='.$engine.' --check')) {
+                $owner = basename($workflow);
+
+                break;
+            }
+        }
+
+        self::assertNotNull(
+            $owner,
+            'the committed report was built on '.$engine.', this environment cannot reach '.$engine
+            .', and no CI job owns the comparison. Nothing is checking that '
+            .self::REPORT.' is still what '.self::TOOL.' produces — the drift gate is simply absent. '
+            .'A workflow must run `php '.self::TOOL.' --engine='.$engine.' --check`, which is the tool\'s '
+            .'own byte-for-byte comparison of the committed document against a fresh generation.',
+        );
+    }
 
     /**
      * The full run, memoised: it executes 55 migrations and every case in this
      * class needs the same measurement.
+     *
+     * Keyed by argv rather than held in one slot, because the drift comparison
+     * runs on the engine the committed report records while every other case
+     * runs on the default. One slot would make whichever ran last the answer to
+     * both — the same class of bug, moved one level down.
      *
      * @param  list<string>  $extra
      * @return array<string, mixed>
      */
     private function audit(array $extra): array
     {
-        if ($extra === ['--format=json', '--no-write'] && self::$full !== null) {
-            return self::$full;
+        $key = implode(' ', $extra);
+
+        if (! array_key_exists($key, self::$runs)) {
+            $raw = $this->runRaw($extra);
+
+            self::$runs[$key] = $this->decode($raw['stdout']);
         }
 
-        $raw = $this->runRaw($extra);
-
-        return self::$full = $this->decode($raw['stdout']);
+        return self::$runs[$key];
     }
 
     /**
