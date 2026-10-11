@@ -23,7 +23,49 @@ final class CrossAccountQueryTest extends IngestTestCase
 {
     use HasNestedUpdateFixtures;
 
+    /**
+     * The tenants this fixture writes under: SEVEN and EIGHT.
+     *
+     * MEASURED, not assumed: `self::ACCOUNT` is `HasNestedUpdateFixtures::FIXTURE_ACCOUNT`
+     * (= 7) and every `ingestTree()` call in this file is made twice — once under
+     * `self::ACCOUNT` and once under the literal 8. Both ids are filtered on too
+     * (`AccountContext::for(self::ACCOUNT)`, `TfMessage::forAccount(8)`), so the
+     * pair is the whole tenancy this class reasons about.
+     *
+     * Neither was declared, and with foreign-key enforcement on (19 constraints) the
+     * ingest helper died at the database rather than at the query surface under
+     * test — all three tests, on the first `tf_updates` insert:
+     *
+     *   Illuminate\Database\QueryException: SQLSTATE[23000]: Integrity constraint
+     *   violation: 19 FOREIGN KEY constraint failed (Connection: ingest,
+     *   Database: :memory:, SQL: insert into "tf_updates" ("account_id", "seq",
+     *   "position", "constructor") values (7, 0, 0, updateNewMessage))
+     *
+     * Note WHICH id fails first: 7, the default of `ingestTree()` — so declaring
+     * only the literal would have moved the failure one line and hidden the other.
+     * This class is the only place in the tree that queries the same peer pair from
+     * two tenants at once, so it is the only place that needs two rows planted.
+     *
+     * The fix is HERE rather than in `seedIngestTenant`, because that helper's
+     * contract is deliberate — "each test declares the tenants it means to use, so a
+     * test that writes under an unplanted id fails loudly instead of being rescued."
+     * This test was writing under unplanted ids, and the loud failure is the
+     * mechanism working.
+     */
+    protected function ingestTenantIds(): array
+    {
+        return [self::ACCOUNT, self::SECOND_ACCOUNT];
+    }
+
     private const ACCOUNT = self::FIXTURE_ACCOUNT;
+
+    /**
+     * The second tenant this class ingests the SAME peer pair under — the whole
+     * point of the class. Named rather than left as the bare literal 8 at each
+     * call site, because the declaration above has to be checkable against the
+     * writes and a name is what makes that checkable by eye.
+     */
+    private const SECOND_ACCOUNT = 8;
 
     private const CHANNEL_ID = self::FIXTURE_CHANNEL_ID;
 
@@ -48,7 +90,7 @@ final class CrossAccountQueryTest extends IngestTestCase
     public function test_shared_channel_message_visible_across_accounts_by_canonical_peer(): void
     {
         $this->ingestTree(self::ACCOUNT);
-        $this->ingestTree(8);
+        $this->ingestTree(self::SECOND_ACCOUNT);
 
         $accounts = TfMessage::acrossAccounts()
             ->where('peer_type', self::CHANNEL_PEER_TYPE)
@@ -58,13 +100,13 @@ final class CrossAccountQueryTest extends IngestTestCase
             ->pluck('account_id')
             ->all();
 
-        self::assertSame([self::ACCOUNT, 8], $accounts);
+        self::assertSame([self::ACCOUNT, self::SECOND_ACCOUNT], $accounts);
     }
 
     public function test_account_context_isolates_default_scope(): void
     {
         $this->ingestTree(self::ACCOUNT);
-        $this->ingestTree(8);
+        $this->ingestTree(self::SECOND_ACCOUNT);
 
         AccountContext::for(self::ACCOUNT, function (): void {
             self::assertSame(
@@ -74,7 +116,7 @@ final class CrossAccountQueryTest extends IngestTestCase
             );
             self::assertSame(
                 1,
-                TfMessage::forAccount(8)->where('peer_type', self::CHANNEL_PEER_TYPE)
+                TfMessage::forAccount(self::SECOND_ACCOUNT)->where('peer_type', self::CHANNEL_PEER_TYPE)
                     ->where('peer_id', self::CHANNEL_ID)
                     ->count(),
                 'forAccount(8) must expose exactly account 8\'s row',
@@ -85,7 +127,7 @@ final class CrossAccountQueryTest extends IngestTestCase
     public function test_account_context_for_code(): void
     {
         $this->ingestTree(self::ACCOUNT);
-        $this->ingestTree(8);
+        $this->ingestTree(self::SECOND_ACCOUNT);
 
         $result = AccountContext::for(self::ACCOUNT, function (): int {
             $message = $this->channelMessages()->sole();
