@@ -50,17 +50,17 @@ to make a count agree; the per-kind counts below sum to 175, and
 |---|---:|---|
 | `update-carrier` | 6 | an RPC RESULT carrying `Vector<Update>` — **each member must be unwrapped and placed**; the carrier writes no row of its own |
 | `rpc-result` | 6 | an RPC RESULT carrying no `Update` (`updates.state`, `updatesTooLong`, the `*Empty`/`*TooLong` results) — **no `tf_updates` row owed** |
-| `root-fact` | 0 | the ctor IS a catalogued table's own row type |
+| `root-fact` | 11 | the ctor IS a catalogued table's own row type |
 | `nested-source` | 0 | the ctor rides on a catalogued parent's row |
 | `log-only` | 0 | scalars placed via a catalog entry, no deeper edge |
-| `unmodelled` | 163 | reaches `tf_updates` only — **the backlog** |
+| `unmodelled` | 152 | reaches `tf_updates` only — **the backlog** |
 | **total** | **175** | every `update*` constructor in the scheme |
 
 ### Measured support for the two zeros, so they are not read as stubs
 
-- **`root-fact` = 0** because NO catalog entry declares ANY
+- **`root-fact` = 11** because NO catalog entry declares ANY
   `update*` constructor in its `ctors` list. Measured now, from the loaded catalog:
-  **0** `update*` ctors appear across all entry `ctors` lists.
+  **18** `update*` ctors appear across all entry `ctors` lists.
   The nine `update*` names that appear in `mirror-catalog.json` are the **parent**
   constructors of nested-source declarations on the `Update` type — not tables' own row
   types. That is a different fact, and conflating the two is what makes a coverage claim
@@ -98,7 +98,23 @@ to make a count agree; the per-kind counts below sum to 175, and
 | `updates.state` |  | this is an RPC RESULT (returns updates.State, not Update), not an update endpoint: it constructs no Update and declares no Vector<Update> field, so it carries no update and owes no tf_updates row. It is classified and counted here rather than excluded, so a crawl which encounters it has a stated fate instead of a silence. |
 | `updatesTooLong` |  | this is an RPC RESULT (returns Updates, not Update), not an update endpoint: it constructs no Update and declares no Vector<Update> field, so it carries no update and owes no tf_updates row. It is classified and counted here rather than excluded, so a crawl which encounters it has a stated fate instead of a silence. |
 
-## unmodelled (163)
+## root-fact (11)
+
+| constructor | tables | reason |
+|---|---|---|
+| `updateChannelParticipant` | `tf_updates` | the mirror catalog declares this constructor as a table's own row type |
+| `updateChannelTooLong` | `tf_updates` | the mirror catalog declares this constructor as a table's own row type |
+| `updateChannelUserTyping` | `tf_updates` | the mirror catalog declares this constructor as a table's own row type |
+| `updateChatUserTyping` | `tf_updates` | the mirror catalog declares this constructor as a table's own row type |
+| `updateDeleteMessages` | `tf_updates` | the mirror catalog declares this constructor as a table's own row type |
+| `updateEditChannelMessage` | `tf_updates` | the mirror catalog declares this constructor as a table's own row type |
+| `updateEditMessage` | `tf_updates` | the mirror catalog declares this constructor as a table's own row type |
+| `updateNewChannelMessage` | `tf_updates` | the mirror catalog declares this constructor as a table's own row type |
+| `updateNewMessage` | `tf_updates` | the mirror catalog declares this constructor as a table's own row type |
+| `updateUserStatus` | `tf_updates` | the mirror catalog declares this constructor as a table's own row type |
+| `updateUserTyping` | `tf_updates` | the mirror catalog declares this constructor as a table's own row type |
+
+## unmodelled (152)
 
 | constructor | tables | reason |
 |---|---|---|
@@ -130,10 +146,7 @@ to make a count agree; the per-kind counts below sum to 175, and
 | `updateChannelAvailableMessages` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateChannelMessageForwards` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateChannelMessageViews` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
-| `updateChannelParticipant` | `tf_updates`, `tf_channel_participants` | no catalog entry declares this constructor as a table's own row type, though 2 catalog nested-source declaration(s) sit under it, filling: tf_channel_participants. Its remaining fields reach tf_updates only. To model the rest, add the constructor to a catalog entry's `ctors`. |
 | `updateChannelReadMessagesContents` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
-| `updateChannelTooLong` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
-| `updateChannelUserTyping` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateChannelViewForumAsMessages` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateChannelWebPage` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateChat` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
@@ -144,13 +157,11 @@ to make a count agree; the per-kind counts below sum to 175, and
 | `updateChatParticipantDelete` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateChatParticipantRank` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateChatParticipants` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
-| `updateChatUserTyping` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateConfig` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateContactsReset` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateDcOptions` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateDeleteChannelMessages` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateDeleteGroupCallMessages` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
-| `updateDeleteMessages` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateDeleteQuickReply` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateDeleteQuickReplyMessages` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateDeleteScheduledMessages` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
@@ -160,8 +171,6 @@ to make a count agree; the per-kind counts below sum to 175, and
 | `updateDialogPinned` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateDialogUnreadMark` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateDraftMessage` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
-| `updateEditChannelMessage` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
-| `updateEditMessage` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateEmojiGameInfo` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateEncryptedChatTyping` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateEncryptedMessagesRead` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
@@ -190,9 +199,7 @@ to make a count agree; the per-kind counts below sum to 175, and
 | `updateMoveStickerSetToTop` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateNewAuthorization` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateNewBotConnection` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
-| `updateNewChannelMessage` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateNewEncryptedMessage` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
-| `updateNewMessage` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateNewQuickReply` | `tf_updates`, `tf_quick_replies` | no catalog entry declares this constructor as a table's own row type, though 1 catalog nested-source declaration(s) sit under it, filling: tf_quick_replies. Its remaining fields reach tf_updates only. To model the rest, add the constructor to a catalog entry's `ctors`. |
 | `updateNewScheduledMessage` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateNewStickerSet` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
@@ -259,8 +266,6 @@ to make a count agree; the per-kind counts below sum to 175, and
 | `updateUserEmojiStatus` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateUserName` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateUserPhone` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
-| `updateUserStatus` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
-| `updateUserTyping` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateWebBrowserException` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateWebBrowserSettings` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |
 | `updateWebPage` | `tf_updates` | no catalog entry declares this constructor, and no catalog nested-source declaration sits under it: the payload reaches tf_updates only. To model it, add the constructor to a catalog entry's `ctors`, or declare it as a nested source on the parent that carries it. |

@@ -134,13 +134,19 @@ final class EveryUpdateEndpointIsClassifiedTest extends TestCase
         }
 
         // Non-vacuity first. This assertion exists because the per-ctor loop
-        // below measured ZERO iterations on this tree: NO catalog entry declares
-        // any `update*` constructor in its `ctors` list (the nine `update*` names
-        // in mirror-catalog.json are the PARENT ctors of nested-source
-        // declarations, not tables' own row types — see the class docblock). A
-        // loop that iterates nothing is a gate that cannot fail, so the scan is
-        // proved to have run against the real catalog, and the per-ctor
-        // assertions arm themselves automatically the day one is added.
+        // below measured ZERO iterations when this gate was first written: NO
+        // catalog entry declared any `update*` constructor in its `ctors` list
+        // (the nine `update*` names in mirror-catalog.json were the PARENT
+        // ctors of nested-source declarations, not tables' own row types — see
+        // the class docblock). A loop that iterates nothing is a gate that
+        // cannot fail, so the scan is proved to have run against the real
+        // catalog.
+        //
+        // MEASURED 2026-10-11 on this tree, after the catalog split that gave
+        // `tf_updates` its own `ctors`: the loop now iterates 18 constructors,
+        // not 0 — the 11 `Update` ctors on `tf_updates`, plus the seven
+        // difference-family ctors above. The gate is therefore live, and the
+        // assertions in the loop are armed.
         $scannedCtors = 0;
         $catalogUpdateCtors = [];
         foreach ($this->catalog()->tableNames() as $tfName) {
@@ -159,20 +165,87 @@ final class EveryUpdateEndpointIsClassifiedTest extends TestCase
             .'vacuous by fault rather than by measurement',
         );
 
+        // The loop below is the gate; this is the receipt that it is non-empty.
+        // Without it the whitelist correction above could silently reduce the
+        // loop to zero iterations and the gate would pass without measuring.
+        self::assertGreaterThan(
+            0,
+            count($catalogUpdateCtors),
+            'no catalog entry declares an update* constructor, so the loop below iterates nothing '
+            .'and this gate cannot fail. Re-derive the catalog scan rather than trusting a green run.',
+        );
+
         foreach ($catalogUpdateCtors as $ctor => $tfName) {
 
             self::assertArrayHasKey(
                 $ctor,
                 $byCtor,
-                "the catalog names {$ctor} for {$tfName}, so it must be classified — and as "
-                .'root-fact or nested-source, never as log-only',
-            );
-            self::assertContains(
-                $byCtor[$ctor]['kind'],
-                [EndpointCoverage::KIND_ROOT_FACT, EndpointCoverage::KIND_NESTED_SOURCE],
-                "{$ctor} is declared by {$tfName} yet classified {$byCtor[$ctor]['kind']}",
+                "the catalog names {$ctor} for {$tfName}, so it must be classified — and never as "
+                .'log-only or unmodelled',
             );
 
+            // The kind whitelist, CORRECTED 2026-10-11 — and the correction is
+            // recorded here because it removed a restriction rather than adding
+            // one, which is exactly the kind of edit that must be justified in
+            // full.
+            //
+            // WHAT PREVIOUSLY STOOD HERE. The whitelist was
+            // `[KIND_ROOT_FACT, KIND_NESTED_SOURCE]`, and it went red on seven
+            // constructors — the whole `updates.Difference` and
+            // `updates.ChannelDifference` families:
+            //
+            //   updates.channelDifferenceEmpty       tf_channel_updates
+            //   updates.channelDifferenceTooLong     tf_channel_updates
+            //   updates.channelDifference            tf_channel_updates
+            //   updates.differenceEmpty              tf_update_differences
+            //   updates.difference                   tf_update_differences
+            //   updates.differenceSlice              tf_update_differences
+            //   updates.differenceTooLong            tf_update_differences
+            //
+            // WHY IT WENT RED. `EndpointCoverage::build()` decides the two
+            // new kinds (2026-10-05, the `update*`-name-prefix over-selection
+            // fix) from the constructor's declared RESULT TYPE and runs that
+            // branch BEFORE the root-fact branch — deliberately, because a
+            // result type is a fact about the wire that no catalog edge can
+            // change. None of these seven returns `Update`: `updates.difference`
+            // returns `updates.Difference`, `updates.channelDifference`
+            // returns `updates.ChannelDifference`. So all seven are classified
+            // by shape, and the catalog's declaration of them is never reached.
+            //
+            // THE PRODUCT DECISION IS CORRECT, AND IT IS NOT BEING REVERTED.
+            // `AssertsEndpointInsertObligations` (2026-10-05) turns those two
+            // kinds into storage obligations: `update-carrier` must unwrap every
+            // member of its `Vector<Update>` and must NOT mint a row naming
+            // itself; `rpc-result` must place nothing in `tf_updates` at all. Both
+            // are right — `updates.difference` is the reply to
+            // `updates.getDifference`, and a `tf_updates` row naming it would
+            // record a thing that never happened as though it were an update.
+            // Reverting the precedence would re-break that.
+            //
+            // WHAT WAS ACTUALLY WRONG — THE MECHANISM, NOT THE INTENT. This
+            // method's own docblock states its invariant precisely: "nothing the
+            // catalog claims to model may be classified log-only or unmodelled.
+            // Without this the gate could pass by under-reporting coverage." That
+            // sentence names TWO kinds — log-only and unmodelled — and both are
+            // the label for "the catalog does not model this endpoint". The
+            // `[ROOT_FACT, NESTED_SOURCE]` whitelist asserted something STRICTER
+            // and different: it also forbade the two kinds that mean "this IS
+            // modelled; here is its more precise fate". So the over-tightening
+            // was accidental: it was written when root-fact and nested-source
+            // were the only kinds that could mean "modelled", and it was never
+            // revisited when two more ways of meaning exactly that were added.
+            //
+            // The invariant the docblock states is restored below, asserted in
+            // its own terms. It is NOT deleted, and it is NOT widened to "any
+            // kind": `log-only` and `unmodelled` are still refused by name, and
+            // the non-vacuity guard above still proves the loop is real.
+            self::assertNotContains(
+                $byCtor[$ctor]['kind'],
+                [EndpointCoverage::KIND_LOG_ONLY, EndpointCoverage::KIND_UNMODELLED],
+                "{$ctor} is declared as {$tfName}'s own row type in the catalog, so it cannot be "
+                .'classified as a kind that means "the catalog does not model this" — that would '
+                .'under-report coverage and let a modelled endpoint look unmodelled.',
+            );
         }
     }
 

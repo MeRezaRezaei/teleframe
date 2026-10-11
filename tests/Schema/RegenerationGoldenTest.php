@@ -44,6 +44,43 @@ final class RegenerationGoldenTest extends TestCase
 
     /** sha256 of the committed generated/schema-manifest.json (full-run pin).
      *
+     *  Moved 2026-10-11 (the `tf_bot_infos_description` fold, `4d9dc1ae`): the
+     *  COMMITTED MANIFEST WAS ALREADY CORRECT and it was the PIN that lagged —
+     *  the opposite of the 2026-10-10 entry below, and worth stating because
+     *  the usual reflex on a red pin is to move the pin, which is the wrong
+     *  move until something independent says the manifest is the stale side.
+     *
+     *  That something was the fold itself. `4d9dc1ae` ("fix(catalog): the
+     *  enrichment's `key` contradicted the shipped DDL, breaking 9 classes")
+     *  corrected the catalog's `key` columns against the shipped DDL, and in
+     *  doing so retired one mirror table: `tf_bot_infos_description` folded away,
+     *  taking `src/Schema/Generated/Models/TfBotInfosDescription.php` with it.
+     *  One table out, three numbers — `mirror_tables` 258 -> 257,
+     *  `models` 258 -> 257 (the retired table's own model), and
+     *  `model_relations` 408 -> 406 (the two relations that reached it).
+     *  The manifest's internal `hash` moved `00f0e060` -> `58d760b1` with them.
+     *  `types` 664, `constructors` 1685, `methods` 799, `files` 3, `tables` 0,
+     *  `fks` 0, `validators` 1, `requests` 1 and `events` 1 did not move.
+     *
+     *  WHY MOVING THE PIN WAS CORRECT HERE, AND ONLY HERE: determinism was
+     *  proved BEFORE the pin moved. Three independent runs of
+     *  `php bin/regenerate` — into `/tmp/regen-a`, into `/tmp/regen-b`, and
+     *  into the package root — produced the byte-identical manifest
+     *  `9b57f477...09e45`, and `diff -r` exited 0 BOTH ways: run-a vs run-b,
+     *  and run-a vs the committed tree. A fresh run therefore reproduces the
+     *  committed manifest exactly, so the committed manifest is a faithful
+     *  record of what the generator emits and only the hardcoded constant was
+     *  behind. The pin below is a measurement of a deterministic generator,
+     *  not a number chosen to make a gate go green — and the sibling
+     *  assertion that a fresh run reproduces the committed manifest is what
+     *  would have caught the OTHER mistake, the one the 2026-10-10 entry made.
+     *
+     *  Nothing was regenerated and no band moved: the committed tree already
+     *  matched a fresh run, so the repair is one constant and its history.
+     *  The `models` band `>200 <300` still holds at 257 — measured, not
+     *  widened — and `test_committed_artifact_files_within_bands_and_marked_
+     *  generated` measures the real tree rather than the manifest's word.
+     *
      *  Moved 2026-10-06 (lane REGEN-SAFE): the manifest now records the
      *  mirror layer's own population — `counts.models` / `counts.model_relations`
      *  / `counts.mirror_tables` — so the file states what the Models tree is
@@ -87,7 +124,7 @@ final class RegenerationGoldenTest extends TestCase
      *  models and twelve relations — and `test_committed_artifact_files_within_
      *  bands_and_marked_generated` would not have caught it either, because a
      *  band is a range and 258 sits inside it. */
-    private const COMMITTED_MANIFEST_SHA256 = 'a31d1062b742cf0e354c3e7755f1a4fe497f30c6c7845b238c9e72ae18cb8c71';
+    private const COMMITTED_MANIFEST_SHA256 = '9b57f4772990a7595c60f596393e0b449c49eced308145c7d97eae73d7109e45';
 
     public function test_committed_manifest_exists_and_pins_layer_227(): void
     {
