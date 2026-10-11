@@ -516,8 +516,24 @@ final class BackfillCommand extends Command
                 ->where('id', $peerId)
                 ->value('constructor');
 
+            // The same split the channel hash read had to follow: a CHANNEL's
+            // constructor lives on `tf_channels`, not `tf_chats`, so reading
+            // `tf_chats` alone leaves a channel with no dialog row unclassifiable
+            // — the second source would report `''` for a peer the mirror does
+            // hold, and the run would refuse it. `tf_chats` is read FIRST and
+            // `tf_channels` only when it says nothing, so the two tables can
+            // never disagree about an id in a way that is not visible here:
+            // an id is claimed by at most one of them, because the walk routes
+            // by each item's OWN constructor.
             if (! is_scalar($ctor)) {
-                return ''; // no dialog row and no chat fact: nothing claims this id
+                $ctor = $db->table('tf_channels')
+                    ->where('account_id', $accountId)
+                    ->where('id', $peerId)
+                    ->value('constructor');
+            }
+
+            if (! is_scalar($ctor)) {
+                return ''; // no dialog row and no peer fact: nothing claims this id
             }
 
             $hasUserRow = $db->table('tf_users_access_hash')
@@ -545,20 +561,51 @@ final class BackfillCommand extends Command
             $identity = $peerIdentity($peerId);
 
             if ($identity === 'channel') {
-                // `tf_chats_access_hash`, NOT `tf_channels`. A CHANNEL peer —
-                // whichever spelling of its id arrived — is a channel, and the
+                // `tf_channels.access_hash`, and the read had to MOVE with the
+                // ctor split.
+                //
+                // This branch used to read `tf_chats_access_hash` on the stated
+                // premise (recorded above in this file's own history) that "the
                 // catalog routes the `channel` / `channelForbidden`
-                // constructors to `tf_chats` (mirror-catalog.json: `tf_chats.ctors`)
-                // — there is no `tf_channels` entry in the catalog at all, and
-                // nothing in `src/` writes it, so reading it could only ever
-                // find a row nobody puts there. `access_hash` is a flag-gated
-                // union fact: `chatEmpty` / `chat` / `chatForbidden` do not
-                // carry it on the wire, only `channel` / `channelForbidden` do,
-                // so it lives as its own 1:1 child table — exactly as
-                // `tf_users_access_hash` mirrors `user.access_hash` (spec
-                // docs/superpowers/specs/2026-09-11-telegram-mirror-schema-nf5-design.md:56,
-                // :384 puts all five Chat ctors on `tf_chats`).
-                $row = $db->table('tf_chats_access_hash')
+                // constructors to `tf_chats` … there is no `tf_channels` entry
+                // in the catalog at all, and nothing in `src/` writes it, so
+                // reading it could only ever find a row nobody puts there."
+                //
+                // That premise was true when written and is FALSE now. The
+                // shipped `Chat` union is split across two tables by design —
+                // `tf_chats` holds `chatEmpty`/`chat`/`chatForbidden`,
+                // `tf_channels` holds `channel`/`channelForbidden`, because a
+                // channel id is NEGATIVE and `tf_channels.id` is the peer FK
+                // target for `peer_type 3`
+                // (`2026_09_14_200002_create_tf_chats_tables.php:13-15`,
+                // `2026_09_14_200003_create_tf_channels_tables.php:12-14`,
+                // `Naming::CTOR_DOMAIN_OVERRIDES` in
+                // `src/Schema/Generator/Naming.php:131-133`), and the catalog
+                // now agrees: `tf_chats.ctors` is the three chat ctors and
+                // `tf_channels.ctors` is `["channel","channelForbidden"]`.
+                // `MirrorNestedSourceWalker::tableFor()` routes each item of a
+                // `chats` VECTOR by its OWN constructor, so a dialogs page
+                // writes the channel to `tf_channels` and NOTHING to
+                // `tf_chats_access_hash`.
+                //
+                // MEASURED consequence of leaving the read where it was: one
+                // `messages.getDialogs` page carrying one `channel` (id
+                // 1915503741, access_hash 9172635481029) and one basic `chat`
+                // produced `tf_channels` = 1 row carrying the hash,
+                // `tf_chats` = 1 row carrying only the `chat`, and
+                // `tf_chats_access_hash` = 0 rows. `--discover` then REFUSED
+                // `--peer=1915503741` with `peer_without_access_hash` and exit
+                // code 1 — refusing a peer whose hash the mirror had stored,
+                // which is the exact defect this lookup exists to prevent.
+                //
+                // `access_hash` is a BASE column on `tf_channels`, not a 1:1
+                // child: the shipped DDL types it inline
+                // (`2026_09_14_200003_create_tf_channels_tables.php:56`), and
+                // the catalog agrees (`tf_channels.base` carries
+                // `["access_hash","BIGINT NOT NULL"]`). So this reads the parent
+                // row, and `usableHash()` still rejects the 0 default that
+                // means "Telegram has not told us".
+                $row = $db->table('tf_channels')
                     ->where('account_id', $accountId)
                     ->where('id', $peerId)
                     ->first(['id', 'access_hash']);

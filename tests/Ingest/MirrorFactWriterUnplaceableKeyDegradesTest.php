@@ -86,6 +86,25 @@ final class MirrorFactWriterUnplaceableKeyDegradesTest extends TestCase
      */
     private const DIALOGS_MIGRATION = __DIR__.'/../../src/Laravel/Migrations/2026_09_14_200004_create_tf_dialogs_tables.php';
 
+    /**
+     * The bots tables, and the fold that changed `tf_bot_infos` afterwards.
+     *
+     * Both are named as FILES and applied in order, which is the only way this
+     * suite keeps asserting against the schema the package actually ships. See
+     * `test_a_key_supplied_by_a_derived_path_places_and_reports_nothing()` for
+     * the measurement of what the pre-fold half alone is missing.
+     */
+    private const BOTS_MIGRATION = __DIR__.'/../../src/Laravel/Migrations/2026_09_14_200041_create_tf_bots_tables.php';
+
+    /**
+     * Folds `BotInfo.description` onto the `tf_bot_infos` fact row and drops the
+     * fabricated `tf_bot_infos_description` table.
+     *
+     * The file itself is never edited by this lane, and never needs to be: it is
+     * named here so the test boots the POST-fold table the catalog describes.
+     */
+    private const BOTS_DESCRIPTION_FOLD_MIGRATION = __DIR__.'/../../src/Laravel/Migrations/2026_10_11_000100_fold_bot_infos_description_onto_the_bot_info_fact.php';
+
     /** A `dialog` exactly as the wire decodes it: no `peer`, hence no peer columns. */
     private const PEERLESS_DIALOG = [
         '_' => 'dialog',
@@ -395,6 +414,37 @@ final class MirrorFactWriterUnplaceableKeyDegradesTest extends TestCase
      * so what is asserted here is only the writer-level consequence: the write
      * path places them and reports NOTHING. That is the contract a per-row PK
      * guard cannot hold without breaking these two tables.
+     *
+     * ## WHY THE SCHEMA IS TWO MIGRATIONS AND NOT ONE — measured, not assumed
+     *
+     * This test used to boot `2026_09_14_200041` alone, which was correct until
+     * `2026_10_11_000100_fold_bot_infos_description_onto_the_bot_info_fact.php`
+     * folded `BotInfo.description` onto the `tf_bot_infos` FACT row and dropped
+     * the fabricated `tf_bot_infos_description` table. That migration is part of
+     * the shipped dial, so the post-fold `tf_bot_infos` is a DIFFERENT table, and
+     * booting the pre-fold half alone hands the writer a schema the package does
+     * not ship:
+     *
+     * ```
+     * WITHOUT fold: hasColumn(tf_bot_infos, description) = false   <- what this test booted
+     *               tf_bot_infos_description table exists = true    <- the table the fold drops
+     * WITH    fold: hasColumn(tf_bot_infos, description) = true
+     *               tf_bot_infos_description table exists = false
+     *               columns: ["account_id","id","has_preview_medias","description"]
+     * ```
+     *
+     * `mirror-catalog.json` declares `description` in `tf_bot_infos.base`, which
+     * is CORRECT and is what makes the writer emit, against that stale schema:
+     *
+     * ```
+     * tf_bot_infos: column 'description' is not in the shipped DDL — field not modelled, skipped
+     * ```
+     *
+     * So the clue was TRUE ABOUT THE SCHEMA IT WAS GIVEN and FALSE ABOUT THE
+     * PACKAGE. The product was not defective — the FIXTURE was, by naming one
+     * migration of a two-migration change. Naming the migration FILE is what
+     * stops that class of drift recurring, so the second file is named here too
+     * and no column is transcribed anywhere.
      */
     public function test_a_key_supplied_by_a_derived_path_places_and_reports_nothing(): void
     {
@@ -402,7 +452,8 @@ final class MirrorFactWriterUnplaceableKeyDegradesTest extends TestCase
 
         try {
             $db = ShippedStoreSchema::capsuleFor(
-                __DIR__.'/../../src/Laravel/Migrations/2026_09_14_200041_create_tf_bots_tables.php',
+                self::BOTS_MIGRATION,
+                self::BOTS_DESCRIPTION_FOLD_MIGRATION,
             )->getConnection();
 
             $fact = $this->decompose('tf_bot_infos', [

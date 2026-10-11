@@ -396,11 +396,18 @@ final class BackfillCommandTest extends IngestTestCase
             'account_id' => 7, 'peer_type' => 3, 'peer_id' => 1234567890,
             'constructor' => 'channel', 'top_message' => 12413,
         ]);
-        DB::table('tf_chats')->insert([
+        // The channel is planted where the SHIPPED SCHEMA puts it, 2026-10-11: the
+        // `Chat` union is split, `Naming::CTOR_DOMAIN_OVERRIDES`
+        // (`src/Schema/Generator/Naming.php:131-133`) routes `channel` /
+        // `channelForbidden` to `tf_channels`, and `access_hash` is a BASE column
+        // there (`2026_09_14_200003_create_tf_channels_tables.php:56`) rather than
+        // a 1:1 child row. This planted `tf_chats` + `tf_chats_access_hash`, the
+        // pre-split layout the write path can no longer produce — so the test was
+        // asserting the resolver reads a table nothing fills. Entity and hash are
+        // ONE row now, which is also why there is no FK to satisfy here.
+        DB::table('tf_channels')->insert([
             'account_id' => 7, 'id' => 1234567890, 'constructor' => 'channel',
-        ]);
-        DB::table('tf_chats_access_hash')->insert([
-            'account_id' => 7, 'id' => 1234567890, 'access_hash' => 998877665544332211,
+            'access_hash' => 998877665544332211,
         ]);
 
         $scope = new ScriptedHistoryScope([
@@ -492,19 +499,34 @@ final class BackfillCommandTest extends IngestTestCase
      */
     public function test_a_hash_known_only_to_another_account_is_still_refused(): void
     {
-        // The composite foreign key `(account_id, id) → tf_chats` added on
-        // 2026-10-04 requires the CHAT to exist before its access_hash can. Without
-        // this row the insert itself is refused with `19 FOREIGN KEY constraint
-        // failed`, and the test would fail on the fixture rather than on the
-        // behaviour it is about.
+        // Planted in the table the resolver now READS, 2026-10-11: `tf_channels`, with
+        // `access_hash` inline as a base column
+        // (`2026_09_14_200003_create_tf_channels_tables.php:56`, and
+        // `Naming::CTOR_DOMAIN_OVERRIDES` at
+        // `src/Schema/Generator/Naming.php:131-133` for the ctor routing).
         //
-        // Planting the parent is what makes the test still mean what it claims:
-        // the hash now EXISTS for account 99, and the assertion is that reading it
-        // from account 7 is refused — the cross-tenant read, not a missing row.
-        DB::table('tf_chats')->insert(['account_id' => 99, 'id' => -1001234567890, 'constructor' => 'channel']);
-        DB::table('tf_chats_access_hash')->insert([
-            'account_id' => 99, 'id' => -1001234567890, 'access_hash' => 998877665544332211,
+        // It used to plant `tf_chats` + `tf_chats_access_hash`, the pre-split
+        // layout. That version still passed — but only ACCIDENTALLY, and for the
+        // wrong reason: after the resolver moved to `tf_channels`, the hash
+        // existed nowhere the lookup reads, so account 7 was refused because
+        // NOTHING was found rather than because the row belonged to another
+        // tenant. A cross-tenant test must have the row IN REACH and refuse it on
+        // account scope alone, or it cannot tell tenancy apart from absence.
+        // Planting the real table restores that: the hash is present, readable
+        // under the right account_id, and account 7 must still refuse it.
+        DB::table('tf_channels')->insert([
+            'account_id' => 99, 'id' => -1001234567890, 'constructor' => 'channel',
+            'access_hash' => 998877665544332211,
         ]);
+
+        // The premise, asserted rather than assumed: the row really is stored,
+        // and really is out of this account's reach.
+        self::assertSame(
+            '998877665544332211',
+            (string) DB::table('tf_channels')->where('account_id', 99)->where('id', -1001234567890)->value('access_hash'),
+            'precondition: account 99 holds a real, usable channel hash, so the refusal below can only be '
+            .'about tenancy — a hash that does not exist anywhere would prove nothing about scope',
+        );
 
         $scope = new ScriptedHistoryScope([]);
         $this->bindScope($scope);

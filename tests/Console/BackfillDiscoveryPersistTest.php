@@ -185,29 +185,63 @@ final class BackfillDiscoveryPersistTest extends IngestTestCase
     }
 
     /**
-     * `tf_chats` now RECEIVES rows, and that changes what a `tf_chats` row
-     * MEANS. The catalog's entry admits `chat`, `chatEmpty`, `chatForbidden`,
-     * `channel` and `channelForbidden` alike, so existence in that table never
-     * meant "basic group" — it meant "a peer fact", and only now is it ever
-     * populated.
+     * `tf_chats` and `tf_channels` are TWO tables, and that changes what a
+     * `tf_chats` row MEANS. `mirrorPeerLookup()`'s third branch answers
+     * `inputPeerChat` for a peer classified as a group. Applied to a `channel`
+     * row that names a DIFFERENT PEER on the wire — a megigroup sent as a
+     * basic group, which Telegram answers `CHAT_ID_INVALID` to, spending a
+     * budgeted request to learn nothing. Before the peer_type rewrite the branch
+     * was accidentally safe because nothing ever wrote the table; persisting the
+     * page removes that accident, so the branch must be gated on the constructor
+     * it actually requires.
      *
-     * `mirrorPeerLookup()`'s third branch answers `inputPeerChat` for a peer
-     * classified as a group. Applied to a `channel` row that names a DIFFERENT
-     * PEER on the wire — a megigroup sent as a basic group, which Telegram
-     * answers `CHAT_ID_INVALID` to, spending a budgeted request to learn
-     * nothing. Before the peer_type rewrite the branch was accidentally safe
-     * because nothing ever wrote the table; persisting the page removes that
-     * accident, so the branch must be gated on the constructor it actually
-     * requires.
+     * THE PRECONDITION MOVED TABLE, 2026-10-11, because its premise was
+     * DISPROVEN — and the product was wrong where it followed from.
      *
-     * THIS ASSERTION CHANGED DIRECTION, 2026-10-02, and the old version was
-     * pinning a defect. It asserted the discovered channel stays REFUSED — which
-     * was true only because `mirrorPeerLookup()` branched on the SIGN of the id:
-     * `DialogDiscovery` reports channels POSITIVE (`{3:1915503741, …}`), so
-     * `$peerId < 0` was never true and the channel branch was dead code. The
-     * channel's `access_hash` was sitting in `tf_chats_access_hash` and the run
-     * refused it anyway. The channel now resolves AS A CHANNEL, which is what
-     * makes this a real test of the gate: the peer reaches the wire, so the
+     * This assertion used to read the channel's constructor off `tf_chats`, on
+     * the stated premise that "the catalog's entry admits `chat`, `chatEmpty`,
+     * `chatForbidden`, `channel` and `channelForbidden` alike". MEASURED on a
+     * `messages.getDialogs` page carrying one `channel` (1915503741,
+     * access_hash 9172635481029) and one basic `chat` (444000555):
+     *
+     *   tf_chats             1 row  id=444000555 constructor='chat'
+     *   tf_channels          1 row  id=1915503741 constructor='channel'
+     *                                   access_hash=9172635481029
+     *   tf_chats_access_hash 0 rows
+     *
+     * So the premise is false and the split is CORRECT: the shipped `Chat`
+     * union is deliberately routed across two tables by
+     * `Naming::CTOR_DOMAIN_OVERRIDES` (`src/Schema/Generator/Naming.php:131-133`)
+     * — a channel id is NEGATIVE and `tf_channels.id` is the peer FK target for
+     * `peer_type 3` (`2026_09_14_200002_create_tf_chats_tables.php:13-15`,
+     * `2026_09_14_200003_create_tf_channels_tables.php:12-14`) — and
+     * `MirrorNestedSourceWalker::tableFor()` routes each item of a `chats`
+     * VECTOR by its OWN constructor, which is the only way a single vector can
+     * feed two tables. Reading `tf_chats` for the channel asserted a layout the
+     * schema does not have.
+     *
+     * BUT THE PREMISE WAS NOT THE ONLY THING WRONG, and this is why the fix was
+     * NOT "correct the test and move on". `mirrorPeerLookup()`'s channel branch
+     * read `tf_chats_access_hash` on the same disproven premise — "there is no
+     * `tf_channels` entry in the catalog at all, and nothing in `src/` writes
+     * it, so reading it could only ever find a row nobody puts there"
+     * (`BackfillCommand.php:548-560`, deleted). With the hash living on
+     * `tf_channels.access_hash`, that read found nothing and `--peer=1915503741`
+     * was REFUSED with `peer_without_access_hash` and exit code 1 — a peer the
+     * mirror had stored, refused, which is the precise defect this lookup
+     * exists to prevent. So the assertion was not merely mis-aimed: following it
+     * to the table the channel actually lands in is what FOUND the product
+     * defect. It is moved, not weakened — the constructor it reads is the same
+     * constructor, on the table the schema actually gives it, and the wire
+     * assertions below are untouched and still carry the test.
+     *
+     * Prior history, kept because it is the same class of mistake in the other
+     * direction: an earlier version of this test asserted the discovered channel
+     * stays REFUSED, which was true only because `mirrorPeerLookup()` branched on
+     * the SIGN of the id (`DialogDiscovery` reports channels POSITIVE, so
+     * `$peerId < 0` was never true and the channel branch was dead code). That
+     * inversion, 2026-10-02, made the channel resolve AS A CHANNEL — which is
+     * what makes this a real test of the gate: the peer reaches the wire, so the
      * constructor it arrived with is observable, and it is `inputPeerChannel` —
      * never the `inputPeerChat` that would have named a different peer.
      */
@@ -219,10 +253,22 @@ final class BackfillDiscoveryPersistTest extends IngestTestCase
         $this->artisan('teleframe:backfill', ['--account' => self::ACCOUNT, '--discover' => true])
             ->assertExitCode(0);
 
+        // The SAME constructor, read from the table the shipped split gives it.
         self::assertSame(
             'channel',
-            (string) $db->table('tf_chats')->where('id', DiscoveryScope::CHANNEL_ID)->value('constructor'),
-            'precondition: the channel landed in tf_chats as a channel, which is the row the gate must read',
+            (string) $db->table('tf_channels')->where('id', DiscoveryScope::CHANNEL_ID)->value('constructor'),
+            'precondition: the channel landed in tf_channels as a channel, which is the row the gate must read',
+        );
+
+        // And it landed in ONLY ONE of the two tables, which is what makes the
+        // gate's own question well posed. `tf_chats` is the basic-group table;
+        // a channel row there would be the confusion this test exists to catch,
+        // so its ABSENCE is asserted rather than assumed.
+        self::assertSame(
+            0,
+            (int) $db->table('tf_chats')->where('id', DiscoveryScope::CHANNEL_ID)->count(),
+            'the channel must NOT also appear in tf_chats: that table holds chatEmpty/chat/chatForbidden only '
+            .'(Naming::CTOR_DOMAIN_OVERRIDES), and a duplicate row is the double-write this split exists to prevent',
         );
 
         // The channel RESOLVES, and as a channel: `tf_dialogs.peer_type = 3` is

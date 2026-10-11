@@ -66,8 +66,12 @@ use RuntimeException;
  *     pin were investigated, dismissed, and replaced rather than deleted.
  *  5. THE COMMITTED REPORT IS THE TOOL'S OUTPUT — the machine block inside
  *     `docs/schema/fidelity-audit.md` is compared field by field against a fresh
- *     run, and a digest over EVERY finding (including the storage translations
- *     that are not listed in full) catches a row edited by hand.
+ *     run, a digest over EVERY finding (including the storage translations
+ *     that are not listed in full) catches the finding SET changing, and a
+ *     per-finding row check over the rendered markdown catches a listed row's
+ *     text being edited by hand. The two cover different things: the digest is
+ *     over the tool's findings and cannot see the document, the row check reads
+ *     the document and is what makes the digest's blind half safe.
  *
  *     ## WHY THAT ONE IS ENGINE-SCOPED, AND WHY IT WAS STRUCTURALLY RED
  *
@@ -76,8 +80,21 @@ use RuntimeException;
  *     can never agree: Laravel's `SQLiteGrammar` maps `typeInteger()` and
  *     `typeBigInteger()` to the same word, so SQLite cannot judge integer width
  *     or signedness at all — C1 publishes `measurable: false` there, and SQLite
- *     yields 49 comparisons where MySQL yields 50 (measured on a pristine
- *     `git archive HEAD` checkout).
+ *     yields FEWER comparisons than MySQL.
+ *
+ *     RE-MEASURED 2026-10-11 on this tree: SQLite yields 35 where MySQL yields
+ *     36. These figures were 49 and 50 when the paragraph above was written
+ *     (measured on a pristine `git archive HEAD` checkout); both moved DOWN by
+ *     14 when `mirror-catalog.json` corrected the `key` of `tf_updates` and
+ *     `tf_channel_updates` to include `position`, which reconciled the resolver
+ *     with the shipped `primary(['account_id','seq','position'])` and so removed
+ *     14 C7 `STORAGE-TRANSLATION` rows. The STRUCTURAL claim is unchanged and is
+ *     what this paragraph exists to record: the gap is exactly ONE row, and it is
+ *     the single C3 `DELIBERATE` row on `tf_dialog_filters.column:id` that only
+ *     the MySQL engine can judge — DELIBERATE is 8 on SQLite and 9 on MySQL,
+ *     every other verdict tally is identical across the two engines. The absolute
+ *     numbers are re-measured per regeneration and will move again; the one-row
+ *     gap is the invariant.
  *
  *     So the engine is now READ from the report's own Headline table and the run
  *     is made on THAT engine. Where the environment can reach it, the comparison
@@ -444,10 +461,17 @@ final class FidelityAuditIsCurrentTest extends TestCase
      * a guard that only pins findings cannot see the historical defect at all:
      *
      *   - `$structural()` forced to `return true` — C3/C4 `compared` collapse to 0
-     *     while `counts` stay at 51/0/41/0/10, UNCHANGED. No findings move. A
-     *     findings-only pin is blind to the exact bug this test was written for, so
-     *     the non-vacuity assertions on the two column checks below are load-bearing
-     *     and are not decoration.
+     *     (measured 2026-10-11 against a poisoned COPY of the tool under /tmp,
+     *     never the repo tool). Re-measured today the run goes
+     *     36/0/27/0/9 → 35/0/27/0/8 (comparisons, COPYING-GAP, STORAGE-TRANSLATION,
+     *     DELIBERATE, UNEXPLAINED) with `C3 compared=0`, `C4 compared=0`, and it
+     *     still exits 1. Note that this bullet previously read "while `counts`
+     *     stay at 51/0/41/0/10, UNCHANGED. No findings move." — the load-bearing
+     *     claim is the one that is easy to eyeball past, and it is false on the
+     *     current tree: poisoning moves the tally and still exits 1 for an
+     *     unrelated reason while printing a normal-looking verdict table. A
+     *     findings-only pin therefore cannot see the blindness at all, which is
+     *     why the non-vacuity assertions on the two column checks below exist.
      *   - the C7 ordinal rule disabled — the pinned C7 rows SURVIVE with the same
      *     table and subject but flip `STORAGE-TRANSLATION` → `UNEXPLAINED`, so the
      *     verdict is pinned alongside the identity.
@@ -666,25 +690,57 @@ final class FidelityAuditIsCurrentTest extends TestCase
             self::REPORT.' publishes a measurement the tool no longer produces — regenerate it',
         );
 
-        // … and a digest over EVERY finding, so a hand-edited row — including one
-        // of the storage translations that is summarised rather than listed — is
-        // still caught.
+        // … and a digest over EVERY finding, so a finding that is ADDED, DROPPED,
+        // or re-verdicted is caught even when it is one of the storage
+        // translations that is summarised rather than listed.
+        //
+        // PRECISE SCOPE — the digest hashes the tool's FINDINGS, not the markdown
+        // it renders (`bin/audit-fidelity.php`:2137-2139 sorts `$findings` into
+        // `$canonical` and hashes that), so it is blind to a hand-edit of a row's
+        // rendered TEXT. What it does catch is any change to the finding SET:
+        // adding, dropping or re-verdicting a row all move it. The rendered
+        // markdown is covered by the loop below, which reads every verdict — it
+        // read UNEXPLAINED only until 2026-10-11, which left every row of a clean
+        // tree (where UNEXPLAINED is 0) unguarded.
         self::assertSame(
             $fresh['digest'],
             $block['digest'],
             self::REPORT.' publishes a finding digest the tool no longer produces on '.$engine.'. Every comparison is '
-            .'in the digest, not only the listed ones, so a row cannot be edited or dropped in silence.',
+            .'in the digest, not only the listed ones, so a finding cannot be added, dropped or re-verdicted in silence.',
         );
 
+        // … and a row for EVERY finding, in EVERY bucket.
+        //
+        // The digest above hashes the tool's FINDINGS, not the markdown it
+        // renders, so it moves when a finding is added, dropped or re-verdicted
+        // and does NOT move when a listed row's rendered text is edited by hand.
+        // Measured on this tree, that left every non-UNEXPLAINED row unguarded:
+        // a scratch copy of the report with one listed STORAGE-TRANSLATION row's
+        // table renamed `tf_photos_sizes` -> `tf_photos_sizes_TAMPERED`, leaving
+        // counts, measured and digest untouched, left this test GREEN (10
+        // assertions, OK, exit 0). The row loop below is the only thing that
+        // reads the rendered markdown, so it must read it for all four verdicts
+        // and not only for the one that happens to be non-empty on a clean tree.
+        //
+        // WHY THE ROW, AND NOT THE WHOLE LINE: the assertion pins the
+        // table/subject pair a reader navigates by. That is the exact shape the
+        // proven control broke, and it is engine-independent — it needs no
+        // rerun of the tool and no digest, so it also holds on the branch where
+        // this environment cannot reach MySQL and the comparison is delegated.
+        //
+        // MEASURED 2026-10-11, the day this was extended: all 36 findings the
+        // tool reports (9 DELIBERATE, 27 STORAGE-TRANSLATION, 0 of the other
+        // two) have their `| `table` | `subject` |` row present in the
+        // committed document — 0 missing — so this fires on drift and not on a
+        // clean tree. A future verdict whose rows are summarised rather than
+        // listed will fail here loudly, which is the correct direction to fail:
+        // the document is then not what the tool renders.
         foreach ($fresh['findings'] as $finding) {
-            if ($finding['verdict'] !== 'UNEXPLAINED') {
-                continue;
-            }
             $row = '| `'.$finding['table'].'` | `'.($finding['subject'] ?? '').'` |';
             self::assertStringContainsString(
                 $row,
                 $markdown,
-                self::REPORT.' does not list an UNEXPLAINED divergence the tool reports at '
+                self::REPORT.' does not list the '.$finding['verdict'].' finding the tool reports at '
                 .$finding['table'].' — the document is not the tool output',
             );
         }

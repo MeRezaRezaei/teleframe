@@ -402,8 +402,51 @@ final class MySqlDialPortabilityTest extends TestCase
      *     same way `MySqlTestCase::mysqlMigrationFiles()` expands it (directory
      *     -> sorted glob, plain file -> itself, deduped by realpath):
      *       -> 60
+     *
+     * MOVED 60 -> 61 on 2026-10-11. ONE file, and it is NOT one of the four
+     * named in the task brief — all four of those were ALREADY inside the 60
+     * this constant was authored against, and git provenance proves it (see
+     * the attribution below). The single file that took the dial from 60 to 61
+     * is:
+     *
+     *   + `2026_10_08_000200_widen_bytes_columns_to_unbounded_text.php`
+     *       — the curated TL `bytes` columns become UNBOUNDED TEXT instead of
+     *         `varchar(2048)`. `varchar(2048)` under utf8mb4 is a 2048-CHARACTER
+     *         ceiling of at most 8192 raw bytes, and the TL `bytes` field is a
+     *         raw byte blob with no such bound, so the shipped column silently
+     *         truncated any bytes value wider than that. Another lane's
+     *         migration, not this lane's — recorded by name precisely so the
+     *         number is never moved again without saying what moved it.
+     *
+     * ATTRIBUTION, established with git rather than assumed. `git ls-files
+     * src/Laravel/Migrations/ | wc -l` = 60, and
+     * `git ls-files --others --exclude-standard src/Laravel/Migrations/`
+     * names exactly one untracked file, the one above. The four migrations the
+     * brief listed were each added by a commit that is already an ancestor of
+     * this pin:
+     *   05e1488d 2026-10-10  2026_10_08_000100_fold_channel_participant_scalars...
+     *   05e1488d 2026-10-10  2026_10_10_000100_fold_update_scalar_children...
+     *   4c421a34 2026-10-11  2026_10_10_000200_require_tf_todo_lists_title_text...
+     *   ed3ecc6f 2026-10-11  2026_10_11_000100_fold_bot_infos_description...
+     * and `git ls-tree -r ed3ecc6f -- src/Laravel/Migrations/ | wc -l` = 60,
+     * the same count this constant already held. So the brief's hypothesis —
+     * that one of those four pushed the dial 60 -> 61 — is DISPROVEN. Four of
+     * the five named files are red herrings; only the untracked fifth is real.
+     *
+     * RE-MEASURED 2026-10-11 by three independent methods, all agreeing:
+     *   `php -r 'echo count(glob("src/Laravel/Migrations/*.php"))'`      -> 61
+     *   `ls src/Laravel/Migrations/*.php | wc -l`                       -> 61
+     *   `UpdateIngestor::migrationPaths()` expanded + realpath-deduped  -> 61
+     *
+     * WHAT WOULD MAKE THIS WRONG, stated so a later reader can tell a settled
+     * pin from a stale one: this constant now counts a file that is still
+     * UNTRACKED in git, i.e. one that belongs to a concurrent lane. If that
+     * lane reverts or renames `2026_10_08_000200_widen_bytes_columns_to_unbounded_text.php`
+     * instead of committing it, the honest count is 60 again and THIS constant
+     * must come back down with it. A pin left at 61 over a 60-file dial is the
+     * same defect in the other direction, so the two must move as one.
      */
-    private const CURATED_DIAL_COUNT = 60;
+    private const CURATED_DIAL_COUNT = 61;
 
     public function test_curated_dial_count_is_pinned(): void
     {

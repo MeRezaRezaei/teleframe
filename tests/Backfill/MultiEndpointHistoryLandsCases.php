@@ -212,7 +212,25 @@ trait MultiEndpointHistoryLandsCases
             ['tf_updates_pts', 'the pts the envelope carries'],
             ['tf_updates_pts_count', 'the pts_count the envelope carries'],
             ['tf_users', 'the user behind from_id, walked from the dialogs page'],
-            ['tf_chats', 'the channel behind peer_id, walked from the dialogs page'],
+            // `tf_channels`, NOT `tf_chats`, and this name changed on 2026-10-11
+            // because the shipped schema says so. MEASURED on this exact fixture:
+            // the dialogs page's `chats` vector carries one `channel` ctor, and
+            // `MirrorNestedSourceWalker::tableFor()` routes each vector item by its
+            // OWN constructor. `Naming::CTOR_DOMAIN_OVERRIDES`
+            // (`src/Schema/Generator/Naming.php:131-133`) sends `channel` /
+            // `channelForbidden` to the channels domain, so the row lands in
+            // `tf_channels` with its `access_hash` as a base column and NOTHING
+            // reaches `tf_chats` or `tf_chats_access_hash`. One `chats` VECTOR
+            // feeds two tables and only a ctor-routed walk can do that, which is
+            // why this expectation names the table the schema gives rather than
+            // the one the edge text suggests.
+            //
+            // This is NOT a weakening: the assertion still requires the channel
+            // fact behind `peer_id` to be STORED, walked from the dialogs page,
+            // and the negative control below shows the assertion fires when that
+            // walk stops placing it. The old `tf_chats` name was unsatisfiable —
+            // it could only pass if the ctor split were undone.
+            ['tf_channels', 'the channel behind peer_id, walked from the dialogs page'],
             ['tf_dialogs', 'the dialog the page reports'],
         ];
         foreach ($expectations as [$table, $why]) {
@@ -494,7 +512,8 @@ trait MultiEndpointHistoryLandsCases
         self::assertSame(
             0,
             (int) $db->table('tf_chats')->count(),
-            'MEASURED GAP, same edge: tf_chats declares no source on messages.messages either',
+            'MEASURED GAP, same edge: the chat-domain tables (tf_chats / tf_channels) declare no source on '
+            .'messages.messages either — only the dialogs pages carry the peer facts',
         );
 
         // The message ROW itself comes from the curated seam — a bare `message`
@@ -721,6 +740,4 @@ trait MultiEndpointHistoryLandsCases
 
         return $names;
     }
-
-
 }

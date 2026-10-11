@@ -112,7 +112,7 @@ final class BackfillPeerIdentityTest extends IngestTestCase
 
         self::assertSame(
             self::CHANNEL_HASH,
-            (string) DB::table('tf_chats_access_hash')
+            (string) DB::table('tf_channels')
                 ->where('account_id', self::ACCOUNT)
                 ->where('id', self::CHANNEL_ID)
                 ->value('access_hash'),
@@ -193,9 +193,16 @@ final class BackfillPeerIdentityTest extends IngestTestCase
             'account_id' => self::ACCOUNT, 'peer_type' => 3, 'peer_id' => self::CHANNEL_ID,
             'constructor' => 'channel', 'top_message' => 38826534,
         ]);
-        // Entity-then-hash, because tf_chats_access_hash (account_id, id) -> tf_chats
-        // is a composite foreign key: the hash cannot exist without the chat.
-        $this->seedIngestPeer(self::ACCOUNT, self::CHANNEL_ID, 'chat', self::CHANNEL_HASH);
+        // Entity-then-hash is NOT the shape here any more: the shipped `Chat`
+        // split puts a channel in `tf_channels` with `access_hash` INLINE (a base
+        // column, `2026_09_14_200003_create_tf_channels_tables.php:56`), so the
+        // channel entity and its hash are ONE row. `seedIngestPeer(..., 'chat')`
+        // planted `tf_chats` + `tf_chats_access_hash`, the pre-split layout the
+        // product no longer produces.
+        DB::table('tf_channels')->insert([
+            'account_id' => self::ACCOUNT, 'id' => self::CHANNEL_ID,
+            'constructor' => 'channel', 'access_hash' => self::CHANNEL_HASH,
+        ]);
         // The SAME id also exists as a USER, with a DIFFERENT hash. peer_type = 3
         // must select the chat and never read this one — that is the assertion. The
         // entity row is required because the hash is a composite child of tf_users.
@@ -283,17 +290,14 @@ final class BackfillPeerIdentityTest extends IngestTestCase
         // fails with '19 FOREIGN KEY constraint failed' and the test fails on its
         // fixture instead of on the zero-hash behaviour.
         //
-        // The CHAT is planted WITHOUT a hash, deliberately. This test asserts that a
+        // The CHANNEL is planted WITHOUT a hash, deliberately. This test asserts that a
         // ZERO access_hash is refused (`peer_without_access_hash`, exit 1), and the
-        // resolver reads tf_chats as a hash source too — so seeding the pair through
-        // seedIngestPeer here would make the peer RESOLVE, and the test would fail
-        // having quietly lost the thing it exists to prove. seedIngestPeer's docblock
-        // says the pair travels together; this is the case where it must not.
-        DB::table('tf_chats')->insert([
-            'account_id' => self::ACCOUNT + 1, 'id' => self::CHANNEL_ID, 'constructor' => 'channel',
-        ]);
-        DB::table('tf_chats_access_hash')->insert([
-            'account_id' => self::ACCOUNT + 1, 'id' => self::CHANNEL_ID, 'access_hash' => 0,
+        // resolver reads the channel's own row as a hash source too — so seeding a
+        // usable hash here would make the peer RESOLVE, and the test would fail
+        // having quietly lost the thing it exists to prove.
+        DB::table('tf_channels')->insert([
+            'account_id' => self::ACCOUNT + 1, 'id' => self::CHANNEL_ID,
+            'constructor' => 'channel', 'access_hash' => 0,
         ]);
 
         $this->artisan('teleframe:backfill', [
@@ -306,17 +310,29 @@ final class BackfillPeerIdentityTest extends IngestTestCase
     }
 
     /**
-     * THE CONSTRUCTOR GATE SURVIVES THE REWRITE.
+     * THE CONSTRUCTOR GATE SURVIVES THE SPLIT AND THE REWRITE.
      *
-     * `tf_chats` carries EVERY chat-shaped peer, megagroups included, so a row
-     * there is not evidence of a basic group. Answering `inputPeerChat` for a
-     * megogroup names a DIFFERENT PEER on the wire and buys a
-     * CHAT_ID_INVALID with a budgeted request.
+     * A channel is NOT a basic group, and answering `inputPeerChat` for one
+     * names a DIFFERENT PEER on the wire and buys a CHAT_ID_INVALID with a
+     * budgeted request.
      *
-     * The fixture is the hardest case for the gate: a channel whose
-     * access_hash row is ABSENT, so the channel branch has nothing to return
-     * and the peer is one table read away from being answered as a basic
-     * group. It must be the honest refusal.
+     * WHERE THE CHANNEL FACT LIVES CHANGED, 2026-10-11, and the fixture had to
+     * follow it or it stopped testing anything. This planted
+     * `tf_chats.constructor = 'channel'` on the premise that "tf_chats carries
+     * EVERY chat-shaped peer, megagroups included". MEASURED against the shipped
+     * dial, that premise is FALSE: `Naming::CTOR_DOMAIN_OVERRIDES`
+     * (`src/Schema/Generator/Naming.php:131-133`) routes `channel` /
+     * `channelForbidden` to `tf_channels`, `tf_chats` holds `chatEmpty` / `chat`
+     * / `chatForbidden` only, and `MirrorNestedSourceWalker::tableFor()` writes a
+     * dialogs page's channel into `tf_channels` with the hash inline.
+     *
+     * Left as it was, this test still passed — but for the wrong reason: the
+     * resolver never reads `tf_chats` for a channel's hash at all, so the planted
+     * row was inert and the refusal it produced proved nothing about the gate.
+     * The channel is now planted in `tf_channels` with `access_hash = 0`, which
+     * is the real shape AND the hard case: the row exists, the peer is a channel,
+     * and the hash is exactly the "Telegram never told us" value that must be
+     * refused rather than sent.
      */
     public function test_a_channel_row_is_never_answered_as_a_basic_group(): void
     {
@@ -324,8 +340,9 @@ final class BackfillPeerIdentityTest extends IngestTestCase
             'account_id' => self::ACCOUNT, 'peer_type' => 3, 'peer_id' => self::CHANNEL_ID,
             'constructor' => 'channel', 'top_message' => 38826534,
         ]);
-        DB::table('tf_chats')->insert([
-            'account_id' => self::ACCOUNT, 'id' => self::CHANNEL_ID, 'constructor' => 'channel',
+        DB::table('tf_channels')->insert([
+            'account_id' => self::ACCOUNT, 'id' => self::CHANNEL_ID,
+            'constructor' => 'channel', 'access_hash' => 0,
         ]);
 
         $this->artisan('teleframe:backfill', [
@@ -392,9 +409,33 @@ final class BackfillPeerIdentityTest extends IngestTestCase
             'account_id' => self::ACCOUNT, 'peer_type' => 3, 'peer_id' => self::CHANNEL_ID,
             'constructor' => 'channel', 'top_message' => 38826534,
         ]);
-        // Entity-then-hash, because tf_chats_access_hash (account_id, id) -> tf_chats
-        // is a composite foreign key: the hash cannot exist without the chat.
-        $this->seedIngestPeer(self::ACCOUNT, self::CHANNEL_ID, 'chat', self::CHANNEL_HASH);
+        // The channel is planted WHERE THE SHIPPED SCHEMA PUTS IT.
+        //
+        // This helper used to call `seedIngestPeer(..., 'chat', …)`, which plants
+        // `tf_chats` + `tf_chats_access_hash` — the layout that was correct
+        // BEFORE the `Chat` union was split, and is the same disproven premise
+        // that `BackfillDiscoveryPersistTest` and `MultiEndpointHistoryLandsTest`
+        // were asserting on 2026-10-11. `Naming::CTOR_DOMAIN_OVERRIDES`
+        // (`src/Schema/Generator/Naming.php:131-133`) sends `channel` /
+        // `channelForbidden` to the channels domain, a channel id is NEGATIVE and
+        // `tf_channels.id` is the peer FK target for `peer_type 3`, and
+        // `access_hash` is a BASE column on `tf_channels`
+        // (`2026_09_14_200003_create_tf_channels_tables.php:56`) rather than a
+        // 1:1 child. So `MirrorNestedSourceWalker::tableFor()` writes the channel
+        // to `tf_channels` with the hash inline and writes NOTHING to
+        // `tf_chats_access_hash` — and a fixture planting the old layout tested a
+        // peer the product can no longer produce.
+        //
+        // No assertion in this class was relaxed: every test that calls this still
+        // requires the same constructor, the same hash VALUE and the same exit
+        // code. Only the table the fixture plants into moved, and it moved to the
+        // one the resolver reads.
+        DB::table('tf_channels')->insert([
+            'account_id' => self::ACCOUNT,
+            'id' => self::CHANNEL_ID,
+            'constructor' => 'channel',
+            'access_hash' => self::CHANNEL_HASH,
+        ]);
     }
 
     /**

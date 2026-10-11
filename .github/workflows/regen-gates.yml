@@ -22,9 +22,17 @@
 #                           lifts out into its own job
 #   .gitlab-ci.yml:253-266  verify:8.4, same
 #   .gitlab-ci.yml:410-435  regen-idempotence (stage regen)
-#   .gitlab-ci.yml:437-470  host-install (stage host-install) — DELIBERATELY
-#                           NOT PORTED, see the commented-out block at the end
-#                           of THIS file for what it is and where it lives.
+#   .gitlab-ci.yml:437-470  host-install (stage host-install) — ported, but to
+#                           ITS OWN workflow: .github/workflows/host-install.yml
+#                           rather than a job here. It needs its own
+#                           `concurrency:` group with `cancel-in-progress:
+#                           false`, and a group is per-WORKFLOW in Actions, so
+#                           porting it as a job HERE would have serialised this
+#                           file's gates against it and handed it the one
+#                           cancellation behaviour its source refuses. Read
+#                           the block at the end of THIS file for why the
+#                           original "cannot move to a public runner" reasons no
+#                           longer hold.
 #
 # ── WHAT "GENERATION IDEMPOTENCE" MEANS, so the job is not read as a formality.
 # ── Every generated artifact in this repository is committed, and committed
@@ -658,70 +666,73 @@ jobs:
 
 # ─────────────────────────────────────────────────────────────────────────────
 # ╔══════════════════════════════════════════════════════════════════════════╗
-# ║  DELIBERATE EXCLUSION — `host-install` IS NOT PORTED, AND THIS IS A       ║
-# ║  RECORDED DECISION, NOT AN OMISSION.                                    ║
-# ║                                                                          ║
-# ║  It lives in .gitlab-ci.yml:437-470 (comment block 437-449, job 450-470),  ║
-# ║  stage `host-install`, and it STAYS THERE. Read that file for the job      ║
-# ║  itself; it is unchanged and still runs on the GitLab side.               ║
-# ║                                                                          ║
-# ║  WHAT IT IS. "The package installs and boots in a real host app" is the   ║
-# ║  owner's definition of done for Version One, and it was proved once BY    ║
-# ║  HAND and thrown away. This job makes it a gate: it builds a throwaway     ║
-# ║  laravel/laravel host, installs this package into it as a path            ║
-# ║  repository, and asserts the onboarding path end to end — all six        ║
-# ║  providers auto-discovered, every publish tag lands its config,           ║
-# ║  teleframe:doctor refuses fast instead of hanging, every command in       ║
-# ║  `artisan list`, and all six facades resolving, callable, and THROWING on ║
-# ║  first real transport use rather than silently dropping.                 ║
-# ║                                                                          ║
-# ║  ITS TWO COMMANDS (.gitlab-ci.yml:469-470), for the record:               ║
-# ║      composer install --no-interaction --prefer-dist                     ║
-# ║      php bin/prove-host-install.php                                      ║
-# ║                                                                          ║
-# ║  WHY IT CANNOT MOVE TO A PUBLIC RUNNER — three reasons, and the third is  ║
-# ║  the one that decides it:                                                 ║
-# ║                                                                          ║
-# ║  1. `bin/prove-host-install.php` needs THE PHONE'S ENVIRONMENT — network  ║
-# ║     egress to Packagist for the Laravel install, and the host-side        ║
-# ║     filesystem and shell a real host app boots in. A GitHub-hosted runner  ║
-# ║     is an ephemeral VM with no such environment, and the job would be      ║
-# ║     measuring the runner, not the package.                                ║
-# ║                                                                          ║
-# ║  2. It MUTATES A HOST, and it therefore opts out of the top-level         ║
-# ║     `interruptible: true` (.gitlab-ci.yml:460) — an interrupted host       ║
-# ║     proves nothing about the package. `concurrency:` at the top of THIS    ║
-# ║  file, by contrast, cancels superseded runs, so porting the job as-is     ║
-# ║  would actively give it the one property its source refuses.              ║
-# ║                                                                          ║
-# ║  3. It carries `resource_group: teleframe-host-install`                  ║
-# ║     (.gitlab-ci.yml:467) because it SERIALISES against every other        ║
-# ║     host-install. Seven CI projects share one bare-metal runner; without   ║
-# ║     the resource group, two host-install jobs run concurrently, race on   ║
-# ║     the same machine's package/host state, and produce failures that read ║
-# ║     like package bugs but are not. `resource_group` is a GitLab keyword   ║
-# ║  with NO GitHub Actions equivalent: the nearest Actions construct is a   ║
-# ║     `concurrency:` group, which would have to be set on the workflow and  ║
-# ║     would then ALSO serialise this file's gates against it. Inventing   ║
-# ║  that here would be a guess that trades a known failure mode for a new    ║
-# ║  one.                                                                    ║
-# ║                                                                          ║
-# ║  It is deliberately NOT invented, stubbed, or marked `if: false`. A stub    ║
-# ║  would be a green check mark on a gate that checks nothing, and this file ║
-# ║  has a standing rule against that shape: a NON-NEGOTIABLE that nothing      ║
-# ║  checks is a wish. The exclusion is recorded HERE, where the port can be  ║
-# ║  reviewed, rather than left to be discovered by a reader who assumes the ║
-# ║  port covered everything it could.                                         ║
-# ║                                                                          ║
-# ║  OWE / NEXT. When a self-hosted runner that satisfies (1) is reintroduced, ║
-# ║  `resource_group` maps to a `concurrency: group: teleframe-host-install`   ║
-# ║  declared on THAT workflow, and `interruptible: false` maps to that      ║
-# ║  workflow's own `concurrency: cancel-in-progress: false`. Both are stated ║
-# ║  here so the mapping is decided rather than rediscovered.                  ║
-# ║                                                                          ║
-# ║  BUDGET FOR THAT FUTURE PORT, from .gitlab-ci.yml:453-458: 45m, raised from ║
-# ║  a measured 73s on pipeline 957. Its floor is a network install — a slow    ║
-# ║  mirror must not read as a hang, and a real hang must not hold a runner    ║
-# ║  slot for ever.                                                            ║
+# ║  `host-install` IS NOW PORTED — IT LIVES IN ITS OWN WORKFLOW. This block  ║
+# ║  used to say the opposite, and the thing it said was FALSE.               ║
+# ║                                                                           ║
+# ║  WHAT CHANGED, stated plainly because the old text here was a lie:        ║
+# ║  commit ddbdef18 ("ci: move CI/CD to GitHub Actions") DELETED the         ║
+# ║  `host-install` job from .gitlab-ci.yml. The claim in the version of this ║
+# ║  block that read "it lives in .gitlab-ci.yml:437-470 … and it STAYS THERE ║
+# ║  … still runs on the GitLab side" became false the moment those lines     ║
+# ║  were                                                                     ║
+# ║  deleted — the cited line numbers now fall inside `warm-live-host`'s      ║
+# ║  script block. The gate was a SCRIPT NOBODY RAN, and this block is WHY    ║
+# ║  nobody noticed: it read as a recorded decision and was trusted as one.   ║
+# ║  It is caught now by tests/Standalone/HostInstallGateTest::               ║
+# ║  test_ci_runs_the_host_install_gate, which scans every CI surface and     ║
+# ║  rejects an invocation that is only MENTIONED in a comment.               ║
+# ║                                                                           ║
+# ║  WHERE IT LIVES NOW: .github/workflows/host-install.yml, job              ║
+# ║  `host-install`, running `php bin/prove-host-install.php` on push and on  ║
+# ║  pull_request with a real, unconditional trigger. That file carries the   ║
+# ║  full port rationale; this block records only that the exclusion is over. ║
+# ║                                                                           ║
+# ║  WHY THE THREE OLD REASONS NO LONGER HOLD. All three were reasoned about  ║
+# ║  a SHARED BARE-METAL GitLab runner, and none of them is a property of the ║
+# ║  WORK rather than of the machine it used to run on:                       ║
+# ║                                                                           ║
+# ║  1. "needs network egress to Packagist for the Laravel install." A        ║
+# ║  GitHub-hosted runner has ordinary general internet egress, and           ║
+# ║  `composer create-project laravel/laravel` is about the most standard     ║
+# ║  public-network operation there is. The gate uses NO credentials and      ║
+# ║  NO Telegram session — its only env inputs are TELEFRAME_HOST_TMPDIR      ║
+# ║  and TELEFRAME_HOST_KEEP, both optional — and the host it builds is       ║
+# ║  deliberately UNCONFIGURED. Nothing in the job reaches Telegram or        ║
+# ║  any secret.                                                              ║
+# ║                                                                           ║
+# ║  2. "mutates a host, so it opts out of interruptible: true." The host it  ║
+# ║  mutates is a THROWAWAY under the runner's own /tmp, which the hosted     ║
+# ║  VM discards with the job. The source's actual concern — an               ║
+# ║  interrupted host proves nothing about the package — is honoured on       ║
+# ║  its own terms by `concurrency: cancel-in-progress: false` in the new     ║
+# ║  file. THAT is also the mechanical reason the job is a separate file      ║
+# ║  rather than a job here: this file's group runs with                      ║
+# ║  `cancel-in-progress: true`, so a superseded regen push would cancel      ║
+# ║  a half-built host, handing the job the exact property its source         ║
+# ║  refuses. Separate file, separate group, separate policy.                 ║
+# ║                                                                           ║
+# ║  3. "carries resource_group because seven CI projects share one           ║
+# ║  bare-metal                                                               ║
+# ║  runner." There is no shared machine left to serialise against — every    ║
+# ║  hosted job run gets a fresh ephemeral VM. `concurrency: group:           ║
+# ║  teleframe-host-install` is still declared in the new file because the    ║
+# ║  source declared it and it costs nothing, but it is now                   ║
+# ║  belt-and-braces rather than the mechanism. It is also NOT declared       ║
+# ║  HERE, which is reason (3) restated correctly this time: a                ║
+# ║  `concurrency:` group is per-WORKFLOW in Actions, so putting it on        ║
+# ║  this file WOULD have serialised this file's gates against the            ║
+# ║  host-install lane.                                                       ║
+# ║                                                                           ║
+# ║  IT IS NOT A STUB. The new job runs the real script unconditionally; it   ║
+# ║  is                                                                       ║
+# ║  not `if: false`, not behind an unset secret, and not under `when: never` ║
+# ║  — all three of which the reachability test rejects. A stub would be a    ║
+# ║  green check mark on a gate that checks nothing, which is the shape this  ║
+# ║  file has a standing rule against.                                        ║
+# ║                                                                           ║
+# ║  BUDGET, carried UNCHANGED from .gitlab-ci.yml:453-458: 45m, raised there ║
+# ║  from a measured 73s on pipeline 957. Its floor is a network install of a ║
+# ║  whole Laravel application, so the headroom is against a slow or          ║
+# ║  contended network.                                                       ║
 # ║ ╚══════════════════════════════════════════════════════════════════════════╝
 # ─────────────────────────────────────────────────────────────────────────────

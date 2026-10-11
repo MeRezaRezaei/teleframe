@@ -42,9 +42,9 @@ use Psr\Log\LoggerInterface;
  * | endpoints that fired an `fkClues` entry                            | **0** |
  * | endpoints that fired a `NOT NULL` entry (the same bucket)          | **0** |
  * | endpoints that raised                                               | **0** |
- * | endpoints that emitted ≥1 decomposed child row                     | 90    |
- * | distinct fact tables the sweep observed a row land in              | 23    |
- * | distinct (child table → parent table) FK pairs read off the live schema | 44 |
+ * | endpoints that emitted ≥1 decomposed child row                     | 63    |
+ * | distinct fact tables the sweep observed a row land in              | 20    |
+ * | distinct (child table → parent table) FK pairs read off the live schema | 38 |
  *
  * CORRECTED IN THIS REVISION. The first version of this table published `71`
  * for the child-emitter row and `41` for the FK-edge row, and BOTH were wrong —
@@ -84,6 +84,78 @@ use Psr\Log\LoggerInterface;
  * yet this sweep observes that child row GONE. The two readings disagree and
  * the sweep is the measurement, so the count below follows the measurement and
  * the discrepancy is left for review rather than papered over.
+ *
+ * RE-MEASURED 2026-10-11: three counts moved DOWN — child emitters 90 → 63,
+ * distinct tables 23 → 20, distinct FK pairs 44 → 38. Nothing was weakened to
+ * achieve this and no assertion was touched; the catalog genuinely emits fewer
+ * decomposed child rows, and every unit of the move is attributed below rather
+ * than absorbed.
+ *
+ * **The whole move is ONE fold, and the arithmetic closes exactly.** The cause
+ * is `2026_10_10_000100_fold_update_scalar_children_onto_the_update_fact.php`,
+ * which folded three tables away:
+ *
+ * | dropped table             | scalar folded onto `tf_updates` | FK pairs it carried |
+ * |---------------------------|---------------------------------|---------------------|
+ * | `tf_updates_channel`      | `channel_id`                    | 2                   |
+ * | `tf_updates_chat`         | `chat_id`                       | 2                   |
+ * | `tf_updates_user`         | `user_id`                       | 2                   |
+ *
+ * Each dropped table declared exactly TWO foreign keys, not one: the parent
+ * edge `linkChild()` writes for every `tf_updates_*` child
+ * (`2026_09_14_200030_create_tf_updates_tables.php:94-100`, → `tf_updates`) plus
+ * the tenant edge every account-scoped `tf_*` table carries (→
+ * `telegram_accounts`). So **3 tables × 2 pairs = 6 pairs**, which is exactly
+ * the 44 → 38 movement. This is why the FK-pair count is a PAIRS count and not
+ * a parent-table count: a parent-table reading would have moved 44 → 41 and
+ * hidden the real size of the fold.
+ *
+ * The child-emitter movement is attributed per endpoint, not estimated. These
+ * 27 constructors emitted `tf_updates` and NOTHING ELSE after the fold, and
+ * MEASURED to carry a NON-ZERO value in the folded column — `0` is the column
+ * DEFAULT, so only a non-zero value means the wire actually held the scalar and
+ * a `tf_updates_*` child row was written before the fold:
+ *
+ *   channel_id  updateChannel, updateChannelAvailableMessages,
+ *               updateChannelMessageForwards, updateChannelMessageViews,
+ *               updateChannelTooLong, updateChannelViewForumAsMessages,
+ *               updateMonoForumNoPaidException, updateReadMonoForumInbox,
+ *               updateReadMonoForumOutbox, updates, updates.difference,
+ *               updates.differenceSlice
+ *   chat_id     updateChat, updateChatParticipantAdmin,
+ *               updateChatParticipantDelete, updateChatParticipantRank,
+ *               updateEncryptedChatTyping
+ *   user_id     updateBotCallbackQuery, updateBotInlineQuery,
+ *               updateBotInlineSend, updateBotPrecheckoutQuery,
+ *               updateBotShippingQuery, updateInlineBotCallbackQuery,
+ *               updateUser, updateUserEmojiStatus, updateUserName,
+ *               updateUserPhone (and updateChatParticipant* carry both
+ *               chat_id and user_id)
+ *
+ * Each of those 27 used to be a child emitter — it placed one child row — and
+ * each now places only the `tf_updates` fact row with the scalar as a COLUMN on
+ * it, which this file's child-emitter predicate deliberately excludes (a scalar
+ * is not a decomposed row). 90 − 27 = 63. MEASURED, not inferred.
+ *
+ * The three OTHER folds named in the failure's root-cause list —
+ * `2026_10_05_000100` (`tf_saved_star_gifts_gift_num`),
+ * `2026_10_08_000100` (`tf_channel_participants_{inviter,kicked_by,promoted_by}`)
+ * and `2026_10_11_000100` (`tf_bot_infos_description`) — moved NOTHING here, and
+ * the reason is measured rather than assumed: none of those tables appears in
+ * this sweep's touched set, before or after, because none of the 175 classified
+ * endpoints emits a `savedStarGift`, `channelParticipant*` or `botInfo` payload.
+ * They are folds in a different family of endpoints. Recorded explicitly so a
+ * later reader does not attribute this movement to them.
+ *
+ * **THE SAFETY INVARIANT DID NOT MOVE, AND THAT IS THE POINT.**
+ * `two-level grandchild emitted without its parent` is observed 0, exactly as
+ * published, and `endpoints emitting the two-level grandchild` is still 17. The
+ * fold touched `tf_updates_channel|_chat|_user` — all DIRECT children of
+ * `tf_updates` — and NOT `tf_updates_pts_count`, the only two-level edge in the
+ * live catalog (`tf_updates_pts_count` → `tf_updates_pts`). So the graph the
+ * zero is measured against lost three LEAF edges and kept its only
+ * grandparent edge intact. The other three numbers are DESCRIPTIVE counts of
+ * how much the catalog decomposes; this one is a SAFETY property, and it held.
  *
  * **SO THE ANSWER TO "does the catch fire on ordinary live traffic?" IS NO.**
  * Not "rarely" — zero times out of 175 endpoints, each ingested into an EMPTY
@@ -260,9 +332,9 @@ final class LiveUpdatesLandWithoutFkLossTest extends IngestTestCase
      *   unmappedClues .................... 0
      *   valueClues ........................ 0
      *   raised ............................ 0
-     *   endpoints emitting a child row .... 90
-     *   distinct fact tables touched ...... 23
-     *   distinct (child → parent) FK pairs . 44
+     *   endpoints emitting a child row .... 63
+     *   distinct fact tables touched ...... 20
+     *   distinct (child → parent) FK pairs . 38
      *
      * The sweep is asserted NON-VACUOUS in three ways at the end, because a
      * green run over an empty observation set is worse than red: it must have
@@ -847,8 +919,11 @@ final class LiveUpdatesLandWithoutFkLossTest extends IngestTestCase
                     // declares BOTH `tf_updates_pts` and `tf_updates`, and
                     // collapsing them to one parent undercounts the graph the
                     // writer actually walks. This distinction is the whole
-                    // reason an earlier version of this file published 41
-                    // instead of 44.
+                    // reason an earlier version of this file published a
+                    // distinct-PARENT count (41) against the pair count that
+                    // was current then (44). Both are historical; the live
+                    // pair count is asserted in `$published` below and
+                    // re-derived on every run.
                     $edgePairs[$table.' → '.$parent] = true;
                 }
             }
@@ -877,9 +952,9 @@ final class LiveUpdatesLandWithoutFkLossTest extends IngestTestCase
         $published = [
             'classified endpoints swept' => 175,
             'endpoints firing an fkClues entry' => 0,
-            'endpoints emitting a decomposed child row' => 90,
-            'distinct fact tables touched' => 23,
-            'distinct (child -> parent) FK pairs' => 44,
+            'endpoints emitting a decomposed child row' => 63,
+            'distinct fact tables touched' => 20,
+            'distinct (child -> parent) FK pairs' => 38,
             'endpoints emitting the two-level grandchild' => 17,
             'two-level grandchild emitted without its parent' => 0,
         ];
