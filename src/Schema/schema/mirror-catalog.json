@@ -1944,8 +1944,10 @@
    "updates.channelDifferenceTooLong",
    "updates.channelDifference"
   ],
+  "_key_note": "`position` is part of the IDENTITY, not a payload field. `2026_09_14_200031_create_tf_channel_participants_tables.php:150-157` ships `Schema::create('tf_channel_updates', … $table->bigInteger('channel_id'); $table->smallInteger('position'); … $table->primary(['account_id', 'channel_id', 'position']);` — and every one of its three children (`:160`, `:169`, `:178`) carries the SAME three-column primary plus a composite FK back onto it. `position` is the element ordinal of the `ChannelDifference` row within its page, so two rows for one channel differ only by it. Sibling `tf_update_differences` (below) already declares the same ordinal as its `key` against the same `primary(['account_id','position'])`, and is the precedent this entry was measured against.",
   "key": [
-   "channel_id"
+   "channel_id",
+   "position"
   ],
   "base": [
    [
@@ -1992,9 +1994,50 @@
    [
     "id",
     "BIGINT NOT NULL"
+   ],
+   [
+    "title",
+    "TEXT NOT NULL"
+   ],
+   [
+    "access_hash",
+    "BIGINT NOT NULL"
+   ],
+   [
+    "date",
+    "INTEGER NOT NULL"
    ]
   ],
-  "bools": [],
+  "bools": [
+   "creator",
+   "left",
+   "broadcast",
+   "verified",
+   "megagroup",
+   "restricted",
+   "signatures",
+   "min",
+   "scam",
+   "has_link",
+   "has_geo",
+   "slowmode_enabled",
+   "call_active",
+   "call_not_empty",
+   "fake",
+   "gigagroup",
+   "noforwards",
+   "join_to_send",
+   "join_request",
+   "forum",
+   "stories_hidden",
+   "stories_hidden_min",
+   "stories_unavailable",
+   "signature_profiles",
+   "autotranslation",
+   "broadcast_messages_allowed",
+   "monoforum",
+   "forum_tabs"
+  ],
   "children": [
    [
     "username",
@@ -2127,12 +2170,18 @@
    "updateChannelParticipant",
    "updateChannelTooLong"
   ],
+  "_key_note": "`position` is part of the IDENTITY, not a payload field, and the entry was missing the COLUMN for it entirely. `2026_09_14_200030_create_tf_updates_tables.php:38-46` ships `Schema::create('tf_updates', … $table->integer('seq'); $table->smallInteger('position'); … $table->primary(['account_id', 'seq', 'position']);`, and the migration's own docblock states why in one line — \"seq is the delivering container's seq … and position is the update's index within that container (0 for a lone update)\". All twenty `tf_updates_*` children ship the same three-column primary. `MirrorTableResolver::deriveKeyColumns()` takes an explicit `key` outright, and `MirrorKeySpec::childColumns()` copies it verbatim onto every child, so a `key` of `[\"seq\"]` made the resolver mint `(account_id, seq)` for the parent AND for all twenty children — the resolver was contradicting twenty-one shipped `primary()` declarations. Declaring the ordinal in the key (as sibling `tf_update_differences` already does against the same shape of DDL) is what reconciles them. The value is supplied by `UpdateIngestor`, which writes `position` explicitly rather than reading it from the payload.",
   "key": [
-   "seq"
+   "seq",
+   "position"
   ],
   "base": [
    [
     "seq",
+    "INTEGER NOT NULL"
+   ],
+   [
+    "position",
     "INTEGER NOT NULL"
    ],
    [

@@ -466,7 +466,7 @@ final class BareDiscriminatorColumnTest extends TestCase
         // The count is pinned too, so the set cannot quietly grow table by table
         // across runs — a growth here is a new bare column in a hand-authored
         // migration and wants a human, not a constant edit.
-        self::assertCount(8, $curated, 'the bare-discriminator gap changed size — re-derive it from the shipped migrations');
+        self::assertCount(13, $curated, 'the bare-discriminator gap changed size — re-derive it from the shipped migrations');
     }
 
     /**

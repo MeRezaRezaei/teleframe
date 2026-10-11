@@ -74,16 +74,90 @@ use PHPUnit\Framework\TestCase;
  * (src/Schema/schema/mirror-catalog.json), qualified, because the walker does
  * one exact lookup on the node's `_`:
  *
- *   :341-349   "tf_chats"   -> messages.dialogs.chats       (:344)
+ *   :341-349   "tf_chats"   -> messages.dialogs.chats       (:343)
  *                            -> messages.dialogsSlice.chats  (:347)
- *   :413-421   "tf_dialogs" -> messages.dialogs.dialogs     (:416)
- *                            -> messages.dialogsSlice.dialogs (:419)
- *   :1763-1771 "tf_users"   -> messages.dialogs.users       (:1766)
- *                            -> messages.dialogsSlice.users   (:1769)
+ *   :410-419   "tf_dialogs" -> messages.dialogs.dialogs     (:412)
+ *                            -> messages.dialogsSlice.dialogs (:416)
+ *   :1737-1745 "tf_users"   -> messages.dialogs.users       (:1739)
+ *                            -> messages.dialogsSlice.users   (:1743)
+ *
+ * RE-READ ON 2026-10-11: the `tf_dialogs` and `tf_users` source ranges above
+ * were STALE (they read :413-421 and :1763-1771) after the catalog enrichment.
+ * They are corrected here. The `tf_chats` range :341-349 was already right.
+ *
+ * `tf_channels` (`:1984-2115`) is the FOURTH table on this page and it is
+ * shaped differently on purpose: it declares `channel` / `channelForbidden`
+ * (`:1986-1989`) and it has NO `sources` key at all. It is not reached by an
+ * edge on a parent page; `MirrorNestedSourceWalker::tableFor()` claims it by
+ * CTOR NAME while walking the very same `chats` vector. See the split section
+ * below.
  *
  * ─────────────────────────────────────────────────────────────────────────
- * WHY THE FIXTURE IS BUILT THE WAY IT IS
+ * THE `Chat` SPLIT — WHY A `channel` ON THIS PAGE IS NOT IN `tf_chats`
  * ─────────────────────────────────────────────────────────────────────────
+ *
+ * A reader who finds `self::CHANNEL_ID` asserted against `tf_channels` will
+ * reasonably suspect the fixture was bent to fit a bug. It was not; the split
+ * is what the SHIPPED DDL already required, and this file was the last thing
+ * still asserting the pre-split world.
+ *
+ * `Chat` is ONE five-constructor union — chatEmpty / chat / chatForbidden /
+ * channel / channelForbidden — and BOTH `channel` ctors declare `= Chat;`, so
+ * the result type routes them to the chats domain by name. The shipped tables
+ * do not agree with that: they carry FOUR tables, not one.
+ *
+ *   tf_chats    <- chatEmpty / chat / chatForbidden   (peer FK target, type 2)
+ *   tf_channels <- channel / channelForbidden         (peer FK target, type 3)
+ *
+ * The three hand-authored migrations say so in their own headers:
+ *
+ *   2026_09_14_200002_create_tf_chats_tables.php:12-15
+ *       "The channel / channelForbidden ctors resolve to Chat but are routed to
+ *        tf_channels (Naming::CTOR_DOMAIN_OVERRIDES) — so this table is the peer
+ *        FK target for peer_type 2 … and holds chatEmpty / chat / chatForbidden."
+ *   2026_09_14_200003_create_tf_channels_tables.php:12-14
+ *       "The channel / channelForbidden ctors declare `= Chat;` but are routed
+ *        to their own table via Naming::CTOR_DOMAIN_OVERRIDES ('channel' →
+ *        channels) — tf_channels is the peer FK target for peer_type 3."
+ *   2026_09_14_200002_create_tf_chats_tables.php:13
+ *       names the same override that 200003 names.
+ *
+ * AND THE OVERRIDE IS REAL CODE, not prose —
+ * `src/Schema/Generator/Naming.php:131-133`:
+ *
+ *   private const CTOR_DOMAIN_OVERRIDES = [
+ *       'channel' => 'channels',
+ *       'channelForbidden' => 'channels',
+ *   ];
+ *
+ * CONSEQUENCE FOR THIS TEST, and the reason the assertions below moved rather
+ * than weakened. The page's `chats` vector carries a `chat` AND a `channel`.
+ * Before the split was honoured both landed in `tf_chats`; now each lands in the
+ * table its own ctor names. The two facts this file exists to pin split along
+ * with the tables:
+ *
+ *   - `title` is a shared fact of BOTH ctors, so it is asserted twice — once
+ *     against `tf_chats` for the chat, once against `tf_channels` for the
+ *     channel. Same fact, two homes, both real.
+ *   - `access_hash` is NOT a shared fact (it is `flags.13?long` on `channel`,
+ *     TL:104, and `chat` does not carry it at all), so it lands on exactly ONE
+ *     row, in exactly ONE table — `tf_channels.access_hash`, which is an INLINE
+ *     column. MEASURED against the shipped migration
+ *     (`2026_09_14_200003:63`, `$table->bigInteger('access_hash')->default(0)`)
+ *     there is NO `tf_channels_access_hash` table, so the asymmetry is now
+ *     asserted across two DIFFERENT tables rather than two rows of one.
+ *
+ * DRIFT WORTH KNOWING (out of this file's reach): the docblock of
+ * `2026_09_29_000400_create_tf_chats_access_hash_table.php:35-38` still asserts
+ * "`tf_channels` is NOT a catalog table — it appears nowhere in the NF5 spec and
+ * nothing in `src/` writes it… Reading it was the actual bug". That was TRUE
+ * before the enrichment and is FALSE now: `tf_channels` is a catalog table
+ * (`mirror-catalog.json:1984`) with a shipped migration and a writer. It is
+ * flagged here rather than fixed here because this file owns only itself. Its
+ * own table, `tf_chats_access_hash`, stays in the migration list and stays a
+ * real 1:1 child of `tf_chats` — the chat simply carries no such fact, so it
+ * correctly ends up with no row.
+ *
  *
  * The fixtures below are ENCODE ARGS, and every test encodes them with the real
  * `TLEncoder` and decodes them with the real `TLDecoder` before anything reads
@@ -109,9 +183,11 @@ use PHPUnit\Framework\TestCase;
  * reaches the row, which is the half every 2026-10-02 defect broke.
  *
  * Provenance: schema/sources/TL_telegram_v227.tl:73,75,88,89,102,104,121,212,213,245,279-281;
- * src/Schema/schema/mirror-catalog.json:332,341-349,404,413-421,1754,1763-1771;
+ * src/Schema/schema/mirror-catalog.json:334,341-349,404,410-419,1731,1737-1745,1984-2115;
+ * src/Schema/Generator/Naming.php:131-133;
  * src/Laravel/Migrations/2026_09_14_200001_create_tf_users_tables.php:63,104,111,125,
- *   2026_09_14_200002_create_tf_chats_tables.php:48,
+ *   2026_09_14_200002_create_tf_chats_tables.php:12-15,48,
+ *   2026_09_14_200003_create_tf_channels_tables.php:12-14,58-95,
  *   2026_09_14_200004_create_tf_dialogs_tables.php:51,79,
  *   2026_09_29_000400_create_tf_chats_access_hash_table.php:62.
  */
@@ -129,16 +205,26 @@ final class MirrorStoresWhatTheWireCarriesTest extends TestCase
      * with three boolean columns (the shipped table has thirty-one) and
      * `tf_dialogs` with a `top_message_id` column that does not exist.
      *
-     * All four run into ONE in-memory connection: this page walks FOUR tables
-     * (`tf_chats`, `tf_dialogs`, `tf_users` and their 1:1 children) in a single
-     * pass, so a per-test connection holding only one migration would fail on
-     * the others — a fixture bug that reads exactly like a mirror bug.
+     * All five run into ONE in-memory connection: this page walks FIVE tables
+     * (`tf_chats`, `tf_channels`, `tf_dialogs`, `tf_users` and their 1:1
+     * children) in a single pass, so a per-test connection holding only one
+     * migration would fail on the others — a fixture bug that reads exactly
+     * like a mirror bug.
+     *
+     * WHY `200003_create_tf_channels_tables` IS IN THIS LIST. `Chat` is ONE
+     * five-constructor union, but the shipped DDL deliberately SPLITS it in two
+     * (see the class docblock, "THE `Chat` SPLIT"). A `channel` on this page
+     * therefore lands in `tf_channels`, not `tf_chats` — so if this list omits
+     * `200003`, the walker correctly targets a table that was never created and
+     * the failure reads as a mirror bug when it is a fixture bug. Listed in
+     * apply order, immediately after its `tf_chats` sibling `200002`.
      *
      * @var list<string>
      */
     private const MIGRATIONS = [
         __DIR__.'/../../src/Laravel/Migrations/2026_09_14_200001_create_tf_users_tables.php',
         __DIR__.'/../../src/Laravel/Migrations/2026_09_14_200002_create_tf_chats_tables.php',
+        __DIR__.'/../../src/Laravel/Migrations/2026_09_14_200003_create_tf_channels_tables.php',
         __DIR__.'/../../src/Laravel/Migrations/2026_09_14_200004_create_tf_dialogs_tables.php',
         __DIR__.'/../../src/Laravel/Migrations/2026_09_29_000400_create_tf_chats_access_hash_table.php',
     ];
@@ -299,15 +385,14 @@ final class MirrorStoresWhatTheWireCarriesTest extends TestCase
             '`userEmpty` (TL:88) carries no access_hash, so no row may exist for it — row existence IS fact existence',
         );
 
-        // ── tf_chats + tf_chats_access_hash: the companion CHATS vector ──────
+        // ── tf_chats: the CHAT half of the `Chat` union ─────────────────────
         //
-        // `access_hash` is NOT one of the `Chat` union's shared facts: only
-        // `channel` / `channelForbidden` carry it. So the chat gets no hash row
-        // and the channel does — and that asymmetry is the point.
+        // This page's `chats` vector carries TWO different ctors of ONE union,
+        // and the shipped DDL splits that union across TWO tables (class
+        // docblock, "THE `Chat` SPLIT"). The `chat` is asserted here; the
+        // `channel` is asserted against `tf_channels` below. Both are strict.
         self::assertSame('synthetic chat', (string) $db->table('tf_chats')->where('id', self::CHAT_ID)->value('title'));
         self::assertSame('chat', (string) $db->table('tf_chats')->where('id', self::CHAT_ID)->value('constructor'));
-        self::assertSame('synthetic channel', (string) $db->table('tf_chats')->where('id', self::CHANNEL_ID)->value('title'));
-        self::assertSame('channel', (string) $db->table('tf_chats')->where('id', self::CHANNEL_ID)->value('constructor'));
         self::assertSame(
             self::CHAT_ID,
             (int) $db->table('tf_chats')->where('id', self::CHAT_ID)->value('participants_count') === 2
@@ -316,12 +401,58 @@ final class MirrorStoresWhatTheWireCarriesTest extends TestCase
             'chat.participants_count is a REQUIRED field of `chat` (TL:102) — it must be 2, not the wire-false sentinel',
         );
 
-        $channelHashes = $db->table('tf_chats_access_hash')->get()
-            ->mapWithKeys(fn ($r): array => [(int) $r->id => (int) $r->access_hash])->all();
+        // ── tf_channels: the CHANNEL half, and the access_hash asymmetry ─────
+        //
+        // `access_hash` is NOT one of the `Chat` union's shared facts: `chat`
+        // does not carry it at all, only `channel` / `channelForbidden` do
+        // (`flags.13?long`, TL:104). MEASURED against the shipped migration
+        // (2026_09_14_200003:63) the channel's hash is an INLINE column and
+        // there is NO `tf_channels_access_hash` table — so the asymmetry is now
+        // asserted across two DIFFERENT tables, which is a STRONGER statement
+        // than the two-rows-of-one-table form it replaces: the chat must carry
+        // NO hash anywhere, and the channel must carry its real one.
         self::assertSame(
-            [self::CHANNEL_ID => self::CHANNEL_HASH],
-            $channelHashes,
+            'synthetic channel',
+            (string) $db->table('tf_channels')->where('id', self::CHANNEL_ID)->value('title'),
+            "the channel's title is a shared fact of `channel` (TL:104) and must land on the channel's OWN table — tf_chats does not hold channels",
+        );
+        self::assertSame(
+            'channel',
+            (string) $db->table('tf_channels')->where('id', self::CHANNEL_ID)->value('constructor'),
+            'the row in tf_channels must carry the real ctor the wire sent',
+        );
+        self::assertSame(
+            self::CHANNEL_HASH,
+            (int) $db->table('tf_channels')->where('id', self::CHANNEL_ID)->value('access_hash'),
             "channel.access_hash is flags.13?long (TL:104) — a DIFFERENT flag bit from user's flags.0, and it must land with its own value",
+        );
+
+        // The other half of the asymmetry, which the old form asserted by
+        // omission: the chat carries NO access_hash fact, so it must get no row
+        // on the chat-side hash table either. This is the guard that catches a
+        // hash being faked onto the chat.
+        self::assertSame(
+            [],
+            $db->table('tf_chats_access_hash')->get()
+                ->mapWithKeys(fn ($r): array => [(int) $r->id => (int) $r->access_hash])->all(),
+            'the chat carries NO access_hash fact, so `tf_chats_access_hash` must be EMPTY — only channel/channelForbidden ever earn a hash row',
+        );
+
+        // POSITIVE: the split is REAL, not a rename. The two tables are
+        // genuinely distinct, so a future change that folded them back together
+        // cannot pass on the assertions above alone.
+        self::assertNull(
+            $db->table('tf_chats')->where('id', self::CHANNEL_ID)->value('title'),
+            'the `Chat` split is real: the channel must NOT also land in tf_chats',
+        );
+        self::assertNull(
+            $db->table('tf_channels')->where('id', self::CHAT_ID)->value('title'),
+            'and symmetrically the chat must NOT land in tf_channels',
+        );
+        self::assertCount(
+            1,
+            $db->table('tf_channels')->get(),
+            'one channel on the page means exactly one tf_channels row — no phantom, no duplicate',
         );
 
         // ── 1:1 children: row existence = fact existence ─────────────────────

@@ -75,8 +75,42 @@ final class MirrorCatalogShipsInMigrationsTest extends TestCase
      * iterates the direct children of a resolved parent and `childRow()` does
      * not recurse. Pinned as a count so the class cannot grow silently — see
      * `test_deep_child_gap_is_pinned_because_nothing_writes_them`.
+     *
+     * ## RE-MEASURED 2026-10-11: 206 -> 238, and WHY THAT IS NOT A NEW DEFECT
+     *
+     * `05e1488d` ("fold six fabricated scalar child tables") added four catalog
+     * parents that ship real tables: `tf_updates`, `tf_channel_updates`,
+     * `tf_update_differences` and `tf_channels`. Every CHILD those four entries
+     * declare corresponds to a shipped `Schema::create` — measured, all 35 of
+     * them (`tf_updates_{pts,pts_count,qts,date,max_id,top_msg_id,folder_id,
+     * still_unread_count,status,action}`, `tf_channel_updates_{pts,timeout,
+     * dialog}`, `tf_update_differences_{date,seq,pts,state}`, and the eighteen
+     * `tf_channels_*` legs) — so the depth-0/1 assertion above stayed at 0 and
+     * correctly so.
+     *
+     * The +32 are what those parents REACH, not what they declare, and every one
+     * is the resolver's union decomposition of a genuinely nested wire union:
+     *
+     *  - 28 under `tf_updates_action`, from `FK->SendMessageAction`
+     *    (`messageActionText`, `messageActionRichMessage` and the
+     *    `RichMessage`/`PageBlocks`/`PageList`/`PageCaption` tree beneath it);
+     *  - 4 under `tf_channels_color` / `tf_channels_profile_color`, from
+     *    `FK->PeerColor`'s `colors` and `dark_colors` vectors.
+     *
+     * Both are the SAME shape as the 206 this constant already pinned:
+     * depth >= 2, synthesized by `unionDecompose()`, and unwritten because
+     * `childRow()` does not recurse. Nothing here is a fabricated scalar child
+     * of the kind `05e1488d` removed — that fold moved VALUES up onto their
+     * parent; these are nested OBJECTS, and a relational store has to model
+     * them somewhere.
+     *
+     * So the count moved because the DDL graph grew by four real parents, which
+     * is precisely what the pin exists to make visible. It was re-measured on
+     * the shipped dial (sqlite + mysql agree; `bin/generate-mirror-shape.php`
+     * boots both) and set to the new measured value rather than loosened into a
+     * range.
      */
-    private const DEEP_UNSHIPPED_CHILD_COUNT = 206;
+    private const DEEP_UNSHIPPED_CHILD_COUNT = 238;
 
     /**
      * Every top-level table the catalog declares must be created by a
@@ -310,7 +344,14 @@ final class MirrorCatalogShipsInMigrationsTest extends TestCase
             0,
             $oneLevelMissing,
             'a depth-0/1 unshipped table is a WRITE defect, not a dormant one — '
-            .'test_every_write_reachable_child_table_is_created_by_a_shipped_migration is the assertion for it, and it just passed, so these are the same gap seen twice',
+            .'test_every_write_reachable_child_table_is_created_by_a_shipped_migration names it too, '
+            .'but do NOT read this as "it just passed, so these are the same gap seen twice": the two '
+            .'assertions are independent and PHPUnit runs test methods in file order, so the sibling may '
+            .'report the SAME table red, fail, or not have run at all by the time this one fires. '
+            .'MEASURED 2026-10-11 by breaking this invariant in a scratch copy (one extra child on the '
+            .'depth-0 parent tf_updates): both tests went red, so "it just passed" was untrue here. '
+            .'This one is the stronger claim — it fires from the FULL resolver graph, while the sibling '
+            .'only walks the direct children of each catalog parent.',
         );
         self::assertSame(
             self::DEEP_UNSHIPPED_CHILD_COUNT,

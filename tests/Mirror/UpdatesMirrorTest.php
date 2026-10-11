@@ -205,31 +205,67 @@ final class UpdatesMirrorTest extends IngestTestCase
 
     public function test_update_user_status_and_typing_facts_round_trip(): void
     {
+        // `tf_updates_chat` is RETIRED (2026_10_10_000100). This test used to
+        // write a row into it and read the value back off the child. The TL
+        // declares `chat_id:long` as a bare scalar on `updateChatUserTyping`,
+        // so the wire nests no object there and a child TABLE asserted one —
+        // the value is a COLUMN on the `tf_updates` fact row now.
+        //
+        // The fixture is therefore re-pointed, NOT weakened: the REAL value 22
+        // is written to the parent column and asserted on the parent row, and
+        // the sibling columns this constructor does NOT declare are asserted
+        // at the wire-false sentinel 0 — so a fixture that wrote 0 everywhere
+        // (which would satisfy a bare count) cannot pass this.
         $typing = new TfUpdate([
             'account_id' => self::ACCOUNT,
             'seq' => 7,
             'position' => 0,
             'constructor' => 'updateChatUserTyping',
+            'chat_id' => 22,
         ]);
         $typing->save();
-        $typing->chat()->create([...$typing->childKey(), 'chat_id' => 22]);
         $typing->from()->create([...$typing->childKey(), 'peer_type' => 1, 'peer_id' => 501558149]);
         $typing->action()->create([...$typing->childKey(), 'constructor' => 'sendMessageUploadPhotoAction', 'progress' => 50]);
 
+        // `updateUserStatus#e5bdf8de user_id:long status:UserStatus` — the same
+        // fold, the other scalar.
         $status = new TfUpdate([
             'account_id' => self::ACCOUNT,
             'seq' => 8,
             'position' => 0,
             'constructor' => 'updateUserStatus',
+            'user_id' => 501558149,
         ]);
         $status->save();
-        $status->user()->create([...$status->childKey(), 'user_id' => 501558149]);
         $status->status()->create([...$status->childKey(), 'constructor' => 'userStatusOnline', 'expires' => 1750000000]);
 
-        self::assertSame(22, (int) $typing->chat()->sole()->getAttribute('chat_id'));
+        // `tf_updates_from` deliberately STAYS: `from_id` is `Peer` on every
+        // `Update` constructor that declares it, so that one IS a nested object.
+        self::assertSame(501558149, (int) $typing->from()->sole()->getAttribute('peer_id'));
+
+        // The folded scalars, on the fact row, carrying the real values.
+        self::assertSame(22, (int) $typing->getAttribute('chat_id'));
+        self::assertSame(501558149, (int) $status->getAttribute('user_id'));
+
+        // And the strict half: the sibling folded columns these two
+        // constructors do NOT declare read the wire-false sentinel, which is
+        // what `NOT NULL DEFAULT 0` is for. A row written as 0 throughout
+        // fails the two assertions above; a row written as 22 throughout fails
+        // these. Neither can satisfy the set.
+        self::assertSame(0, (int) $typing->getAttribute('user_id'));
+        self::assertSame(0, (int) $typing->getAttribute('channel_id'));
+        self::assertSame(0, (int) $status->getAttribute('chat_id'));
+        self::assertSame(0, (int) $status->getAttribute('channel_id'));
+
         self::assertSame(50, (int) $typing->action()->sole()->getAttribute('progress'));
         self::assertSame('userStatusOnline', $status->status()->sole()->getAttribute('constructor'));
         self::assertSame(1750000000, (int) $status->status()->sole()->getAttribute('expires'));
+
+        // The retired tables are gone and must not be resurrected by any future
+        // edit to this fixture — the reason both of the above are columns.
+        self::assertFalse(Schema::hasTable('tf_updates_chat'), 'tf_updates_chat was retired 2026-10-10');
+        self::assertFalse(Schema::hasTable('tf_updates_channel'), 'tf_updates_channel was retired 2026-10-10');
+        self::assertFalse(Schema::hasTable('tf_updates_user'), 'tf_updates_user was retired 2026-10-10');
     }
 
     public function test_state_seam_upserts_snapshot_and_round_trips(): void
@@ -301,6 +337,12 @@ final class UpdatesMirrorTest extends IngestTestCase
         self::assertSame(44, (int) $diff->pts()->sole()->getAttribute('pts'));
         self::assertSame(5, (int) $diff->timeout()->sole()->getAttribute('timeout'));
 
+        // `channelParticipantAdmin#34c3bb53 … promoted_by:long …` is a bare
+        // `long`, so `tf_channel_participants_promoted_by` was retired
+        // 2026-10-08 and `promoted_by` is a COLUMN on the fact row. The
+        // fixture writes the real value onto the parent — it does not drop the
+        // guard, and `rank` / `subscription_until_date` (genuine nested or
+        // deliberately-kept scalars) still round-trip through their children.
         $participant = new TfChannelParticipant([
             'account_id' => self::ACCOUNT,
             'channel_id' => 999,
@@ -308,15 +350,32 @@ final class UpdatesMirrorTest extends IngestTestCase
             'constructor' => 'channelParticipantAdmin',
             'date' => 1750000000,
             'can_edit' => true,
+            'promoted_by' => 7,
         ]);
         $participant->save();
-        $participant->promotedBy()->create([...$participant->childKey(), 'promoted_by' => 7]);
         $participant->rank()->create([...$participant->childKey(), 'rank' => 'owner']);
         $participant->subscriptionUntilDate()->create([...$participant->childKey(), 'subscription_until_date' => 1751000000]);
 
         $stored = TfChannelParticipant::forAccount(self::ACCOUNT)->sole();
         self::assertTrue((bool) $stored->getAttribute('can_edit'));
         self::assertSame('owner', $stored->rank()->sole()->getAttribute('rank'));
+        self::assertSame(1751000000, (int) $stored->subscriptionUntilDate()->sole()->getAttribute('subscription_until_date'));
+
+        // The folded scalar, on the fact row, carrying the REAL value 7.
+        self::assertSame(7, (int) $stored->getAttribute('promoted_by'));
+
+        // `channelParticipantAdmin` declares `inviter_id` as `flags.1?long`
+        // (flag unset here) and does not declare `kicked_by` at all, so both
+        // read the wire-false sentinel 0. Same strictness argument as the
+        // update scalars: a row written as 0 throughout fails the `promoted_by`
+        // assertion above; a row written as 7 throughout fails these.
+        self::assertSame(0, (int) $stored->getAttribute('inviter_id'));
+        self::assertSame(0, (int) $stored->getAttribute('kicked_by'));
+
+        // The retired tables are gone and must not come back.
+        self::assertFalse(Schema::hasTable('tf_channel_participants_promoted_by'), 'retired 2026-10-08');
+        self::assertFalse(Schema::hasTable('tf_channel_participants_inviter'), 'retired 2026-10-08');
+        self::assertFalse(Schema::hasTable('tf_channel_participants_kicked_by'), 'retired 2026-10-08');
     }
 
     public function test_top_level_difference_summaries_round_trip(): void

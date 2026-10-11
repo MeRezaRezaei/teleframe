@@ -87,7 +87,7 @@ final class MirrorNestedSourceWalker
             if ($source->isVector()) {
                 foreach ($this->items($value) as $item) {
                     if (is_array($item) && isset($item['_'])) {
-                        $found[] = ['table' => $source->tfName, 'payload' => $this->overlay($item, $overlay)];
+                        $found[] = ['table' => $this->tableFor($item['_'], $source), 'payload' => $this->overlay($item, $overlay)];
                     }
                 }
 
@@ -95,7 +95,7 @@ final class MirrorNestedSourceWalker
             }
 
             if (is_array($value) && isset($value['_'])) {
-                $found[] = ['table' => $source->tfName, 'payload' => $this->overlay($value, $overlay)];
+                $found[] = ['table' => $this->tableFor($value['_'], $source), 'payload' => $this->overlay($value, $overlay)];
             }
         }
 
@@ -120,6 +120,59 @@ final class MirrorNestedSourceWalker
                 $this->walk($value, $found, $context, $depth + 1);
             }
         }
+    }
+
+    /**
+     * The table a collected item belongs to.
+     *
+     * ## WHY THE ITEM'S OWN CONSTRUCTOR DECIDES, NOT THE DECLARED EDGE
+     *
+     * A `sources` entry names an EDGE — "the object carried by
+     * `messages.Dialogs.chats` is a mirror fact" — and until 2026-10-11 one
+     * declared edge always meant one declared table, because every catalog
+     * entry that claimed a TL type claimed ALL of its constructors.
+     *
+     * That stopped being true when the shipped `Chat` union was split across
+     * two tables, which the DDL requires: `tf_chats` holds
+     * `chatEmpty`/`chat`/`chatForbidden` and `tf_channels` holds
+     * `channel`/`channelForbidden`, because `channel` ids are NEGATIVE and
+     * `tf_channels.id` is the peer FK target for `peer_type 3`
+     * (`2026_09_14_200002_create_tf_chats_tables.php:13-15`,
+     * `2026_09_14_200003_create_tf_channels_tables.php:12-14`, and
+     * `Naming::CTOR_DOMAIN_OVERRIDES` in `src/Schema/Generator/Naming.php:131-133`).
+     * One `chats` VECTOR now carries constructors belonging to two different
+     * tables, and a per-edge table name routes every one of them to whichever
+     * entry happened to declare the edge.
+     *
+     * MEASURED, before this method existed: a `messages.dialogs` page carrying
+     * one `chat` and one `channel` produced the `chat` row correctly and then
+     * emitted, for the channel,
+     *
+     *     tf_chats: constructor 'channel' is not in catalog ctors — cannot place the fact
+     *
+     * — the channel fact DROPPED, silently except for a clue, on the first page
+     * of every dialogs fetch. The ctor→table index already existed and is what
+     * `MirrorIngesterFactory` routes the TOP-LEVEL payload by
+     * (`src/Laravel/MirrorIngesterFactory.php:121`); this applies the same
+     * answer one level down.
+     *
+     * The declared table remains the fallback, and it is the fallback for the
+     * overwhelming majority: a nested source whose constructors no catalog entry
+     * claims is exactly the case `MirrorNestedSource` exists for (a union store
+     * with no table of its own, like `tf_channel_participants`), and those must
+     * keep resolving to the edge's table.
+     *
+     * @param  string  $ctor  the collected item's own constructor name
+     */
+    private function tableFor(string $ctor, MirrorNestedSource $source): string
+    {
+        if ($ctor === '') {
+            return $source->tfName;
+        }
+
+        $owner = $this->catalog->tableForCtor($ctor);
+
+        return $owner?->tfName ?? $source->tfName;
     }
 
     /**

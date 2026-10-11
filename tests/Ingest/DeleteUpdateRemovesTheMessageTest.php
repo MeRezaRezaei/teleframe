@@ -67,6 +67,23 @@ final class DeleteUpdateRemovesTheMessageTest extends TestCase
      * The shipped migrations this chain needs, in apply order: the two message
      * parent tables, the message child tables, the search index, and the update
      * fact tables the delete update writes into.
+     *
+     * SCHEMA DRIFT REPAIR (2026-10-10). `2026_10_10_000100_fold_update_scalar_
+     * children_onto_the_update_fact` belongs in this list, immediately after the
+     * migration that CREATES `tf_updates` — not at the end, and not by ALTERing
+     * the column in by hand. It is the migration that makes this test's schema
+     * equal to the schema production has: it folds the three fabricated
+     * `tf_updates_{channel,chat,user}` tables up onto `tf_updates` as the
+     * `channel_id`/`chat_id`/`user_id` columns, and drops them. Without it the
+     * executed schema is the PRE-FOLD one, and the production write path
+     * (`UpdateIngestor.php:830`) legitimately inserts a `channel_id` column this
+     * schema does not have — which is a real failure, not a test artefact, so the
+     * fix is to execute the real migration rather than to hand-build the column.
+     *
+     * Note what this does NOT change for `seedEveryChildTable()`: that helper
+     * discovers tables by the `tf_messages` prefix (`childTables()`), and all
+     * three folded tables were `tf_updates_*`, so the seeded set is untouched by
+     * the fold.
      */
     private const MIGRATIONS = [
         '2026_09_09_000201_create_telegram_accounts_table.php',
@@ -74,6 +91,7 @@ final class DeleteUpdateRemovesTheMessageTest extends TestCase
         '2026_09_14_200011_create_tf_message_entities_tables.php',
         '2026_09_14_200012_create_tf_message_medias_tables.php',
         '2026_09_14_200030_create_tf_updates_tables.php',
+        '2026_10_10_000100_fold_update_scalar_children_onto_the_update_fact.php',
         '2026_09_29_000200_create_tf_messages_rich_message_table.php',
         '2026_09_29_000300_create_tf_message_search_table.php',
     ];
@@ -230,6 +248,25 @@ final class DeleteUpdateRemovesTheMessageTest extends TestCase
         self::assertSame(0, $this->rowCount($db, 'tf_messages_reactions', self::MESSAGE_ID), 'a channel delete left child rows behind');
         self::assertSame(1, $db->table('tf_updates')
             ->where('account_id', self::ACCOUNT)->where('seq', 0)->where('position', 0)->count());
+
+        // SCHEMA DRIFT REPAIR (2026-10-10). This chain now EXECUTES
+        // `2026_10_10_000100_fold_update_scalar_children_onto_the_update_fact`, so
+        // the `channel_id` this payload names is stored as a COLUMN on the
+        // `tf_updates` fact row rather than as a row in the dropped
+        // `tf_updates_channel` table. Asserted on the SURVIVING row and against
+        // the REAL value — never against the `NOT NULL DEFAULT 0` the fold
+        // declares for an update that names no such field, which a
+        // `count()`-shaped assertion would happily accept. This is the assertion
+        // that makes the migration in `MIGRATIONS` load-bearing rather than
+        // merely present: without it, a write path that read `channel_id`, threw
+        // it away, and wrote the default would still pass every check above.
+        self::assertSame(
+            777,
+            (int) $db->table('tf_updates')
+                ->where('account_id', self::ACCOUNT)->where('seq', 0)->where('position', 0)
+                ->value('channel_id'),
+            'the channel id the delete named was not folded onto the surviving update fact row as a real value',
+        );
     }
 
     /**

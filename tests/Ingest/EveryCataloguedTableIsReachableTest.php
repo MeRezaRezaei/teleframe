@@ -6,6 +6,7 @@ namespace MeRezaRezaei\Teleframe\Tests\Ingest;
 
 use MeRezaRezaei\Teleframe\Laravel\MirrorIngesterFactory;
 use MeRezaRezaei\Teleframe\Schema\Generator\TlParser;
+use MeRezaRezaei\Teleframe\Schema\Mirror\EndpointCoverage;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorCatalog;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorNestedSource;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorNestedSourceWalker;
@@ -260,6 +261,26 @@ final class EveryCataloguedTableIsReachableTest extends TestCase
         // `tf_dialogs`, on its `chats`/`users` vectors. An EMPTY vector walks to
         // nothing — which is itself the lesson of this gate, so these carry real
         // rows rather than `[]`.
+        //
+        // The `chats` vector is `Vector<Chat>` and `Channel` IS a `Chat`
+        // (`channel#eab7ac3 ... :Chat`), so a real dialogs page carries channels
+        // ALONGSIDE chats: a peer the account holds a CHANNEL dialog with is not
+        // a group, and it arrives in the same vector. This envelope carried only
+        // the group, which is why `tf_channels` read as unreachable while
+        // `tf_chats` — reached by the very same declared edge — was covered.
+        //
+        // That split is what the walker resolves by the item's OWN constructor:
+        // `MirrorNestedSourceWalker::tableFor()`
+        // (src/Schema/Mirror/MirrorNestedSourceWalker.php:167-176) routes a
+        // collected item by its `_` through `tableForCtor()`, so the `channel`
+        // below lands in `tf_channels` and the `chat` above lands in
+        // `tf_chats`, even though ONE edge (`tf_chats` declaring
+        // `messages.dialogs.chats`) carries both. That method's docblock
+        // records the measured defect it replaced: before it existed, the
+        // channel emitted "constructor 'channel' is not in catalog ctors" and
+        // the row was silently DROPPED. The `channel` below is the regression
+        // test for that, and it is a REAL wire shape — not a fixture invented
+        // to make a table look covered.
         'messages.getDialogs+chats+users' => [
             '_' => 'messages.dialogs',
             'dialogs' => [
@@ -267,11 +288,20 @@ final class EveryCataloguedTableIsReachableTest extends TestCase
                     'peer' => ['_' => 'peerChat', 'chat_id' => 9], 'top_message' => 0,
                     'unread_muted_peers_count' => 0, 'unread_unmuted_peers_count' => 0,
                     'unread_muted_messages_count' => 0, 'unread_unmuted_messages_count' => 0],
+                ['_' => 'dialog', 'pinned' => true,
+                    'peer' => ['_' => 'peerChannel', 'channel_id' => 555000111], 'top_message' => 0,
+                    'unread_muted_peers_count' => 0, 'unread_unmuted_peers_count' => 0,
+                    'unread_muted_messages_count' => 0, 'unread_unmuted_messages_count' => 0],
             ],
             'messages' => [],
-            'chats' => [['_' => 'chat', 'id' => 9, 'title' => 'A Group', 'type' => 'group',
-                'participants_count' => 2, 'date' => 1700000000, 'version' => 1,
-                'photo' => ['_' => 'chatPhotoEmpty']]],
+            'chats' => [
+                ['_' => 'chat', 'id' => 9, 'title' => 'A Group', 'type' => 'group',
+                    'participants_count' => 2, 'date' => 1700000000, 'version' => 1,
+                    'photo' => ['_' => 'chatPhotoEmpty']],
+                ['_' => 'channel', 'id' => 555000111, 'access_hash' => 987000111222333444,
+                    'title' => 'A Channel', 'date' => 1700000000, 'participants_count' => 3,
+                    'version' => 1, 'photo' => ['_' => 'chatPhotoEmpty']],
+            ],
             'users' => [['_' => 'user', 'id' => 7, 'access_hash' => 123444555666777888,
                 'first_name' => 'Ada', 'last_name' => 'L', 'username' => 'ada', 'bot' => true, 'contact' => false]],
         ],
@@ -483,6 +513,135 @@ final class EveryCataloguedTableIsReachableTest extends TestCase
     }
 
     /**
+     * The top-level arm added on 2026-10-11 must be able to FAIL.
+     *
+     * The arm was widened because it was INCOMPLETE: it read only the five
+     * `UPDATE_FACT_FIELD` wrappers and so reported three routable tables
+     * (`tf_updates`, `tf_channel_updates`, `tf_update_differences`) as
+     * unreachable. Widening a guard is exactly where a mistake buys a green
+     * build, so this pins it from the failing side in three ways:
+     *
+     *  1. The derivation must be NON-EMPTY and must actually contain the
+     *     constructors that carry the fix — an arm derived from a broken
+     *     classifier would otherwise return `[]` and quietly admit nothing.
+     *  2. A table whose constructors are ALL inside `UPDATE_FACT_FIELD` must
+     *     still read UNROUTABLE. That is the exclusion the unwrap map buys:
+     *     `updateNewMessage` reaches `tableForCtor()` carrying `message`, so
+     *     crediting a table for it would credit a row the write path never
+     *     routes. A synthetic catalog is used so the property is proven
+     *     directly rather than inferred from whichever shipped table happens
+     *     to have that shape today.
+     *  3. The four UNREACHABLE tables must stay unroutable under the WIDENED
+     *     arm. They all declare real constructors, so before the early return
+     *     and the `update*` restriction they WOULD have been admitted — which
+     *     would have converted four true excuses into false reachability.
+     */
+    public function test_the_top_level_arm_is_derived_and_still_refuses_a_fully_unwrapped_table(): void
+    {
+        $catalog = $this->shippedCatalog();
+
+        // 1. The derivation is non-empty AND carries the constructors the fix
+        //    depends on — named from the seam's own routing, not transcribed
+        //    as a table list.
+        $surface = $this->updateSurfaceCtors($catalog);
+        self::assertNotSame(
+            [],
+            $surface,
+            'the derived update surface is empty, so the widened top-level arm admits nothing',
+        );
+        foreach (['updateUserStatus', 'updates.channelDifference', 'updates.difference'] as $ctor) {
+            self::assertContains(
+                $ctor,
+                $surface,
+                "the derived update surface no longer contains '{$ctor}', so the top-level arm can no "
+                .'longer route the table that constructor belongs to — the incompleteness measured on '
+                .'2026-10-11 would return',
+            );
+        }
+
+        // The unwrap map's own keys must NOT be in the surface: they are
+        // replaced by their inner entity before routing reaches the catalog.
+        foreach (array_keys((new \ReflectionClass(MirrorIngesterFactory::class))->getConstant('UPDATE_FACT_FIELD')) as $unwrapped) {
+            self::assertNotContains(
+                $unwrapped,
+                $surface,
+                "'{$unwrapped}' is unwrapped by UPDATE_FACT_FIELD, so tableForCtor() never sees it under "
+                .'that name — crediting a table for it would credit a row the write path never routes',
+            );
+        }
+
+        // 2. A table whose every ctor is unwrapped away reads UNROUTABLE.
+        //
+        //    Built through `MirrorCatalog::load()` against the REAL TL scheme,
+        //    not `fromEntries()`: `updateDispatchableCtors()` resolves each
+        //    unwrap entry through `paramsOfCtor()`, which returns nothing for a
+        //    catalog built without a scheme — so `fromEntries()` would make
+        //    this control fail on a missing `message` param rather than on the
+        //    property under test. The fixture is written to a temp file and
+        //    removed in a `finally`, and it names NO table that exists in the
+        //    shipped catalog.
+        $fixture = tempnam(sys_get_temp_dir(), 'tf_ctl_');
+        self::assertIsString($fixture, 'could not create a temp catalog fixture');
+
+        try {
+            file_put_contents($fixture, json_encode([
+                'tf_ctl_all_unwrapped' => [
+                    'tl' => 'ControlAllUnwrapped',
+                    'ctors' => ['updateNewMessage', 'updateEditMessage', 'updateGroupCall'],
+                    'base' => [['id', 'long']],
+                    'bools' => [],
+                    'children' => [],
+                ],
+                'tf_ctl_surface_ctor' => [
+                    'tl' => 'ControlSurface',
+                    'ctors' => ['updateUserStatus'],
+                    'base' => [['id', 'long']],
+                    'bools' => [],
+                    'children' => [],
+                ],
+                'tf_ctl_non_update_ctor' => [
+                    'tl' => 'ControlNonUpdate',
+                    'ctors' => ['reactionEmoji'],
+                    'base' => [['id', 'long']],
+                    'bools' => [],
+                    'children' => [],
+                ],
+            ], JSON_THROW_ON_ERROR));
+
+            $synthetic = MirrorCatalog::load($fixture, TlParser::parseFile(self::TL));
+        } finally {
+            @unlink($fixture);
+        }
+
+        self::assertFalse(
+            $this->routableTopLevel($synthetic, 'tf_ctl_all_unwrapped'),
+            'a table whose constructors are ALL unwrapped away by UPDATE_FACT_FIELD must still read '
+            .'unroutable — unwrapUpdate() hands tableForCtor() the inner entity, never these names',
+        );
+        self::assertTrue(
+            $this->routableTopLevel($synthetic, 'tf_ctl_surface_ctor'),
+            'a table owning a real update-surface constructor must read routable, or the widened arm '
+            .'admits nothing and the defect returns',
+        );
+        self::assertFalse(
+            $this->routableTopLevel($synthetic, 'tf_ctl_non_update_ctor'),
+            'a table whose only constructor is not on the update surface must read UNROUTABLE — a bare '
+            .'reaction payload never arrives as an update, which is what UNREACHABLE[\'tf_reactions\'] records',
+        );
+
+        // 3. The four written excuses survive the widened arm. All four declare
+        //    real constructors, so without the `update*` restriction each would
+        //    have been admitted and its TRUE excuse silently destroyed.
+        foreach (array_keys(self::UNREACHABLE) as $table) {
+            self::assertFalse(
+                $this->routableTopLevel($catalog, $table),
+                "UNREACHABLE['{$table}'] became routable under the widened top-level arm — the arm is now "
+                .'too permissive and would excuse a real coverage gap',
+            );
+        }
+    }
+
+    /**
      * A declared edge that reaches NOTHING is the failure mode this whole task
      * exists to remove, and it is invisible to a "has a `sources` key" check —
      * `tf_reactions` carries one and places no row on the message path. So
@@ -537,32 +696,76 @@ final class EveryCataloguedTableIsReachableTest extends TestCase
      * ## Why this reads the seam's own constant, not the catalog's `ctors`
      *
      * `MirrorIngesterFactory` calls `MirrorCatalog::tableForCtor($payload['_'])`
-     * and returns early when that is null. The payloads that reach it are bus
-     * UPDATES, whose `_` is an `updateXxx` constructor — and the catalog
-     * declares no `Update` constructor as a top-level ctor, so an unwrapped
-     * update routes nowhere. The ONLY updates that become a catalog table are
-     * the five in `UPDATE_FACT_FIELD`, which `unwrapUpdate()` replaces with
-     * their inner entity before routing.
+     * and returns early when that is null (src/Laravel/MirrorIngesterFactory.php:120-121).
+     * `unwrapUpdate()` (same file, 661-672) rewrites the payload ONLY when its
+     * `_` is one of the five keys in `UPDATE_FACT_FIELD`; every other payload
+     * passes through with its own `_` intact. So the seam dispatches on the
+     * payload's top-level constructor for the WHOLE update surface, not only
+     * for the five wrappers — and "this table has ctors" is still not
+     * routability on its own: `tf_reactions` lists 4 `reaction*` ctors and a
+     * bare `reaction` payload never arrives as an update (it rides
+     * `message.reactions.results`, the nested edge the walker is for).
      *
-     * So "this table has ctors" is NOT routability: `tf_reactions` lists
-     * 4 `reaction*` ctors, and a bare `reaction` payload never
-     * arrives as an update — a reaction rides `message.reactions.results`,
-     * which is exactly the nested edge the walker is for and which still does
-     * not reach it (see `UNREACHABLE['tf_reactions']` below for the measured
-     * reason). Reading the seam's own
-     * constant (by reflection, because it is private) keeps this gate honest:
-     * it cannot drift into accepting a table the write path would never
-     * dispatch, which is what would silently excuse a real coverage gap.
+     * ## The defect this method had, MEASURED 2026-10-11
      *
-     * ## And why the ctors come from the TL, not from a literal
+     * The previous version built its dispatchable-ctor set from
+     * `UPDATE_FACT_FIELD` ALONE — `updateDispatchableCtors()` below — and so
+     * admitted only `message`, `messageEmpty`, `messageService` and
+     * `groupCall`. That model was INCOMPLETE, and the incompleteness was not
+     * academic: it reported three genuinely-routable tables as unroutable.
+     * Commit `05e1488d` added `tf_updates`, `tf_channel_updates` and
+     * `tf_update_differences` to the catalog with real constructors, and this
+     * gate went red on exactly those three while `tf_channels` stayed red for
+     * a different reason (see below). The parent's measured proof that all
+     * three route, reproduced here against the shipped catalog:
      *
-     * `UPDATE_FACT_FIELD`'s VALUES are wire FIELD names (`message`, `call`),
-     * not constructor names — the unwrapped payload's `_` is whatever that
-     * field decodes to. So the dispatchable ctor set is resolved one hop
-     * further, through the scheme: each named update ctor's param of that name
-     * gives a base TYPE, and every constructor of that type is dispatchable.
-     * For the shipped constant that yields `message`, `messageEmpty` and
-     * `messageService` (all of `Message`) plus `groupCall` (`GroupCall`).
+     * ```
+     * tableForCtor('updateUserStatus')       -> tf_updates
+     * tableForCtor('updates.channelDifference')-> tf_channel_updates
+     * tableForCtor('updates.difference')     -> tf_update_differences
+     * ```
+     *
+     * None of those `_` values is a key of `UPDATE_FACT_FIELD`, so
+     * `unwrapUpdate()` returns the payload untouched and the seam routes it by
+     * that constructor. The four constructors the old arm DID admit are simply
+     * the subset that happens to sit inside the unwrap map.
+     *
+     * ## THE NEW ARM, AND WHY IT IS DERIVED RATHER THAN TYPED
+     *
+     * The dispatchable set is now the whole UPDATE SURFACE — every constructor
+     * the TL scheme declares whose name begins with `update` — taken from
+     * `EndpointCoverage::classify()`, which partitions that set totally from the
+     * scheme alone (MEASURED: 175 endpoints, and the classified set is exactly
+     * the scheme's `update*` constructor set). Reading a real classifier rather
+     * than a literal matters here: a hand-typed list of the three table names
+     * is exactly the artefact this gate exists to replace, and it would go
+     * stale the moment the catalog gained a fourth.
+     *
+     * Constructors that `UPDATE_FACT_FIELD` unwraps away are still EXCLUDED.
+     * That is not bookkeeping: `updateNewMessage` reaches `tableForCtor()`
+     * carrying the ctor of its INNER entity (`message`), so crediting
+     * `tf_updates` for it would credit a row the write path never routes.
+     * MEASURED: excluding the five leaves each of the three tables with
+     * constructors that genuinely reach the seam —
+     * `tf_updates` keeps `updateUserStatus`, `updateDeleteMessages`,
+     * `updateChannelParticipant`, … (7 of its 11), and both difference tables
+     * keep all of theirs.
+     *
+     * The early return below is UNCHANGED and still deliberate: a table the
+     * catalog gives a nested `sources` edge is reached by the walker, and the
+     * walker is the arm that must prove it.
+     *
+     * ## AND THE ONE TABLE THAT WAS NOT THIS ARM AT ALL
+     *
+     * `tf_channels` is NOT top-level dispatchable — `channel`/`channelForbidden`
+     * are not `update*` constructors and never reach the bus. It is reachable
+     * by arm 1 instead: `MirrorNestedSourceWalker::tableFor()` (line 167-176)
+     * routes a collected item by the item's OWN constructor, so a `channel`
+     * inside a `messages.dialogs` `chats` VECTOR resolves to `tf_channels`
+     * even though the edge belongs to `tf_chats`. MEASURED: the walker over a
+     * dialogs page carrying one `channel` returns `tf_channels`. The
+     * `REACHABLE` envelope below carries exactly that, so this table is covered
+     * by the walk rather than by an excuse or by this arm.
      */
     private function routableTopLevel(MirrorCatalog $catalog, string $table): bool
     {
@@ -580,7 +783,66 @@ final class EveryCataloguedTableIsReachableTest extends TestCase
             }
         }
 
+        // The rest of the update surface. Derived from the scheme, so it cannot
+        // drift the way the old unwrap-map-only arm did.
+        foreach (self::updateSurfaceCtors($catalog) as $ctor) {
+            if ($catalog->tableForCtor($ctor)?->tfName === $table) {
+                return true;
+            }
+        }
+
         return false;
+    }
+
+    /**
+     * Every constructor the update seam can be handed as a payload's own top
+     * `_`, minus the ones `UPDATE_FACT_FIELD` unwraps away before routing.
+     *
+     * Derived from `EndpointCoverage::classify()` — the real classifier, which
+     * partitions the scheme's whole `update*` constructor set from declared
+     * shape alone — rather than from a list kept beside it.
+     *
+     * @return list<string>
+     */
+    private static function updateSurfaceCtors(MirrorCatalog $catalog): array
+    {
+        /** @var array<string, string> $unwrap */
+        $unwrap = (new \ReflectionClass(MirrorIngesterFactory::class))
+            ->getConstant('UPDATE_FACT_FIELD');
+
+        $coverage = EndpointCoverage::classify(
+            TlParser::parseFile(self::TL),
+            $catalog,
+        );
+
+        $endpoints = $coverage->endpoints();
+
+        self::assertNotSame(
+            [],
+            $endpoints,
+            'EndpointCoverage classified no update endpoint, so the top-level arm of this gate would '
+            .'admit nothing beyond the unwrap map — which is exactly the incompleteness measured on '
+            .'2026-10-11, and it would report tf_updates / tf_channel_updates / tf_update_differences '
+            .'as unreachable when the seam routes all three',
+        );
+
+        $ctors = [];
+        foreach ($endpoints as $endpoint) {
+            $ctor = (string) $endpoint['ctor'];
+            if (isset($unwrap[$ctor])) {
+                continue; // unwrapUpdate() hands tableForCtor() the INNER entity instead
+            }
+            $ctors[$ctor] = true;
+        }
+
+        self::assertNotSame(
+            [],
+            $ctors,
+            'every classified update endpoint is inside UPDATE_FACT_FIELD, so this arm is vacuous — '
+            .'no constructor would reach tableForCtor() under its own name',
+        );
+
+        return array_keys($ctors);
     }
 
     /**

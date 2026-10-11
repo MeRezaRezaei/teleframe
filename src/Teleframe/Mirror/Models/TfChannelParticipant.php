@@ -102,21 +102,6 @@ final class TfChannelParticipant extends TfMirrorModel
         return $this->child(TfChannelParticipantPeer::class);
     }
 
-    public function inviter(): Builder
-    {
-        return $this->child(TfChannelParticipantInviter::class);
-    }
-
-    public function promotedBy(): Builder
-    {
-        return $this->child(TfChannelParticipantPromotedBy::class);
-    }
-
-    public function kickedBy(): Builder
-    {
-        return $this->child(TfChannelParticipantKickedBy::class);
-    }
-
     public function subscriptionUntilDate(): Builder
     {
         return $this->child(TfChannelParticipantSubscriptionUntilDate::class);

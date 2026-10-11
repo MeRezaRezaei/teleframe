@@ -168,6 +168,35 @@ final class ResolvedColumnsMatchShippedDdlTest extends TestCase
      * The count returning to its original value is the evidence the fold is
      * complete rather than merely recorded.
      *
+     * ## 2026-10-11: 79 -> 35, and BOTH halves of that are the same repair
+     *
+     * Forty-four entries left this set, and none were deleted to make a count
+     * look better. Each one is a column the shipped DDL declares and the
+     * resolver USED not to emit, so every install carried it as dead weight
+     * with no write path. Three catalog repairs made the resolver emit them:
+     *
+     *  - `tf_channels` base gained `title`, `access_hash`, `date` and its 28
+     *    flag bools, matching `Schema::create('tf_channels', …)`
+     *    (`2026_09_14_200003_create_tf_channels_tables.php:58-94`). The entry
+     *    declared `id` alone, so a channel row landed with its id and dropped
+     *    its title, its access hash, its date and every flag — including
+     *    `access_hash`, which is what makes a channel resolvable as a peer at
+     *    all. 32 entries left the set.
+     *  - `tf_updates.key` became `["seq","position"]` and
+     *    `tf_channel_updates.key` became `["channel_id","position"]`, matching
+     *    `primary(['account_id','seq','position'])` and
+     *    `primary(['account_id','channel_id','position'])` in the shipped
+     *    migrations. `MirrorKeySpec::childColumns()` copies a parent's key onto
+     *    every child, so declaring the ordinal once made the resolver emit the
+     *    `position` column on the parent AND on all twelve children that ship
+     *    it — 12 more entries left the set.
+     *
+     * Nothing was ADDED, which is the check that matters: an entry appearing
+     * would be a column the DDL declares and the resolver still cannot fill.
+     * Re-measured on the shipped dial 2026-10-11 with the same
+     * `writeReachableTables()` walk and the same executed-migration read the
+     * test uses on every run — 35 measured, 35 pinned.
+     *
      * @var list<string>
      */
     private const DDL_ONLY_COLUMNS = [
@@ -178,39 +207,6 @@ final class ResolvedColumnsMatchShippedDdlTest extends TestCase
         'tf_channel_participants.kicked_by',
         'tf_channel_participants.promoted_by',
         'tf_channel_participants.via_request',
-        'tf_channel_updates_pts.position',
-        'tf_channel_updates_timeout.position',
-        'tf_channels.access_hash',
-        'tf_channels.autotranslation',
-        'tf_channels.broadcast',
-        'tf_channels.broadcast_messages_allowed',
-        'tf_channels.call_active',
-        'tf_channels.call_not_empty',
-        'tf_channels.creator',
-        'tf_channels.date',
-        'tf_channels.fake',
-        'tf_channels.forum',
-        'tf_channels.forum_tabs',
-        'tf_channels.gigagroup',
-        'tf_channels.has_geo',
-        'tf_channels.has_link',
-        'tf_channels.join_request',
-        'tf_channels.join_to_send',
-        'tf_channels.left',
-        'tf_channels.megagroup',
-        'tf_channels.min',
-        'tf_channels.monoforum',
-        'tf_channels.noforwards',
-        'tf_channels.restricted',
-        'tf_channels.scam',
-        'tf_channels.signature_profiles',
-        'tf_channels.signatures',
-        'tf_channels.slowmode_enabled',
-        'tf_channels.stories_hidden',
-        'tf_channels.stories_hidden_min',
-        'tf_channels.stories_unavailable',
-        'tf_channels.title',
-        'tf_channels.verified',
         'tf_channels_admin_rights.constructor',
         'tf_channels_banned_rights.constructor',
         'tf_channels_default_banned_rights.constructor',
@@ -236,17 +232,6 @@ final class ResolvedColumnsMatchShippedDdlTest extends TestCase
         'tf_sticker_sets_thumb_version.constructor',
         'tf_todo_lists_list.title',
         'tf_todo_lists_title.title',
-        'tf_updates.position',
-        'tf_updates_action.position',
-        'tf_updates_date.position',
-        'tf_updates_folder_id.position',
-        'tf_updates_max_id.position',
-        'tf_updates_pts.position',
-        'tf_updates_pts_count.position',
-        'tf_updates_qts.position',
-        'tf_updates_status.position',
-        'tf_updates_still_unread_count.position',
-        'tf_updates_top_msg_id.position',
         'tf_users_stories_max_id.constructor',
         'tf_users_usernames.constructor',
         'tf_web_pages_url.constructor',

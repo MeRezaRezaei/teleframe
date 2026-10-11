@@ -113,10 +113,31 @@ final class MirrorFactDecomposer
      *      (`Username`, positioned)
      *      2026_09_14_200001_create_tf_users_tables.php — while the sibling
      *      `tf_users_restriction_reason` ships no column at all.
+     *  - the five `tf_channels_*` mirrors, added 2026-10-11
+     *      `tf_channels_admin_rights` / `_banned_rights` /
+     *      `_default_banned_rights` (`ChatAdminRights` / `ChatBannedRights`,
+     *      single-ctor, flag-bools + `until_date`), `_stories_max_id`
+     *      (`RecentStory`) and `_usernames` (`Username`, positioned).
+     *      2026_09_14_200003_create_tf_channels_tables.php. These five entered
+     *      this list because the catalog gained a `tf_channels` parent on
+     *      2026-10-11 (`05e1488d`), which put all eighteen `tf_channels_*`
+     *      tables inside the resolver's reachable graph for the first time —
+     *      before that the resolver never produced them and so never needed a
+     *      discriminator to write. They are the `channel`-sector twins of the
+     *      `tf_chats_*` and `tf_users_*` entries above and are demanded for the
+     *      identical reason: a single-ctor union decomposes to `constructor=''`,
+     *      while the hand-authored shipped table declares the column anyway.
+     *      MEASURED against the resolver + the migration scanner: the demanded
+     *      set is exactly these five plus the eight above.
      *
      * @var list<string>
      */
     private const BARE_DISCRIMINATOR_TABLES = [
+        'tf_channels_admin_rights',
+        'tf_channels_banned_rights',
+        'tf_channels_default_banned_rights',
+        'tf_channels_stories_max_id',
+        'tf_channels_usernames',
         'tf_chats_admin_rights',
         'tf_chats_default_banned_rights',
         'tf_dialogs_notify_settings',
