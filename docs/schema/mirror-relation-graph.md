@@ -12,7 +12,7 @@ cannot — an analysis, partly stale, honest about its own limits), and
 
 ## Method — and why it is a script
 
-Every number below was produced by **executing** all 61 shipped migration files in apply order against an in-memory sqlite
+Every number below was produced by **executing** all 60 shipped migration files in apply order against an in-memory sqlite
 connection and reflecting with `PRAGMA table_info` / `PRAGMA foreign_key_list`.
 Nothing here transcribes a table shape and nothing here parses PHP.
 
@@ -30,7 +30,7 @@ no Telegram call was made. A real schema may have drifted in either direction.
 
 | measure | count |
 |---|---|
-| migration files executed | 61 |
+| migration files executed | 60 |
 | tables created, all prefixes | 261 |
 | `tf_*` mirror tables | 257 |
 | **`tf_*` tables with at least one FOREIGN KEY** | **256** |
