@@ -6532,7 +6532,7 @@
                     "ordinal": 8
                 },
                 "bytes": {
-                    "type": "text",
+                    "type": "varchar(2048)",
                     "nullable": false,
                     "primary": false,
                     "ordinal": 9
@@ -12042,7 +12042,7 @@
                     "ordinal": 8
                 },
                 "bytes": {
-                    "type": "text",
+                    "type": "varchar(2048)",
                     "nullable": false,
                     "primary": false,
                     "ordinal": 9
@@ -16235,7 +16235,7 @@
                     "ordinal": 8
                 },
                 "bytes": {
-                    "type": "text",
+                    "type": "varchar(2048)",
                     "nullable": false,
                     "primary": false,
                     "ordinal": 9
