@@ -68,21 +68,6 @@ final class TfUpdate extends TfMirrorModel
         return $this->child(TfUpdateMessages::class);
     }
 
-    public function channel(): Builder
-    {
-        return $this->child(TfUpdateChannel::class);
-    }
-
-    public function chat(): Builder
-    {
-        return $this->child(TfUpdateChat::class);
-    }
-
-    public function user(): Builder
-    {
-        return $this->child(TfUpdateUser::class);
-    }
-
     public function peer(): Builder
     {
         return $this->child(TfUpdatePeer::class);
