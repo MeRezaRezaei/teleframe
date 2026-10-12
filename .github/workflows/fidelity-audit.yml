@@ -285,8 +285,10 @@ jobs:
         run: |
           set -euo pipefail
           count=$(git rev-list --count HEAD)
+          shallow=$(git rev-parse --is-shallow-repository)
+          echo "commits reachable from HEAD — ${count} (shallow=${shallow})"
           echo "commits reachable from HEAD — ${count}"
-          if [ "$count" -lt 20 ]; then
+          if [ "$shallow" = "true" ]; then
             echo "FATAL — the clone is shallow (${count} commits). A shallow clone is a DISABLED"
             echo "        GATE, not a speed optimisation. Fix \`fetch-depth\` before reading"
             echo "        anything else."
