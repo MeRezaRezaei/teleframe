@@ -496,8 +496,9 @@ jobs:
         run: |
           set -euo pipefail
           count=$(git rev-list --count HEAD)
+          shallow=$(git rev-parse --is-shallow-repository)
           echo "commits reachable from HEAD — ${count}"
-          if [ "$count" -lt 20 ]; then
+          if [ "$shallow" = "true" ]; then
             echo "FATAL — the clone is shallow (${count} commits). bin/scan-credentials.php"
             echo "        scans git HISTORY, so a shallow clone turns the credential guard into a"
             echo "        no-op that still prints a success message. This is a DISABLED GATE, not a"
@@ -676,8 +677,9 @@ jobs:
         run: |
           set -euo pipefail
           count=$(git rev-list --count HEAD)
+          shallow=$(git rev-parse --is-shallow-repository)
           echo "commits reachable from HEAD — ${count}"
-          if [ "$count" -lt 20 ]; then
+          if [ "$shallow" = "true" ]; then
             echo "FATAL — the clone is shallow (${count} commits). bin/scan-credentials.php"
             echo "        scans git HISTORY, so a shallow clone turns the credential guard into a"
             echo "        no-op that still prints a success message. This is a DISABLED GATE, not a"
