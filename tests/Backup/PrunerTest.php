@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Tests\Backup;
 
 use MeRezaRezaei\Teleframe\Backup\BackupRunner;
+use MeRezaRezaei\Teleframe\Backup\InMemoryVault;
 use MeRezaRezaei\Teleframe\Backup\Pruner;
 use MeRezaRezaei\Teleframe\Backup\VaultInterface;
 use PHPUnit\Framework\TestCase;
@@ -24,6 +25,15 @@ final class PrunerTest extends TestCase
     private const KEEP_B = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
 
     private const ORPHAN = 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc';
+
+    /** The overlapping-chunk retention fixture below: four chunk addresses. */
+    private const SHARED_A = 'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd';
+
+    private const SHARED_B = 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
+
+    private const SHARED_C = 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff';
+
+    private const SHARED_D = '1111111111111111111111111111111111111111111111111111111111111111';
 
     protected function tearDown(): void
     {
@@ -169,6 +179,137 @@ final class PrunerTest extends TestCase
         self::assertNull($redis->lockValue('tg:backup:lock:archive'), 'explicit set id lock released');
         self::assertNull($redis->lockValue('tg:backup:lock:'), 'fallback empty-set key must not be used');
     }
+
+    // ── retention: the keep-set is a UNION, not the newest manifest ──────
+
+    /**
+     * Three generations over an OVERLAPPING chunk set, so the union is a real
+     * union and a shared chunk has to survive being owned by two manifests:
+     *
+     *   generation 3 (newest) → C, D
+     *   generation 2         → B, C
+     *   generation 1 (oldest)→ A, B
+     *
+     * A is reachable from NO retained generation once the window is 2, and B
+     * and C are each reachable from two — a keep-set built per generation
+     * and unioned wrongly drops one of them, and a keep-set built from the
+     * newest row alone drops B.
+     */
+    private function overlappingGenerations(): InMemoryVault
+    {
+        $vault = new InMemoryVault;
+        foreach ([self::SHARED_A, self::SHARED_B, self::SHARED_C, self::SHARED_D] as $hash) {
+            $vault->putChunk($hash, 'bytes-'.$hash);
+        }
+
+        $vault->putManifest(self::manifest(3, [self::SHARED_C, self::SHARED_D]));
+        $vault->putManifest(self::manifest(2, [self::SHARED_B, self::SHARED_C]));
+        $vault->putManifest(self::manifest(1, [self::SHARED_A, self::SHARED_B]));
+
+        return $vault;
+    }
+
+    /** A manifest in BackupRunner's shape, addressed by PLAINTEXT name (no wire book). */
+    private static function manifest(int $generation, array $hashes): string
+    {
+        return (string) json_encode([
+            'version' => 1,
+            'set' => 'docs',
+            'generation' => $generation,
+            'created' => gmdate('c'),
+            'files' => [],
+            'chunk_hashes' => $hashes,
+        ]);
+    }
+
+    public function test_the_keep_set_unions_every_retained_generation_not_just_the_newest(): void
+    {
+        $vault = $this->overlappingGenerations();
+
+        $keep = Pruner::retentionKeepHashes($vault, [], 2);
+
+        self::assertEqualsCanonicalizing(
+            [self::SHARED_B, self::SHARED_C, self::SHARED_D],
+            $keep,
+            'the keep-set is the UNION of generations 3 and 2: C and D from the newest, B from the one behind it, A dropped',
+        );
+        self::assertCount(3, $keep, 'a chunk owned by two generations is named ONCE, not twice');
+    }
+
+    public function test_the_window_width_moves_the_boundary(): void
+    {
+        $vault = $this->overlappingGenerations();
+
+        $all = Pruner::retentionKeepHashes($vault, [], 3);
+        self::assertEqualsCanonicalizing(
+            [self::SHARED_A, self::SHARED_B, self::SHARED_C, self::SHARED_D],
+            $all,
+            'a three-generation window reaches the oldest manifest, so nothing is collectable',
+        );
+
+        $one = Pruner::retentionKeepHashes($vault, [], 1);
+        self::assertEqualsCanonicalizing(
+            [self::SHARED_C, self::SHARED_D],
+            $one,
+            'one generation is the newest row alone — which is exactly the pre-retention behaviour',
+        );
+    }
+
+    public function test_the_keep_set_is_never_narrower_than_what_the_caller_already_held(): void
+    {
+        $vault = new SeedableVault;
+        $vault->putChunk(self::KEEP_A, 'a-bytes');
+        $vault->putManifest(self::manifest(1, [self::KEEP_A]));
+
+        // The caller's own latest-manifest hashes are unioned in even though
+        // the vault's retention listing answers nothing: a keep-set can only
+        // ever grow here, never shrink below what the caller already held.
+        $keep = Pruner::retentionKeepHashes($vault, [self::KEEP_A, self::ORPHAN], 1);
+
+        self::assertSame([self::KEEP_A, self::ORPHAN], $keep);
+    }
+
+    public function test_a_retention_prune_keeps_every_retained_generation_restorable(): void
+    {
+        $vault = $this->overlappingGenerations();
+
+        $keep = Pruner::retentionKeepHashes($vault, [], 2);
+        $stats = Pruner::prune($vault, $keep);
+
+        self::assertSame(['scanned' => 7, 'pruned' => 1], $stats, '3 manifests + 4 chunks walked; only A is collectable');
+
+        $restorable = [];
+        foreach ($vault->listManifests(10) as $row) {
+            $restorable[$row['generation']] = $row['restorable'];
+        }
+
+        self::assertSame(
+            [3 => true, 2 => true, 1 => false],
+            $restorable,
+            'the two retained generations survive intact and generation 1 — which A belonged to — cannot be restored',
+        );
+    }
+
+    public function test_a_narrower_window_prunes_more_and_destroys_more(): void
+    {
+        $vault = $this->overlappingGenerations();
+
+        $keep = Pruner::retentionKeepHashes($vault, [], 1);
+        $stats = Pruner::prune($vault, $keep);
+
+        self::assertSame(['scanned' => 7, 'pruned' => 2], $stats, 'only C and D stay; A and B are collectable');
+
+        $restorable = [];
+        foreach ($vault->listManifests(10) as $row) {
+            $restorable[$row['generation']] = $row['restorable'];
+        }
+
+        self::assertSame(
+            [3 => true, 2 => false, 1 => false],
+            $restorable,
+            'narrowing the window costs generation 2 its restorability as well',
+        );
+    }
 }
 
 /**
@@ -179,6 +320,8 @@ final class PrunerTest extends TestCase
  */
 final class SeedableVault implements VaultInterface
 {
+    use RetentionStubTrait;
+
     /** @var list<array{id: int, name: string, is_manifest: bool}> oldest first */
     private array $messages = [];
 

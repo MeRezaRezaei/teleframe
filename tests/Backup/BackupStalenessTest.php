@@ -142,6 +142,29 @@ final class BackupStalenessTest extends TestCase
                 ]];
             }
 
+            /**
+             * Retention: the one row this scripted vault can honestly report
+             * (it holds ONE manifest). Inline rather than the shared
+             * RetentionStubTrait because an anonymous class cannot `use` a
+             * named trait without colliding with this file's own imports.
+             *
+             * @return list<array{generation: int, created: string, chunk_hashes: list<string>}>
+             */
+            public function listManifestChunkHashes(int $generations = 2): array
+            {
+                if ($this->manifest === null) {
+                    return [];
+                }
+
+                $hashes = is_array($this->manifest['chunk_hashes'] ?? null) ? $this->manifest['chunk_hashes'] : [];
+
+                return [[
+                    'generation' => is_int($this->manifest['generation'] ?? null) ? $this->manifest['generation'] : 0,
+                    'created' => is_string($this->manifest['created'] ?? null) ? $this->manifest['created'] : 'unknown',
+                    'chunk_hashes' => array_values(array_filter($hashes, 'is_string')),
+                ]];
+            }
+
             public function findMessagesByName(string $namePrefix): array
             {
                 $out = [];

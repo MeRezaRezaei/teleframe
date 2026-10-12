@@ -71,6 +71,7 @@ final class BackupCommand extends Command
         {--sample=5 : Chunk sample size for verify}
         {--dry-run : With `prune`, report what WOULD be pruned and delete nothing (this is also the default)}
         {--force : With `prune`, actually delete the orphaned chunks — required once the prune reports any}
+        {--keep-generations= : With `prune`, how many newest generations stay restorable (default: teleframe.backup.keep_generations = 3; minimum 1)}
         {--list : With `status`, print the backup HISTORY (one line per generation, newest first) as well as freshness}';
 
     protected $description = 'Encrypted Telegram-channel backup vault: run, restore, verify or show status of a backup set';
@@ -252,17 +253,25 @@ final class BackupCommand extends Command
     }
 
     /**
-     * Chunk GC (night W1-3, P4-carried M): the latest manifest's
-     * chunk_hashes is the keep-set; every other chunk-shaped vault entry
+     * Chunk GC (night W1-3, P4-carried M): the keep-set is the union of
+     * the RETAINED generations' chunk_hashes (the newest
+     * `keepGenerations()` of them); every other chunk-shaped vault entry
      * (files deleted between runs) is deleted. Keyless — chunk names are
      * plaintext hashes — so it is cron-safe like plain verify.
      *
-     * BEHIND A GATE, because that keep-set is one generation WIDE and the
-     * command used to say nothing about it. The mechanism was documented
-     * — but only on `status --list`, where an operator has gone looking.
-     * On the prune path itself a run deleted every chunk the newest
-     * manifest did not reference, which is also every chunk an OLDER
-     * generation referenced, and printed a clean success line. An
+     * RETENTION, NOT ONE GENERATION. The keep-set used to be the LATEST
+     * manifest alone, which made every older generation unrestorable by
+     * construction: a daily prune left exactly one restorable generation
+     * and no safety net. `keepGenerations()` — --keep-generations, else
+     * teleframe.backup.keep_generations, else
+     * Pruner::RECOMMENDED_KEEP_GENERATIONS — spans the union instead, and a
+     * default of 1 would have made the whole feature a no-op by default.
+     *
+     * STILL BEHIND A GATE, because retention changed WHAT is kept and not
+     * WHETHER deletion needs consent. The mechanism was documented — but
+     * only on `status --list`, where an operator has gone looking. On the
+     * prune path itself a run used to delete every chunk the newest
+     * manifest did not reference and print a clean success line. An
      * irreversible, history-destroying action therefore reported itself
      * exactly like a routine one.
      *
@@ -273,7 +282,7 @@ final class BackupCommand extends Command
      * `--dry-run` is the explicit spelling of that default, for scripts
      * and cron entries that want the report stated rather than implied.
      *
-     * SCOPE, stated plainly: this gate fixes OVER-deletion (deleting more
+     * SCOPE, stated plainly: this fixes OVER-deletion (deleting more
      * than intended) by making the deletion opt-in and naming what it
      * costs. It does NOT fix UNDER-deletion — a vault that holds orphans
      * a prune cannot SEE (an inventory surface that hides them) still
@@ -303,8 +312,16 @@ final class BackupCommand extends Command
             return self::FAILURE;
         }
 
-        $keepHashes = $manifest['chunk_hashes'] ?? [];
-        $keepHashes = is_array($keepHashes) ? array_values(array_filter($keepHashes, 'is_string')) : [];
+        $keepGenerations = $this->keepGenerations();
+        $latestHashes = $manifest['chunk_hashes'] ?? [];
+        $latestHashes = is_array($latestHashes) ? array_values(array_filter($latestHashes, 'is_string')) : [];
+
+        // The keep-set is the UNION over the retained generations, not the
+        // newest manifest's own list — the fix for a prune that left exactly
+        // one restorable generation. $latestHashes is unioned in as well (the
+        // helper does it), so a keep-set can never come out NARROWER than
+        // what the newest manifest already holds.
+        $keepHashes = Pruner::retentionKeepHashes($vault, $latestHashes, $keepGenerations);
 
         // Restorability BEFORE the prune, which is the only thing that makes
         // the destruction reportable: a generation restorable now and
@@ -349,7 +366,7 @@ final class BackupCommand extends Command
         }
 
         $this->reportDoomedChunks($setId, $result['doomed'], $force);
-        $destroyed = $this->reportDestroyedGenerations($setId, $vault, $restorableBefore, $force);
+        $destroyed = $this->reportDestroyedGenerations($setId, $vault, $restorableBefore, $force, $keepGenerations);
 
         if ($force) {
             return self::SUCCESS;
@@ -418,29 +435,35 @@ final class BackupCommand extends Command
      *
      * After a real prune the answer is exact: a generation restorable before
      * and unrestorable after is one this run destroyed. A generation that
-     * shared every chunk with the newest is still restorable, and is
-     * correctly NOT reported — the keep-set is chunk-shaped, so "only the
-     * newest generation is kept" is a statement about chunks, and a
+     * shared every chunk with a RETAINED generation is still restorable, and
+     * is correctly NOT reported — the keep-set is chunk-shaped, so "older
+     * generations are not kept" is a statement about chunks, and a
      * generation that happens to share all of them survives.
      *
-     * On a counting pass there is no "after" to compare against, and
-     * listManifests() reports restorability rather than chunk addresses, so
-     * the at-risk set is reported as what it is: every older generation that
-     * is currently restorable, minus the shared-chunk exception, which is
-     * named rather than silently folded in. Claiming an exact count the
-     * counting pass cannot compute would be the same class of defect as
-     * printing a clean success line over a destructive action.
+     * On a counting pass there is no "after" to compare against, so the
+     * at-risk set is reported as what it is: every currently-restorable
+     * generation that falls OUTSIDE the retention window (the newest
+     * $keepGenerations), minus the shared-chunk exception, which is named
+     * rather than silently folded in. Claiming an exact count the counting
+     * pass cannot compute would be the same class of defect as printing a
+     * clean success line over a destructive action.
      *
      * @param  array<int, bool>  $restorableBefore  generation => restorable, before the prune
      * @return list<int> generations destroyed (or, on a counting pass, at risk)
      */
-    private function reportDestroyedGenerations(string $setId, VaultInterface $vault, array $restorableBefore, bool $deleted): array
+    private function reportDestroyedGenerations(string $setId, VaultInterface $vault, array $restorableBefore, bool $deleted, int $keepGenerations = 1): array
     {
         if ($restorableBefore === []) {
             return [];
         }
 
-        $newest = max(array_keys($restorableBefore));
+        // The RETAINED window: the newest $keepGenerations generation numbers,
+        // newest first. A generation in it is inside the keep-set by
+        // construction; anything older is at risk on a counting pass.
+        $ordered = array_keys($restorableBefore);
+        rsort($ordered);
+        $retained = array_slice($ordered, 0, max(1, $keepGenerations));
+
         $restorableAfter = $deleted ? $this->restorableGenerations($vault) : [];
 
         $destroyed = [];
@@ -452,7 +475,7 @@ final class BackupCommand extends Command
 
             if ($deleted) {
                 if (($restorableAfter[$generation] ?? false) === true) {
-                    continue; // shared every chunk with the newest generation
+                    continue; // shared every chunk with a retained generation
                 }
 
                 $destroyed[] = $generation;
@@ -460,7 +483,7 @@ final class BackupCommand extends Command
                 continue;
             }
 
-            if ($generation !== $newest) {
+            if (! in_array($generation, $retained, true)) {
                 $destroyed[] = $generation;
             }
         }
@@ -473,26 +496,57 @@ final class BackupCommand extends Command
 
         if ($deleted) {
             $this->warn(sprintf(
-                'WARNING: prune set=%s DESTROYED %d generation(s) (gen %s) — a prune keeps only the NEWEST generation, so those '
+                'WARNING: prune set=%s DESTROYED %d generation(s) (gen %s) — a prune keeps the newest %d generation(s), so those '
                 .'generations can no longer be restored.',
                 $setId,
                 count($destroyed),
                 implode(', ', $destroyed),
+                $keepGenerations,
             ));
 
             return $destroyed;
         }
 
         $this->warn(sprintf(
-            'WARNING: prune set=%s WOULD destroy up to %d generation(s) (gen %s) — a prune keeps only the NEWEST generation, so '
-            .'those generations could no longer be restored once --force is used. Any generation that shares EVERY chunk with the '
-            .'newest survives.',
+            'WARNING: prune set=%s WOULD destroy up to %d generation(s) (gen %s) — a prune keeps the newest %d generation(s), so '
+            .'those generations could no longer be restored once --force is used. Any generation that shares EVERY chunk with a '
+            .'retained generation survives.',
             $setId,
             count($destroyed),
             implode(', ', $destroyed),
+            $keepGenerations,
         ));
 
         return $destroyed;
+    }
+
+    /**
+     * HOW MANY newest generations a prune keeps restorable.
+     *
+     * `--keep-generations` overrides `teleframe.backup.keep_generations`,
+     * which overrides Pruner::RECOMMENDED_KEEP_GENERATIONS. The shipped
+     * default is that constant's 3, NOT 1: a default of 1 makes the whole
+     * retention feature a no-op on an unconfigured install, which is worse
+     * than not having it — an operator would have to know the key exists to
+     * get any safety net at all.
+     *
+     * A value below 1 is RAISED to 1, never honoured as 0. "Keep zero
+     * generations" is a phrase with exactly one meaning — delete every chunk
+     * in the set, leaving manifests that reference nothing — and it is not
+     * something an operator should be able to reach by typing a small
+     * number at a flag without also saying --force on the same command.
+     */
+    private function keepGenerations(): int
+    {
+        $option = (string) ($this->option('keep-generations') ?? '');
+        $configured = $option !== ''
+            ? $option
+            : (string) $this->getLaravel()->make('config')->get(
+                'teleframe.backup.keep_generations',
+                Pruner::RECOMMENDED_KEEP_GENERATIONS,
+            );
+
+        return max(1, (int) $configured);
     }
 
     /**
@@ -685,10 +739,12 @@ final class BackupCommand extends Command
         if ($unrestorable !== []) {
             $this->warn(sprintf(
                 'WARNING: set=%s has %d generation(s) referencing chunks the vault no longer holds (generation %s) — '
-                .'a prune deleted them, so those generations CANNOT be restored. Only the newest generation is kept by a prune.',
+                .'a prune deleted them, so those generations CANNOT be restored. A prune keeps the newest %d generation(s) BY '
+                .'DEFAULT (teleframe.backup.keep_generations); a run that passed --keep-generations kept a different number.',
                 $setId,
                 count($unrestorable),
                 implode(', ', $unrestorable),
+                $this->keepGenerations(),
             ));
         }
 
