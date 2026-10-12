@@ -264,37 +264,84 @@ final class ArrayRedis implements RedisConnectionContract
     }
 
     /**
-     * XPENDING summary for a group, phpredis-shaped: one associative row
-     * per owning consumer plus a final ['name' => 'total', 'pending' => N]
-     * row. xpending is only ever consumed by IngestConsumer::pendingTotal(),
-     * which is deliberately tolerant of the predis [null, N, ...] shape too.
+     * XPENDING, in the REAL reply shape.
      *
-     * @return list<array<string, string|int|null>>
+     * The summary form (`XPENDING <stream> <group>`) answers
+     *
+     *     [count, minId, maxId, [[consumer, count], ...]]
+     *
+     * and the extended form (a range was asked for) answers a bare list of
+     *
+     *     [id, consumer, idleMs, deliveryCount]
+     *
+     * rows with no count slot at all. Both are modelled here.
+     *
+     * This double used to fabricate a phpredis-ASSUMED array — one
+     * ['name' => ..., 'pending' => ...] row per consumer plus a final
+     * ['name' => 'total', 'pending' => N] row — which NO driver produces. That
+     * fiction is exactly why IngestConsumer::pendingTotal()'s
+     * `array_key_last($summary)` bug was invisible: on the fabricated shape the
+     * last element really is a row carrying 'pending', so the wrong code passed
+     * every test and returned 0 against every real server.
+     *
+     * @return array<int, mixed>
      */
     public function xpending(string $stream, string $group, ?string $start = null, ?string $end = null, int $count = 100): array
     {
         $byOwner = [];
 
         foreach ($this->pending[$group][$stream] ?? [] as $entryId => $owner) {
-            $byOwner[$owner][$entryId] = $entryId;
+            $byOwner[$owner][] = $entryId;
         }
 
-        $rows = [];
+        if ($start !== null || $end !== null) {
+            // Extended form: one row per pending entry in the range.
+            $ids = [];
+
+            foreach ($byOwner as $owned) {
+                foreach ($owned as $entryId) {
+                    $ids[] = $entryId;
+                }
+            }
+
+            usort($ids, fn (string $a, string $b): int => $this->compareIds($a, $b));
+
+            $rows = [];
+
+            foreach (array_slice($ids, 0, $count) as $entryId) {
+                $idle = $this->nowMs() - ($this->deliveredAt[$group][$stream][$entryId] ?? $this->nowMs());
+                $rows[] = [$entryId, $this->pending[$group][$stream][$entryId] ?? '', $idle, 1];
+            }
+
+            return $rows;
+        }
+
+        // Summary form: count first, minId and maxId second and third, the
+        // per-consumer map last.
+        $consumers = [];
         $total = 0;
+        $minId = null;
+        $maxId = null;
 
         foreach ($byOwner as $owner => $ids) {
+            $consumers[] = [$owner, count($ids)];
             $total += count($ids);
-            $rows[] = [
-                'name' => $owner,
-                'pending' => count($ids),
-                'min' => min($ids),
-                'max' => max($ids),
-            ];
+
+            usort($ids, fn (string $a, string $b): int => $this->compareIds($a, $b));
+
+            $low = $ids[0];
+            $high = $ids[count($ids) - 1];
+
+            if ($minId === null || $this->compareIds($low, $minId) < 0) {
+                $minId = $low;
+            }
+
+            if ($maxId === null || $this->compareIds($high, $maxId) > 0) {
+                $maxId = $high;
+            }
         }
 
-        $rows[] = ['name' => 'total', 'pending' => $total, 'min' => null, 'max' => null];
-
-        return $rows;
+        return [$total, $minId, $maxId, $consumers];
     }
 
     /**
@@ -303,7 +350,16 @@ final class ArrayRedis implements RedisConnectionContract
      * the beginning) up to $count entries, transferring ownership to
      * $consumer (the claim resets the entry's idle clock, like real
      * Redis). Returns ['next' => cursor, 'entries' => [id => fields]] —
-     * the phpredis reply shape.
+     * the phpredis reply shape, which IngestConsumer::normalizeEntries()
+     * accepts as-is.
+     *
+     * The count is the SIXTH positional argument. It must be an int (or a
+     * numeric string): LaravelRedisAdapter used to append a literal 'COUNT'
+     * as the sixth and the count as the seventh, and this double silently
+     * cast whichever landed at the old slot, which hid the fact that predis
+     * put `COUNT COUNT` on the wire. Rejecting a non-numeric sixth argument
+     * would have caught it here; instead the double now accepts exactly the
+     * shape the adapter really sends.
      *
      * @return array{next: string, entries: array<string, array<string, string>>}
      */

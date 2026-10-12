@@ -115,9 +115,19 @@ final class LaravelRedisAdapter implements RedisConnectionContract
      */
     public function xautoclaim(string $stream, string $group, string $consumer, int $minIdleMs, string $start = '0-0', int $count = 100): array
     {
+        // SIX positional arguments, and the literal 'COUNT' must NOT be one of
+        // them. Predis\Command\Redis\XAUTOCLAIM::setArguments() splices the
+        // FIRST FIVE and then — only if a sixth argument is present — pushes
+        // its own 'COUNT' followed by $arguments[0]. Passing 'COUNT' here
+        // therefore made $arguments[0] the literal string 'COUNT' and put
+        // ["s","g","c1","0","0-0","COUNT","COUNT"] on the wire, which Redis
+        // rejects — so crash-reclaim threw instead of reclaiming. Passing the
+        // count itself as the sixth argument is what both drivers want:
+        // predis expands it to `... COUNT <count>` and phpredis takes the
+        // count as its sixth positional argument.
         $result = $this->connection->command(
             'xautoclaim',
-            [$stream, $group, $consumer, (string) $minIdleMs, $start, 'COUNT', (string) $count],
+            [$stream, $group, $consumer, (string) $minIdleMs, $start, $count],
         );
 
         return is_array($result) ? $result : [];

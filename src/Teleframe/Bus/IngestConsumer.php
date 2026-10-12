@@ -298,7 +298,7 @@ final class IngestConsumer
             $routes ??= (new RouteTable($this->redis))->all();
 
             foreach ($batch as $entryId => $fields) {
-                if ($this->handleEntry($entryId, $fields, $forwarded, $routes)) {
+                if ($this->handleEntrySafely((string) $entryId, $fields, $forwarded, $routes)) {
                     $processed++;
                 }
             }
@@ -421,10 +421,52 @@ final class IngestConsumer
     }
 
     /**
+     * Per-entry containment: no single entry may abort its batch.
+     *
+     * handleEntry() bounds the work it can see — the ingest and routed
+     * branches, with strike accounting and a dead-letter on the cap — but it
+     * cannot see a throw from RouteTable::matchIn(), from the xadd that
+     * publishes a routed entry, or from deadLetter() itself. Any of those
+     * escaped handleEntry(), escaped the foreach ($batch) in consumeOnce(),
+     * and left EVERY remaining entry of this batch — and both later batches —
+     * unread, to be re-delivered and re-thrown on every cycle.
+     *
+     * This wrapper is the second half of the fix and it must stay even though
+     * (a) moved the routed branch under the try: without it, an unguarded
+     * throw above is not a loud crash loop but a SILENT one, with a pending
+     * list that grows without bound.
+     *
+     * A contained entry stays pending: it was never acked, so the next cycle
+     * re-reads it and tries again under the same cap.
+     *
+     * @param  array<string, string>  $fields
+     * @param  array<string, string>  $routes
+     */
+    private function handleEntrySafely(string $entryId, array $fields, int &$forwarded, array $routes): bool
+    {
+        try {
+            return $this->handleEntry($entryId, $fields, $forwarded, $routes);
+        } catch (\Throwable $e) {
+            $this->logger->error('bus entry failed outside the handler guard; batch continues', [
+                'entry' => $entryId,
+                'error' => $e->getMessage(),
+            ]);
+
+            return false;
+        }
+    }
+
+    /**
      * Run one entry to completion: true when it was fully handled and
      * acked (ingested, forwarded or dead-lettered); false when the
      * ingest path threw below the retry cap and the entry stays
      * pending for the next cycle.
+     *
+     * The routed branch sits INSIDE the same try as the default branch, so a
+     * failing xadd or a throwing onRouted hook gets the same strike
+     * accounting, the same attempt cap and the same dead-letter as a failing
+     * ingest. It used to sit outside any try, so its throw skipped both
+     * $forwarded++ and ack() and escaped the batch entirely.
      *
      * @param  array<string, string>  $fields
      * @param  array<string, string>  $routes  Route-table snapshot read once by consumeOnce().
@@ -445,23 +487,35 @@ final class IngestConsumer
             return true;
         }
 
-        // Matched against the pass-wide snapshot — no Redis round trip here.
-        $target = RouteTable::matchIn($routes, $entry['update']);
-
-        if ($target !== null) {
-            $this->redis->xadd($target, '*', $fields, ['maxlen' => RedisStreamSink::DEFAULT_MAXLEN]);
-            if ($this->onRouted !== null) {
-                // The matched entry fans into the handler pipeline too —
-                // one payload shape, one pipeline (friction I.1).
-                ($this->onRouted)($entry['update'], (int) $entry['account_id']);
-            }
-            $forwarded++;
-            $this->ack($entryId);
-
-            return true;
-        }
-
         try {
+            // Matched against the pass-wide snapshot — no Redis round trip here.
+            $target = RouteTable::matchIn($routes, $entry['update']);
+
+            if ($target !== null) {
+                $this->redis->xadd($target, '*', $fields, ['maxlen' => RedisStreamSink::DEFAULT_MAXLEN]);
+
+                if ($this->onRouted !== null) {
+                    // The matched entry fans into the handler pipeline too —
+                    // one payload shape, one pipeline (friction I.1). The
+                    // hook returns a bool (HandlerSink::handle always true);
+                    // it is honoured only as a diagnostic, never as the
+                    // forward signal — the entry reached the target stream.
+                    $handled = ($this->onRouted)($entry['update'], (int) $entry['account_id']);
+
+                    if ($handled === false) {
+                        $this->logger->warning('bus routed handler declined the entry after it was published', [
+                            'entry' => $entryId,
+                            'target' => $target,
+                        ]);
+                    }
+                }
+
+                $forwarded++;
+                $this->ack($entryId);
+
+                return true;
+            }
+
             if ($this->mirrorIngester !== null) {
                 // The verbatim's daily loop: observe → relational DB
                 // (NF5 mirror) → Eloquent models. The ingester classifies
@@ -480,7 +534,7 @@ final class IngestConsumer
             if (! $this->strike($entryId)) {
                 // Retry on a later cycle; stays pending. Logged so a
                 // swallowed ingest error is never invisible.
-                $this->logger->warning('bus ingest failed; entry stays pending for retry', [
+                $this->logger->warning('bus entry failed; entry stays pending for retry', [
                     'entry' => $entryId,
                     'attempts' => (int) ($this->redis->hget(StreamSchema::STRIKES_KEY, $entryId) ?? '0'),
                     'error' => $e->getMessage(),
@@ -490,8 +544,10 @@ final class IngestConsumer
             }
 
             // Cap reached: dead-letter with the error for forensics,
-            // ack, keep the group moving.
-            $this->logger->error('bus ingest failed past the retry cap; dead-lettering', [
+            // ack, keep the group moving. Bounded failure over an unbounded
+            // redelivery loop — and the routed path shares this cap with the
+            // default path on purpose.
+            $this->logger->error('bus entry failed past the retry cap; dead-lettering', [
                 'entry' => $entryId,
                 'error' => $e->getMessage(),
             ]);
@@ -583,24 +639,82 @@ final class IngestConsumer
     }
 
     /**
-     * Total pending count from an XPENDING summary, tolerant of both
-     * driver shapes: phpredis rows are associative with a final
-     * ['name' => 'total', 'pending' => N]; predis (RESP2) ends with
-     * [null, N, ...].
+     * Total pending count from an XPENDING summary, tolerant of BOTH real
+     * driver shapes.
+     *
+     * The summary reply of `XPENDING <stream> <group>` is:
+     *
+     *     [count, minId, maxId, [[consumer, count], ...]]
+     *
+     * - predis (RESP2) answers exactly that, so the count is slot 0.
+     * - phpredis answers a keyed array whose leading 'message' slot holds the
+     *   idle-consumer note. LaravelRedisAdapter::xpending() unsets that key
+     *   and re-indexes with array_values(), but the note is still there as a
+     *   leading null when there is nothing to report, which shifts the count
+     *   to slot 1: [null, count, minId, maxId, [[consumer, count], ...]].
+     *
+     * The extended form (a range was asked for) replies with a bare list of
+     * [id, consumer, idleMs, deliveryCount] rows and has no count slot; its
+     * count is the number of rows.
+     *
+     * This used to read `array_key_last($summary)`, which on a real reply is
+     * the CONSUMERS MAP — so the count read 0 on both drivers,
+     * reclaimStalePending() bailed before issuing XAUTOCLAIM, and crash
+     * orphans stayed PENDING forever. It only ever "worked" because the
+     * in-memory test double fabricated an ['name' => 'total', 'pending' => N]
+     * row that no real driver produces.
      *
      * @param  array<mixed>  $summary
      */
     private function pendingTotal(array $summary): int
     {
-        $row = $summary[array_key_last($summary)] ?? null;
+        // predis RESP2: the count leads.
+        $leading = self::countSlot($summary[0] ?? null);
 
-        if (! is_array($row)) {
-            return 0;
+        if ($leading !== null) {
+            return $leading;
         }
 
-        $count = $row['pending'] ?? $row[1] ?? 0;
+        // phpredis through the adapter: a leading message slot (null when
+        // there is nothing to report) pushes the count one position later.
+        $next = self::countSlot($summary[1] ?? null);
 
-        return is_int($count) ? $count : (int) $count;
+        if ($next !== null) {
+            return $next;
+        }
+
+        // The extended form has no count at all — count the rows. Only rows
+        // (arrays) qualify, so a malformed summary still reads 0.
+        if ($summary !== [] && is_array($summary[0])) {
+            foreach ($summary as $row) {
+                if (! is_array($row)) {
+                    return 0;
+                }
+            }
+
+            return count($summary);
+        }
+
+        return 0;
+    }
+
+    /**
+     * Read one summary slot as a pending count, or null when the slot holds
+     * anything else (a null message note, a min/max id like '1-0', the
+     * consumers map, an entry row). `is_numeric` is safe here precisely
+     * BECAUSE a stream id is 'ms-seq' and therefore never numeric.
+     */
+    private static function countSlot(mixed $value): ?int
+    {
+        if (is_int($value)) {
+            return $value;
+        }
+
+        if (is_string($value) && $value !== '' && is_numeric($value)) {
+            return (int) $value;
+        }
+
+        return null;
     }
 
     /**
