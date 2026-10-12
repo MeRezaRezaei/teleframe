@@ -201,9 +201,18 @@ final class NestedIngestTest extends IngestTestCase
         $this->ingestTree();
         $this->ingestTree();
 
-        // The curated update surface is keyed (account_id, seq, position) —
-        // a lone update always writes the (0, 0) key, so re-ingest UPSERTS
-        // instead of appending. Both update and message rows stay stable.
+        // The curated update surface is keyed (account_id, seq, position), and
+        // this fixture has NO FRAME IDENTITY: ingestTree() calls
+        // UpdateIngestor::ingest() directly, which is the direct path, and the
+        // direct path keys a seq-less update on the historical (0, 0). Re-ingest
+        // therefore UPSERTS instead of appending, and both update and message
+        // rows stay stable.
+        //
+        // This is no longer the general answer for a seq-less update — a bus
+        // entry derives a negative per-frame key from its Redis entry id, which
+        // is what makes ITS re-delivery an upsert. See
+        // SeqLessFrameKeyedUpdateTest, and SeqLessUpdateKeyCollisionTest for the
+        // direct path's state and its cost, both pinned.
         self::assertSame(1, TfUpdate::acrossAccounts()->count(), 'update row upsert-stable on (account_id, seq, position)');
         self::assertSame(1, TfMessage::acrossAccounts()->count(), 'message row upsert-stable on (account_id, id)');
 

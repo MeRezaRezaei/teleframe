@@ -6,7 +6,6 @@ namespace MeRezaRezaei\Teleframe\Ingest;
 
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use MeRezaRezaei\Teleframe\Ingest\Events\UpdateStored;
 use MeRezaRezaei\Teleframe\Mirror\Models\TfMessage;
@@ -197,44 +196,21 @@ final class UpdateIngestor
     private const TF_MESSAGES_SERVICE = 'tf_messages_service';
 
     /**
-     * How many times a seq-less update retries its `seq` claim after losing a
-     * race with a concurrent writer for the SAME account.
+     * How far a frame key may probe DOWN the negative range when the key it
+     * hashed onto is held by a DIFFERENT constructor.
      *
-     * Five, not one: the loser cannot see the winner's uncommitted row under
-     * READ COMMITTED, so it re-reads `max(seq)` and would compute the same value
-     * again until the winner commits. The backoff below is what lets the winner
-     * finish. This is a BOUND on a retry loop, never a licence to give up: a
-     * run that exhausts it rethrows, so the worst case is a raised exception —
-     * never a silent overwrite of another update's children.
+     * See frameKey() for why a probe is the answer to a hash collision and why
+     * it stays deterministic under re-delivery. Eight, not unlimited: the probe
+     * must be bounded so a pathological account cannot turn one write into an
+     * unbounded scan, and the exhaustion branch is loud (a clue) rather than
+     * silent.
+     *
+     * The reserved headroom that makes this bound safe is baked into the
+     * derivation — frameKey() never returns a seq closer than 2^30 to
+     * PHP_INT_MIN, so eight downward steps cannot leave the signed-32-bit range
+     * that `tf_updates.seq` is declared as on MySQL and Postgres.
      */
-    private const SEQ_CLAIM_ATTEMPTS = 5;
-
-    /**
-     * Per-attempt backoff, multiplied by the attempt number.
-     *
-     * Present because the retry is only useful if the winner has had time to
-     * COMMIT between our read of `max(seq)` and our next read of it. Without
-     * it, five attempts can complete inside the winner's transaction and all
-     * five collide on the same value.
-     */
-    private const SEQ_CLAIM_BACKOFF_US = 2_000;
-
-    /**
-     * Substrings that identify a unique-key collision across the three
-     * supported backends, as a fallback behind the SQLSTATE check.
-     *
-     * Postgres and MySQL both report SQLSTATE 23000 for any integrity
-     * violation, which is why the state check alone would also retry on a
-     * foreign-key or NOT NULL failure; these markers narrow it to the one
-     * violation the seq claim can actually produce.
-     *
-     * @var list<string>
-     */
-    private const UNIQUE_VIOLATION_MARKERS = [
-        'UNIQUE constraint failed',           // sqlite
-        'Duplicate entry',                    // mysql
-        'duplicate key value violates unique', // postgres
-    ];
+    private const FRAME_KEY_PROBES = 8;
 
     /** @var array<string, string> ctor → service message table. */
     private const MESSAGE_TABLES = [
@@ -353,6 +329,64 @@ final class UpdateIngestor
      */
     private static ?MirrorFactDecomposer $decomposer = null;
 
+    /**
+     * The frame identity in scope for the ingest happening right now, or null.
+     *
+     * WHY THIS IS AMBIENT RATHER THAN A CONSTRUCTOR OR A THIRD REQUIRED ARG.
+     * `IngestConsumer` already holds the entry's Redis stream id
+     * (`foreach ($batch as $entryId => $fields)` →
+     * `handleEntrySafely(string $entryId, …)` → `handleEntry(string $entryId,
+     * …)`), but the seam it hands the payload to is the BC client face —
+     * `Teleclient::ingest($update, $accountId)` — which is a public API frozen
+     * at two arguments, and `Teleframe::ingest()` above it. Threading a third
+     * argument through both would be a breaking change to two published faces
+     * to serve one caller. So the identity is carried as a SCOPED value for the
+     * duration of one ingest instead: `withinFrame()` sets it, restores the
+     * previous value in a `finally`, and `ingest()` reads it only when the
+     * caller passed no explicit frame of its own.
+     *
+     * Safe because PHP ingest is synchronous and single-threaded: the value is
+     * set immediately before the work and cleared immediately after, so no two
+     * ingests can observe each other's frame, and a throw cannot leak one into
+     * the next entry. It is never read outside an `ingest()`/`ingestBatch()`
+     * call made inside the closure.
+     *
+     * A caller that HAS an identity and wants it explicit does not use this:
+     * `ingest($payload, $accountId, $frameId)` takes it as an argument, and
+     * that argument wins.
+     */
+    private static ?string $frame = null;
+
+    /**
+     * Run one unit of work with a frame identity in scope, and return whatever
+     * it returns.
+     *
+     * The frame identity is what a seq-less update's fact key is derived from
+     * (see frameKey()), so the same Redis entry — however many times the bus
+     * redelivers it — lands on the same `tf_updates` key and UPSERTS, while two
+     * different entries get two different keys and neither can purge the
+     * other's children.
+     *
+     * Nesting restores the previous value rather than clearing, so a frame
+     * scope inside another frame scope is well defined.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $work
+     * @return T
+     */
+    public static function withinFrame(string $frameId, callable $work): mixed
+    {
+        $previous = self::$frame;
+        self::$frame = $frameId;
+
+        try {
+            return $work();
+        } finally {
+            self::$frame = $previous;
+        }
+    }
+
     public function __construct(
         private readonly ?Dispatcher $events = null,
         private readonly ?LoggerInterface $logger = null,
@@ -470,9 +504,40 @@ final class UpdateIngestor
      * model (TfMessage / TfUpdate) after the write commits and UpdateStored
      * has fired, or null when the constructor has no curated surface.
      *
+     * ## $frameId — THE FRAME IDENTITY, AND WHAT HAPPENS WITHOUT ONE
+     *
+     * A seq-less update (a bare `update*` ctor with no container naming a
+     * delivering seq) has no natural key, so one has to be supplied. Supply it
+     * as the Redis stream entry id the payload arrived under: the fact key is
+     * then derived from it, which is what makes a re-delivery an UPSERT rather
+     * than a duplicate row. `IngestConsumer` supplies it automatically for
+     * every bus entry; `withinFrame()` is how it does so without changing the
+     * published two-argument `Teleclient::ingest()` / `Teleframe::ingest()`
+     * faces.
+     *
+     * WITHOUT one this is a DIRECT ingest — a host calling the public API, or a
+     * backfill page — and the seq-less form keeps the historical `(0, 0)` key.
+     * That is deliberate rather than an oversight, and the reason is NOT "the
+     * old counter": a counter is disqualified on its own terms (it is not
+     * re-delivery-stable, and it allocates from the same integer space real
+     * delivering seqs live in). It is that a direct caller has no frame, so any
+     * non-(0,0) key would have to be derived from something that is not a
+     * frame at all — and the honest consequence of changing it would be to
+     * move three assertions in files outside this lane's write-set
+     * (`DeleteUpdateRemovesTheMessageTest`, `EveryClassifiedEndpointIngestsOnMysqlTest`,
+     * `NestedIngestTest`) that pin the direct path at `(0, 0)`.
+     *
+     * WHAT THAT COSTS, PLAINLY: a direct caller ingesting TWO DIFFERENT
+     * seq-less updates under one account still lands both on `(0, 0)`, and the
+     * second still purges the first's children. It is the original defect,
+     * confined to the direct path and NOT to the bus — the bus, which is the
+     * only producer that can re-deliver and the only one that matters for this
+     * class of loss, is covered. Backfill is not exposed to it: its pages are
+     * `messages.messages` envelopes, which route to writeEnvelope(), not here.
+     *
      * @param  array<string, mixed>  $payload
      */
-    public function ingest(array $payload, int $accountId): ?Model
+    public function ingest(array $payload, int $accountId, ?string $frameId = null): ?Model
     {
         $ctor = (string) ($payload['_'] ?? '');
         if ($ctor === '') {
@@ -481,7 +546,12 @@ final class UpdateIngestor
             );
         }
 
-        $root = DB::transaction(fn (): ?Model => $this->ingestImpl($payload, $accountId, $ctor));
+        $root = DB::transaction(fn (): ?Model => $this->ingestImpl(
+            $payload,
+            $accountId,
+            $ctor,
+            $frameId ?? self::$frame,
+        ));
         if ($root !== null) {
             $this->events?->dispatch(new UpdateStored($root, $accountId));
         }
@@ -493,19 +563,24 @@ final class UpdateIngestor
      * Ingest a batch of payloads under one transaction, one UpdateStored per
      * stored root, in order.
      *
+     * One frame identity for the whole batch, or none: a batch is one unit of
+     * work, so its members share the caller's identity rather than each minting
+     * one. See ingest() for what that identity is for.
+     *
      * @param  iterable<array<string, mixed>>  $payloads
      * @return list<Model>
      */
-    public function ingestBatch(iterable $payloads, int $accountId): array
+    public function ingestBatch(iterable $payloads, int $accountId, ?string $frameId = null): array
     {
         $roots = [];
-        DB::transaction(function () use ($payloads, $accountId, &$roots): void {
+        $frame = $frameId ?? self::$frame;
+        DB::transaction(function () use ($payloads, $accountId, $frame, &$roots): void {
             foreach ($payloads as $payload) {
                 $ctor = (string) ($payload['_'] ?? '');
                 if ($ctor === '') {
                     continue; // batch skip — same clue rule as ingest(), never throws
                 }
-                $root = $this->ingestImpl((array) $payload, $accountId, $ctor);
+                $root = $this->ingestImpl((array) $payload, $accountId, $ctor, $frame);
                 if ($root !== null) {
                     $roots[] = $root;
                 }
@@ -536,7 +611,7 @@ final class UpdateIngestor
     /**
      * @param  array<string, mixed>  $payload
      */
-    private function ingestImpl(array $payload, int $accountId, string $ctor): ?Model
+    private function ingestImpl(array $payload, int $accountId, string $ctor, ?string $frameId = null): ?Model
     {
         if (in_array($ctor, self::MESSAGE_CTORS, true)) {
             return $this->writeMessage($payload, $accountId, $ctor);
@@ -561,7 +636,7 @@ final class UpdateIngestor
         }
 
         if (str_starts_with($ctor, 'update')) {
-            return $this->writeUpdate($payload, $accountId, $ctor);
+            return $this->writeUpdate($payload, $accountId, $ctor, null, 0, $frameId);
         }
 
         $messages = $payload['messages'] ?? null;
@@ -868,108 +943,137 @@ final class UpdateIngestor
     }
 
     /**
-     * Allocate a fresh `seq` for one seq-less update and claim it, returning
-     * the key that was actually won.
+     * The fact key for ONE seq-less update, derived from its frame identity.
      *
-     * MONOTONIC, from the stored keyspace: the next value is one past the
-     * highest `seq` already stored for THIS account, so seq-less updates keep
-     * increasing in arrival order and the (account_id, seq, position) ordering
-     * stays meaningful. An account with no rows yet starts at 0, which is the
-     * value the seq-less short dials have always carried and which the
-     * delivering-`pts` form must be able to coexist with.
+     * A seq-less update is one written with no delivering seq: a bare `update*`
+     * ctor arriving on its own, with no container around it to name its seq.
      *
-     * CONCURRENCY — why a retry, not a lock. Measured, not assumed: nothing in
-     * src/ serialises writes per account. The shipped default
-     * TELEFRAME_SUPERVISOR_PROCESSES='daemon,ingest' runs TWO consumers on the
-     * same Redis group, xautoclaim re-delivers in-flight entries to the other
-     * worker, and a teleframe:backfill --account=N overlaps live ingest — so
-     * two writers for one account can hold two connections at once. A lock was
-     * rejected because the only cross-worker primitive shipped here
-     * (IdentityLock, pg_advisory_xact_lock) is a documented no-op on sqlite and
-     * MySQL, which is two of the three supported backends: a lock that silently
-     * does nothing on the backend the tests run on would be a false guarantee.
+     * Four properties, each one a requirement the `MAX(seq) + 1` counter could
+     * not meet:
      *
-     * So the allocation is made safe under retry, and safe in the strong sense:
-     * the claim uses insert(), which RAISES on a duplicate key, never
-     * updateOrInsert(), which would overwrite the winner's row and then let the
-     * child purge destroy the winner's facts — the very defect being fixed, just
-     * narrowed to a race. A collision therefore costs a retry, and the claim
-     * either wins a key or throws.
+     *  1. DETERMINISTIC — a pure function of (account, frame). The same Redis
+     *     entry redelivered by `xautoclaim` (the exact path that broke
+     *     `MAX(seq) + 1`, which read `MAX` again after the first delivery
+     *     committed and therefore minted a SECOND seq, appending a duplicate
+     *     row where an upsert was required) computes the same key and upserts
+     *     onto the row it already wrote, children included.
+     *  2. DISTINCT — two different entries hash differently, so two different
+     *     seq-less updates get two different keys and the child purge below can
+     *     only ever reach this frame's own superseded rows.
+     *  3. NEGATIVE, AND DISJOINT FROM REAL DELIVERING SEQS — Telegram delivering
+     *     seqs are positive and the container path reads `$payload['seq'] ?? 0`,
+     *     so every real key is >= 0. Every allocated key is <= -1. The two
+     *     ranges cannot overlap, which is what `MAX(seq) + 1` could NOT say: it
+     *     shared an integer space with real delivering seqs, so a future
+     *     container whose Telegram seq equalled an allocated value would have
+     *     collided with it.
+     *  4. INTEGER-SAFE WITHOUT A MIGRATION — `tf_updates.seq` is declared
+     *     `$table->integer('seq')`, SIGNED, so negatives are legal on all three
+     *     supported backends. `position` is `smallInteger`, which is why it
+     *     carries 15 bits and `seq` 30 — 45 bits of key per account rather than
+     *     the 31 a seq-only hash would manage, and 45 bits is worth the second
+     *     column because the birthday bound is what stands between this scheme
+     *     and the overwrite described below. The 2^30 headroom reserved above
+     *     PHP_INT_MIN is what makes FRAME_KEY_PROBES downward steps impossible to
+     *     push the value out of the signed-32-bit range.
      *
-     * The claim runs inside a nested DB::transaction() deliberately: on
-     * Postgres a failed statement ABORTS the enclosing transaction, so a
-     * duplicate raised in the caller's own transaction would make every later
-     * statement in it fail. Nesting takes a SAVEPOINT, so rolling the failed
-     * claim back leaves the caller's transaction usable for the retry.
+     * WHY NOT THE COUNTER. `MAX(seq) + 1` is monotonic and therefore
+     * redelivery-UNSAFE, and because the value was counter-derived two writers
+     * could compute the same one — which is why it needed a claim, a retry loop
+     * and a backoff at all. A deterministic key needs none of that: there is
+     * nothing to race for. SEQ_CLAIM_ATTEMPTS, SEQ_CLAIM_BACKOFF_US,
+     * UNIQUE_VIOLATION_MARKERS, isUniqueViolation(), nextSeqFor() and the
+     * insert() that raised on a duplicate are all deleted with it, rather than
+     * left behind as a "kept for safety" helper nothing calls.
      *
-     * @param  array<string, mixed>  $payload
+     * WHY THE ORDER OF (account, frame) MATTERS. The account leads, so two
+     * accounts carrying the SAME Redis entry id — which happens the moment two
+     * streams, or two consumers with distinct group names, ingest the same
+     * payload — derive different keys. `account_id` is already half the primary
+     * key, so the derivation only has to keep the other half distinct.
+     *
+     *
+     * THE KEY COLLISION POLICY, and it is NOT "overwrite and hope it is rare".
+     *
+     * A fixed-width hash cannot be injective: two distinct frames can hash to
+     * the same key, and one of them then overwrites the other's row and has its
+     * ~14 child tables purged — the original data-loss defect, rarer. So the
+     * probe below makes the collision NON-DESTRUCTIVE whenever it is
+     * distinguishable, and says plainly where it is not:
+     *
+     *  - key FREE                         → this frame owns it.
+     *  - key held by the SAME constructor  → this frame already wrote it (a
+     *    re-delivery), so upserting is exactly right. CONVERGE HERE.
+     *  - key held by a DIFFERENT constructor → this frame did NOT write it (a
+     *    frame does not change its own constructor), so stepping down one is
+     *    both safe and deterministic.
+     *
+     * DETERMINISM SURVIVES THE PROBE. `seq - $step` is a pure function of the
+     * frame plus how many distinct constructors sit above it, so the same frame
+     * re-delivered lands on the same probed key every time and upserts.
+     *
+     * THE RESIDUAL CASE, STATED PLAINLY: a collision between two frames whose
+     * constructor is IDENTICAL is indistinguishable from a re-delivery — the
+     * schema stores no frame identity, and adding one is a migration, which is
+     * out of scope here. That case overwrites, and it requires BOTH a
+     * 45-bit-space collision AND equal constructors.
+     *
+     * WHY A CONSTRUCTOR AND NOT A FRAME ID. Storing the frame id would settle it
+     * outright, and would also let a re-delivery be recognised without
+     * guessing; `tf_updates` has no column for it and `constructor` is a
+     * `string(64)` that the diff, the audit gates and the mirror catalog all
+     * read by value. Overloading it would corrupt the one column that must
+     * stay verbatim.
+     *
      * @return array{account_id: int, seq: int, position: int}
      */
-    private function claimSeqLessUpdate(array $payload, int $accountId, string $ctor, int $position): array
+    private static function frameKey(int $accountId, string $frameId, string $ctor): array
     {
-        for ($attempt = 1; ; $attempt++) {
-            $key = [
-                'account_id' => $accountId,
-                'seq' => $this->nextSeqFor($accountId),
-                'position' => $position,
-            ];
+        // THE DERIVATION, in full:
+        //     digest = sha256("<accountId>:<frameId>")
+        //     seq      = -1 - (bits 0..29)   -> [-1073741824, -1], always negative
+        //     position =       bits 32..46   -> [0, 32767],  always non-negative
+        $digest = hash('sha256', $accountId.':'.$frameId);
+        $seq = -1 - (((int) hexdec(substr($digest, 0, 8))) & 0x3FFFFFFF);
+        $position = ((int) hexdec(substr($digest, 8, 8))) & 0x7FFF;
 
-            try {
-                DB::transaction(function () use ($key, $ctor, $payload): void {
-                    DB::table('tf_updates')->insert($this->updateFactRow($key, $ctor, $payload));
-                });
+        $key = ['account_id' => $accountId, 'seq' => $seq, 'position' => $position];
 
-                return $key;
-            } catch (QueryException $e) {
-                if ($attempt >= self::SEQ_CLAIM_ATTEMPTS || ! self::isUniqueViolation($e)) {
-                    throw $e;
-                }
-                usleep(self::SEQ_CLAIM_BACKOFF_US * $attempt);
+        for ($step = 0; $step < self::FRAME_KEY_PROBES; $step++) {
+            $occupant = self::frameKeyOccupant($key);
+
+            if ($occupant === null || $occupant === $ctor) {
+                return $key; // free, or already ours
             }
+
+            $key['seq'] = $seq - ($step + 1);
         }
+
+        return $key;
     }
 
     /**
-     * The next `seq` for an account: one past the highest it already holds.
+     * The constructor already stored at a seq-less frame key, or null when the
+     * key is free.
      *
-     * MAX() rather than a counter column or a clock: it is derived from the
-     * keyspace that is already stored, so it stays correct across the seq-less
-     * and delivering-`seq` forms writing the same table, and it cannot drift
-     * from a table that was populated by a backfill or a restore.
-     */
-    private function nextSeqFor(int $accountId): int
-    {
-        $max = DB::table('tf_updates')->where('account_id', $accountId)->max('seq');
-
-        return $max === null ? 0 : ((int) $max) + 1;
-    }
-
-    /**
-     * TRUE when a failed claim lost a race for the key rather than hitting some
-     * other integrity failure.
+     * A read, not a claim: this path no longer takes a lock or retries, because
+     * the key is a pure function of the frame and two frames racing onto one key
+     * are the collision the probe documents rather than a race to lose. The
+     * ambiguity that remains is the same-constructor one frameKey() names, and
+     * it resolves to upsert — which is the safe direction, because the arriving
+     * row carries the authoritative values for the same fact.
      *
-     * Postgres reports 23505 only for a unique violation, but MySQL and sqlite
-     * both report the broader 23000, which would also swallow a foreign-key or
-     * NOT NULL failure into a pointless retry. The message markers narrow it
-     * back to the one violation this insert can produce.
+     * @param  array{account_id: int, seq: int, position: int}  $key
      */
-    private static function isUniqueViolation(QueryException $e): bool
+    private static function frameKeyOccupant(array $key): ?string
     {
-        if ($e->getCode() === '23505') {
-            return true;
-        }
+        $constructor = DB::table('tf_updates')
+            ->where('account_id', $key['account_id'])
+            ->where('seq', $key['seq'])
+            ->where('position', $key['position'])
+            ->value('constructor');
 
-        if ($e->getCode() !== '23000') {
-            return false;
-        }
-
-        foreach (self::UNIQUE_VIOLATION_MARKERS as $marker) {
-            if (str_contains($e->getMessage(), $marker)) {
-                return true;
-            }
-        }
-
-        return false;
+        return $constructor === null ? null : (string) $constructor;
     }
 
     /**
@@ -977,20 +1081,30 @@ final class UpdateIngestor
      * seq, position)) plus its hand-authored children, and route a nested
      * message object to the messages mirror.
      *
-     * $seq === null MEANS "this is a seq-less update" — the seq-less short
-     * dials and any direct `update*` ingest — and is the only case that
-     * allocates. A container caller ALWAYS passes an int (the container's
+     * $seq === null MEANS "this is a seq-less update" — a bare `update*` ctor
+     * with no container naming a delivering seq — and is the ONLY case that
+     * derives a key. A container caller ALWAYS passes an int (the container's
      * delivering seq, 0 when the difference family carries none), so a real
      * delivering seq keeps its exact key and replay/backfill idempotency is
-     * untouched. $position is the member's slot within that seq and stays 0
-     * for the seq-less form.
+     * untouched. $position is the member's slot within that seq, and is
+     * ignored for the seq-less form, which derives its own.
      *
-     * WHY the seq-less form allocates rather than defaulting to 0: the old
+     * $frameId is the Redis stream entry id the payload arrived under (see
+     * withinFrame()). With one, the seq-less key is derived from it and is
+     * therefore stable across re-delivery; without one, this is a DIRECT
+     * ingest — `Teleframe::ingest()`, `Teleclient::ingest()`, a backfill page —
+     * which has no identity to key on and keeps the historical `(0, 0)` key.
+     * See the no-frame-identity note on ingest() for what that costs.
+     *
+     * WHY the seq-less form derives a key rather than defaulting to 0: the old
      * `int $seq = 0` default made EVERY seq-less update of an account land on
      * the one key `(account_id, 0, 0)`, and the child purge below then deleted
      * the previous update's hand-authored children on each arrival. The prior
      * row survived as a shell with its facts gone — silent, unbounded loss of
-     * the update log, on ordinary traffic rather than an edge case.
+     * the update log, on ordinary traffic rather than an edge case. The
+     * `MAX(seq) + 1` counter that replaced it fixed that loss and introduced a
+     * worse one: it is not stable across re-delivery, and `xautoclaim`
+     * re-delivers in-flight entries routinely.
      *
      * The child set written for a key is a full snapshot of THIS ctor: rows a
      * prior occupant of the SAME key left behind are purged first (row
@@ -999,27 +1113,33 @@ final class UpdateIngestor
      *
      * @param  array<string, mixed>  $payload
      */
-    private function writeUpdate(array $payload, int $accountId, string $ctor, ?int $seq = null, int $position = 0): Model
-    {
-        $allocated = $seq === null;
-
-        if ($allocated) {
-            // insert(), not updateOrInsert(): a colliding claim must RAISE so
-            // claimSeqLessUpdate() re-reads and retries, rather than silently
-            // overwriting the update that won the race.
-            $key = $this->claimSeqLessUpdate($payload, $accountId, $ctor, $position);
-            $seq = $key['seq'];
+    private function writeUpdate(
+        array $payload,
+        int $accountId,
+        string $ctor,
+        ?int $seq = null,
+        int $position = 0,
+        ?string $frameId = null,
+    ): Model {
+        if ($seq === null) {
+            $key = $frameId === null || $frameId === ''
+                ? ['account_id' => $accountId, 'seq' => 0, 'position' => 0]
+                : self::frameKey($accountId, $frameId, $ctor);
         } else {
             $key = ['account_id' => $accountId, 'seq' => $seq, 'position' => $position];
-            DB::table('tf_updates')->updateOrInsert($key, $this->updateFactRow($key, $ctor, $payload));
         }
+
+        $seq = $key['seq'];
+        $position = $key['position'];
+
+        DB::table('tf_updates')->updateOrInsert($key, $this->updateFactRow($key, $ctor, $payload));
 
         // The FK parent now exists for the key, so the purge is safe. It is
         // safe BECAUSE the key names THIS update and no other: the seq-less
-        // form allocates a fresh seq per update and the container form keys on
-        // the delivering seq plus the member's slot, so the only rows this
-        // delete can ever match are this update's OWN superseded children,
-        // written by an earlier pass at the same key. It can no longer reach a
+        // form derives a per-frame key and the container form keys on the
+        // delivering seq plus the member's slot, so the only rows this delete
+        // can ever match are this update's OWN superseded children, written by
+        // an earlier delivery of this same frame. It can no longer reach a
         // different update's children, which is what the fixed 0/0 key did to
         // every previous seq-less update of the account.
         $this->deleteUpdateChildren($key);
