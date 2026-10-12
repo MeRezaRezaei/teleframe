@@ -243,6 +243,16 @@ jobs:
       #
       # Inlined per job for the same reason the setup block is: Actions has no
       # anchor syntax, and each job must stay independently readable.
+
+      # `actions/checkout@v4` does NOT mark the checkout as safe. The Actions
+      # runner checks the tree out as a different UID than the job shell runs
+      # as, so every `git` command afterwards refuses with `fatal: detected
+      # dubious ownership in repository at '$GITHUB_WORKSPACE'` and exits 128.
+      # Measured: the public-surface gate failed exactly this way, and
+      # `git ls-files` is how that gate enumerates the public surface — so
+      # this step is load-bearing for it, not a convenience.
+      - name: Trust the checkout (git safe.directory)
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Assert the clone is NOT shallow (a disabled gate must fail loudly)
         run: |
           set -euo pipefail
@@ -470,6 +480,16 @@ jobs:
       #
       # Inlined per job for the same reason the setup block is: Actions has no
       # anchor syntax, and each job must stay independently readable.
+
+      # `actions/checkout@v4` does NOT mark the checkout as safe. The Actions
+      # runner checks the tree out as a different UID than the job shell runs
+      # as, so every `git` command afterwards refuses with `fatal: detected
+      # dubious ownership in repository at '$GITHUB_WORKSPACE'` and exits 128.
+      # Measured: the public-surface gate failed exactly this way, and
+      # `git ls-files` is how that gate enumerates the public surface — so
+      # this step is load-bearing for it, not a convenience.
+      - name: Trust the checkout (git safe.directory)
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Assert the clone is NOT shallow (a disabled gate must fail loudly)
         run: |
           set -euo pipefail
@@ -640,6 +660,16 @@ jobs:
       #
       # Inlined per job for the same reason the setup block is: Actions has no
       # anchor syntax, and each job must stay independently readable.
+
+      # `actions/checkout@v4` does NOT mark the checkout as safe. The Actions
+      # runner checks the tree out as a different UID than the job shell runs
+      # as, so every `git` command afterwards refuses with `fatal: detected
+      # dubious ownership in repository at '$GITHUB_WORKSPACE'` and exits 128.
+      # Measured: the public-surface gate failed exactly this way, and
+      # `git ls-files` is how that gate enumerates the public surface — so
+      # this step is load-bearing for it, not a convenience.
+      - name: Trust the checkout (git safe.directory)
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Assert the clone is NOT shallow (a disabled gate must fail loudly)
         run: |
           set -euo pipefail

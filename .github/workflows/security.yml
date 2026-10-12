@@ -230,6 +230,21 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # `actions/checkout@v4` does NOT mark the checkout as safe. The Actions
+      # runner checks the tree out as a different UID than the job shell runs
+      # as, so every `git` command afterwards refuses with
+      #   fatal: detected dubious ownership in repository at '/__w/teleframe/<repo>'
+      # and exits 128. Measured, not assumed: this job failed with exactly that,
+      # from `check-public-surface: git ls-files failed (128)`.
+      #
+      # Two sibling workflows carry a comment asserting checkout "handles the
+      # git safe.directory ownership question". That claim is wrong, and it is
+      # the kind of wrong that reads like a fix. `git ls-files` is how the leak
+      # gate enumerates the public surface, so this step is load-bearing for
+      # that gate and not a convenience.
+      - name: Trust the checkout (git safe.directory)
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
       # PROVE THE HISTORY IS THERE, mechanically, because "NON-NEGOTIABLE" that
       # nothing checks is a wish. The check is seconds-long, not a test suite.
       #
@@ -478,6 +493,12 @@ jobs:
           # talks to a remote, so the job's token has no business sitting in
           # .git/config for the duration of the run.
           persist-credentials: false
+
+      # Same load-bearing reason as the other checkout in this file: the runner
+      # checks out as a different UID, so `git` refuses the tree as dubious
+      # unless it is marked safe. See the step and its evidence there.
+      - name: Trust the checkout (git safe.directory)
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       # ── THE GATE ────────────────────────────────────────────────────────────
       # `bin/check-public-surface.php` reads `bin/public-manifest.txt` relative to

@@ -219,6 +219,16 @@ jobs:
       # return empty, and an empty-vs-empty comparison PASSES. A gate that
       # cannot fail is a wish, so the precondition is checked explicitly and
       # named. Cheap, and it removes the one silent-pass path in this job.
+
+      # `actions/checkout@v4` does NOT mark the checkout as safe. The Actions
+      # runner checks the tree out as a different UID than the job shell runs
+      # as, so every `git` command afterwards refuses with `fatal: detected
+      # dubious ownership in repository at '$GITHUB_WORKSPACE'` and exits 128.
+      # Measured: the public-surface gate failed exactly this way, and
+      # `git ls-files` is how that gate enumerates the public surface — so
+      # this step is load-bearing for it, not a convenience.
+      - name: Trust the checkout (git safe.directory)
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Assert the checkout is a real git work tree (a disabled gate must fail loudly)
         run: |
           set -euo pipefail
