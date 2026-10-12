@@ -917,14 +917,31 @@ final class UpdateIngestor
         // messages per chat, so an id-scoped delete would purge message N from
         // EVERY dialog of the account. `SafeDelete::deleteMessages()` documents
         // why an unknown peer stays account-wide rather than narrowing.
+        //
+        // The two legs are nulled TOGETHER or not at all. `tf_messages`' primary
+        // key is (account_id, peer_type, peer_id, id), so a half-set peer —
+        // `peer_type` present with a null `peer_id`, or the reverse — cannot
+        // address the indexed path at all: it falls off the peer-scoped index
+        // into a scan, and the peer-scoped delete downstream can then match the
+        // wrong dialog. A row is either "scoped to this peer" or "no peer", and
+        // there is no third, half-resolved shape. Nulling each leg
+        // independently left 3 of the 4 type/id combinations reachable.
         if ($ctor === 'updateDeleteChannelMessages') {
-            $peerType = PeerShapeTool::PEER_CHANNEL;
-            $peerId = isset($payload['channel_id']) ? (int) $payload['channel_id'] : null;
+            $resolvedType = PeerShapeTool::PEER_CHANNEL;
+            $resolvedId = isset($payload['channel_id']) ? (int) $payload['channel_id'] : 0;
         } else {
             $normalized = PeerShapeTool::normalize(self::peerValue($payload['peer'] ?? null));
-            $peerType = $normalized[0] === 0 ? null : $normalized[0];
-            $peerId = $normalized[1] === 0 ? null : $normalized[1];
+            $resolvedType = $normalized[0];
+            $resolvedId = $normalized[1];
         }
+
+        // One verdict, applied to BOTH legs. `normalize()` signals "no peer" as
+        // a zero in either position, and a channel update with no `channel_id`
+        // is the same signal, so half a peer is not a thing this row can be.
+        $hasPeer = $resolvedType !== 0 && $resolvedId !== 0;
+
+        $peerType = $hasPeer ? $resolvedType : null;
+        $peerId = $hasPeer ? $resolvedId : null;
 
         $this->safeDelete()->deleteMessages($accountId, $messageIds, $peerId, $peerType);
     }

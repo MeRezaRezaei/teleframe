@@ -8,6 +8,7 @@ use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Schema;
 use MeRezaRezaei\Teleframe\Control\RelaySessionRegistry;
 use MeRezaRezaei\Teleframe\Laravel\Http\Controllers\Dashboard\Concerns\ConcernsScopesVault;
@@ -16,7 +17,6 @@ use MeRezaRezaei\Teleframe\Mirror\Models\TfChannel;
 use MeRezaRezaei\Teleframe\Mirror\Models\TfChat;
 use MeRezaRezaei\Teleframe\Mirror\Models\TfDialog;
 use MeRezaRezaei\Teleframe\Mirror\Models\TfMessage;
-
 use MeRezaRezaei\Teleframe\Mirror\Models\TfUsersFirstName;
 use MeRezaRezaei\Teleframe\Mirror\Models\TfUsersLastName;
 use MeRezaRezaei\Teleframe\Mirror\Models\TfUsersUsername;
@@ -186,8 +186,20 @@ final class TgController extends Controller
             return [];
         }
 
-        $topIds = $dialogs->pluck('top_message')->filter(static fn (mixed $id): bool => is_int($id) && $id > 0)->values();
-        $previews = $this->previews($accountId, $topIds->all());
+        // A message's identity is (peer_type, peer_id, id) — see
+        // TfMessage::MESSAGE_KEY. `id` alone is NOT unique: Telegram numbers
+        // messages PER CHAT, and 136 dialogs of one real account held a message
+        // numbered 1. So the preview lookup carries the whole composite, and a
+        // flat id list would let two dialogs render each other's text.
+        $topKeys = [];
+        foreach ($dialogs as $dialog) {
+            $topMessage = (int) $dialog->top_message;
+            if ($topMessage > 0) {
+                $topKeys[] = [(int) $dialog->peer_type, (int) $dialog->peer_id, $topMessage];
+            }
+        }
+
+        $previews = $this->previews($accountId, $topKeys);
         $titles = $this->titles($accountId, $dialogs);
 
         $chats = [];
@@ -195,7 +207,7 @@ final class TgController extends Controller
             $peerType = (int) $dialog->peer_type;
             $peerId = (int) $dialog->peer_id;
             $key = $peerType.':'.$peerId;
-            $preview = $previews[(int) $dialog->top_message] ?? null;
+            $preview = $previews[self::messageKey($peerType, $peerId, (int) $dialog->top_message)] ?? null;
 
             $chats[] = [
                 'peer_type' => $peerType,
@@ -215,32 +227,76 @@ final class TgController extends Controller
     }
 
     /**
-     * The newest message per dialog, keyed by its message id (the dialog's
-     * `top_message`). One query for the whole page rather than one per
-     * dialog: a 50-row page would otherwise be 50 round trips.
+     * The newest message per dialog, keyed by the FULL message key
+     * `peerType:peerId:id` — the dialog's own `top_message` scoped to its peer.
+     * One query for the whole page rather than one per dialog: a 50-row page
+     * would otherwise be 50 round trips.
      *
-     * @param  list<int>  $ids
-     * @return array<int, array{message: string, out: bool, date: int}>
+     * @param  list<array{int, int, int}>  $keys  [peer_type, peer_id, message id]
+     * @return array<string, array{message: string, out: bool, date: int}>
      */
-    private function previews(int $accountId, array $ids): array
+    private function previews(int $accountId, array $keys): array
     {
-        if ($ids === []) {
+        if ($keys === []) {
             return [];
         }
 
-        // keyBy, not map: the dialog's `top_message` is the lookup key, so a
-        // positional list would silently pair every preview with the wrong
-        // chat — a list that still renders, which is worse than none.
+        // A row-value IN over the table's own primary key
+        // `(account_id, peer_type, peer_id, id)`. `account_id` is supplied by the
+        // AccountScoped global scope, so every tuple is a PK seek and not a
+        // scan, and the composite the index already carries is exactly what is
+        // being asked for. No migration is needed and none should be added.
+        //
+        // WHY A PARAMETERISED OR-CHAIN AND NOT `whereIn`. Laravel's `whereIn`
+        // rejects a nested array outright ("Nested arrays may not be passed to
+        // whereIn method") and `whereRowValues` accepts only a SINGLE tuple, so
+        // neither expresses `(a,b,c) IN ((..),(..))`. The alternatives were
+        // both worse: one `whereIn` per column fetches the whole CROSS PRODUCT
+        // of peer_type x peer_id x id, which on a real account returns far more
+        // rows than the page asked for; and OR-ing the tuples through a
+        // `where(Closure)` narrows the builder away from `TfMessage`, after
+        // which every property read on a returned row is an undefined-property
+        // error under phpstan level 5.
+        //
+        // The clause is built from BOUNDED integers — three per dialog, at most
+        // MAX_DIALOGS dialogs — and every value travels as a `?` binding, so
+        // there is nothing interpolated into the SQL text.
+        $clauses = [];
+        $bindings = [];
+        foreach ($keys as [$peerType, $peerId, $messageId]) {
+            $clauses[] = '(peer_type = ? AND peer_id = ? AND id = ?)';
+            $bindings[] = $peerType;
+            $bindings[] = $peerId;
+            $bindings[] = $messageId;
+        }
+
+        // keyBy the COMPOSITE, not `id`: keying by the bare id would let the
+        // LAST dialog to write a given id overwrite every other dialog's row
+        // for that id, and both would then read back the same text.
         return TfMessage::forAccount($accountId)
-            ->whereIn('id', $ids)
+            ->whereRaw('('.implode(' OR ', $clauses).')', $bindings)
             ->get()
-            ->keyBy('id')
+            ->keyBy(static fn (object $row): string => self::messageKey(
+                (int) $row->peer_type,
+                (int) $row->peer_id,
+                (int) $row->id
+            ))
             ->map(static fn (object $row): array => [
                 'message' => (string) $row->message,
                 'out' => (bool) $row->out,
                 'date' => (int) $row->date,
             ])
             ->all();
+    }
+
+    /**
+     * The message identity the mirror uses everywhere else: peer first, then
+     * the per-dialog id. `TfMessage::MESSAGE_KEY` is the authority; this is the
+     * string form of it, for use as an in-memory map key.
+     */
+    private static function messageKey(int $peerType, int $peerId, int $messageId): string
+    {
+        return $peerType.':'.$peerId.':'.$messageId;
     }
 
     /**
@@ -252,10 +308,10 @@ final class TgController extends Controller
      * this mirror — so an absent row yields no name, never an empty one
      * presented as a real name.
      *
-     * @param  \Illuminate\Support\Collection<int, object>  $dialogs
+     * @param  Collection<int, object>  $dialogs
      * @return array<string, string>
      */
-    private function titles(int $accountId, \Illuminate\Support\Collection $dialogs): array
+    private function titles(int $accountId, Collection $dialogs): array
     {
         $userIds = [];
         $chatIds = [];
