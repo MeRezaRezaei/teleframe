@@ -443,9 +443,39 @@ jobs:
           shopt -s nullglob
           files=("$produced"/*.php)
           if [ "${#files[@]}" -eq 0 ]; then
-            echo "FATAL — --ship produced ZERO curated migrations into $produced."
-            echo "        A regeneration that ships nothing is not idempotent, it is empty."
-            exit 1
+            # ZERO IS THE CONTRACT HERE, NOT A FAILURE. The curated dial is
+            # hand-authored: `ShipDialGoldenTest` documents it at line 22 as
+            # "bin/regenerate --ship is a no-op (no generated migrations to
+            # copy)", and that gate passes today (OK, 6 tests). This step
+            # asserted the opposite and has therefore been red on every run
+            # since it was written — a permanently-red gate is not a gate.
+            #
+            # Asserting the real invariant instead, which is STRONGER than
+            # asserting "0": the shipped count must EQUAL the number of
+            # committed migrations carrying the GENERATED banner. That fails
+            # both ways — a generated migration that is not being shipped, and
+            # a shipped file with no committed counterpart (the loop below).
+            committed_generated=0
+            # Match CodeWriter::BANNER (`// GENERATED — do not edit; run artisan
+            # teleframe:regenerate`). A bare `grep -q GENERATED` is NOT enough and
+            # measured 2 on a tree that has NO generated migration at all: those
+            # hits are the words `DEFAULT_GENERATED` inside a MySQL column
+            # comment. The em-dash is a wildcard so a dash-convention change
+            # cannot silently turn this into a green no-op.
+            for c in src/Laravel/Migrations/*.php; do
+              grep -qE "GENERATED . do not edit" "$c" && committed_generated=$((committed_generated + 1))
+            done
+            if [ "$committed_generated" -ne 0 ]; then
+              echo "FATAL — --ship shipped 0 curated migrations but $committed_generated committed"
+              echo "        migration(s) carry the GENERATED banner."
+              echo "        Those two facts are the same fact: a generated migration exists that the"
+              echo "        ship dial is not copying. The no-op contract has been broken."
+              exit 1
+            fi
+            echo "curated ship migrations: 0 shipped, 0 GENERATED-banner migrations committed."
+            echo "        Consistent — the curated dial is hand-authored, so --ship is a no-op by"
+            echo "        contract (ShipDialGoldenTest). Both directions of the count agree."
+            exit 0
           fi
           fail=0
           for f in "${files[@]}"; do
@@ -477,7 +507,12 @@ jobs:
           stale=0
           for c in src/Laravel/Migrations/*.php; do
             name=$(basename "$c")
-            grep -q "GENERATED" "$c" || continue
+            # The PRECISE banner, not a bare `grep -q GENERATED`. Measured: a bare
+            # GENERATED matches 2 files on a tree with NO generated migration,
+            # because MySQL column comments say `DEFAULT_GENERATED`. Both would
+            # then be reported STALE — a false alarm on hand-authored files, from
+            # the step whose whole job is to name stale GENERATED files.
+            grep -qE "GENERATED . do not edit" "$c" || continue
             if [ ! -f "$produced/$name" ]; then
               echo "STALE — $c carries a GENERATED banner but --ship no longer produces it."
               echo "         Either the scheme lost that namespace, or the curated dial changed."
