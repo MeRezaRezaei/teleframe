@@ -6,6 +6,7 @@ namespace MeRezaRezaei\Teleframe\Ingest;
 
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use MeRezaRezaei\Teleframe\Ingest\Events\UpdateStored;
 use MeRezaRezaei\Teleframe\Mirror\Models\TfMessage;
@@ -194,6 +195,46 @@ final class UpdateIngestor
 
     /** tf_messages bits that don't make the wire as explicit booleans. */
     private const TF_MESSAGES_SERVICE = 'tf_messages_service';
+
+    /**
+     * How many times a seq-less update retries its `seq` claim after losing a
+     * race with a concurrent writer for the SAME account.
+     *
+     * Five, not one: the loser cannot see the winner's uncommitted row under
+     * READ COMMITTED, so it re-reads `max(seq)` and would compute the same value
+     * again until the winner commits. The backoff below is what lets the winner
+     * finish. This is a BOUND on a retry loop, never a licence to give up: a
+     * run that exhausts it rethrows, so the worst case is a raised exception —
+     * never a silent overwrite of another update's children.
+     */
+    private const SEQ_CLAIM_ATTEMPTS = 5;
+
+    /**
+     * Per-attempt backoff, multiplied by the attempt number.
+     *
+     * Present because the retry is only useful if the winner has had time to
+     * COMMIT between our read of `max(seq)` and our next read of it. Without
+     * it, five attempts can complete inside the winner's transaction and all
+     * five collide on the same value.
+     */
+    private const SEQ_CLAIM_BACKOFF_US = 2_000;
+
+    /**
+     * Substrings that identify a unique-key collision across the three
+     * supported backends, as a fallback behind the SQLSTATE check.
+     *
+     * Postgres and MySQL both report SQLSTATE 23000 for any integrity
+     * violation, which is why the state check alone would also retry on a
+     * foreign-key or NOT NULL failure; these markers narrow it to the one
+     * violation the seq claim can actually produce.
+     *
+     * @var list<string>
+     */
+    private const UNIQUE_VIOLATION_MARKERS = [
+        'UNIQUE constraint failed',           // sqlite
+        'Duplicate entry',                    // mysql
+        'duplicate key value violates unique', // postgres
+    ];
 
     /** @var array<string, string> ctor → service message table. */
     private const MESSAGE_TABLES = [
@@ -802,24 +843,19 @@ final class UpdateIngestor
     }
 
     /**
-     * Decompose a single update ctor into tf_updates (keyed (account_id,
-     * seq, position)) plus its hand-authored children, and route a nested
-     * message object to the messages mirror.
+     * The tf_updates fact row for a key: the key itself, the ctor name, and
+     * every scalar the fold moved onto the fact row.
      *
-     * seq / position default to 0 / 0 for a lone update (the seq-less short
-     * dials and any direct update* ingest); a container caller threads the
-     * container's delivering seq and the member's slot position so every
-     * member of a multi-update container lands on a distinct key. The child
-     * set written for a key is a full snapshot of THIS ctor: rows a prior
-     * occupant of the key left behind are purged first (row existence = fact
-     * existence — a stale child must never survive into a different ctor).
+     * Split out of writeUpdate() because the seq-less claim builds the SAME
+     * row at a key that is only known once it has been allocated — building it
+     * in one place keeps the two write paths from drifting.
      *
+     * @param  array{account_id: int, seq: int, position: int}  $key
      * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
      */
-    private function writeUpdate(array $payload, int $accountId, string $ctor, int $seq = 0, int $position = 0): Model
+    private function updateFactRow(array $key, string $ctor, array $payload): array
     {
-        $key = ['account_id' => $accountId, 'seq' => $seq, 'position' => $position];
-
         $row = [...$key, 'constructor' => $ctor];
         foreach (self::UPDATE_FOLDED_SCALARS as $field) {
             $value = $payload[$field] ?? null;
@@ -827,10 +863,165 @@ final class UpdateIngestor
                 $row[$field] = (int) $value;
             }
         }
-        DB::table('tf_updates')->updateOrInsert($key, $row);
 
-        // The FK parent now exists for the key, so the purge is safe: drop
-        // the prior update's children, then write this ctor's facts fresh.
+        return $row;
+    }
+
+    /**
+     * Allocate a fresh `seq` for one seq-less update and claim it, returning
+     * the key that was actually won.
+     *
+     * MONOTONIC, from the stored keyspace: the next value is one past the
+     * highest `seq` already stored for THIS account, so seq-less updates keep
+     * increasing in arrival order and the (account_id, seq, position) ordering
+     * stays meaningful. An account with no rows yet starts at 0, which is the
+     * value the seq-less short dials have always carried and which the
+     * delivering-`pts` form must be able to coexist with.
+     *
+     * CONCURRENCY — why a retry, not a lock. Measured, not assumed: nothing in
+     * src/ serialises writes per account. The shipped default
+     * TELEFRAME_SUPERVISOR_PROCESSES='daemon,ingest' runs TWO consumers on the
+     * same Redis group, xautoclaim re-delivers in-flight entries to the other
+     * worker, and a teleframe:backfill --account=N overlaps live ingest — so
+     * two writers for one account can hold two connections at once. A lock was
+     * rejected because the only cross-worker primitive shipped here
+     * (IdentityLock, pg_advisory_xact_lock) is a documented no-op on sqlite and
+     * MySQL, which is two of the three supported backends: a lock that silently
+     * does nothing on the backend the tests run on would be a false guarantee.
+     *
+     * So the allocation is made safe under retry, and safe in the strong sense:
+     * the claim uses insert(), which RAISES on a duplicate key, never
+     * updateOrInsert(), which would overwrite the winner's row and then let the
+     * child purge destroy the winner's facts — the very defect being fixed, just
+     * narrowed to a race. A collision therefore costs a retry, and the claim
+     * either wins a key or throws.
+     *
+     * The claim runs inside a nested DB::transaction() deliberately: on
+     * Postgres a failed statement ABORTS the enclosing transaction, so a
+     * duplicate raised in the caller's own transaction would make every later
+     * statement in it fail. Nesting takes a SAVEPOINT, so rolling the failed
+     * claim back leaves the caller's transaction usable for the retry.
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array{account_id: int, seq: int, position: int}
+     */
+    private function claimSeqLessUpdate(array $payload, int $accountId, string $ctor, int $position): array
+    {
+        for ($attempt = 1; ; $attempt++) {
+            $key = [
+                'account_id' => $accountId,
+                'seq' => $this->nextSeqFor($accountId),
+                'position' => $position,
+            ];
+
+            try {
+                DB::transaction(function () use ($key, $ctor, $payload): void {
+                    DB::table('tf_updates')->insert($this->updateFactRow($key, $ctor, $payload));
+                });
+
+                return $key;
+            } catch (QueryException $e) {
+                if ($attempt >= self::SEQ_CLAIM_ATTEMPTS || ! self::isUniqueViolation($e)) {
+                    throw $e;
+                }
+                usleep(self::SEQ_CLAIM_BACKOFF_US * $attempt);
+            }
+        }
+    }
+
+    /**
+     * The next `seq` for an account: one past the highest it already holds.
+     *
+     * MAX() rather than a counter column or a clock: it is derived from the
+     * keyspace that is already stored, so it stays correct across the seq-less
+     * and delivering-`seq` forms writing the same table, and it cannot drift
+     * from a table that was populated by a backfill or a restore.
+     */
+    private function nextSeqFor(int $accountId): int
+    {
+        $max = DB::table('tf_updates')->where('account_id', $accountId)->max('seq');
+
+        return $max === null ? 0 : ((int) $max) + 1;
+    }
+
+    /**
+     * TRUE when a failed claim lost a race for the key rather than hitting some
+     * other integrity failure.
+     *
+     * Postgres reports 23505 only for a unique violation, but MySQL and sqlite
+     * both report the broader 23000, which would also swallow a foreign-key or
+     * NOT NULL failure into a pointless retry. The message markers narrow it
+     * back to the one violation this insert can produce.
+     */
+    private static function isUniqueViolation(QueryException $e): bool
+    {
+        if ($e->getCode() === '23505') {
+            return true;
+        }
+
+        if ($e->getCode() !== '23000') {
+            return false;
+        }
+
+        foreach (self::UNIQUE_VIOLATION_MARKERS as $marker) {
+            if (str_contains($e->getMessage(), $marker)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Decompose a single update ctor into tf_updates (keyed (account_id,
+     * seq, position)) plus its hand-authored children, and route a nested
+     * message object to the messages mirror.
+     *
+     * $seq === null MEANS "this is a seq-less update" — the seq-less short
+     * dials and any direct `update*` ingest — and is the only case that
+     * allocates. A container caller ALWAYS passes an int (the container's
+     * delivering seq, 0 when the difference family carries none), so a real
+     * delivering seq keeps its exact key and replay/backfill idempotency is
+     * untouched. $position is the member's slot within that seq and stays 0
+     * for the seq-less form.
+     *
+     * WHY the seq-less form allocates rather than defaulting to 0: the old
+     * `int $seq = 0` default made EVERY seq-less update of an account land on
+     * the one key `(account_id, 0, 0)`, and the child purge below then deleted
+     * the previous update's hand-authored children on each arrival. The prior
+     * row survived as a shell with its facts gone — silent, unbounded loss of
+     * the update log, on ordinary traffic rather than an edge case.
+     *
+     * The child set written for a key is a full snapshot of THIS ctor: rows a
+     * prior occupant of the SAME key left behind are purged first (row
+     * existence = fact existence — a stale child must never survive into a
+     * different ctor).
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    private function writeUpdate(array $payload, int $accountId, string $ctor, ?int $seq = null, int $position = 0): Model
+    {
+        $allocated = $seq === null;
+
+        if ($allocated) {
+            // insert(), not updateOrInsert(): a colliding claim must RAISE so
+            // claimSeqLessUpdate() re-reads and retries, rather than silently
+            // overwriting the update that won the race.
+            $key = $this->claimSeqLessUpdate($payload, $accountId, $ctor, $position);
+            $seq = $key['seq'];
+        } else {
+            $key = ['account_id' => $accountId, 'seq' => $seq, 'position' => $position];
+            DB::table('tf_updates')->updateOrInsert($key, $this->updateFactRow($key, $ctor, $payload));
+        }
+
+        // The FK parent now exists for the key, so the purge is safe. It is
+        // safe BECAUSE the key names THIS update and no other: the seq-less
+        // form allocates a fresh seq per update and the container form keys on
+        // the delivering seq plus the member's slot, so the only rows this
+        // delete can ever match are this update's OWN superseded children,
+        // written by an earlier pass at the same key. It can no longer reach a
+        // different update's children, which is what the fixed 0/0 key did to
+        // every previous seq-less update of the account.
         $this->deleteUpdateChildren($key);
         $this->writeUpdateChildren($payload, $key);
 
