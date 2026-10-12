@@ -243,14 +243,18 @@ trait PinsDeclaredForeignKeyLegs
         }
 
         foreach ($foreignKeys as $foreignKey) {
-            if (($foreignKey['foreign_table'] ?? null) !== $parentTable) {
+            // `foreign_table`, `columns` and `foreign_columns` are non-nullable
+            // keys of the reflected FK row, so the `??` defaults here were
+            // unreachable — defensive code that reads as though the shape were
+            // uncertain when it is not, and which PHPStan reports 3x per model.
+            if ($foreignKey['foreign_table'] !== $parentTable) {
                 continue;
             }
 
             /** @var list<string> $columns */
-            $columns = array_values((array) ($foreignKey['columns'] ?? []));
+            $columns = array_values((array) $foreignKey['columns']);
             /** @var list<string> $foreignColumns */
-            $foreignColumns = array_values((array) ($foreignKey['foreign_columns'] ?? []));
+            $foreignColumns = array_values((array) $foreignKey['foreign_columns']);
 
             if (! in_array($foreignKeyColumn, $columns, true)) {
                 continue;
@@ -410,7 +414,18 @@ trait PinsDeclaredForeignKeyLegs
     {
         foreach (self::declaredKeyLegs($table, self::TENANT_PARENT_TABLE, self::TENANT_LEG) as $declared) {
             foreach ($declared['columns'] as $index => $childColumn) {
-                if ($declared['foreign_columns'][$index] ?? null === self::TENANT_KEY) {
+                // PRECEDENCE, and it was a live bug. `??` binds LOOSER than
+                // `===`, so `$declared['foreign_columns'][$index] ?? null === K`
+                // parses as `$declared['foreign_columns'][$index] ?? (null === K)`
+                // — a comparison that is always false. The condition was
+                // therefore true whenever the offset merely EXISTED (any
+                // non-empty column name), so this returned the FIRST declared
+                // column rather than the one whose foreign column is the tenant
+                // key. Parentheses make it the intended test. PHPStan reports
+                // this file 17 times per model that uses the trait, which is why
+                // the project-wide total was 3306 for what are four real
+                // defects.
+                if (($declared['foreign_columns'][$index] ?? null) === self::TENANT_KEY) {
                     return $childColumn;
                 }
             }

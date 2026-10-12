@@ -249,14 +249,14 @@ trait PinsDeclaredForeignKeyLegs
         }
 
         foreach ($foreignKeys as $foreignKey) {
-            if (($foreignKey['foreign_table'] ?? null) !== $parentTable) {
+            if ($foreignKey['foreign_table'] !== $parentTable) {
                 continue;
             }
 
             /** @var list<string> $columns */
-            $columns = array_values((array) ($foreignKey['columns'] ?? []));
+            $columns = array_values((array) $foreignKey['columns']);
             /** @var list<string> $foreignColumns */
-            $foreignColumns = array_values((array) ($foreignKey['foreign_columns'] ?? []));
+            $foreignColumns = array_values((array) $foreignKey['foreign_columns']);
 
             if (! in_array($foreignKeyColumn, $columns, true)) {
                 continue;
