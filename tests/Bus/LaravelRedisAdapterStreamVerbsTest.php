@@ -10,6 +10,7 @@ use Illuminate\Redis\Connections\PredisConnection;
 use MeRezaRezaei\Teleframe\Bus\LaravelRedisAdapter;
 use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
+use Predis\Command\Redis\XAUTOCLAIM;
 
 /**
  * Argument-shape and reply-shape guard for the stream verbs the Redis
@@ -186,21 +187,68 @@ final class LaravelRedisAdapterStreamVerbsTest extends TestCase
         $this->predis()->xautoclaim(self::STREAM, self::GROUP, 'c2', 60000);
         $this->phpredis()->xautoclaim(self::STREAM, self::GROUP, 'c2', 60000);
 
+        // SIX positional arguments. The literal token 'COUNT' must NOT be one
+        // of them: predis splices the first five and then pushes its OWN
+        // 'COUNT' followed by the sixth, so a caller-supplied 'COUNT' landed
+        // at index 0 of the tail and put a doubled COUNT on the wire, which
+        // Redis rejects.
         $this->assertSame(
             [
-                ['xautoclaim', [self::STREAM, self::GROUP, 'c2', '60000', '0-0', 'COUNT', '100']],
-                ['xautoclaim', [self::STREAM, self::GROUP, 'c2', '60000', '0-0', 'COUNT', '100']],
+                ['xautoclaim', [self::STREAM, self::GROUP, 'c2', '60000', '0-0', 100]],
+                ['xautoclaim', [self::STREAM, self::GROUP, 'c2', '60000', '0-0', 100]],
             ],
             $this->calls,
         );
+
+        foreach ($this->calls as [, $argv]) {
+            self::assertCount(6, $argv, 'XAUTOCLAIM takes five positional args plus the count');
+            foreach ($argv as $token) {
+                if (is_string($token)) {
+                    self::assertNotSame('COUNT', strtoupper($token), 'the driver emits COUNT itself');
+                }
+            }
+            self::assertSame(100, $argv[5], 'the count is the sixth argument, unquoted');
+        }
     }
 
     public function test_xautoclaim_honours_an_explicit_start_and_count(): void
     {
         $this->predis()->xautoclaim(self::STREAM, self::GROUP, 'c2', 1000, '42-0', 10);
+
         $this->assertSame(
-            [['xautoclaim', [self::STREAM, self::GROUP, 'c2', '1000', '42-0', 'COUNT', '10']]],
+            [['xautoclaim', [self::STREAM, self::GROUP, 'c2', '1000', '42-0', 10]]],
             $this->calls,
+        );
+
+        $argv = $this->calls[0][1];
+        self::assertCount(6, $argv);
+        self::assertNotContains('COUNT', $argv, 'the driver emits COUNT itself');
+        self::assertSame(10, $argv[5], 'the requested count, not the default, is the sixth argument');
+    }
+
+    /**
+     * The check that was missing when the doubled-COUNT defect shipped green.
+     *
+     * Every other test here asserts only the argv the adapter HANDS OVER,
+     * because connection() stubs command() — so predis's own
+     * setArguments() never runs and a wire-invalid argv is indistinguishable
+     * from a wire-valid one. This test closes that gap by feeding the real
+     * adapter argv through the real Predis command class and asserting the
+     * exact wire form. It fails the moment the adapter regresses to passing a
+     * literal 'COUNT'.
+     */
+    public function test_xautoclaim_argv_expands_to_the_wire_form_predis_actually_sends(): void
+    {
+        $this->reply = ['0-0', [], []];
+        $this->predis()->xautoclaim(self::STREAM, self::GROUP, 'c2', 60000, '42-0', 10);
+
+        $command = new XAUTOCLAIM;
+        $command->setArguments($this->calls[0][1]);
+
+        self::assertSame(
+            [self::STREAM, self::GROUP, 'c2', '60000', '42-0', 'COUNT', 10],
+            $command->getArguments(),
+            'predis supplies exactly one COUNT, immediately before the count',
         );
     }
 
