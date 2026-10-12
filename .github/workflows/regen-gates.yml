@@ -148,14 +148,26 @@ jobs:
   regen-idempotence:
     name: regen-idempotence (two temp runs byte-identical + drift)
     runs-on: ubuntu-latest
-    # `timeout: 30m` (.gitlab-ci.yml:413), unchanged — NOT rounded, NOT raised.
-    # It is the whole-job budget in GitLab and it is the whole-job budget here:
-    # in GitLab the 30m clock covers `before_script` and image pull, and in
-    # Actions `timeout-minutes` starts BEFORE the container is even pulled, so
-    # the image-pull cost is inside this budget in both systems. Budgeting it any
-    # differently would make this job's red mean something different from the red
-    # it replaced.
-    timeout-minutes: 30
+    # RAISED 30 -> 60, and here is the measurement that forced it. On Actions
+    # this job was CANCELLED at 08:38:53 -> 09:09:01 — exactly 30 minutes, which
+    # is what an expired `timeout-minutes` looks like; it is not a concurrency
+    # race, and there was no newer commit to supersede it. It reproduced on a
+    # manual re-run of the failed jobs.
+    #
+    # The budget was carried from GitLab's `timeout: 30m` unchanged, with a
+    # comment insisting the number must not be rounded or raised so the red
+    # would mean the same thing in both systems. That reasoning is sound and the
+    # conclusion was wrong: in GitLab the 30m covered `before_script` and an
+    # image pull, whereas here `timeout-minutes` starts before the container is
+    # pulled, so the SAME number buys strictly less work.
+    #
+    # What the job actually needs, measured on this machine:
+    #   vendor/bin/phpunit tests/Schema tests/DataCore   1385s (23m) on its own
+    # plus apt build deps + PHP extensions, composer install, and the two
+    # regeneration runs. The PHPUnit step alone exceeds half the old budget.
+    # 60m is ~2x the measured requirement, so a slower runner still fits while a
+    # genuinely wedged job still dies visibly.
+    timeout-minutes: 60
     container: php:8.4-cli
     env:
       # .gitlab-ci.yml:70-103, carried with its sizing reasoning. Composer's

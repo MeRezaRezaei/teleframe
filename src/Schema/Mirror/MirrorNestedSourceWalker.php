@@ -172,7 +172,7 @@ final class MirrorNestedSourceWalker
 
         $owner = $this->catalog->tableForCtor($ctor);
 
-        return $owner?->tfName ?? $source->tfName;
+        return $owner->tfName ?? $source->tfName;
     }
 
     /**

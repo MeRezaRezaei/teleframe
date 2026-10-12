@@ -177,6 +177,28 @@ trait PinsDeclaredForeignKeyLegs
     private static ?\WeakMap $declaredKeyLegs = null;
 
     /**
+     * `Relation::$constraints` as a `\ReflectionProperty`, built once per class.
+     *
+     * Read reflectively rather than through a rebound closure, for two reasons
+     * that are both about the property being `protected static` on a class this
+     * trait does not extend:
+     *
+     *  - a closure needs `bindTo(null, Relation::class)` to see it, and that
+     *    returns `?Closure`, so the original version carried a `@var
+     *    callable(): bool` that contradicted the native type; and
+     *  - inside such a closure `static::` is resolved by the ANALYSER against
+     *    the trait's host (a Model), which has no such property — the rebinding
+     *    is invisible to static analysis even though it is exactly right at
+     *    runtime.
+     *
+     * Reflection reads the same property, at the same moment, with the same
+     * *live* value: `Relation::noConstraints()` writes `static::$constraints`
+     * on this very property and restores it afterwards, so a cached handle
+     * observes the flip and the restore just as the closure did.
+     */
+    private static ?\ReflectionProperty $constraintsFlag = null;
+
+    /**
      * The memo for `$connection`, created on first use.
      *
      * A static property cannot hold a `WeakMap` literal, so it is initialised here
@@ -197,14 +219,11 @@ trait PinsDeclaredForeignKeyLegs
      */
     private static function constraintsAreEnabled(): bool
     {
-        $read = function (): bool {
-            return static::$constraints;
-        };
+        self::$constraintsFlag ??= new \ReflectionProperty(Relation::class, 'constraints');
 
-        /** @var callable(): bool $bound */
-        $bound = $read->bindTo(null, Relation::class);
-
-        return (bool) $bound();
+        // `(bool)` mirrors the cast the rebound-closure version applied, so the
+        // return value is identical on every path.
+        return (bool) self::$constraintsFlag->getValue();
     }
 
     /**
@@ -253,10 +272,17 @@ trait PinsDeclaredForeignKeyLegs
                 continue;
             }
 
+            // `columns` and `foreign_columns` are declared `list<string>` by
+            // `Schema\Builder::getForeignKeys()`, so the `(array)` cast and the
+            // `array_values()` this used to wrap them in were both no-ops —
+            // `array_values()` on a list returns that same list. PHPStan
+            // reported the two of them once per class using this trait (388
+            // each) because it can see the list-ness statically, while the cast
+            // only ever defended against a shape the return type rules out.
             /** @var list<string> $columns */
-            $columns = array_values((array) $foreignKey['columns']);
+            $columns = $foreignKey['columns'];
             /** @var list<string> $foreignColumns */
-            $foreignColumns = array_values((array) $foreignKey['foreign_columns']);
+            $foreignColumns = $foreignKey['foreign_columns'];
 
             if (! in_array($foreignKeyColumn, $columns, true)) {
                 continue;
@@ -396,8 +422,32 @@ trait PinsDeclaredForeignKeyLegs
     /**
      * Pin the unconstrained legs of the declared key onto a `hasOne`.
      *
-     * @param  Builder<covariant Model>  $query
-     * @param  HasOne<covariant Model, $this>  $relation
+     * ## WHY THE TEMPLATES BELOW ARE LARAVEL'S, VERBATIM
+     *
+     * `HasOne` is a GENERIC class on this Laravel version
+     * (`HasOne<TRelatedModel, TDeclaringModel>`) and `newHasOne()` is declared
+     * generic by `HasRelationships`. An override that drops the parameters does
+     * not merely lose documentation: it makes every call site of `hasOne()`
+     * receive `HasOne<Model, …>`, erasing the related-model type the caller
+     * asked for. PHPStan caught that as three errors (constructor argument,
+     * early return, final return) per class that uses this trait — 582 of the
+     * 3299.
+     *
+     * The two `@param` tags this previously carried (`HasOne<covariant Model,
+     * $this> $relation`, and its `HasMany`/`BelongsTo` twins) were the other
+     * half: `$relation` is not a parameter of this method at all, so the tag
+     * both referenced a nonexistent parameter AND, on `newBelongsTo()`, shadowed
+     * the real `$relation` string that `BelongsTo`'s constructor receives —
+     * which is why PHPStan also reported the fifth argument being handed a
+     * `BelongsTo` where a `string` is expected, and an LSP violation against the
+     * inherited `newBelongsTo()`. Both are gone with the tags.
+     *
+     * @template TRelatedModel of Model
+     * @template TDeclaringModel of Model
+     *
+     * @param  Builder<TRelatedModel>  $query
+     * @param  TDeclaringModel  $parent
+     * @return HasOne<TRelatedModel, TDeclaringModel>
      */
     protected function newHasOne(Builder $query, Model $parent, $foreignKey, $localKey): HasOne
     {
@@ -417,8 +467,12 @@ trait PinsDeclaredForeignKeyLegs
     /**
      * Pin the unconstrained legs of the declared key onto a `hasMany`.
      *
-     * @param  Builder<covariant Model>  $query
-     * @param  HasMany<covariant Model, $this>  $relation
+     * @template TRelatedModel of Model
+     * @template TDeclaringModel of Model
+     *
+     * @param  Builder<TRelatedModel>  $query
+     * @param  TDeclaringModel  $parent
+     * @return HasMany<TRelatedModel, TDeclaringModel>
      */
     protected function newHasMany(Builder $query, Model $parent, $foreignKey, $localKey): HasMany
     {
@@ -438,8 +492,12 @@ trait PinsDeclaredForeignKeyLegs
     /**
      * Pin the unconstrained legs of the declared key onto a `belongsTo`.
      *
-     * @param  Builder<covariant Model>  $query
-     * @param  BelongsTo<covariant Model, $this>  $relation
+     * @template TRelatedModel of Model
+     * @template TDeclaringModel of Model
+     *
+     * @param  Builder<TRelatedModel>  $query
+     * @param  TDeclaringModel  $child
+     * @return BelongsTo<TRelatedModel, TDeclaringModel>
      */
     protected function newBelongsTo(Builder $query, Model $child, $foreignKey, $ownerKey, $relation): BelongsTo
     {
