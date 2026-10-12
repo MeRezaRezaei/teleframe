@@ -514,10 +514,10 @@ final class TelegramStoreChannel
 
     /**
      * Find TStore messages by a name/query prefix ('' = all). Entries are
-     * {id, name, fetch(name)} — fetch streams a document back. Searches the
-     * destination peer first, then the bucket's own channel (objects
-     * written before a target was configured); use locate() when the caller
-     * needs to know WHICH peer answered.
+     * {id, name, fetch()} — fetch() takes NO arguments and streams the
+     * document back. Searches the destination peer first, then the bucket's
+     * own channel (objects written before a target was configured); use
+     * locate() when the caller needs to know WHICH peer answered.
      *
      * @return list<array<string, mixed>>
      */
@@ -961,7 +961,15 @@ final class TelegramStoreChannel
                 'id' => (int) ($message['id'] ?? 0),
                 'name' => $name,
                 'media' => $message['media'] ?? null,
-                'fetch' => fn (string $fetchName): string => self::downloadDocument($scope, $message),
+                // Zero-arg on purpose: BOTH production call sites — StoreService::fetchChunkPlain()
+                // and TelegramTier::entryText() — invoke it with NO arguments, because the
+                // closure already closed over $message and needs no name. A required
+                // `string $fetchName` here raised ArgumentCountError at the call site, which
+                // is an Error and NOT an Exception, so it escaped every catch (RuntimeException)
+                // in this subsystem (verify()'s per-chunk catch included) instead of becoming
+                // a clean failure. The Backup twin (TelegramVault) keeps its parameter: there
+                // the caller DOES pass a name, and its own fake indexes by it.
+                'fetch' => fn (): string => self::downloadDocument($scope, $message),
             ];
         }
 

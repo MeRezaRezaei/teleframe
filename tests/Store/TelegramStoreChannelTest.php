@@ -7,6 +7,7 @@ namespace MeRezaRezaei\Teleframe\Tests\Store;
 use InvalidArgumentException;
 use MeRezaRezaei\Teleframe\Store\TelegramStoreChannel;
 use MeRezaRezaei\Teleframe\Tests\Support\FakeStoreApi;
+use MeRezaRezaei\Teleframe\Tests\Support\FakeUserScope;
 use MeRezaRezaei\Teleframe\Tests\Support\SleepRecorder;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
@@ -178,5 +179,75 @@ final class TelegramStoreChannelTest extends TestCase
             'teleframe-store:media-pool',
             TelegramStoreChannel::channelTitle('media-pool'),
         );
+    }
+
+    /**
+     * The PRODUCTION fetch closure takes ZERO required parameters.
+     *
+     * Pinned by REFLECTION on the real producer, because the fake's entry
+     * builder (tests/Support/FakeStoreApi::entry) declares `fn (): string`
+     * and so agrees with a wrong-arity production closure by construction:
+     * the two greens are independent, and the fake's cannot catch the real
+     * one. A `string $fetchName` here raised ArgumentCountError at every
+     * real call site — and because ArgumentCountError is an Error, not an
+     * Exception, it escaped every catch (RuntimeException) in this
+     * subsystem instead of failing as a clean per-chunk error.
+     *
+     * The Backup twin (Backup\TelegramVault) keeps its parameter on
+     * purpose: its own caller passes a name and its fake indexes by it.
+     */
+    public function test_the_production_fetch_closure_takes_no_required_arguments(): void
+    {
+        // Driven through the PRODUCTION producer rowsToEntries(), NOT through
+        // findMessagesByName(): the latter resolves rows via the injected
+        // api['searchMessages'], and in a test that is the FAKE's closure
+        // building its OWN `fn (): string` entry. Asserting arity on that
+        // object is asserting the fake against itself — it stayed green
+        // through the shipped `string $fetchName` regression.
+        $payload = 'arity fixture bytes';
+        $row = [
+            '_' => 'message',
+            'id' => 4242,
+            'message' => 'arity-doc',
+            'media' => ['document' => [
+                '_' => 'document',
+                'id' => 999,
+                'access_hash' => 42,
+                'file_reference' => 'ref-1',
+                'size' => strlen($payload),
+                'mime_type' => 'application/octet-stream',
+                'attributes' => [[
+                    '_' => 'documentAttributeFilename',
+                    'file_name' => 'arity-doc',
+                ]],
+            ]],
+        ];
+
+        $scope = new class extends FakeUserScope
+        {
+            public function call(string $method, array $params = []): array
+            {
+                parent::call($method, $params);
+
+                return $method === 'upload.getFile' ? ['bytes' => 'arity fixture bytes'] : [];
+            }
+        };
+
+        $rowsToEntries = new \ReflectionMethod(TelegramStoreChannel::class, 'rowsToEntries');
+        $rowsToEntries->setAccessible(true);
+        $entries = $rowsToEntries->invoke(null, $scope, [$row]);
+
+        $this->assertCount(1, $entries, 'precondition: the production producer made an entry');
+        $entry = $entries[0];
+
+        $this->assertIsCallable($entry['fetch'] ?? null);
+        $this->assertSame(
+            0,
+            (new \ReflectionFunction($entry['fetch']))->getNumberOfRequiredParameters(),
+            'StoreService::fetchChunkPlain() and TelegramTier::entryText() both call fetch() with '
+            .'ZERO arguments; a required parameter here is an ArgumentCountError at the call site, '
+            .'and an Error is NOT caught by catch (RuntimeException)',
+        );
+        $this->assertSame($payload, (string) ($entry['fetch'])(), 'and the zero-arg call must really work');
     }
 }

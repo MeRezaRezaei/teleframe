@@ -131,6 +131,39 @@ final class StoreServiceTest extends TestCase
         $this->assertNull($this->service->size(self::BUCKET, 'never-was.bin'));
     }
 
+    /**
+     * A revoke must not take a NEIGHBOUR whose name has the target as a
+     * prefix.
+     *
+     * The lookup is messages.search with 'q' => "TFSTORE1: foo", which is a
+     * server-side SUBSTRING match, and "TFSTORE1: foo" is a literal substring
+     * of "TFSTORE1: foo-bar" — so an unfiltered id list revoked foo-bar's
+     * messages along with foo's. The fix filters the ALREADY-FETCHED rows
+     * by exact name (StoreService::messageIdsFor), which is why the fake's
+     * substring-matching searchMessages is the right double here: it is the
+     * behaviour under test, not a shortcut around it.
+     */
+    public function test_delete_does_not_revoke_a_neighbour_whose_name_extends_the_target(): void
+    {
+        $this->service->put(self::BUCKET, 'foo', 'bytes of foo', ObjectManifest::MODE_RAW);
+        $this->service->put(self::BUCKET, 'foo-bar', 'bytes of foo-bar', ObjectManifest::MODE_RAW);
+
+        $this->assertTrue($this->service->exists(self::BUCKET, 'foo-bar'), 'precondition: the neighbour exists');
+
+        $this->service->delete(self::BUCKET, 'foo');
+
+        $this->assertFalse($this->service->exists(self::BUCKET, 'foo'), 'the target is gone');
+        $this->assertTrue(
+            $this->service->exists(self::BUCKET, 'foo-bar'),
+            '"TFSTORE1: foo" is a substring of "TFSTORE1: foo-bar": a server-side substring '
+            .'search must not widen the revoke into the neighbour',
+        );
+
+        $names = array_column($this->api->messages, 'name');
+        $this->assertNotContains('TFSTORE1: foo', $names);
+        $this->assertContains('TFSTORE1: foo-bar', $names, "the neighbour's metadata message must survive");
+    }
+
     // ── syncRegistry ──────────────────────────────────────────────────
 
     public function test_sync_registry_walks_dialogs_and_upserts_buckets(): void

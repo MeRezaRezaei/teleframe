@@ -283,9 +283,11 @@ final class TelegramStoreChannelWireKeyTest extends TestCase
         // its own literal location array.
         $entries = $channel->findMessagesByName('chunk-0');
         self::assertNotSame([], $entries, 'the search path must yield a fetchable entry');
+        // Invoked with ZERO arguments, the way both production call sites
+        // (StoreService::fetchChunkPlain, TelegramTier::entryText) invoke it.
         foreach ($entries as $entry) {
             if (is_callable($entry['fetch'] ?? null)) {
-                ($entry['fetch'])('chunk-0.bin');
+                ($entry['fetch'])();
             }
         }
 

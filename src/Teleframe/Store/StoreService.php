@@ -365,9 +365,10 @@ final class StoreService
         }
 
         $ids = [];
-        $ids = array_merge($ids, $this->messageIdsFor($channel, MetadataMessage::MARKER.' '.$name, $peer));
+        $ids = array_merge($ids, $this->messageIdsFor($channel, MetadataMessage::MARKER.' '.$name, $peer, $name, true));
         foreach ($manifest->chunks() as $chunk) {
-            $ids = array_merge($ids, $this->messageIdsFor($channel, $manifest->chunkDocName($chunk['n']), $peer));
+            $docName = $manifest->chunkDocName($chunk['n']);
+            $ids = array_merge($ids, $this->messageIdsFor($channel, $docName, $peer, $docName, false));
         }
         $channel->deleteMessagesIn($peer, array_values(array_unique($ids)));
 
@@ -1760,15 +1761,43 @@ final class StoreService
      * located in) — a revoke must address the peer that actually holds the
      * messages.
      *
+     * EXACT-NAME FILTER, applied locally to the rows already fetched. The
+     * lookup path is messages.search with 'q' => $prefix, which is a
+     * SUBSTRING match on the server: "TFSTORE1: foo" is a literal substring
+     * of "TFSTORE1: foo-bar", so an unfiltered delete('foo') also revokes
+     * foo-bar's metadata message. Chunk document names are full 64-hex
+     * digests, for which a substring collision is not reachable, but the
+     * same exact comparison covers both cases. This costs ZERO extra I/O —
+     * findMessagesByNameIn() has already round-tripped and materialised the
+     * rows.
+     *
+     * NOT FIXED HERE (under-deletion, deliberately out of scope): the
+     * hardcoded limit of 100 means a real match ranked beyond the first 100
+     * search hits is never returned and therefore never deleted.
+     *
      * @param  array<string, mixed>  $peer
+     * @param  bool  $isMetadata  true for the TFSTORE1 manifest message
+     *                            (compared via MetadataMessage::nameFromText);
+     *                            false for a chunk document (compared as an
+     *                            exact document file name)
      * @return list<int>
      */
-    private function messageIdsFor(TelegramStoreChannel $channel, string $prefix, array $peer): array
+    private function messageIdsFor(TelegramStoreChannel $channel, string $prefix, array $peer, string $wantedName, bool $isMetadata): array
     {
         $ids = [];
         foreach ($channel->findMessagesByNameIn($peer, $prefix, 100) as $entry) {
             $id = (int) ($entry['id'] ?? 0);
-            if ($id > 0) {
+            if ($id <= 0) {
+                continue;
+            }
+            $name = $entry['name'] ?? null;
+            if (! is_string($name)) {
+                continue;
+            }
+            $matches = $isMetadata
+                ? MetadataMessage::nameFromText($name) === $wantedName
+                : $name === $wantedName;
+            if ($matches) {
                 $ids[] = $id;
             }
         }
