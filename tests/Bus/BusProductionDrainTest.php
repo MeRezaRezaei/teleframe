@@ -528,12 +528,92 @@ final class BusProductionDrainTest extends TestbenchTestCase
         return $ids;
     }
 
+    /**
+     * The group's pending total, read the way BOTH real drivers answer.
+     *
+     * This used to read `array_key_last($rows)['pending']` — a fabricated
+     * ['name' => 'total', 'pending' => N] row that no driver has ever
+     * produced, and that the ArrayRedis double used to emit so that the
+     * wrong code kept passing. It threw `Undefined array key "pending"` the
+     * moment the double started answering honestly.
+     *
+     * The real XPENDING summary reply is
+     *
+     *     [count, minId, maxId, [[consumer, count], ...]]
+     *
+     * so the count leads (predis, RESP2). phpredis collapses the same reply
+     * into a keyed array carrying a 'message' slot, which
+     * LaravelRedisAdapter::xpending() unsets and re-indexes with
+     * array_values() — when there is nothing to report that leaves a leading
+     * null behind and shifts the count one position later:
+     * [null, count, minId, maxId, [[consumer, count], ...]].
+     *
+     * The EXTENDED form (a range was asked for) answers a bare list of
+     * [id, consumer, idleMs, deliveryCount] rows with no count slot at all;
+     * there the count is the number of rows.
+     *
+     * Fail-safe by construction: a shape it does not recognise reads 0. It
+     * never throws and never invents a number.
+     */
     private function pendingTotal(): int
     {
-        $rows = $this->redis->xpending(StreamSchema::STREAM, StreamSchema::GROUP);
-        $last = $rows[array_key_last($rows)] ?? null;
+        $summary = $this->redis->xpending(StreamSchema::STREAM, StreamSchema::GROUP);
 
-        return is_array($last) ? (int) $last['pending'] : 0;
+        if ($summary === []) {
+            return 0;
+        }
+
+        // predis RESP2: the count leads.
+        $leading = self::countSlot($summary[0] ?? null);
+
+        if ($leading !== null) {
+            return $leading;
+        }
+
+        // phpredis through the adapter: ONLY when slot 0 really is the null
+        // message note does the count move one slot later. Requiring that null
+        // keeps a malformed reply (e.g. ['COUNT', 10]) from being read as a
+        // count instead of rejected.
+        if (($summary[0] ?? null) === null) {
+            $next = self::countSlot($summary[1] ?? null);
+
+            if ($next !== null) {
+                return $next;
+            }
+        }
+
+        // The extended form carries no count — count the rows, and only when
+        // EVERY element really is a row, so a malformed reply still reads 0.
+        if (is_array($summary[0] ?? null)) {
+            foreach ($summary as $row) {
+                if (! is_array($row)) {
+                    return 0;
+                }
+            }
+
+            return count($summary);
+        }
+
+        return 0;
+    }
+
+    /**
+     * Read one summary slot as a pending count, or null when it holds
+     * anything else (a null message note, a 'ms-seq' stream id, the
+     * consumers map, an entry row). `is_numeric` is safe here precisely
+     * BECAUSE a stream id is never numeric.
+     */
+    private static function countSlot(mixed $value): ?int
+    {
+        if (is_int($value)) {
+            return $value;
+        }
+
+        if (is_string($value) && $value !== '' && is_numeric($value)) {
+            return (int) $value;
+        }
+
+        return null;
     }
 
     /**
@@ -642,7 +722,7 @@ final class BusArrayRedisConnection extends IlluminateConnection
                 (string) $parameters[2],
                 (int) $parameters[3],
                 (string) ($parameters[4] ?? '0-0'),
-                isset($parameters[6]) ? (int) $parameters[6] : 100,
+                $this->claimCount($parameters),
             ),
             'xrange' => $this->redis->xrange(
                 (string) $parameters[0],
@@ -693,6 +773,41 @@ final class BusArrayRedisConnection extends IlluminateConnection
     {
         // [$stream, $id, $fields, 'MAXLEN', '~', $maxlen]
         return strtoupper((string) ($parameters[3] ?? '')) === 'MAXLEN' ? (int) ($parameters[5] ?? 0) : 0;
+    }
+
+    /**
+     * The XAUTOCLAIM count — the SIXTH positional argument, index 5.
+     *
+     * LaravelRedisAdapter used to append a literal 'COUNT' as the sixth
+     * argument and the count as the seventh, because it believed predis
+     * wanted the keyword on the wire. It does not:
+     * Predis\Command\Redis\XAUTOCLAIM splices the first five arguments and
+     * then, only if a sixth is present, pushes its OWN 'COUNT' followed by
+     * that sixth argument. So the old adapter put `COUNT COUNT` on the wire
+     * and Redis rejected the command.
+     *
+     * This double read `isset($parameters[6]) ? (int) $parameters[6] : 100`
+     * — which, against the corrected six-argument adapter, silently fell
+     * back to 100 instead of the count the caller actually asked for. That
+     * is worse than a throw: the double recovered a limit the real driver
+     * had already discarded, so a test could pass while production claimed
+     * ten times the batch it meant to.
+     *
+     * @param  list<mixed>  $parameters
+     */
+    private function claimCount(array $parameters): int
+    {
+        $count = $parameters[5] ?? null;
+
+        if (is_int($count) && $count > 0) {
+            return $count;
+        }
+
+        if (is_string($count) && $count !== '' && is_numeric($count) && (int) $count > 0) {
+            return (int) $count;
+        }
+
+        return 100;
     }
 
     /** phpredis TYPE_* constants, so LaravelRedisAdapter::llen() dispatches correctly. */
