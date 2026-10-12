@@ -717,14 +717,19 @@ is fully constructible — every seam resolves to a memory/fake default — but
 teleframe.passport)')` on first call. Every refusal in the login chain
 throws `PassportLoginException`; logging never swallows.
 
-> ### The package ships no Passport HTTP routes
+> ### The Passport HTTP routes ship with the package
 >
-> There is **no** Passport controller and **no** Passport entry in
-> `DashboardRoutes::register()`. You get the service, the facade and
-> `php artisan teleframe:passport`. **You** write the endpoints that:
-> issue a nonce, accept the webhook `update` array and call
-> `Passport::login($update, $sessionUserId)`. See the boundaries section of
-> the root README.
+> `DashboardRoutes::register()` registers them — the authenticated pair
+> `teleframe.passport.show` / `.start` / `.callback` and the opt-in
+> anonymous login pair `teleframe.passport.login.start` / `.login.callback`,
+> both served by
+> `MeRezaRezaei\Teleframe\Laravel\Http\Controllers\Dashboard\PassportController`.
+> Register the dashboard routes (or the whole group) rather than calling the
+> facade from endpoints of your own: the nonce's session binding is enforced
+> inside the login service, and the anonymous pair carries the
+> `login_rate_limit` throttle. See
+> [telegram-passport.md](../telegram-passport.md) §3.2 and
+> [passport.md](passport.md).
 
 ### 4.5 `TelegramApp` — the declarative app framework
 
@@ -812,7 +817,7 @@ plus `src/Teleframe/Notify/NotifyCommand.php` — **22 commands total**.
 | `teleframe:daemon` | Multi-account supervisor: poll → Redis stream → Postgres ingest. `--once`, `--ingest-only`, `--poll-only`. |
 | `teleframe:supervise` | The package's **own** process supervisor — keeps the long-running commands alive, so the host writes no `config/horizon.php` and no polling job. Supervises `daemon`, `ingest`, `tstore-work`, `relay` per `teleframe.supervisor.processes`. `--process=*`, `--once`, `--status`, `--ticks=`. |
 | `teleframe:relay` | Obfuscated2 relay daemon. `--once`, `--host=`, `--socket=tcp\|websocket`, `--account=`. Non-loopback TCP binds are gated by `TF_RELAY_TCP_SECRET`. |
-| `teleframe:backup {action}` | Encrypted Telegram-channel backup vault. `run\|restore\|verify\|status\|prune`. `--set=default`, `--passphrase=` (or `TELEFRAME_BACKUP_PASSPHRASE`, never logged), `--target=`, `--sample=5`. `status` **fails** on a stale or missing backup (below); `verify` prints a `corrupt` count on both the keyed and the keyless path; `prune` prints a loud console warning if it runs without its Redis lock. |
+| `teleframe:backup {action}` | Encrypted Telegram-channel backup vault. `run\|restore\|verify\|status\|prune`. `--set=default`, `--passphrase-file=` (or env `TELEFRAME_BACKUP_PASSPHRASE` or a hidden prompt — NEVER `--passphrase=`, argv is visible in `ps` and shell history; never logged or echoed), `--target=`, `--sample=5`. `status` **fails** on a stale or missing backup (below); `verify` prints a `corrupt` count on both the keyed and the keyless path; `prune` prints a loud console warning if it runs without its Redis lock. |
 | `teleframe:tstore {action}` | Telegram-backed encrypted archive **and** the DB-dump surface. Actions: `buckets\|sync\|put\|get\|ls\|index\|verify\|prune\|work\|schedules\|backup\|schedule`. |
 | `teleframe:notify {action}` | Notification/logger core. `send\|topics\|work\|watch\|schedules`. |
 | `teleframe:app {action}` | Bot/user app framework. `register\|list\|calls\|run`. `--install`, `--app=`, `--call=`. |

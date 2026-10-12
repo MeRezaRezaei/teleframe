@@ -94,11 +94,11 @@ Three things to know before turning this on:
 php artisan teleframe:tstore buckets
 php artisan teleframe:tstore sync --buckets=media,docs
 php artisan teleframe:tstore put media avatar.jpg /tmp/avatar.jpg            # raw
-php artisan teleframe:tstore put media secret.db /tmp/db.sql --mode=sealed --passphrase=…
-php artisan teleframe:tstore get media secret.db --passphrase=… --out=./restore.sql
+php artisan teleframe:tstore put media secret.db /tmp/db.sql --mode=sealed --ask-passphrase
+php artisan teleframe:tstore get media secret.db --ask-passphrase --out=./restore.sql
 php artisan teleframe:tstore ls media
 php artisan teleframe:tstore index media
-php artisan teleframe:tstore verify media secret.db --passphrase=…
+php artisan teleframe:tstore verify media secret.db --ask-passphrase
 php artisan teleframe:tstore prune
 php artisan teleframe:tstore work --max=10        # drain the async queue
 php artisan teleframe:tstore schedules            # probe/inspect schedule wiring
@@ -106,9 +106,13 @@ php artisan teleframe:tstore backup [--prune=N]   # DB store-backup — see §4
 php artisan teleframe:tstore schedule             # inspect the store-backup schedule/watchdog
 ```
 
-Options: `--mode=raw|sealed`, `--passphrase=`, `--mime=`, `--queued`,
-`--buckets=…`, `--max=1`, `--out=`, `--prune=backup`. The passphrase may come
-from env `TELEGRAM_TSTORE_PASSPHRASE` instead of the flag. `--prune=N` keeps
+Options: `--mode=raw|sealed`, `--passphrase-file=PATH`, `--ask-passphrase`,
+`--mime=`, `--queued`, `--buckets=…`, `--max=1`, `--out=`, `--prune=backup`.
+**Passphrase handling**: env `TELEGRAM_TSTORE_PASSPHRASE`,
+`--passphrase-file=PATH`, or a hidden prompt — `--ask-passphrase` arms that
+prompt (it only fires on a real TTY, so cron never blocks on it); there is
+**no** `--passphrase=` option and passing one is a leaked secret, because argv
+is world-readable in `ps` and lands in shell history. `--prune=N` keeps
 the newest N backup runs in the bucket and deletes the rest (`0` = delete all).
 
 **Config** (`teleframe.tstore.*`, env `TELEFRAME_TSTORE_*`): `account_id`
@@ -141,14 +145,17 @@ no single passphrase can fully restore — to rotate, use a **new set id**.
 ### `teleframe:backup`
 
 ```bash
-php artisan teleframe:backup run      --set=default --passphrase=…
-php artisan teleframe:backup restore  --set=default --passphrase=… --target=./restored
-php artisan teleframe:backup verify   --set=default --passphrase=… --sample=5
+php artisan teleframe:backup run      --set=default --passphrase-file=./vault.key
+php artisan teleframe:backup restore  --set=default --passphrase-file=./vault.key --target=./restored
+php artisan teleframe:backup verify   --set=default --passphrase-file=./vault.key --sample=5
 php artisan teleframe:backup status   --set=default
 php artisan teleframe:backup prune    --set=default
 ```
 
-- `--passphrase` may come from `TELEFRAME_BACKUP_PASSPHRASE` (never logged).
+- **Passphrase handling**: env `TELEFRAME_BACKUP_PASSPHRASE`,
+  `--passphrase-file=PATH`, or a hidden prompt (a real TTY only, so cron never
+  blocks on it) — NEVER `--passphrase=`; argv is visible in `ps` and in shell
+  history, so it is never logged or echoed.
 - `restore` writes into `--target` (a directory).
 - The set holds `paths` (runner requires ≥ 1 path) under
   `teleframe.backup.sets.<id>`; driver is `memory` (offline default) or

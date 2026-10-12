@@ -173,18 +173,20 @@ Be precise about which surface is limited:
 So: raw calls are open, hand-written builder chains are not. Prefer
 `->call('namespace.method', $params)` for anything outside the curated set.
 
-### 4. Passport host routes are yours to write
+### 4. The Passport routes ship with the package
 
 The package ships the Passport **service**, the `Passport` facade and
-`php artisan teleframe:passport` (`status`/`nonce`/`flush`/`import`).
-
-It ships **no Passport HTTP endpoints**. There is no Passport controller
-anywhere under `src/Laravel/Http/`, and `DashboardRoutes::register()` —
-the package's only route registrar — contains zero Passport entries. So
-**you must wire the host routes yourself**: an endpoint that issues a
-nonce (`Passport::issueNonce()`), and an endpoint that accepts the
-Telegram webhook `update` array and calls
-`Passport::login($update, $sessionUserId)`.
+`php artisan teleframe:passport` (`status`/`nonce`/`flush`/`import`) — and
+the HTTP half too. `PassportController` lives under
+`src/Laravel/Http/Controllers/Dashboard/`, and
+`DashboardRoutes::register()` registers its routes: the authenticated pair
+`teleframe.passport.show` / `.start` / `.callback`, plus the opt-in anonymous
+login pair `teleframe.passport.login.start` / `.login.callback`. Call
+`DashboardRoutes::register()` (the same call the dashboard uses) and you are
+done — do not hand-roll a parallel pair, which skips the anonymous-login rate
+limit and the nonce's session binding. The route table, the middleware each
+one carries, and the nonce/session binding are documented in
+[telegram-passport.md](docs/telegram-passport.md).
 
 Two configuration facts make or break this in production: the module is
 **inert by default** (`teleframe.passport.enabled` is `false`, and
