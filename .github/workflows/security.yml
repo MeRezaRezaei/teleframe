@@ -257,13 +257,33 @@ jobs:
         run: |
           set -euo pipefail
           count=$(git rev-list --count HEAD)
-          echo "commits reachable from HEAD — ${count}"
-          if [ "$count" -lt 20 ]; then
+          shallow=$(git rev-parse --is-shallow-repository)
+          echo "commits reachable from HEAD — ${count} (shallow=${shallow})"
+
+          # A SHALLOW CLONE and a REPO THAT GENUINELY HAS ONE COMMIT look
+          # identical by depth alone, and this gate originally treated both as
+          # "disabled". On the public mirror that was wrong: `teleframe` is
+          # published as a SINGLE commit by design — the export does
+          # `git init`, so no private blob can ever reach its history. That is
+          # the strongest form of the guarantee, not a failure of it.
+          #
+          # `git rev-parse --is-shallow-repository` is what separates the two.
+          # Shallow is still FATAL: scan-credentials.php scans history, so a
+          # truncated fetch turns the guard into a no-op that prints success.
+          # A non-shallow 1-commit repo is the intended public state, so it is
+          # allowed through and SAID SO, loudly, because a reader who sees
+          # "1 commits" here must not have to guess why it was not a FATAL.
+          if [ "$shallow" = "true" ]; then
             echo "FATAL — the clone is shallow (${count} commits). bin/scan-credentials.php"
             echo "        scans git HISTORY, so a shallow clone turns the credential guard into a"
             echo "        no-op that still prints a success message. This is a DISABLED GATE, not a"
             echo "        speed optimisation. Fix `fetch-depth` before reading anything else."
             exit 1
+          fi
+          if [ "$count" -lt 20 ]; then
+            echo "NOTE — ${count} commit(s) and NOT shallow: this is the public mirror, which is"
+            echo "        published as a single commit so no private blob can exist in its history."
+            echo "        The guard ran against that single commit and scanned it in full."
           fi
 
       # ── THE GATE. The invocation is the EXACT line the GitLab job ran ────────
