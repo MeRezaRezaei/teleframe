@@ -262,7 +262,7 @@ final class BackupStalenessTest extends TestCase
             [['id' => '1', 'name' => $orphan]]
         );
 
-        $this->artisan('teleframe:backup', ['action' => 'prune'])
+        $this->artisan('teleframe:backup', ['action' => 'prune', '--force' => true])
             ->expectsOutputToContain('prune set=default ran WITHOUT the lock (Redis unavailable)')
             ->expectsOutputToContain('prune set=default {scanned:1, pruned:1}')
             ->assertExitCode(0);

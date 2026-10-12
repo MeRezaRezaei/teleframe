@@ -224,7 +224,7 @@ final class BackupCommandTest extends TestCase
             ->assertExitCode(0);
 
         // 5 chunk messages + 2 manifest messages = 7 walked; 2 orphaned chunk docs die.
-        $this->artisan('teleframe:backup', ['action' => 'prune'])
+        $this->artisan('teleframe:backup', ['action' => 'prune', '--force' => true])
             ->expectsOutput('prune set=default {scanned:7, pruned:2}')
             ->assertExitCode(0);
 
@@ -239,6 +239,35 @@ final class BackupCommandTest extends TestCase
 
         self::assertSame(hash_file('sha256', $this->source.'/sub/c.txt'), hash_file('sha256', $target.'/sub/c.txt'));
         self::rrmdir($target);
+    }
+
+    /**
+     * The prune gate: without --force a prune is a COUNTING pass, so one that
+     * would delete anything must refuse loudly (non-zero, for a cron to see)
+     * AND leave the vault untouched. "Deletes nothing" is not asserted from
+     * the output alone — it is proved behaviourally, by the follow-up forced
+     * prune still finding the same 2 orphans, which it cannot do if the gated
+     * pass had already removed them.
+     */
+    public function test_prune_without_force_refuses_and_deletes_nothing(): void
+    {
+        $this->artisan('teleframe:backup', ['action' => 'run', '--passphrase-file' => $this->passphraseFile()])->assertExitCode(0);
+
+        unlink($this->source.'/a.txt');
+        unlink($this->source.'/b.txt');
+
+        $this->artisan('teleframe:backup', ['action' => 'run', '--passphrase-file' => $this->passphraseFile()])->assertExitCode(0);
+
+        $this->artisan('teleframe:backup', ['action' => 'prune'])
+            ->expectsOutput('prune set=default {scanned:7, pruned:2}')
+            ->expectsOutputToContain('REFUSED: prune set=default would DELETE 2 orphaned chunk(s) and cost 1 generation(s) their restorability. Nothing was deleted.')
+            ->assertExitCode(1);
+
+        // Proof of deletion-absence: the same 2 orphans are still there for a
+        // forced prune to find, and only then does it take them.
+        $this->artisan('teleframe:backup', ['action' => 'prune', '--force' => true])
+            ->expectsOutput('prune set=default {scanned:7, pruned:2}')
+            ->assertExitCode(0);
     }
 
     public function test_prune_without_manifest_fails_loud(): void

@@ -20,6 +20,19 @@ use Throwable;
  * messages, foreign traffic) is structurally immune, and delete() on
  * the vault is idempotent, so repeated prunes are no-ops.
  *
+ * TWO PROPERTIES OF THAT KEEP-SET ARE WORTH NAMING, because the CLI's
+ * gate exists to make them visible rather than to change them:
+ *
+ *  1. It is ONE generation wide. Every chunk the newest manifest does
+ *     not reference is deletable, which is what makes the GC correct
+ *     for files deleted between runs and what makes every OLDER
+ *     generation unrestorable at the same time. Pruner reports the
+ *     doomed names so a caller can say which history the run costs.
+ *  2. It is derived from the vault's CURRENT state, so it cannot know
+ *     about chunks an IN-FLIGHT backup has uploaded but not yet
+ *     published. Those are the shared per-set lock's problem, not the
+ *     keep-set's — see pruneReportingLock() below.
+ *
  * The inventory walk is duck-typed: a vault exposing listAllEntries()
  * (TelegramVault — an UNCAPPED getHistory pagination, because its
  * findMessagesByName is capped at SEARCH_LIMIT and would hide orphans
@@ -50,7 +63,8 @@ final class Pruner
     }
 
     /**
-     * prune() PLUS what the lock actually did.
+     * prune() PLUS what the lock actually did, and WHICH chunks the prune
+     * destroyed (or, on a dry run, WOULD destroy).
      *
      * The stats array is deliberately NOT extended with a lock key: prune()
      * returns exactly {scanned, pruned} and callers pin that shape, so the
@@ -59,12 +73,20 @@ final class Pruner
      * reported through a PSR-3 warning that the engine's NullLogger default
      * swallows — the CLI could delete chunks of an in-flight backup and
      * print a clean success line. A console caller needs the verdict to
-     * print it itself.
+     * print it itself. The doomed names travel the same way, because a
+     * count alone cannot tell an operator WHICH history this deletion just
+     * cost them.
+     *
+     * $dryRun runs the identical counting pass and skips every delete(), so
+     * the count a gate acts on is the count the real prune would produce —
+     * the gate cannot be bypassed by a dry run disagreeing with reality.
+     * The doomed names are collected either way, so a dry run can NAME what
+     * it would destroy without destroying it.
      *
      * @param  list<mixed>  $keepHashes
-     * @return array{stats: array{scanned: int, pruned: int}, lock: array{acquired: bool, unavailable: bool}}
+     * @return array{stats: array{scanned: int, pruned: int}, lock: array{acquired: bool, unavailable: bool}, doomed: list<string>}
      */
-    public static function pruneReportingLock(VaultInterface $vault, array $keepHashes, ?string $setId = null): array
+    public static function pruneReportingLock(VaultInterface $vault, array $keepHashes, ?string $setId = null, bool $dryRun = false): array
     {
         $setId = $setId ?? self::setIdOf($vault);
 
@@ -81,7 +103,7 @@ final class Pruner
         $verdict = ['acquired' => (bool) $lock['acquired'], 'unavailable' => (bool) $lock['unavailable']];
 
         if (! $lock['acquired'] && ! $lock['unavailable']) {
-            return ['stats' => ['scanned' => 0, 'pruned' => 0], 'lock' => $verdict];
+            return ['stats' => ['scanned' => 0, 'pruned' => 0], 'lock' => $verdict, 'doomed' => []];
         }
 
         try {
@@ -93,6 +115,7 @@ final class Pruner
 
             $scanned = 0;
             $pruned = 0;
+            $doomed = [];
             foreach ($inventory as $entry) {
                 $scanned++;
                 $name = $entry['name'] ?? null;
@@ -101,11 +124,14 @@ final class Pruner
                     continue;
                 }
 
-                $vault->delete($name);
+                if (! $dryRun) {
+                    $vault->delete($name);
+                }
+                $doomed[] = $name;
                 $pruned++;
             }
 
-            return ['stats' => ['scanned' => $scanned, 'pruned' => $pruned], 'lock' => $verdict];
+            return ['stats' => ['scanned' => $scanned, 'pruned' => $pruned], 'lock' => $verdict, 'doomed' => $doomed];
         } finally {
             if ($lock['acquired']) {
                 BackupRunner::releaseSetLock($setId, (string) $lock['token']);

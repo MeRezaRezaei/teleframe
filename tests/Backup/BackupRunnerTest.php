@@ -206,7 +206,7 @@ final class BackupRunnerTest extends TestCase
         self::assertCount(1, $setCalls, 'exactly one SET on the lock key');
         self::assertSame('tg:backup:lock:docs', $setCalls[0][1][0]);
         self::assertSame(64, strlen((string) $setCalls[0][1][1]), 'token is 256-bit hex');
-        self::assertSame(['NX', 'EX' => 14400], $setCalls[0][1][2], 'SET ... NX EX 14400');
+        self::assertSame(['NX', 'EX' => 21600], $setCalls[0][1][2], 'SET ... NX EX 21600');
     }
 
     public function test_run_fails_loud_when_the_set_lock_is_held(): void
