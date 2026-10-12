@@ -531,18 +531,37 @@ jobs:
       #                         exits 0 by construction. Running it would put a
       #                         permanently green step in a file whose entire
       #                         value is that its steps can go red.
+      # GATE THE EXPORT, NOT THE SOURCE. Measured on GitHub Actions: this step
+      # ran `check-public-surface.php` against the PRIVATE tree and failed with
+      # `public surface VIOLATION: 5600 tracked files, 514 outside the
+      # manifest` — and it would fail on every commit forever, because the
+      # private tree is SUPPOSED to contain `.brain/` (386), `.ledger/` (38),
+      # `inspection-snapshot/` (33) and `.opencode-ci/` (2). A gate that is
+      # permanently red is not a gate; it is noise that gets ignored, and it
+      # hides the one violation it was written to catch.
+      #
+      # What actually needs proving is "what we would PUBLISH is clean". So the
+      # tree is exported first, and the EXPORT is gated. Same contract as the
+      # GitLab `publish-public` job, and as the exporter, which re-checks the
+      # exported tree itself. Measured on the export: `public surface OK: 5086
+      # tracked files, 0 outside the manifest`.
       - name: php bin/check-public-surface.php — allowlist + private strip set
         run: |
           set -uo pipefail
           cd "${GITHUB_WORKSPACE}"
-          php bin/check-public-surface.php
+          export_dir="${RUNNER_TEMP}/teleframe-public-surface"
+          rm -rf "${export_dir}"
+          bash bin/export-public-repo.sh "${export_dir}" >/dev/null \
+            || { echo "FATAL — the exporter failed, so there is no tree to gate."; \
+                 echo "        A gate with nothing to gate has produced no verdict at all."; exit 1; }
+          php bin/check-public-surface.php --tree="${export_dir}"
           code=$?
           set -e
           # Exit codes, from bin/check-public-surface.php:28-30 and its --help:
           #   0 clean · 1 violations · 2 usage error.
           case "${code}" in
             0)
-              echo "public-surface: exit 0 — every tracked path is inside bin/public-manifest.txt and outside the strip set."
+              echo "public-surface: exit 0 — every path in the EXPORTED tree is inside bin/public-manifest.txt and outside the strip set."
               exit 0
               ;;
             1)
