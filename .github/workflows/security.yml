@@ -387,9 +387,173 @@ jobs:
       # the receipt. If you cannot tell whether a finding is a false positive, the
       # correct outcome is to leave the gate red and say so; a gate that is red and
       # honestly red is worth more than a gate that is green and wrong.
+      # ── WHY THIS STEP NAMES AN EXPLICIT BASE REF, and not `git diff` bare ─────
+      # A bare `git diff --quiet -- <path>` compares the WORKING TREE against the
+      # INDEX. After actions/checkout those two are identical BY CONSTRUCTION, so
+      # the comparison is vacuous for the edit this step exists to prevent: a pull
+      # request that appends one blob SHA to .credential-guard-baseline lands in
+      # BOTH the worktree and the index, the diff is clean, and this step prints
+      # "the receipt is intact" while asserting the opposite. bin/scan-credentials.php
+      # treats ACCEPT'd findings as non-failing, so the whole sequence converts a
+      # RED gate GREEN while the log reads as though it caught the problem. That is
+      # the same class of defect as the shallow-clone hole above: a gate that
+      # cannot see is not a gate.
+      #
+      # So the comparison is against a COMMIT — the base of whatever is under
+      # review — never against the index:
+      #
+      #   pull_request     → github.event.pull_request.base.sha  (the PR's base
+      #                      commit: exactly the tip the contributor branched from)
+      #   push             → github.event.before                 (the commit the
+      #                      push replaced; empty for a branch's first push, and
+      #                      forty zeroes when the ref did not exist, both handled
+      #                      below rather than assumed away)
+      #   workflow_dispatch→ HEAD^                              (a manual run has
+      #                      no "before", so the one preceding commit is the only
+      #                      base that means anything)
+      #
+      # THE THREE-DOT FORM (`$BASE_SHA...HEAD`) is used deliberately. Two dots
+      # means "the tree at BASE versus the tree at HEAD"; three dots means "the
+      # MERGE-BASE of BASE and HEAD versus HEAD", which is what "what this change
+      # introduced" means on a pull request whose branch has diverged. Two dots
+      # would report every commit that landed on the base after the fork as part
+      # of the reviewer's diff.
+      #
+      # The base object is present in the object set: this job checks out with
+      # `fetch-depth: 0` (the full-history requirement asserted three steps above),
+      # so both the base commit and the merge-base are local and no `git fetch`
+      # is needed here.
+      #
+      # TWO CHECKS, NOT ONE, because they answer two different questions and the
+      # second does not subsume the first:
+      #
+      #   (1) worktree vs index  — "did anything in THIS JOB change the file?"
+      #       (the scanner runs immediately above; a green scanner must leave the
+      #       receipt byte-identical)
+      #   (2) BASE...HEAD        — "did the change UNDER REVIEW change the file?"
+      #       (this is the check the bare form could never perform)
+      #
+      # DO NOT "FIX" A RED RESULT HERE WITH `|| true`, with `--no-index`, or by
+      # deleting either comparison. Every one of those restores exactly the lie
+      # this step was rewritten to remove while looking like a repair: `|| true`
+      # discards the verdict, `--no-index` turns a history comparison into a
+      # two-file filesystem comparison that no revision can satisfy, and deleting
+      # the check leaves the log still asserting "the receipt is intact" on a
+      # receipt that was edited. If this step is red, the receipt changed and the
+      # only correct outcomes are reverting the change or writing down why the
+      # edit was legitimate. A gate that is red and honestly red is worth more than
+      # a gate that is green and wrong.
       - name: Assert the baseline was not modified by this workflow (read-only to CI)
         run: |
           set -euo pipefail
+
+          # ── Resolve the base ref. Every branch is a real fallback to HEAD^,
+          #    never an empty string — and the fallback is REPORTED as a fallback,
+          #    because a comparison that silently used a base the reader did not
+          #    ask for is indistinguishable from the one they did.
+          #
+          #    An unguarded empty BASE_SHA does not fail: it collapses the argument
+          #    to the literal `...HEAD`, which git resolves as `^HEAD` (the parent),
+          #    so the step compares HEAD^ against HEAD and exits CLEAN on a receipt
+          #    that a PR edited. Measured, in the throwaway repro that produced
+          #    this comment: `git diff --quiet "...HEAD" -- <file>` returned 0 on a
+          #    tree whose receipt had an extra line. That is why BASE_SHA is never
+          #    allowed to be empty.
+          case "${GITHUB_EVENT_NAME:-}" in
+            pull_request)
+              BASE_SHA="${{ github.event.pull_request.base.sha }}"
+              BASE_SOURCE="github.event.pull_request.base.sha"
+              ;;
+            push)
+              BASE_SHA="${{ github.event.before }}"
+              BASE_SOURCE="github.event.before"
+              ;;
+            *)
+              BASE_SHA=""
+              BASE_SOURCE="HEAD^"
+              ;;
+          esac
+
+          if [ "${BASE_SHA}" = "0000000000000000000000000000000000000000" ]; then
+            # A push that CREATES a ref reports an all-zero `before`: there was no
+            # previous commit to push over. Comparing against it is meaningless, so
+            # the one preceding commit stands in — same fallback as workflow_dispatch.
+            BASE_SHA=""
+            BASE_SOURCE="HEAD^ (github.event.before was all zeroes: this push created the ref)"
+          fi
+
+          if [ -z "${BASE_SHA}" ]; then
+            if git rev-parse --verify --quiet 'HEAD^' >/dev/null; then
+              BASE_SHA="$(git rev-parse --verify 'HEAD^')"
+              case "${BASE_SOURCE}" in
+                "github.event."*)
+                  # The event named a base field and it was empty. That is worth a
+                  # line of its own: it means the payload did not carry what the
+                  # step expected, and the comparison below is standing in for it.
+                  BASE_SOURCE="${BASE_SOURCE} was empty — FELL BACK to HEAD^"
+                  ;;
+              esac
+            else
+              # THE VERY FIRST COMMIT of a repository has no parent, and the empty
+              # TREE is the only base that means "everything this repository
+              # contains". It cannot be used with the symmetric `A...B` form,
+              # though: git requires a COMMIT on both sides of `...` and dies with
+              # "is a tree, not a commit". Measured here before this comment was
+              # written — the failure is an exit 128 from git, and because the check
+              # below reads any non-zero as "dirty", a git error would otherwise be
+              # reported as a receipt edit, which is a lie in the other direction.
+              # So the RANGE is built as a variable and this branch sets it to the
+              # two-argument form, which accepts a tree and means the same thing:
+              # the empty tree against the committed HEAD tree.
+              BASE_SHA="$(git hash-object -t tree /dev/null)"
+              BASE_SOURCE="the empty tree (HEAD has no parent: this is the first commit)"
+              DIFF_RANGE="${BASE_SHA} HEAD"
+            fi
+          fi
+
+          if [ -z "${BASE_SHA}" ]; then
+            echo "FATAL — no base ref could be resolved for ${GITHUB_EVENT_NAME:-unknown}."
+            echo "        This step refuses to compare against an empty ref, because an empty"
+            echo "        BASE_SHA becomes 'git diff --quiet \"...HEAD\"' — git resolves that as"
+            echo "        ^HEAD and reports clean on a receipt that was edited. That is the exact"
+            echo "        defect this step was rewritten to remove, so it will not be"
+            echo "        reintroduced by defaulting: report it instead."
+            exit 1
+          fi
+
+          # Three-dot for a commit base ("what this change introduced" = merge-base
+          # to HEAD), two-argument for the empty-tree base. Built in ONE place so
+          # the diff and the printed diff can never disagree about which form ran.
+          if [ -z "${DIFF_RANGE:-}" ]; then
+            DIFF_RANGE="${BASE_SHA}...HEAD"
+          fi
+
+          if ! git rev-parse --verify --quiet "${BASE_SHA}^{commit}" >/dev/null \
+            && ! git rev-parse --verify --quiet "${BASE_SHA}^{tree}" >/dev/null; then
+            echo "FATAL — the resolved base ref ${BASE_SHA} (from ${BASE_SOURCE}) is not in this"
+            echo "        checkout's object set, so the receipt check would compare against nothing."
+            echo "        This job checks out with fetch-depth: 0; if the base is a commit the fetch did"
+            echo "        not reach, the fetch-depth setting above is the thing to fix."
+            exit 1
+          fi
+
+          # Both endpoints of the range are checked to be real objects BEFORE the
+          # comparison, because a git error inside `git diff` exits non-zero and this
+          # step reads non-zero as "the receipt changed" — a git error would then be
+          # reported as a receipt edit, which is a lie in the other direction.
+          for endpoint in $(printf '%s' "${DIFF_RANGE}" | tr ' ' '\n' | grep -v '\.\.\.' | sort -u); do
+            if ! git cat-file -e "${endpoint}^{commit}" 2>/dev/null \
+              && ! git cat-file -e "${endpoint}^{tree}" 2>/dev/null; then
+              echo "FATAL — '${endpoint}' (from the diff range '${DIFF_RANGE}') is not a commit or a"
+              echo "        tree in this checkout, so git would error rather than answer, and this"
+              echo "        step reads a git error as 'the receipt changed'. Refusing to guess."
+              exit 1
+            fi
+          done
+
+          echo "credential-guard: base ref ${BASE_SHA} (from ${BASE_SOURCE}), diff range '${DIFF_RANGE}'"
+
+          # ── (1) Did THIS job modify the file? worktree vs index. ───────────────
           if ! git diff --quiet -- .credential-guard-baseline; then
             echo "FATAL — .credential-guard-baseline is MODIFIED in the working tree."
             echo "        That file is a RECEIPT for this repository's own un-purged SEC-1 exposure, and"
@@ -401,7 +565,27 @@ jobs:
             git diff -- .credential-guard-baseline | sed -n '1,40p'
             exit 1
           fi
-          echo "credential-guard: .credential-guard-baseline unmodified — the receipt is intact."
+
+          # ── (2) Did the change UNDER REVIEW modify the file? base vs HEAD. ─────
+          # This is the comparison the bare form could not make: a PR that appends
+          # a receipt leaves the index and the worktree identical, so check (1)
+          # passes while the thing it exists to prevent has happened.
+          if ! git diff --quiet ${DIFF_RANGE} -- .credential-guard-baseline; then
+            echo "FATAL — .credential-guard-baseline is MODIFIED by the change under review"
+            echo "        (base ${DIFF_RANGE}). The receipt is a list of blob SHAs and paths, so"
+            echo "        'we receipted a finding' and 'we hid one' are the same line of diff — this"
+            echo "        is the one edit in this repository a reviewer cannot catch by reading it."
+            echo "        The correct outcomes are to revert the file, or to write down in"
+            echo "        docs/decisions.md why the edit is a genuine finding and not a suppression."
+            echo "        Do NOT resolve this by adding '|| true', by adding --no-index, or by"
+            echo "        deleting this comparison: each of those makes the step green while it still"
+            echo "        prints 'the receipt is intact', which is the lie this step was rewritten"
+            echo "        to stop telling."
+            git diff ${DIFF_RANGE} -- .credential-guard-baseline | sed -n '1,40p'
+            exit 1
+          fi
+
+          echo "credential-guard: .credential-guard-baseline unmodified by this job and by this change — the receipt is intact."
 
   # ───────────────────────────────────────────────────────────────────────────
   # public-surface — the private/public split gate (D-035)
