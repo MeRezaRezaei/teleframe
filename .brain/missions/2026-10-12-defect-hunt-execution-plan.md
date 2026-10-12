@@ -84,3 +84,46 @@ agent's**.
 The tree is **already dirty from other lanes** before this wave began, so pre-existing failures
 are real and each agent is required to attribute a failure to itself or to another lane with
 evidence rather than guessing.
+---
+
+## Phase 2 decision record — the transaction boundary
+
+**Decision (mine, recorded not asked): `UpdateStored` implements
+`ShouldDispatchAfterCommit`, paired with a catch at `RoutingEventGateway::emit()`.**
+
+The alternatives were per-listener `ShouldHandleEventsAfterCommit` (three edits that
+can drift apart) and moving `emit()` out of the closure (three files, and
+`MirrorUpdateIngester`'s `emitted` return becomes an outright lie). The event-level
+interface is one file, one interface, and all three listeners at once.
+
+**The one objection did not survive inspection.** `UpdateStored.php:13` declares
+"Plain DTO by design (Phase 0): no framework traits" — but line 7 already imports
+`Illuminate\Database\Eloquent\Model`, and `RoutingEventGateway` takes a NULLABLE
+dispatcher, so a plain-PHP host genuinely exists and the rule was already not
+literally true. The rule is being **rewritten to state the new contract honestly**,
+not deleted — a comment that contradicts the code is worse than no comment.
+
+**Why the catch becomes safe only now, and why the order is load-bearing.** Once the
+event defers, EVERY call site dispatches post-commit: `UpdateIngestor.php:443-446`
+and `:475` already dispatch after `DB::transaction()` returns. So a listener throwing
+at `emit()` can no longer roll anything back — the exception only escapes into
+`IngestConsumer`, which strikes the entry and redelivers work that is already
+committed. **That converts a lost-write bug into a duplicate-side-effect bug**, which
+is why the catch ships in the SAME change as the deferral, not after it.
+
+`UpdateDispatcher.php:167-171` already dead-letters before rethrowing, and its own
+comment says "Still rethrows — the seam is a tag, not a swallow." The dead-letter half
+exists; only the swallow was missing.
+
+**Open question flagged, not papered over:** `MirrorUpdateIngester.php:89-91` returns
+`true` when the dispatch happened, and `MirrorUpdateIngesterTest.php:191` asserts it.
+That contract may become dishonest. It is NOT being changed in this phase — recorded
+here so the next session inherits the doubt rather than the assertion.
+
+**The test that is missing and is the real prize:** nothing anywhere exercises
+after-commit deferral. All three listener suites construct the listener and call
+`__invoke` directly, so they never pass through the dispatcher — which is precisely
+why this shipped green. The new test dispatches through a REAL dispatcher inside a
+REAL transaction and carries a NEGATIVE CONTROL: without the interface, the listener
+must be observed seeing `transactionLevel() == 1`. A gate never seen to go red is not
+known to work.
