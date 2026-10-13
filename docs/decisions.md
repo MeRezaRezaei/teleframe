@@ -310,3 +310,143 @@ construction**. They must migrate in the same slice.
 only that handlers receive an id and the producer may keep publishing payloads for the mirror's own
 benefit, then this inversion is more than asked — and the answer is that a payload on the bus and
 a DB-first flow are mutually exclusive, because the row must exist before anything references it.
+
+---
+
+## D-040 — `UpdateIngestor` is the producer path's truth writer; the mirror seam is retired from the bus path only
+
+**Date:** 2026-10-13 · **Stage:** S1 Phase 0 design · **Precondition:** D-039
+
+**The measurement that forced it.** The plan assumed the ingest to move upstream was
+`IngestConsumer::handleEntry:549` → `$this->client->ingest(...)`. **That is the BC fallback, not the
+shipped production path.**
+
+- `TeleframeServiceProvider.php:362` binds `DaemonCommand::MIRROR_INGESTER_KEY` **unconditionally in
+  every Laravel host**; `DaemonCommand.php:301` and `:970` both read it, so `$this->mirrorIngester`
+  is **non-null in production**.
+- `IngestConsumer.php:520` therefore takes the mirror branch and `:549` is reached **only when the
+  mirror seam is unbound**.
+- The mirror branch **writes no `tf_updates` row at all**. The repo's own gate proves it:
+  `tests/Ingest/MirrorAndBackfillAvoidTheUpdateKeyspaceTest.php:12-50` — *"MEASURED against real
+  SQLite with the shipped migrations: neither call site reaches `UpdateIngestor` at all"* — and
+  `:44-49` — the catalog declares `tf_updates` but *"a seq-less update payload carries neither
+  column, so the row cannot cover its primary key and the writer SKIPS it."*
+
+**Consequence.** In a default install there is **no committed row carrying
+`(account_id, seq, position)` to publish**. D-039's design object does not exist on the live path.
+Any blueprint that moves `:549` to the producer and leaves the mirror where it is yields a producer
+that ingests nothing publishable and a bus that cannot go id-only.
+
+**Decision.** `UpdateIngestor` becomes the daemon's truth writer. The `mirrorIngester` seam is
+retired from the **bus path only** — it still serves backfill and RPC-response paths
+(`MirrorIngesterFactory.php:217-300`), so the provider binding stays.
+
+**Rejected.** Teaching `MirrorFactWriter` to accept an injected `(seq, position)` — larger change
+into a class whose *refusing to invent a key* is a pinned, deliberate property. Running both
+writers in one transaction — double-writes into the same tables, which is the contamination the
+migration exists to prevent.
+
+**What would make this wrong.** A live account showing fact rows the mirror produced that
+`UpdateIngestor` does not. **That is a live measurement, not a test** — and it is the reason Step 0
+is called out below as the highest-risk item rather than a formality.
+
+## D-041 — the producer mints its own frame: `producer:<accountId>:<fromPts>:<ordinal>`
+
+**Date:** 2026-10-13 · **Precondition:** D-039, D-040
+
+**The problem.** `UpdateIngestor::withinFrame()` (`UpdateIngestor.php:398-407`) is fed the **Redis
+stream entry id** (`IngestConsumer.php:547`), and `frameKey()` (`:1259-1279`) hashes that frame into
+a negative `seq`. Under the inversion **no entry id exists when the key must be derived**, so the
+producer must mint its own frame — which re-opens the idempotency property D-039 was chosen to
+protect.
+
+**Decision.** Mint `producer:<accountId>:<fromPts>:<ordinal>`, threaded from `fetchUserDifference`
+(`UpdatePollerService.php:462`) → `streamUserPayload` (`:571`) → `processUpdate` (`:716`).
+
+**Why it is safe.** It is **deterministic across a crash-restart** because the cursor
+`{pts,date,qts,seq}` is persisted only after `run()` ends (`AccountWorker.php:127`, `:137`). A crash
+mid-window re-fetches the same window from the same `pts`, Telegram returns the same vector in the
+same order, so the same ordinals re-derive the same frames and **upsert rather than append**. It
+also preserves D-039's "two byte-identical payloads are two rows", which `contentIdentity()`
+(`UpdateIngestor.php:1089`) would fold away.
+
+**Rejected.** The Redis entry id — it does not exist yet. `contentIdentity()` — D-039 already
+rejected it at `:280-283`.
+
+**What would make this wrong.** Duplicate `tf_updates` rows for one Telegram update across a
+`differenceTooLong` → `getDifference` re-dial (`UpdatePollerService.php:526-548`), which mints a
+second frame from a different `fromPts`. That is **over-recording, not loss** — the recoverable
+direction, matching `UpdateDispatcher.php:462-465` (*"Over-forwarding is the recoverable
+direction"*). If a live measurement shows the duplicates, the producer must fall back to
+`contentIdentity()`.
+
+**State this in the implementing change:** the published `seq` is a **hashed negative number**, not
+Telegram's `seq` (`frameKey` `:1266`). **No consumer may read it as a Telegram sequence number.**
+
+## D-042 — the v2 entry carries `constructor` even when no row was stored
+
+**Date:** 2026-10-13 · **Precondition:** D-039, D-040
+
+**Entry shape:** `{v, account_id, seq, position, constructor, ts}`.
+
+**The edge case this exists for.** Some ctors store **nothing at all** — `RPC_RESULT_CTORS`
+(`UpdateIngestor.php:704-709`) and ctors with no curated surface (`:719-724`). They still need
+routing to work, because `IngestConsumer.php:493` routes today by
+`RouteTable::matchIn()` which reads `$update['_']`. The constructor **is** what
+`RouteTable::matchIn()` actually reads (`RouteTable.php:72-83`) and **is** stored verbatim on the
+row (`2026_09_14_200030:41`).
+
+**Decision.** The producer mints and publishes `constructor` even when it stored nothing, with
+`seq`/`position` as `-1/-1` sentinels. Without this, a routed `updates.*` container is silently
+lost — a regression against `IngestConsumer.php:493`.
+
+**Rejected.** Routing via a DB read per entry — cost on the hot path, and
+`IngestConsumer.php:301-303` already proves the snapshot discipline.
+
+**What would make this wrong.** A non-storing ctor that a host had routed stops being routed.
+
+## D-043 — the dead-letter entry does NOT retain the payload
+
+**Date:** 2026-10-13 · **Precondition:** D-039
+
+A v2 DL entry carries identity and no payload. **Replay is therefore a re-notification, not a
+re-ingest** — the row is already committed, which is the entire point of the inversion. It is fully
+meaningful: the entry is re-routed and re-fans into the handler pipeline.
+
+`OpsReadModel.php:200-206` reads only `reason`/`error`/`account_id`/`ts`, so the ops page keeps
+working. `deadLetter()` (`:645-659`) gains a `reason` tag naming the **composite key**, so a DL entry
+is traceable to its row by query.
+
+**Rejected.** Retain the payload — that is the inversion being undone; the payload would live on
+Redis as the system of record again.
+
+**What would make this wrong, and it is a real cost.** An operator investigating a bad update can no
+longer reconstruct its bytes from the DL, because today an undecodable payload is preserved
+byte-for-byte for forensics (`IngestConsumer.php:479-489`) and `retryable()` (`:637`) exists precisely
+to test it. **Under v2 there is nothing to preserve and `retryable()` becomes a shape check.** Name
+this reduction in forensic power in the PR; do not let it be discovered later.
+
+## D-044 — `AccountUpdateStream`'s reader returns a committed key, not a decoded array
+
+**Date:** 2026-10-13 · **Precondition:** D-039
+
+Its reader is typed `Closure(): (array<string,mixed>|null)` (`AccountUpdateStream.php:21`, `:41`) and
+the array is handed straight into `new RelayMessage(INBOUND, 'update', $payload, raw: null)` at
+`:100-105`. **Verified unwired** — `grep -rn "AccountUpdateStream" src/` returns only its own
+definition and two docblock references; every construction is in tests. So it is safe today and a
+**silent breaker the moment someone wires it**.
+
+**Decision.** The reader returns the identity of a committed row. `next()` resolves it to a payload
+**by whatever means the caller wires** — the ctor gains one optional `Closure(array $key): ?Model $hydrate`.
+The relay consumes the identity row, not the payload. A host needing payload fields waits for
+**S2's horizontal relations**, which is the honest answer: `tf_updates` stores **zero JSON**
+(`2026_09_14_200030:16-18` — *"Optional flag-gated fields become 1:1 child tables (zero nullable,
+zero JSON)"*), so the raw array is not reconstructible from the row.
+
+**Note the tell.** `raw:` is already `null` today (`:104`), which is the evidence the class was
+designed for a non-payload leg.
+
+**What would make this wrong.** A wired relay genuinely needs fields only the raw payload carries.
+Then this slice must decide between (a) the relay consumes decomposed facts — S2, which does not
+exist yet — and (b) a payload-retention store. **The type change is still correct either way**: it
+turns a silent empty relay into a loud error at the host's seam, which is the whole point.

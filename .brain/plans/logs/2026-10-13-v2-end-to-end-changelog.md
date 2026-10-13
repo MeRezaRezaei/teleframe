@@ -97,3 +97,52 @@ The id decision and its three falsifiers are recorded in `docs/decisions.md` **D
 section of the plan is corrected in place. Recorded here so the miss is visible rather than quietly
 patched — and because it is the second time in this cycle that a measurement upstream overturned a
 plan written from a static reading (the first was the graph's commit-SHA stamp).
+
+---
+
+## ADDENDUM 2 — the design lane found a THIRD flaw in S1, and it is the worst one
+
+The second Phase-0 lane was asked to design the producer-path refactor. It came back with a
+blueprint **and** with a blocker that invalidates the slice a second time:
+
+> `TeleframeServiceProvider.php:362` binds `DaemonCommand::MIRROR_INGESTER_KEY` **unconditionally in
+> every Laravel host**. `DaemonCommand.php:301` and `:970` read it, so `IngestConsumer.php:520`
+> takes the mirror branch and `:549` is reached **only when the mirror seam is unbound**. The mirror
+> branch **writes no `tf_updates` row at all** — proven by the repo's own
+> `tests/Ingest/MirrorAndBackfillAvoidTheUpdateKeyspaceTest.php:12-50`: *"neither call site reaches
+> `UpdateIngestor` at all"*.
+
+So in a default install **there is no committed row to publish an id for**. D-039's design object —
+the thing the whole inversion hangs on — does not exist on the live path. The plan assumed
+`IngestConsumer:549` was production; it is the BC fallback.
+
+S1 is therefore **three changes, not one**: make the producer write rows (step 0), then invert
+(steps 1-2), then migrate the consumer (steps 3-4). Steps 2+3+4+6 are **one release** — landing
+part of it publishes entries no consumer can process, which is worse than not starting.
+
+Five decisions came out of it and are now in `docs/decisions.md` **D-040 … D-044**:
+
+- **D-040** `UpdateIngestor` becomes the daemon's truth writer; the mirror seam is retired from the
+  bus path **only** — it still serves backfill and RPC-response paths. *Falsifier: a live account
+  showing fact rows the mirror produced and `UpdateIngestor` does not — a live measurement, not a
+  test, which is why step 0 is flagged as the highest-risk item.*
+- **D-041** the producer mints `producer:<accountId>:<fromPts>:<ordinal>`, because the frame identity
+  was the **Redis entry id** and under the inversion no entry exists when the key must be derived.
+- **D-042** the entry carries `constructor` **even when no row was stored** (`RPC_RESULT_CTORS` and
+  no-surface ctors store nothing) with `-1/-1` sentinels — without this a routed `updates.*`
+  container is silently lost.
+- **D-043** the dead-letter entry does **not** retain the payload; replay becomes a re-notification,
+  not a re-ingest. **This is a real, deliberate loss of forensic bytes** and is named as such.
+- **D-044** `AccountUpdateStream` returns a committed key. Safe today (never wired in `src/`), a
+  silent breaker the moment someone wires it.
+
+**And the one way the ordering proof can be green and prove nothing**, which is the finding I would
+most want a future session to keep: `tests/Ingest/IngestTestCase.php:17-24` uses `sqlite :memory:`,
+where a **second connection is a different database**. The ordering test proves commit-visibility by
+querying from an independent connection — on `:memory:` that connection sees an empty database, the
+assertion passes, and nothing is proven. It must run on a file-backed SQLite or on PG/MySQL.
+
+**Three corrections to one slice, in one turn, all caught before a line of code was written** — by
+measurement, not review. That is the argument for measuring the blast radius before touching the
+wires, and it is now the third time this cycle (after the graph's commit-SHA stamp and the payload→id
+swap) that a plan written from a static reading was wrong.
