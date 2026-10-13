@@ -6,6 +6,7 @@ namespace MeRezaRezaei\Teleframe\Tests\Console;
 
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\Artisan;
+use MeRezaRezaei\Teleframe\Backup\BackupRunner;
 use MeRezaRezaei\Teleframe\Backup\VaultInterface;
 use MeRezaRezaei\Teleframe\Laravel\Console\BackfillCommand;
 use MeRezaRezaei\Teleframe\Laravel\Console\BackupCommand;
@@ -198,6 +199,138 @@ final class BackupCommandTest extends TestCase
         $this->artisan('teleframe:backup', ['action' => 'status'])
             ->expectsOutput('status set=default: no manifest yet (run first)')
             ->assertExitCode(1);
+    }
+
+    /**
+     * DEFECT-1: `run` on a set that collects ZERO files used to exit 0 and
+     * write a manifest anyway, which is what made `status` green forever.
+     *
+     * The command's own docblock promises the opposite ("A backup that
+     * captures no files is not a backup, so this refuses rather than
+     * reporting success"), so this is a test of documented behaviour that the
+     * code did not implement.
+     *
+     * Two collection shapes are covered because they fail differently in the
+     * wild and both land on the same empty collectFiles() result: an existing
+     * but EMPTY directory, and a populated directory whose every file is
+     * swallowed by `excludes` (the misconfigured-exclude case, which looks
+     * configured and is the likelier accident).
+     *
+     * The second half is the part that makes this falsifiable: after the
+     * refusal, `status` must STILL report no manifest. A guard that fired
+     * after the manifest write would exit non-zero and still leave the fresh
+     * `generation` + `created` behind — green forever, the original defect
+     * wearing a non-zero exit code.
+     */
+    public function test_run_refuses_a_set_that_collects_no_files(): void
+    {
+        $empty = sys_get_temp_dir().'/p4-cli-empty-'.uniqid();
+        mkdir($empty, 0777, true);
+
+        $this->app['config']->set('teleframe.backup.sets.emptydir', ['paths' => [$empty], 'excludes' => []]);
+        $this->app['config']->set('teleframe.backup.sets.allexcluded', ['paths' => [$this->source], 'excludes' => ['.txt']]);
+
+        foreach (['emptydir', 'allexcluded'] as $set) {
+            $this->artisan('teleframe:backup', [
+                'action' => 'run',
+                '--set' => $set,
+                '--passphrase-file' => $this->passphraseFile(),
+            ])
+                ->expectsOutputToContain('collected NO FILES')
+                ->assertExitCode(1);
+        }
+
+        // No manifest was written by either refusal — `status` still says the
+        // set has never run, so `generation` was NOT advanced and nothing
+        // reset the staleness clock.
+        foreach (['emptydir', 'allexcluded'] as $set) {
+            $this->artisan('teleframe:backup', ['action' => 'status', '--set' => $set])
+                ->expectsOutputToContain('no manifest yet (run first)')
+                ->assertExitCode(1);
+        }
+
+        @rmdir($empty);
+    }
+
+    /**
+     * The refusal is surfaced by the command as an operator-readable error
+     * and a non-zero exit, so a cron entry notices. The exact message content
+     * (full paths, excludes) is asserted on the runner in the test below,
+     * where no console decoration can blur it.
+     */
+    public function test_the_empty_collection_refusal_reports_the_set_and_the_excludes(): void
+    {
+        $empty = sys_get_temp_dir().'/p4-cli-empty2-'.uniqid();
+        mkdir($empty.'/sub', 0777, true);
+        file_put_contents($empty.'/sub/keep.log', 'excluded anyway');
+
+        $this->app['config']->set('teleframe.backup.sets.named', ['paths' => [$empty], 'excludes' => ['.log']]);
+
+        $this->artisan('teleframe:backup', [
+            'action' => 'run',
+            '--set' => 'named',
+            '--passphrase-file' => $this->passphraseFile(),
+        ])
+            ->expectsOutputToContain('collected NO FILES')
+            ->assertExitCode(1);
+
+        @unlink($empty.'/sub/keep.log');
+        @rmdir($empty.'/sub');
+        @rmdir($empty);
+    }
+
+    /**
+     * DEFECT-1, at the seam the guard actually lives on — and the exact
+     * message content.
+     *
+     * `BackupRunner::run()` is public static API with callers other than this
+     * command (tests call it directly; any future scheduler will too), so a
+     * guard living only in BackupCommand would protect exactly one caller.
+     * This calls the runner DIRECTLY — bypassing the command entirely — and
+     * asserts it still refuses, still writes no manifest, and still names the
+     * operator's own `paths` and `excludes` back to them.
+     *
+     * The exact-string assertions live HERE rather than on the command test
+     * because the console decorates and re-wraps long error lines at the
+     * terminal width; asserting a full absolute path against decorated output
+     * would be testing the renderer, not the guard. Here the message is the
+     * exception's own, undecorated and exact.
+     */
+    public function test_the_runner_itself_refuses_an_empty_collection_and_names_its_config(): void
+    {
+        $empty = sys_get_temp_dir().'/p4-cli-empty3-'.uniqid();
+        mkdir($empty.'/sub', 0777, true);
+        file_put_contents($empty.'/sub/keep.log', 'excluded anyway');
+
+        $vault = $this->app->make(BackupCommand::VAULT_FACTORY_KEY)('direct');
+
+        try {
+            BackupRunner::run(
+                ['paths' => [$empty], 'excludes' => ['.log'], 'set' => 'direct'],
+                $vault,
+                'correct horse',
+            );
+            self::fail('expected BackupRunner::run() to refuse a zero-file collection');
+        } catch (RuntimeException $e) {
+            $message = $e->getMessage();
+
+            self::assertStringContainsString('backup set "direct" collected NO FILES', $message);
+            // The operator's own configuration, named back — a 3am cron failure
+            // must say WHICH set, WHICH paths and WHICH excludes produced
+            // nothing, not a bare "no files".
+            self::assertStringContainsString($empty, $message);
+            self::assertStringContainsString('.log', $message);
+            // And it states the documented promise the code now actually keeps.
+            self::assertStringContainsString(
+                'A backup that captures no files is not a backup, so this refuses rather than reporting success',
+                $message,
+            );
+        }
+
+        // Nothing reached the vault: no manifest means no green status.
+        self::assertNull($vault->getLatestManifest());
+
+        @rmdir($empty);
     }
 
     public function test_unknown_action_fails_loud(): void

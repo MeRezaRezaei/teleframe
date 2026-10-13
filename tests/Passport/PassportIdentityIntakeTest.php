@@ -785,7 +785,10 @@ final class PassportIdentityIntakeTest extends TestCase
                 'enabled' => true,
                 'private_key_path' => $this->pemFile,
                 'account_id' => 7,
-                'allowed_types' => PassportPayloadTypes::ALL,
+                // Claims included: this suite drives field-mode identity, which
+                // resolves FROM a verified email/phone claim, so a host that
+                // excluded those types would (correctly) refuse its own fixture.
+                'allowed_types' => PassportPayloadTypes::ALL_WITH_CLAIMS,
                 'user_lookup' => 'field',
                 'require_verified' => true,
             ], $config)),
@@ -816,7 +819,9 @@ final class PassportIdentityIntakeTest extends TestCase
             'anonymous_login' => true,
             'private_key_path' => $this->pemFile,
             'account_id' => 7,
-            'allowed_types' => PassportPayloadTypes::ALL,
+            // The anonymous chain resolves its identity field from the §6
+            // claim, so the host's policy has to permit that claim type.
+            'allowed_types' => PassportPayloadTypes::ALL_WITH_CLAIMS,
         ];
 
         // Passport is a BOT API feature, so the chain REFUSES a host that has
@@ -884,6 +889,38 @@ final class PassportPayloadTypes
         'rental_agreement',
         'passport_registration',
         'temporary_registration',
+    ];
+
+    /**
+     * `ALL` PLUS the two §6 claim types.
+     *
+     * NEEDED because `PassportValueValidator` now gates the claim channel on
+     * the host's allow-list, exactly as it always gated the `secure_data`
+     * types. A service fixture whose `allowed_types` omits `email` while its
+     * payload carries a verified email claim is — correctly — refused: the
+     * host configured a policy that excludes the very type the login resolves
+     * an identity from.
+     *
+     * `ALL` itself is left as the DOCUMENT list, because it is asserted
+     * verbatim as `fieldsVerified` by the document-only response test, and a
+     * document-only payload carries no claim. The two constants now say what
+     * they mean: "every §5 type" and "every type this host will accept,
+     * claims included".
+     */
+    public const ALL_WITH_CLAIMS = [
+        'personal_details',
+        'passport',
+        'internal_passport',
+        'driver_license',
+        'identity_card',
+        'address',
+        'utility_bill',
+        'bank_statement',
+        'rental_agreement',
+        'passport_registration',
+        'temporary_registration',
+        'email',
+        'phone',
     ];
 }
 

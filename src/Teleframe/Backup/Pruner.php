@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Backup;
 
+use RuntimeException;
 use Throwable;
 
 /**
@@ -55,6 +56,27 @@ final class Pruner
     private const CHUNK_HASH_LENGTH = 64;
 
     private const HEX_DIGITS = '0123456789abcdef';
+
+    /**
+     * Clock trigger for the lock refresh during a prune walk.
+     *
+     * A prune that walks a large channel deletes one document per API round
+     * trip, so the walk itself can run for hours — the same argument the
+     * runner's own LOCK_REFRESH_DIVISOR makes for a long backup. Two hours is
+     * the same fraction of the runner's 6 h TTL that the runner uses for
+     * itself, which leaves room for the refresh to be missed twice before the
+     * lock can actually lapse.
+     */
+    private const LOCK_REFRESH_SECONDS = 7200;
+
+    /**
+     * Entry-count trigger for the same refresh: a walk over a large inventory
+     * can touch thousands of entries well inside the clock trigger, and a
+     * prune that deletes hundreds of documents is exactly the run where a
+     * lapsed lock does damage. Cheap — one extra Redis round trip per 100
+     * entries.
+     */
+    private const LOCK_REFRESH_EVERY_ENTRIES = 100;
 
     /**
      * How many generations a retention keep-set spans when the caller
@@ -199,6 +221,17 @@ final class Pruner
             return ['stats' => ['scanned' => 0, 'pruned' => 0], 'lock' => $verdict, 'doomed' => []];
         }
 
+        // The refresh cadence is PRUNER-LOCAL, and deliberately so. The runner's
+        // TTL and refresh interval are private to BackupRunner, and restating
+        // them here would be a second copy of a security constant that can
+        // drift. The TTL that is actually APPLIED to the key is never ours to
+        // choose: it comes from BackupRunner::refreshSetLock(), which is the
+        // same compare-and-extend script the runner uses. Only WHEN we call it
+        // is local, and both triggers below sit far inside the runner's 6 h TTL.
+        $lockToken = $lock['acquired'] ? (string) $lock['token'] : null;
+        $refreshDueAt = time() + self::LOCK_REFRESH_SECONDS;
+        $entriesSinceRefresh = 0;
+
         try {
             $keep = self::keepSetFor($vault, $keepHashes);
 
@@ -211,6 +244,26 @@ final class Pruner
             $doomed = [];
             foreach ($inventory as $entry) {
                 $scanned++;
+
+                // THE MISSING HEARTBEAT. This prune holds the SAME per-set lock
+                // the runner holds for a whole backup, and that lock is the only
+                // thing stopping a concurrent backup's freshly uploaded chunks —
+                // which are in no published manifest, so not in this prune's
+                // keep-set — from being deleted below. Without a refresh the lock
+                // simply expires part-way through a long walk and the protection
+                // evaporates SILENTLY, mid-deletion. Bounded by two triggers: the
+                // clock (a slow walk where each entry is an API round trip) and
+                // the entry count (a fast walk that finishes long before the
+                // clock is due but still touches the lock repeatedly).
+                if ($lockToken !== null) {
+                    $entriesSinceRefresh++;
+                    if (time() >= $refreshDueAt || $entriesSinceRefresh >= self::LOCK_REFRESH_EVERY_ENTRIES) {
+                        self::refreshLockOrAbort($setId, $lockToken);
+                        $refreshDueAt = time() + self::LOCK_REFRESH_SECONDS;
+                        $entriesSinceRefresh = 0;
+                    }
+                }
+
                 $name = $entry['name'] ?? null;
 
                 if (! is_string($name) || ! self::isChunkName($name) || isset($keep[$name])) {
@@ -273,6 +326,40 @@ final class Pruner
         }
 
         return $keep;
+    }
+
+    /**
+     * The heartbeat's decision, mirroring BackupRunner's own pattern: a
+     * proven-lost lock ABORTS the prune, anything else lets it continue.
+     *
+     * WHY ABORT AND NOT WARN. The lock is the only thing separating this
+     * prune's deletes from a concurrent backup's in-flight chunks, and those
+     * chunks are in no published manifest — so they are in no keep-set. Once
+     * the lock is demonstrably gone, a second holder may exist, and the
+     * protection this prune was performing no longer holds. Carrying on would
+     * delete chunks a running backup is about to reference.
+     *
+     * A Redis BLIP does not abort: refreshSetLock() reports it as
+     * `unavailable` rather than `lost` precisely because a failed round trip
+     * is not proof of a lost lock, and the TTL remains the backstop. The
+     * abort fires only on an explicit `lost`.
+     *
+     * @throws RuntimeException when the lock is demonstrably gone
+     */
+    private static function refreshLockOrAbort(string $setId, string $token): void
+    {
+        $refresh = BackupRunner::refreshSetLock($setId, $token);
+
+        if (! $refresh['lost']) {
+            return;
+        }
+
+        throw new RuntimeException(sprintf(
+            'backup set "%s" LOST its lock during prune (the lock expired and was re-acquired, or was released by another process): '
+            .'aborting rather than continuing unlocked. A backup may be in flight, and its not-yet-published chunks are in no '
+            .'manifest, so this prune cannot see them as live and would delete them. Re-run the prune once the set is quiet.',
+            $setId,
+        ));
     }
 
     /**

@@ -250,7 +250,49 @@ LUA;
             $skipped = 0;
             $bytes = 0;
 
-            foreach (self::collectFiles($paths, $excludes) as $absolute => $relative) {
+            // A backup that captures no files is NOT a backup. collectFiles()
+            // returns [] for an existing-but-empty directory, and for a
+            // `paths` list whose every file is swallowed by `excludes` — and
+            // it does so WITHOUT throwing, so the run used to walk an empty
+            // loop, write a manifest carrying generation = nextGeneration()
+            // and created = now, and report SUCCESS. `status` then measured
+            // that fresh timestamp against max_age_hours, saw age 0, and
+            // stayed green FOREVER: an empty backup is indistinguishable from
+            // a working one to every consumer of the vault.
+            //
+            // The guard lives HERE, not in the CLI, and that is not a
+            // style preference. `collectFiles()` is PRIVATE and the count is
+            // observable nowhere else: a caller outside this class cannot ask
+            // "what did you collect?" without re-walking the filesystem
+            // itself, and a second walk would be a second implementation of
+            // the exclude semantics that can silently drift from this one.
+            // Anything that can call run() — the console command today, and
+            // any future scheduler — therefore goes through this check, while
+            // a guard bolted onto BackupCommand would protect exactly one
+            // caller and be invisible to the next.
+            //
+            // It must fire BEFORE the manifest write below: a manifest is
+            // what `status`, `verify` and `prune` read, so refusing after the
+            // write would still advance `generation` and still leave the
+            // green timestamp the defect is about.
+            $collected = self::collectFiles($paths, $excludes);
+
+            if ($collected === []) {
+                throw new RuntimeException(sprintf(
+                    'backup set "%s" collected NO FILES: paths=[%s] excludes=[%s]. Those paths exist and were readable, '
+                    .'but every file under them was excluded (or each path is an empty directory), so this run would have '
+                    .'written a manifest that captures nothing. A backup that captures no files is not a backup, so this '
+                    .'refuses rather than reporting success — no manifest was written and `generation` was not advanced.',
+                    $setId,
+                    implode(', ', $paths),
+                    implode(', ', array_map(
+                        static fn ($exclude): string => is_string($exclude) ? $exclude : gettype($exclude),
+                        $excludes,
+                    )),
+                ));
+            }
+
+            foreach ($collected as $absolute => $relative) {
                 $data = file_get_contents($absolute);
                 if ($data === false) {
                     throw new RuntimeException("unreadable file: {$absolute}");

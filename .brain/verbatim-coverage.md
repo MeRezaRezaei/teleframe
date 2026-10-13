@@ -38,6 +38,8 @@ Maintained per the verbatim-goal-anchoring skill. Sources searched 2026-09-20 du
 | 2026-09-20 | 3 | 38 | done — appends while the day is ongoing (4 sessions incl. codeg storage directive) |
 | 2026-09-22 | 1 | 5 | done — 5 entries across 2 files: singleton-handler constraint; Redis-two recon + company-account vision → Cycle 4 §2d; Laravel-session read-only scoping → Cycle 6; "429 is upstream, always full power" process directive, recorded in .brain/verbatim/2026-09-22-*.md; senior-inspection requirement (inspection-cycle origin) → Cycle I |
 | 2026-09-23 | 1 | 1 | done — fix-wave completion + merge + re-scan (request #3) → Cycle 7 |
+| 2026-10-11 | 2 | 4 | done — see §10. 35 main sessions existed that day; 45 user-role parts; only 4 carried operator words |
+| 2026-10-12 | 3 | 26 | done — see §10. 47 main sessions existed that day; 76 user-role parts; only 26 carried operator words |
 
 ## 2c. 2026-09-20/21 control-layer chain ("sit in the middle") — relay seam
 
@@ -206,3 +208,80 @@ verbatims". Every exclusion therefore stays auditable in
 `.brain/verbatim/.agent-text-review.md`, and the ambiguous cases (a pasted
 document, a bare instruction line) are decided by session structure rather than
 by a string list that rot.
+
+## 10. 2026-10-12 — extraction pass closing the 2026-10-11 / 2026-10-12 gap
+
+**What the gap was.** The cumulative archive and the per-day index both stopped
+at **2026-10-10**. Two working days (2026-10-11, 2026-10-12) of real operator
+speech were never extracted, even though the sessions existed and the source DB
+was reachable. A single curated quote from 2026-10-12 had been captured out of
+band (`2026-10-12-two-repo-git-flow.md`) but was never indexed in either table
+of `verbatim.md`, and no day section existed for it.
+
+**Volume measured, not assumed** (from `~/.local/share/opencode/opencode.db`,
+`session.directory LIKE '%teleframe%'`, `message.data.$.role='user'`,
+`part.data.$.type='text'`):
+
+| Day | main sessions | user-role text parts | operator-word entries stored |
+|---|---|---|---|
+| 2026-10-11 | 35 | 45 | 4 |
+| 2026-10-12 | 47 | 76 | 26 |
+
+The ratio is the point: on these two days the overwhelming majority of
+`role=user` parts are **agent-authored lane briefs** written by the orchestrator,
+not operator speech. Storing raw `role=user` would have made the archive mostly
+dispatch prompts. The §5 ruling already excludes these; this pass applied it
+mechanically.
+
+**Classification actually used** (extractor: `/tmp/vb/extract.py`, read-only, run
+out-of-tree; nothing was added under `src/`):
+
+- Drop a part when, after stripping harness boilerplate, **no operator words
+  remain**. Briefs are free-form prose with no fixed opening, so a prefix list
+  alone was not sufficient — a lane signature set (`⚠️ SHARED TREE`, `YOU OWN`,
+  `Do NOT commit`, `HARD RULES`, `=== YOUR TASK ===`, `delegate_to_agent`, …) is
+  applied anywhere in the body as well. This caught one live brief on 2026-10-12
+  (18:37:48, "Closing the LAST TWO PRODUCTION PATHS…") that began with an
+  ordinary English verb and would have survived a prefix-only rule.
+- **Keep** an `[automatic recovery]` part inline **when the operator appended
+  words to it**, and drop it when it is pure boilerplate. This matches the
+  existing archive convention (10-03 → 10-10 all store the prefix inline).
+- **Keep** pasted skill documentation inline with its trailing ask, per §5
+  ("Pasted skill documentation inside user messages is kept inline"). Three
+  brain-skill pastes on 2026-10-12 carry real asks ("are we done? if not why
+  you stoped?" ×2, "find out and fill the verbatims for teleframe project
+  here") and are stored in full, not stripped to the ask.
+- For the goal-plugin `⚠️ Replacing active goal:` event (2026-10-11 05:29:37),
+  both operator goal texts are kept and only the machine footer
+  ("Start working toward this goal now…" onward) is dropped. No earlier day
+  contained such an event, so this is the first instance and it is recorded here
+  rather than silently normalised.
+
+**Cross-directory check.** Non-dispatch user text also exists on these days under
+`projects/brain`, `projects/pubg-sell.ir`, `/opt/vpn` and `/tmp/ws-exp/*`. Those
+were checked for `teleframe` mentions: every hit was a dispatch prompt for
+another repo, or the brain-skill work itself. **No teleframe-scoped operator text
+was missed by scoping to the `teleframe` directory.**
+
+**PRE-EXISTING DEFECT FOUND, NOT FIXED — dispatch briefs already in the archive.**
+Scanning the existing day files for lane-brief signatures found agent-authored
+briefs already stored as if they were verbatim:
+
+| day file | brief-signature lines |
+|---|---|
+| 2026-10-04-notes.md | 75 |
+| 2026-10-05-notes.md | 54 |
+| 2026-10-02-notes.md | 19 |
+| 2026-09-27-notes.md | 13 |
+| 2026-10-03-notes.md | 10 |
+| 2026-09-24-notes.md | 8 |
+| 2026-10-01 / 2026-09-29 | 4 each |
+| 2026-10-08 / 2026-10-10 | 2 each |
+| 2026-09-25-notes.md | 1 |
+
+Both new day files score **0** on the same scan. The older files were **left
+untouched on purpose**: a correct repair requires re-extracting those days with
+the same classifier (their briefs are interleaved with genuine operator text, so
+a line-level deletion would risk cutting his words), and that is a separate,
+deliberate pass — not something to do silently inside a gap-closing change.
+This is the next verbatim task.

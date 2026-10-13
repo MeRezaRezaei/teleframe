@@ -4816,3 +4816,86 @@ fix pattern already exists and is proven.**
   update` fires on any unique key, so if one is ever catalogued, `upsert()` will
   silently UPDATE the colliding row instead of raising — a detectable error becomes
   a silent wrong write. True today; **unenforced**.
+
+---
+
+## Version One RE-SCORE — 2026-10-12 (7 parallel read-only audit lanes, against current HEAD `077b65ba`)
+
+**Why this round exists.** The scores below replaced the Cycle-25 table (2026-09-27).
+**386 commits** landed since that table was written, so every recorded score and
+several recorded *blockers* were stale — and the ledger itself carried at least
+three claims that current code contradicts. Seven read-only lanes (one per
+capability, plus one ledger-drift lane) re-derived each score from the code
+rather than carrying it forward.
+
+**Definition of done is unchanged:** each of V1.1–V1.6 scored against the code
+by evidence; anything partial says so.
+
+### Current scores
+
+| Capability | Cycle-25 (2026-09-27) | **Current (2026-10-12)** | Δ | Headline reason |
+|---|---|---|---|---|
+| V1.1 Notification / logger core | 96 | **84** | −12 | An attachment never reaches Telegram on the DEFAULT transport: a bare local filesystem path is POSTed as JSON, and the Bot API accepts only `file_id`, an HTTP URL, or `attach://` + multipart. The suite is green only because `FakeBotClient` does `file_get_contents($params['document'])`, which resolves a local path and models a capability the wire does not have. |
+| V1.2 Telegram as permanent backup storage | 88 | **78** | −10 | `Restorer` performs **no content verification** — it decrypts each chunk by its content address and never compares the plaintext to it. Proven by serving chunk 1's legitimate ciphertext at chunk 0's address: restore returned normally with silently-wrong bytes. `Verifier` catches the same substitution; restore is a separate action, never chained to it. |
+| V1.3 Laravel DB auto-dump + hash backup | 90 | **88** | −2 | A zero-file backup exits 0 and writes a manifest, and `status` then returns SUCCESS forever. A zero-byte dump is accepted as success AND touches the watchdog heartbeat — so the one mechanism meant to notice a missing backup is silenced by the failure itself. |
+| V1.4 mtproto-all | 89 | **90** | +1 | The ledger's headline open DECISION is genuinely fixed and wired: `Client::assertEncodable()` now consults `MethodRegistry::unsupportedReason()` (`Client.php:262`) and throws the registry's reason, instead of blaming the package. |
+| V1.5 Telegram Passport | 82 | **74** | −8 | **New security finding, absent from the ledger:** the host's own `allowed_types` policy never gates the CLAIM types. `PassportValueValidator::validate()` iterates only `verifiedSecureDataTypes()`; §6 claim types are merged by a separate `verifiedFieldTypes()` the validator never calls. Proven: an MTProto `securePlainEmail` claim and a Bot API `email`-typed element both pass an allow-list that permits **nothing** — while `personal_details` in the same run is correctly refused. The anonymous chain reads `plainEmail()`/`plainPhone()` and does the user lookup with no type gate at all. |
+| V1.6 Bot/user app framework | 88 | **84** | −4 | **Every recurring scheduled app-call fails on every tick** while the status line reads `armed … recurring every 3600s …; worker: served by this package`. `AppCallSpec` emits `app`/`call` as siblings of `args`; only `args` is read by the publisher, only `args` is encoded as workflow input, and the activity throws on both empty. Survived 386 commits because NO test crossed `installSpec → publisher → SDK client → workflow → activity`. |
+
+### Ledger claims that current code CONTRADICTS (do not carry forward)
+
+1. **V1.4's "IV/`msg_key` rotation has never been audited"** — the ledger cited
+   `src/Core/MTProto/Connection/PacketCodec.php`, which **does not exist there**.
+   The class is at `src/Core/MTProto/Crypto/PacketCodec.php` and **does** implement
+   msg_key derivation, AES key/IV and verification. The claim was a path error.
+2. **V1.3's "`DatabaseDumper` does NOT fork `pg_dump`; the default stays `'null'`,
+   so a package install CANNOT start dumping"** — wrong, and wrong in the package's
+   favour. `PostgresDumper`/`MysqlDumper` really fork the binary via `proc_open`
+   with correct argv and env-only (`PGPASSWORD`/`MYSQL_PWD`, never argv) credentials.
+   The `'null'` default is the *schedule publisher*, not the dumper; the dumper key
+   defaults to `''`, which binds a dumper that **throws naming the key**. Loud, not silent.
+3. **V1.5's "an appended second `SecureValue` can neither choose nor deny"** —
+   the *choose* half holds (proved: respelling and trailing-dot variants agree; a
+   different address is refused; attacker-first yields `email=NULL`), but the *deny*
+   half is **unchanged** — appending any second value still drops the claim. The
+   normalisation removed only the respelling sub-case. The residual is only
+   non-exploitable because `values` is authenticated Telegram output, which is a
+   property of the transport, not of this check.
+
+### Ranked still-open, CODE-fixable — dispatched as fix lanes 2026-10-12
+
+| # | Item | Capability | Severity |
+|---|---|---|---|
+| 1 | Attachment posted as a bare local path on the Bot API transport | V1.1 | data-loss, every shipped install |
+| 2 | `allowed_types` does not gate claim types (anonymous login) | V1.5 | **security** |
+| 3 | Every recurring scheduled app-call fails; status reads green | V1.6 | unreachable, silent-green |
+| 4 | `Restorer` verifies no content (found INDEPENDENTLY by two lanes) | V1.2 + V1.3 | data-loss |
+| 5 | Zero-file backup exits 0; zero-byte dump accepted and silences the watchdog | V1.3 | data-loss, silent-green |
+| 6 | Batch `rpc_error`s 2..N collected but only `$errors[0]` surfaced | V1.4 | diagnostic data-loss |
+| 7 | `PendingNotify` bypasses capability check, segmentation and budget guard | V1.1 | silent-wrong |
+| 8 | Duplicate call name in one app silently drops a call; cross-app trigger shadowing; hot reload ignores a CHANGED config (rotated session does not take effect until restart) | V1.6 | data-loss / silent-wrong |
+| 9 | `Pruner` takes the runner's lock and never refreshes it (6h TTL) | V1.2 | narrow TOCTOU on a destructive path |
+| 10 | Composed message can exceed the 4096 cap; `checkCaption()` has zero callers; offline marker ACKed (silent loss + orphaned temp file); `truncateTo` mixes bytes and characters (Persian/emoji gain characters) | V1.1 | silent-wrong |
+| 11 | Mirror table counts off by one — `MirrorCtorSplitter` synthesises `tf_messages_service`, absent from the JSON | V1.3 | integrity reporting |
+| 12 | Passport document surface absent (`getFile` / `SecureData` decrypt / `setPassportDataErrors`); the honest disclosure is unreachable because `composer.json` `archive.exclude` drops `/docs` | V1.5 | honesty |
+
+### Owner-gated — no agent can close these
+
+- **SEC-3** — two receipted SEC-1 blobs (`2d807c497cb3`, `9b24568f8d98`) are still
+  reachable in history; `scan-credentials.php` prints both and exits 0. A third
+  receipted line (`1336458399af`) is a verified false positive. Purge + revoke is
+  destructive and owner-only.
+- **Browser-visible E2E (`/tg`)** — operator's own words: *"you cant validate it
+  without me it needs interaction"*. No browser driver exists in the repo.
+- **A funded live Telegram account** — the fencing infrastructure now EXISTS
+  (`LiveEndpointPolicy` allowlist, `WarmLedger` once-per-SHA,
+  `tests/Live/LiveWarmFenceTest.php` → OK (15 tests, 49 assertions),
+  `tests/Backup/LiveVaultSmokeTest.php` behind `TELECLIENT_LIVE=1`). The operator
+  withdrew the data-loss objection on 2026-10-12 (*"teleframe does not have any
+  live under bussinees app curently… do not wory about data loss just make sure the
+  dedicated database user pass is correct"*), so the ONLY thing left is the
+  credential. That is not an engineering task.
+
+**Definition of done, restated:** every V1.1–V1.6 item above is either closed and
+proven by a named passing gate, or explicitly recorded as owed with an owner. A
+green pipeline is NOT proof of intent (LAW 10: VERIFY is not CI).
