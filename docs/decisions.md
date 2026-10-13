@@ -134,3 +134,51 @@ becomes worth its cost — and the change to make is in the workflow's reliabili
 not in the ban. The invariant worth preserving either way: an agent's
 verification cost is proportional to what it changed, and the full suite is
 paid for once per change by the machine built to pay for it.
+
+---
+
+## D-037 — GitLab is the upstream; the mirror publishes to GitHub, and `gh` reads the result
+
+**What was decided.** `main`'s upstream is the self-hosted GitLab
+(`origin` → `gitlab.pubg-sell.ir`), which holds the private, full-history tree.
+GitLab's `publish-public` job exports a sanitised tree, re-gates it against
+`bin/public-manifest.txt`, and pushes that to the PUBLIC GitHub repo. GitHub
+Actions then runs the full suite there. `storage`
+(`github.com/MeRezaRezaei/teleframe-private`) is a third copy — the private
+backup — pushed explicitly, not by the pipeline.
+
+The consequence written into `AGENTS.md`: an agent pushes to GitLab and **does
+not push to GitHub**, because the `public` remote's push URL is deliberately
+`DISABLED://no-direct-push-to-public`. Once the mirror job has succeeded, `gh`
+is the tool for following CI. The alternative — an agent pushing to GitHub
+itself — was rejected outright, not for policy but for a measured reason: a
+direct push ships tracked `.brain/`, and the mirror is the only component that
+knows which paths are public.
+
+**Why it is a decision.** The topology is not discoverable from the remotes. All
+four remotes look like ordinary push targets, the GitHub one fails with a
+`DISABLED://` scheme that reads like a misconfiguration rather than a design, and
+nothing in a `git push` result tells the agent which host it just wrote to. So
+the topology had to be written down in the file every agent loads, with the
+ordering — *push GitLab, wait for the mirror, then `gh`* — because getting the
+order wrong produces a **false negative**: `gh` pointed at GitHub before the
+mirror finishes reports a red build that has nothing to do with the change under
+review. An agent that trusts it will "fix" working code.
+
+**The trap this record exists to close: a failed mirror looks like silence.**
+`publish-public` failed on every push of this cycle (pipelines 2090, 2092) with a
+named reason — `TF_PUBLIC_REPO_URL is not set` — *after* successfully exporting
+5112 files and passing `public surface OK: 5112 tracked files, 0 outside the
+manifest`. GitHub sat 40 commits behind with no run, and "no run" reads exactly
+like "nothing to do". `TF_PUBLIC_REPO_URL` and `TF_PUBLIC_PUSH_TOKEN` are both
+absent from the project's CI/CD variables; `TF_PUBLIC_PUSH_TOKEN` additionally
+requires a fine-grained GitHub PAT with `contents:write`, which is the operator's
+to mint. **Until both exist, nothing in this repository is verified by CI**, and
+the honest report of a push is "pushed; mirror failed; no CI ran" — not "pushed".
+
+**What would make this wrong.** If the public mirror is ever retired and GitHub
+becomes the primary remote, `origin` must be re-pointed and the `DISABLED://`
+push URL removed in the same commit — never one without the other, since a
+`DISABLED://` URL on a *primary* remote silently swallows every push. The
+invariant to preserve: **the component that publishes to a public remote is the
+one that filters it**, and an agent never becomes that component.
