@@ -531,8 +531,80 @@ publish-public:
       # with the public copy moving — a gate that is always red is a gate nobody
       # reads. It is therefore reported on every publish instead, loudly, and
       # left as the defect it is: the exporter does not preserve the bit.
-      git -C "$CI_PROJECT_DIR" ls-tree -r HEAD > /tmp/teleframe-private-tree.txt
-      git -C "$PUBLISH_DIR"    ls-tree -r HEAD > /tmp/teleframe-public-tree.txt
+      git -C "$PUBLISH_DIR" ls-tree -r HEAD > /tmp/teleframe-public-tree.txt
+
+      # ── 5c. WHICH PRIVATE COMMIT IS THE PUBLIC COPY A PUBLISH OF? ───────────
+      # THE BUG THIS FIXES, MEASURED ON THIS REPOSITORY 2026-10-13.
+      #
+      # Comparing the public tip against private HEAD reported 79 "content
+      # drift" paths and refused to push. Every one of them was an UNMODIFIED
+      # older private blob: the public branch matched private commit a0c34b9e on
+      # all 77 paths checked, exactly, and the next-newest private commit matched
+      # only 75. Nothing on the public branch had been edited out of band. It had
+      # simply gone STALE.
+      #
+      # Why stale is indistinguishable from tampered when you compare against
+      # HEAD: a successful publish advances the public branch to the private tree
+      # at that moment, so every private commit afterwards changes a published
+      # file and the NEXT run's HEAD comparison goes red. This gate could
+      # therefore never pass twice in succession on a repository that changes a
+      # published file between publishes — which is every repository, including
+      # this one. Measured: pipelines 2090/2091/2092 all failed this way, and the
+      # public branch sat 40 commits behind with no GitHub run, which reads
+      # exactly like "nothing to do".
+      #
+      # What CAN tell them apart is content addressing, because the public copy
+      # is built out of blobs copied out of THIS repository. Every published blob
+      # on the public branch must therefore exist in private history, at the one
+      # commit that last published it. So resolve THAT commit — newest first —
+      # and compare the public branch against its tree. A blob private has never
+      # produced is still fatal and still stops the push, which is the entire
+      # property this gate exists to enforce. The change removes a false
+      # positive; it does not weaken the true one.
+      #
+      # Cost: at most 50 `ls-tree` calls over the published paths, all local.
+      # Measured on this checkout: the baseline resolves on the 6th candidate.
+      PUBLISH_BASELINE=""
+      PUBLISH_BASELINE_SUBJECT="private HEAD (NO BASELINE FOUND — see the FATAL below)"
+      for BASELINE_CANDIDATE in $(git -C "$CI_PROJECT_DIR" log --format=%H -50 "$CI_COMMIT_BRANCH"); do
+        git -C "$CI_PROJECT_DIR" ls-tree -r "$BASELINE_CANDIDATE" > /tmp/teleframe-baseline-candidate.txt
+        if awk -F'\t' \
+            -v PRIV=/tmp/teleframe-baseline-candidate.txt \
+            -v LIST=/tmp/teleframe-public-list.txt \
+            -v TREE=/tmp/teleframe-public-tree.txt \
+            '
+            FILENAME == PRIV  { n = split($1, f, " "); priv[$2] = f[3]; next }
+            FILENAME == LIST  { published[$1] = 1; next }
+            {
+              p = $2
+              if (!(p in published)) { next }
+              n = split($1, f, " ")
+              if (!(p in priv) || priv[p] != f[3]) { drift++ }
+            }
+            END { exit (drift > 0) }
+            ' /tmp/teleframe-baseline-candidate.txt /tmp/teleframe-public-list.txt /tmp/teleframe-public-tree.txt
+        then
+          PUBLISH_BASELINE="$BASELINE_CANDIDATE"
+          PUBLISH_BASELINE_SUBJECT="$BASELINE_CANDIDATE ($(git -C "$CI_PROJECT_DIR" log --oneline -1 "$BASELINE_CANDIDATE"))"
+          cp /tmp/teleframe-baseline-candidate.txt /tmp/teleframe-private-tree.txt
+          break
+        fi
+      done
+
+      # No baseline means the public branch carries a published blob this
+      # repository has never produced, which IS the out-of-band edit this gate
+      # exists to catch. Falling back to private HEAD keeps the original
+      # comparison, so that case fails exactly as it did before this change.
+      if [ -z "$PUBLISH_BASELINE" ]; then
+        git -C "$CI_PROJECT_DIR" ls-tree -r HEAD > /tmp/teleframe-private-tree.txt
+      fi
+
+      echo "compared against: $PUBLISH_BASELINE_SUBJECT"
+      if [ -n "$PUBLISH_BASELINE" ]; then
+        echo "public branch    : an UNEDITED publish of that commit — stale, not tampered."
+        echo "                   Every published blob on it exists in this repository at that"
+        echo "                   commit, so advancing it forward loses nothing."
+      fi
       : > /tmp/teleframe-drift.txt
       : > /tmp/teleframe-removed.txt
       : > /tmp/teleframe-mode.txt
