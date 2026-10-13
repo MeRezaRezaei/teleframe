@@ -4956,3 +4956,34 @@ PASSPORT-DOC is the largest remaining agent-actionable defect: a whole capabilit
 and only its *absence* is documented. It needs a plan before code — `help.getFile` download,
 `SecureData` decrypt into the production path, and `setPassportDataErrors` reporting are three
 separate seams.
+
+### CI restored — the mirror had never published, and it could not have
+
+The full suite has not run on anything in this repository. `publish-public` failed on every push, and
+GitHub sat 40 commits behind with **no run at all** — silence that reads exactly like "nothing to do".
+
+Four blockers, found in order:
+
+1. `TF_PUBLIC_REPO_URL` / `TF_PUBLIC_PUSH_TOKEN` never existed. Now set (the token is the `gh` one).
+2. The askpass username defaulted to `x-access-token` — the GitHub-Actions convention, **not** valid
+   for an OAuth token. It only looked fine earlier because the public repo clones anonymously, so auth
+   was not exercised until the push. `TF_PUBLIC_USERNAME=MeRezaRezaei`.
+3. **The drift gate could not tell a stale public branch from a tampered one.** It compared the public
+   tip against private `HEAD`, so a *successful* publish made the *next* run red — it could never pass
+   twice in succession. It reported 79 tampered paths; all 77 checkable ones matched private
+   `a0c34b9e` **exactly** (next-newest commit: 75). Now compares against the commit the public copy is
+   a publish of, resolved by content addressing. A blob private never produced still fatals — the
+   true positive is intact, tested in both directions.
+4. GitHub `main` required 1 PR review with `enforce_admins`, so the mirror's fast-forward hit
+   `GH006`. Personal repos reject user/team bypass lists outright, so the only form of the grant is
+   `enforce_admins: false`. **Cost stated plainly: the publishing token is the owner's account token,
+   so the local `public` remote must stay `DISABLED://` and the token must live only in GitLab CI.**
+
+Then, the moment CI actually ran, it found a real defect: **`verify-shards` had stopped being a gate.**
+Six test files were claimed by no shard, so every one of their methods was UNRUN — while `verify` on
+PHP 8.3 and 8.4 went green beside them. Fixed; `bin/verify-shard-partition.php` now proves
+SHARD PARTITION OK over 4714 tests.
+
+**The lesson worth keeping:** a gate that has never run is not a gate, and a gate that fails open is
+worse than one that is absent. Both were true here at once — the mirror that publishes was broken, and
+the partition that claims the tests was stale. Neither would ever have been noticed by waiting longer.
