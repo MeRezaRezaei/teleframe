@@ -89,12 +89,18 @@ lane's uncommitted work inside a file nobody reads.
   ```
   Report the headline line verbatim: `tables N (tf_ N) · with FK N · without FK N · constraints N`.
 
-- [ ] **Step 3 — The stamp must be HEAD.**
+- [ ] **Step 3 — The stamp must be the last commit that touched `src/Laravel/Migrations/`.**
   ```bash
   head -2 docs/schema/mirror-relation-graph.md
-  git rev-parse --short HEAD
+  git log --format=%h -1 -- src/Laravel/Migrations/
   ```
-  **If the stamp is not HEAD, stop and report.** A stale stamp is a red gate (D-012 rule 1).
+  **These two must be equal.** They will NOT equal `git rev-parse --short HEAD`, and that is
+  by design: `bin/generate-relation-graph.php:606-608` stamps the last migration-touching
+  commit because the gate byte-compares the document against a fresh run — a HEAD-derived
+  stamp would move on every unrelated commit and the gate would fire constantly. Its
+  docblock at `:587-604` says so. **An earlier draft of this plan wrongly said "the stamp must
+  be HEAD" and told the agent to stop if it was not; that instruction was factually wrong and
+  would have made the agent refuse the very task this plan exists to perform.**
 
 - [ ] **Step 4 — The gate.**
   ```bash

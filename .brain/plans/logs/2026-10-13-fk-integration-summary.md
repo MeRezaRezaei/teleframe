@@ -76,3 +76,43 @@ MySQL run, a local full-suite run, and a graph regeneration in a dirty tree (D-0
 - **The relation count of 207 was produced by a lane's own bootstrap script**, not by a
   shipped generator. It agrees with the graph on `unconstrained = 0` and `soft = 0`, but the
   figure itself should be re-derived before it is quoted anywhere durable.
+---
+
+## ADDENDUM 2026-10-13 — CI independently confirmed T1 and T2, and corrected a step in this plan
+
+After this plan was handed off, the restored CI ran for the first time and went red on the
+published tree. Two of the three failures are **exactly T1 and T2**, derived here by reading
+`file:line` and never executed:
+
+```
+2) MySqlDialPortabilityTest::test_curated_dial_count_is_pinned
+   curated dial count drifted from 60 files
+   Failed asserting that actual size 61 matches expected size 60.
+
+3) RelationGraphIsCurrentTest::test_the_generated_graph_is_byte_identical_to_a_fresh_run
+   STALE: docs/schema/mirror-relation-graph.md does not match the executed schema.
+```
+
+That is the plan's method paying off: figures carried `file:line` and a reproduction command,
+and CI reproduced them without ever being told.
+
+**T1 and T2 are now fixed** (both pins moved in one commit; graph regenerated), and a third
+failure neither plan predicted was fixed too — see the G1 plan's D-5, which was the same
+`FidelityAuditIsCurrentTest` file degrading to a null.
+
+### The step this plan got WRONG, and the correction
+
+Task 1 Step 3 originally read *"the stamp must be HEAD… if it is not HEAD, stop and report."*
+
+**That was factually wrong.** `bin/generate-relation-graph.php:606-608` stamps the **last
+commit touching `src/Laravel/Migrations/`**, not HEAD, and its docblock at `:587-604` explains
+why: the gate byte-compares the document against a fresh run, so a HEAD-derived stamp would
+move on every unrelated commit and the gate would fire constantly.
+
+An agent obeying the instruction literally would have **refused the task the plan exists to
+perform.** The step has been corrected in place rather than left as a trap for the next agent,
+and the correction is recorded here so the miss is visible rather than quietly fixed.
+
+**The generalisable form:** a plan step that names a *precondition* must have had that
+precondition **measured**, not inferred from the file's own header. This one came from reading
+a stamp comment — and a stamp comment describes what it was, not what it must be.
