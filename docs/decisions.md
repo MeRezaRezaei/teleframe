@@ -182,3 +182,61 @@ push URL removed in the same commit — never one without the other, since a
 `DISABLED://` URL on a *primary* remote silently swallows every push. The
 invariant to preserve: **the component that publishes to a public remote is the
 one that filters it**, and an agent never becomes that component.
+
+---
+
+## D-038 — the drift gate compares against the commit the public copy is a publish of, not `HEAD`
+
+**What was decided.** `publish-public` compared the public branch's tip against private `HEAD` and
+refused on any published path whose blob differed. It now resolves *the private commit the public
+branch is a publish of* — newest-first over 50 candidates, using `ls-tree` calls only — and compares
+against that commit's tree. Everything else about the job is unchanged.
+
+**The defect, measured rather than inferred.** The job reported 79 drifted paths and refused. All 77
+paths checkable through the GitHub contents API matched private commit `a0c34b9e` **exactly**; the
+next-newest private commit matched only 75, and `HEAD` matched zero. Nothing on the public branch had
+been edited out of band — it had gone *stale*.
+
+The cause is structural, not a typo. A successful publish advances the public branch to the private
+tree at that moment, so every private commit afterwards changes a published file and the *next* run's
+`HEAD` comparison goes red. **The gate could never pass twice in succession on a repository that
+changes a published file between publishes** — which is every repository, including this one.
+Measured cost: pipelines 2090/2091/2092/2098 all failed this way while GitHub sat 40 commits behind
+with *no run at all*, which reads exactly like "nothing to do".
+
+**Why content addressing is the discriminator.** The public copy is built out of blobs copied out of
+this repository, so every published blob on it must exist in private history, at the one commit that
+last published it. That property separates the two cases a `HEAD` comparison cannot: *stale* and
+*tampered* produce byte-identical evidence.
+
+**The property this gate exists to enforce is untouched.** A blob private has never produced resolves
+no baseline, so the job falls back to the original `HEAD` comparison and refuses exactly as before.
+Both directions were tested against the real public tree before shipping: an unedited stale branch
+resolves baseline `a0c34b9e` and publishes; flipping one blob to a synthetic sha resolves nothing and
+still fatals. **The change removes a false positive; it does not weaken the true one.**
+
+**A silent failure found on the way, recorded because it looked like a correct one.** The first run
+of this fix used `git log "$CI_COMMIT_BRANCH"`, and GitLab checks out a **detached HEAD** — the local
+branch ref does not exist, so the baseline loop iterated zero candidates and fell through to the old
+comparison. The job then reported `NO BASELINE FOUND` and failed, which reads as "correctly refused"
+rather than "never ran". Two further blockers surfaced in sequence and are now fixed: `TF_PUBLIC_PUSH_TOKEN`
+/ `TF_PUBLIC_REPO_URL` were never set, and the askpass username defaulted to `x-access-token`, which is
+the GitHub-Actions token convention and is **not** valid for an OAuth token — it only appeared to work
+earlier because the public repository clones anonymously, so auth was not exercised until the push.
+
+**The companion change, and its honest cost.** GitHub `main` required 1 approving PR review with
+`enforce_admins: true`, which the mirror's fast-forward push cannot satisfy (`GH006`). Chosen: let
+the publisher through. On a **personal** repository GitHub rejects user/team bypass lists outright
+(*"Only organization repositories can have users and team restrictions"*), so the only available form
+of it is `enforce_admins: false`. PR review is still required for every non-admin; the owner may
+push directly. **The cost, stated plainly: the token that publishes is the owner's own account token,
+so anything holding it could push unsanitised content to a public repository.** That is why the local
+`public` remote stays `DISABLED://no-direct-push-to-public` and why the token lives only in GitLab CI
+variables — neither is a formality, and neither may be relaxed.
+
+**What would make this wrong.** If the mirror is ever retired, `enforce_admins: false` becomes a
+liability with no offsetting benefit: an owner token with direct push and no review gate. If the
+public repository ever moves to an organisation, the correct replacement is an `apps` restriction
+list granting the publisher alone a bypass — which is strictly stronger than what shipped here. The
+invariant: **the component that publishes to a public remote is the one that filters it**, and an
+agent never becomes that component.
