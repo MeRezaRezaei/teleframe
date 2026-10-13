@@ -4899,3 +4899,60 @@ by evidence; anything partial says so.
 **Definition of done, restated:** every V1.1–V1.6 item above is either closed and
 proven by a named passing gate, or explicitly recorded as owed with an owner. A
 green pipeline is NOT proof of intent (LAW 10: VERIFY is not CI).
+
+---
+
+## Cycle 2026-10-13 — the console silent-loss class, the blind schema gate, and a machine ceiling
+
+**Committed** `7a06e62b` + `7dc23a8c` (pushed to GitLab `origin/main`). HEAD before this cycle was
+`8a6a2b28`.
+
+### Closed this cycle, each by a named passing gate
+
+| Item | The defect | Proof |
+| --- | --- | --- |
+| `teleframe:login` | declined `.env` prompt with no `--account` destroyed the auth key, output read "account ready" | `tests/Laravel/Console` 57 green |
+| `teleframe:tstore schedules --install` | null schedule publisher `skipped` every id, command printed an install count | same |
+| `teleframe:app calls --install` | same hole as above | `tests/App` 101 green |
+| `teleframe:passport flush` | `clear('')` matched no issued nonce, said it flushed | `tests/Passport/PassportCommandTest` 15 green |
+| `teleframe:backup prune` | another backup held the lock, prune scanned nothing, cron read a clean zero | `tests/Backup/BackupStalenessTest` 8 green |
+| MIRROR-COUNT | `MirrorCtorSplitter` synthesises `tf_messages_service` (resolver 40 names vs 39 raw keys); the name-set gate read raw JSON, so it never asked about the highest-consequence table | `tests/Schema/MirrorCatalogShipsInMigrationsTest` 4 green |
+| WIRE-MSGKEY | no test drove a mismatched `msg_key`; the naive one passes anyway because corrupting the header also corrupts key derivation | `tests/Core/MtprotoCryptoAndTlTest` 18 green |
+| STORE-VOLUME | `BackupRunner` peak memory `2N + 8MiB`; now `4 x chunkSize`, flat 16→256MiB | `tests/Backup/BackupRunnerTest` 12 green |
+| Ingest `emit` | `RoutingEventGateway` computes a 4-fact outcome that `MirrorUpdateIngester` computed and dropped | phpstan level 5 scoped green |
+
+A sweep test now asserts the contract across all 23 console classes: an empty work seam must exit
+non-zero, or — where zero work is the true answer — exit 0 AND print why.
+
+### Discarded from the interrupted lane, on audit
+
+- `tests/Schema/ForeignKeyWiringRollsBackOnSqliteTest.php` (356 lines, 5 tests, ~48s) — pinned a
+  defect already fixed and pinned by `6603387e`, and booted the full migration dial once per method.
+  Its lane was assigned a different defect entirely. Recorded as D-035.
+- `a.txt`, `f.txt`, `schema/schema` (a symlink pointing at its own parent).
+
+### Machine ceiling, now written down (D-036)
+
+Three lanes each independently ran the full suite, all three stalled 10+ minutes, none returned a
+verdict, and they starved the lanes that could have finished. The rule is now in `AGENTS.md` above
+`## Gates`: an agent verifies only what it changed. Named NOT-fast: `tests/Ingest`, `tests/MySql`,
+`tests/Pg`, `tests/Schema`.
+
+### Still open, unchanged by this cycle
+
+- **PASSPORT-DOC** — the Telegram Passport document surface is absent: no `help.getFile` download,
+  no `SecureData` decrypt wired into any production path (only counted), no `setPassportDataErrors`.
+  The login chain cannot read a document payload at all.
+- **PASSPORT-HONESTY** — `composer.json` `archive.exclude` drops `/docs`, so the honest disclosure
+  that the surface is unsupported is unreachable on a stock install.
+- **CONSOLE-HONESTY, remainder** — live-gated commands (`poll`, `relay`, `daemon`, `regenerate`,
+  `backup`, `ingest`) are *classified* by the sweep, not driven. Their honesty is unproven.
+- **Owner-gated, not engineering:** SEC-3 purge + revoke (3 receipted exposures); browser-visible E2E
+  of `/tg` (no driver in repo); a funded live Telegram account.
+
+### Next slice
+
+PASSPORT-DOC is the largest remaining agent-actionable defect: a whole capability surface is absent
+and only its *absence* is documented. It needs a plan before code — `help.getFile` download,
+`SecureData` decrypt into the production path, and `setPassportDataErrors` reporting are three
+separate seams.
