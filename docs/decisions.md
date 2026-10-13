@@ -240,3 +240,73 @@ public repository ever moves to an organisation, the correct replacement is an `
 list granting the publisher alone a bypass — which is strictly stronger than what shipped here. The
 invariant: **the component that publishes to a public remote is the one that filters it**, and an
 agent never becomes that component.
+
+---
+
+## D-039 — the update bus carries `(account_id, seq, position)`, and S1 inverts the data flow rather than swapping the entry shape
+
+**Date:** 2026-10-13 · **Stage:** S1 Phase 0, measured before any code
+
+**What was decided.** The bus id is the **existing composite key** `(account_id, seq, position)`,
+carried as a three-part id. The payload form is removed from the entry schema.
+
+**AND — the correction that matters more than the id.** The plan wrote S1 as a payload→id swap on
+the stream entry. **That is not implementable, and the measurement proved it before any code was
+written.** `UpdatePollerService::processUpdate()` (`src/Laravel/Services/UpdatePollerService.php:723`)
+calls `$this->sink->handle($update, $source)` on the raw update as it leaves the wire;
+`RedisStreamSink::handle()` (`src/Teleframe/Bus/RedisStreamSink.php:39-54`) `xadd`s immediately and
+returns. **No database is touched anywhere on that path.** The row is created later, by the consumer
+that would read the id.
+
+> *"The row the new entry would have to reference does not exist at the moment the entry is written —
+> it is created by the very consumer that would read the id."*
+
+So S1 is **not** a schema change. It is an **inversion of the direction of data flow**: the ingest
+moves into the producer path, the commit happens there, and the bus entry is published *after*
+commit carrying the id. That is exactly what the operator wrote, and it is the reason the verbatim
+said *"first comes to database and then its number of update plus other things gets passes to other
+places"* (`.brain/verbatim/2026-10-01-nf5-integrity-first-and-v1-v2-boundary.md:23-28`).
+
+**Why the composite key and not a surrogate.** `tf_updates` has **no surrogate primary key** —
+`2026_09_14_200030_create_tf_updates_tables.php:40-46` declares `$table->primary(['account_id',
+'seq', 'position'])` and there is no `id()` column, on that table or on any of its ~20 children.
+`TfUpdate::$primaryKey = 'account_id'` (`src/Teleframe/Mirror/Models/TfUpdate.php:32`) is a
+**documented stand-in**, and `UpdateDispatcher.php:446-455` already records it as actively
+dangerous — a constant `(account_id, 0, 0)` "identifies the SLOT and not the update". Adding a
+surrogate would mean a migration across the parent and all 20 children, and would lose the
+re-ingest stability the deterministic derivation currently buys.
+
+**Alternatives considered.** (a) Surrogate PK — rejected above. (b) Content-derived id —
+`UpdateIngestor::contentIdentity()` (`:1028`) already exists but the bus path deliberately
+**overrides** it with the frame id (`IngestConsumer.php:547`) so two byte-identical payloads stay two
+rows; promoting it reintroduces the fold this repo fixed earlier this cycle, and it has no column
+and no index, so every consumer read is a full scan. (c) Composite key — chosen.
+
+**What would make this wrong (the falsifier), three concrete ways.**
+1. **`position` overflow or reuse.** It is a `smallInteger` masked to `[0, 32767]`
+   (`UpdateIngestor.php:1267`). If a container ever carries more than 32767 updates, or `position`
+   repeats within one `seq`, the key stops discriminating.
+2. **Container-seq reuse.** If Telegram redelivers a *different* container under a `seq` already
+   seen for that account — `updatesTooLong` → `getDifference` replay, or a `seq=0` short dial
+   colliding with a real `seq=0` container — then `(account_id, seq, position)` folds two distinct
+   updates into one row. That is the `(0,0)` defect at a different site.
+3. **A consumer needs a scalar.** If presence, the relay terminal or Centrifugo must address one
+   update in a URL, a PSR-16 key or a Redis field, a 3-tuple is unusable and this decision has
+   already lost.
+
+**The measurement that would settle 1 and 2:** on production-shaped data,
+`SELECT account_id, seq, COUNT(*) c, COUNT(DISTINCT constructor) FROM tf_updates GROUP BY account_id, seq`
+plus max observed `position` per group. Both clean ⇒ settled. Either fails ⇒ this decision needs a
+surrogate column and is superseded.
+
+**One more fact recorded because it will bite the migration.** Three of the four real writers are
+**raw pass-through** and never call `StreamSchema::encode()`: the DL replay (`IngestConsumer.php:407`),
+the routed-forward copy (`:496`) and the DL publish (`:658`) all do `xadd(..., $fields, ...)`
+verbatim. A change that touches only `RedisStreamSink` leaves those three emitting whatever shape
+they received, so the dead-letter and routed-target streams become **mixed-version by
+construction**. They must migrate in the same slice.
+
+**How to disagree.** The plan's S1 said *"replace the payload form"*. If the operator's intent was
+only that handlers receive an id and the producer may keep publishing payloads for the mirror's own
+benefit, then this inversion is more than asked — and the answer is that a payload on the bus and
+a DB-first flow are mutually exclusive, because the row must exist before anything references it.

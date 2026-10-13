@@ -60,3 +60,40 @@ Every figure came from a command a lane ran against HEAD `55653879`. The load-be
 `config/teleframe.php:502` · `ProcessCatalog.php:33-36` · `NoShowWatchdog.php:236` ·
 `Docs/schema/model-relation-gap.md:1b,52` · `capability-method-matrix.md:110,134,261,383` ·
 `ProveHostInstall` PASS · `MethodRegistry` 972/1008 · `grep -rliE "rsync|\bftp\b|sftp" src/` zero hits.
+---
+
+## ADDENDUM — S1's mechanics were WRONG, and the Phase-0 measurement caught it before any code
+
+The plan wrote S1 as *"replace the payload form on the stream entry"*. Two lanes dispatched to
+enumerate the blast radius and settle the id choice both came back saying that is **not
+implementable**:
+
+> `UpdatePollerService::processUpdate()` (`:723`) hands the raw update straight to
+> `RedisStreamSink::handle()` (`:39-54`), which `xadd`s and returns. **No database is touched
+> anywhere on that path.** The row is created later, by the very consumer that would read the id.
+
+So the id **cannot** be on the entry as the producer writes it — the row does not exist yet. S1 is an
+**inversion of the direction of data flow**: ingest moves into the producer, the commit happens
+there, and the entry is published after commit carrying the key. That is precisely what the
+operator wrote, which is why the plan's own F1/F2 diagnosis was right and its remedy was wrong.
+
+The same measurement produced three facts the plan did not have:
+
+- **`tf_updates` has NO surrogate primary key.** `2026_09_14_200030_...php:40-46` declares
+  `$table->primary(['account_id','seq','position'])` and there is no `id()` column — on that table
+  or on any of its ~20 children. `TfUpdate::$primaryKey = 'account_id'` is a documented stand-in that
+  `UpdateDispatcher.php:446-455` already records as dangerous. So candidate (a) does not exist, and
+  adding one is a migration across the parent and all 20 children.
+- **3 of the 4 real writers are RAW pass-through** — `IngestConsumer.php:407` (DL replay), `:496`
+  (routed forward), `:658` (DL publish) never call `StreamSchema::encode()`. Touching only
+  `RedisStreamSink` leaves the dead-letter and routed-target streams **mixed-version by
+  construction**.
+- **Exactly one reader consumes the payload** — `IngestConsumer::handleEntry:478` reads
+  `$entry['update']` **four times**. The other eight are transport-only. And
+  `AccountUpdateStream.php:24-90` is a live trap: its injected reader expects a decoded update
+  array, is never wired in `src/` today, and will break the moment someone wires it.
+
+The id decision and its three falsifiers are recorded in `docs/decisions.md` **D-039**, and the S1
+section of the plan is corrected in place. Recorded here so the miss is visible rather than quietly
+patched — and because it is the second time in this cycle that a measurement upstream overturned a
+plan written from a static reading (the first was the graph's commit-SHA stamp).
