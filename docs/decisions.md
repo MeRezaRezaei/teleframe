@@ -450,3 +450,76 @@ designed for a non-payload leg.
 Then this slice must decide between (a) the relay consumes decomposed facts — S2, which does not
 exist yet — and (b) a payload-retention store. **The type change is still correct either way**: it
 turns a silent empty relay into a loud error at the host's seam, which is the whole point.
+
+---
+
+## D-045 — three lanes landed S1 step 0, S5 and S6; the contradictions they found are recorded, not smoothed
+
+**Date:** 2026-10-13 · **Stage:** EXECUTION rung 5
+
+### D-045.1 — the mirror's FACT rows stop being written by the bus path, and that is unmeasured
+
+Retiring `mirrorIngester` from the daemon bus path (`DaemonCommand.php:301`, `:326`, `:982`,
+`:1008`) means the bus no longer writes the mirror's **fact** rows (`tf_messages` and its ~14 typed
+child tables). `UpdateIngestor` writes a **different tree**. Only the bus path wrote the fact rows.
+
+**This is D-040's falsifier and it is unchecked.** *"A live account showing fact rows the mirror
+produced and `UpdateIngestor` does not."* That is a live measurement on a funded account, which no
+agent can take. `tests/Ingest/MirrorIngesterSeamTest` cannot answer it because the seam still works.
+
+**Honest status: step 0 lands with its own stated falsifier unverified.** If a host is found to
+lose fact rows, the mirror must regain the bus path with an injected key.
+
+### D-045.2 — a committed RED test and step 0 are in direct conflict, and step 0 wins for now
+
+`tests/Bus/StreamEntryCarriesCommittedKeyTest.php:177` demands a v1-shaped entry be **REFUSED** by
+`StreamSchema::decode()`. Step 0's hard constraint demands v1 entries stay **drainable** through
+the mirror seam. **Both cannot hold.**
+
+Step 0's requirement wins for now, because draining already-published entries is the recoverable
+direction and refusing them is the lossy one. `entryVersion()` (`IngestConsumer.php:643`) treats an
+absent or non-integer `v` as `ENTRY_V1` precisely so pre-migration entries remain readable.
+**The test stays red, and step 3 is what closes the window.** The window is real: steps 2+3+4+6
+ship as ONE release.
+
+### D-045.3 — the version gate is proven by test, not by traffic
+
+With both `DaemonCommand` sites passing `null`, `entryVersion()` only bites a host that binds the
+seam itself — supported and documented at `TeleframeServiceProvider.php:362` (*"Hosts override by
+rebinding `teleclient.ingest.mirror-ingester`"*). So the gate is **green and has no production
+caller today**. That is the shape the plan warns about, and it is a deliberate trade, not an
+oversight. It stops being vacuous the moment a host rebinds.
+
+### D-045.4 — D-040's inventory was incomplete: there were THREE bus paths, not two
+
+`IngestCommand.php:36` container-resolves `IngestConsumer`, and there is **no explicit binding
+anywhere in `src/`**, so the `?callable $mirrorIngester = null` default already won —
+**`teleframe:ingest` was ALREADY on `UpdateIngestor` before this change.** All three bus paths are
+now enumerated and correct: `buildBusDrain()` and `runIngestLoop()` (fixed here), and
+`teleframe:ingest` (already correct). Harmless, but the inventory a decision rests on should be
+complete before the decision, not after.
+
+### D-045.5 — S6 could not prove its double-fire risk, and said so instead of guessing
+
+The package now registers the DB dump itself (`StoreBackupServiceProvider.php:730-759`,
+`teleframe:tstore backup` → `dailyAt($at)->withoutOverlapping()->onOneServer()`), so a host runs
+`php artisan schedule:run` and **deletes its cron line**.
+
+It ships **default-off**, because the two triggers cannot observe each other: the shipped posture
+*is* a crontab line, cron is invisible to the Laravel scheduler, and no config key can report it.
+**The package cannot know.** What it could mitigate it did — `withoutOverlapping()` and
+`onOneServer()` mean a second scheduler or a second app server cannot double-fire it — and the
+cron-vs-scheduler collision is left as an explicit operator instruction, gated.
+
+### D-045.6 — the watchdog's durable record is a local file, and the order is the contract
+
+`NoShowWatchdog::emit()` (`:251-305`) now runs: **durable record first, unconditional, before any
+queue or network call** → PSR-3 → Telegram `{topic}.missing` enqueue as an *enhancement* allowed to
+fail. `FileWatchAlertSink` is deliberately the dumbest durable thing available — a local file, no
+cache, no queue, no database, no network, no container — **because its failure domain cannot be the
+queue failure being reported.**
+
+The mirror decision matters as much: a failing **sink** is logged and swallowed, never rethrown.
+Rethrowing would skip step 3 and turn a full disk into *"no alert at all"* — strictly worse than
+what this fix prevents. The existing loudness contract is kept: a failing **enqueue** still logs and
+rethrows, so the operator loses the retry, never the evidence.
