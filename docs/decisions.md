@@ -17,9 +17,28 @@ the thing that makes the convention operative, which is why it is a decision and
 
 **Privacy, checked before pushing rather than after.** `.brain/` is TRACKED here and is deliberately
 NOT gitignored (`.gitignore:57`: *"` .brain/` IS NOT IGNORED, and that is deliberate"*). Pushing it to
-a **public** remote would be a breach of the operator's private methodology. Verified first:
-`gh repo view MeRezaRezaei/teleframe --json isPrivate` → `true`. Tracked `.brain/` is therefore correct
-for a private project, and the push is sound.
+a **public** remote would be a breach of the operator's private methodology.
+
+> **SUPERSEDED IN PART — re-verified 2026-10-13.** This record originally read
+> `gh repo view MeRezaRezaei/teleframe --json isPrivate` → `true`. That is now **`false`**: the
+> GitHub repo is PUBLIC. The conclusion drawn from it therefore no longer holds, and the remote
+> layout has changed with it. What is actually true today, measured:
+>
+> | remote | host | push URL |
+> | --- | --- | --- |
+> | `origin` (upstream of `main`) | `gitlab.pubg-sell.ir` | enabled |
+> | `public` | `github.com/MeRezaRezaei/teleframe` (**public repo**) | `DISABLED://no-direct-push-to-public` |
+> | `gitlab` | `gitlab.pubg-sell.ir` | enabled |
+> | `storage` | `github.com/MeRezaRezaei/teleframe-private` | enabled |
+>
+> So: `main`'s upstream is GitLab, not GitHub, and the GitHub push URL is **deliberately disabled**
+> — which is the mechanism that keeps tracked `.brain/` out of a public remote. That mechanism is
+> load-bearing and must not be removed. `.brain/` is safe to track *because* GitHub cannot be pushed
+> to, not because the repo was private. **A bare `git push origin main` reaches GitLab only; do not
+> re-point `origin` at GitHub.**
+>
+> Corrected rule: run `gh repo view … --json isPrivate` before any push whose target could be
+> public, and treat a `false` there as a stop, not a formality.
 
 **What would make this wrong.** If GitLab becomes the primary for code review or releases, the
 upstream should move back and this record should be superseded rather than ignored — the invariant to
