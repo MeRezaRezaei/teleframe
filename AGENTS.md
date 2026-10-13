@@ -72,6 +72,38 @@ repository root.
 
 ## Gates
 
+### Never run the full suite locally — that is CI's job, and it blocks development
+
+**This machine cannot run the full automated test suite, and attempting it is a
+defect, not diligence.** GitHub Actions owns the full suite. A local full-suite
+run stalls for 15+ minutes and occupies the machine, which blocks every other
+lane. Never run `composer verify`, never run `vendor/bin/phpunit` with no path
+argument, and never run a whole heavy directory as a verification step.
+
+Verify **your change**, not the app:
+
+```bash
+vendor/bin/phpunit tests/<TheOneAreaYouChanged>   # targeted only
+vendor/bin/phpunit path/to/TheOneTestFile.php     # narrowest form, preferred
+vendor/bin/phpstan analyse --level=5 --no-progress src/<TheOnePackageYouChanged>
+php bin/standalone-smoke.php                       # fast, safe, whole-tree
+php bin/scan-credentials.php                       # fast, safe, whole-tree
+```
+
+Rules that follow from this:
+
+- A whole-directory run is only acceptable for a directory you know is fast
+  (for example `tests/Notify`, `tests/App`, `tests/Core`). `tests/Ingest`,
+  `tests/MySql`, `tests/Pg` and `tests/Schema` are NOT fast — run the single
+  test files you touched.
+- Every command carries `timeout -k 5 <secs> <cmd>`. Size the number to the
+  command's real expected duration. Exit 124 is a named failure to report.
+- Do not add a test whose cost is paid by every future suite run. Booting the
+  full migration dial once per test method costs ~48s and was a rejected change
+  (see `docs/decisions.md` D-035).
+- If your change genuinely cannot be verified without the full suite, say so
+  and stop — do not fall back to running it.
+
 These commands are the gates. Run them from the repository root after
 `composer install`. GitHub Actions runs the credential guard, phpstan, the
 standalone smoke and the sharded PHPUnit suite on PHP 8.3 and 8.4, and runs

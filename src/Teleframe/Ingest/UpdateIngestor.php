@@ -212,6 +212,26 @@ final class UpdateIngestor
      */
     private const FRAME_KEY_PROBES = 8;
 
+    /**
+     * Namespace tag for an identity derived from a PAYLOAD rather than from a
+     * Redis frame id, so the two identity spaces are disjoint BEFORE the hash.
+     *
+     * A Redis stream entry id is `<ms>-<seq>`, so this prefix can never begin a
+     * real one. Without it, a content identity and a frame identity would be two
+     * bare strings differing only in their bytes, and the frameKey() probe —
+     * which exists to separate two identities that hashed alike — would be the
+     * only thing standing between them. See contentIdentity().
+     */
+    private const CONTENT_IDENTITY_PREFIX = 'payload:';
+
+    /**
+     * Namespace tag for an identity derived from a METHOD plus its response
+     * body, used only by ingestResponse(). Distinct from the other two so all
+     * three identity kinds stay disjoint before hashing. See
+     * responseIdentity().
+     */
+    private const RESPONSE_IDENTITY_PREFIX = 'response:';
+
     /** @var array<string, string> ctor → service message table. */
     private const MESSAGE_TABLES = [
         'messageService' => self::TF_MESSAGES_SERVICE,
@@ -516,24 +536,22 @@ final class UpdateIngestor
      * faces.
      *
      * WITHOUT one this is a DIRECT ingest — a host calling the public API, or a
-     * backfill page — and the seq-less form keeps the historical `(0, 0)` key.
-     * That is deliberate rather than an oversight, and the reason is NOT "the
-     * old counter": a counter is disqualified on its own terms (it is not
-     * re-delivery-stable, and it allocates from the same integer space real
-     * delivering seqs live in). It is that a direct caller has no frame, so any
-     * non-(0,0) key would have to be derived from something that is not a
-     * frame at all — and the honest consequence of changing it would be to
-     * move three assertions in files outside this lane's write-set
-     * (`DeleteUpdateRemovesTheMessageTest`, `EveryClassifiedEndpointIngestsOnMysqlTest`,
-     * `NestedIngestTest`) that pin the direct path at `(0, 0)`.
+     * backfill page — and the seq-less form then derives its key from the
+     * PAYLOAD'S OWN CONTENT instead of a constant. That is deliberate: the
+     * constant it replaced, `(0, 0)`, meant two DIFFERENT frameless seq-less
+     * updates of one account shared one key, and the second arriving one purged
+     * the first's ~14 child tables. A content-derived identity keeps the same
+     * re-delivery stability the frame identity has (same payload + same account
+     * ⇒ same key ⇒ upsert) without the shared-key loss.
      *
-     * WHAT THAT COSTS, PLAINLY: a direct caller ingesting TWO DIFFERENT
-     * seq-less updates under one account still lands both on `(0, 0)`, and the
-     * second still purges the first's children. It is the original defect,
-     * confined to the direct path and NOT to the bus — the bus, which is the
-     * only producer that can re-deliver and the only one that matters for this
-     * class of loss, is covered. Backfill is not exposed to it: its pages are
-     * `messages.messages` envelopes, which route to writeEnvelope(), not here.
+     * WHAT THAT COSTS, PLAINLY: two frameless updates whose payloads are
+     * BYTE-IDENTICAL now upsert onto one row rather than being stored as two.
+     * That is the accepted trade — see contentIdentity() — and it is strictly
+     * better than destroying the first one's children. It is not reachable on
+     * the bus, which supplies a frame for every entry and therefore keeps two
+     * identical payloads as two rows. Backfill is not exposed to either: its
+     * pages are `messages.messages` envelopes, which route to writeEnvelope(),
+     * not here.
      *
      * @param  array<string, mixed>  $payload
      */
@@ -566,6 +584,22 @@ final class UpdateIngestor
      * One frame identity for the whole batch, or none: a batch is one unit of
      * work, so its members share the caller's identity rather than each minting
      * one. See ingest() for what that identity is for.
+     *
+     * ⚠️ READ THIS BEFORE TRUSTING IT WITH A BATCH OF BARE `update*` PAYLOADS.
+     * "One identity for the batch" is a statement about the FRAME the caller
+     * supplied, and it is a real constraint: N bare updates sharing one frame
+     * id DO land on one key, because the frame — not the payload — decides it.
+     * What this method no longer does is make the frameless case collapse as
+     * well. With no frame id, each member derives its OWN key from its own
+     * content (see contentIdentity()), so a batch of N DIFFERENT frameless
+     * updates is N rows rather than one row with the last member's children.
+     * That is the change from the constant `(0, 0)`, under which every member
+     * of such a batch fought over one key and only the last survived.
+     *
+     * Callers that cannot accept members sharing a key must therefore pass a
+     * frame id per batch, not one for the page — and note that the members of
+     * a batch which are CONTAINERS are unaffected either way, since a container
+     * keys on its own delivering seq and its members' slot positions.
      *
      * @param  iterable<array<string, mixed>>  $payloads
      * @return list<Model>
@@ -600,12 +634,60 @@ final class UpdateIngestor
      * response is a payload like any other — update-kind payloads and
      * message envelopes decompose into the curated surface.
      *
+     * ## WHY THIS PASSES AN IDENTITY OF ITS OWN
+     *
+     * This is the one public entry point that reached `writeUpdate()` able to
+     * do NOTHING about its key: it forwarded a two-argument `ingest($response,
+     * $accountId)`, so a seq-less update it stored could only ever land on the
+     * frameless path — which used to be the constant `(0, 0)`, and is now a
+     * content-derived identity (see contentIdentity()).
+     *
+     * Letting it fall through to that would be CORRECT but weaker than what
+     * this method actually knows. The response body alone does not name the
+     * invocation that produced it: the same update is a different fact when it
+     * arrived as the reply to `messages.getHistory` than when it arrived as the
+     * reply to `messages.search`, and here both the method and the response are
+     * in scope. So the identity is derived from BOTH and passed explicitly,
+     * which keeps two such replies as two rows instead of folding them together
+     * on a body that happened to match.
+     *
+     * `$params` IS DELIBERATELY NOT PART OF IT. The params are the QUESTION;
+     * the response is the FACT, and the fact is the thing being written. Two
+     * different questions that produce byte-identical responses describe one
+     * state of the world, so they key together — and, because the response is
+     * in the identity, REPEATING the identical call is still an upsert, which
+     * is the property that actually matters for idempotency.
+     *
+     * Note this passes an explicit identity, so it takes precedence over any
+     * ambient `withinFrame()` scope — correct, because nothing calls this from
+     * inside a bus frame today, and if it ever did, the response's own identity
+     * is the more specific of the two.
+     *
      * @param  array<string, mixed>  $params
      * @param  array<string, mixed>  $response
      */
     public function ingestResponse(string $method, array $params, array $response, int $accountId): ?Model
     {
-        return $this->ingest($response, $accountId);
+        return $this->ingest($response, $accountId, self::responseIdentity($method, $response));
+    }
+
+    /**
+     * The identity for a method response: the method it came from, plus the
+     * canonical form of the response itself.
+     *
+     * Namespaced separately from CONTENT_IDENTITY_PREFIX so the three identity
+     * kinds — a Redis frame id, a bare payload, a method+response pair — are
+     * disjoint strings before any hashing happens, and so a row written on this
+     * path can never be confused with one written on either of the others.
+     *
+     * @param  array<string, mixed>  $response
+     */
+    private static function responseIdentity(string $method, array $response): string
+    {
+        return self::RESPONSE_IDENTITY_PREFIX
+            .$method
+            .':'
+            .hash('sha256', self::canonicalJson($response));
     }
 
     /**
@@ -943,23 +1025,172 @@ final class UpdateIngestor
     }
 
     /**
-     * The fact key for ONE seq-less update, derived from its frame identity.
+     * The identity string for a seq-less update whose caller supplied no frame.
+     *
+     * ## WHAT THIS IS, AND WHY IT IS NOT A CONSTANT
+     *
+     * When no frame identity reaches `writeUpdate()` — a host calling
+     * `Teleframe::ingest()` / `Teleclient::ingest()`, or `ingestResponse()` on
+     * a caller that passes no identity of its own — the row still has to be
+     * keyed, and the key still has to be DETERMINISTIC (same payload + same
+     * account ⇒ same key, forever) or a re-ingest appends a duplicate row. The
+     * only identity such a caller actually HAS is the payload it handed over,
+     * so that is what is hashed.
+     *
+     * The alternative was the constant `(account_id, 0, 0)`, and the constant
+     * is precisely the defect this replaces: every frameless seq-less update of
+     * an account landed on one key, and `deleteUpdateChildren()` — correct in
+     * itself — then took the previous update's hand-authored children with it,
+     * on every arrival. The prior `tf_updates` row survived as a shell with its
+     * facts gone.
+     *
+     * ## THE DERIVATION, IN FULL
+     *
+     *     canonical = a JSON form of the payload with the keys of EVERY array
+     *                 sorted, at EVERY depth (see canonicalJson())
+     *     identity  = "payload:" . sha256(canonical)
+     *
+     * …and that string is then handed to `frameKey()`, which hashes it into the
+     * negative 45-bit key space alongside a real Redis entry id. Deriving the
+     * identity here and the KEY there is deliberate: `frameKey()` is the single
+     * expression of the key space, and a payload identity and a frame identity
+     * are indistinguishable once inside it — same range, same probe, same
+     * re-delivery semantics. Nothing about the key says which kind it came from,
+     * because nothing downstream needs to know.
+     *
+     * THE `payload:` PREFIX is what keeps the two identity spaces apart BEFORE
+     * the hash, rather than relying on the probe to separate two strings that
+     * happen to differ. A Redis entry id is `<ms>-<n>` and cannot collide with a
+     * `payload:`-prefixed string, so no content identity can ever be mistaken
+     * for — or probe against — a frame identity.
+     *
+     * ## THE RESIDUAL, STATED PLAINLY
+     *
+     * Two genuinely DIFFERENT updates whose payloads are BYTE-IDENTICAL after
+     * canonicalisation now upsert onto ONE row instead of being stored as two
+     * rows. That is the accepted trade, and it is strictly better than what it
+     * replaces: sharing a key used to mean the second arrival DESTROYED the
+     * first one's children, whereas now it means the second arrival SUPERSEDES
+     * the first one's children with its own identical values. The loss goes
+     * from "a fact is silently erased" to "a duplicate record is collapsed",
+     * which for an update log keyed on content is the correct direction.
+     *
+     * It is also NOT reachable on the bus, which is the only producer that can
+     * re-deliver and the only one where two identical payloads are genuinely two
+     * facts: `IngestConsumer` supplies the Redis entry id for every entry, so
+     * those two rows stay two rows — see
+     * `tests/Ingest/SeqLessFrameKeyedUpdateTest::test_two_bus_entries_carrying_the_same_payload_are_two_rows`,
+     * which asserts exactly that and must keep passing. What collapses here is
+     * only the case where a caller hands the SAME bytes to the mirror twice with
+     * no identity attached, and there the one row is the right answer anyway.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    private static function contentIdentity(array $payload): string
+    {
+        return self::CONTENT_IDENTITY_PREFIX.hash('sha256', self::canonicalJson($payload));
+    }
+
+    /**
+     * A payload in the repo's canonical hashing form: keys sorted at every
+     * depth, so the same update produces the same bytes however its keys were
+     * ordered on the way in.
+     *
+     * WITHOUT THE SORT the identity would depend on an accident of
+     * construction: `['_' => 'updateNewMessage', 'pts' => 5]` and
+     * `['pts' => 5, '_' => 'updateNewMessage']` are the same update, but
+     * `json_encode()` would emit them differently and a re-ingest that rebuilt
+     * the array in a different order would derive a different key and append a
+     * duplicate row — reintroducing, at one remove, the very defect this scheme
+     * exists to close.
+     *
+     * ## THE SCHEME IS THE REPO'S, NOT A SECOND ONE
+     *
+     * This is `RouteIdempotency::keyFor()`'s normalisation, from this same
+     * namespace, which has hashed payloads for dedup since the route tables
+     * were built: a recursive sort followed by `json_encode()`. The recursion
+     * is the point — Telegram payloads nest (`message`, `entities`, `users`),
+     * and a depth-1 sort would leave every nested object's key order to chance.
+     * `JSON_PRESERVE_ZERO_FRACTION` is carried over from there so `1.0` and `1`
+     * do not silently hash alike.
+     *
+     * ONE FLAG DEVIATES FROM THAT SCHEME, and it is load-bearing.
+     * `JSON_INVALID_UTF8_SUBSTITUTE` is added because real Telegram payloads
+     * carry invalid UTF-8 — binary in message text and entities — which is
+     * recorded on `Bus\StreamSchema::encode()` and handled there for exactly
+     * this reason: bare `json_encode()` returns `false` on such a payload, and
+     * this method runs INSIDE the `DB::transaction` that `ingest()` opens, so a
+     * plain `false` here would roll back an update that this class stored
+     * perfectly well before. Substituting U+FFFD is lossy in a way that cannot
+     * matter here (it affects the hash input only, deterministically) and keeps
+     * the mirror able to store binary-bearing updates at all.
+     *
+     * @param  array<array-key, mixed>  $value
+     *
+     * @throws \JsonException when the payload is not encodable even with
+     *                        invalid UTF-8 substituted (recursion past json_encode's
+     *                        depth limit). Named rather than swallowed: a silent
+     *                        fallback to a different key would trade a loud,
+     *                        diagnosable failure for a silent one, and this runs
+     *                        inside a transaction either way.
+     */
+    private static function canonicalJson(array $value): string
+    {
+        $sorted = [];
+        foreach ($value as $key => $member) {
+            $sorted[(string) $key] = is_array($member) ? self::canonicalJson($member) : $member;
+        }
+        ksort($sorted, SORT_STRING);
+
+        return json_encode(
+            $sorted,
+            JSON_THROW_ON_ERROR
+                | JSON_UNESCAPED_SLASHES
+                | JSON_UNESCAPED_UNICODE
+                | JSON_PRESERVE_ZERO_FRACTION
+                | JSON_INVALID_UTF8_SUBSTITUTE,
+        );
+    }
+
+    /**
+     * The fact key for ONE seq-less update, derived from the identity supplied
+     * for it.
      *
      * A seq-less update is one written with no delivering seq: a bare `update*`
      * ctor arriving on its own, with no container around it to name its seq.
      *
+     * ## WHAT "$frameId" ACTUALLY IS, SINCE IT IS NOT ALWAYS A FRAME
+     *
+     * This parameter is an IDENTITY, and there are three kinds of it, each
+     * namespaced so they are disjoint before hashing (see CONTENT_IDENTITY_PREFIX
+     * / RESPONSE_IDENTITY_PREFIX):
+     *
+     *  - a Redis stream entry id — the bus, via withinFrame(). The best
+     *    identity available and the one that keeps two byte-identical payloads
+     *    as two rows.
+     *  - `payload:<sha256>` — the payload's own content, when the caller
+     *    supplied nothing (see contentIdentity()).
+     *  - `response:<method>:<sha256>` — a method and its reply body, from
+     *    ingestResponse() (see responseIdentity()).
+     *
+     * The KEY space does not care which: they are all hashed by the derivation
+     * below, all land in the same negative range, and all get the same probe.
+     * One place expresses the key space, so no second derivation exists to drift
+     * from this one.
+     *
      * Four properties, each one a requirement the `MAX(seq) + 1` counter could
      * not meet:
      *
-     *  1. DETERMINISTIC — a pure function of (account, frame). The same Redis
-     *     entry redelivered by `xautoclaim` (the exact path that broke
+     *  1. DETERMINISTIC — a pure function of (account, identity). The same
+     *     Redis entry redelivered by `xautoclaim` (the exact path that broke
      *     `MAX(seq) + 1`, which read `MAX` again after the first delivery
      *     committed and therefore minted a SECOND seq, appending a duplicate
      *     row where an upsert was required) computes the same key and upserts
-     *     onto the row it already wrote, children included.
-     *  2. DISTINCT — two different entries hash differently, so two different
+     *     onto the row it already wrote, children included. The same holds for a
+     *     content identity: re-ingesting the same bytes re-derives the same key.
+     *  2. DISTINCT — two different identities hash differently, so two different
      *     seq-less updates get two different keys and the child purge below can
-     *     only ever reach this frame's own superseded rows.
+     *     only ever reach this identity's own superseded rows.
      *  3. NEGATIVE, AND DISJOINT FROM REAL DELIVERING SEQS — Telegram delivering
      *     seqs are positive and the container path reads `$payload['seq'] ?? 0`,
      *     so every real key is >= 0. Every allocated key is <= -1. The two
@@ -1091,10 +1322,12 @@ final class UpdateIngestor
      *
      * $frameId is the Redis stream entry id the payload arrived under (see
      * withinFrame()). With one, the seq-less key is derived from it and is
-     * therefore stable across re-delivery; without one, this is a DIRECT
-     * ingest — `Teleframe::ingest()`, `Teleclient::ingest()`, a backfill page —
-     * which has no identity to key on and keeps the historical `(0, 0)` key.
-     * See the no-frame-identity note on ingest() for what that costs.
+     * therefore stable across re-delivery. Without one, the key is derived from
+     * the payload's own content (see contentIdentity()) — which is equally
+     * stable across a re-ingest, and no longer the constant `(0, 0)` that let
+     * two different frameless updates share a key and purge each other's
+     * children. Both kinds of identity go through frameKey(), so the negative
+     * range and the collision probe are shared and stated once.
      *
      * WHY the seq-less form derives a key rather than defaulting to 0: the old
      * `int $seq = 0` default made EVERY seq-less update of an account land on
@@ -1122,9 +1355,25 @@ final class UpdateIngestor
         ?string $frameId = null,
     ): Model {
         if ($seq === null) {
-            $key = $frameId === null || $frameId === ''
-                ? ['account_id' => $accountId, 'seq' => 0, 'position' => 0]
-                : self::frameKey($accountId, $frameId, $ctor);
+            // THE FRAME IDENTITY, OR THE PAYLOAD'S OWN. A supplied frame (the
+            // Redis stream entry id, via withinFrame()) is the better identity
+            // and always wins. With none, the key is derived from the payload's
+            // own content rather than falling back to the constant `(0, 0)`,
+            // which is where the original data-loss defect lived: two DIFFERENT
+            // frameless updates of one account shared that one key, and the
+            // arriving one purged the other's ~14 child tables.
+            //
+            // BOTH identities go through frameKey(), so one place still
+            // expresses the whole key space — the same 45-bit negative range
+            // and the same collision probe. There is deliberately no second
+            // derivation to drift from the first.
+            $key = self::frameKey(
+                $accountId,
+                $frameId === null || $frameId === ''
+                    ? self::contentIdentity($payload)
+                    : $frameId,
+                $ctor,
+            );
         } else {
             $key = ['account_id' => $accountId, 'seq' => $seq, 'position' => $position];
         }

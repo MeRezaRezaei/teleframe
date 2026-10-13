@@ -352,14 +352,29 @@ final class BackupCommand extends Command
         // a backup holds the set reports scanned:0 / pruned:0, which reads
         // like a healthy no-op. It is a no-op with a cause, and the cause is
         // the whole reason the operator ran this.
+        //
+        // And it used to return SUCCESS over it. THE NO-WORK CONTRACT: the
+        // lock verdict short-circuits BEFORE the inventory walk
+        // (Pruner::pruneReportingLock returns scanned:0 without touching a
+        // single entry), so `pruned:0` here is not a count — it is the absence
+        // of a prune. A cron shelling out to prune read "retention is keeping
+        // up" for a retention pass that never ran. It is a FAILURE, and it is
+        // distinguished from the lock-UNAVAILABLE case above (Redis down), where
+        // the prune really did walk and really did count, and where zero is a
+        // true answer that stays SUCCESS.
         if (! $result['lock']['acquired'] && ! $result['lock']['unavailable']) {
-            $this->warn(sprintf(
-                'WARNING: prune set=%s was SKIPPED — a backup holds the set lock, so nothing was scanned and nothing was deleted.',
+            $this->error(sprintf(
+                'SKIPPED: prune set=%s was NOT run — a backup holds the set lock, so nothing was scanned and nothing was deleted. '
+                .'Re-run once that backup finishes; this exits non-zero so a cron does not read a prune that never ran as a clean one.',
                 $setId,
             ));
         }
 
         $this->line(sprintf('prune set=%s {scanned:%d, pruned:%d}', $setId, $prune['scanned'], $prune['pruned']));
+
+        if (! $result['lock']['acquired'] && ! $result['lock']['unavailable']) {
+            return self::FAILURE;
+        }
 
         if ($prune['pruned'] === 0) {
             return self::SUCCESS;

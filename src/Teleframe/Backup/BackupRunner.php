@@ -158,11 +158,16 @@ LUA;
      *     raising this to 4 GiB would not "produce one message instead of
      *     a thousand"; it would produce a thousand messages either way, just
      *     1000x more RAM per message.
-     *  2. This path is NOT streaming. BackupRunner::run() slurps each file
-     *     whole (file_get_contents), Chunker::split materialises every
-     *     chunk of it simultaneously, and each chunk is then encrypted
-     *     before upload. A 4 GiB chunk size means several live 4 GiB
-     *     buffers per file — an OOM, not a saving.
+     *  2. This path STREAMS. streamChunks() reads the source in bounded
+     *     blocks of exactly chunk_size and yields each chunk as it is
+     *     read, so the source is never held whole and the chunk list is
+     *     never materialised: peak memory is a function of the CHUNK
+     *     SIZE, not of the file size. (It used to slurp each file with
+     *     file_get_contents and hand the whole string to Chunker::split,
+     *     which held the file AND every chunk of it at once — measured
+     *     peak 2N + 8 MiB for a file of N bytes, i.e. a file larger than
+     *     RAM was an OOM. Chunker::split remains for callers that already
+     *     hold the bytes; it is not on this path.)
      *  3. The chunk is the dedup key. A small chunk dedups finer: a
      *     one-line edit re-uploads one chunk, not a whole 4 GiB blob.
      *
@@ -293,15 +298,15 @@ LUA;
             }
 
             foreach ($collected as $absolute => $relative) {
-                $data = file_get_contents($absolute);
-                if ($data === false) {
-                    throw new RuntimeException("unreadable file: {$absolute}");
-                }
-
-                $bytes += strlen($data);
+                // Read STREAMED, one bounded chunk at a time (see
+                // streamChunks): the source is never held whole and the
+                // chunk list is never materialised, so peak memory is a
+                // function of the CHUNK SIZE, not of the file size.
+                $fileBytes = 0;
                 $fileChunks = [];
 
-                foreach (Chunker::split($data, $chunkSize) as $chunk) {
+                foreach (self::streamChunks($absolute, $chunkSize) as $chunk) {
+                    $fileBytes += strlen($chunk['data']);
                     // Lock heartbeat, driven from the PER-CHUNK loop because
                     // that is the loop that knows how far through the upload
                     // this run is. A backup's chunks are content-addressed and
@@ -338,7 +343,8 @@ LUA;
                     $uploaded++;
                 }
 
-                $files[] = ['path' => $relative, 'size' => strlen($data), 'chunks' => $fileChunks];
+                $bytes += $fileBytes;
+                $files[] = ['path' => $relative, 'size' => $fileBytes, 'chunks' => $fileChunks];
             }
 
             $manifest = [
@@ -364,6 +370,72 @@ LUA;
             if ($lock['acquired']) {
                 self::releaseSetLock($setId, (string) $lock['token']);
             }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Streaming read — the file is never resident
+    // ------------------------------------------------------------------
+
+    /**
+     * Read $absolute in fixed-size blocks, yielding one chunk at a time.
+     *
+     * WHY THIS EXISTS. The runner used to do `file_get_contents($path)`
+     * and pass the whole string to `Chunker::split()`, which returns a
+     * list of every chunk simultaneously. That held the source AND a
+     * full second copy of it (the chunk list) at the same instant, so
+     * measured peak memory was ~2N for a file of N bytes — linear in the
+     * FILE size, unbounded, and a guaranteed OOM (or a silent corrupted
+     * backup, depending on which limit bit first) on any file bigger than
+     * RAM. No test could see it, because every fixture was kilobytes.
+     *
+     * Chunking stays BYTE-IDENTICAL to Chunker::split(): blocks are cut
+     * at the same $chunkSize boundaries from the same offset 0, so every
+     * content address — and therefore the manifest, the dedup index and
+     * every wire name — is unchanged. Only the residency changed.
+     *
+     * A short block (fewer than $chunkSize bytes) means EOF; a
+     * zero-length read before EOF is a read failure, not an empty file,
+     * and is reported as one so a truncated source can never be archived
+     * as if it were whole. An empty FILE yields no chunks at all, which
+     * is the same contract Chunker::split('', $size) has.
+     *
+     * The handle is closed on every exit path, including the generator
+     * being abandoned mid-iteration by an exception from the consumer.
+     *
+     * @return \Generator<int, array{hash: string, data: string}, mixed, void>
+     */
+    private static function streamChunks(string $absolute, int $chunkSize): \Generator
+    {
+        $handle = @fopen($absolute, 'rb');
+        if ($handle === false) {
+            throw new RuntimeException("unreadable file: {$absolute}");
+        }
+
+        try {
+            while (! feof($handle)) {
+                $block = fread($handle, $chunkSize);
+                if ($block === false) {
+                    throw new RuntimeException("unreadable file: {$absolute}");
+                }
+
+                if ($block === '') {
+                    if (feof($handle)) {
+                        break;
+                    }
+
+                    // A short read that is not EOF: the source is not
+                    // readable to its full length, and archiving the
+                    // readable prefix as if it were the whole file would
+                    // publish a manifest that silently describes a
+                    // truncated source.
+                    throw new RuntimeException("unreadable file: {$absolute}");
+                }
+
+                yield ['hash' => hash('sha256', $block), 'data' => $block];
+            }
+        } finally {
+            fclose($handle);
         }
     }
 

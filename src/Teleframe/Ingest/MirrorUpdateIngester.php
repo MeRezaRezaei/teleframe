@@ -51,6 +51,7 @@ final class MirrorUpdateIngester
      *     unmappedClues: list<string>,
      *     valueClues: list<string>,
      *     emit_scheduled: bool,
+     *     emit: array{routed: bool, dispatched: bool, listeners_ran: bool, scheduled: bool, outcome: string}|null,
      * }
      */
     public function ingest(
@@ -64,6 +65,7 @@ final class MirrorUpdateIngester
         $write = $this->writer->write($db, $fact['rows']);
 
         $emitScheduled = false;
+        $emit = null;
         // THE ONE PLACE IN THE REPO WHERE `inserted` IS ACTED ON, and the limit
         // of that predicate is worth stating where the decision is made.
         //
@@ -86,9 +88,14 @@ final class MirrorUpdateIngester
         if ($write['inserted'] > 0) {
             $mode = $this->classifier->classify($accountId, $payload);
             $model = $hydrate($payload);
-            $emitScheduled = $mode === UpdateRoutingRule::MODE_ACT_ON
-                ? $this->gateway->emit($accountId, $payload, $model, $mode)
-                : false;
+            // `emitOutcome()`, not `emit()`. `emit()` IS `emitOutcome()['routed']`
+            // (RoutingEventGateway.php:147), so `emit_scheduled` below is the
+            // SAME fact under the name its existing contract promises — the
+            // richer array is carried ALONGSIDE it, never in place of it.
+            $emit = $mode === UpdateRoutingRule::MODE_ACT_ON
+                ? $this->gateway->emitOutcome($accountId, $payload, $model, $mode)
+                : null;
+            $emitScheduled = $emit['routed'] ?? false;
         }
 
         return [
@@ -127,7 +134,8 @@ final class MirrorUpdateIngester
             // confirmation was already reading the lie.
             //
             // WHAT TRUE GUARANTEES: the routing decision was act_on, and the
-            // UpdateStored event object was handed to the dispatcher.
+            // UpdateStored event object was handed to the dispatcher. That
+            // second fact is the same value as `$emit['routed']` below.
             //
             // WHAT TRUE DOES NOT GUARANTEE, and this is the point of the name:
             //   * that ANY listener has run. On the mirror path one always has
@@ -150,6 +158,16 @@ final class MirrorUpdateIngester
             // outside this change. Until then this boolean carries exactly one
             // of the two meanings, and its name says which.
             'emit_scheduled' => $emitScheduled,
+
+            // The richer array `emitOutcome()` returned, forwarded under its
+            // own key rather than folded into `emit_scheduled` — the bool is
+            // `emit['routed']` and nothing more, so the four facts that bool
+            // cannot carry (dispatched, listeners_ran, scheduled, outcome) are
+            // dropped here if this key goes. No shipped caller reads it yet
+            // (`MirrorIngesterFactory::mergeClueReports()` folds only
+            // `inserted` and the clue buckets), which is exactly why it must be
+            // present: the layer that computed it can no longer be asked.
+            'emit' => $emit,
         ];
     }
 }

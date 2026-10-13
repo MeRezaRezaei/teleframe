@@ -341,6 +341,21 @@ final class PassportAnonymousLoginService
             );
         }
 
+        // (d0) TRANSPORT INTEGRITY, BEFORE ANY DECRYPTION. The envelope's
+        //      `hash` must equal SHA256 of the bytes it decrypts to, compared
+        //      as 32 RAW bytes with `hash_equals` — never as a base64 string,
+        //      never as 64 hexits. See `PassportCredentialsVerifier` for the
+        //      raw-vs-encoded trap this closes and for what it is NOT: it
+        //      authenticates the BLOB, never the identity claim.
+        //
+        //      Same point as `PassportLoginService`'s step (c0) and for the
+        //      same reason: the envelope is whole and unparsed exactly here, so
+        //      a tampered blob is refused before AES runs. It is an explicit
+        //      second assertion, not the only one — the shipped
+        //      `PassportDecryptor` raises the same comparison internally.
+        //      The delivery below is untouched; the check simply gates it.
+        PassportCredentialsVerifier::assertCredentialsEnvelope($credentials, $this->keys->key());
+
         $decrypted = PassportDecryptor::decryptCredentials(
             $credentials->data,
             $credentials->secret,

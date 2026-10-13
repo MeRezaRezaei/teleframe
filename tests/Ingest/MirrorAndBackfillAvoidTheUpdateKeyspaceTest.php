@@ -210,32 +210,49 @@ final class MirrorAndBackfillAvoidTheUpdateKeyspaceTest extends IngestTestCase
     /**
      * NEGATIVE CONTROL — the destruction this file's zeros are measured against.
      *
-     * `Teleclient::ingest()` DOES reach `writeUpdate()` with no frame, so two
-     * DIFFERENT seq-less updates DO land on the one `(0, 0)` key and the second
-     * DOES purge the first's children. That is the defect the frame key fixed
-     * for the bus, and it is still live on the direct face.
+     * This control USED to be built on the direct frameless path: two DIFFERENT
+     * seq-less updates through `Teleclient::ingest()` landed on the one
+     * `(0, 0)` key, and the second purged the first's children. That was true,
+     * and it is exactly why the file's zeros could not be vacuous. It is no
+     * longer true — the direct path now derives the key from the payload's own
+     * content, so two different frameless updates are two rows and neither
+     * purge touches the other.
      *
-     * This is what makes the zero-assertions above non-vacuous: the same
-     * database, the same tables and the same counting code DO show a
-     * `tf_updates` row and a child purge on this branch. A fixture that could
-     * not fail would print the same zeros.
+     * THE CONTROL IS REBUILT, NOT DELETED. Its purpose is unchanged and is the
+     * valuable part: prove that in THIS database, on THESE tables, with THIS
+     * counting code, a `tf_updates` row really is written and a child purge
+     * really does fire — so that a fixture which could not fail does not print
+     * the same zeros. A key collision is still reachable and is still the
+     * honest thing to build the control on, via a container whose two members
+     * share one delivering seq and one slot: that is a REAL collision between
+     * two different updates, and it purges exactly as the defect did. What
+     * changed is only WHICH path produces it, so the control follows the path
+     * that still does.
      */
-    public function test_negative_control_the_direct_path_does_collide_and_purge(): void
+    public function test_negative_control_a_shared_key_still_purges_the_prior_children(): void
     {
         $direct = $this->app->make(Teleclient::class);
 
-        $direct->ingest($this->update(8001), self::ACCOUNT);
-        $direct->ingest($this->update(9001), self::ACCOUNT);
+        // Two DIFFERENT updates forced onto ONE key: same delivering seq, same
+        // slot in the vector.
+        $direct->ingest(
+            ['_' => 'updatesCombined', 'seq' => 55, 'updates' => [$this->update(8001)]],
+            self::ACCOUNT,
+        );
+        $direct->ingest(
+            ['_' => 'updatesCombined', 'seq' => 55, 'updates' => [$this->update(9001)]],
+            self::ACCOUNT,
+        );
 
         self::assertSame(
             1,
             DB::table('tf_updates')->where('account_id', self::ACCOUNT)->count(),
-            'control: the frameless direct path still collapses two updates onto one key',
+            'control: two updates sharing one key collapse onto one row',
         );
 
         $row = DB::table('tf_updates')->where('account_id', self::ACCOUNT)->first();
         self::assertNotNull($row);
-        self::assertSame(0, (int) $row->seq);
+        self::assertSame(55, (int) $row->seq, 'control: the shared delivering seq is the key');
         self::assertSame(0, (int) $row->position);
 
         self::assertSame(
@@ -243,6 +260,34 @@ final class MirrorAndBackfillAvoidTheUpdateKeyspaceTest extends IngestTestCase
             DB::table('tf_updates_pts')->where('account_id', self::ACCOUNT)->pluck('pts')->all(),
             'control: the second update purged the first update children — the loss the other '
             .'tests prove is unreachable from the mirror and provider paths',
+        );
+    }
+
+    /**
+     * The control's own corollary: the direct frameless path is now SAFE, and
+     * this asserts it so the rebuilt control above cannot quietly become
+     * vacuous by the defect returning.
+     *
+     * Two DIFFERENT frameless updates via `Teleclient::ingest()` are two rows,
+     * each keeping its own pts child. Under the constant `(0, 0)` this read ONE
+     * row with only the later child — the very loss the control above measures.
+     */
+    public function test_the_direct_frameless_path_no_longer_collides(): void
+    {
+        $direct = $this->app->make(Teleclient::class);
+
+        $direct->ingest($this->update(8001), self::ACCOUNT);
+        $direct->ingest($this->update(9001), self::ACCOUNT);
+
+        self::assertSame(
+            2,
+            DB::table('tf_updates')->where('account_id', self::ACCOUNT)->count(),
+            'two different frameless direct updates are two rows — the shared (0, 0) key is gone',
+        );
+        self::assertSame(
+            [8001, 9001],
+            DB::table('tf_updates_pts')->where('account_id', self::ACCOUNT)->orderBy('pts')->pluck('pts')->all(),
+            'and each keeps its own child: the earlier update is no longer destroyed by the later one',
         );
     }
 

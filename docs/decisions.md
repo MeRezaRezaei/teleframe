@@ -24,3 +24,94 @@ for a private project, and the push is sound.
 **What would make this wrong.** If GitLab becomes the primary for code review or releases, the
 upstream should move back and this record should be superseded rather than ignored — the invariant to
 preserve is that the *primary* remote is the one upstream tracking names, whichever host that is.
+
+---
+
+## D-035 — a lane that pins an already-fixed defect is deleted, not kept as "extra coverage"
+
+**What was decided.** `tests/Schema/ForeignKeyWiringRollsBackOnSqliteTest.php` (356 lines, 5 tests)
+was deleted rather than kept. It was written by a lane assigned to an unrelated defect (the
+mirror-catalog table count) and asserted that `2026_09_14_299999_create_tf_foreign_keys`'s `down()`
+raises on SQLite when dropping foreign keys by name. That defect was already fixed and already
+pinned by commit `6603387e` ("fix(migrations): five `down()` paths that could not roll back, with the
+tests that pin them"), whose own stated principle is *"THE TESTS ARE THE POINT"* — the fix lands with
+its tests, in one commit, so a second test for the same fixed defect is a duplicate by construction.
+
+**The alternatives considered.** (a) Keep it as belt-and-braces coverage. (b) Keep only its
+`test_the_constraint_reader_can_see_a_constraint_and_then_not_see_it` control, which is the one
+non-obvious assertion. (c) Delete it whole. Chose (c) after measuring: the file cost **48 seconds of
+wall time** because it boots the full shipped migration dial **five times** — one boot per test method
+— on SQLite, and SQLite is explicitly *not* this repo's integrity gate engine (`AGENTS.md`: *"MySQL is
+the integrity gate engine (SQLite cannot prove type-width claims)"*). The reader-control assertion
+already exists in the committed suite and is green. Paying 48s of every suite run to re-prove a fixed
+defect is a cost with no coverage gain, and a slow gate is a gate that gets skipped.
+
+**Why this is a decision and not a cleanup.** The lane's *in-scope* edit in the same area was correct
+and cheap and was kept: `MirrorCatalogShipsInMigrationsTest::catalogTables()` now reads names through
+`MirrorCatalog::load()` instead of off the raw JSON keys, because `MirrorCtorSplitter` synthesises
+`tf_messages_service` (measured: resolver 40 names, raw JSON 39 keys) and the raw read meant the gate
+was silently never asking about the highest-consequence table in the file. That edit costs **0.045s**.
+So the rule the lane actually violated is narrow and worth stating: *correctness of an edit does not
+excuse a second, out-of-scope artefact attached to it.* Both halves had to be judged separately,
+because one of them was right.
+
+**What would make this wrong.** If `2026_09_14_299999_create_tf_foreign_keys`'s `down()` ever regresses
+back to the name-only form, this deleted file would have caught it — but `6603387e`'s committed tests
+would catch it too, and the regression is also visible to the existing relation-constraint suite, which
+is green against the current array-form implementation. The falsifier is concrete: if removing this
+file lets a *name-only* `dropForeign()` reintroduce into that migration and no committed test goes
+red, this decision was wrong and the file should come back.
+
+---
+
+## D-036 — the full suite is CI's job; an agent verifies its own change and nothing wider
+
+**What was decided.** No agent runs the full automated test suite locally. Not
+`composer verify`, not a bare `vendor/bin/phpunit`, and not a whole heavy test
+directory. The verification budget for any change is: the narrowest test file
+that covers it, phpstan scoped to the package that changed, and the two
+whole-tree gates that are genuinely cheap (`bin/standalone-smoke.php`,
+`bin/scan-credentials.php`). Full-suite runs belong to GitHub Actions.
+
+**Why this had to be recorded rather than just said.** It was said, and it was
+still done. In one session three separate lanes were dispatched to verify work
+and each independently decided the responsible thing was to run the whole
+suite: a gate lane queued `phpunit tests/Schema`, another queued a bare
+`phpunit --do-not-cache-result`, and a final gate lane queued
+`phpunit tests/Schema` again. All three ran concurrently, all three sat for
+10+ minutes, and none produced a verdict inside the window. The cost was not
+just wall time — they held the machine, which is what made the lanes that
+*could* have finished look hung. An agent asked to prove a change will reach
+for the biggest available command when it has no stated ceiling, because the
+bigger command looks more rigorous and the slow one looks identical to the
+dead one. The ceiling has to be written down, not assumed.
+
+**The alternatives considered.** (a) "Run tests in CI" as a general principle —
+tried, and three lanes ignored it, because a principle without a named command
+does not constrain a choice at the moment the choice is made. (b) A time budget
+alone ("nothing over 5 minutes") — insufficient on its own, because the fastest
+possible full-suite run is still the wrong thing to be running when four lanes
+share a machine; the unit of restriction has to be *what you changed*, not *how
+long it takes*. (c) Named allowed/denied command shapes, which is what landed in
+`AGENTS.md`.
+
+**Why it is a decision and not a preference.** The rule is written into
+`AGENTS.md` rather than left in a chat, because `AGENTS.md` is the one file
+every agent in this repo loads before touching anything — a rule delivered only
+in conversation is a rule the next lane cannot find. It sits at the top of
+`## Gates` because that is where an agent looks when deciding what to run, and
+it names the specific directories that are not fast (`tests/Ingest`,
+`tests/MySql`, `tests/Pg`, `tests/Schema`) so the judgement is not left to a
+guess. The cost of getting it wrong is measured: a single 356-line test that
+booted the full migration dial once per method added ~48s to every future run of
+the suite it lived in, which is what D-035 deleted.
+
+**What would make this wrong.** If the local machine is ever provisioned with
+enough resources that the full suite completes inside a couple of minutes
+without starving concurrent work, the restriction should be relaxed to "one
+full-suite run, never concurrently". If CI turns out to be unreliable enough
+that changes can merge unverified for days, then a targeted local full-suite run
+becomes worth its cost — and the change to make is in the workflow's reliability,
+not in the ban. The invariant worth preserving either way: an agent's
+verification cost is proportional to what it changed, and the full suite is
+paid for once per change by the machine built to pay for it.

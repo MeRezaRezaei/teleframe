@@ -45,12 +45,17 @@ use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
  *    keys, one set of children each, a stable key across re-delivery. That is
  *    the meaning each test below was written to hold, and it is unchanged.
  *
- * THE DIRECT PATH IS THE EXCEPTION, and it is deliberate. A caller with no
- * frame identity — `Teleframe::ingest()`, `Teleclient::ingest()` — has no frame
- * to key on, and keeps the historical `(0, 0)`.
- * `test_the_direct_path_without_a_frame_keeps_the_historical_zero_key` pins
- * that state, INCLUDING its cost, so the limit is a gate rather than a comment.
- * Backfill is not exposed to it: its pages are `messages.messages` envelopes.
+ * THE DIRECT PATH IS THE EXCEPTION, AND IT IS NO LONGER A CONSTANT. A caller
+ * with no frame identity — `Teleframe::ingest()`, `Teleclient::ingest()` — has
+ * no frame, so the key is derived from the update's OWN CONTENT: same payload
+ * + same account ⇒ same key, so a re-ingest still upserts, while two different
+ * frameless updates get two different keys and neither can purge the other's
+ * children.
+ * `test_the_direct_path_derives_a_key_from_the_update_content` holds that, and
+ * `test_byte_identical_frameless_updates_upsert_onto_one_row` pins the residual
+ * it costs (two byte-identical frameless updates fold onto one row), so the
+ * trade is a gate rather than a comment. Backfill is not exposed to any of it:
+ * its pages are `messages.messages` envelopes, which route to writeEnvelope().
  */
 final class SeqLessUpdateKeyCollisionTest extends IngestTestCase
 {
@@ -205,48 +210,152 @@ final class SeqLessUpdateKeyCollisionTest extends IngestTestCase
     }
 
     /**
-     * THE DIRECT PATH, PINNED — including the cost, which is the whole reason
-     * this is written down as a gate instead of left as a comment.
+     * THE DIRECT PATH — a caller with NO frame identity, keyed by the update's
+     * OWN CONTENT.
      *
-     * A caller with NO frame identity keeps the historical `(0, 0)` key. That
-     * is what makes a repeated direct ingest of the SAME update an upsert — and
-     * it is also what leaves two DIFFERENT direct updates of one account on a
-     * shared key, where the second purges the first's children. The bus, the
-     * only producer that can re-deliver, is not on this path: `IngestConsumer`
-     * supplies a frame for every entry.
+     * This used to pin `(0, 0)` and to pin the COST of it, because that was the
+     * state: a direct caller had no frame, so the key was a constant, so two
+     * DIFFERENT direct updates of one account shared it and the second purged
+     * the first's children. It now asserts the fixed behaviour, which is that
+     * there is no constant and no shared key — the only identity such a caller
+     * has is the payload, so the payload is what the key is derived from.
      *
-     * A host that ingests bare `update*` payloads directly and needs them kept
-     * apart must pass a frame identity as `ingest()`'s third argument. Until
-     * one exists, this is the honest state of that path, asserted so it cannot
-     * change silently.
+     * Three things are asserted here, and the middle one is the point of the
+     * whole file: two DIFFERENT direct updates keep their own facts.
      */
-    public function test_the_direct_path_without_a_frame_keeps_the_historical_zero_key(): void
+    public function test_the_direct_path_derives_a_key_from_the_update_content(): void
     {
         $ingestor = new UpdateIngestor;
 
         $ingestor->ingest($this->update(9501, 1), self::ACCOUNT);
+        $first = $this->keys(self::ACCOUNT);
 
-        self::assertSame(
-            [['seq' => 0, 'position' => 0]],
-            $this->keys(self::ACCOUNT),
-            'a direct ingest with no frame identity keeps the (0, 0) key it has always had',
+        self::assertCount(1, $first, 'one direct ingest writes one row');
+        self::assertLessThan(
+            0,
+            $first[0]['seq'],
+            'a frameless seq-less update must take a NEGATIVE seq like any other derived key. The negative '
+            .'range is disjoint from real delivering seqs (always >= 0), which a constant (0, 0) is NOT.',
         );
+        self::assertGreaterThanOrEqual(0, $first[0]['position']);
 
-        // Same update again: an upsert, which is what NestedIngestTest's
-        // re-ingest stability rests on.
+        // Same update again: an upsert. This is the property NestedIngestTest's
+        // re-ingest stability rests on, and a content-derived key gives it by
+        // construction rather than by everyone sharing one slot.
         $ingestor->ingest($this->update(9501, 1), self::ACCOUNT);
         self::assertSame(1, DB::table('tf_updates')->where('account_id', self::ACCOUNT)->count());
+        self::assertSame($first, $this->keys(self::ACCOUNT), 'a re-ingest re-derives the same key');
         self::assertSame([9501], $this->ptsValues(self::ACCOUNT));
 
-        // A DIFFERENT update on that path shares the key and supersedes it.
-        // Asserted, not hidden: this is the known limit of the direct path.
+        // A DIFFERENT update — THE REGRESSION. Under the constant (0, 0) this
+        // second ingest landed on the first's key and deleted its pts child.
         $ingestor->ingest($this->update(9502, 2), self::ACCOUNT);
-        self::assertSame(1, DB::table('tf_updates')->where('account_id', self::ACCOUNT)->count());
+
         self::assertSame(
-            [9502],
+            2,
+            DB::table('tf_updates')->where('account_id', self::ACCOUNT)->count(),
+            'two different frameless updates must be two rows — the shared (0, 0) key is what made the second '
+            .'one purge the first one\'s children',
+        );
+        self::assertSame(
+            [9501, 9502],
             $this->ptsValues(self::ACCOUNT),
-            'KNOWN LIMIT, asserted on purpose: two different DIRECT seq-less updates share (0, 0), so the '
-            .'second supersedes the first. Pass a frame identity to ingest() to keep them apart.',
+            'THE ASSERTION: both direct updates keep their own pts child. The first must not be destroyed by '
+            .'the arrival of the second, which is the data loss this file exists to kill.',
+        );
+        self::assertNotSame(
+            $first[0],
+            $this->keys(self::ACCOUNT)[1],
+            'two different payloads must derive two different keys',
+        );
+    }
+
+    /**
+     * THE RESIDUAL, ASSERTED ON PURPOSE rather than left in a comment.
+     *
+     * Two DIFFERENT updates whose payloads are BYTE-IDENTICAL now upsert onto
+     * ONE row instead of being stored as two. That is the accepted trade: the
+     * old behaviour stored two rows at the cost of destroying the first one's
+     * children on the second arrival, so the loss went from "a fact is silently
+     * erased" to "a duplicate record is collapsed".
+     *
+     * It is not reachable from the bus, which supplies a frame for every entry —
+     * `SeqLessFrameKeyedUpdateTest::test_two_bus_entries_carrying_the_same_payload_are_two_rows`
+     * asserts that two frames carrying one payload stay two rows, and must keep
+     * passing. What collapses is only a caller handing the same bytes over twice
+     * with no identity attached.
+     */
+    public function test_byte_identical_frameless_updates_upsert_onto_one_row(): void
+    {
+        $ingestor = new UpdateIngestor;
+
+        $ingestor->ingest($this->update(9601, 1), self::ACCOUNT);
+        $ingestor->ingest($this->update(9601, 1), self::ACCOUNT);
+
+        self::assertSame(
+            1,
+            DB::table('tf_updates')->where('account_id', self::ACCOUNT)->count(),
+            'ACCEPTED RESIDUAL, asserted on purpose: two frameless updates whose payloads are byte-identical '
+            .'derive the same key and upsert onto one row. Strictly better than the alternative, which was '
+            .'two rows where the second arrival DELETED the first one\'s children.',
+        );
+        self::assertSame([9601], $this->ptsValues(self::ACCOUNT), 'the surviving row carries its own facts');
+    }
+
+    /**
+     * A supplied frame id still WINS over the payload's own content.
+     *
+     * Without this, "derive from the content" and "ignore the caller" would be
+     * indistinguishable, and the bus — which supplies a frame for every entry
+     * precisely so two identical payloads stay two facts — would have been
+     * silently downgraded to the weaker content key.
+     */
+    public function test_a_supplied_frame_id_is_still_honoured_over_the_payload(): void
+    {
+        $ingestor = new UpdateIngestor;
+        $payload = $this->update(9701, 1);
+
+        // The SAME payload: once with no frame, once with one. Same bytes, so
+        // the content key would be identical — the rows can only differ if the
+        // frame actually reached the derivation.
+        $ingestor->ingest($payload, self::ACCOUNT);
+        $ingestor->ingest($payload, self::ACCOUNT, $this->frame(1));
+
+        self::assertSame(
+            2,
+            DB::table('tf_updates')->where('account_id', self::ACCOUNT)->count(),
+            'one payload ingested with and without a frame id must be two rows: the frame is honoured',
+        );
+    }
+
+    /**
+     * A batch of bare frameless updates must NOT collapse onto one key.
+     *
+     * `ingestBatch()` documents "one frame identity for the whole batch", and
+     * with a frame supplied that is exactly right — the frame, not the payload,
+     * decides. With NO frame, each member derives its own key from its own
+     * content, so a page of updates is a page of rows. Under the constant
+     * `(0, 0)` this test read ONE row carrying only the last member's pts.
+     */
+    public function test_a_batch_of_frameless_updates_does_not_collapse(): void
+    {
+        $ingestor = new UpdateIngestor;
+
+        $ingestor->ingestBatch([
+            $this->update(9801, 1),
+            $this->update(9802, 1),
+            $this->update(9803, 1),
+        ], self::ACCOUNT);
+
+        self::assertSame(
+            3,
+            DB::table('tf_updates')->where('account_id', self::ACCOUNT)->count(),
+            'three different frameless updates in one batch are three rows — a batch is not one key',
+        );
+        self::assertSame(
+            [9801, 9802, 9803],
+            $this->ptsValues(self::ACCOUNT),
+            'every member of the batch keeps its own pts child',
         );
     }
 
