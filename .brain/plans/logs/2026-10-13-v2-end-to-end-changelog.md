@@ -1,0 +1,62 @@
+# PLAN LOG — CHANGELOG: Version Two end to end
+
+**Plan:** `.brain/plans/2026-10-13-v2-end-to-end.md`
+**Companion logs:** `…-summary.md` · `…-risks.md` · `…-considerations.md`
+
+## Refuted: two recorded beliefs the measurement overturned
+
+**1. "The Passport document surface is absent — no `SecureData` decrypt in any production path."**
+**Partly wrong.** `src/Core/Passport/PassportDecryptor.php:97` exists, `:163` is
+`decryptDataCredentials`, and the AES envelope **is** wired live at `PassportLoginService.php:205`
+and `PassportAnonymousLoginService.php:359`. What is true is narrower: the **nested per-document**
+decrypts are never invoked from `src/`, and `PassportCredentialsVerifier.php:165` says so itself.
+`help.getFile` and `setPassportDataErrors` remain genuinely absent — zero code hits.
+
+**2. "The docs contradict each other about whether the package logs a user in."**
+**Stale, and self-resolved.** The cited lines `docs/telegram-passport.md:129`/`:134` no longer say
+that; the file is 286 lines and `:129` is a closing `}`. The real text is `:252-259` and it is *not*
+a contradiction — the class never calls `Auth` itself, while the **default injected ride**
+(`PassportServiceProvider.php:429`) does. Both true; one is the class, the other is a host-supplied
+closure. Resolved in `c2dd8621 feat(passport): Telegram Passport can now LOG A USER IN`.
+
+Both refutations came from lanes told to *confirm or refute*, not to confirm. That instruction is
+the reason they surfaced.
+
+## Refuted: one of my own earlier claims
+
+**"`ReferencePolicy` cold-remote-authoritative is opt-in, so nothing is freed."** True, and worth
+recording as a **default decision rather than a defect** — but the plan must not present it as
+either broken or correct without the operator's view, because it decides whether the package frees
+Laravel storage by default. Left as an open judgement in the considerations log, not silently
+resolved.
+
+## Two caps that are honest, not defects
+
+- **`NoShowWatchdog` marks a backup run "due" from `interval_seconds × multiplier` with a 3600s
+  floor, and `backupWatchSource` is live while the publisher is `null`.** So with no host cron the
+  watchdog **correctly reports the run missing** — which is the watchdog working, not failing. It is
+  also why F7 is urgent: the package is currently telling the host its silence is a fault.
+- **36 unsupported methods** across three named families (23 layer-gap, 11 envelope, 2 service
+  messages) — and `CatalogueBoundaryIsEnforcedTest` pins all three and both boundary counts, so a
+  schema update that moves them fails instead of rotting.
+
+## Decisions this plan makes
+
+| # | decision | rejected alternative |
+|---|---|---|
+| P-1 | S1 fixes the bus ordering and the payload→id change **as one slice** | a `bus_carries_payload` flag, leaving both paths live and neither proven |
+| P-2 | Remove the payload form from the stream schema | keep it as a deprecated fallback — two live paths, neither provable |
+| P-3 | ftp/rsync: **remove the claim** (S5) | implement two transports — a product decision that does not block v2 |
+| P-4 | Build the live gate, report the green as owner-gated | skip S3 as "needs the account anyway" |
+| P-5 | Do **not** reopen FK work | treat F3 as FK work — it is the entity-to-entity axis, and the FK axis is measured complete |
+| P-6 | Umbrella config publish tag, asserted by `prove-host-install.php` | document six tags and let a host discover the gap |
+
+## Measurement provenance
+
+Every figure came from a command a lane ran against HEAD `55653879`. The load-bearing ones:
+`AccountWorker.php:107` · `RedisStreamSink.php:43` · `IngestConsumer.php:266` ·
+`UpdateStored.php:7,15-23` · `StreamSchema.php:50-52` · `AppTrigger.php:25-31` ·
+`TeleframeServiceProvider.php:468,879-887,932-935` · `config/store-backup.php:61-76,77-78,93` ·
+`config/teleframe.php:502` · `ProcessCatalog.php:33-36` · `NoShowWatchdog.php:236` ·
+`Docs/schema/model-relation-gap.md:1b,52` · `capability-method-matrix.md:110,134,261,383` ·
+`ProveHostInstall` PASS · `MethodRegistry` 972/1008 · `grep -rliE "rsync|\bftp\b|sftp" src/` zero hits.
