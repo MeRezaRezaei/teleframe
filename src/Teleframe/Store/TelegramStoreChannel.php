@@ -370,7 +370,7 @@ final class TelegramStoreChannel
                 $peer,
                 $scope->sendMessage($peer, $text),
             ),
-            'searchMessages' => fn (array $peer, string $query, int $limit): array => self::searchEntries($scope, $peer, $query, $limit),
+            'searchMessages' => fn (array $peer, string $query, int $limit, int $offsetId = 0): array => self::searchEntries($scope, $peer, $query, $limit, $offsetId),
             'historyPage' => fn (array $peer, int $limit, int $offsetId): array => self::historyEntries($scope, $peer, $limit, $offsetId),
             'deleteMessages' => fn (array $peer, array $ids): array => $scope->deleteMessages($ids, true),
             'getFile' => fn (array $location, int $offset, int $limit): array => $scope->call('upload.getFile', [
@@ -902,11 +902,82 @@ final class TelegramStoreChannel
      *
      * @return list<array<string, mixed>>
      */
-    public function findMessagesByNameIn(array $peer, string $prefix, int $limit = 0): array
+    public function findMessagesByNameIn(array $peer, string $prefix, int $limit = 0, int $offsetId = 0): array
     {
-        $rows = ($this->api['searchMessages'])($peer, $prefix, $limit > 0 ? $limit : self::SEARCH_LIMIT);
+        $rows = ($this->api['searchMessages'])($peer, $prefix, $limit > 0 ? $limit : self::SEARCH_LIMIT, $offsetId);
 
         return is_array($rows) ? $rows : [];
+    }
+
+    /**
+     * EVERY message in $peer whose name/text contains $prefix — the whole
+     * substring result set, paged to exhaustion.
+     *
+     * WHY THIS EXISTS AND WHY ONE PAGE IS NOT ENOUGH. findMessagesByNameIn()
+     * takes at most $limit hits, which is correct for a READ (fetch this
+     * chunk: the first match is the match) and wrong for a DELETE. `q` is a
+     * server-side SUBSTRING match, so the number of hits for a prefix is
+     * decided by the peer's contents: "TFSTORE1: foo" matches "TFSTORE1: foo",
+     * "TFSTORE1: foo-bar", and everything else sharing that stem. A caller that
+     * filters those hits down to an exact name — which is what a revoke must do,
+     * so a neighbour is never deleted with its target — cannot treat one page as
+     * the answer, because the exact row may be ranked below the cut. Under a
+     * cap the delete silently keeps the row: `exists()` then reports the object
+     * gone while its metadata message is still in the chat.
+     *
+     * WHY KEYSET PAGES AND NOT A BIGGER LIMIT. A larger constant is the same
+     * defect at a different rank: it moves the line where rows start surviving
+     * instead of removing the line. The bound is not what makes the query
+     * affordable — SEARCH_LIMIT is now a PAGE SIZE, one round trip's worth of
+     * rows — and cost is charged per page actually fetched, so a peer with one
+     * matching row still costs one call, exactly as before.
+     *
+     * The walk stops on a short page (the server has no more hits) and on a page
+     * that fails to move the cursor. The second guard is not defensive
+     * decoration: it is what makes this safe against a peer or a test double
+     * that ignores offset_id, which would otherwise return the same page
+     * forever. findMessageById() abandons a peer on the same condition.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function findAllMessagesByNameIn(array $peer, string $prefix): array
+    {
+        $rows = [];
+        $offsetId = 0;
+
+        while (true) {
+            $page = $this->findMessagesByNameIn($peer, $prefix, self::SEARCH_LIMIT, $offsetId);
+
+            if ($page === []) {
+                break;
+            }
+
+            $oldest = 0;
+            foreach ($page as $row) {
+                $id = (int) ($row['id'] ?? 0);
+                if ($id <= 0) {
+                    continue;
+                }
+                $rows[] = $row;
+                $oldest = $oldest === 0 ? $id : min($oldest, $id);
+            }
+
+            // A short page is the last page: the server had fewer hits left
+            // than it was asked for.
+            if (count($page) < self::SEARCH_LIMIT || $oldest <= 0) {
+                break;
+            }
+
+            // No forward progress — the peer or the double is not honouring
+            // offset_id. Stop rather than re-fetch the same page forever.
+            if ($offsetId !== 0 && $oldest >= $offsetId) {
+                break;
+            }
+
+            $offsetId = $oldest;
+        }
+
+        return $rows;
     }
 
     /**
@@ -927,11 +998,17 @@ final class TelegramStoreChannel
      * file name for documents and the message text otherwise (markers
      * match either). fetch() streams the document back.
      *
+     * $offsetId pages the search: messages.search returns hits strictly OLDER
+     * than $offsetId, so a caller that needs every hit walks with the page's
+     * smallest id (see findAllMessagesByNameIn). A single call is one page, not
+     * the result set — 'q' is a SUBSTRING match, so how many rows exist for a
+     * prefix is decided by the peer's contents, not by anything this side knows.
+     *
      * @return list<array<string, mixed>>
      */
-    private static function searchEntries(UserAccountScope $scope, array $peer, string $prefix, int $limit): array
+    private static function searchEntries(UserAccountScope $scope, array $peer, string $prefix, int $limit, int $offsetId = 0): array
     {
-        $rows = self::resultRows($scope->searchMessages($peer, $prefix, $limit));
+        $rows = self::resultRows($scope->searchMessages($peer, $prefix, $limit, ['offset_id' => $offsetId]));
 
         return self::rowsToEntries($scope, $rows);
     }

@@ -1771,9 +1771,18 @@ final class StoreService
      * findMessagesByNameIn() has already round-tripped and materialised the
      * rows.
      *
-     * NOT FIXED HERE (under-deletion, deliberately out of scope): the
-     * hardcoded limit of 100 means a real match ranked beyond the first 100
-     * search hits is never returned and therefore never deleted.
+     * THE SEARCH IS PAGED TO EXHAUSTION, NOT SAMPLED, because the exact-name
+     * filter cannot be pushed to the server and the two halves have to meet.
+     * The filter decides which rows are safe to revoke; exhaustion decides
+     * whether the target's own rows were among the candidates at all. Take one
+     * capped page and the filter is applied to a set the target may not be in:
+     * a peer holding more than a page of messages sharing the prefix ranks the
+     * exact row below the cut, every returned row fails the exact comparison,
+     * and the delete reports success while the object's own messages stay in the
+     * chat — `exists()` then says the object is gone. That was this method's
+     * behaviour under a hardcoded limit of 100, which was an arbitrary rank
+     * rather than a cost bound; see TelegramStoreChannel::findAllMessagesByNameIn
+     * for why the bound is now a page size rather than a ceiling.
      *
      * @param  array<string, mixed>  $peer
      * @param  bool  $isMetadata  true for the TFSTORE1 manifest message
@@ -1785,7 +1794,7 @@ final class StoreService
     private function messageIdsFor(TelegramStoreChannel $channel, string $prefix, array $peer, string $wantedName, bool $isMetadata): array
     {
         $ids = [];
-        foreach ($channel->findMessagesByNameIn($peer, $prefix, 100) as $entry) {
+        foreach ($channel->findAllMessagesByNameIn($peer, $prefix) as $entry) {
             $id = (int) ($entry['id'] ?? 0);
             if ($id <= 0) {
                 continue;

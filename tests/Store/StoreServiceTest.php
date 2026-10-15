@@ -164,6 +164,65 @@ final class StoreServiceTest extends TestCase
         $this->assertContains('TFSTORE1: foo-bar', $names, "the neighbour's metadata message must survive");
     }
 
+    /**
+     * The revoke must find the target even when MORE THAN ONE PAGE of messages
+     * out-rank it.
+     *
+     * messages.search is a SUBSTRING match, so "TFSTORE1: foo" matches every
+     * neighbour sharing that stem, and the target is then chosen from the hits
+     * by exact name. Reading a single capped page made the choice a function of
+     * rank rather than of content: with 150 newer neighbours, the target sits
+     * below the cut, every returned row fails the exact comparison, and the
+     * delete reported success while the object's OWN metadata message stayed in
+     * the chat — after which exists() called the object gone.
+     *
+     * The neighbours here are seeded on the wire rather than put() through the
+     * service: they exist only to occupy search rank, and 150 real uploads
+     * would pay a cost every future run of this file.
+     */
+    public function test_delete_revokes_the_target_when_more_than_a_page_of_neighbours_outrank_it(): void
+    {
+        // Target FIRST, so it is the OLDEST message and therefore ranked LAST
+        // by a newest-first search.
+        $this->service->put(self::BUCKET, 'foo', 'bytes of foo', ObjectManifest::MODE_RAW);
+
+        // Seed the neighbours into the peer the channel actually reads. The
+        // default seed peer is a different bucket id, and seeding there would
+        // put the neighbours somewhere no search in this path ever looks —
+        // a fixture that cannot fail.
+        $this->api->seedPeerId = (int) $this->channel->readPeers()[0]['channel_id'];
+
+        $neighbours = [];
+        for ($i = 1; $i <= 150; $i++) {
+            $name = sprintf('foo-bar-%04d', $i);
+            $this->api->sendText('TFSTORE1: '.$name);
+            $neighbours[] = 'TFSTORE1: '.$name;
+        }
+
+        $before = array_column($this->api->messages, 'name');
+        foreach ($neighbours as $neighbour) {
+            $this->assertContains($neighbour, $before, 'precondition: the neighbour exists');
+        }
+        $this->assertContains('TFSTORE1: foo', $before, 'precondition: the target exists');
+
+        $this->service->delete(self::BUCKET, 'foo');
+
+        $after = array_column($this->api->messages, 'name');
+        $this->assertNotContains(
+            'TFSTORE1: foo',
+            $after,
+            'a target ranked below the first page of substring hits must still be revoked',
+        );
+        $this->assertFalse($this->service->exists(self::BUCKET, 'foo'));
+
+        // The other half of the same claim: paging to reach the target must not
+        // widen the revoke. Every neighbour is a substring hit that failed the
+        // exact-name comparison, so all 150 must survive.
+        foreach ($neighbours as $neighbour) {
+            $this->assertContains($neighbour, $after, 'a neighbour sharing the prefix stem must never be revoked');
+        }
+    }
+
     // ── syncRegistry ──────────────────────────────────────────────────
 
     public function test_sync_registry_walks_dialogs_and_upserts_buckets(): void

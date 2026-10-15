@@ -179,11 +179,19 @@ final class FakeStoreApi
 
                 return $id;
             },
-            'searchMessages' => function (array $peer, string $query, int $limit): array {
+            'searchMessages' => function (array $peer, string $query, int $limit, int $offsetId = 0): array {
                 $this->searches[] = ['peer' => $peer, 'query' => $query];
                 $found = [];
+                // Newest-first, exactly like messages.search, and honouring
+                // offset_id: hits are STRICTLY OLDER than the cursor. Without
+                // this the double would return the same first page forever and a
+                // paged caller could never see past it — which is precisely the
+                // row the exact-name filter is looking for.
                 foreach (array_reverse($this->messagesFor($peer)) as $message) {
                     if ($query !== '' && ! str_contains($message['name'], $query)) {
+                        continue;
+                    }
+                    if ($offsetId !== 0 && (int) $message['id'] >= $offsetId) {
                         continue;
                     }
                     $found[] = $this->entry($message);
