@@ -185,15 +185,16 @@ correctly non-callable and are **NOT-CALLABLE by design, not a defect**.
 | `auth.sendCode` | `0xa677244f` | true | no | Begins login; returns `auth.SentCode` whose `phone_code` the human must type. | **NEEDS-HUMAN** — and **NOT-ALLOWLISTED** (verb `send`, `DESTRUCTIVE_VERBS:63`) |
 | `auth.signIn` | `0x8d52a951` | true | no | Exchanges phone code + phone number hash for `auth.Authorization`. | **NOT-ALLOWLISTED** (verb `sign`, `DESTRUCTIVE_VERBS:63`) |
 | `auth.checkPassword` | `0xd18b4d16` | true | no | The 2FA step when `phone_code_settings.need_password` is set. | **NOT-ALLOWLISTED** (verb `check` is NOT in the list; denied by `:135-141` only) |
-| `auth.setPassportDataErrors` | — | — | no | The *other* half of Passport: reporting field errors. `grep -rn "setPassportDataErrors" src/` hits only `src/Schema/schema/sources/botapi-spec.json:9625` and `src/Schema/schema/methods-botapi.json:7387` — **zero implementation** (per the V1.5 row of the readiness table). | **NOT-ALLOWLISTED** |
+| `auth.setPassportDataErrors` | — | — | no | The *other* half of Passport: reporting field errors. The `errors` array is now BUILT by `PassportErrorReporter::botApiErrors()` from the document coverage table (`9c628c95`), and the MTProto twin `users.setSecureValueErrors#90c894b5` is dispatched by `PassportErrorReporter::report()`. The **HTTP POST** is still absent: this package's only wire seam is MTProto, so a host posts the array itself. (Note the name is also wrong — there is no `auth.setPassportDataErrors`; the Bot API method is `setPassportDataErrors`.) | **NOT-ALLOWLISTED** |
 | `account.getPassword` | `0x548a30f5` | true | **yes** | Reads two-step state. Genuinely callable, `params=[]`. | — |
 | `auth.getPassword` | *absent* | — | yes (unenforceable) | Allowlist entry naming a non-existent method. | **NOT-CATALOGUED** |
 
 **Ordered request list — V1.5.** 1. `auth.sendCode(phone_number, api_id, api_hash)` →
 **a human reads `phone_code` from Telegram and types it**. 2. `auth.signIn(phone_number,
 phone_code_hash, phone_code)` → `auth.Authorization`. 3. `auth.checkPassword(password)` if 2FA is
-set → **a human types a password**. 4. `auth.setPassportDataErrors(...)` to report Passport
-field errors — *not implemented at all*.
+set → **a human types a password**. 4. `setPassportDataErrors(...)` to report Passport
+field errors — the `errors` array is built by `PassportErrorReporter`, the POST
+is the host's.
 
 **Steps 1–4 are all NOT-ALLOWLISTED; steps 1 and 3 additionally NEEDS-HUMAN.** Widening the
 allowlist would not make V1.5 work, because step 1's output has to be read by a person. This is
@@ -376,8 +377,9 @@ circularity (peers), by policy (messages, media, chunks), or by the absence of a
    half true: `chats.getChats` is genuinely absent, but `messages.getChats` exists, is callable,
    and does the job. Both spellings should appear in the shape map so the next agent does not
    re-derive it. *(Not fixed here — that file is DONE and owned by another lane.)*
-5. **Implement or explicitly scope `auth.setPassportDataErrors`** — zero implementation today,
-   per the V1.5 readiness row.
+5. **Wire the `setPassportDataErrors` POST.** `PassportErrorReporter` builds the
+   array and dispatches the MTProto twin; the HTTP call itself is still the
+   host's to make.
 
 ### Configuration only (a host operator changes a value; no code)
 

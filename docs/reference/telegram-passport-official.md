@@ -333,45 +333,66 @@ Anything marked ✗ is a known deviation, stated as one — not a claim.
       false the moment the traversal landed, and the spec for it records the
       same hand-off:
       `docs/superpowers/specs/2026-09-27-mtproto-securevalue-claim-traversal.md:129-132`.)*
-- [ ] Full `SecureValue` **document** surface is still NOT implemented, and the
-      distinction that matters is walked-vs-decrypted: the traversal now
-      REACHES `front_side`, `reverse_side`, `selfie`, `translation` and
-      `files` and COUNTS them, but it never fetches or decrypts them — no
-      `getFile` download, no `PersonalDetails` / `IdDocumentData` /
-      `ResidentialAddress` modelling, and the nested `SecureData.data` is
-      still an opaque AES payload that the intake path does not decrypt. The
-      nested CRYPTO primitive exists and is spec-conformant
-      (`PassportDecryptor::decryptDataCredentials` /
-      `decryptFileCredentials`); what is still missing is a traversal that
-      feeds it with bytes.
-- [ ] Error reporting / re-request is NOT implemented as an orchestrated
-      feature: no `setPassportDataErrors` (Bot API) and no
-      `users.setSecureValueErrors` (MTProto) call. `PassportFieldError` /
-      `PassportAuthorizationForm` only READ the per-field errors Telegram
-      returns in an authorization form. There is no way for a host to tell
-      Telegram a field was rejected, so a user cannot be asked to correct and
-      resend.
+- [x] The `SecureValue` **document** surface is implemented, and the rule it
+      enforces is that absence is never silent. `PassportDocumentSource`
+      (`src/Teleframe/Passport/PassportDocumentSource.php`) reads one update
+      plus the decrypted `Credentials.secure_data` into the §4 envelopes on
+      BOTH shapes, and holds §7 as `ALLOWED_SLOTS`. `PassportDocumentResolver`
+      is the production nested-decrypt path: `assertDataCredentials()` then
+      `decryptDataCredentials()` over `SecureData.data`, and
+      `assertFileCredentials()` over the DOWNLOADED bytes then
+      `decryptFileCredentials()`. `PassportFileEnvelope` drives
+      `secureFile#7d09c27e` → `inputSecureFileLocation#cbc7ee28` →
+      `upload.getFile#be5335be` → `upload.file#96a18d5` in chunks — NOT
+      `help.getFile`, which is not a Telegram method. `PassportDocument` names
+      the payload class (`PersonalDetails` / `IdDocumentData` /
+      `ResidentialAddress` / `VerifiedClaim` / `File`), and
+      `PassportDocumentCoverage` emits one row per `allowed_types` value × §7
+      slot, each row either a document or a `PassportDocumentRefusal` from a
+      closed code vocabulary. The table is built on every login and carried on
+      `LoginResult::$documents`.
+      *(This entry was `[ ]` — "NOT implemented" — until `9c628c95` (2026-10-14).
+      The distinction it used to draw, walked-vs-decrypted, is still real but
+      now describes `SecureValueTraversal` alone: that class COUNTS the
+      branches it reaches and never decrypts, which is correct, because the
+      decryption belongs to `PassportDocumentResolver`.)*
+- [x] Error reporting / re-request is implemented, as a value the host
+      dispatches. `PassportErrorReporter` maps the coverage's refusals onto both
+      Telegram methods: `botApiErrors()` returns the exact `errors` array
+      `setPassportDataErrors(user_id, errors)` takes, in the nine
+      `PassportElementError*` subtypes' own field names, and `report()`
+      dispatches `users.setSecureValueErrors#90c894b5` over `PassportWireContract`
+      with `inputUserSelf#f7c1b13f` and the layer-227 `secureValueError*`
+      constructors. A §6 `claim_absent` is never reported; a file refusal with no
+      per-file hash reports as `PassportElementErrorUnspecified` against the §6
+      element hash; a refusal with no hash at all is counted in
+      `unreportable()` rather than sent malformed.
+      *(This entry was `[ ]` until `9c628c95`. `PassportFieldError` /
+      `PassportAuthorizationForm` still only READ the per-field errors Telegram
+      returns in an authorization form — that is unchanged and is their job.)*
 
-**This package is identity-fields-only.** It is not full Telegram Passport and
-must not be presented as such. Concretely, and as a list of things that do NOT
-work:
+**What this package still does NOT do.** It is not full Telegram Passport.
+Concretely, and as a list of things that do NOT work:
 
-- **No document or file surface.** The traversal REACHES `front_side`,
-  `reverse_side`, `selfie`, `translation` and `files` and counts them, but it
-  does not download them with `getFile`, does not decrypt them, and does not
-  validate them; there is no `PersonalDetails`, `IdDocumentData` or
-  `ResidentialAddress` value objects (§9), and the nested `SecureData.data`
-  is not decrypted on the intake path. The nested CRYPTO primitive exists and
-  is spec-conformant (`PassportDecryptor::decryptDataCredentials` /
-  `decryptFileCredentials`) but nothing feeds it bytes. The one document field
-  this package models is `personal_details.first_name`.
-- **No payload modelling.** A document arrives as an opaque entry and its
-  contents are never read.
-- **No re-request path.** No `setPassportDataErrors` (Bot API) and no
-  `users.setSecureValueErrors` (MTProto) call. `PassportFieldError` /
-  `PassportAuthorizationForm` only READ the per-field errors Telegram returns
-  in an authorization form, so a host cannot tell Telegram a field was
-  rejected and a user cannot be asked to correct and resend.
+- **No payload validation.** A decrypted `data` payload is carried verbatim as
+  an array with its class named separately, because `PersonalDetails`,
+  `IdDocumentData` and `ResidentialAddress` are shapes Telegram owns and may
+  extend. Nothing reads the fields, checks a required one, or compares them.
+  §4's 10 MB ceiling and JPG-only rule are enforced as `file_too_large`; the
+  bytes themselves are not inspected.
+- **No file bytes from a stock Laravel binding.**
+  `PassportServiceProvider` constructs `PassportLoginService` without `wire:`,
+  so every file slot resolves to `wire_unavailable` — a named refusal, not a
+  silent absence. A Bot API `PassportFile` additionally can never be decrypted
+  by anyone (`file_hash`/`secret` are absent from the shape →
+  `file_hash_unavailable`); the fix is to ask over MTProto. No CDN:
+  `upload.fileCdnRedirect#f18cda44` refuses as `download_failed`.
+- **The report is not on the login path.** Nothing in `src/` calls
+  `PassportErrorReporter` for you and the provider does not bind it; you
+  construct it and call it, and `report()` returns `false` — never a claimed
+  success — when no seam is bound or there was nothing to send. The Bot API
+  array is built and returned, not POSTed: this package's only wire seam is
+  MTProto.
 - **The MTProto claim channel IS read** (§6, and the `[x]` entry above), and
   the login chain reads the sender from `message.from_id` as a `peerUser` Peer,
   which is the field a real `updateNewMessage` actually carries. `peerChat` /
@@ -387,8 +408,9 @@ work:
 The verified email/phone channel IS wired to where Telegram actually puts
 those values, and it is wired on **BOTH** §6 shapes — the Bot API element
 plaintext and the MTProto `SecureValue.plain_data` — but only for the identity
-fields, and only as a COUNT-and-claim walk on the MTProto side. Everything
-above remains absent, and adding any of it is a redesign rather than a patch.
+fields, and on the MTProto side it is a COUNT-and-claim walk; the documents
+those values travel with are handled by `PassportDocumentResolver`, not by the
+traversal.
 
 **And the standing limit that no line above may be read past: nothing in this
 module has been run against live Telegram.** Every fixture here is derived
