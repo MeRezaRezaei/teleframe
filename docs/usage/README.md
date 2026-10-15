@@ -1,4 +1,4 @@
-# Usage — the six release areas
+# Usage — the six release areas, and the live gate
 
 > **Release areas (cycle 10).** The consumer-facing surfaces of Teleframe,
 > each one documented against the shipped source — every class, facade and
@@ -20,7 +20,7 @@ There are **two different `Teleframe` classes** — don't mix them up:
 
 ---
 
-## The six areas (install first)
+## The areas (install first)
 
 | Doc | Area | What you'll find |
 | :--- | --- | --- |
@@ -30,6 +30,7 @@ There are **two different `Teleframe` classes** — don't mix them up:
 | [mtproto.md](mtproto.md) | **RAW MTProto** | The raw wire: `SessionData` (export/import), `Client`, `EncryptedConnection` (`call`/`callBatch`, Layer 227), TL constructor arrays, `InputPeer::*`, `Methods` builders, `PasswordCalculator` (2FA SRP). |
 | [app-framework.md](app-framework.md) | **APP FRAMEWORK** | The handler substrate: `HandlerRegistry` (`on`/`onMessage`/`observe`), zero-regex matcher, `Pipeline` onion, echo elimination + replay dedup, `UpdateDispatcher`, `Update`, `Teleframe::run()` fixtures. Coordinates with the in-depth [handlers.md](../handlers.md). |
 | [passport.md](passport.md) | **PASSPORT** | Telegram Passport KYC: `EncryptedCredentials` intake, `PassportDecryptor` (decryption steps + one-message oracle hardening), the `PassportLoginService` login orchestrator, nonce issuance, `teleframe:passport`, `TELEFRAME_PASSPORT_*` config. |
+| [live.md](live.md) | **LIVE GATE** | The opt-in lane that proves the wire against a real account, armed by `TELEFRAME_LIVE_TESTS=1`: an armed run **fails by name** rather than skipping, the environment each declared step needs, what every step proves — and what it does not prove. Not part of `composer verify`, not part of CI. |
 
 ## Quick orientation
 

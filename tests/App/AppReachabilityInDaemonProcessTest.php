@@ -10,8 +10,6 @@ use MeRezaRezaei\Teleframe\Handler\Update;
 use MeRezaRezaei\Teleframe\Handler\UpdateDispatcher;
 use MeRezaRezaei\Teleframe\Laravel\AppServiceProvider;
 use MeRezaRezaei\Teleframe\Laravel\Providers\TeleframeServiceProvider;
-use MeRezaRezaei\Teleframe\Schema\Eloquent\AccountScoped;
-use MeRezaRezaei\Teleframe\Schema\Eloquent\TfMirrorModel;
 use MeRezaRezaei\Teleframe\Tests\Schema\TestCase;
 
 /**
@@ -155,30 +153,5 @@ final class AppReachabilityInDaemonProcessTest extends TestCase
         );
 
         self::assertSame([42], self::$fired, 'the trigger fired exactly once');
-    }
-}
-
-/**
- * A stand-in for the NF5 message mirror row: the ONLY thing the event path
- * carries is the model, so this is what `Update::fromMirror()` has to read
- * the constructor from.
- */
-final class ReachabilityMessage extends TfMirrorModel
-{
-    use AccountScoped;
-
-    protected $table = 'reachability_message';
-
-    protected $guarded = [];
-
-    public static function reachabilityMessage(int $accountId, int $id, string $text): self
-    {
-        $model = new self;
-        $model->setAttribute('account_id', $accountId);
-        $model->setAttribute('id', $id);
-        $model->setAttribute('constructor', 'updateNewMessage');
-        $model->setAttribute('message', $text);
-
-        return $model;
     }
 }
