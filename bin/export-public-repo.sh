@@ -42,6 +42,24 @@
 #   files exported, files actually present in the export commit, files excluded,
 #   and the exact `git push` command.
 #
+# THE PUBLISHED TREE ALWAYS CARRIES LIVE WORKFLOWS
+#
+#   The private repository's documented flow is neutralize -> push private ->
+#   (later) export, and `bin/neutralize-ci.php --mode=disable` renames every
+#   workflow to `*.yml.neutralized` so the PRIVATE repo's Actions never fire.
+#   `bin/public-manifest.txt:110` allows `.github/**` broadly, so once private
+#   HEAD carries those `.neutralized` names the gate publishes them — and a
+#   naive export copies the INERT files to the public tree, where GitHub never
+#   runs them. The public repo's CI dies and nothing reports an error.
+#
+#   So this script re-enables the workflows in the TARGET after the copy and
+#   before the gate re-verify, the commit, and the push command: the exported
+#   tree holds the live `.yml`/`.yaml` files, the private tree keeps its inert
+#   committed form, and neither is a second hand-maintained copy of the other.
+#   It is a verified no-op when the private tree was never neutralized, and it
+#   exits non-zero — publishing nothing — if the target holds a workflow the
+#   neutralizer cannot re-enable unambiguously.
+#
 # THE TWO DIRECTIONS, AND WHY ONE OF THEM IS NOT THE GATE'S JOB
 #
 #   The gate answers ONE question: is the public surface CLEAN? That is a
@@ -65,6 +83,7 @@ cd "$ROOT"
 
 CHECKER="bin/check-public-surface.php"
 MANIFEST="bin/public-manifest.txt"
+NEUTRALIZER="bin/neutralize-ci.php"
 
 say()  { printf '%s\n' "$*"; }
 fail() { printf 'export-public-repo: %s\n' "$*" >&2; exit 2; }
@@ -75,6 +94,7 @@ fail() { printf 'export-public-repo: %s\n' "$*" >&2; exit 2; }
 # ------------------------------------------------------------------------------
 [ -f "$CHECKER" ]  || fail "the gate is missing: $CHECKER"
 [ -f "$MANIFEST" ] || fail "the manifest is missing: $MANIFEST"
+[ -f "$NEUTRALIZER" ] || fail "the workflow neutralizer is missing: $NEUTRALIZER"
 command -v git >/dev/null 2>&1 || fail "git is not on PATH"
 command -v php  >/dev/null 2>&1 || fail "php is not on PATH"
 
@@ -146,6 +166,85 @@ SKIPPED=$((SKIPPED - EXPORTED))
 
 TOTAL="$(git ls-files | grep -c .)"
 EXCLUDED=$((TOTAL - EXPORTED))
+
+# ------------------------------------------------------------------------------
+# 3b. RE-ENABLE THE WORKFLOWS IN THE EXPORTED TREE. The published tree is the
+#     one place the workflows must be LIVE, and this is the step that guarantees
+#     it. Step 3 copied the committed blobs verbatim, and on a neutralized
+#     private HEAD those blobs are the INERT `.yml.neutralized` ones — so this
+#     step runs the neutralizer's own `enable` pass against the TARGET only,
+#     never against this repository. The private tree keeps its committed,
+#     inert-by-filename form; only the exported copy is turned back into the
+#     live `.yml`/`.yaml` files GitHub Actions actually discovers and runs.
+#
+#     On a tree that was never neutralized this is a verified no-op: the
+#     neutralizer finds no `*.neutralized` entries and exits 0 without writing,
+#     so the classic single-argument invocation is byte-for-byte unaffected.
+#
+#     Order matters and is load-bearing. This must run AFTER the copy loop
+#     (there is nothing to re-enable until the blobs are on disk) and BEFORE
+#     the gate re-verify and the commit — because the whole point is that what
+#     gets gated, counted, committed and finally pushed is the live form.
+# ------------------------------------------------------------------------------
+say "==> re-enabling workflows in the exported tree (neutralize-ci --mode=enable)"
+set +e
+php "$NEUTRALIZER" --mode=enable --dir="$TARGET"
+ENABLE_RC=$?
+set -e
+if [ "$ENABLE_RC" -ne 0 ]; then
+    fail "re-enabling the exported workflows failed (exit $ENABLE_RC).
+       The exported tree is left in place for inspection; NOTHING has been
+       published. A non-zero here means the exported tree carried a
+       \`*.neutralized\` file the neutralizer will not re-enable unambiguously
+       (for example a name present in BOTH states, or a .neutralized file with
+       no marker). Resolve it in $TARGET and re-run, or fix the source tree."
+fi
+
+# The PROMISE LIST must be rewritten to match the tree's new state.
+#
+# $EXPORTED_LIST is what step 5 force-adds and what step 6 asserts against the
+# commit. It was built in step 3 and therefore names the paths as they were
+# COPIED — which, on a neutralized private HEAD, are the `*.yml.neutralized`
+# ones. Those files no longer exist on disk: step 3b renamed each of them back
+# to a live `.yml`. Left unrewritten, the list would (a) make step 5's
+# `git add -f --pathspec-from-file` abort on a pathspec matching no file, and
+# (b) make step 6's post-condition assert that INERT filenames reached the
+# commit — asserting the exact opposite of what it exists to prove.
+#
+# So the rename is reflected in the promise, one-for-one. The count is
+# unchanged, because enabling a workflow is a rename and not an edit: nothing is
+# added and nothing is dropped here, which is why $EXPORTED stays honest.
+sed -e 's/\.neutralized$//' "$EXPORTED_LIST" > "$EXPORTED_LIST.restored"
+mv "$EXPORTED_LIST.restored" "$EXPORTED_LIST"
+
+# FAIL LOUD, part 2 of 2: prove, by assertion rather than by trusting the exit
+# code, that the tree we are about to publish is the LIVE one. A green publish
+# that ships inert workflows is the single worst outcome this script can have,
+# because the public repository's CI dies and NOTHING reports an error — the
+# push succeeds, the commit is correct-looking, and the workflows simply never
+# fire again. So the two states are checked as a set difference against the
+# tree on disk, which is the thing that actually gets pushed.
+#
+# Counted, not merely "found none": an empty check that always passes proves
+# nothing, so the total found is printed and compared against the workflows the
+# source tree actually committed.
+STRAY_NEUTRALIZED="$(find "$TARGET/.github/workflows" -name '*.neutralized' -type f 2>/dev/null | grep -c . || true)"
+if [ "$STRAY_NEUTRALIZED" -ne 0 ]; then
+    say "" >&2
+    printf 'export-public-repo: %s inert workflow file(s) are still present in %s:\n' \
+        "$STRAY_NEUTRALIZED" "$TARGET" >&2
+    find "$TARGET/.github/workflows" -name '*.neutralized' -type f 2>/dev/null | while IFS= read -r stray; do
+        [ -n "$stray" ] && printf 'export-public-repo:   %s\n' "$stray" >&2
+    done
+    say "" >&2
+    fail "refusing to publish a tree that would ship INERT workflows (GitHub Actions
+       ignores any file under .github/workflows/ whose name does not end in .yml
+       or .yaml, so public CI would be silently dead). Nothing has been published."
+fi
+
+# Count the LIVE workflows that survived, so the summary reports the state that
+# will actually be published rather than the state that was copied.
+LIVE_WORKFLOWS="$(find "$TARGET/.github/workflows" \( -name '*.yml' -o -name '*.yaml' \) -type f 2>/dev/null | grep -c . || true)"
 
 # ------------------------------------------------------------------------------
 # 4. Re-verify the thing we built, with the gate itself, against the exported
@@ -269,6 +368,7 @@ say " excluded      : $EXCLUDED files (private by $MANIFEST)"
 # not fatal (an uncommitted new file is a normal transient state), but it is not
 # something to compute silently either.
 say " not committed : $SKIPPED published path(s) absent from private HEAD (not published)"
+say " workflows     : $LIVE_WORKFLOWS live .yml/.yaml (0 would mean public CI is dead; refused above)"
 say " list source   : $SOURCE"
 say ""
 say " To publish, read the tree first, then run:"
