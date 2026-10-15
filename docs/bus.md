@@ -53,19 +53,70 @@ test double: reclaiming a crashed consumer's in-flight entries
 `xdel`), and the ops dead-letter view. If a doc or a dashboard told you these
 were unsupported, that is the pre-change shape.
 
-Stream entry fields (canonical triple, byte-stable):
+### Stream entry fields (canonical triple, byte-stable)
+
+**THE TARGET CONTRACT — the entry names a COMMITTED ROW, not a payload.** This is
+deliberate and it is the whole point of the S1 inversion. Do not "fix" it back.
 
 ```
 account_id  "7"                              tenancy (numeric user id / bot id part)
-update      {"account_id":7,"update":{...},"ts":1690000000}   StreamSchema::encode JSON
+update      {"account_id":7,"seq":41,"position":0,"constructor":-1}   StreamSchema::encode JSON
 ts          "1690000000"                     append time
 ```
+
+`update` carries the **identity of the row the update was written to** —
+`(account_id, seq, position)` — and the consumer **hydrates that row**. It does
+NOT carry the decoded update array.
+
+**Why the key and not the payload.** `tf_updates` stores **zero JSON**
+(`src/Laravel/Migrations/2026_09_14_200030_*.php:16-18`) and has **no surrogate
+primary key** — it is keyed `('account_id','seq','position')`. The payload is
+therefore *not reconstructible from the row*. Publishing the payload was the only
+way to carry the data, and publishing the key is the only way to carry the
+identity. Decisions: `docs/decisions.md` **D-039 … D-044**.
+
+**Status — read this before trusting the shape you see on the wire.** The
+producer path is mid-inversion (S1 steps 0/1/2 + 3/4/6, which ship as ONE
+release). Until that release lands, the OLD shape is still what a live producer
+emits:
+
+```
+update      {"account_id":7,"update":{...},"ts":1690000000}   the pre-inversion payload
+```
+
+A **v1-shaped entry that reaches a v2 consumer is dead-lettered and acked, never
+mis-parsed** — that is step 3's contract and the reason the release is safe.
 
 `StreamSchema::encode/decode` is the only codec — stable key order
 (`account_id`, `update`, `ts`), so forwarded/dead-lettered entries stay
 byte-identical to what was appended. Producers use `RedisStreamSink`
 (implements teleframe's `UpdateSinkInterface`); every account derives its
 `account_id` from the poller source string automatically.
+
+### Producer frame id
+
+The frame identity is minted by the producer as
+`producer:<accountId>:<fromPts>:<ordinal>`. It used to be the **Redis entry id**,
+which under the inversion no longer exists at the moment the key must be
+derived (D-041).
+
+### Two honest losses, named
+
+- **`constructor` is carried even when no row was stored** — `RPC_RESULT_CTORS`
+  and constructors with no surface store nothing, so `-1/-1` sentinels are
+  published instead (D-042). Without this a routed `updates.*` container would
+  be silently lost.
+- **A dead-letter entry does NOT retain the payload** (D-043). The DL entry
+  carries the committed key in `reason`; replay is a **re-notification, not a
+  re-ingest**. This is a real, deliberate loss of forensic bytes and is not a
+  defect to be repaired by reattaching the payload.
+
+### The bus keys are frozen — only the SHAPE changes
+
+`tg:stream:updates`, consumer group `teleclient`, `tg:bus:routes`, the
+dead-letter stream and the reload channel are forward-compatible with the
+archived teleclient project. **Renaming any of them breaks live streams.** The
+entry shape is the only thing S1 changes.
 
 ## Routes protocol
 

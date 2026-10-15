@@ -255,6 +255,10 @@ repository root.
   group `teleclient`, `tg:bus:routes`, the dead-letter stream, or the reload
   channel. They are forward-compatible with the archived teleclient project and
   renaming them breaks live streams.
+- A bus entry's `update` field deliberately carries the **committed row key**
+  `(account_id, seq, position)`, not a decoded update array, because `tf_updates`
+  stores zero JSON and has no surrogate primary key (S1 inversion, `docs/decisions.md`
+  D-039…D-044). Do not "fix" it back to a payload — a consumer hydrates the row.
 - Public bind keys stay fixed: `teleclient.backfill.scope-resolver`,
   `teleclient.backfill.ingester`, `teleclient.backup.vault-factory`. They are
   part of the public API — renaming them is a breaking change.
