@@ -48,7 +48,7 @@ Two supporting variables:
 ## 3. The rule that defines this lane: A FORCED RUN FAILS, NEVER SKIPS
 
 `RunsLiveTelegram::liveGateArmed()` returns `true` on the strength of
-`TELEFRAME_LESTS=1` **alone** — before any socket is opened, before any
+`TELEFRAME_LIVE_TESTS=1` **alone** — before any socket is opened, before any
 credential is read, before any other variable is consulted. That ordering is the
 whole design, copied from `RunsMysqlMigrations::mysqlTrackEnabled()`.
 
@@ -198,7 +198,10 @@ Being explicit is the point of this section.
 A live test may dial a method only if it is on **one of two lists**:
 
 1. `LiveEndpointPolicy::LIVE_SAFE` (`src/Teleframe/Warm/LiveEndpointPolicy.php:75`)
-   — six pure reads, plus the two 2FA-state reads. The warm lane's fence.
+   — six entries: four pure reads (`users.getUsers`, `users.getFullUser`,
+   `help.getConfig`, `help.getNearestDc`) plus the two 2FA-*state* reads
+   (`auth.getPassword`, `account.getPassword`, which read and cannot begin a
+   flow). The warm lane's fence.
 2. `RunsLiveTelegram::liveFlowMethods()` (`tests/Concerns/RunsLiveTelegram.php`)
    — exactly **five** methods, each with a reason and a risk class
    (`quota` / `human` / `authorization`).

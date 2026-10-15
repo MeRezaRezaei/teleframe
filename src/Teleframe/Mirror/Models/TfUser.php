@@ -220,7 +220,7 @@ final class TfUser extends TfMirrorModel
     // -----------------------------------------------------------------------
 
     /** Every `tf_dialogs` row whose `peer_type` is PEER_USER — a dialog with this user. */
-    public function peerTfDialogs(): HasMany
+    public function peerDialogs(): HasMany
     {
         $relation = $this->hasMany(TfDialog::class, 'peer_id', 'id');
         $relation->getQuery()->where('tf_dialogs.peer_type', PeerShapeTool::PEER_USER);
@@ -229,7 +229,7 @@ final class TfUser extends TfMirrorModel
     }
 
     /** Every `tf_updates` row naming this user in `user_id`. */
-    public function userIdTfUpdates(): HasMany
+    public function userIdUpdates(): HasMany
     {
         return $this->hasMany(TfUpdate::class, 'user_id', 'id');
     }
