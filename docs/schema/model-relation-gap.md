@@ -6,159 +6,258 @@ which fetcher hydrates them". **This** document answers the follow-up that decid
 any of it is queryable: *given rows are present, does the schema actually permit relating
 them, and in what order must they be written so the relation is not permanently lost?*
 
-**Method.** Migrations and Eloquent models only. No database was connected, no `.env` or
-credential file was read, no migration was run, no Telegram call was made. Migrations are
-treated as authoritative over any live schema, which may have drifted.
+**Status — rewritten after the horizontal-relations slice landed (commit `9c628c95`).**
 
-**Correction honoured.** The schema does **not** flatten a `Message` into one wide row.
-Scalars live on `tf_messages` (22 columns, `2026_09_14_200010_create_tf_messages_tables.php:174`)
+> The generated model layer now carries the **horizontal** relations: entity-to-entity edges
+> that no declared foreign key can express. Every model-relation number in this document was
+> **re-derived by executing `php bin/regenerate` into a scratch directory** and counting the
+> emitted PHP. Nothing here is transcribed. The measurement transcript is in §0.4.
+>
+> **No migration changed.** `git diff --name-only 9c628c95~1 HEAD -- src/Laravel/Migrations/`
+> returns **0 files**, so every constraint-layer claim in §1 and §8 is unaffected by the slice.
+
+**Method (unchanged, and still a limit — see §7).** Migrations and Eloquent models only. No
+database was connected, no `.env` or credential file was read, no migration was run, no
+Telegram call was made. Migrations are treated as authoritative over any live schema, which
+may have drifted. The constraint numbers quoted here are read from
+[`mirror-relation-graph.md`](mirror-relation-graph.md), which is **script-generated** by
+executing the migration set against an in-memory SQLite connection — not by grepping
+`->foreign(`.
+
+**Correction honoured (unchanged).** The schema does **not** flatten a `Message` into one wide
+row. Scalars live on `tf_messages` (22 columns, `2026_09_14_200010_create_tf_messages_tables.php:174`)
 and every optional or non-scalar field lives on its own 1:1 companion table keyed
 `(account_id, id)` — 34 companions in that file, plus `tf_messages_entities`
 (`...200011:22`) and `tf_messages_media` / `tf_messages_service_action` (`...200012:25,89`).
 Reference fields are **present and modelled**, in `{field}_type` / `{field}_id` inline peer
 pairs (`...200010:126-131`) and in flattened union children (`...200010:157-176`,
-`...200010:205-224`). The `tf_messages` PK is `(account_id, id)` at `...200010:112`. The earlier first-draft claim that reference fields are *absent* is
-wrong and is preserved on the record in the map; nothing here repeats it.
+`...200010:205-224`). The `tf_messages` PK is `(account_id, id)` at `...200010:112`.
+
+---
+
+## 0. THE TWO LAYERS — read this before any relation count
+
+This is the correction the previous revision of this document most needed. It quoted a
+hand-layer number against a generated-layer total as if they were one figure.
+
+| | **GENERATED layer** | **HAND layer** |
+|---|---|---|
+| path | `src/Schema/Generated/Models/` | `src/Teleframe/Mirror/Models/` |
+| ownership | `@generated`; overwritten by `php bin/regenerate` | hand-maintained; survives regeneration |
+| model files | **257** | **250** (245 bind a `$table`; 5 are traits/base helpers) |
+| relation methods | **747** | **346** |
+| — `BelongsTo` | 296 | 172 |
+| — `HasMany` | 451 | 31 |
+| — `HasOne` | — | 143 |
+| models with zero relations | **10** | 56 |
+
+**Every "relation methods" total in this document is labelled with its layer.** A number
+quoted without a layer label is a defect in this document.
+
+Class naming follows the layers: the generated `Tl*` classes are the eleven TL **domain
+anchors** (`TlUser`, `TlChat`, `TlChannel`, `TlDialog`, `TlUpdate`, `TlMessage`,
+`TlChannelParticipant`, `TlDocument`, `TlPhoto`, `TlStickerSet`, `TlWallpaper`); their
+companion tables are generated as `Tf*` classes (`TfMessagesFromId`, `TfMessagesFwdFrom`, …).
+The hand layer uses the `Tf*` prefix throughout. **`TfAccounts` exists only in the GENERATED
+layer** — there is no `src/Teleframe/Mirror/Models/TfAccounts.php`.
+
+### 0.1 The generated layer, before → after
+
+| measure | before (`9c628c95~1`) | after | delta |
+|---|---:|---:|---:|
+| relation methods | **406** | **747** | **+341** |
+| — `HasMany` | 203 | 451 | +248 |
+| — `BelongsTo` | 203 | 296 | +93 |
+| models with zero relations | **24** | **10** | −14 |
+
+Per-model, generated layer only:
+
+| model | before | after | delta |
+|---|---:|---:|---:|
+| `TlUser` | 19 | **109** | +90 |
+| `TlChat` | **5** | **78** | +73 |
+| `TlChannel` | 19 | **93** | +74 |
+| `TlDialog` | 0 | **1** | +1 |
+| `TlUpdate` | 14 | **17** | +3 |
+| `TfAccounts` (tenant root) | 0 | **11** | +11 |
+
+### 0.2 The hand layer, measured today
+
+| model | relation methods | of which horizontal |
+|---|---:|---:|
+| `TfMessage` | 31 | 0 |
+| `TfUser` | 21 | 2 |
+| `TfChannel` | 20 | 2 |
+| `TfChat` | 6 | 2 |
+| `TfUpdate` | 3 | 0 |
+| `TfDialog` | 1 | 1 |
+| `TfAccounts` | **does not exist** | — |
+
+**Correction to §5a below.** Its `belongsTo(` figure of **142** is stale. Measured across the
+hand layer today: **179** `belongsTo(` call lines, and **346** relation methods. The `284
+relations / 142 belongsTo` pair was a hand-layer measurement; it was never comparable with the
+generated layer's 406, and this document used it as though it were.
+
+**Correction to §2's per-entity tables below.** `TfUser 19`, `TfChat 4`, `TfChannel 18` were
+the **pre-slice hand-layer** counts. The hand layer now carries the **2-method mandate subset**
+per identity model (§9.3), which is why they read 21 / 6 / 20 today.
+
+### 0.3 Where the old document's "4" for `TlChat` came from
+
+`TlChat` generated **5** relations before the slice, not 4. The figure **4** is the **hand**
+`TfChat`'s *companion* relation count — a different file, a different layer, a different count.
+This single confusion is why the two layers are now separated above. Likewise `TfUser 19` and
+`TfChannel 18` in §2 are hand-layer companion counts, and are not the same quantity as the
+generated `TlUser` / `TlChannel` figures.
+
+### 0.4 The measurement transcript
+
+```console
+$ timeout -k 5 280 php bin/regenerate --out=/tmp/regen-doc
+regenerated: 3 files, 664 types, 1685 constructors, 799 methods, 0 tables, 0 deferred FKs (manifest hash 33dcdbbbfdc0)
+
+$ timeout -k 5 60 diff -rq /tmp/regen-doc/src/Schema/Generated/Models src/Schema/Generated/Models
+IDENTICAL: regen output == committed working tree
+
+$ REL='public function [A-Za-z0-9_]+\(\): \??(HasMany|BelongsTo|HasOne|BelongsToMany|MorphMany|MorphTo)\b'
+
+# AFTER (scratch dir); BEFORE (old commit, read-only via git show into /tmp/before-models)
+$ grep -rEo "$REL" /tmp/regen-doc/src/Schema/Generated/Models | wc -l
+747
+$ grep -rEo "$REL" /tmp/before-models/src/Schema/Generated/Models | wc -l
+406
+
+$ # BEFORE breakdown, from the committed tree at 9c628c95~1
+$ git ls-tree -r --name-only 9c628c95~1 src/Schema/Generated/Models \
+    | while read -r f; do git show "9c628c95~1:$f"; done \
+    | grep -Eo "$REL" | grep -Eo '(HasMany|BelongsTo|HasOne|BelongsToMany|MorphMany|MorphTo)$' | sort | uniq -c
+    203 HasMany
+    203 BelongsTo
+
+$ # AFTER breakdown
+$ grep -rEo "$REL" /tmp/regen-doc/src/Schema/Generated/Models \
+    | grep -Eo '(HasMany|BelongsTo|HasOne|BelongsToMany|MorphMany|MorphTo)$' | sort | uniq -c
+    451 HasMany
+    296 BelongsTo
+
+$ # models with zero relations: AFTER 10, BEFORE 24   (per-file loop; see §0.1)
+
+$ # hand layer, whole tree
+$ grep -rEo "$REL" src/Teleframe/Mirror/Models | wc -l
+346
+```
+
+The BEFORE figure was taken **without checking out or mutating the working tree**: the old
+files were materialised into `/tmp/before-models` with `git show`, then counted there.
+
+**A previous plan asserted "406 relation methods … 203 HasMany, 203 BelongsTo".** That figure
+**does** reproduce — but only for the **GENERATED** layer, and only at `9c628c95~1`. It is
+reproduced above rather than restated. It was wrong to be set beside the hand layer's
+`TfMessage 31 / TfUser 19 / TfChat 4` as though the two were comparable.
 
 ---
 
 ## 1. The FK graph, as the migrations declare it
 
-**40 foreign keys exist across all `tf_*` tables.** Enumerated from every `->foreign(` in
-`src/Laravel/Migrations/`, excluding comments and the two `telegram_*` FKs at
-`2026_09_09_000201:25`.
+**Numbers in §1 and §1a are superseded — see §8. The corrected figures are 55 declared
+constraints across all tables, not 40.** §1b is corrected in-place in this revision (see
+§1b) because the original wording was wrong about what it counted.
 
-| # | child table(s) | child cols | → parent | on delete | file:line |
-|---|---|---|---|---|---|
-| 1 | `tf_messages_media` | `account_id, id` | `tf_messages` | CASCADE | `2026_09_14_299999:47-50` |
-| 2 | `tf_messages_entities` | `account_id, id` | `tf_messages` | CASCADE | `2026_09_14_299999:54-57` |
-| 3 | `tf_channel_participants` | `account_id, channel_id` | `tf_channels` | RESTRICT | `2026_09_14_299999:61-64` |
-| 4-6 | `tf_documents_attributes`, `_thumbs`, `_video_thumbs` | `account_id, id` | `tf_documents` | CASCADE | `2026_09_14_200020:53,71,91` |
-| 7-8 | `tf_photos_sizes`, `_video_sizes` | `account_id, id` | `tf_photos` | CASCADE | `2026_09_14_200021:39,59` |
-| 9 | `tf_web_pages_*` child | `account_id, id` | `tf_web_pages` | — | `2026_09_14_200022:30` |
-| 10-14 | 5 sticker-set children | `account_id, id` | `tf_sticker_sets` | — | `2026_09_14_200023:41,59,72,85,98` |
-| 15 | `tf_updates_*` child | `account_id, seq, position` | `tf_updates` | CASCADE | `2026_09_14_200030:96-99` |
-| 16-18 | 3 routing children | `account_id, seq, position` | `tf_update_routing` | CASCADE | `2026_09_14_200030:257,269,283` |
-| 19-21 | participant companion FKs | `account_id` | `telegram_accounts` | CASCADE | `2026_09_14_200031:84,157,197` |
-| 22 | participant link child | `account_id, channel_id, user_id` | `tf_channel_participants` | CASCADE | `2026_09_14_200031:240-244` |
-| 23 | channel-update child | `account_id, channel_id, position` | `tf_channel_updates` | CASCADE | `2026_09_14_200031:249-253` |
-| 24 | difference child | `account_id, position` | `tf_update_differences` | CASCADE | `2026_09_14_200031:258-262` |
-| 25-30 | 6 `account_id` FKs | `account_id` | `telegram_accounts` | CASCADE | `2026_09_14_200030:46,248,301` + misc |
-| 31-35 | 5 misc children | `account_id, id` | misc parents | — | `2026_09_14_200050:45,83,98,110,122` |
-| 36-37 | 2 todo-list children | `account_id, todo_list_id` | `tf_todo_lists` | — | `2026_09_14_200050:175,189` |
-| 38-39 | 3 more misc children | `account_id, id` | misc parents | — | `2026_09_14_200050:242,254,284` |
-| 40-41 | 2 store children | `account_id, bucket` | store bucket | — | `2026_09_20_000100:46,66` |
+### 1a. The graph is vertical at the CONSTRAINT layer — and that did not change
 
-### 1a. The decisive fact: the graph is vertical, not horizontal
+**Every declared constraint joins a child to its own parent or to the tenant root. Not one
+declares an edge between two different entities.** The graph remains a forest of "companion
+hangs off its subject" edges, plus the `telegram_accounts` fan-out.
 
-**Every one of the 40 FKs joins a child to its own parent.** Not one joins two different
-*entities*. The declared graph is a forest of "companion hangs off its subject" edges.
-
-`2026_09_14_299999_create_tf_foreign_keys.php:25-38` states this as deliberate, and gives
-three reasons. The first two are sound. Verbatim:
+`2026_09_14_299999_create_tf_foreign_keys.php:25-38` states the peer-pair omission as
+deliberate, and gives the reason. Verbatim:
 
 > - the polymorphic peer pair peer_type/peer_id on tf_messages and tf_dialogs → tf_users /
 >   tf_chats / tf_channels. One composite FK cannot branch on peer_type, and the peer tables
 >   disagree in key column count (2 vs the triad's 3). Peer correctness is enforced in app
 >   code instead (MirrorFactWriter fkClues + PeerShapeTool)
-> - tf_messages_media → tf_documents / tf_photos. The curated media table has NO
->   media_document_id / media_photo_id columns (nested Photo/Document objects were deferred by
->   2026_09_14_200012); their document/photo ids also ref ledger ids, not mirror ids.
+
+> **At the relation layer this claim is now FALSE, and the distinction is the whole point of
+> §9.** The relations layer *does* join two different entities — 341 of them. Nothing was
+> added to the schema to make that possible, and nothing needed to be. What changed is that
+> the edge is declared **in the model layer**, where a discriminator can be read.
 
 **Verified independently:** `tf_messages_media` declares 55 columns and not one of them is a
-document or photo reference (`2026_09_14_200012:25-88`). There is no `document_id`, no
-`photo_id`, no `media_document_id`. The second reason is factually correct.
+document or photo reference (`2026_09_14_200012:25-88`). The second reason in that migration
+is factually correct.
 
-### 1b. Inbound FK count, per key entity
+### 1b. Inbound constraints, per key entity — CORRECTED
 
-| key entity | FKs pointing **at** it | source |
-|---|---|---|
-| `tf_messages` | **2** (media, entities) | `299999:47,54` |
-| `tf_channels` | **1** (participants) | `299999:61` |
-| `tf_updates` | **1** (its own child) | `200030:96` |
-| `tf_users` | **0** | — |
-| `tf_chats` | **0** | — |
-| `tf_dialogs` | **0** | — |
+From [`mirror-relation-graph.md`](mirror-relation-graph.md) ("Inbound constraints on the five
+key entities"), which counts constraints **grouped by constraint id** against the executed
+DDL:
 
-**Three of the six key entities have no foreign key pointing at them anywhere in the
-repository, and two more have exactly one, which is only their own companion child.**
+| entity | inbound constraints | of which cross an entity boundary |
+|---|---:|---:|
+| `tf_messages` | 30 | **0** |
+| `tf_dialogs` | **0** | **0** |
+| `tf_users` | 19 | **0** |
+| `tf_chats` | 5 | **0** |
+| `tf_channels` | 19 | **0** |
+
+> **This revision corrects the previous wording.** The earlier text read "`tf_users` **0**,
+> `tf_chats` **0**, `tf_dialogs` **0**" — three entities with no inbound FK anywhere — and §8
+> below records that claim as "confirmed unchanged". That wording was wrong: `tf_users` has
+> **19** inbound constraints and `tf_chats` has **5**, added by
+> `2026_10_04_000820_add_tf_users_family_foreign_keys.php` ("Task 4.2, family 2: `tf_users`
+> and its nineteen single-parent children") and its chat sibling. All 24 are **vertical** —
+> each companion points at its own parent.
+>
+> **The claim that is TRUE, and is the one the whole slice rests on, is the cross-entity
+> column: not one constraint anywhere points from one entity table to another.** And for
+> `tf_dialogs` specifically, zero inbound constraints of *any* kind is literally true.
+
+**Three of the five key entities have no constraint that reaches them from another entity, and
+the remaining two have only their own companion children.**
 
 ### 1c. Declared FKs on columns that do not exist
 
-**None found.** All 40 were cross-checked: each child column is declared in the same
-`Schema::create` block as the FK (or, for the five `299999` constraints, added by
-`Schema::table` to a table created earlier in the same curated dial), and each parent
-`(table, columns)` pair matches a real primary key. Specifically re-verified:
+**None found** (as re-measured by the graph generator against the executed DDL, which is the
+authority for this claim). No FK points at a table no migration creates.
 
-- `299999:61` — `tf_channel_participants.channel_id` exists (`200031:74`); parent
-  `(account_id, id)` is the `tf_channels` PK (`200003:94`). The child column pair
-  `(account_id, channel_id)` is a *prefix* of the child PK `(account_id, channel_id, user_id)`
-  (`200031:83`), which is a legal FK source. **Valid.**
-- `299999:47,54` — `tf_messages_media.id` and `tf_messages_entities.id` both exist; parent
-  `(account_id, id)` is the `tf_messages` PK (`200010:112`). **Valid.**
+### 1d. Key tables with no entity-crossing FK
 
-No FK points at a table that no migration creates. **No such defect found.**
+Beyond the cross-entity zero of §1b, these tables are populated but never named as the target
+of an edge from a **different** entity:
 
-### 1d. Key tables with no FK at all
+- `tf_users` (33 columns, `200001:63`) — 19 companions, every one of them its own child.
+- `tf_chats` (13 columns, `200002:48`) — 5 companions, its own children.
+- `tf_dialogs` (18 columns, `200004:51`) — no inbound constraint of any kind.
+- `tf_messages` (22 columns, `200010:88`) — 30 inbound constraints, all from its own children.
 
-Beyond the three zero-inbound entities in §1b, these tables are created and populated but
-**never appear as an FK target and never declare an outbound entity FK**:
-
-- `tf_users` (33 columns, `200001:63`) — 19 companion tables, 0 FKs. Not one companion is
-  FK-linked to `tf_users`, even though all 19 share its PK.
-- `tf_chats` (13 columns, `200002:48`) — 4 companions, 0 FKs.
-- `tf_dialogs` (18 columns, `200004:51`) — 6 companions, 0 FKs.
-- `tf_messages` (22 columns, `200010:88`) — 36 companions, only 2 FK-linked (media, entities).
-  The other **34** are unconstrained.
-
-**The `tf_messages` companion family is the largest block of unconstrained tables in the
-schema: 34 tables sharing one PK and joined by nothing.**
-
-### 1e. Why the message companions have no FK where documents do
-
-This is the most useful structural signal in the migration set, and it is a consistency
-defect rather than a design choice. Compare:
-
-- `tf_documents` declares 3 child FKs **inline**, in the same file, immediately after each
-  child's `primary()` (`200020:52-54,70-72,90-91`).
-- `tf_photos` declares 2 the same way (`200021:38-40,58-60`).
-- `tf_messages` declares **zero** inline; its header explicitly defers all FK work
-  (`200010:31-32`: "FK constraints are NOT declared here"), and the follow-up
-  `299999` migration then wires only 2 of 36.
-
-So the documents/photos pattern — inline child FK, same file — is the house style, and the
-messages domain silently opts out. There is no comment in `299999` explaining why
-`tf_messages_from_id`, `tf_messages_reply_to`, `tf_messages_fwd_from` and 31 others were
-skipped while `tf_messages_media` and `tf_messages_entities` were not.
+The `tf_messages` companion family remains the largest block of same-parent tables in the
+schema.
 
 ---
 
 ## 2. Per key entity: what exists vs what the wire carries
 
-Counts are of `$table-><type>('col'` declarations inside each `Schema::create` block,
-excluding `primary`/`index`/`unique`/`foreign`.
+Counts of `$table-><type>('col'` declarations inside each `Schema::create` block, excluding
+`primary`/`index`/`unique`/`foreign`. **Relation rows are labelled by layer.**
 
 ### message
 
 | aspect | value | cite |
 |---|---|---|
 | parent tables | `tf_messages` (22 cols), `tf_messages_service` (13 cols) | `200010:88`, `200010:418` |
-| companions | **34** in `200010`, + `tf_messages_entities` (`200011`), + `tf_messages_media` & `tf_messages_service_action` (`200012`) = **37** | as cited |
-| models | `TfMessage.php` exists; `TfMessageService.php` exists | — |
-| declared relations | **13**, all `hasOne`/`hasMany` to its own companions | `TfMessage.php:58-121` |
-| relations to *other* entities | **0** | — |
+| companions | **34** in `200010`, + `tf_messages_entities`, + `tf_messages_media` & `tf_messages_service_action` | as cited |
+| hand model | `TfMessage.php` | — |
+| HAND-layer relations | **31**, all to its own companions | `TfMessage.php` |
+| GENERATED-layer relations | **20** on `TlMessage` + the peer-pair forwards on its `Tf*` companions | generated |
+| **relations to other entities (hand)** | **0** | — |
+| **relations to other entities (generated)** | **yes** — `TfMessagesFromId::fromId()/peer()`, `TfMessagesFwdFrom::fromId()/peer()/savedFromId()/savedFromPeer()`, `TfMessagesReplyTo::peer()/replyToPeerId()` | §9 |
 
-The 13 relations are `from`, `savedPeer`, `fwdFrom`, `replyTo`, `media`, `replyMarkup`,
-`entities`, `views`, `forwards`, `replies`, `reactions`, `factCheck`, `suggestedPost`
-(`TfMessage.php:58,63,68,73,78,83,88,93,98,103,108,113,118`). Every one is
-`$this->hasOne(X::class, 'id', 'id')` or `hasMany` with the same two bare columns
-(`TfMessage.php:60,65,70,75,80,85,90,95,100,105,110,115,120`).
+The hand `TfMessage`'s 31 relations are companion-only and **remain so** — the hand layer was
+not given the horizontal set for messages; the mandate subset (§9.3) covers the three identity
+models and `TfDialog`.
 
-The class docblock states the cross-domain relations are owed and not yet written
-(`TfMessage.php:22-25`): "Cross-domain peer relations (peer → TfUser / TfChat / TfChannel
-keyed by peer_type 1/2/3) resolve against the identity worktree models and belong to the
-Task-8 FK wiring — they are added there once tf_users / tf_chats / tf_channels land".
-`299999` is that Task-8 file. It did not add them. The debt is still open.
+The class docblock states the cross-domain relations are owed (`TfMessage.php:22-25`). They
+are now owed **to the generated layer**, not to `TfMessage`.
 
 ### user
 
@@ -166,29 +265,30 @@ Task-8 FK wiring — they are added there once tf_users / tf_chats / tf_channels
 |---|---|---|
 | parent | `tf_users`, **33 columns** | `200001:63` |
 | companions | **19** | `200001:104-236` |
-| model | `TfUser.php` | — |
-| declared relations | **19 `hasOne`/`hasMany`, all to its own companions** | `TfUser.php:110-202` |
-| relations to messages/channels/dialogs | **0** | — |
+| HAND model | `TfUser.php` — **21** relations (19 companions + 2 mandate) | `TfUser.php:110-231` |
+| GENERATED model | `TlUser.php` — **109** relations | generated |
+| HAND relations to messages/channels/dialogs | **0** | — |
+| GENERATED relations to other entities | **many** — the reverse half of every peer pair naming a user | §9 |
 
 ### chat
 
 | aspect | value | cite |
 |---|---|---|
 | parent | `tf_chats`, **13 columns** | `200002:48` |
-| companions | **4** (`_photo`, `_migrated_to`, `_admin_rights`, `_default_banned_rights`) | `200002:70,84,97,122` |
-| model | `TfChat.php` | — |
-| declared relations | **4**, all to own companions | `TfChat.php:68-85` |
-| relations to messages/dialogs/participants | **0** | — |
+| companions | **5** | `200002:70,84,97,122` + `tf_chats_access_hash` |
+| HAND model | `TfChat.php` — **6** relations (4 companions + 2 mandate) | `TfChat.php:68-121` |
+| GENERATED model | `TlChat.php` — **78** relations | generated |
+| HAND relations to messages/dialogs/participants | **0** | — |
 
 ### channel
 
 | aspect | value | cite |
 |---|---|---|
 | parent | `tf_channels`, **34 columns** | `200003:58` |
-| companions | **18** | `200003:101-328` |
-| model | `TfChannel.php` | — |
-| declared relations | **18**, all to own companions | `TfChannel.php:115-202` |
-| relations to messages/dialogs/participants | **0** (participants has an FK to channels, but `TfChannel` declares no `hasMany` back to `TfChannelParticipant`) | — |
+| companions | **19** | `200003:101-328` |
+| HAND model | `TfChannel.php` — **20** relations (18 companions + 2 mandate) | `TfChannel.php:115-236` |
+| GENERATED model | `TlChannel.php` — **93** relations | generated |
+| `participants` | present in **both** layers now | `TfChannel.php`, generated |
 
 ### dialog
 
@@ -196,130 +296,95 @@ Task-8 FK wiring — they are added there once tf_users / tf_chats / tf_channels
 |---|---|---|
 | parent | `tf_dialogs`, **18 columns** | `200004:51` |
 | key | `(account_id, peer_type, peer_id)` | `200004:71` |
-| companions | **6** (`_notify_settings`, `_pts`, `_draft`, `_folder_id`, `_ttl_period`, `_folder`) | `200004:79-...` |
-| model | `TfDialog.php` | — |
-| declared relations | **6, and none of them is an Eloquent relation** — all return a raw `Builder` | `TfDialog.php:101,106,111,116,121,126` |
-
-`TfDialog` deliberately avoids Eloquent relations because of the composite PK
-(`TfDialog.php:27`: "Because the PK is composite we use the TfUpdateDifference
-Builder-accessor pattern instead of Eloquent hasOne"). `TfUpdate` does the same, 17
-`Builder` accessors (`TfUpdate.php:40-121`).
+| companions | **5** | `200004:79-…` |
+| HAND model | `TfDialog.php` — **1** relation (`peer(): ?BelongsTo`) | `TfDialog.php:168` |
+| GENERATED model | `TlDialog.php` — **1** relation (`peer(): ?BelongsTo`) | generated |
+| HAND `Builder` accessors | **6** — **not relations**, see §10.5 | `TfDialog.php:104-129` |
 
 ### update-star
 
 | aspect | value | cite |
 |---|---|---|
-| `tf_updates` + companions | **23** tables | `200030` (23 `Schema::create`) |
-| model | `TfUpdate.php`, 17 `Builder` accessors | `TfUpdate.php:40-121` |
+| `tf_updates` + companions | **23** tables | `200030` |
+| HAND model | `TfUpdate.php` — **3** relation methods, 15 `Builder` accessors | `TfUpdate.php` |
+| GENERATED model | `TlUpdate.php` — **17** relations, of which `userId()`, `chatId()`, `channelId()` are the catalog-declared scalar anchors | generated |
 | `tf_updates_message.message_id` | exists, **no FK** — deliberate | `200030:139`, `299999:36-38` |
-| `tf_stars_transactions_msg_id.msg_id` | exists, **no FK** — deliberate | `200040:222`, `299999:36-38` |
 
 `299999:36-38` gives the reason and it is a good one: "'msg_id' refs — deliberate soft
 routing links (the row may be mirror-id or not yet mirrored); never FK'd." A soft link is
-still joinable in SQL. It is recorded here so it is not mistaken for an oversight.
+still joinable in SQL. It is recorded here so it is not mistaken for an oversight — and note it
+is *still* a soft link: no FK was added for it by this slice.
 
 ---
 
 ## 3. THE JOIN-FAILURE TABLE
 
-The core deliverable. For each relation the wire implies, exactly what the schema permits.
+The core deliverable. **Two verdicts are now split**, because a row can be unjoinable at the
+constraint layer and joinable at the relation layer — which is the normal state after §9.
 
-| # | expected relation | verdict | blocking fact |
-|---|---|---|---|
-| 1 | **message → author** | **CANNOT JOIN** | Author lives in `tf_messages_from_id.from_id_type` / `.from_id_id` (`200010:129-130`). A 2-column polymorphic pair across 3 target tables. `TfMessage::from()` returns the *pair holder* (`TfMessage.php:58`), never `TfUser`. No model method and no FK resolves type 1 → `tf_users.id`. |
-| 2 | **message → peer** | **CANNOT JOIN** | `tf_messages.peer_type` + `.peer_id` (`200010:91-92`). Same polymorphic-pair problem. Deliberately un-FK'd (`299999:26-31`). No relation on `TfMessage` at all. |
-| 3 | **message → reply target** | **CANNOT JOIN** | `tf_messages_reply_to.reply_to_msg_id` (`200010:213`) is a bare message id with **no `reply_to_peer_id` required and no FK**. Worse, `tf_messages_reply_to` carries **two confusingly similar peer pairs**: `reply_to_peer_id_type`/`reply_to_peer_id_id` (`200010:214-215`) *and* `peer_type`/`peer_id` (`200010:221-222`). Nothing declares which is the reply peer. `TfMessage::replyTo()` returns the pair holder only (`TfMessage.php:73`). |
-| 4 | **message → forward source** | **CANNOT JOIN** | `tf_messages_fwd_from` carries `from_id_type`/`from_id_id` (`200010:162-163`), `saved_from_peer_type`/`_id` (`200010:168-169`), `saved_from_id_type`/`_id` (`200010:171-172`) — three polymorphic pairs, 18 columns total, zero FKs, zero model relations. `TfMessage::fwdFrom()` returns the holder only (`TfMessage.php:68`). |
-| 5 | **message → media** | **CAN JOIN** | `tf_messages_media.id` = parent id, FK enforced CASCADE (`299999:47-50`), relation declared (`TfMessage.php:78`). The one fully-wired vertical edge in the message family. |
-| 6 | **message → document/photo** | **NO SUCH COLUMN** | `tf_messages_media` has 55 columns and no document or photo reference whatsoever (`200012:25-88`). Confirmed against `299999:32-35`. A photo message is **permanently unresolvable to its photo** — there is nothing to join on and nothing to backfill. |
-| 7 | **media → document / photo** | **NO SUCH TABLE EDGE** | `tf_documents` (PK `account_id,id`, `200020:25`) and `tf_photos` (`200021:24`) both exist and are fully FK-wired *internally* (6 child FKs), but nothing connects either to the message domain. Their ids are also wire-id space, not necessarily mirror-id space (`299999:34-35`). |
-| 8 | **dialog → peer** | **CANNOT JOIN** | `tf_dialogs` PK is `(account_id, peer_type, peer_id)` (`200004:71`) — the *only* table whose PK is the peer triple. This makes it the natural anchor for peer resolution, and it is exactly the table with 0 FKs and 0 relations. `TfDialog` exposes only its own 6 companions (`TfDialog.php:101-126`). |
-| 9 | **chat → participants** | **NO SUCH TABLE** | `tf_channel_participants` exists and is FK'd to `tf_channels` (`299999:61-64`) — but there is **no participant table for chats at all**. `200002` creates 4 companions, none of them participants. `chatFull.participants` (per the map, §3) has nowhere to land for a basic group. |
-| 10 | **chat → full record** | **CANNOT JOIN** | No `tf_chats_full` / `chatFull` table exists. `200002` is 5 `Schema::create` total (`tf_chats` + 4 companions). `chatFull` carries 20 fields and is a fetchable return type per the map. Nothing stores it. |
-| 11 | **channel → full record** | **CANNOT JOIN** | No `tf_channels_full` / `channelFull` table. `200003` is 19 `Schema::create`, all `tf_channels` + 18 `tf_channels_*` companions of the *bare* channel. `channelFull` carries 67 fields per the map and is stored nowhere. |
-| 12 | **channel → participants** | **CAN JOIN (SQL), not modelled** | `tf_channel_participants` exists (9 columns, `200031:72-83`) with FK to `tf_channels` (`299999:61-64`) and 7 companion tables (`200031:89-140`). But `TfChannel` declares 18 relations and **none is `participants()`** (`TfChannel.php:115-202`). The join works; the model cannot express it. |
-| 13 | **channel participant → user** | **CANNOT JOIN** | `tf_channel_participants.user_id` (`200031:75`) is part of the PK (`:83`) but has **no FK to `tf_users`**, which itself has 0 inbound FKs. A participant row can name a user that was never mirrored, and nothing prevents it. |
-| 14 | **update → message** | **CANNOT JOIN (soft)** | `tf_updates_message.message_id` (`200030:139`) and `tf_updates_messages.message_id` (`200030:147`) exist with no FK, deliberately (`299999:36-38`). Joinable in SQL **if** the id is a mirror id; silently empty if not. No model relation — `TfUpdate::message()` returns a `Builder` on the *child table*, not the message (`TfUpdate.php:60`). |
-| 15 | **user → messages** | **CANNOT JOIN** | No path. `tf_messages_from_id` has no index or FK to `tf_users`; `TfUser` declares 19 relations, none to messages (`TfUser.php:110-202`). "All messages by this user" is an unindexed full scan across a polymorphic pair. |
-| 16 | **message → entity (formatting)** | **CAN JOIN** | `tf_messages_entities` FK CASCADE (`299999:54-57`), relation `hasMany` (`TfMessage.php:88`). Fully wired. |
-| 17 | **message → reply markup rows/buttons** | **CANNOT JOIN (structural)** | `tf_messages_reply_markup_rows` PK `(account_id, id, position)` (`200010:391`), `tf_messages_reply_markup_rows_buttons` PK `(account_id, id, position)` (`:412`) with `parent_position` as a plain column (`:398`) — **outside the PK and with no FK**. Two buttons in the same row sharing a `position` but differing in `parent_position` collide on the PK. Neither nested table has a model. |
+| # | expected relation | constraint layer | relation layer | blocking fact |
+|---|---|---|---|---|
+| 1 | **message → author** | no FK | **RESOLVED** (`TfMessagesFromId::fromId()`) | Discriminator read at query time, not by an FK. |
+| 2 | **message → peer** | no FK | **RESOLVED** (`TfMessages::peer()`) | same |
+| 3 | **message → reply target** | no FK on `reply_to_msg_id` | **PEER RESOLVED**; the message link stays soft | two near-identical peer pairs — §6 defect 3 |
+| 4 | **message → forward source** | no FK | **RESOLVED** (4 forwards on `TfMessagesFwdFrom`) | |
+| 5 | **message → media** | FK CASCADE (`299999:47-50`) | was already modelled | the one long-wired vertical edge |
+| 6 | **message → document/photo** | **NO SUCH COLUMN** | **STILL NO SUCH COLUMN** | `tf_messages_media` has no document/photo reference (`200012:25-88`). Nothing in §9 invents one. |
+| 7 | **media → document / photo** | no edge | **STILL NO EDGE** | unchanged by this slice |
+| 8 | **dialog → peer** | no FK | **RESOLVED** (`TlDialog::peer()`, `TfDialog::peer()`) | |
+| 9 | **chat → participants** | no such table | **STILL NO SUCH TABLE** | no participant table for chats exists |
+| 10 | **chat → full record** | no such table | still none | `chatFull` stored nowhere |
+| 11 | **channel → full record** | no such table | still none | `channelFull` stored nowhere |
+| 12 | **channel → participants** | FK (`299999:61-64`) | **RESOLVED in both layers** | |
+| 13 | **channel participant → user** | no FK | **RESOLVED** (`TlChannelParticipant::userId()`) | catalog-declared scalar; the one §1b row a scalar anchor closes |
+| 14 | **update → message** | soft, no FK | still soft | `299999:36-38` stands |
+| 15 | **user → messages** | no FK, no index | **RESOLVED, UNINDEXED** | relation exists; still a scan — see §10.6 |
+| 16 | **message → entity (formatting)** | FK CASCADE | already modelled | |
+| 17 | **message → reply markup buttons** | **FIXED** (§8) | — | |
 
-**Tally: 2 CAN JOIN (rows 5, 16), 1 CAN JOIN but unmodelled (12), 3 CANNOT JOIN (1, 2, 8),
-1 NO SUCH COLUMN (6), 1 NO SUCH TABLE EDGE (7), 1 NO SUCH TABLE (9), 8 CANNOT JOIN or
-structurally blocked (3, 4, 10, 11, 13, 14, 15, 17).**
+**Tally after §9:** 9 rows are resolved at the relation layer (1, 2, 3-partial, 4, 8, 12, 13,
+15); **5 remain structurally impossible** (6, 7, 9, 10, 11) because no column or table exists —
+the model layer cannot conjure one; **1 remains soft by design** (14).
 
-Of the eight relations the operator named — message→author, →peer, →reply target,
-→forward source, →media, dialog→peer, chat→participants, channel→full record — **exactly
-one (message→media) can be joined.**
+> **Rows 6, 7, 9, 10 and 11 are the honest remainder.** The horizontal slice closed every gap
+> that was a *missing edge over existing columns*. It did not and cannot close a gap that is a
+> *missing column or missing table*. Those remain exactly as §5c lists them.
 
 ---
 
 ## 4. The dependency DAG
 
-Derived from the wire references the map enumerates (map §3), mapped onto the tables that
-actually exist. Read top-down: **a table must be populated before any table below it, or the
-join below it is permanently unresolvable.**
+**Unchanged by this revision — no migration moved, so the write-order contract is unchanged.**
 
 ```
 tier 0  telegram_accounts            200009_000201:25
-          │  (6 of 40 FKs point here; the only enforced edge in the schema)
+          │  (the only enforced edge in the schema)
           ▼
-tier 1  tf_users        33 cols      200001:63      ── 0 inbound FK
-          tf_chats        13 cols     200002:48      ── 0 inbound FK
-          tf_channels     34 cols     200003:58      ── 1 inbound FK
-          tf_dialogs      18 cols     200004:51      ── 0 inbound FK
+tier 1  tf_users / tf_chats / tf_channels / tf_dialogs
           │
           │  RESOLUTION GATE: every peer_*_type/_id pair in tier 2 resolves
           │  against exactly one tier-1 table, chosen by the type int
           │  (1=user 2=chat 3=channel — 200010:23-24).
           ▼
-tier 2  tf_messages                  200010:88      ── 2 inbound FK
-          ├─ tf_messages_from_id      :126  (from_id_type/_id)
-          ├─ tf_messages_saved_peer_id:148  (saved_peer_id_type/_id)
-          ├─ tf_messages_fwd_from     :157  (3 peer pairs)
-          ├─ tf_messages_guestchat_via_from :193
-          ├─ tf_messages_reply_to     :205  (reply_to_msg_id + 2 peer pairs)
-          └─ tf_messages_service      :418  (13 cols, disjoint id space)
-          │
-          ├─ tf_messages_entities     200011  ── FK CASCADE  ✅ order-free
-          └─ tf_messages_media        200012  ── FK CASCADE  ✅ order-free
-          │
+tier 2  tf_messages  + companions
+          ├─ tf_messages_entities / tf_messages_media  ── FK CASCADE  ✅ order-free
           ▼  ⛔ HARD STOP — no edge exists, and none can be added without
-             a new column (see §3 rows 6-7)
+             a new column (§3 rows 6-7)
 tier 3  tf_documents / tf_photos     200020:14 / 200021:14
-          reachable from tier 2: NO. Orphaned by schema design (299999:32-35).
 
-tier 2' tf_channel_participants      200031:72  ── FK to tf_channels (299999:61)
-          └─ requires tf_channels populated; user_id requires tf_users
-             (tier 1) but is NOT FK-enforced (see §3 row 13)
-
-tier 2'' tf_updates                  200030:40  ── FK to telegram_accounts
-          └─ tf_updates_message.message_id → tier 2 tf_messages
-             SOFT, unordered, may not be a mirror id (299999:36-38)
+tier 2' tf_channel_participants      200031:72  ── FK to tf_channels
+tier 2'' tf_updates                  200030:40  ── soft msg_id link to tier 2
 ```
 
 ### The order that matters, stated plainly
 
-1. **`telegram_accounts`** first — it is the only table the FK layer actually enforces, and
-   6 of the 40 constraints hang off it.
-2. **Tier 1 identity (`tf_users`, `tf_chats`, `tf_channels`)** before **any message row**.
-   Every peer reference in tier 2 is a `(type, id)` pair pointing into tier 1. Writing a
-   message before its peers exist produces a row that is *storable but unjoinable forever* —
-   nothing backfills a peer from a message.
-3. **`tf_messages_media` / `tf_messages_entities` are order-free** relative to
-   `tf_messages` because their FK is `CASCADE` on the parent key and their `id` **is** the
-   parent id (`299999:14-19`). The documents/photos pattern, by contrast, forces
-   parent-first ordering for its 6 children (`200020:52-54`, `200021:38-40`).
-4. **`tf_channel_participants` requires `tf_channels`** — enforced, `RESTRICT`
-   (`299999:61-64`).
-5. **`tf_messages_media` → `tf_documents`/`tf_photos` cannot be ordered at all.** There is
-   no column to order on. This is not a sequencing bug; it is a missing edge in the schema.
-
-**The asymmetry that defines the ingest contract:** for 6 document/photo children, parent
-first is *enforced*. For 34 message companions, parent first is *convention only* — nothing
-stops a companion row landing before its `tf_messages` parent, and the 2 FK'd ones would
-reject it while the other 32 would not. An ingestor that writes companions optimistically
-will produce orphans in 32 tables with no error.
+1. **`telegram_accounts`** first.
+2. **Tier 1 identity before any message row.** Writing a message before its peers exist
+   produces a row that is *storable but unjoinable forever* — and now also a relation that
+   loads empty, which is exactly the ambiguity §9's `UnmappedEntityPeer` exists to prevent.
+3. **`tf_messages_media` / `tf_messages_entities` are order-free** (FK CASCADE on the parent key).
+4. **`tf_channel_participants` requires `tf_channels`** (RESTRICT).
+5. **`tf_messages_media` → `tf_documents`/`tf_photos` cannot be ordered at all.**
 
 ---
 
@@ -327,207 +392,331 @@ will produce orphans in 32 tables with no error.
 
 ### 5a. Declared companion tables with no Eloquent model
 
-**CORRECTION (2026-10-01). The figure "19 message-domain tables have no model" is
-stale and is withdrawn.** A lane dispatched to build the first missing model found
-`TfMessageFromId` already existed, committed in `1e113af5` ("feat(messages):
-hand-authored NF5 mirror surface for the messages domain (Task 3)").
+**CORRECTION (2026-10-01).** The figure "19 message-domain tables have no model" is stale and
+is withdrawn. `TfMessageFromId` already existed, committed in `1e113af5`.
 
-A SECOND correction, to my own first correction: I initially wrote that the "142 call
-sites" figure was also stale. That was a misreading on my part. **142 is the
-`belongsTo(` count across `src/Teleframe/Mirror/Models/` — verified: exactly 142
-occurrences — not a count of `TfMessageFromId` references.** Only 3 files reference
-`TfMessageFromId`, and one of those is its own definition. §5b's "284 relations /
-142 `belongsTo`" figures are therefore CORRECT and stand. The error was in
-conflating two different numbers while trying to correct a third.
+**A SECOND correction, to my own first correction.** The "142 call sites" figure was *not*
+stale — 142 was the `belongsTo(` count across `src/Teleframe/Mirror/Models/`. It was simply a
+hand-layer number, and this document then set it beside generated-layer figures. **Measured
+today: 179 `belongsTo(` call lines and 346 relation methods in the hand layer** (§0.2).
 
-**The real number, measured across the whole domain rather than the messages slice:**
+Table counts are unchanged:
 
 | measure | count | how |
 |---|---|---|
-| `tf_*` tables declared in `src/Laravel/Migrations/` | **264** | `Schema::create('tf_…')` across all migrations |
-| Mirror models on disk | **218** | files in `src/Teleframe/Mirror/Models/` |
-| of those, tables a model actually binds via `$table` | **217** | resolved per model file |
-| **declared tables with NO model** | **47** | set difference |
+| `tf_*` tables declared | **266** | `Schema::create('tf_…')`, corrected in §8 |
+| Hand-layer PHP files | **250** | files in `src/Teleframe/Mirror/Models/` |
+| — of those binding a `$table` | **245** | 5 are traits/base helpers: `MirrorChildModel`, `PinsDeclaredForeignKeyLegs`, `ResolvesEntityPeer`, `ResolvesMessagePeerScope`, `UnmappedEntityPeer` |
+| generated-layer model files | **257** | `src/Schema/Generated/Models/` |
 
-So the gap is **47 tables, not 19** — and the earlier figure was not merely stale but
-scoped to a slice, which made it read as a total. That is the exact error this
-project's own goals file warns about: a partial measurement presented as a complete
-one. The first 10 of the 47 are all `tf_dialog_filters*` and `tf_accounts`.
+**The earlier figure "218 mirror models on disk" is withdrawn as stale** — it was measured
+against an earlier migration set. The hand layer has grown, and 218 is no longer a count of
+anything present on disk. The "47 declared tables with no model" figure depended on it and is
+likewise **not re-derived here**; see §7.
 
-Two consequences the models stage must respect:
+### 5b. Relations that must be added — **CLOSED by §9**
 
-1. **Do not rebuild what exists.** 217 tables are already bound. A build list
-   generated from the old figure would have re-created `TfMessageFromId` and hit a
-   fatal redeclare.
-2. **The build list must be regenerated from the real 47**, not patched from the old
-   19. `docs/schema/model-build-order.md` is the place that list is made.
+This section previously listed five cross-entity relations as the gap. **They now ship, in
+the generated layer** (§9). Restated against what was actually emitted:
 
-Also recorded: `tf_messages_from_id` has 4 columns and **no FK** to `tf_messages`,
-while `tf_messages_media` and `tf_messages_entities` do get one
-(`2026_09_14_299999_create_tf_foreign_keys.php:47,54`). The messages domain declares
-zero inline child FKs of its own.
+| previously recommended | shipped as |
+|---|---|
+| 1. polymorphic peer resolver on the message family | `Tf*Messages*::fromId()/peer()/savedFromId()/savedFromPeer()/replyToPeerId()`, all `?BelongsTo`, all discriminator-driven |
+| 2. `replyToMessage()` | **NOT shipped.** The *peer* half is resolved; the `reply_to_msg_id` message link stays soft (row 14) |
+| 3. `TfChannel::participants()` | shipped in **both** layers |
+| 4. `TfUser::messages()` / `TfChannel::messages()` | shipped as reverse relations — **but see §10.6, they are unindexed** |
+| 5. `TfDialog::peer()` | shipped in **both** layers |
 
-### 5b. Relations that must be added (the real gap)
+**What shipped is the generated layer.** The hand layer received only the mandate subset
+(§9.3). Items 2's message half and 4's index remain open.
 
-The models are not missing companions; they are missing **entities**. Of 284 relation
-declarations across `src/Teleframe/Mirror/Models/` and 142 `belongsTo` calls, **not one
-crosses an entity boundary.** Every `belongsTo` points from a companion back to its own
-subject (e.g. `TfMessageFromId::message()` → `belongsTo(TfMessage::class, 'id', 'id')`,
-`TfMessageFromId.php:30`).
-
-Recommended, in order:
-
-1. **A polymorphic peer resolver on `TfMessage`** — `peer()`, `from()`, `fwdFrom()`,
-   `replyTo()` currently return pair *holders*. They need a single resolver that switches
-   on the `_type` int (1→`TfUser`, 2→`TfChat`, 3→`TfChannel`) and returns a
-   `BelongsTo` on the right table. This single addition unblocks §3 rows 1, 2, 3, 4 and 8
-   at once. Highest leverage item in this document.
-2. **`replyToMessage()`** — `belongsTo` `tf_messages_reply_to.reply_to_msg_id` →
-   `tf_messages.id`. Needs `peer_type` resolved first to scope the peer.
-3. **`TfChannel::participants()`** — `hasMany` `TfChannelParticipant`. The join already
-   exists (`299999:61`); only the method is missing (§3 row 12).
-4. **`TfUser::messages()` / `TfChannel::messages()`** — reverse of 1. Requires an index on
-   `tf_messages_from_id(account_id, from_id_type, from_id_id)`, which does not exist.
-5. **`TfDialog::peer()`** — the resolver from 1, applied to `tf_dialogs`, whose PK is
-   already the peer triple.
-
-### 5c. Recommended schema changes (NOT written — recommendation only; item 2 is DONE, see §8)
+### 5c. Recommended schema changes — NOT written (recommendation only)
 
 Per the brief, no migration or model was written. In priority order:
 
 1. **Add `media_document_id` / `media_photo_id` (+ `_access_hash`) to `tf_messages_media`**
-   and FK them to `tf_documents` / `tf_photos`. This is the only fix for §3 row 6 — the
-   "make the full shape" requirement. Without it, photo and document messages are
-   permanently unresolvable and the gap widens with every message ingested.
-2. **DONE (measured 2026-10-02) — read "Add `parent_position` to the PK and FK to the row".**
-   The shipped PK is now `(account_id, id, peer_type, peer_id, position, parent_position)` with a `CASCADE` FK to `tf_messages_reply_markup_rows`. Fixes §3 row 17.
-3. **Inline the 34 missing `tf_messages` child FKs**, matching the `tf_documents` /
-   `tf_photos` house style (`200020:52-54`, `200021:38-40`). Cheap, mechanical, and makes
-   the 32-table orphan window in §4 impossible.
-4. **Create `tf_chats_full` and `tf_channels_full`.** `chatFull` (20 fields) and
-   `channelFull` (67 fields) are fetchable return types per the map and are stored nowhere.
+   and FK them to `tf_documents` / `tf_photos`. Still the only fix for §3 row 6.
+2. ~~Add `parent_position` to the PK and FK to the row~~ — **DONE**, see §8.
+3. **Inline the missing `tf_messages` child FKs**, matching the `tf_documents` / `tf_photos`
+   house style.
+4. **Create `tf_chats_full` and `tf_channels_full`.**
 5. **Add `tf_chats_participants`** (FK to `tf_chats`) to close §3 row 9.
-6. **Add an FK `tf_channel_participants.user_id` → `tf_users`** to close §3 row 13.
-7. **Index `tf_messages_from_id(account_id, from_id_type, from_id_id)`** before item 4 of
-   §5b, or the reverse message query is a full scan.
+6. **Add an FK `tf_channel_participants.user_id` → `tf_users`** to close row 13 *at the
+   constraint layer* — the **relation** is shipped, the constraint still is not.
+7. **Index `tf_messages_from_id(account_id, from_id_type, from_id_id)`** before the reverse
+   message query is relied on, or it is a full scan (§10.6).
 
 ---
 
 ## 6. Defects found, not fixed
 
-Reported, not touched, per the brief.
-
-1. **`tf_messages_reply_markup_rows_buttons` — `parent_position` outside the PK.**
-   `src/Laravel/Migrations/2026_09_14_200010_create_tf_messages_tables.php:398` declares
-   `parent_position`; the PK at `:412` is `(account_id, id, position)`. Two buttons in the
-   same row with equal `position` but different `parent_position` **collide**. No FK
-   connects buttons to their row.
-
-2. **Cross-account relation join omits `account_id`.** Every relation in the model layer is
-   declared as `hasOne(X::class, 'id', 'id')` (`TfMessage.php:60` and 12 siblings;
-   `TfUser.php:112` and 18 siblings) or `belongsTo(TfMessage::class, 'id', 'id')`
-   (`TfMessageFromId.php:30`). The join key is `id` **alone**, while every one of these
-   tables has a composite PK of `(account_id, id)`. This is only safe because
-   `AccountScope` adds `WHERE account_id = ?` — and
-   `src/Schema/Eloquent/AccountScope.php:18-25` makes that scope a **no-op when no
-   `AccountContext` is active**: "When no context is active the scope is a no-op (returns
-   all rows)". So an eager load or relation traversal outside an account context joins
-   message id 5 of account A to companion id 5 of account B. The composite-key design is
-   documented as the reason for the `Builder`-accessor pattern in `TfDialog.php:27` and
-   `TfUpdate` — the `hasOne` relations in `TfMessage`/`TfUser`/`TfChat`/`TfChannel` did not
-   get the same treatment.
-
-3. **`tf_messages_reply_to` has two near-identical peer pairs.**
+1. **`tf_messages_reply_to` has two near-identical peer pairs.**
    `...200010:214-215` declares `reply_to_peer_id_type` / `reply_to_peer_id_id`;
    `...200010:221-222` declares `peer_type` / `peer_id`. Both are `tinyInteger` +
-   `bigInteger` defaults of 0. Nothing declares which is the reply peer and which is the
-   header's own peer, and there is no FK on either. A query author picking the wrong pair
-   gets `0`/`0` and no error.
+   `bigInteger` defaulting to 0. **§9 resolves both** (`TfMessagesReplyTo::peer()` and
+   `::replyToPeerId()`), so a caller cannot now pick the wrong one *by accident* — but nothing
+   declares which is semantically the reply peer. Still unresolved as a schema question.
 
-4. **The 34 unconstrained `tf_messages` companions are undocumented as such.**
-   `299999` explains why the *peer* and *media→document* edges are absent (`:25-38`) but
-   says nothing about why 34 of 36 own-companion edges are missing while 2 exist. Read
-   alone, `299999` presents as a near-complete FK layer; it is 3 edges.
+2. **Cross-account relation join omits `account_id`.** Relations are declared as
+   `hasOne(X::class, 'id', 'id')` / `belongsTo(TfMessage::class, 'id', 'id')`, while every such
+   table has a composite PK of `(account_id, id)`. This is safe only because `AccountScope`
+   adds `WHERE account_id = ?` — and `src/Schema/Eloquent/AccountScope.php:18-25` makes that
+   scope a **no-op when no `AccountContext` is active**. So a relation traversal outside an
+   account context can join message id 5 of account A to companion id 5 of account B.
+   **The horizontal relations inherit this exposure and widen it**, since they are now far
+   more numerous and are the relations a host will actually use.
+
+3. **The `tf_messages` companion family is undocumented as such** in `299999`, which explains
+   the peer and media omissions but not the same-parent edges.
 
 ---
 
 ## 7. What this document does NOT establish
 
-- **Live schema state.** Nothing was connected to. A real database may have drifted from
-  these migrations in either direction. Every claim here is about **the migrations**.
-- **Which side of the polymorphic pair is authoritative** in `tf_messages_reply_to`
-  (defect 3). The wire union is `messageReplyHeader` / `messageReplyStoryHeader`; resolving
-  it needs the `.tl` source, which was not read for this document.
-- **`MirrorFactWriter fkClues` and `PeerShapeTool`** — cited by `299999:29-30` as the
-  app-code enforcement for peer correctness. **Not read.** If they do enforce the peer pair
-  at write time, the app-code substitute for the missing FKs is stronger than §1 suggests;
-  if they do not, §1 stands as written. This is the single most load-bearing unverified
-  claim in the document and it should be checked before acting on §5c.
-- **Whether `chatFull` / `channelFull` are intentionally out of scope** for the mirror
-  surface, or merely not yet built. The map lists both as fetchable; no migration or spec
-  comment was found either way.
-- **Row-level data volume.** No row counts, so the practical cost of the 32-table orphan
-  window in §4 is unquantified.
-- **`tf_store`, `tf_misc`, `tf_bots`, stars/business** are enumerated for the FK count only.
-  Their internal shape was not analysed.
+- **Live schema state.** Nothing was connected to. Every claim is about **the migrations**,
+  executed against in-memory SQLite by the graph generator.
+- **Whether the horizontal relations are indexed.** They are generated from column pairs; the
+  generator does not create indexes. §10.6.
+- **`MirrorFactWriter fkClues` and `PeerShapeTool`** — cited by `299999:29-30` as the app-code
+  enforcement for peer correctness. **Still not read.**
+- **Which side of the polymorphic pair is authoritative** in `tf_messages_reply_to` (defect 1).
+- **Whether `chatFull` / `channelFull` are intentionally out of scope**, or merely unbuilt.
+- **Row-level data volume.** No row counts, so the cost of an unindexed reverse relation
+  (§10.6) is unquantified.
 
 ---
 
-## 8. CORRECTION (2026-10-02, Task 5.1) — this document's FK numbers were produced by grepping
+## 8. Historical correction (2026-10-02, Task 5.1) — the FK numbers were produced by grepping
 
-The dated correction blocks below are APPENDED rather than edited in place, so every `file:line`
-in the plan and in `model-build-order.md` that points into this file stays valid — as do the only two edits made IN PLACE since (§5c and its item 2), which were deliberately line-count-neutral for that same reason.
+> **Read this section as history, not as current state.** §1 and §1a are superseded by it. §1b
+> has since been corrected **again**, by this revision — see §1b.
 
-**THE METHOD WAS WRONG, not just the numbers.** §1 opens with *"**40 foreign keys exist across
-all `tf_*` tables.** Enumerated from every `->foreign(` in `src/Laravel/Migrations/`"*. That search
-cannot see this schema. Foreign keys reach it through shared `Blueprint` helpers —
-`linkChild()`, `participantLink()`, `channelUpdateLink()`, `differenceLink()`, `factKey()` — which
-are private static methods on the migration classes, so `grep "->foreign("` sees only literal
-inline declarations. §7 above already conceded it never connected a database; that concession was
-not only about live drift. **The static claims were wrong too.**
+**THE METHOD WAS WRONG, not just the numbers.** The original §1 opened with *"Enumerated from
+every `->foreign(` in `src/Laravel/Migrations/`"*. That search cannot see this schema. Foreign
+keys reach it through shared `Blueprint` helpers — `linkChild()`, `participantLink()`,
+`channelUpdateLink()`, `differenceLink()`, `factKey()` — which are private static methods on the
+migration classes, so `grep "->foreign("` sees only literal inline declarations.
 
-Re-measured by EXECUTING all 34 shipped migrations and reflecting with `PRAGMA foreign_key_list`,
-grouped by constraint `id` (`bin/generate-relation-graph.php`; graph in
-[`mirror-relation-graph.md`](mirror-relation-graph.md)):
+Re-measured by EXECUTING the shipped migrations and reflecting with `PRAGMA foreign_key_list`,
+grouped by constraint `id` (`bin/generate-relation-graph.php`):
 
 | §1 claim | measured |
 |---|---|
-| **40** foreign keys across `tf_*` tables | **54** constraints declared by `tf_*` tables; **55** by all 270 tables |
-| enumeration was `->foreign(` text search | 54 constraints, 53 of them `CASCADE`, 1 `RESTRICT`, 1 `SET NULL` |
+| **40** foreign keys across `tf_*` tables | **54** by `tf_*` tables; **55** by all tables |
 | §1b `tf_updates`: **1** inbound FK | **17** |
-| §1a *"every one of the 40 FKs joins a child to its own parent; not one joins two different entities"* | by child-name prefix, **45 of 55** are vertical and all 45 are `CASCADE`; the other **10** point at `telegram_accounts` (6), `telegram_apps` (1), `tf_channels` (1), `tf_store_buckets` (2) |
+| §1a *"not one joins two different entities"* | **true at the constraint layer** — by child-name prefix, 45 of 55 are vertical and all 45 are `CASCADE`; the other 10 point at `telegram_accounts` (6), `telegram_apps` (1), `tf_channels` (1), `tf_store_buckets` (2) |
 | §5a `tf_*` tables declared: **264** | **266** |
-| §3 row 17 / §6 defect 1: buttons have **no FK** to their row; `parent_position` is "outside the PK and with no FK" | **`tf_messages_reply_markup_rows_buttons → tf_messages_reply_markup_rows` EXISTS**, `CASCADE`, on `(account_id, peer_type, peer_id, id, parent_position)`. **That defect is FIXED.** |
-| §1b inbound counts for `tf_messages` (2), `tf_channels` (1), `tf_users` (0), `tf_chats` (0), `tf_dialogs` (0) | **all five confirmed unchanged** |
+| §3 row 17 / §6 defect 1: buttons have no FK to their row | **FIXED** — `tf_messages_reply_markup_rows_buttons → tf_messages_reply_markup_rows` exists, CASCADE, on `(account_id, peer_type, peer_id, id, parent_position)` |
+| §1b inbound counts for `tf_messages` (2), `tf_channels` (1), `tf_users` (0), `tf_chats` (0), `tf_dialogs` (0) | **the two key-entity rows were wrong and are corrected in §1b**: `tf_users` **19**, `tf_chats` **5**, `tf_messages` **30**, `tf_channels` **19**, `tf_dialogs` **0**. All are same-parent edges. |
 
-The four inbound counts that were right are right because §1b was counting from the enumerated
-list, and those five genuinely had no other source. The number that was wrong — `tf_updates` at 1
-against a measured 17 — is the tell: the enumeration had found the constraint declared *in the same
-file* and missed the sixteen the helpers emitted.
+**DOES NOT SURVIVE:** every count in §1 and §1a, the `tf_updates` row, the 264 of §5a, and §3
+row 17 / §6 defect 1 (fixed).
 
-### What survives, and what does not
+**SURVIVES UNCHANGED:** the structural blocks — no FK for the media→document edge, no
+`tf_chats_full`, no chat participants table, the soft `msg_id` links — because none is a
+counting error.
 
-**DOES NOT SURVIVE:** every count in §1 and §1a, the `tf_updates` row of §1b, the 264 of §5a, and
-§3 row 17 / §6 defect 1 (fixed). Treat §1 as superseded in full. **§1d's COMPANION COUNTS are also
-superseded** — measured by derived parent (`mirror-relation-graph.md`): `tf_users` **19** (confirmed),
-`tf_chats` **5** (was 4), `tf_dialogs` **5** (was 6), `tf_messages` **31** children (was 36, which
-counted migration-file companions rather than derived parents), `tf_channels` **19** (confirmed).
+---
 
-**SURVIVES UNCHANGED:** §3's verdicts are still the useful part of this document and were not
-re-derived here — the **2 CAN JOIN**, the **1 CAN JOIN but unmodelled**, and the structural blocks.
-They are *consistent* with the measured graph: the relations this document calls unjoinable are
-unjoinable for reasons of KEY SHAPE (a polymorphic pair, a missing column), not for want of a
-constraint, so a corrected FK count does not unblock any of them. The one relation the corrected
-measurement DOES unblock is the reply-markup buttons row (§3 row 17, §6 defect 1).
+## 9. THE HORIZONTAL RELATIONS — what now ships (measured)
 
-**STILL OPEN, and not closed by the generator:** §5b's cross-entity relations, §5c's remaining six
-recommended migration changes (item 2 — the buttons `parent_position` PK + FK — is DONE and struck
-above), and §7's never-verified `MirrorFactWriter fkClues` / `PeerShapeTool`
-claim — which now matters more, because §7a of the NF5 spec's keying strategy is corrected *on the
-strength of* it. If the write path does not enforce the peer pair, the "no orphan facts" property
-was never true of peers. **67 tables carry a polymorphic `{base}_type` + `{base}_id` pair**; see
-the table graph for which.
+Generator: `src/Schema/Generator/HorizontalEntityRelations.php`. Input: the **executed**
+`MirrorShape` + the committed `MirrorCatalog`. **Nothing is transcribed from a hand-written
+table list** — the identity tables are reached through `Naming::domainModelFqcn()`, the same
+function that decides which class owns `tf_users` / `tf_chats` / `tf_channels`, and the peer
+kinds through `PeerShapeTool::PEER_*`, the enum the write path fills the discriminator with.
 
-**THE ~80 UNANALYSED TABLES ARE STILL UNANALYSED.** The generator makes the set visible — every
-`root` and every `soft` row in `mirror-relation-graph.md` is a relation no constraint backs — but a
-measured table list is not a read of each table's semantics. This concession stands.
+### 9.1 The emitted total, and why it reconciles exactly
+
+| mechanism | forward | reverse | total |
+|---|---:|---:|---:|
+| 1 — discriminated peer pairs | 87 | 231 | 318 |
+| 2 — catalog-declared scalar entity columns | 6 | 6 | 12 |
+| 3 — tenant root | 0 | 11 | 11 |
+| **total** | **93** | **248** | **341** |
+
+**341 is exactly the measured generated-layer delta** (747 − 406). It also reconciles by type:
+`BelongsTo` +93 (the forward halves), `HasMany` +248 (the reverse halves). Nothing else in the
+tree moved, and nothing was lost.
+
+### 9.2 Mechanism 1 — the 87 peer pairs across 66 tables
+
+A `tf_*` table carrying an integer-typed `{base}_type` beside an integer-typed `{base}_id`.
+
+- **72 pairs use a peer-named (unqualified) base** — 8 distinct: `peer`, `saved_from_peer`,
+  `message_peer`, `reply_to_peer_id`, `saved_peer_id`, `boost_peer`, `theme_peer`,
+  `starref_peer`. An unqualified `Peer` may hold all three kinds, so each yields **3** reverses:
+  72 × 3 = **216**.
+- **15 pairs use a `BASE_ENTITY`-qualified base** — 8 distinct: `from_id`, `saved_from_id`,
+  `guestchat_via_from`, `recent_repliers`, `to_id`, `host_id`, `owner_id`, `released_by`. Each
+  names exactly one entity, so each yields **1** reverse: 15 × 1 = **15**.
+- 216 + 15 = **231** peer-pair reverses. Cross-check: the generated tree contains exactly **231**
+  `->where('<child>.<base>_type', …)` clauses.
+
+Forward halves are `peer()`, `fromId()`, `savedFromPeer()`, `replyToPeerId()` — named after the
+base — returning `?BelongsTo`. Reverse halves are named `<base><ChildStem>()`, e.g.
+`TlUser::peerDialogs()`, `TlUser::peerDialogsNotifySettings()`, and are built as:
+
+```php
+return $this->hasMany(TfDialog::class, 'peer_id', 'id')
+    ->where('tf_dialogs.peer_type', 1);
+```
+
+**Both legs are constrained** — the id leg by the relation, the kind leg by the predicate — so a
+reverse relation cannot match the wrong entity table even though the peer id spaces overlap.
+
+**Why both directions are emitted.** A `belongsTo` constrains the *parent* table, so a
+discriminator living on the *child* cannot be expressed on it: a plain `belongsTo` would match
+on `peer_id` alone, and Telegram's peer id spaces overlap in exactly the way that produces a
+confidently wrong answer. The reverse half is the honest one.
+
+**Forward halves pick the table FROM the discriminator**, via
+`ResolvesEntityPeer::entityPeer()`, never by guessing.
+
+**Why `MorphTo` was rejected** (`ResolvesEntityPeer.php:17-32`): `Relation::$morphMap` is
+**static and process-global**. A package populating it would overwrite — or be overwritten by
+— the host application's own morph map. That is not a library's move. Two further reasons: a
+`MorphTo` does not pin the tenant leg (`account_id` → `telegram_accounts.user_id`), and the
+discriminator is a `tinyint` off the TL constructor order, not a class-name string, so the map
+would buy nothing a three-arm `match` does not do readably.
+
+### 9.3 The hand layer's mandate subset — deliberately incomplete
+
+`TfUser`, `TfChat` and `TfChannel` carry exactly **two** horizontal methods each — the hand
+layer's mandate, recorded in the files themselves (`TfUser.php:210-236`):
+
+| model | mandate methods |
+|---|---|
+| `TfUser` | `peerDialogs()`, `userIdUpdates()` |
+| `TfChat` | `peerDialogs()`, `chatIdUpdates()` |
+| `TfChannel` | `peerDialogs()`, `channelIdUpdates()` |
+| `TfDialog` | `peer()` |
+
+**The generated anchors are COMPLETE (109 / 78 / 93); the hand models carry this 2-method
+subset each.** The gap is deliberate and *measured*, not drift —
+`tests/Schema/Mirror/HorizontalEntityRelationsTest` asserts the difference rather than letting
+it drift. The method names are the generator's, so both surfaces are greppable by one string.
+
+### 9.4 Mechanism 2 — the catalog-declared scalar anchors
+
+`MirrorCatalog` declares each anchor's fields with their stored type. Where it declares
+`user_id` / `chat_id` / `channel_id` as an integer scalar, that IS a reference to the identity
+table. **Measured: 6 columns across 4 tables.**
+
+| table | column | → |
+|---|---|---|
+| `tf_updates` | `user_id`, `chat_id`, `channel_id` | users / chats / channels |
+| `tf_admin_log_events` | `user_id` | users |
+| `tf_channel_updates` | `channel_id` | channels |
+| `tf_channel_participants` | `user_id` | users |
+
+`tf_channel_participants.user_id` is the one that closes §3 row 13 at the relation layer.
+
+### 9.5 Mechanism 3 — the tenant root
+
+`tf_accounts` is the one mirror table with **no foreign key at all** (the graph generator
+measures exactly **1** `tf_*` table with no FK), and it carries no `account_id` column, so it
+structurally cannot hold the tenant FK — yet every other mirror table points at it. It gets a
+`hasMany` to each TL domain anchor, on `account_id = ` `id`, with the anchor set read from
+`Naming` rather than from a list of table names.
+
+`TfAccounts` (generated) — **11** relations, all `HasMany`:
+`users`, `chats`, `channels`, `dialogs`, `documents`, `messages`, `photos`, `stickerSets`,
+`updates`, `wallpapers`, `channelParticipants`.
+
+### 9.6 The three outcomes stay distinct — and why raising matters
+
+| discriminator | outcome |
+|---|---|
+| **kind 0** | `null`. A **real stored value** — the writer leaves both halves at their default rather than inventing a peer Telegram did not send. |
+| **kind 1 / 2 / 3** | a `BelongsTo` relation. Emptiness means **"the entity row is not mirrored yet"** — a different fact, and visible as such. |
+| **anything else** | **raises `UnmappedEntityPeer`.** The enum and the stored data have diverged. |
+
+A **missing** discriminator column also **raises** rather than reading as `0` —
+`getAttribute()` returns `null`, `(int) null` is `0`, and `0` means "no peer", so a renamed or
+dropped column would silently turn every peer on the table into "no peer"
+(`ResolvesEntityPeer::peerKind()`, `UnmappedEntityPeer::forMissingColumn()`).
+
+**Why raising matters.** A `belongsTo` whose key does not exist returns an **empty** relation,
+and an empty relation is **indistinguishable from "genuinely no rows"**. A host writing
+`$dialog->peer->first_name` against a discriminator the mirror cannot interpret would get
+`null` and conclude the data is missing from **Telegram** rather than from the mapping. That
+is confidently wrong, and it is worse than absent. Hence the exception is raised loudly
+instead of degraded.
+
+---
+
+## 10. Stated limits — recorded, not fixed
+
+### 10.1 The hand layer is a subset, by design
+See §9.3. Completeness lives in the generated anchors; the hand layer carries the mandate.
+
+### 10.2 `BASE_ENTITY` is one hand-maintained list of 8 bases
+Nothing in the executed DDL says which kinds a discriminator may hold. The column is a
+`tinyint`, the write path stores whatever the wire normalised into it, and the TL declares the
+field as `Peer` — the union that admits all three. "Can this base ever be kind 2?" is a fact
+about **Telegram's type system**, not about this schema, and it has to be stated.
+
+**The default is DENY.** A base whose name carries `peer` is unqualified and gets all three; a
+base that names an entity gets only that entity; a base that does **neither** gets **no
+reverse relation at all**. The reason is asymmetry: `messageActionChatJoinedByLink.to_id:Peer`
+is always kind 1, so a reverse relation from `tf_chats` would return an empty set for every
+row the mirror can hold — indistinguishable, to a host, from the bug this whole slice exists to
+kill. **A missing accessor costs a lookup; a guaranteed-empty one costs a wrong reading.**
+
+`HorizontalEntityRelationsTest::test_every_derived_peer_base_names_an_entity()` keeps the list
+closed: a new peer base that is neither peer-named nor listed turns that test red.
+
+### 10.3 Name-based entity references were REJECTED as unsafe — measured
+`tf_messages_media.user_id` and `tf_messages_service_action.{user_id, chat_id, channel_id}`
+are **deferred-nested-object residue** —
+`2026_09_14_200012_create_tf_message_medias_tables.php:57` calls them "Scalar residue of each
+ctor (nested objects deferred)", repeated at `:151` for all 67 ctors — and hold **0 on
+essentially every row**. `tf_store_buckets.channel_id`
+is a peer under a different name. **A name-only rule emits guaranteed-empty relations**, which
+is §10.2's trap exactly. The catalog is the discriminator, not the column name.
+
+### 10.4 Layering inversion — deliberate
+The generated layer now **imports the hand layer**: 66 of 257 generated models carry
+`use MeRezaRezaei\Teleframe\Mirror\Models\ResolvesEntityPeer;` (and `use ResolvesEntityPeer;`
+in the class body). Normally generated code depends on nothing hand-written. This inversion is
+forced by the **ownership split** — the peer-kind table lives with the hand models, and both
+files document it. Recorded, not hidden.
+
+### 10.5 `TfDialog`'s six `Builder` accessors are NOT relations — known trap, shipped
+`TfDialog::notifySettings()`, `pts()`, `draft()`, `folderId()`, `ttlPeriod()`, `folder()`
+(`TfDialog.php:104-129`) each return a raw **`Builder`**, not a `Relation`. Consequences:
+
+- `Model::isRelation()` is **false** for all six, so `Model::getRelationValue()` /
+  `relationLoaded()` / eager loading do not apply;
+- `$dialog->notifySettings` yields **`null`**, not the row;
+- `$dialog->notifySettings()->first()` works only because the accessor returns a Builder.
+
+This is deliberate and pre-existing — `TfDialog.php:27` explains it: the PK is composite, so
+the model uses the Builder-accessor pattern instead of Eloquent `hasOne`. **Shipped, not
+fixed, and out of this slice's scope.** The **generated** `TlDialog` has **0** such accessors
+(measured), so the trap is hand-layer-only. Recorded here because it is the one place where
+"it has a method with the relation's name" is false.
+
+### 10.6 Reverse relations are unindexed
+The generated reverse relations constrain `({child}.{base}_id, {child}.{base}_type)`. No index
+is declared on those pairs, so "all messages by this user" remains a scan. §5c item 7.
+
+### 10.7 The change detector is blind to `Closure` bodies
+`DaemonCommand::handlerShape()` (`src/Laravel/Console/DaemonCommand.php:1141-1148`) reduces a
+handler reference to a comparable shape, and a `Closure` compares as the **literal
+`'closure'`**. A changed closure **body** is therefore invisible to the digest. Deliberately
+coarse, and stated as a limit rather than silent.
+
+### 10.8 71 tables carry a peer pair; 66 got relations
+The graph generator measures **71** `tf_*` tables carrying a `{base}_type` + `{base}_id` pair.
+The generator emits for **66**. The difference is its own filters: the discriminator must cast
+to an **integer** under the generator's `castFor()`, and the column must not already be a
+constrained FK column. This is what excludes `venue` — a `GeoPoint` in TEXT columns, so
+`venue_type` casts to `string` and no peer edge is derived. Nothing in the generator names
+`venue`.
+
+### 10.9 `TfMessage` got no horizontal relations in the hand layer
+The hand `TfMessage` still declares **31** companion-only relations. The horizontal message
+relations live on the generated `Tf*Messages*` companions and on `TlMessage`. A host reading
+only the hand layer will still see zero cross-entity relations on messages.
