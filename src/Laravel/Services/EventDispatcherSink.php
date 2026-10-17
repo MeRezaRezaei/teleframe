@@ -23,7 +23,7 @@ class EventDispatcherSink implements UpdateSinkInterface
         protected readonly ?int $accountId = null
     ) {}
 
-    public function handle(array $update, ?string $source = null): bool
+    public function handle(array $update, ?string $source = null, ?int $ts = null): bool
     {
         $accountId = $this->accountId ?? self::numericAccountId($source);
         $transport = $this->transport !== ''

@@ -108,7 +108,7 @@ final class IngestConsumer
     /** @var ?Closure(Model, int): void fired only for a stored root — same gate as UpdateStored. */
     private readonly ?Closure $onStored;
 
-    /** @var ?Closure(array<string, mixed>, int): void
+    /** @var ?Closure(array<string, mixed>, int, ?int): void
      *  Fires for a ROUTED entry (one that matched the bus route table) and
      *  not for the default ingest path. The 2026-09-26 shipped daemon used
      *  to pass null here, which silently dropped every routed update before
@@ -117,7 +117,7 @@ final class IngestConsumer
      *  wanted it. Host apps point this at a HandlerSink. */
     private readonly ?Closure $onRouted;
 
-    /** @var ?Closure(array<string, mixed>, int): void */
+    /** @var ?Closure(array<string, mixed>, int, ?int): void */
     private readonly ?Closure $mirrorIngester;
 
     private readonly LoggerInterface $logger;
@@ -580,7 +580,50 @@ final class IngestConsumer
                     // rows stay convergent — and a handler that needs payload
                     // fields reads the committed row, which is what S2's
                     // horizontal relations exist to make cheap.
-                    $handled = ($this->onRouted)(['_' => $entry['constructor']], $entry['account_id']);
+                    // NEW-1 (2026-10-17): "minimal" was minimal TOO FAR. With
+                    // only `_` => ctor and no ts, `Update::updateId()` is
+                    // sha1(accountId . "\0" . '' . "\0" . '{"_":"updateNew..."}')
+                    // — ONE CONSTANT PER CONSTRUCTOR. Measured before this fix:
+                    // 500 distinct bus entries produced exactly 1 distinct
+                    // updateId(). Both downstream guards (ReplayDedup's seen-set,
+                    // forwardKey()'s 'u:'.updateId() branch) then agree on the
+                    // same wrong answer and silently discard every message after
+                    // the first: a bus-path handler ran ONCE per process
+                    // lifetime. It stayed hidden behind a green suite because
+                    // ReplayDedupTest and FakeDispatcher feed a FULL payload plus
+                    // a ts — a shape production never emits.
+                    //
+                    // So the identity row must be DISTINCT PER ENTRY, not merely
+                    // small. All four fields are already on the entry — none of
+                    // this is new wire data:
+                    //
+                    //   entry        the Redis stream entry id (e.g. "1758...-0").
+                    //                Unique per ENTRY and STABLE ACROSS
+                    //                REDELIVERY — XREADGROUP hands back the same
+                    //                id for an unacked entry, which is exactly the
+                    //                property a dedup key needs: a retry is the
+                    //                same entry, a second publish is a different
+                    //                one.
+                    //   seq/position the committed row key (D-042). -1/-1
+                    //                sentinels when nothing was stored, in which
+                    //                case `entry` alone still discriminates.
+                    //   ts           was DROPPED entirely here — HandlerSink never
+                    //                passed it, so it was always null on this path.
+                    //
+                    // The committed row key stays the semantic identity (it is
+                    // what "the same update" means); the stream entry id is the
+                    // transport-level discriminator that stops the frameless
+                    // -1/-1 case from collapsing. seq/position ride as dedicated
+                    // fields rather than being folded into the hash, so a
+                    // consumer can still read them.
+                    $row = [
+                        '_' => $entry['constructor'],
+                        'entry' => $entryId,
+                        'seq' => $entry['seq'],
+                        'position' => $entry['position'],
+                    ];
+
+                    $handled = ($this->onRouted)($row, $entry['account_id'], $entry['ts']);
 
                     if ($handled === false) {
                         $this->logger->warning('bus routed handler declined the entry after it was published', [

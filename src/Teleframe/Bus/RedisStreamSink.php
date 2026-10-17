@@ -110,7 +110,7 @@ final class RedisStreamSink implements CommittedRowSink
      *
      * @param  array<string, mixed>  $update
      */
-    public function handle(array $update, ?string $source = null): bool
+    public function handle(array $update, ?string $source = null, ?int $ts = null): bool
     {
         return $this->handleCommitted($update, $source, null, $this->poller?->getProducerFrame());
     }

@@ -21,6 +21,12 @@ interface UpdateSinkInterface
      *
      * @param array<string, mixed> $update Raw Telegram update payload
      * @param string|null $source Identifier of the source (e.g. bot token, user account ID)
+     * @param int|null $ts The entry's own timestamp, when the transport has one.
+     *        ADDED 2026-10-17 (NEW-1) and OPTIONAL on purpose: an existing
+     *        three-implementation seam keeps type-checking, while a producer that
+     *        HAS a timestamp can finally pass it instead of having it dropped.
+     *        Ignoring it costs correctness, not compatibility — with `$ts` null
+     *        the identity row's own per-entry fields still discriminate.
      */
-    public function handle(array $update, ?string $source = null): bool;
+    public function handle(array $update, ?string $source = null, ?int $ts = null): bool;
 }

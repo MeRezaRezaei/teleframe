@@ -19,9 +19,15 @@ final class HandlerSink implements UpdateSinkInterface
     ) {
     }
 
-    public function handle(array $update, ?string $source = null): bool
+    /**
+     * `$ts` is the bus entry's own timestamp. It was accepted and then never
+     * threaded through, so `Update::updateId()` hashed `''` for the timestamp
+     * component on every bus dispatch (NEW-1, 2026-10-17). The bus entry carries
+     * it (`StreamSchema::CANONICAL_KEYS`), so dropping it here was a pure loss.
+     */
+    public function handle(array $update, ?string $source = null, ?int $ts = null): bool
     {
-        $this->dispatcher->dispatch(Update::fromBus($update, (int) (string) $source));
+        $this->dispatcher->dispatch(Update::fromBus($update, (int) (string) $source, $ts));
 
         return true;
     }
