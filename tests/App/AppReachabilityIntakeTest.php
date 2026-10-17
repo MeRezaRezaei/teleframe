@@ -14,7 +14,6 @@ use MeRezaRezaei\Teleframe\Handler\Update;
 use MeRezaRezaei\Teleframe\Handler\UpdateDispatcher;
 use MeRezaRezaei\Teleframe\Laravel\AppServiceProvider;
 use MeRezaRezaei\Teleframe\Laravel\Providers\TeleframeServiceProvider;
-use MeRezaRezaei\Teleframe\Teleclient;
 use MeRezaRezaei\Teleframe\Tests\Schema\TestCase;
 use MeRezaRezaei\Teleframe\Tests\Support\ArrayRedis;
 
@@ -123,7 +122,6 @@ final class AppReachabilityIntakeTest extends TestCase
         $sink = new HandlerSink($this->app->make(UpdateDispatcher::class));
         $consumer = new IngestConsumer(
             $redis,
-            $this->app->make(Teleclient::class),
             null,
             static fn (array $update, int $accountId): bool => $sink->handle($update, (string) $accountId),
         );

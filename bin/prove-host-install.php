@@ -24,6 +24,15 @@ declare(strict_types=1);
  *   - `php artisan list` carries every package command;
  *   - all six facades resolve, are callable, THROW on first real transport
  *     use, and never silently drop.
+ *   - the MTProto CALL SURFACE both scopes reach (V1.4) answers from a host:
+ *     the method catalogue and the TL registry, plus a constructible user
+ *     scope AND bot scope, with nothing dialled and nothing configured.
+ *   - Telegram Passport LOGIN (V1.5) runs the whole chain from a host that has
+ *     CONFIGURED it: nonce issued, the credentials envelope through the shipped
+ *     decryptor, the binding written to the host's own database, and Auth
+ *     reflecting the login — in a second process, because the enabled posture
+ *     cannot be reached in one that already resolved the service unconfigured.
+ *     Still no api id, no hash, no token, no session string, no socket.
  *
  * It also asserts that this repository's `git status --porcelain` is
  * byte-identical before and after — the run must not touch the package tree.
@@ -288,17 +297,45 @@ $statusBefore = (string) shell_exec('cd '.escapeshellarg($repoRoot).' && git sta
 // A path repository is only honest if composer can reach packagist for the
 // host's own dependencies. Probe it directly so an offline machine gets a
 // clear, dedicated exit code instead of a composer stack trace.
+//
+// TWO PROBES, because "can composer reach packagist" and "can a raw socket
+// reach packagist" are not the same question. fsockopen() speaks to no proxy:
+// on a host whose egress is an HTTP proxy (HTTPS_PROXY set), composer resolves
+// and downloads through it while a raw TLS socket to the same host times out —
+// so the single raw probe reported EXIT_NETWORK on a machine whose network was
+// working fine, and the gate proved nothing about anything. The second probe
+// asks the question composer will actually ask, over the same environment
+// composer inherits.
+//
+// This makes the gate STRICTER, never looser: a machine must now satisfy one
+// probe or the other, and a genuinely offline machine satisfies neither, so it
+// still exits 3. Nothing here can turn a failure into a pass on its own — the
+// host build below still has to succeed.
 $socketError = 0;
+$socketMessage = '';
 $socket = @fsockopen('ssl://repo.packagist.org', 443, $socketError, $socketMessage, 10);
-if ($socket === false) {
-    proveLine('prove-host-install: cannot reach repo.packagist.org:443 — '.(string) $socketMessage);
-    proveLine('  Building a real Laravel host needs the network to install Laravel itself.');
-    proveLine('  This is NOT a pass and NOT a package regression: run it where the network works,');
-    proveLine('  or pre-warm the composer cache. Nothing was proven.');
-    exit(EXIT_NETWORK);
+if ($socket !== false) {
+    fclose($socket);
+    proveLine('prove-host-install: network reachable (repo.packagist.org:443, direct).');
+} else {
+    // The proxy-aware retry. curl inherits HTTPS_PROXY from the environment,
+    // exactly as composer does; a non-zero exit (or a missing curl) is not a
+    // pass, it just means neither probe found a route.
+    $proxyProbe = proveRun(
+        ['curl', '-sS', '-o', '/dev/null', '--max-time', '25', 'https://repo.packagist.org/packages.json'],
+        null,
+        40,
+    );
+    if ($proxyProbe['code'] !== 0 || $proxyProbe['timedOut']) {
+        proveLine('prove-host-install: cannot reach repo.packagist.org:443 — '.(string) $socketMessage);
+        proveLine('  and the proxy-aware retry did not reach it either: '.proveTail($proxyProbe, 2));
+        proveLine('  Building a real Laravel host needs the network to install Laravel itself.');
+        proveLine('  This is NOT a pass and NOT a package regression: run it where the network works,');
+        proveLine('  or pre-warm the composer cache. Nothing was proven.');
+        exit(EXIT_NETWORK);
+    }
+    proveLine('prove-host-install: network reachable (repo.packagist.org:443, via the configured proxy).');
 }
-fclose($socket);
-proveLine('prove-host-install: network reachable (repo.packagist.org:443).');
 
 // ---------------------------------------------------------------------------
 // phase 1 — build the throwaway host
@@ -420,37 +457,17 @@ proveLine();
 // it boots the host's own application, through the host's own alias loader.
 // ---------------------------------------------------------------------------
 
-$probePath = $host.'/teleframe-host-probe.php';
-file_put_contents($probePath, <<<'PHP'
+// The ASSERTION KIT. Shared by both probes below and written out once, because
+// the second probe (V1.5, Passport ENABLED) must judge with the SAME predicates
+// as the first — two copies of mustThrow() could drift, and a drifted predicate
+// is a gate that reports a verdict it never computed. Nothing here is
+// host-specific: the helpers are plain functions over a return value, so they
+// are written once and required by whichever probe is running.
+$probeKitPath = $host.'/teleframe-host-probe-kit.php';
+file_put_contents($probeKitPath, <<<'PHP'
 <?php
 
 declare(strict_types=1);
-
-/**
- * Runs INSIDE the throwaway host. Boots the host's real application (which is
- * what exercises PackageManifest auto-discovery and the package alias loader),
- * then probes all six facades against the package's own documented contract:
- *
- *   resolves  -> app(<accessor>) yields the expected class
- *   callable  -> the documented safe call returns, and does not throw
- *   transport -> the first REAL transport call THROWS, naming the fix
- *   no-drop   -> a returning call is a FAILURE, not a quiet success
- *
- * Emits one ##PROBE##<json> line. Prints no credential-shaped value: the host
- * is unconfigured, so every message it can surface is a "not configured"
- * message.
- */
-
-use Illuminate\Contracts\Console\Kernel;
-use Illuminate\Support\ServiceProvider;
-
-$root = __DIR__;
-require $root.'/vendor/autoload.php';
-$app = require $root.'/bootstrap/app.php';
-$app->make(Kernel::class)->bootstrap();
-
-/** @var array<string, array<string, mixed>> $out */
-$out = [];
 
 /** Describe a return value without ever rendering a credential. */
 function describe(mixed $v): string
@@ -501,6 +518,27 @@ function mustThrow(callable $fn, string $needle): array
     return ['ok' => false, 'why' => 'RETURNED INSTEAD OF THROWING (silent drop)', 'value' => describe($value), 'wanted' => $needle];
 }
 
+/**
+ * A predicate that MUST be true.
+ *
+ * The mirror of mustThrow, and the reason a capability section can FAIL rather
+ * than merely report. mustReturn() cannot be reused here: a predicate that
+ * answers `false` returns cleanly, so mustReturn() would report ok:true for a
+ * dead capability — a gate nobody can fail is a gate nobody can trust.
+ */
+function mustBeTrue(callable $fn, string $what): array
+{
+    try {
+        if ($fn() === true) {
+            return ['ok' => true];
+        }
+
+        return ['ok' => false, 'why' => 'answered FALSE', 'value' => $what];
+    } catch (Throwable $e) {
+        return ['ok' => false, 'why' => 'threw instead of answering', 'error' => $e::class, 'message' => $e->getMessage()];
+    }
+}
+
 /** @return array{aliases: array<string, bool>} */
 function aliasesExist(array $names): array
 {
@@ -511,6 +549,41 @@ function aliasesExist(array $names): array
 
     return $out;
 }
+PHP);
+
+$probePath = $host.'/teleframe-host-probe.php';
+file_put_contents($probePath, <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Runs INSIDE the throwaway host. Boots the host's real application (which is
+ * what exercises PackageManifest auto-discovery and the package alias loader),
+ * then probes all six facades against the package's own documented contract:
+ *
+ *   resolves  -> app(<accessor>) yields the expected class
+ *   callable  -> the documented safe call returns, and does not throw
+ *   transport -> the first REAL transport call THROWS, naming the fix
+ *   no-drop   -> a returning call is a FAILURE, not a quiet success
+ *
+ * Emits one ##PROBE##<json> line. Prints no credential-shaped value: the host
+ * is unconfigured, so every message it can surface is a "not configured"
+ * message.
+ */
+
+use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Support\ServiceProvider;
+
+$root = __DIR__;
+require $root.'/vendor/autoload.php';
+$app = require $root.'/bootstrap/app.php';
+$app->make(Kernel::class)->bootstrap();
+
+require_once $root.'/teleframe-host-probe-kit.php';
+
+/** @var array<string, array<string, mixed>> $out */
+$out = [];
 
 // --- 0. the host really is unconfigured (else we proved nothing) ----------
 $out['host-is-unconfigured'] = [
@@ -617,6 +690,120 @@ foreach (ServiceProvider::publishableGroups() as $group) {
 }
 $out['publish-surface'] = ['ok' => true, 'value' => 'groups='.count($publishGroups), 'groups' => $publishGroups];
 
+// --- 8. MTProto call surface (V1.4) ----------------------------------------
+// The operator's own words: "this app must be able to do whatever telegram
+// activity needed using mtproto call both for user and bot". A host proves
+// that reachability two ways, with NO credential and NO socket:
+//
+//   (a) the METHOD SURFACE answers BY NAME. Methods and the TL registry are
+//       plain static — no container, no transport — so the whole packaged
+//       catalogue is askable from a host install, and a name outside the fluent
+//       builder face is as callable as one inside it;
+//   (b) BOTH scopes are CONSTRUCTIBLE. MTProtoClient defaults apiId=0 /
+//       apiHash='' and SessionData is built from nothing, so a host obtains a
+//       live UserAccountScope and a live BotAccountScope with no api id, no
+//       hash, no token and no auth key.
+//
+// Constructing is not dialling: the socket opens on the first call(), and no
+// check below makes one. That is the whole point — the surface is proven
+// BEFORE the host has the credentials to use it with.
+//
+// The credential wall is not hidden, it is measured: the two entry points
+// refuse BY NAME below (section 1 already covers user() and the HTTP bot()),
+// and the wall is restated in the NOT REACHED block.
+$uncurated = 'account.getWallPapers';
+$described = MeRezaRezaei\Teleframe\Core\Methods\Methods::describe($uncurated);
+$mtprotoProbe = static fn (): MeRezaRezaei\Teleframe\Core\MTProto\Client => new MeRezaRezaei\Teleframe\Core\MTProto\Client();
+$mtprotoSession = static fn (): MeRezaRezaei\Teleframe\Core\MTProto\SessionData => new MeRezaRezaei\Teleframe\Core\MTProto\SessionData(dcId: 2, authKey: '');
+
+$out['V1.4 mtproto-all'] = [
+    // A curated name — the surface a host reaches on day one.
+    'method-surface' => mustBeTrue(
+        static fn (): bool => MeRezaRezaei\Teleframe\Core\Methods\Methods::isCallable('messages.sendMessage'),
+        'Methods::isCallable(messages.sendMessage)',
+    ),
+    // A name the fluent builder face does NOT carry. This is "whatever
+    // telegram activity needed": the ceiling is the packaged catalogue, not a
+    // hand-kept list, so an uncurated method is callable today.
+    'raw-name' => mustBeTrue(
+        static fn (): bool => MeRezaRezaei\Teleframe\Core\Methods\Methods::isCallable($uncurated),
+        'Methods::isCallable('.$uncurated.')',
+    ),
+    // The id is DERIVED, not invented: TLRegistry actually parsed the
+    // constructor, and the id it holds is the one describe() reports.
+    'signature-derived' => mustBeTrue(
+        static function () use ($uncurated, $described): bool {
+            $registry = 'MeRezaRezaei\\Teleframe\\Core\\MTProto\\TL\\TLRegistry';
+
+            return $described !== null
+                && $described['crc32'] !== 0
+                && $registry::isRegistered($uncurated)
+                && $registry::id($uncurated) === $described['crc32']
+                && $registry::signature($uncurated) !== '';
+        },
+        'TLRegistry parsed '.$uncurated.' and its id is the one describe() reports',
+    ),
+    // A constructor TYPE is not a callable method — the boundary the docblock
+    // names. Asserted so "reachable" cannot later widen to mean "known".
+    'type-not-callable' => mustBeTrue(
+        static fn (): bool => MeRezaRezaei\Teleframe\Core\Methods\Methods::isCallable('userProfilePhoto') === false,
+        'Methods::isCallable(userProfilePhoto) is false — a type is not a method',
+    ),
+    // Both builder groups resolve from the host's autoloader: the mtproto one
+    // and the bot one.
+    'builder-groups' => mustBeTrue(
+        static function (): bool {
+            $methods = 'MeRezaRezaei\\Teleframe\\Core\\Methods\\Methods';
+
+            return $methods::messages() instanceof MeRezaRezaei\Teleframe\Core\Methods\Generated\Messages
+                && $methods::bots() instanceof MeRezaRezaei\Teleframe\Bot\Methods\Generated\Bots;
+        },
+        'Methods::messages() and Methods::bots() both return their generated group',
+    ),
+    // The two scopes, built from nothing.
+    'user-scope' => mustReturn(
+        static fn (): object => new MeRezaRezaei\Teleframe\Core\Services\UserAccountScope($mtprotoProbe(), $mtprotoSession()),
+    ),
+    'bot-scope' => mustReturn(
+        static fn (): object => new MeRezaRezaei\Teleframe\Bot\Services\BotAccountScope($mtprotoProbe(), $mtprotoSession(), ''),
+    ),
+    // "both for user and bot" as ONE surface, not two implementations: the
+    // bot scope inherits call(), so there is no second code path to drift.
+    'scope-parity' => mustBeTrue(
+        static function (): bool {
+            $user = 'MeRezaRezaei\\Teleframe\\Core\\Services\\UserAccountScope';
+            $bot = 'MeRezaRezaei\\Teleframe\\Bot\\Services\\BotAccountScope';
+
+            return is_subclass_of($bot, $user)
+                && (new ReflectionMethod($bot, 'call'))->getDeclaringClass()->getName() === $user
+                && method_exists($user, 'call')
+                && method_exists($bot, 'call');
+        },
+        'BotAccountScope extends UserAccountScope and inherits the same call()',
+    ),
+    // Both entry points exist on the container-resolved client a host holds.
+    'entry-points' => mustBeTrue(
+        static function (): bool {
+            $client = app(MeRezaRezaei\Teleframe\Laravel\Services\TeleframeClient::class);
+
+            return method_exists($client, 'user')
+                && method_exists($client, 'botMtproto')
+                && method_exists($client, 'dispatch');
+        },
+        'the resolved TeleframeClient exposes user(), botMtproto() and dispatch()',
+    ),
+    // The bot-over-MTProto refusal. Sections 1's transport-user/transport-bot
+    // cover the user scope and the HTTP bot client; THIS is the entry point
+    // V1.4's "both" hinges on, and it had no refusal assertion until now.
+    'transport-bot-mtproto' => mustThrow(
+        static fn () => $tf::botMtproto(),
+        'Bot Token is required for MTProto bot authorization',
+    ),
+    // Informational, not a verdict — the two layer numbers are deliberately
+    // reported under their own names and never blended.
+    'layers' => 'wire='.(string) ($described['wire_layer'] ?? 0).' schema='.(string) ($described['schema_layer'] ?? 0),
+];
+
 echo '##PROBE##'.json_encode($out, JSON_UNESCAPED_SLASHES)."\n";
 PHP);
 
@@ -634,6 +821,482 @@ if (! is_array($probeJson)) {
     proveLine('    '.proveTail($probeRun, 14));
     exit(EXIT_FAILED);
 }
+
+// ---------------------------------------------------------------------------
+// phase 2b — the V1.5 probe. The SAME host, a SECOND process, booted the way a
+// host boots it ONCE Passport is configured.
+//
+// Section 4 above is not replaced and not weakened: `enabled=false` refusing
+// `login()` by name is correct, and it stays asserted. It is also the whole of
+// what section 4 proved, which is why the operator's own sentence for V1.5 —
+// "it must be able to let laravel users login using it when one configures
+// them" — had nothing behind it: every capability section stops at its first
+// refusal, so the chain itself was never entered.
+//
+// IT IS A SEPARATE PROCESS, and that is the point rather than a workaround:
+// `teleclient.passport.service` is a singleton and `PassportConfig` is a value
+// object built from `teleframe.passport` when that singleton is FIRST resolved.
+// Section 4 resolves it with `enabled=false`, and the key loader it pulls in
+// captured `private_key_path=''`. Mutating config afterwards would be
+// re-configuring objects that already captured the old values, which proves
+// nothing about the posture a host actually gets. The gate exports the two
+// `TELEFRAME_PASSPORT_*` variables a host puts in .env and this process boots
+// with them — which is precisely what a restart after configuring does.
+// ---------------------------------------------------------------------------
+
+// The throwaway bot RSA key a configured host reads. Generated HERE, per run,
+// written only inside the temp host, never printed and never committed: its
+// only job is to let the SHIPPED PassportKeyLoader (0600 check and all) and the
+// SHIPPED PassportDecryptor run for real. The PATH travels in the environment,
+// which is what a host configures; the PEM never leaves the file.
+$passportPem = $host.'/storage/framework/teleframe-host-probe-passport.pem';
+$passportKey = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
+$passportPrivate = '';
+if ($passportKey === false || ! openssl_pkey_export($passportKey, $passportPrivate)) {
+    proveLine('  ✗ openssl could not generate the throwaway passport keypair this probe needs');
+    exit(EXIT_FAILED);
+}
+if (file_put_contents($passportPem, $passportPrivate) === false) {
+    proveLine('  ✗ could not write the throwaway passport PEM into the host');
+    exit(EXIT_FAILED);
+}
+// 0600, because PassportKeyLoader REFUSES a group/other-readable PEM — which
+// makes the mode part of what is being proved, not a detail.
+chmod($passportPem, 0o600);
+
+$probePassportPath = $host.'/teleframe-host-passport-probe.php';
+file_put_contents($probePassportPath, <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Runs INSIDE the throwaway host, in a process of its own, booted with
+ * teleframe.passport CONFIGURED — the two TELEFRAME_PASSPORT_* variables the
+ * gate exported, which are exactly the two a host sets in .env.
+ *
+ * The operator's words for V1.5 (verbatim 2026-09-24:65-66): "next is telegram
+ * passport it must be able to let laravel users login using it when one
+ * configures them". The other probe proves the half of that sentence that reads
+ * "when one has NOT configured them" — it stops at the `enabled=false` refusal.
+ * This one ENTERS the chain behind that refusal and proves a Laravel user
+ * really ends up logged in.
+ *
+ * NOTHING CREDENTIAL IS INVOLVED. The host still has no api id, no api hash,
+ * no bot token, no user session string and no bot session string, and nothing
+ * here dials a socket or an HTTP endpoint. The keypair that lets the real
+ * decryptor run is generated per run, lives only in the temp host, and is
+ * unlinked by the gate the moment this probe returns.
+ *
+ * Emits one ##PROBE##<json> line — the same shape the other probe emits, so the
+ * parent judges both through one walker.
+ */
+
+use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Auth;
+use MeRezaRezaei\Teleframe\Identity\TlUserBinding;
+use MeRezaRezaei\Teleframe\Passport\LoginResult;
+use MeRezaRezaei\Teleframe\Passport\MemoryPassportWire;
+use MeRezaRezaei\Teleframe\Passport\PassportDocumentCoverage;
+use MeRezaRezaei\Teleframe\Passport\PassportSupport;
+use MeRezaRezaei\Teleframe\Passport\PassportWireContract;
+use MeRezaRezaei\Teleframe\Tests\Passport\PassportElementFactory;
+use MeRezaRezaei\Teleframe\Tests\Passport\SpecCredentialFactory;
+
+$root = __DIR__;
+require $root.'/vendor/autoload.php';
+$app = require $root.'/bootstrap/app.php';
+$app->make(Kernel::class)->bootstrap();
+
+require_once $root.'/teleframe-host-probe-kit.php';
+
+/** @var array<string, array<string, mixed>> $out */
+$out = [];
+
+// The host's ALLOW-LIST: the shipped default plus one §5 document type, so the
+// chain reaches a slot that has to go to Telegram for its bytes. A host edits
+// `allowed_types` in its published config/teleframe/passport.php; the key has no
+// env() driver in the shipped file, so it is set here through the same public
+// config repository — BEFORE the service singleton is first resolved, which is
+// the only moment it can still be read. Nothing private is touched and no guard
+// is disabled.
+config(['teleframe.passport.allowed_types' => ['personal_details', 'email', 'phone', 'passport']]);
+
+// A real Laravel user in the HOST's own users table. `example.invalid` is
+// reserved by RFC 2606 and can never resolve, so a row that outlived the temp
+// host could not reach a mailbox; the password is random bytes and is never
+// used, printed or stored anywhere but this throwaway row.
+$userClass = (string) config('auth.providers.users.model');
+$user = null;
+if (class_exists($userClass) && is_subclass_of($userClass, Model::class)) {
+    $user = $userClass::query()->create([
+        'name' => 'Teleframe Passport Host Probe',
+        'email' => 'passport-host-probe-'.bin2hex(random_bytes(4)).'@example.invalid',
+        'password' => bcrypt(bin2hex(random_bytes(16))),
+    ]);
+}
+$userId = $user instanceof Model ? (int) $user->getKey() : 0;
+
+// A SECOND real user: the session that presents a nonce is not the session it
+// was issued to. This is the account-takeover pair, and it is refused.
+$otherUser = null;
+if (class_exists($userClass) && is_subclass_of($userClass, Model::class)) {
+    $otherUser = $userClass::query()->create([
+        'name' => 'Teleframe Passport Host Probe (other session)',
+        'email' => 'passport-host-probe-other-'.bin2hex(random_bytes(4)).'@example.invalid',
+        'password' => bcrypt(bin2hex(random_bytes(16))),
+    ]);
+}
+$otherUserId = $otherUser instanceof Model ? (int) $otherUser->getKey() : 0;
+
+// The credential fixture is the SPEC-FAITHFUL factory this package's own suites
+// seal with, REQUIRED rather than re-written here. Eight suites once each
+// carried a private seal() built to fit the implementation, which is how a spec
+// violation shipped green through CI; a second copy of the algorithm inside a
+// gate would reproduce exactly that. One fixture, one home — and it is reported
+// under its own name so a reader can see where the envelope came from.
+$missingFixtures = [];
+foreach (['SpecCredentialFactory', 'PassportElementFactory'] as $fixture) {
+    $file = $root.'/vendor/merezarezaei/teleframe/tests/Passport/'.$fixture.'.php';
+    if (is_file($file)) {
+        require_once $file;
+    } else {
+        $missingFixtures[] = $fixture;
+    }
+}
+
+// The host's in-memory wire is bound on the DOCUMENTED seam, and it is bound
+// here — before anything resolves the service singleton — because that is the
+// order a host's own provider has to use: `PassportLoginService` takes the wire
+// in its constructor, so a rebind after the first resolve would be ignored.
+// `teleclient.passport.wire` is a public bind key listed in
+// `PassportSupport::seams()`, and `MemoryPassportWire` ships as the offline
+// implementation of that same contract; `instance()` is how a host replaces any
+// seam. No private is touched and no guard is disabled.
+//
+// Scripted, because an unscripted method refuses loudly by design — and a
+// refusal would prove the seam is live but not that the chain can read what
+// comes back over it. The answer is sealed against the SAME key the configured
+// host reads, so the §4 FileCredentials on the secureFile really decrypt.
+$pemPath = (string) config('teleframe.passport.private_key_path');
+$privatePem = is_file($pemPath) ? (string) @file_get_contents($pemPath) : '';
+$publicPem = '';
+if ($privatePem !== '') {
+    $loaded = openssl_pkey_get_private($privatePem);
+    $details = $loaded === false ? false : openssl_pkey_get_details($loaded);
+    $publicPem = is_array($details) && is_string($details['key'] ?? null) ? $details['key'] : '';
+}
+$factory = $missingFixtures === [] && $publicPem !== ''
+    ? SpecCredentialFactory::withKeys($privatePem, $publicPem)
+    : null;
+
+/** @var MemoryPassportWire|null */
+$wire = null;
+/**
+ * The §4 FileCredentials for the secureFile below, sealed ONCE. Both the wire's
+ * scripted answer and the secureFile that asks for it have to come from the
+ * SAME seal: sealing twice produces two different hashes, the file the wire
+ * returns no longer matches the hash the envelope carries, and the §4 integrity
+ * check refuses — correctly, and for a reason that has nothing to do with the
+ * chain.
+ *
+ * @var array{content: string, hash: string, secret: string}|null
+ */
+$sealedFile = null;
+if ($factory !== null) {
+    $sealedFile = $factory->sealFileCredentials('obviously-fake-passport-bytes');
+    $wire = new MemoryPassportWire([
+        PassportWireContract::METHOD_GET_FILE => [
+            ['_' => 'upload.file', 'mtime' => 0, 'bytes' => (string) $sealedFile['content']],
+        ],
+    ]);
+    app()->instance(PassportSupport::WIRE_KEY, $wire);
+}
+
+/** The sender id every fixture in this probe speaks as — an obvious fake. */
+const PROBE_TG_ID = 424242;
+
+/** The second shape's sender, so its binding row is distinguishable. */
+const PROBE_TG_ID_MTPROTO = 424243;
+
+// --- the nonce, issued through the FACADE, for the real user --------------
+$nonce = $factory !== null ? Passport::issueNonce($userId) : null;
+
+/** A real Bot API update carrying a freshly sealed credentials envelope. */
+$botApiUpdate = static function (string $nonce) use ($factory): array {
+    $envelope = $factory->seal([
+        // §5: `secure_data` carries the DOCUMENT types only. The verified email
+        // is NOT here — §6 sends it as PassportData plaintext beside it.
+        'secure_data' => ['personal_details' => ['first_name' => 'Probe', 'last_name' => 'Host']],
+        'nonce' => $nonce,
+    ]);
+
+    return [
+        'update_id' => 1,
+        'message' => [
+            'message_id' => 1,
+            'from' => ['id' => PROBE_TG_ID, 'is_bot' => false],
+            'passport_data' => PassportElementFactory::passportData($envelope, ['email' => 'probe@example.invalid']),
+        ],
+    ];
+};
+
+$update = $nonce !== null ? $botApiUpdate($nonce) : [];
+
+// The session id BEFORE the login, so the ride's session regeneration is
+// observable rather than assumed. Captured here because the login itself runs
+// inside the first assertion below.
+$sessionIdBefore = app('session.store')->getId();
+
+/** @var LoginResult|null */
+$loginResult = null;
+/** @var LoginResult|null */
+$mtprotoResult = null;
+
+// --- 0. V1.5 — a Laravel user really logs in when a host configures Passport
+$out['V1.5 passport-login'] = [
+    // The premise. Every other credential this gate proves with is absent, so
+    // the login below is a no-credential login and says so rather than implying
+    // a Telegram account was involved.
+    'no-credential' => mustBeTrue(
+        static fn (): bool => (int) config('teleframe.api_id') === 0
+            && (string) config('teleframe.api_hash') === ''
+            && (string) config('teleframe.bot_token') === ''
+            && (string) config('teleframe.user_session') === ''
+            && (string) config('teleframe.bot_session') === '',
+        'no api id, no api hash, no bot token, no user session, no bot session — the login below used none',
+    ),
+    // The configuration actually reached the booted application. Without this the
+    // rest of the section could pass on a config() poke that never landed.
+    'configured-enabled' => mustBeTrue(
+        static fn (): bool => (bool) config('teleframe.passport.enabled') === true
+            && (string) config('teleframe.passport.private_key_path') === (string) getenv('TELEFRAME_PASSPORT_PRIVATE_KEY'),
+        'the two TELEFRAME_PASSPORT_* variables a host sets reached the booted config',
+    ),
+    // The fixture's provenance, so a reader knows the envelope was sealed by the
+    // spec transcription and not by something invented next to the gate.
+    'fixture-source' => mustBeTrue(
+        static fn (): bool => $missingFixtures === []
+            && class_exists(SpecCredentialFactory::class)
+            && class_exists(PassportElementFactory::class),
+        'the package ships SpecCredentialFactory + PassportElementFactory and the probe seals with those',
+    ),
+    // The nonce is issued and is a real one: 32 hexits off random_bytes, and a
+    // second issue is never the same string (a uniqid/time nonce would be).
+    'nonce-issued' => mustBeTrue(
+        static fn (): bool => is_string($nonce)
+            && strlen($nonce) === 32
+            && ctype_xdigit($nonce)
+            && Passport::issueNonce($userId) !== $nonce,
+        'issueNonce() answers 32 hexits and never repeats one',
+    ),
+    // The chain ENTERS. mustReturn, not mustThrow: the point of this section is
+    // that the documented call no longer refuses once a host configures it.
+    'chain-entered' => mustReturn(static function () use (&$loginResult, $update, $userId): LoginResult {
+        $loginResult = Passport::login($update, $userId);
+
+        return $loginResult;
+    }),
+    // ...and what came out is the sealed response, not an empty success: the
+    // sender id Telegram would have carried, the resolved host user, and the
+    // decrypted §5 + §6 field TYPES (names only — never a value).
+    'chain-result' => mustBeTrue(
+        static fn (): bool => $loginResult instanceof LoginResult
+            && $loginResult->tgUserId === PROBE_TG_ID
+            && $loginResult->user->getKey() === $userId
+            && $loginResult->user::class === $userClass
+            && $loginResult->fieldsVerified === ['personal_details', 'email'],
+        'the LoginResult carries the sealed sender id, the resolved host user, and the decrypted field TYPES',
+    ),
+    // The ONE Eloquent touchpoint, asserted against the HOST's own database
+    // rather than against a returned object: a binding row that morphs to the
+    // host user, for the telegram id the sender carried.
+    'identity-bound' => mustBeTrue(
+        static function () use (&$loginResult, $userId, $userClass): bool {
+            $binding = TlUserBinding::query()->where('tl_user_id', PROBE_TG_ID)->first();
+
+            return $userId > 0
+                && $binding instanceof TlUserBinding
+                && $binding->user_type === $userClass
+                && (int) $binding->user_id === $userId
+                && $loginResult?->binding instanceof TlUserBinding;
+        },
+        'a tl_user_bindings row in the host database morphs to the host user for the sender telegram id',
+    ),
+    // Provenance: "which of my users authenticated via Telegram, and with what
+    // proof?" — TYPES only, which is what the column is specified to hold.
+    'provenance-stamped' => mustBeTrue(
+        static fn (): bool => ($binding = TlUserBinding::query()->where('tl_user_id', PROBE_TG_ID)->first()) instanceof TlUserBinding
+            && $binding->passportFieldsVerified() === ['personal_details', 'email']
+            && $binding->passport_verified_at !== null,
+        'the binding row records the verified field TYPES and when the login completed',
+    ),
+    // "let laravel users login": the ride the provider installs when an auth
+    // factory is bound actually ran, and Auth agrees.
+    'auth-reflects-login' => mustBeTrue(
+        static fn (): bool => $userId > 0 && Auth::check() === true && Auth::id() === $userId,
+        'Auth::check() is true and Auth::id() is the passport user — the host-auth ride ran',
+    ),
+    // The session-fixation half of the ride: the id ROTATES on the way in.
+    'session-rotated' => mustBeTrue(
+        static fn (): bool => is_string($sessionIdBefore)
+            && $sessionIdBefore !== ''
+            && app('session.store')->getId() !== $sessionIdBefore,
+        'the session id the login arrived on is not the id it left with',
+    ),
+    // §11 replay guard, from a host: the same envelope a second time is refused.
+    'replay-refused' => mustThrow(
+        static fn () => Passport::login($update, $userId),
+        'unknown or expired passport nonce',
+    ),
+    // The account-takeover pair (5cbbde5b), from a host: a nonce issued to one
+    // session and presented by another is refused BEFORE any binding.
+    'foreign-session-refused' => mustThrow(
+        static function () use ($factory, $botApiUpdate, $userId, $otherUserId): void {
+            if ($factory === null || $otherUserId === 0) {
+                throw new RuntimeException('the takeover fixture could not be built — nothing was proven');
+            }
+            Passport::login($botApiUpdate(Passport::issueNonce($userId)), $otherUserId);
+        },
+        'issued to a different session than the one presenting it',
+    ),
+    // §4's document table, on a REAL login: every allowed_types value has a row,
+    // and the §6 verified email is a real document rather than a named absence.
+    'document-table' => mustBeTrue(
+        static function () use (&$loginResult): bool {
+            $coverage = $loginResult?->documents;
+            if (! $coverage instanceof PassportDocumentCoverage) {
+                return false;
+            }
+            $verified = [];
+            foreach ($coverage->toArray()['rows'] as $row) {
+                if (($row['type'] ?? '') === 'email' && ($row['outcome'] ?? '') === 'document') {
+                    $verified[] = (string) ($row['slot'] ?? '');
+                }
+            }
+
+            return $coverage->isComplete() && $verified === ['plain_data'];
+        },
+        'every allowed_types value has a document row, and the verified email row is a real document',
+    ),
+    // The HOST-SUPPLIED WIRE SEAM, in the chain. `teleclient.passport.wire` is a
+    // documented bind key and MemoryPassportWire ships as the offline
+    // implementation of the same contract; the probe binds it the way a host
+    // binds any seam (container instance, no private touched), and the §1
+    // MTProto shape then makes the chain actually USE it.
+    'mtproto-chain-entered' => mustReturn(
+        static function () use (&$mtprotoResult, $factory, $sealedFile, $userId): LoginResult {
+            $mtprotoResult = Passport::login([
+                'update_id' => 2,
+                '_' => 'updateNewMessage',
+                'message' => [
+                    '_' => 'messageService',
+                    'id' => 2,
+                    'from_id' => ['_' => 'peerUser', 'user_id' => PROBE_TG_ID_MTPROTO],
+                    'peer_id' => ['_' => 'peerUser', 'user_id' => PROBE_TG_ID_MTPROTO],
+                    'action' => [
+                        '_' => 'messageActionSecureValuesSentMe',
+                        'values' => [[
+                            '_' => 'secureValue',
+                            'type' => ['_' => 'secureValueTypePassport'],
+                            'hash' => random_bytes(16),
+                            'front_side' => [
+                                '_' => 'secureFile',
+                                'id' => 4242,
+                                'access_hash' => 777,
+                                'size' => strlen('obviously-fake-passport-bytes'),
+                                'dc_id' => 2,
+                                'date' => 1700000000,
+                                'file_hash' => (string) $sealedFile['hash'],
+                                'secret' => (string) $sealedFile['secret'],
+                            ],
+                        ]],
+                        'credentials' => $factory->seal([
+                            'secure_data' => ['personal_details' => ['first_name' => 'Probe', 'last_name' => 'Host']],
+                            'nonce' => Passport::issueNonce($userId),
+                        ]),
+                    ],
+                ],
+            ], $userId);
+
+            return $mtprotoResult;
+        },
+    ),
+    // ...and the wire is what made it work: `upload.getFile` really left on the
+    // seam the host bound, addressed by the official `inputSecureFileLocation`,
+    // and the front_side row came back as a DECRYPTED document — the §4
+    // FileCredentials through the shipped decryptor, not a stub.
+    'wire-document-decrypted' => mustBeTrue(
+        static function () use (&$mtprotoResult): bool {
+            $wire = app(PassportSupport::WIRE_KEY);
+            if (! $wire instanceof MemoryPassportWire) {
+                return false;
+            }
+            $dispatch = $wire->firstDispatchOf(PassportWireContract::METHOD_GET_FILE);
+            if (! is_array($dispatch)) {
+                return false;
+            }
+            $location = $dispatch['params']['location'] ?? [];
+            $row = null;
+            foreach ($mtprotoResult?->documents?->toArray()['rows'] ?? [] as $candidate) {
+                if (($candidate['type'] ?? '') === 'passport' && ($candidate['slot'] ?? '') === 'front_side') {
+                    $row = $candidate;
+                }
+            }
+
+            return is_array($row)
+                && ($row['outcome'] ?? '') === 'document'
+                && ($row['payload_class'] ?? '') === 'File'
+                && ($location['_'] ?? '') === 'inputSecureFileLocation'
+                && (int) ($location['id'] ?? 0) === 4242
+                && (int) ($location['access_hash'] ?? 0) === 777;
+        },
+        'upload.getFile left on the host-bound wire as an inputSecureFileLocation and the file decrypted to a document',
+    ),
+    // Informational, not a verdict — the posture this run actually booted with,
+    // and which seams answered, reported under their own names and never blended.
+    'configured' => 'enabled='.var_export((bool) config('teleframe.passport.enabled'), true)
+        .' allowed_types='.implode(',', array_map('strval', (array) config('teleframe.passport.allowed_types')))
+        .' nonce_registry='.get_class(app(PassportSupport::NONCES_KEY))
+        .' wire='.get_class(app(PassportSupport::WIRE_KEY)),
+];
+
+echo '##PROBE##'.json_encode($out, JSON_UNESCAPED_SLASHES)."\n";
+PHP);
+
+// proc_open REPLACES the environment, so the parent's is merged in rather than
+// dropped — the host still needs PATH, HOME and its own dotenv variables.
+$inheritedEnv = getenv();
+$passportEnv = array_merge(is_array($inheritedEnv) ? $inheritedEnv : [], [
+    'TELEFRAME_PASSPORT_ENABLED' => 'true',
+    'TELEFRAME_PASSPORT_PRIVATE_KEY' => $passportPem,
+]);
+
+proveStep('the V1.5 probe: a second host process, Passport CONFIGURED, still no api id/hash/token');
+$passportRun = proveRun([PHP_BINARY, $probePassportPath], $host, 180, $passportEnv);
+// Nothing this gate generated outlives the run that generated it, kept host or
+// not. The key material is gone before the result is even read.
+@unlink($passportPem);
+
+$passportJson = null;
+foreach (array_reverse(preg_split('/\R/', $passportRun['out'].$passportRun['err']) ?: []) as $line) {
+    if (str_starts_with(trim($line), '##PROBE##')) {
+        $passportJson = json_decode(substr(trim($line), strlen('##PROBE##')), true);
+        break;
+    }
+}
+
+if (! is_array($passportJson)) {
+    proveLine('  ✗ the V1.5 passport probe did not report (the host fataled booting with Passport enabled?)');
+    proveLine('    '.proveTail($passportRun, 14));
+    exit(EXIT_FAILED);
+}
+
+// MERGED, not appended: both probes report through the ONE $out table and the
+// ONE walker below, so a V1.5 verdict is printed in exactly the shape every
+// other verdict in this gate is printed in.
+$probeJson = array_merge($probeJson, $passportJson);
 
 /** Format one probe step for the ✓/✗ table, with the reason on failure. */
 $step = static function (array $step): string {
@@ -979,6 +1642,21 @@ foreach (['Teleframe/TF', 'TStore', 'Notify', 'Passport', 'TelegramApp', 'StoreB
     $checks[sprintf('%s resolves, is callable, and throws on first transport use (never drops)', $facade)] = $facadeCheck($facade);
 }
 
+// V1.4 is a CAPABILITY, not a seventh facade: it has no alias of its own, and
+// what it must show is that BOTH scopes reach the same call surface. Same
+// builder, so an informational key (layers) is skipped identically.
+$checks['V1.4 mtproto-all is reachable from the host install for BOTH the user and the bot scope (nothing dials)'] = $facadeCheck('V1.4 mtproto-all');
+
+// V1.5 is a CAPABILITY too, and it is the mirror of §4 rather than a repeat of
+// it. The `Passport` label above proves the refusal half — with no
+// configuration, `login()` refuses BY NAME and that refusal is asserted. This
+// one proves the half the operator's sentence is actually about: with
+// teleframe.passport CONFIGURED, a Laravel user ends up logged in. Same shape
+// (no alias of its own, informational keys skipped identically), different
+// process, because the enabled posture cannot be reached in one that already
+// resolved the singleton with `enabled=false`.
+$checks['V1.5 passport-login is reachable from the host install: with Passport CONFIGURED a Laravel user really logs in (no credential, no socket)'] = $facadeCheck('V1.5 passport-login');
+
 $failed = false;
 foreach ($checks as $label => $check) {
     $line = '';
@@ -1039,6 +1717,21 @@ if ($proveFailures !== []) {
 proveLine();
 proveLine('NOT REACHED BY THIS GATE (stated so nobody reads a green run as more than it is):');
 proveLine('  - a live Telegram connection: no account, session string, bot token or auth key is used anywhere;');
+proveLine('  - V1.4 past the method surface: a scope obtained THROUGH the facade is unreachable here, because');
+proveLine('    TeleframeClient::user() and ::botMtproto() guard on api id/hash/token BEFORE they construct anything,');
+proveLine('    and that refusal is exactly what the gate asserts — so section 8 proves the catalogue, the TL registry,');
+proveLine('    and both scopes being CONSTRUCTIBLE without any credential, not a scope the facade hands over;');
+proveLine('  - auth.importBotAuthorization, the one call only a bot makes: it is constructed and refuses, never dialed, so the bot path');
+proveLine('    stays structurally proven rather than proven against a real DC;');
+proveLine('  - V1.5 past the host-supplied wire: the credential wall begins AT THE FIRST REAL TELEGRAM CALL. Every byte');
+proveLine('    the V1.5 section decrypts was encrypted here, in this run, against a throwaway keypair generated per run');
+proveLine('    and unlinked the moment the probe returns — so `upload.getFile` is dispatched on an in-memory seam and is');
+proveLine('    NEVER dialled, and no api id/hash/token/session/auth key is used anywhere in the login. What stays unproven');
+proveLine('    is therefore everything downstream of a live DC: the Bot API webhook carrying a REAL Telegram-issued');
+proveLine('    envelope, the REAL bot public key (so the real bot can decrypt what it is sent), the mtproto');
+proveLine('    account.getAuthorizationForm / acceptAuthorization handshake, the file arriving from Telegram rather than');
+proveLine('    from a scripted answer, the anonymous_login capability (a separate switch, false by default, and a');
+proveLine('    different chain), and users.setSecureValueErrors — which names a refusal to Telegram and so needs Telegram;');
 proveLine('  - a non-sqlite database: the host is the stock sqlite skeleton, so the Postgres and MySQL tracks are unproven here;');
 proveLine('  - a queue worker actually running: Notify is asserted at the call boundary, not end-to-end through a worker;');
 proveLine('  - npm/build assets, and the dashboard views, beyond the config publish above;');

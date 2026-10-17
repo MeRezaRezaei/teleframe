@@ -231,8 +231,15 @@ final class LiveWireGateTest extends TestCase
      * THE GATE APPLIES BEFORE THE DIAL, ON EVERY PATH.
      *
      * Cheap to assert and load-bearing: it means the live surface is decided in
-     * one place, and a test added tomorrow cannot quietly dial
-     * `messages.sendMessage` by forgetting to ask.
+     * one place, and a test added tomorrow cannot quietly dial a send-shaped
+     * method by forgetting to ask.
+     *
+     * The exemplar used to be `messages.sendMessage`, and it stopped being an
+     * example when the `backup_vault` step registered — it posts the vault
+     * manifest, so it is now on the carve-out with a reason.
+     * `messages.forwardMessages` is the same shape (a send verb, on neither
+     * list) and is still refused, which is what keeps the claim true rather
+     * than merely still-written.
      */
     #[Test]
     public function the_policy_gate_refuses_a_method_on_neither_list_before_any_dial(): void
@@ -241,7 +248,7 @@ final class LiveWireGateTest extends TestCase
         // account. It is the standing check that the live surface is decided in
         // exactly one place, so gating it would cost coverage for nothing.
 
-        foreach (['messages.sendMessage', 'account.deleteAccount', 'auth.logOut'] as $method) {
+        foreach (['messages.forwardMessages', 'account.deleteAccount', 'auth.logOut'] as $method) {
             $thrown = null;
             try {
                 self::assertLivePolicyAllows($method);

@@ -70,6 +70,7 @@ final class LiveGateContractTest extends TestCase
         'TELEFRAME_LIVE_PENDING_SESSION',
         'TELEFRAME_LIVE_LOGIN_TOKEN',
         'TELEFRAME_LIVE_DEVICE2_SESSION',
+        'TELEFRAME_LIVE_VAULT_SET',
     ];
 
     /** A value that would be unmistakable in a leak. Not a credential. */
@@ -212,8 +213,146 @@ final class LiveGateContractTest extends TestCase
 
         foreach (['loopback_dial', 'wire_read', 'dc_dial', 'auth_send_code', 'auth_sign_in',
             'auth_export_login_token', 'auth_import_login_token',
-            'auth_import_bot_authorization', 'passport_decrypt', ] as $step) {
+            'auth_import_bot_authorization', 'passport_decrypt', 'backup_vault', ] as $step) {
             self::assertContains($step, $known, "step \"{$step}\" is used by a test but not declared as known");
+        }
+    }
+
+    /**
+     * THE REGISTRATION PROOF — A KNOWN STEP IS REACHABLE, NOT MERELY DECLARED.
+     *
+     * Friction F12-4 cost three points for a claim that sounds narrower than it
+     * is. The vault's live proof was not MISSING — `tests/Backup/LiveVaultSmokeTest.php`
+     * existed and drove the real `scopeApi` map. It was UNREACHABLE: keyed on a
+     * `TELECLIENT_LIVE` flag the shipped registry knows nothing about, so no
+     * `TELEFRAME_LIVE_STEPS` declaration could ever select it, and no amount of
+     * CI, rollup or documentation could route a run through the gate.
+     *
+     * A registry therefore proves nothing on its own. A step listed in
+     * `liveKnownSteps()` that no test declares is a name an operator can put in
+     * `TELEFRAME_LIVE_STEPS` and get a green no-op from, which is the same
+     * failure wearing the opposite hat — and it is exactly what a class that
+     * sits outside this lane looks like from the inside. So both directions are
+     * checked here, on the tokens, over the real files:
+     *
+     *   - every KNOWN step is declared by a test that calls `requireLiveStep()`;
+     *   - every step a test declares is KNOWN (a rename cannot leave a declared
+     *     step that resolves to nothing).
+     *
+     * A lane with steps that no test declares, or a test declaring steps the
+     * lane has never heard of, is a registration gap and goes red on the commit
+     * that opens it rather than on the commit that notices it a week later.
+     */
+    #[Test]
+    public function every_registered_step_is_reachable_from_a_test_that_declares_it(): void
+    {
+        $declared = [];
+
+        foreach ($this->liveLaneSources() as $label => $source) {
+            if (basename($label) === 'RunsLiveTelegram.php') {
+                continue;
+            }
+
+            foreach ($this->stepArgumentsIn($source) as $step) {
+                $declared[$step][] = basename($label);
+            }
+        }
+
+        $known = self::liveKnownSteps();
+
+        $unreachable = [];
+        foreach ($known as $step) {
+            if (! isset($declared[$step])) {
+                $unreachable[] = $step;
+            }
+        }
+
+        self::assertSame(
+            [],
+            $unreachable,
+            'these steps are registered but NO test declares them with requireLiveStep(), so an operator '
+            .'can name them in TELEFRAME_LIVE_STEPS and get a green no-op: '
+            .($unreachable === [] ? '' : implode(', ', $unreachable))
+            .'. A step is a route to a test; with no test it is a word in a list.',
+        );
+
+        $unknown = [];
+        foreach (array_keys($declared) as $step) {
+            if (! in_array($step, $known, true)) {
+                $unknown[] = $step.' (in '.implode(', ', $declared[$step]).')';
+            }
+        }
+
+        self::assertSame(
+            [],
+            $unknown,
+            'these tests declare steps the registry does not know, so an armed run fails with "not '
+            .'declared" naming a step the lane has never heard of: '
+            .($unknown === [] ? '' : implode(', ', $unknown)),
+        );
+    }
+
+    /**
+     * A STEP THAT DECLARES A METHOD SURFACE IS GATED ON THAT SURFACE.
+     *
+     * `requireLiveStep()` refuses a step while any method in
+     * `liveStepMethods()` sits on neither allowlist, so a declared step cannot
+     * reach the wire with a method the fence never heard of. That is a
+     * property of the REGISTRY, so it is asserted here rather than inside a
+     * test that would only prove it about itself: every declared surface method
+     * must resolve in the shipped catalogue, must be permitted by one of the two
+     * lists, and must remain refused by the warm lane.
+     *
+     * The third assertion is the one that keeps F12-4's fix honest. The vault's
+     * nine methods are permitted HERE because they are scoped to a channel the
+     * step owns; if one of them ever appears in `LiveEndpointPolicy::LIVE_SAFE`,
+     * the warm fence has been widened by the back door and the two lists are no
+     * longer disjoint.
+     */
+    #[Test]
+    public function every_declared_step_surface_is_permitted_and_keeps_the_warm_fence_closed(): void
+    {
+        $surface = self::liveStepMethods();
+
+        self::assertNotSame(
+            [],
+            $surface,
+            'a step surface exists — the vault step is the reason this map is here, and an empty map '
+            .'means requireLiveStep() is gating steps on their NAME alone again',
+        );
+
+        foreach ($surface as $step => $methods) {
+            self::assertContains(
+                $step,
+                self::liveKnownSteps(),
+                "step \"{$step}\" declares a method surface but is not a known step, so requireLiveStep() "
+                .'can never reach the surface check for it',
+            );
+
+            self::assertNotSame([], $methods, "step \"{$step}\" declares an EMPTY surface");
+
+            foreach ($methods as $method) {
+                self::assertTrue(
+                    MethodRegistry::isCallable($method),
+                    "step \"{$step}\" declares {$method}, which the method registry will not dial by name — "
+                    .'the step would fail before a socket opens, for a reason that has nothing to do with the account',
+                );
+                self::assertInstanceOf(
+                    ParsedSignature::class,
+                    TLRegistry::signatureOf($method),
+                    "{$method} must carry a TL signature or it can never reach the wire",
+                );
+
+                // The gate itself: this is the assertion requireLiveStep() makes,
+                // made here so a future edit to the surface cannot quietly pass.
+                self::assertLivePolicyAllows($method);
+
+                self::assertNotNull(
+                    LiveEndpointPolicy::refusalReason($method),
+                    "{$method} is live-eligible for step \"{$step}\" and is ALSO on the warm allowlist — the "
+                    .'two lists must stay disjoint, or the warm fence has been widened by the back door',
+                );
+            }
         }
     }
 
@@ -423,8 +562,13 @@ final class LiveGateContractTest extends TestCase
             }
         }
 
-        self::assertCount(5, $flow, 'the carve-out is five methods and the operator named five. '
-            .'A larger list means the live surface was widened without saying so.');
+        self::assertCount(
+            14,
+            $flow,
+            'the carve-out is 14 methods: the five the operator named, plus the nine the `backup_vault` '
+            .'step dials. A different number means the live surface was widened or narrowed without '
+            .'saying so — read the diff on liveFlowMethods() and give each new entry a reason.',
+        );
 
         // Nothing that can end an authorization, ever.
         foreach (['account.deleteAccount', 'auth.resetAuthorizations', 'auth.logOut'] as $fatal) {
@@ -436,7 +580,17 @@ final class LiveGateContractTest extends TestCase
         }
     }
 
-    /** A method on neither list is refused at the gate, by name and by reason. */
+    /**
+     * A method on neither list is refused at the gate, by name and by reason.
+     *
+     * The exemplar is `messages.deleteHistory` and it is deliberately NOT
+     * `messages.sendMessage`. That one used to stand here, and it stopped being a
+     * valid example the moment `backup_vault` was registered: it posts the vault
+     * manifest, so it is now on the carve-out with a reason. Swapping the
+     * exemplar rather than deleting the assertion is the point — the method the
+     * gate stopped refusing is visible HERE, in the diff that widened the
+     * carve-out, instead of quietly becoming untestable.
+     */
     #[Test]
     public function a_method_on_neither_list_is_refused_at_the_gate(): void
     {
@@ -445,13 +599,13 @@ final class LiveGateContractTest extends TestCase
 
         $thrown = null;
         try {
-            self::assertLivePolicyAllows('messages.sendMessage');
+            self::assertLivePolicyAllows('messages.deleteHistory');
         } catch (RuntimeException $e) {
             $thrown = $e;
         }
 
         self::assertInstanceOf(RuntimeException::class, $thrown);
-        self::assertStringContainsString('messages.sendMessage', $thrown->getMessage());
+        self::assertStringContainsString('messages.deleteHistory', $thrown->getMessage());
         self::assertStringContainsString('DENIED', $thrown->getMessage());
     }
 
@@ -702,5 +856,62 @@ final class LiveGateContractTest extends TestCase
         }
 
         return $lines;
+    }
+
+    /**
+     * The STRING ARGUMENTS a source passes to `requireLiveStep()`.
+     *
+     * Token-scanned for the same reason `codeCalls()` is: a docblock that says
+     * `requireLiveStep('wire_read')` while explaining why must not count as a
+     * test declaring that step, or the reachability check above would pass on a
+     * comment. Matching the T_STRING call, skipping to its opening parenthesis,
+     * and reading the following string literal is what makes "this test really
+     * declares this step" a fact about the code.
+     *
+     * @return list<string> the lower-cased step names, in source order
+     */
+    private function stepArgumentsIn(string $source): array
+    {
+        $tokens = token_get_all($source);
+        $count = count($tokens);
+
+        $steps = [];
+        for ($i = 0; $i < $count; $i++) {
+            $token = $tokens[$i];
+
+            if (! is_array($token) || $token[0] !== T_STRING || $token[1] !== 'requireLiveStep') {
+                continue;
+            }
+
+            for ($j = $i + 1; $j < $count; $j++) {
+                $next = $tokens[$j];
+
+                if (is_array($next) && in_array($next[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)) {
+                    continue;
+                }
+
+                if ($next !== '(') {
+                    break;
+                }
+
+                for ($k = $j + 1; $k < $count; $k++) {
+                    $argument = $tokens[$k];
+
+                    if (is_array($argument) && in_array($argument[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)) {
+                        continue;
+                    }
+
+                    if (is_array($argument) && $argument[0] === T_CONSTANT_ENCAPSED_STRING) {
+                        $steps[] = strtolower(trim($argument[1], "'\""));
+                    }
+
+                    break;
+                }
+
+                break;
+            }
+        }
+
+        return $steps;
     }
 }

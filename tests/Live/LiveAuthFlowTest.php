@@ -403,9 +403,26 @@ final class LiveAuthFlowTest extends TestCase
             }
         }
 
-        $expected = array_keys(self::liveFlowMethods());
+        // The AUTH subset of the carve-out, and only that: the carve-out is
+        // shared with steps that are not about auth (`backup_vault` holds nine
+        // vault methods), so comparing the whole list against an auth-only sweep
+        // would fail on entries this test has no opinion about. Comparing the
+        // auth subset instead keeps the claim this test actually makes — the
+        // live lane's auth surface is exactly the five the operator named —
+        // closed in both directions.
+        $expected = array_values(array_filter(
+            array_keys(self::liveFlowMethods()),
+            static fn (string $method): bool => str_starts_with($method, 'auth.'),
+        ));
         sort($allowed);
         sort($expected);
+
+        self::assertCount(
+            5,
+            $expected,
+            'the carve-out\'s auth subset is five methods. A different number is a deliberate change '
+            .'to the lane\'s auth surface, not something to discover from a failed assertion.',
+        );
 
         self::assertSame(
             $expected,

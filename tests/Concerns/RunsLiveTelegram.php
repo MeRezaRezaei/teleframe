@@ -7,6 +7,7 @@ namespace MeRezaRezaei\Teleframe\Tests\Concerns;
 use InvalidArgumentException;
 use MeRezaRezaei\Teleframe\Core\MTProto\Client;
 use MeRezaRezaei\Teleframe\Core\MTProto\SessionData;
+use MeRezaRezaei\Teleframe\Core\Services\UserAccountScope;
 use MeRezaRezaei\Teleframe\Warm\LiveEndpointPolicy;
 use RuntimeException;
 
@@ -91,6 +92,30 @@ use RuntimeException;
  * which also pins: every entry carries a reason and a risk, the account-
  * destroying methods are absent by name, and the list is small enough that
  * widening it is a visible diff rather than an accident.
+ *
+ * ## THE `backup_vault` STEP, AND WHY IT IS A CARVE-OUT RATHER THAN A WIDENING
+ *
+ * The vault driver was the one shipped thing with no registered home at all
+ * (friction F12-4): `tests/Backup/LiveVaultSmokeTest.php` drove the real
+ * `scopeApi` map, but it was keyed on a private `TELECLIENT_LIVE` flag, read
+ * credentials out of a SIBLING CLONE'S `.env`, and called `markTestSkipped()`
+ * from outside the sanctioned helper — so it was a live gate in substance and
+ * an unregistered one in fact. Every one of its 184 counted fixtures is local,
+ * and a local fake answerer cannot answer the only question the vault raises:
+ * does this wire accept a chunk upload and return the bytes we put there.
+ *
+ * So the step is registered here, its method surface is declared in
+ * `liveStepMethods()`, and the surface is on the carve-out. `LiveEndpointPolicy`
+ * — the WARM lane's fence — is deliberately UNTOUCHED by that: none of the nine
+ * methods is safe for a blind re-run (the upload and send verbs are exactly what
+ * `DESTRUCTIVE_VERBS` exists to refuse), and they are safe for this lane only
+ * because every one of them is scoped to a DATED, vault-owned channel. The
+ * asymmetry is the same one the policy documents: wrongly-denied costs a skipped
+ * step, wrongly-allowed costs the account.
+ *
+ * `messages.deleteMessages` is deliberately ABSENT. The prune GC would need it,
+ * but the step does not prune, and a carve-out entry nothing dials is a
+ * permission with no user.
  *
  * ## CREDENTIALS ARE READ, NEVER ECHOED
  *
@@ -352,6 +377,14 @@ trait RunsLiveTelegram
                 implode(',', $known),
             ));
         }
+
+        // A DECLARED STEP IS ALSO A PERMITTED STEP. A step that declares a
+        // method surface cannot pass this gate while any of that surface sits on
+        // neither allowlist, so a test cannot widen the live lane by editing
+        // itself: the surface is the registry's, and it is checked here.
+        foreach (self::liveStepMethods()[$step] ?? [] as $method) {
+            self::assertLivePolicyAllows($method);
+        }
     }
 
     /** @return list<string> every step this tree understands */
@@ -367,6 +400,41 @@ trait RunsLiveTelegram
             'auth_import_login_token',
             'auth_import_bot_authorization',
             'passport_decrypt',
+            'backup_vault',
+        ];
+    }
+
+    /**
+     * THE SURFACE A NAMED STEP MAY DIAL — the registry's own declaration of a
+     * step's blast radius, checked at the gate by `requireLiveStep()`.
+     *
+     * It lives here rather than in the test on purpose. A test that lists its
+     * own methods can quietly shrink that list and stay green; this list is the
+     * registry's, `requireLiveStep()` refuses the step while any entry is on
+     * neither allowlist, and `LiveGateContractTest` asserts every entry really
+     * resolves and is permitted. So "declared" becomes "declared AND permitted",
+     * and the gap between those two is where an unregistered live gate lives.
+     *
+     * A step absent from this map declares no surface and is gated on its
+     * declaration alone — which is the right shape for the read-only and auth
+     * steps, whose methods are already on the two lists by name.
+     *
+     * @return array<string, list<string>> step => the methods that step may dial
+     */
+    protected static function liveStepMethods(): array
+    {
+        return [
+            'backup_vault' => [
+                'messages.getDialogs',
+                'channels.createChannel',
+                'upload.saveFilePart',
+                'upload.saveBigFilePart',
+                'messages.sendMedia',
+                'messages.sendMessage',
+                'messages.search',
+                'messages.getHistory',
+                'upload.getFile',
+            ],
         ];
     }
 
@@ -422,6 +490,71 @@ trait RunsLiveTelegram
                     .'evidence of any kind. A token-minted session on a real DC is the only thing '
                     .'that can prove the bot transport is not a local fabrication.',
                 'risk' => 'authorization',
+            ],
+
+            // ── THE `backup_vault` SURFACE ────────────────────────────────────
+            // Nine methods, one channel, one day. Every one of them is DENIED by
+            // the warm lane — the upload and send verbs are the first entries any
+            // new `messages.fooSend` would hit — and every one of them is safe
+            // HERE for one reason only: the `backup_vault` step addresses a DATED
+            // channel this vault owns (`liveVaultSetId()`), so a run repeats into
+            // its own day's set and never into a person's chat list, and every
+            // artifact it leaves is deletable by the account owner at any time.
+            //
+            // The reads and the writes are listed TOGETHER deliberately. A
+            // carve-out of `upload.getFile` without `upload.saveFilePart` would
+            // be a download permission with no upload, which is the shape of a
+            // probe; what is being proven is a ROUND TRIP, so half of it proves
+            // nothing.
+            'messages.getDialogs' => [
+                'why' => 'READ of the account\'s own dialog list, used only to resolve the dated smoke '
+                    .'channel this step owns. It creates nothing and reveals nothing that is not already '
+                    .'the account\'s own.',
+                'risk' => 'quota',
+            ],
+            'channels.createChannel' => [
+                'why' => 'Creates the dated smoke channel this step writes into, and only when the day '
+                    .'has no such channel yet. Bounded and repeatable: one channel per day, titled by '
+                    .'the set id, and no other step creates anything.',
+                'risk' => 'quota',
+            ],
+            'upload.saveFilePart' => [
+                'why' => 'Uploads the bytes of one chunk into the channel this step owns. It spends '
+                    .'real upload quota and is repeatable; it touches no account state and no contact.',
+                'risk' => 'quota',
+            ],
+            'upload.saveBigFilePart' => [
+                'why' => 'The same upload on the path a large chunk takes. The chunk loop picks '
+                    .'between the two by size, so refusing this one would leave the step able to round '
+                    .'trip a 1 KB smoke chunk and unable to round trip a real backup chunk.',
+                'risk' => 'quota',
+            ],
+            'messages.sendMedia' => [
+                'why' => 'Posts one chunk document into the dated smoke channel. Repeatable, and every '
+                    .'message it posts is one this step just created and can revoke.',
+                'risk' => 'quota',
+            ],
+            'messages.sendMessage' => [
+                'why' => 'Posts the manifest text message the vault reads back. Repeatable, and named '
+                    .'so a later run in the same set can find it.',
+                'risk' => 'quota',
+            ],
+            'messages.search' => [
+                'why' => 'READ of the smoke channel this step just wrote to, used to find the manifest '
+                    .'back by name. The channel is this step\'s own, so the index it reads carries '
+                    .'nothing but this step\'s artifacts.',
+                'risk' => 'quota',
+            ],
+            'messages.getHistory' => [
+                'why' => 'READ of the same channel — the realtime top-up the vault merges over the '
+                    .'search index because the index trails writes. Same channel, same run, same owner.',
+                'risk' => 'quota',
+            ],
+            'upload.getFile' => [
+                'why' => 'Downloads the bytes this step just uploaded, over the same channel. The read '
+                    .'half of the round trip: without it the step would prove only that Telegram accepted '
+                    .'an upload, which is a strictly weaker claim than the one the vault makes.',
+                'risk' => 'quota',
             ],
         ];
     }
@@ -550,6 +683,55 @@ trait RunsLiveTelegram
             'TELEGRAM_BOT_TOKEN',
             'the bot token auth.importBotAuthorization will present to Telegram',
         );
+    }
+
+    /**
+     * A LIVE `UserAccountScope` over the funded account.
+     *
+     * This is the shape every package service takes — `TelegramVault::forScope()`
+     * takes one — and building it here rather than in a test means the session
+     * has already been through `liveUserClient()`'s shape checks before this
+     * returns: a placeholder auth key was refused by name before this point, so
+     * a scope can never be built over a session that was never going to
+     * authenticate.
+     *
+     * @throws RuntimeException naming the missing session, never its contents
+     */
+    protected static function liveUserScope(): UserAccountScope
+    {
+        $client = self::liveUserClient();
+        $session = $client->session;
+
+        if ($session === null) {
+            throw new RuntimeException(
+                'live gate: the live client carries no session after construction, so there is nothing '
+                .'to scope. This is a gate defect, not a missing credential. Its contents are never '
+                .'printed.'
+            );
+        }
+
+        return new UserAccountScope($client, $session);
+    }
+
+    /**
+     * The backup set id the `backup_vault` step writes into.
+     *
+     * `TELEFRAME_LIVE_VAULT_SET`, or a DATED smoke set when unset. Dated on
+     * purpose, for two reasons that are both about not disturbing the account:
+     * a fixed set id would accumulate one day's smoke chunks into the next
+     * day's run and turn the latest-manifest assertion into a self-referential
+     * one, and it would leave a single channel growing forever instead of one
+     * per day that the owner can delete.
+     *
+     * Read through `liveEnv()` and never through `getenv()`, so the redaction
+     * that trait exists to enforce still applies to this variable — a set id is
+     * not a secret, but "it is not a secret" is not a reason to grow a second
+     * way to read the environment.
+     */
+    protected static function liveVaultSetId(): string
+    {
+        return self::liveEnv('TELEFRAME_LIVE_VAULT_SET')
+            ?? 'teleframe-smoke-'.gmdate('Y-m-d');
     }
 
     /** `TELEFRAME_LIVE_DC_ID`, defaulting to DC 2 the way the package does. */
