@@ -317,24 +317,36 @@ final class HorizontalEntityRelationsTest extends IngestTestCase
         self::assertSame([], $before, 'the leg scan reports tf_dialogs::peer() as missing a leg BEFORE '
             .'anything was changed, so the control below would prove nothing.');
 
-        Schema::table('tf_dialogs', function ($table): void {
-            $table->renameColumn('peer_id', 'peer_id_renamed');
-        });
+        // The rename is a CONTROL, and a control must not outlive the test that
+        // plants it. Leaving `peer_id` renamed made every later test in this
+        // class that inserts into tf_dialogs fail with "no column named
+        // peer_id" — which is why this test passed under --filter and failed
+        // in any directory run. Restored in `finally` so the restore happens
+        // even when an assertion below throws.
+        try {
+            Schema::table('tf_dialogs', function ($table): void {
+                $table->renameColumn('peer_id', 'peer_id_renamed');
+            });
 
-        self::assertFalse(
-            $this->hasColumn('tf_dialogs', 'peer_id'),
-            'the rename did not take, so the control half never removed a leg and proves nothing.',
-        );
+            self::assertFalse(
+                $this->hasColumn('tf_dialogs', 'peer_id'),
+                'the rename did not take, so the control half never removed a leg and proves nothing.',
+            );
 
-        $after = $this->missingLegsFor($this->hydrated($model), 'peer');
+            $after = $this->missingLegsFor($this->hydrated($model), 'peer');
 
-        self::assertNotSame(
-            [],
-            $after,
-            'tf_dialogs.peer_id was renamed away and the leg scan still reports every leg present. It is '
-            .'therefore not reading the live schema, and test_every_horizontal_relation_constrains_'
-            .'columns_that_exist is decoration.',
-        );
+            self::assertNotSame(
+                [],
+                $after,
+                'tf_dialogs.peer_id was renamed away and the leg scan still reports every leg present. It is '
+                .'therefore not reading the live schema, and test_every_horizontal_relation_constrains_'
+                .'columns_that_exist is decoration.',
+            );
+        } finally {
+            Schema::table('tf_dialogs', function ($table): void {
+                $table->renameColumn('peer_id_renamed', 'peer_id');
+            });
+        }
     }
 
     // =======================================================================

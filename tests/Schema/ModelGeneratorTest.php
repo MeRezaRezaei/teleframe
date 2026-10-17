@@ -315,7 +315,6 @@ final class ModelGeneratorTest extends TestCase
     {
         $shape = self::shippedShape();
         $files = self::shippedFiles();
-        $relations = self::relationsIn($files);
 
         // Count the constraints whose BOTH endpoints are mirror tables: those
         // are the ones this lane can express, and every one must appear as a
@@ -334,11 +333,107 @@ final class ModelGeneratorTest extends TestCase
 
         self::assertGreaterThan(0, $inLayer, 'no in-layer foreign keys to assert on');
 
-        $emitted = array_sum(array_map('count', $relations));
+        // A relation appears for one of exactly TWO reasons and says which, in
+        // its own docblock: `Declared foreign key` for an edge the engine
+        // constrains, `HORIZONTAL` for an entity-to-entity edge no constraint
+        // can express (`HorizontalEntityRelations`). The partition below is read
+        // off that marker, so it tracks the generator instead of restating a
+        // count.
+        //
+        // WHY THE PARTITION IS HERE AT ALL. This assertion used to compare
+        // `$inLayer * 2` against EVERY `hasMany`/`hasOne`/`belongsTo` the models
+        // emit. That was sound while every relation was FK-derived, and it
+        // stopped being sound when the horizontal half landed (9c628c95,
+        // 2026-10-14) — the two mechanisms share ONE relation shape, so the
+        // matcher could not tell them apart. Measured: 660 emitted against 406
+        // constraint-derived, the 254 surplus being the deliberate horizontal
+        // edges (and 87 further `entityPeer()` forwards this matcher never
+        // counted at all). An assertion that had outlived its ability to
+        // distinguish "a relation was fabricated" from "a second mechanism
+        // added its own" is worse than no assertion: it cries wolf at a
+        // shipped feature, and the habit of ignoring it is what would let a
+        // real fabrication through.
+        //
+        // The anti-fabrication property is kept WHOLE, on the half it was ever
+        // about: EXACTLY one inverse and one forward relation per declared
+        // constraint, no more and no fewer. A relation invented from a name
+        // prefix is constraint-shaped — it names a declared parent — so it
+        // lands in this half and still turns the gate red.
+        $fromConstraint = 0;
+        $horizontal = 0;
+        $unmarked = [];
+
+        foreach ($files as $name => $content) {
+            $doc = '';
+            $inDocBlock = false;
+
+            foreach (explode("\n", $content) as $line) {
+                $trimmed = ltrim($line);
+
+                if (str_starts_with($trimmed, '/**')) {
+                    $doc = '';
+                    $inDocBlock = true;
+                }
+
+                // The docblock accumulates across every line of it and is NOT
+                // cleared by the lines that follow, because the `public
+                // function` and the `{` sit between the docblock and the
+                // `return` that carries the relation.
+                if ($inDocBlock) {
+                    $doc .= ' '.$trimmed;
+
+                    if (str_contains($trimmed, '*/')) {
+                        $inDocBlock = false;
+                    }
+
+                    continue;
+                }
+
+                // The same three shapes `relationsIn()` matches, so the
+                // population is identical and only the attribution differs.
+                $isRelation = str_starts_with($trimmed, 'return $this->hasMany(')
+                    || str_starts_with($trimmed, 'return $this->hasOne(')
+                    || str_starts_with($trimmed, 'return $this->belongsTo(');
+
+                if (! $isRelation) {
+                    continue;
+                }
+
+                if (str_contains($doc, 'HORIZONTAL')) {
+                    $horizontal++;
+                } elseif (str_contains($doc, 'Declared foreign key')) {
+                    $fromConstraint++;
+                } else {
+                    $unmarked[] = $name.': '.trim($doc);
+                }
+
+                $doc = '';
+            }
+        }
+
+        // A relation that declares NEITHER mechanism is named, never folded
+        // into a half — otherwise the partition could be satisfied by deleting
+        // the marker rather than by fixing the relation.
+        self::assertSame(
+            [],
+            $unmarked,
+            "relation(s) declaring neither mechanism:\n".implode("\n", $unmarked),
+        );
+
         self::assertSame(
             $inLayer * 2,
-            $emitted,
-            "expected {$inLayer} in-layer constraints to yield {$inLayer} inverse and {$inLayer} forward relations, got {$emitted}",
+            $fromConstraint,
+            "expected {$inLayer} in-layer constraints to yield {$inLayer} inverse and {$inLayer} forward relations, got {$fromConstraint} constraint-derived relations",
+        );
+
+        // And the second mechanism is asserted PRESENT, so the partition above
+        // cannot pass by the horizontal half quietly disappearing — that would
+        // leave the constraint half exact while deleting 254 accessors a host
+        // is entitled to call. Its own coverage is `HorizontalEntityRelationsTest`.
+        self::assertGreaterThan(
+            0,
+            $horizontal,
+            'no HORIZONTAL relations emitted — the entity-to-entity half is gone, and the partition above would still pass',
         );
     }
 
