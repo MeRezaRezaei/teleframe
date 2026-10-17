@@ -739,31 +739,70 @@ throws `PassportLoginException`; logging never swallows.
 ### 4.5 `TelegramApp` — the declarative app framework
 
 ```php
+use MeRezaRezaei\Teleframe\App\AppCall;
+use MeRezaRezaei\Teleframe\App\AppMode;
+use MeRezaRezaei\Teleframe\App\AppTrigger;
+use MeRezaRezaei\Teleframe\Laravel\Facades\TelegramApp;
+
+// One call: declare the app AND install its triggers onto the shared
+// pipeline (AppResponder, tag `app:echo-bot`). No install() call needed —
+// the provider installs every declared app at boot in every process.
+TelegramApp::define('echo-bot', AppMode::Bot, [
+    AppTrigger::on('/start', \App\Telegram\EchoHandler::class),
+], [
+    AppCall::every('status-ping', 3600, 'messages.sendMessage', ['peer' => '@ops', 'message' => 'alive']),
+]);
+```
+
+The same program as data — the form a registry or a config row maps onto
+(`teleframe.app.apps` rows go through this exact mapper):
+
+```php
 use MeRezaRezaei\Teleframe\App\AppDefinition;
 use MeRezaRezaei\Teleframe\App\AppMode;
+use MeRezaRezaei\Teleframe\App\AppTrigger;
 use MeRezaRezaei\Teleframe\Laravel\Facades\TelegramApp;
 
 TelegramApp::register(
-    AppDefinition::define('echo-bot', AppMode::Bot, triggers: [
-        ['match' => '/start', 'handler' => \App\Telegram\EchoHandler::class],
+    AppDefinition::define('inline-bot', AppMode::User, triggers: [
+        AppTrigger::on('updateNewMessage', \App\Telegram\ReplyBot::class),
     ])
 );
 ```
 
-Verified methods on the resolved `AppRuntime`: `register(AppDefinition): string`,
-`runCall(string $app, string $call): mixed`, `apps(): array`,
-`installCalls(): array`, `registry(): AppRegistry`, `responder(): AppResponder`,
-`schedules(): SchedulePublisher`. `AppMode` is a backed enum with cases `Bot`
-and `User`.
+A trigger row is an **`AppTrigger`**, never a plain array —
+`AppDefinition::define()` refuses anything else at declare time with
+`InvalidArgumentException`, naming the offending index. Build them with
+`AppTrigger::on($match, $handler, priority: 0, onOwn: false)`; `$match` is the
+shipped zero-regex matcher grammar (exact `Foo`, prefix `Foo*`, catch-all `*`,
+one `%s` token), and `$handler` is a closure, a PSR-11 invokable string, or
+`[Class::class, 'method']`.
 
-> **Two corrections worth knowing.** The `TelegramApp` facade's docblock lists
-> `define()`, `list()` and `calls()`. **None of the three exist on
-> `AppRuntime`** (there is no `__call` to forward them). The real API is
-> `AppDefinition::define()` as a static on the definition class,
-> `AppRuntime::apps()` (not `list()`) and `AppRuntime::installCalls()`
-> (not `calls()`). The same docblock also lists
-> `service(): AppRuntime` — **that one is missing from `AppRuntime` too**, so
-> `TelegramApp::service()` fatals. The sample above uses the working form.
+Verified methods on the resolved `AppRuntime` — the facade's whole advertised
+surface, every one of them a real method:
+
+| Method | What it does |
+| :--- | :--- |
+| `define(string $name, AppMode $mode, array $triggers = [], array $calls = []): string` | declare + install triggers in one call |
+| `register(AppDefinition $app): string` | the same, from a definition object |
+| `apps(): array` / `list(): array` | the registry rows (a **view**, name/mode/counts) |
+| `resolve(string $name): AppDefinition` | the registry **lookup** |
+| `calls(): array` | the `installSpec` preview, per scheduled call |
+| `installCalls(): array` | hand that preview to the schedule seam |
+| `runCall(string $app, string $call): mixed` | invoke one scheduled call now (offline probe) |
+| `read(int\|string\|array $peer, int $limit = 50, ?AppMode $mode = null, int $offsetId = 0): array` | read a conversation — **the first argument is the peer**, not the account id |
+| `answer(int $accountId, int\|string\|array $peer, string $text, ?AppMode $mode = null, array $options = []): array` | send a reply through the same transport |
+| `transport(?AppMode $mode = null): mixed` | the raw resolved scope, for the catalog surface |
+| `registry(): AppRegistry` · `responder(): AppResponder` · `schedules(): SchedulePublisher` | the three seams |
+
+`AppMode` is a backed enum with cases `Bot` and `User`. A call whose catalog
+method does not match the app's own mode refuses loud by name
+(`messages.sendMessage` is MTProto, not a Bot-API method).
+
+> **One correction still worth knowing.** The `TelegramApp` facade's docblock
+> lists `service(): AppRuntime` — **that one does not exist on `AppRuntime`**
+> (there is no `__call` to forward it), so `TelegramApp::service()` fatals.
+> Every other method above is real; the sample uses only working calls.
 
 **With nothing configured** (`teleframe.app.apps` is `[]`, the default):
 the runtime resolves, `apps()` returns `[]`, and the provider's default

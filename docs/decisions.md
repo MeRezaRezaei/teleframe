@@ -523,3 +523,52 @@ The mirror decision matters as much: a failing **sink** is logged and swallowed,
 Rethrowing would skip step 3 and turn a full disk into *"no alert at all"* — strictly worse than
 what this fix prevents. The existing loudness contract is kept: a failing **enqueue** still logs and
 rethrows, so the operator loses the retry, never the evidence.
+
+## D-046 — the package schedule default stays OFF, and the reason is stronger than double-fire
+
+**What was decided.** `teleframe.store.backup.schedule.package_schedule.enabled` keeps its shipped
+default of **`false`**. D-045.5 recorded the double-fire reason; this entry records that F13-1 left
+the *default posture* undecided on purpose, and that the question is now closed.
+
+**Why the double-fire reason alone was not enough to settle it.** D-045.5 argues from a host that
+*has* configured a trigger: a crontab line is invisible to the Laravel scheduler, so the package
+cannot prove a default-on trigger would not collide. That reason is real and stands. But it leaves
+the common case — the stock install — decided by judgement rather than by fact, which is what let the
+open question sit.
+
+**The decisive fact, measured.** A stock install ships `database.driver = ''`
+(`src/Laravel/config/store-backup.php:306`), so `StoreBackupServiceProvider::registerDumper()`
+(`:140-164`) binds a dumper that **throws at `dump()` time, naming the key**. Therefore, on an
+unconfigured host, arming the package trigger does not start any backup. And because F13-1 made the
+trigger *the evidence the watchdog waits for*, arming it also arms the `backup` no-show expectation.
+The combination is a heartbeat that **structurally cannot arrive**.
+
+**The direction of the risk, stated precisely because it is easy to get backwards.** Default-on does
+**not** fill a host's disk. The refusal happens before a byte is spooled — the gate asserts zero
+`tfbk-*` files exist afterwards. The real cost of default-on is a permanently red scheduled job plus a
+guaranteed false `backup.missing`, shipped **by the package's own default** to every host that
+installed it. That is worse than silence, and it is why this is a decision rather than a preference.
+
+**Falsified, not asserted.** Giving `database.driver` a real default of `'mysql'` turns the gate red
+on two tests and — the detail that makes the argument concrete — the dumper actually forks
+`mysqldump` and returns `1045 Access denied … 'codeh'@'localhost'`, i.e. a default-on trigger on a
+stock host reaches for the *live* database. Restored byte-identical afterwards.
+Gate: `tests/Store/Backup/StockInstallDumpTriggerDefaultPostureTest.php`.
+
+**What the operator's words actually ask for.** The verbatim for this module
+(`.brain/verbatim/2026-09-24-notification-logger-backup-and-bot-framework.md:49-51`) says *"the
+default behaviour is it will be installed in a laravel so it can simply dump the laravel database and
+make a backup from it in schedules"*. Read as written, the modal is **"can"** — a capability the
+package must provide once installed, not an unconditional armed schedule it must impose on every
+host. Those readings differ, and the repo does not settle which was meant: the earlier
+"dump disabled" instruction cited by the prior lane is **not** operator text — it appears in
+`.brain/verbatim/2026-09-27-notes.md:1885` inside an agent **dispatch prompt** addressed to a
+subagent, not in any operator utterance. So no operator instruction exists that overrides OFF, and
+none requires ON. Under "the operator's own words outrank any doc," the honest reading is that the
+verbatim asks for the capability, which is exactly what ships.
+
+**The one question that would flip this.** If the operator confirms they meant *"a default install
+arms the dump and the no-show alarm with it"* — an unconditional daily dump on install — then this
+decision is wrong and `package_schedule.enabled` should ship `true`. That is a disk- and
+ops-consequence choice for the host, which is why it is recorded here rather than inferred from the
+word "default" in a capability sentence.

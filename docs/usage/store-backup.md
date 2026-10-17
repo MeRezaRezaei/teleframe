@@ -212,6 +212,51 @@ The store-backup orchestrator dumps the host DB, `sealed`-puts the dump into
 the backup bucket, writes a run ledger, and heartbeats the notify watchdog
 (the `backup` heartbeat; a missed run alerts on `backup.missing`).
 
+**Nothing fires the dump until you say so, and the watchdog waits for the same
+declaration.** Both triggers ship `false`, because a crontab is invisible to
+the package and it will not guess which one you run:
+
+| Declare | Trigger that runs | `backup` no-show alert |
+| --- | --- | --- |
+| `schedule.package_schedule.enabled=true` | the package registers `teleframe:tstore backup` on Laravel's scheduler (`dailyAt` → `withoutOverlapping()` → `onOneServer()`) — run `php artisan schedule:run` and **delete your cron line in the same change** | armed |
+| `schedule.external_trigger=true` | whatever you already run — cron, systemd, `teleframe:tstore schedule --install` (Temporal), a person | armed |
+| neither (the shipped default) | nothing | **not armed** — no false `backup.missing` |
+
+### The default is OFF by decision, not by omission
+
+`schedule.package_schedule.enabled` ships **`false`** and that is the deliberate
+posture, argued and gated — not an unfinished setting. Two independent reasons,
+and the first one is the stronger:
+
+**1. On a stock install, an armed trigger cannot dump, so arming it only buys a
+false alarm.** `database.driver` ships `''`, so the provider binds a dumper that
+throws at `dump()` time, naming the key. Turning the trigger on therefore does
+not start backing anything up — and because the trigger *is* the evidence the
+watchdog waits for, it also arms the `backup` no-show expectation. The result is
+a heartbeat that structurally cannot arrive: a guaranteed `backup.missing` on
+every host that merely installed the package. Note the direction of the risk —
+it is **not** that default-on fills your disk. On an unconfigured host the dump
+is refused before a byte is written. The cost of default-on is a permanently red
+job plus an alarm about a backup that never could have run. Gated by
+`tests/Store/Backup/StockInstallDumpTriggerDefaultPostureTest.php`.
+
+**2. The two triggers cannot see each other.** The posture you may already have
+is a hand-written crontab line; cron is invisible to the Laravel scheduler; and
+no config key can report it, so the package cannot prove a default-on trigger
+would not double-fire against it. Recorded in
+[decisions.md D-045.5](../decisions.md) and in
+[host-install.md](host-install.md).
+
+So: **the dump is a capability you declare, not a behaviour you inherit.** The
+verbatim for this module asks that a Laravel install *"can simply dump the
+laravel database and make a backup from it in schedules"* — and it can, the
+moment you declare the trigger, with the watchdog watching it from that same
+declaration. What the package declines to do is decide for you.
+
+`php artisan teleframe:tstore schedule` prints which of these is true. See
+[integration.md §2.3](integration.md) for the full key table and
+[host-install.md](host-install.md) for the double-fire ruling.
+
 ```bash
 php artisan teleframe:tstore backup          # one run, then show the report
 php artisan teleframe:tstore backup --prune=30   # keep newest 30 runs
@@ -271,7 +316,11 @@ unconfigured → constructible, throws loud on first dump),
 row; `targets` = wave-2 multi-destination rows, non-owned peers require
 `mode=sealed`), `schedule.{enabled,interval_seconds,publisher,dsn,watchdog_expect_multiplier}`
 (daily default, one-line cron posture:
-`0 0 * * * cd $APP && php artisan teleframe:tstore backup`), `spool_dir`,
+`0 0 * * * cd $APP && php artisan teleframe:tstore backup`),
+`schedule.package_schedule.{enabled,daily_at}` (the dump on **Laravel's own
+scheduler**; `enabled` defaults false — see the table above) and
+`schedule.external_trigger` (declare a cron/Temporal/manual trigger, which is
+what arms the no-show watchdog; defaults false), `spool_dir`,
 `queue` (`sync` default | `amqp`).
 
 ---

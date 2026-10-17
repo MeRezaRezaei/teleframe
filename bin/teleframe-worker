@@ -489,7 +489,16 @@ foreach (explode(',', (string) ($options['buckets'] ?? '')) as $bucket) {
     }
 }
 
-$worker = new TemporalWorker($taskQueue, $pairs, resolver: $resolver, defaultBuckets: $buckets);
+// A name the wire cannot represent is an OPERATOR ERROR, not a crash. The
+// refusal message carries the rename suggestion, so it must reach the terminal
+// intact: an uncaught InvalidArgumentException buries that message under a
+// stack trace, which is how a one-line fix ends up looking like a deep bug.
+try {
+    $worker = new TemporalWorker($taskQueue, $pairs, resolver: $resolver, defaultBuckets: $buckets);
+} catch (\InvalidArgumentException $e) {
+    fwrite(STDERR, "Teleframe worker refused to start: ".$e->getMessage()."\n");
+    exit(2);
+}
 
 if (isset($options['describe'])) {
     echo $worker->describe(), "\n\n";

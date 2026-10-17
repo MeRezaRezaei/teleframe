@@ -1,9 +1,145 @@
-# Usage — APP FRAMEWORK: the handler substrate and the compose facade
+# Usage — APP FRAMEWORK: the declarative apps and the handler substrate
 
-> **Release area 4 of 5.** The programmatic surface of the handler substrate —
-> subscribe, route, filter, run pipeline fixtures. The in-depth operational
-> guide (webhooks, bus intake, hydration, stages) stays in
-> [handlers.md](../handlers.md); this page is the verified API reference.
+> **Release area 4 of 5.** Two halves of one capability. **§0** is the
+> declarative app framework — a bot or user app declared as data, answering
+> updates and running scheduled Telegram calls, behind the `TelegramApp`
+> facade. **§1–§8** are the handler substrate it registers onto —
+> `HandlerRegistry` / `HandlerMatcher` / `Pipeline` / `UpdateDispatcher`.
+> The in-depth operational guide (webhooks, bus intake, hydration, stages)
+> stays in [handlers.md](../handlers.md); this page is the verified API
+> reference.
+
+---
+
+## 0. THE DECLARATIVE APP FRAMEWORK — `TelegramApp`
+
+One facade declares a bot or user app: triggers that answer updates, scheduled
+calls that run on a cadence, and the read/answer pair for "connect my AI to my
+Telegram messages". It composes the substrate below — it does not replace it.
+
+```php
+use MeRezaRezaei\Teleframe\App\AppCall;
+use MeRezaRezaei\Teleframe\App\AppMode;
+use MeRezaRezaei\Teleframe\App\AppTrigger;
+use MeRezaRezaei\Teleframe\Handler\Update;
+use MeRezaRezaei\Teleframe\Laravel\Facades\TelegramApp;
+
+// An app that answers every new message, plus a scheduled ping.
+TelegramApp::define('assistant', AppMode::User, [
+    AppTrigger::on('updateNewMessage', function (Update $u): void {
+        $peer = $u->array['message']['peer_id'] ?? null;
+        if ($peer === null) {
+            return;
+        }
+
+        // read the conversation (read() takes the PEER first)…
+        $recent = TelegramApp::read($peer, 20);
+        // …and answer it through the same account.
+        TelegramApp::answer($u->accountId, $peer, 'you said: '.count($recent));
+    }),
+], [
+    AppCall::every('status-ping', 3600, 'messages.sendMessage', ['peer' => '@ops', 'message' => 'alive']),
+]);
+
+TelegramApp::list();                              // registry rows (a view)
+TelegramApp::calls();                             // installSpec preview
+TelegramApp::installCalls();                      // arm them on the schedule seam
+TelegramApp::runCall('assistant', 'status-ping'); // one call now, offline probe
+```
+
+The runnable version of the owner's sentence —
+*"connect my ai to read my telegram messages and answer them"* — is
+[`examples/ai-read-and-reply.php`](../../examples/ai-read-and-reply.php);
+`php examples/ai-read-and-reply.php --offline` runs it with no credentials, no
+network and no session.
+
+### 0.1 Declaring an app from config
+
+A published `config/teleframe/app.php` maps each `teleframe.app.apps` row 1:1
+onto `AppDefinition::define()`, so an app can ship with the host instead of in
+code. Same data rows, same refusals.
+
+```php
+'teleframe.app.apps' => [
+    [
+        'name' => 'echo-bot',
+        'mode' => 'bot',                    // bot|user
+        'triggers' => [
+            ['match' => '/start', 'handler' => \App\Telegram\EchoBotHandler::class, 'priority' => 0, 'on_own' => false],
+        ],
+        'calls' => [
+            ['name' => 'status-ping', 'interval_seconds' => 3600, 'method' => 'messages.sendMessage', 'params' => ['peer' => '@ops', 'message' => 'alive']],
+        ],
+    ],
+],
+```
+
+Seams a host may rebind: `teleframe.app.transport` (a
+`callable(AppMode): mixed` — vault/DC rules per app farm, fakes for tests),
+`teleframe.app.schedules` (`null` = the shipped no-op driver, `temporal` = the
+SDK-backed one), `teleframe.app.schedules_dsn`,
+`teleframe.app.schedules_task_queue`.
+
+### 0.2 Triggers, and the one refusal you will meet
+
+A trigger row is an `AppTrigger` (a plain array is **refused** at declare time,
+naming the index) and its `$match` is the shipped matcher grammar of §3: exact
+`Foo`, prefix `Foo*`, catch-all `*`, or one `%s` token. `$handler` is a
+closure, a PSR-11 invokable string, or `[Class::class, 'method']`.
+
+**Registration installs each trigger on the shared hot table at boot, in EVERY
+process that consumes updates** — the daemon included. You do not call
+`install()`; declaring the app is the whole wiring step.
+
+Dispatch is first-match-wins, so an **unreachable trigger is refused, loudly
+and by name**, rather than installed and never run:
+
+| Situation | What happens |
+| :--- | :--- |
+| Another owner's row precedes this trigger and matches **everything** it would match — a host `onMessage()` catch-all `'*'`, a `prefix*`, or any higher-priority superset row | **Refused.** `InvalidArgumentException` naming the app, the trigger, the blocking match and its owner. Nothing is registered (no half-installed app). |
+| A **different priority** | Allowed — priority is the documented disambiguation lever, and the higher-priority row wins. Note the consequence: an app installed at priority 0 stops being reached once a higher-priority superset lands. That is the host's stated choice, so it is allowed, not refused. |
+| **Disjoint** patterns | Allowed — two independent rows. |
+| **Within one app** (`'*'` plus an exact match in the same app) | Allowed by decision: one app's own two rows are one program. The narrower one stays dead; give them different priorities to run both. |
+
+At boot a refused app is **reported, not fatal**: the refusal is recorded,
+`teleframe:app list` prints it in the `status` column and exits non-zero, and
+the apps that *can* run still run. One bad row in a config file cannot take
+down a process.
+
+### 0.3 Scheduled calls and the worker requirement
+
+`calls()` previews the `installSpec`; `installCalls()` arms it on the schedule
+seam. With the shipped default (`teleframe.app.schedules` = `null`) the seam
+reports `skipped (null schedule driver)` and arms nothing — `teleframe:app
+calls --install` exits non-zero rather than reporting a successful probe.
+
+**With `temporal`, a worker process must actually be running.** Registering a
+schedule does not start a worker: a schedule that is armed with no worker
+polling its task queue executes **nothing, forever, with no error**, while
+`teleframe:tstore schedules` still reads healthy. The worker ships in the dist
+tarball as `vendor/merezarezaei/teleframe/bin/teleframe-worker` (see
+[integration.md](integration.md) §6.6) and serves the app-call family for the
+`--app=…`/`--call=…` pairs it was started with. `teleframe:tstore schedules`
+prints, for that family, *"served ONLY IF you started the worker with
+--app=… --call=…; this process cannot verify a worker is running"* — because
+the status line dials nothing and cannot know.
+
+### 0.4 The CLI
+
+`php artisan teleframe:app register|list|calls|run`
+(`--install` probe-installs the schedules, `--app=`/`--call=` pick the call,
+`--raw` prints a whole result). `teleframe:app list` is the fastest way to see
+whether an app is actually on the pipeline.
+
+### 0.5 Surface reference
+
+`define` · `register` · `apps`/`list` · `resolve` · `calls` ·
+`installCalls` · `runCall` · `read` · `answer` · `transport` · `registry` ·
+`responder` · `schedules` — all real methods on `AppRuntime`, each listed with
+its signature in [integration.md](integration.md) §4.5. `read()` refuses loud
+on the bot transport (the Bot API has no history read); `answer()` records the
+send in the echo-elimination registry so a reply cannot re-enter the pipeline
+as a loop.
 
 ---
 
@@ -176,7 +312,9 @@ $dedup = new ReplayDedup($cache, $matcher);      // KEY 'teleframe.handler.seen'
 
 - Full subscription walkthrough (webhook route macro, bus intake, hydration,
   stage-state, `FakeDispatcher`): [handlers.md](../handlers.md).
-- Where the updates come from: [ingest.md](../ingest.md) · [bus.md](../bus.md).
+- The `TelegramApp` facade, its full signature table and the
+  `teleframe.app.*` config rows: [integration.md](integration.md) §4.5.
+- Where the updates come from: [ingest.md](ingest.md) · [bus.md](bus.md).
 - The compose facade's store/backup/passport hands: [store-backup.md](store-backup.md) ·
   [passport.md](passport.md).
 

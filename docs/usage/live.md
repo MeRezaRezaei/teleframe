@@ -71,6 +71,9 @@ runs on every `composer verify` and fails if:
   explaining the ban is not a violation of it);
 - any live test reads the environment outside the trait;
 - any file importing the gate forgets `requireLiveStep()`;
+- a registered step has no test that declares it, or a test declares a step the
+  registry has never heard of;
+- a declared step's method surface names anything the two allowlists do not;
 - the force flag does not arm the lane with every other live variable unset.
 
 ## 4. Running it
@@ -89,6 +92,12 @@ TELEFRAME_LIVE_TESTS=1 TELEFRAME_LIVE_STEPS=loopback_dial \
 # A real read against the funded account's DC.
 TELEFRAME_LIVE_TESTS=1 TELEFRAME_LIVE_STEPS=wire_read,dc_dial \
   vendor/bin/phpunit tests/Live
+
+# The backup vault's round trip against a real channel. Writes: it creates
+# ONE dated channel per day (teleframe-smoke-YYYY-MM-DD) on first run of
+# that day and posts a 1 KB chunk plus a manifest into it.
+TELEFRAME_LIVE_TESTS=1 TELEFRAME_LIVE_STEPS=backup_vault \
+  vendor/bin/phpunit tests/Live
 ```
 
 The gate **never reads `.env`**. Every value comes from the process environment,
@@ -105,6 +114,7 @@ so what the gate asserts on is provably what you exported.
 | `TELEGRAM_USER_SESSION` | `wire_read`, `dc_dial`, `auth_export_login_token` | the funded account. **Must carry a 256-byte auth key** — a placeholder is refused by name, before any socket |
 | `TELEGRAM_BOT_TOKEN` | `auth_import_bot_authorization` | `@BotFather` |
 | `TELEFRAME_LIVE_DC_ID` | all of the above | optional, defaults to `2` |
+| `TELEFRAME_LIVE_VAULT_SET` | `backup_vault` | optional, defaults to `teleframe-smoke-<today's UTC date>` |
 
 ### For the login flow, step by step
 
@@ -157,6 +167,7 @@ a session or a decrypted value.
 | `auth_export_login_token` / `auth_import_login_token` | a login token minted on one device is accepted by a **second, different** session. The transfer is real. |
 | `auth_import_bot_authorization` | a bot token is accepted by a real DC and comes back as `auth.authorization` whose account reports `bot: true`. **This is the first live evidence for the bot-over-MTProto path in this repository** — `VaultMtprotoAnswerer` answers every `auth.*` in memory, so nothing offline can stand in for it. |
 | `passport_decrypt` | a **real captured** `message.passport_data.credentials` decrypts through the shipped decryptor: the envelope decrypts, the SHA-256 over the *padded* plaintext matched, and the independent `PassportCredentialsVerifier` agrees. A one-bit tamper is refused. |
+| `backup_vault` | `TelegramVault::forScope()` posts a real chunk to a real channel and reads the **same bytes back** through `upload.getFile`, then posts a manifest and proves the manifest is the one a fresh read returns. Every other proof of this vault in the tree is an injected fake answerer, and a fake cannot answer whether Telegram accepts a chunk upload this package built. **It writes:** one dated channel per day, holding that day's smoke artifacts. |
 | (ungated) | the 23 layer-gap methods are refused **before any I/O**, by name, naming both layers — and `InvalidArgumentException` vs `RuntimeException` is what proves it was pre-I/O rather than a failed dial. |
 
 ## 7. What the gate does NOT prove
@@ -173,7 +184,10 @@ Being explicit is the point of this section.
   This step stops at the decryptor on purpose.
 - **It does not prove the nested §4 routines.** `decryptDataCredentials()` /
   `decryptFileCredentials()` take raw bytes inside a `values:Vector<SecureValue>`
-  and nothing in `src/` invokes them; `SecureValueTraversal` only counts them.
+  and the gate stops above them: `src/` DOES reach them (via the envelopes'
+  `decryptWith()`, which `PassportDocumentResolver.php:191,330` calls), so this
+  bullet is about the LANE, not about dead code; `SecureValueTraversal` only
+  counts them.
 - **It does not prove `help.getFile` document download.** There is no
   implementation at all.
 - **It does not prove that Passport credentials can be *acquired*.** They cannot:
@@ -190,6 +204,12 @@ Being explicit is the point of this section.
 - **It does not prove 2FA.** `auth.signIn` on a 2FA account returns
   `auth.authorization` with `setup_password_required`; the SRP proof path is not
   exercised here.
+- **It does not prove the whole backup driver.** `backup_vault` proves the
+  round trip of ONE 1 KB chunk and ONE manifest through a real channel, and
+  nothing else about the driver. The `upload.saveBigFilePart` path (a chunk over
+  10 MB), the prune GC, `Restorer`, and `Verifier` stay local-only: their
+  methods are declared on the carve-out where the step needs them, but a
+  declared permission is not an exercised one.
 - **It does not prove anything about your host app.** It exercises the package's
   engine only.
 
@@ -203,15 +223,45 @@ A live test may dial a method only if it is on **one of two lists**:
    (`auth.getPassword`, `account.getPassword`, which read and cannot begin a
    flow). The warm lane's fence.
 2. `RunsLiveTelegram::liveFlowMethods()` (`tests/Concerns/RunsLiveTelegram.php`)
-   — exactly **five** methods, each with a reason and a risk class
-   (`quota` / `human` / `authorization`).
+   — exactly **fourteen** methods, each with a reason and a risk class
+   (`quota` / `human` / `authorization`): the five the operator named, plus the
+   nine the `backup_vault` step dials.
+
+A **named step may also declare a method surface**, in
+`RunsLiveTelegram::liveStepMethods()`, and `requireLiveStep()` refuses the step
+while any method in that surface sits on neither list. `backup_vault` is the one
+such step today. It exists so that "declared" means "declared **and**
+permitted": the surface belongs to the registry rather than to the test, so a
+test cannot widen the live lane by editing itself. A step with no declared
+surface is gated on its declaration alone, which is the right shape for the
+read-only and auth steps.
 
 The two lists are proven **disjoint** by
 `LiveGateContractTest::the_live_flow_carve_out_is_a_carve_out_and_not_a_widening()`,
 which also pins that every entry carries a reason, that the account-destroying
 methods (`account.deleteAccount`, `auth.resetAuthorizations`, `auth.logOut`) are
-absent from both, and that the carve-out is still five. `LiveAuthFlowTest`
-separately asserts the whole `auth.*` namespace resolves to exactly those five.
+absent from both, and that the carve-out is still fourteen.
+`LiveGateContractTest::every_declared_step_surface_is_permitted_and_keeps_the_warm_fence_closed()`
+pins the same for every declared surface, including that none of it leaked into
+`LiveEndpointPolicy`. `LiveAuthFlowTest` separately asserts the carve-out's
+**auth subset** resolves to exactly the five the operator named.
+
+`LiveEndpointPolicy::LIVE_SAFE` — the WARM lane's fence — is **not** widened by
+any of the nine. All nine are denied by it, which is the point: they are safe for
+this lane only because `backup_vault` addresses a dated channel it owns, and the
+warm lane re-runs blind against no such thing.
+
+### A registered step is also a REACHABLE one
+
+Two checks keep the registry from drifting into a list of names, both in
+`LiveGateContractTest` and both machine-checked:
+
+- `every_registered_step_is_reachable_from_a_test_that_declares_it()` — every
+  step in `liveKnownSteps()` is declared with `requireLiveStep()` by a real test,
+  and every step a test declares is known. A step with no test is a name an
+  operator can put in `TELEFRAME_LIVE_STEPS` and get a green no-op from.
+- `every_step_the_lane_defines_is_a_step_a_test_can_declare()` — the
+  hand-maintained list of steps a test uses, pinned against the registry.
 
 So a test added tomorrow cannot quietly dial `messages.sendMessage` by forgetting
 to ask: `assertLivePolicyAllows()` refuses it by name and by reason.

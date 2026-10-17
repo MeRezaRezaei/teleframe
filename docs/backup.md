@@ -4,12 +4,12 @@
 > are unchanged and move with the data.
 ><br>
 
-# Backup — Encrypted Telegram-Channel Vault
+# Backup — Encrypted Telegram Channel/Group Vault
 
 The Phase 4 surface: configured local sets → content-addressed chunks →
-Argon2id + secretstream encryption → a private Telegram channel per set
-via a dedicated session — manifest-first restore, no server-side index,
-and a staleness verifier. `php teleframe:backup <action>` drives
+Argon2id + secretstream encryption → a private Telegram **channel or
+group** per set via a dedicated session — manifest-first restore, no
+server-side index, and a staleness verifier. `php teleframe:backup <action>` drives
 everything; the shipped `driver` default is `telegram`, so a default install
 either performs a real channel backup (once `account` is set) or refuses
 loudly — it never stores nothing and prints green.
@@ -27,12 +27,44 @@ loudly — it never stores nothing and prints green.
 
 ## How it works
 
-- **One channel per set.** Each backup set gets its own private broadcast
-  channel, titled `teleproto-backup:<setId>` (find-or-create on first
-  run — no manual provisioning step, though pre-creating the channel with
-  that exact title works too). Chunks are force-file documents *named by
-  their hash* (caption too); manifests are text messages carrying
-  `TBMANIFEST1:` + base64 JSON; the latest manifest wins.
+- **One channel OR group per set.** Each backup set gets its own private
+  destination, titled `teleproto-backup:<setId>` (find-or-create on first
+  run — no manual provisioning step, though pre-creating a peer with that
+  exact title works too). The destination **kind** is configurable:
+  `'channel'` (a private broadcast channel — the default, and
+  byte-identical to the historical behaviour) or `'group'`. A group is
+  created as a **supergroup** (`channels.createChannel` with
+  `megagroup: true`), which is the group kind Telegram still supports and
+  the only one you can add other people to — which is the point, if the
+  reason you wanted a group is *"channels and groups have the ability that
+  you can add someone into them for backup"*. An **existing** legacy basic
+  group is usable too; it dials as `inputPeerChat` rather than
+  `inputPeerChannel`, and the vault resolves that from the dialog row.
+  Chunks are force-file documents *named by their hash*; manifests are text
+  messages carrying `TBMANIFEST1:` + base64 of an AEAD-sealed blob; the
+  latest manifest wins.
+- **Resolve by id or by title.** A set can also name an explicit
+  `peer_id`, which is resolved from the dialog list in preference to the
+  title — so a peer renamed after it was configured stays reachable. An id
+  the account **cannot see** fails loud and mints nothing: a vault pointed
+  at the wrong destination is indistinguishable from a working backup, so
+  the vault refuses rather than quietly archiving somewhere nobody reads.
+  A broadcast channel never adopts a supergroup of the same title, and a
+  group vault never adopts a broadcast channel — a supergroup is a
+  `channel` object on the wire, so the `megagroup` flag is the only thing
+  separating the two and it is what the vault matches on.
+- **The metadata is the message context, sealed.** Every chunk's caption
+  carries the set's own metadata — `{set, generation}` — as an AEAD-sealed,
+  base64-encoded fragment behind a constant marker, using the same key the
+  manifest is sealed under (so one decoder opens both, and a chunk's
+  context can never be read by a different key than the manifest that
+  claims it). Telegram sees a blob whose shape leaks nothing, which is the
+  owner's *"a coding string so telegram cannot see what is inside"*. What it
+  is deliberately **not** is the chunk's plaintext sha256 in the caption: a
+  document labelled with the sha256 of its own plaintext is a
+  chosen-plaintext confirmation oracle for anyone who can list the peer, so
+  that stays out. The fragment is written once per generation, not once per
+  chunk, so every chunk of a run agrees message-for-message.
 - **Content-addressed chunks.** Files are split at `chunk_size` (default
   4 MiB) and keyed by the sha256 of their plaintext. Identical chunks —
   across files or across runs — upload once: a second unchanged run
@@ -49,7 +81,7 @@ loudly — it never stores nothing and prints green.
   `{path, size, chunk list}`, and the unique-chunk index. `restore`
   reads it, derives the key from its salt, fetches/decrypts/reassembles
   every file, and validates all paths (traversal-proof) before writing
-  anything. Nothing is indexed server-side; the channel is dumb storage.
+  anything. Nothing is indexed server-side; the peer is dumb storage.
 
 ## Setup — dedicated session, channel provisioning
 
@@ -63,10 +95,49 @@ starve ingestion.
 2. Register it under `teleframe.daemon.accounts` (the same shared
    registry the daemon/backfill use) — the backup command resolves its
    scope through that entry (`AccountWorker::buildLiveScope`).
-3. Channels are **provisioned automatically on first run**: the vault
-   scans dialogs for `teleproto-backup:<setId>` and creates the private
-   broadcast channel when missing. Pre-creating channels with that exact
-   title is equally fine (the exact-title scan finds it).
+3. Destinations are **provisioned automatically on first run**: the vault
+   scans dialogs for `teleproto-backup:<setId>` of the configured kind and
+   creates the private peer when missing. Pre-creating a peer with that
+   exact title is equally fine (the exact-title scan finds it).
+
+## Per-set keys
+
+Every key below is read from the backup set row
+(`teleframe.backup.sets.<setId>`). **The shipped config does not declare
+`peer_type` / `peer_id` / `premium`** — `sets.default` ships `paths` and
+`excludes` only, and each of the three defaults below is applied where the key
+is read (`TeleframeServiceProvider.php:518,525` for the peer pair,
+`BackupRunner.php:611-613` for `premium`). The ones this page documents beyond
+`paths` / `excludes` / `chunk_size` are:
+
+```php
+'sets' => [
+    'default' => [
+        'paths'    => [base_path('docs')],
+        'excludes' => ['.git', 'node_modules'],
+
+        // 'channel' (default, private broadcast) or 'group' (supergroup).
+        'peer_type' => 'channel',
+
+        // Resolve THIS peer id instead of searching by title. An id the
+        // account cannot see fails loud and mints nothing.
+        'peer_id'   => null,
+
+        // Is the ACCOUNT behind this set a Telegram premium account?
+        // FALSE by default, so the free upload cap applies.
+        'premium'   => false,
+    ],
+],
+```
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `peer_type` | `'channel'` | `'channel'` = private broadcast channel. `'group'` = a supergroup, created as one when missing; an existing legacy basic group is usable and dials as `inputPeerChat`. Anything else is refused at vault construction. |
+| `peer_id` | `null` | Resolve this dialog id instead of by title. Wins over the title, so a renamed peer stays reachable. Never falls back to creating a peer. |
+| `premium` | `false` | Whether the account is premium. Decides which per-document upload cap `chunk_size` is checked against (see *Limits* below). A non-boolean is a config error. |
+
+`premium` is the same signal `teleframe.tstore.premium` uses, and it
+defaults to **false** because the free cap is the ceiling that always works.
 
 ## Configuration
 
@@ -76,8 +147,8 @@ starve ingestion.
     // The accepted set is memory|telegram|s3 (any other value throws at bind
     // time). 'telegram' is the DEFAULT and 'telegram' and 's3' are both
     // DURABLE: each survives the process. 'memory' is the one non-durable
-    // driver — a process-local InMemoryVault, gone when the process exits, so
-    // it requires an explicit TELEFRAME_BACKUP_ALLOW_VOLATILE=1
+    // driver — a process-local InMemoryVault, gone when the process
+    // exits, so it requires an explicit TELEFRAME_BACKUP_ALLOW_VOLATILE=1
     // acknowledgement and still prints a WARNING.
     'driver' => env('TELEFRAME_BACKUP_DRIVER', 'telegram'), // memory|volatile, telegram, s3
     'account' => env('TELEFRAME_BACKUP_ACCOUNT'),         // daemon.accounts account_id (telegram driver)
@@ -86,6 +157,7 @@ starve ingestion.
         'default' => [
             'paths' => [base_path('docs'), base_path('database/seeds')],
             'excludes' => ['.git', 'node_modules'],   // substring match on absolute path
+            // per-set keys — peer_type, peer_id, premium — see "Per-set keys"
         ],
     ],
 ],
@@ -168,7 +240,7 @@ on `missing > 0 || corrupt > 0`.
 ## Pruner semantics — chunk GC
 
 Files deleted (or changed) between runs drop their chunks out of the new
-manifest, but the channel kept them forever — `prune` closes that. The
+manifest, but the peer kept them forever — `prune` closes that. The
 latest manifest's `chunk_hashes` is the keep-set; `prune` walks every
 vault message (the vault lists all via `findMessagesByName('')` — for a
 Telegram vault that is `messages.search` with an empty q, which returns
@@ -208,24 +280,41 @@ If you see that line, treat the next restore as suspect until a fresh full
   process. Rotating the passphrase means rotating the set id — see the
   rotation trap warning above.
 - **No server-side index**: Telegram sees ciphertext blobs, file names
-  (hashes), channel titles, and message timing — nothing else. Do not
-  put secrets in set names/paths.
-- **Channel hygiene**: keep the vault channels private and empty of
-  other traffic — the vault scans by title and exact chunk names.
-- **Confirm-guess leak (low severity)**: chunk names are sha256 of the
-  *plaintext*, so a channel reader holding a byte-exact guess of a
-  chunk's content (a known file at a known version) can confirm or deny
-  it by looking for that hash among the messages — no key needed. Low
-  severity (it needs read access to the private channel plus a precise
-  guess, and learns only "present/absent"), but it is one more reason
-  vault channels must stay private and third-party-free.
+  (hashes), peer titles, and message timing — nothing else. The chunk
+  caption's metadata fragment is sealed, so the set id and generation are
+  not legible on the wire either. Do not put secrets in set names/paths.
+- **Peer hygiene**: keep the vault peers private and empty of other
+  traffic — the vault scans by title (or by the id you pinned) and exact
+  chunk names. A **group** widens the audience to its members: the
+  manifest is AEAD-sealed and chunks are named by ciphertext, so a member
+  cannot forge an index or confirm a plaintext, but they can *delete*
+  messages (which `verify` and `status` will report) and read the traffic
+  volume. The passphrase remains the thing that protects the content.
+- **Confirm-guess leak (closed)**: a document named by the sha256 of its
+  own **plaintext** is a chosen-plaintext confirmation oracle — a peer
+  reader holding a byte-exact guess of a chunk's content could confirm or
+  deny it just by looking for that hash among the messages, no key needed.
+  Chunks are named by the sha256 of their **ciphertext** and the
+  ciphertext → plaintext book lives inside the sealed manifest, so that
+  oracle is closed. What a peer reader can still observe is the document
+  *count* and *size* per run — which is why vault peers must stay private
+  and third-party-free.
 
 ## Limits
 
-- **Chunk size vs upload cap**: premium accounts cap uploads at 4 GB;
-  free at 2 GB. At the 4 MiB default a chunk is ~0.1% of the smallest
-  cap — irrelevant. Uploads go through teleproto's 512 KB
-  `upload.saveFilePart` loop either way.
+- **Chunk size vs upload cap**: a chunk here is uploaded as **one whole
+  document**, so `chunk_size` is capped at Telegram's per-document limit —
+  `2097152000` bytes (1.953125 GiB) on a free account,
+  `4194304000` bytes (3.90625 GiB) on a premium one, read from
+  `Store\ChunkPlanner` rather than restated here. The cap that applies is
+  **the account's**, declared with `premium => true` on the set (see
+  *Per-set keys*); the default is free. That check is at *configuration*
+  time on purpose: a `chunk_size` above the free cap used to validate
+  cleanly and then fail at upload time, after the whole set had been
+  scanned, chunked and encrypted. At the 4 MiB shipped default a chunk is
+  ~0.1% of the smallest cap, so neither cap is reachable in practice.
+  Uploads go through teleframe's 512 KB `upload.saveFilePart` loop either
+  way.
 - **Dedup scope** is per set (salt reuse is the linchpin: same passphrase +
   same salt → same chunk hashes). Different sets don't share chunks.
 - **Garbage collection exists but is manual**: chunks that drop out of
