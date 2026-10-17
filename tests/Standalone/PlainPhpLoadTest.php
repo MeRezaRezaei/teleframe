@@ -70,9 +70,9 @@ use MeRezaRezaei\Teleframe\Supervisor\UnknownProcessException;
 use MeRezaRezaei\Teleframe\Teleclient;
 use MeRezaRezaei\Teleframe\Teleframe;
 use MeRezaRezaei\Teleframe\Testing\FakeDispatcher;
+use MeRezaRezaei\Teleframe\Tests\Laravel\Store\FakeS3Gateway;
 use MeRezaRezaei\Teleframe\Tests\Support\ArrayCache;
 use MeRezaRezaei\Teleframe\Tests\Support\ArrayContainer;
-use MeRezaRezaei\Teleframe\Tests\Laravel\Store\FakeS3Gateway;
 use MeRezaRezaei\Teleframe\Tests\Support\ArrayRedis;
 use PHPUnit\Framework\TestCase;
 use Psr\SimpleCache\CacheInterface;
@@ -113,7 +113,18 @@ final class PlainPhpLoadTest extends TestCase
 
     public function test_bus_stream_schema_codec_round_trips(): void
     {
-        $entry = ['account_id' => 42, 'update' => ['_' => 'updateNewMessage', 'seq' => 7], 'ts' => 1720000000];
+        // The v2 committed-key entry: {v, account_id, seq, position,
+        // constructor, ts} — the row identity, never an inline payload
+        // (D-039). The old fixture round-tripped a v1 `update` blob, which
+        // the encoder now refuses on purpose.
+        $entry = [
+            'v' => StreamSchema::VERSION,
+            'account_id' => 42,
+            'seq' => 7,
+            'position' => 1,
+            'constructor' => 'updateNewMessage',
+            'ts' => 1720000000,
+        ];
 
         self::assertSame($entry, StreamSchema::decode(StreamSchema::encode($entry)));
     }

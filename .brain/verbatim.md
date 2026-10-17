@@ -69,10 +69,47 @@
 | 2026-10-05 | `.brain/verbatim/2026-10-05-copy-telegram-not-design-the-database.md` | 12 | curated |
 | 2026-10-10 | `.brain/verbatim/2026-10-10-structure-then-remove-generators.md` | 1 | curated |
 | 2026-10-12 | `.brain/verbatim/2026-10-12-two-repo-git-flow.md` | 1 | curated |
+| 2026-10-15 | `.brain/verbatim/2026-10-15-v1-what-i-asked-for-version-one.md` | 2 | curated — the standing goal: finish all six V1 capabilities in full and solve every friction, brain methodology |
 
 ---
 
-## Full archive — every day, chronological (16 days · 1614 entries)
+## Full archive — every day, chronological (17 days · 1616 entries)
+
+## Verbatim — 2026-10-15 (what was asked for version one, and the standing instruction to finish it)
+
+> Source: operator text to the main agent, 2026-10-15. Spelling fixed only; words kept whole, order kept, nothing paraphrased, nothing merged, nothing dropped.
+→ .brain/verbatim/2026-10-15-v1-what-i-asked-for-version-one.md
+
+**The question that named the goal**
+
+read verbatims and tell me what i asked for version one which is using this package indie another app of mine?
+
+**The answer's own summary sentence, re-read as the goal**
+
+just do them full and slove all their frictions using brain methodology
+
+### WHY THIS NOTE IS THE MISSION'S SOURCE, AND NOT MERELY A QUESTION
+
+The operator asked what version one is. The answer is the six capabilities declared at
+`.brain/verbatim/2026-09-24-notification-logger-backup-and-bot-framework.md:10-77` and tracked
+as V1.1-V1.6 in the `## Version One` table of `.brain/verbatim-goals.md`. He then gave the
+standing instruction in one sentence: **do them full, and solve all their frictions, using
+brain methodology.**
+
+Two things this fixes that earlier readings of v1 did not:
+
+1. **"them" is the SIX capabilities, not the one V1.6 app framework.** His question was about
+   version one as a whole, and `brain-verbatim`'s RULE 2 requires the archive to be re-read
+   rather than the last note answered narrowly.
+2. **"all their frictions" is a completion bar, not a task list.** The ledger records the
+   frictions per capability, including the ones whose score went DOWN (V1.3 91->90, V1.4 90->89,
+   V1.6 90->88) and the standing caps ("no live Telegram run has EVER existed, in any mode").
+   An instruction to finish v1 is an instruction to close those, not to re-report them.
+
+**The v1/v2 boundary, restated by the operator on 2026-10-01 and unchanged since:**
+*"the web is not v 3 we have v1 and we want to relase v2 the v2 full requiremets are inside
+verbatims"* — the official Telegram Web view is v2, blocked in v1 by `TELEGRAM_WEB_ENABLED`,
+and **there is no v3**. Release v2 means the v1 set COMPLETED, not a new feature list.
 
 ## Verbatim — 2026-09-27 (notes)
 
