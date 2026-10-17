@@ -294,8 +294,13 @@ class ClientCallManyTest extends TestCase
         try {
             $client->callMany(['a' => ['method' => 'help.getNearestDc', 'params' => []]]);
             $this->fail('expected RuntimeException on a dead connection');
-        } catch (\RuntimeException) {
-            $this->addToAssertionCount(1);
+        } catch (\RuntimeException $e) {
+            // A dead peer is a TRANSPORT failure: plain RuntimeException, named
+            // after the socket layer that failed — never a TelegramException,
+            // which would be an rpc_error verdict and would keep the dead
+            // connection cached instead of evicting it.
+            $this->assertSame(\RuntimeException::class, $e::class);
+            $this->assertStringContainsString('StreamSocket', $e->getMessage());
         }
 
         $this->assertNull(self::connOf($client), 'dead connection must be evicted (close + null)');

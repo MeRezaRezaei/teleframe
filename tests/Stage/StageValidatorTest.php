@@ -7,6 +7,7 @@ namespace MeRezaRezaei\Teleframe\Tests\Stage;
 use MeRezaRezaei\Teleframe\Stage\Exceptions\StageValidationException;
 use MeRezaRezaei\Teleframe\Stage\StageValidator;
 use PHPUnit\Framework\TestCase;
+use Throwable;
 
 /**
  * StageValidator (Phase 5e): standalone Illuminate Validation over ArrayLoader
@@ -24,8 +25,18 @@ final class StageValidatorTest extends TestCase
 
     public function test_validate_passes_a_correct_answer(): void
     {
-        $this->validator->validate('email', 'ada@example.com', ['required', 'email']);
-        $this->addToAssertionCount(1);
+        // `validate()` is void, so its whole pass contract is "returns
+        // normally" - the observable outcome of a rejected answer is the
+        // throw. Capturing it is what makes a good answer wrongly refused
+        // visible here, which the old padded count observed nothing about.
+        $thrown = null;
+        try {
+            $this->validator->validate('email', 'ada@example.com', ['required', 'email']);
+        } catch (Throwable $caught) {
+            $thrown = $caught;
+        }
+
+        self::assertNull($thrown, 'A valid answer must not be rejected by validate().');
     }
 
     public function test_validate_throws_shaped_exception_with_field_messages(): void

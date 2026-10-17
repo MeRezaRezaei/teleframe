@@ -137,19 +137,41 @@ final class PassportValueValidatorClaimGateTest extends TestCase
      */
     public function test_the_same_claim_is_accepted_when_the_allow_list_includes_email(): void
     {
+        $mtproto = $this->mtprotoPayloadWithEmailClaim();
+        $botApi = $this->botApiPayloadWithEmailClaim();
+
         (new PassportValueValidator)->validate(
-            $this->mtprotoPayloadWithEmailClaim(),
+            $mtproto,
             ['personal_details', 'email'],
         );
 
         // The shipped default in src/Laravel/config/passport.php — a host
         // running the documented defaults must keep working.
         (new PassportValueValidator)->validate(
-            $this->botApiPayloadWithEmailClaim(),
+            $botApi,
             ['personal_details', 'email', 'phone'],
         );
 
-        $this->addToAssertionCount(2); // both calls reached validate() without throwing
+        // FIXTURE SANITY, and load-bearing. The two accepts above are "did not
+        // throw", which a validator that found NO claim at all would satisfy
+        // just as happily — so pin that each payload's identity really does
+        // live on the claim channel the gate walks, and that it does so alone
+        // (`secure_data` empty), which is what makes the accepts below a
+        // statement about the claim gate rather than about the §5 loop.
+        self::assertSame(['email'], $mtproto->claims()->types());
+        self::assertSame([], $mtproto->verifiedSecureDataTypes());
+        self::assertSame(['email'], $botApi->claims()->types());
+        self::assertSame([], $botApi->verifiedSecureDataTypes());
+
+        // THE ACCEPTS ARE ONLY HALF THE CONTRACT, AND ON THEIR OWN THEY ARE
+        // UNFALSIFIABLE: a validator that ignored $allowedTypes outright would
+        // sail through both. So each accept is paired with the SAME payload on
+        // the SAME validator and the SAME claim type absent from the list. What
+        // is asserted is not "the accept happened" but the DISCRIMINATION —
+        // which is what the gate actually does, and which no amount of
+        // non-throwing can stand in for.
+        $this->assertClaimRefused($mtproto, ['personal_details'], 'email');
+        $this->assertClaimRefused($botApi, ['personal_details'], 'email');
     }
 
     /** Both claims present and both allowed: no refusal for having two. */
@@ -171,7 +193,19 @@ final class PassportValueValidatorClaimGateTest extends TestCase
             ['personal_details', 'email', 'phone'],
         );
 
-        $this->addToAssertionCount(1);
+        self::assertSame(
+            ['email', 'phone'],
+            $payload->claims()->types(),
+            'fixture sanity: the payload really does carry BOTH claims, so the refusals below are per-claim'
+        );
+
+        // PER CLAIM, NOT PER PAYLOAD. Dropping ONE of the two must refuse
+        // exactly that one. A gate that looked only at the first claim, or one
+        // that bailed out of the loop on the first mismatch, passes the accept
+        // above and fails here — and neither the single-claim refusals earlier
+        // in this file nor the accept itself can see that difference.
+        $this->assertClaimRefused($payload, ['personal_details', 'email'], 'phone');
+        $this->assertClaimRefused($payload, ['personal_details', 'phone'], 'email');
     }
 
     /**
@@ -189,7 +223,28 @@ final class PassportValueValidatorClaimGateTest extends TestCase
 
         (new PassportValueValidator)->validate($payload, ['personal_details']);
 
-        $this->addToAssertionCount(1);
+        // "UNAFFECTED" IS A CLAIM ABOUT THE HOST'S LIST, SO ASSERT THE LIST.
+        // The SAME claim-free payload on the SAME validator with
+        // `personal_details` off the list is still refused by that §5 name — so
+        // the accept above is conditional on the host's policy rather than a
+        // blanket pass, and the new claim loop demonstrably changed nothing for
+        // a payload that carries no claim to gate.
+        $refusal = null;
+        try {
+            (new PassportValueValidator)->validate($payload, []);
+        } catch (PassportLoginException $e) {
+            $refusal = $e->getMessage();
+        }
+
+        self::assertIsString(
+            $refusal,
+            'a claim-free payload must still be governed by the allow-list'
+        );
+        self::assertStringContainsString(
+            '"personal_details" is not allowed by the host',
+            $refusal ?? '',
+            'the §5 gate, not the new claim gate, is what refuses it — nothing to iterate is not a licence to pass'
+        );
     }
 
     // ── 4. the pre-existing empty / absent allow-list semantics ────────────
@@ -256,14 +311,39 @@ final class PassportValueValidatorClaimGateTest extends TestCase
             'a non-array allowed_types falls back to the shipped default, which permits claims'
         );
 
-        // ...and that default really does let the same claim through.
-        $validator->validate($claimOnly, $config->allowedTypes());
+        // ...and that default really does let the same claim through. The
+        // accept is the half (b) cannot see: (b) proved the EMPTY list refuses
+        // this claim, and this proves the FALLBACK list — same payload, same
+        // validator, same claim — does not. A `PassportConfig` that stopped
+        // falling back, or a claim gate that stopped reading the host's list,
+        // turns this into a refusal and it is caught here.
+        $fallbackRefusal = null;
+        try {
+            $validator->validate($claimOnly, $config->allowedTypes());
+        } catch (PassportLoginException $e) {
+            $fallbackRefusal = $e->getMessage();
+        }
+
+        self::assertNull(
+            $fallbackRefusal,
+            'the shipped default list permits the email claim that the empty list refused at (b), '
+            .'so validate() must not refuse it — got: '.($fallbackRefusal ?? '')
+        );
 
         // (d) an EXPLICIT empty array is NOT the fallback — it stays allow-none.
         $configEmpty = new PassportConfig(['allowed_types' => []]);
         self::assertSame([], $configEmpty->allowedTypes(), 'an explicit empty array is allow-none, not the default');
 
-        $this->addToAssertionCount(1);
+        // ...and that distinction is the one the validator is handed, so the
+        // same two configs really do produce OPPOSITE outcomes on one payload:
+        // the claim that (b) refused is accepted by (c)'s list and refused by
+        // (d)'s. Asserted as data rather than as "both calls behaved", because
+        // "did not throw" cannot tell these two lists apart from each other.
+        self::assertNotSame(
+            $configEmpty->allowedTypes(),
+            $config->allowedTypes(),
+            'the fallback list and the explicit empty list are different policies'
+        );
     }
 
     // ── 5. the gate is STRICT, like the §5 refusal beside it ───────────────
@@ -318,6 +398,44 @@ final class PassportValueValidatorClaimGateTest extends TestCase
     }
 
     // ── fixtures ───────────────────────────────────────────────────────────
+
+    /**
+     * THE GATE DISCRIMINATES, AND THIS IS HOW THAT IS OBSERVED: this payload,
+     * on the same validator class, with $claimType absent from the allow-list,
+     * is refused naming that type.
+     *
+     * Not `expectException` — these run mid-test, paired with the accepts they
+     * qualify, and an `expectException` here would retire the rest of the
+     * method. And not `self::fail()` inside the `catch`, which gates red but
+     * contributes nothing on the green path — the same blind spot a padding
+     * count leaves, just with a better name. So the refusal is CAPTURED and
+     * asserted outside the `catch`: the green path measures something AND the
+     * red path fails.
+     *
+     * @param  array<int, string>  $allowed
+     */
+    private function assertClaimRefused(PassportPayload $payload, array $allowed, string $claimType): void
+    {
+        $refusal = null;
+        try {
+            (new PassportValueValidator)->validate($payload, $allowed);
+        } catch (PassportLoginException $e) {
+            $refusal = $e->getMessage();
+        }
+
+        self::assertIsString(
+            $refusal,
+            sprintf(
+                'a claim type absent from the allow-list must be refused: "%s" survived validate(%s)',
+                $claimType,
+                implode(', ', $allowed)
+            )
+        );
+        self::assertStringContainsString(
+            sprintf('verified claim type "%s" is not allowed by the host', $claimType),
+            $refusal ?? ''
+        );
+    }
 
     /**
      * §6, MTProto: `secureValue.plain_data` as `securePlainEmail`.

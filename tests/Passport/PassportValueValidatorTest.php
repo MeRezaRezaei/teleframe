@@ -7,7 +7,6 @@ namespace MeRezaRezaei\Teleframe\Tests\Passport;
 use MeRezaRezaei\Teleframe\Passport\PassportLoginException;
 use MeRezaRezaei\Teleframe\Passport\PassportPayload;
 use MeRezaRezaei\Teleframe\Passport\PassportValueValidator;
-use MeRezaRezaei\Teleframe\Passport\PassportVerifiedClaims;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -64,7 +63,47 @@ final class PassportValueValidatorTest extends TestCase
             ['personal_details', 'passport', 'driver_license', 'utility_bill'],
         );
 
-        $this->addToAssertionCount(1); // reached validate() without throwing
+        // FIXTURE SANITY, and load-bearing: the call above is "did not throw",
+        // which a validator that walked NOTHING, or that walked the types and
+        // consulted no list, would also satisfy. So pin what the §5 loop
+        // actually had to walk — all four keys — to keep the accept below from
+        // being satisfied vacuously.
+        self::assertSame(
+            ['personal_details', 'passport', 'driver_license', 'utility_bill'],
+            $payload->verifiedSecureDataTypes(),
+            'fixture sanity: the §5 loop really walks all four keys, so the accept above is over a non-empty set'
+        );
+
+        // THE ACCEPT IS CONDITIONAL ON THE HOST'S LIST, and that is the
+        // observable half. The SAME payload on a validator of the SAME class,
+        // with ONE allowed type — `utility_bill`, the last of the four — dropped
+        // from the list, is refused naming that §5 type. A validator that
+        // skipped the allow-list check passes the accept above and fails here,
+        // which is exactly the §5 regression this method exists to guard.
+        //
+        // The refusal is CAPTURED and asserted outside the catch, not asserted
+        // with self::fail() inside it: a fail-in-catch gates red but adds no
+        // assertion on the green path, which would leave this test's own
+        // measurement as blind as the assertion it replaced.
+        $refusal = null;
+        try {
+            (new PassportValueValidator)->validate(
+                $payload,
+                ['personal_details', 'passport', 'driver_license'],
+            );
+        } catch (PassportLoginException $e) {
+            $refusal = $e->getMessage();
+        }
+
+        self::assertIsString(
+            $refusal,
+            'dropping "utility_bill" from the allow-list must refuse the payload it is still carrying'
+        );
+        self::assertStringContainsString(
+            '"utility_bill" is not allowed by the host',
+            $refusal ?? '',
+            'the refusal is the host\'s own allow-list, not the §5 shape check'
+        );
     }
 
     /**

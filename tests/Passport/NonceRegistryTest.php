@@ -92,14 +92,35 @@ final class NonceRegistryTest extends TestCase
         self::assertNull($nonces->consume($nonce));
     }
 
+    /**
+     * A clear that does not match a live entry must change NOTHING, and both of
+     * its no-op shapes are observable rather than merely "did not throw".
+     *
+     * `$live` is issued BEFORE the two clears, so a clear that matched anything
+     * beyond its own key — a blanket `$this->nonces = []`, a `clear('')` read as
+     * a wildcard, a clear that rebuilt the array from a filtered copy — would
+     * take it with it and the consume below would read null. And `clear()` must
+     * never MINT: after clearing a nonce that was never issued, consuming that
+     * name must still be unknown rather than resolving to something.
+     */
     public function test_memory_clear_unknown_nonce_is_a_noop(): void
     {
         $nonces = new MemoryNonceRegistry(900);
 
+        $live = $nonces->issue(77);
+
         $nonces->clear('never-issued');
         $nonces->clear('');
 
-        $this->addToAssertionCount(1); // reached without throwing
+        self::assertSame(
+            77,
+            $nonces->consume($live),
+            'clearing an unknown name left the one live entry intact — a clear is not a wipe'
+        );
+        self::assertNull(
+            $nonces->consume('never-issued'),
+            'clearing a name that was never issued minted nothing'
+        );
     }
 
     public function test_cache_issue_writes_the_key_prefix_and_consumes_once(): void

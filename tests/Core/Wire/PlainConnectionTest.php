@@ -120,20 +120,40 @@ class PlainConnectionTest extends TestCase
         fclose($server);
     }
 
+    /**
+     * A close releases the socket once: the resource is gone, the peer reaches
+     * EOF, and the debug line is emitted EXACTLY once across two closes — that
+     * log record is the observable proving the second close re-ran no teardown.
+     */
     public function test_close_is_idempotent(): void
     {
         $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
         $this->assertNotFalse($pair);
         [$clientSock, $serverSock] = $pair;
 
-        $conn = new PlainConnection($clientSock);
+        $logger = new ArrayLogger;
+        $conn = new PlainConnection($clientSock, $logger);
         $conn->close();
         $this->assertFalse(is_resource($conn->socket));
+        $this->assertTrue(self::peerSawEof($serverSock), 'the peer must reach EOF once the socket is closed');
+        $this->assertSame(
+            ['teleframe.mtproto.plain.close'],
+            array_column($logger->records, 'message'),
+            'the first close is the only teardown that ran'
+        );
+
         $this->expectOutputString(''); // set before the guarded call: second close must emit nothing
         $conn->close();
 
+        $this->assertFalse(is_resource($conn->socket), 'a second close must leave the socket released');
+        $this->assertTrue(self::peerSawEof($serverSock), 'a second close must not disturb the closed socket');
+        $this->assertSame(
+            ['teleframe.mtproto.plain.close'],
+            array_column($logger->records, 'message'),
+            'a second close must be a no-op: no second teardown, no second log record'
+        );
+
         fclose($serverSock);
-        $this->addToAssertionCount(1); // second close did not throw
     }
 
     public function test_plain_connection_defaults_to_null_logger(): void
@@ -247,6 +267,19 @@ class PlainConnectionTest extends TestCase
         $this->assertSame(1, $failed[0]['context']['port']);
         $this->assertArrayHasKey('error', $failed[0]['context']);
         $this->assertArrayHasKey('exception', $failed[0]['context']);
+    }
+
+    /**
+     * True only once the peer has genuinely reached end-of-file. An open socket
+     * with nothing buffered reports false, so this cannot be confused with "no
+     * data right now" — the distinction a bare fread() === '' cannot make.
+     */
+    private static function peerSawEof($peer): bool
+    {
+        stream_set_blocking($peer, false);
+        @fread($peer, 1);
+
+        return (bool) stream_get_meta_data($peer)['eof'];
     }
 
     /**

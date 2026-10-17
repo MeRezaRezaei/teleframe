@@ -343,6 +343,13 @@ class EncryptedConnectionTest extends TestCase
         fclose($serverSock);
     }
 
+    /**
+     * What a close actually leaves behind, observed three independent ways: the
+     * stream resource is released, the peer reaches EOF (the socket really left
+     * the kernel), and the connection reports itself disconnected through its
+     * OWN public API. The second close must move none of those and raise
+     * nothing — a no-op, not a second teardown.
+     */
     public function test_close_is_idempotent(): void
     {
         [$clientSock, $serverSock] = $this->socketPair();
@@ -350,8 +357,18 @@ class EncryptedConnectionTest extends TestCase
         $conn = $this->pinnedConn(new EncryptedConnection($session, $clientSock));
 
         $conn->close();
+
+        $this->assertFalse(is_resource(self::socketOf($conn)), 'close must release the socket resource');
+        $this->assertTrue(self::peerSawEof($serverSock), 'the peer must reach EOF once the socket is closed');
+        $this->assertSame('EncryptedConnection: not connected', self::disconnectReasonOf($conn));
+
+        // Second close: emits nothing, raises nothing, changes nothing.
+        $this->expectOutputString('');
         $conn->close();
-        $this->addToAssertionCount(1);
+
+        $this->assertFalse(is_resource(self::socketOf($conn)), 'a second close must leave the socket released');
+        $this->assertTrue(self::peerSawEof($serverSock), 'a second close must not disturb the closed socket');
+        $this->assertSame('EncryptedConnection: not connected', self::disconnectReasonOf($conn));
 
         fclose($serverSock);
     }
@@ -603,8 +620,12 @@ class EncryptedConnectionTest extends TestCase
         try {
             $conn->callBatch(['boom' => TLEncoder::encodeObject('help.getConfig', [])]);
             $this->fail('expected TelegramException on batch rpc_error');
-        } catch (TelegramException) {
-            $this->addToAssertionCount(1);
+        } catch (TelegramException $e) {
+            // The raise must be the rpc_error the server actually sent — code and
+            // message carried to the caller — not some other failure that happens
+            // to unwind through the same catch.
+            $this->assertSame(400, $e->getCode());
+            $this->assertStringContainsString('QUERY_TOO_LOUD', $e->getMessage());
         }
 
         $this->assertNull(self::batchBodiesOf($conn), 'no in-flight batch state may linger after a failed batch');
@@ -650,6 +671,43 @@ class EncryptedConnectionTest extends TestCase
     private static function batchBodiesOf(EncryptedConnection $conn): mixed
     {
         return (new \ReflectionProperty(EncryptedConnection::class, 'batchRequestBodies'))->getValue($conn);
+    }
+
+    /**
+     * The stream handle the connection currently holds, whatever its state — a
+     * live resource before close(), a released one after.
+     */
+    private static function socketOf(EncryptedConnection $conn): mixed
+    {
+        return (new \ReflectionProperty(EncryptedConnection::class, 'socket'))->getValue($conn);
+    }
+
+    /**
+     * True only once the peer has genuinely reached end-of-file. An open socket
+     * with nothing buffered reports false, so this cannot be confused with "no
+     * data right now" — the distinction a bare fread() === '' cannot make.
+     */
+    private static function peerSawEof($peer): bool
+    {
+        stream_set_blocking($peer, false);
+        @fread($peer, 1);
+
+        return (bool) stream_get_meta_data($peer)['eof'];
+    }
+
+    /**
+     * What the NEXT call() raises — the close's effect as a caller experiences
+     * it, read through the public API instead of through state inspection.
+     */
+    private static function disconnectReasonOf(EncryptedConnection $conn): string
+    {
+        try {
+            $conn->call('help.getConfig');
+        } catch (RuntimeException $e) {
+            return $e->getMessage();
+        }
+
+        return 'call() succeeded on a closed connection';
     }
 
     /** @return list<string> whatever the peer has buffered, chunked readable */
