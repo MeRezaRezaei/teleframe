@@ -1,0 +1,266 @@
+{
+  "_target_seconds_per_area": 60.0,
+  "_target_note": "S5: every area under 60s. S6: whole serial suite under 5 min (300s). Today the seven largest areas are ~83%% of 2.4h. Derived in docs/standards/testing-standards.md from ci/shard-timings-raw.tsv.",
+  "areas": {
+    "App": {
+      "seconds": 2.023,
+      "kind": "measured",
+      "source": "ci/shard-timings-raw.tsv",
+      "measured_at": "2026-10-17",
+      "over_target": false
+    },
+    "Auth": {
+      "seconds": 0.439,
+      "kind": "measured",
+      "source": "ci/shard-timings-raw.tsv",
+      "measured_at": "2026-10-17",
+      "over_target": false
+    },
+    "Backfill": {
+      "seconds": 51.049,
+      "kind": "measured",
+      "source": "ci/shard-timings-raw.tsv",
+      "measured_at": "2026-10-17",
+      "over_target": false
+    },
+    "Backup": {
+      "seconds": 74.201,
+      "kind": "measured",
+      "source": "ci/shard-timings-raw.tsv",
+      "measured_at": "2026-10-17",
+      "over_target": true
+    },
+    "Bot": {
+      "seconds": 1.732,
+      "kind": "measured",
+      "source": "ci/shard-timings-raw.tsv",
+      "measured_at": "2026-10-17",
+      "over_target": false
+    },
+    "BotMap": {
+      "seconds": 9.209,
+      "kind": "measured",
+      "source": "ci/shard-timings-raw.tsv",
+      "measured_at": "2026-10-17",
+      "over_target": false
+    },
+    "Bus": {
+      "seconds": 364.412,
+      "kind": "measured",
+      "source": "ci/shard-timings-raw.tsv [exit 1: another lane owned that run; seconds are a floor]",
+      "measured_at": "2026-10-17",
+      "over_target": true
+    },
+    "Concerns": {
+      "seconds": 0.423,
+      "kind": "measured",
+      "source": "ci/shard-timings-raw.tsv",
+      "measured_at": "2026-10-17",
+      "over_target": false
+    },
+    "Config": {
+      "seconds": 4.848,
+      "kind": "measured",
+      "source": "ci/shard-timings-raw.tsv",
+      "measured_at": "2026-10-17",
+      "over_target": false
+    },
+    "Console": {
+      "seconds": 689.228,
+      "kind": "measured",
+      "source": "ci/shard-timings-raw.tsv [exit 2: another lane owned that run; seconds are a floor]",
+      "measured_at": "2026-10-17",
+      "over_target": true
+    },
+    "Control": {
+      "seconds": 1.523,
+      "kind": "measured",
+      "source": "ci/shard-timings-raw.tsv",
+      "measured_at": "2026-10-17",
+      "over_target": false
+    },
+    "Core": {
+      "seconds": 68.025,
+      "kind": "measured",
+      "source": "ci/shard-timings-raw.tsv",
+      "measured_at": "2026-10-17",
+      "over_target": true
+    },
+    "Credentials": {
+      "seconds": 110.548,
+      "kind": "measured",
+      "source": "ci/shard-timings-raw.tsv",
+      "measured_at": "2026-10-17",
+      "over_target": true
+    },
+    "Daemon": {
+      "seconds": 1.433,
+      "kind": "measured",
+      "source": "ci/shard-timings-raw.tsv",
+      "measured_at": "2026-10-17",
+      "over_target": false
+    },
+    "DataCore": {
+      "seconds": 0.422,
+      "kind": "measured",
+      "source": "ci/shard-timings-raw.tsv",
+      "measured_at": "2026-10-17",
+      "over_target": false
+    },
+    "Handler": {
+      "seconds": 336.531,
+      "kind": "measured",
+      "source": "ci/shard-timings-raw.tsv [exit 2: another lane owned that run; seconds are a floor]",
+      "measured_at": "2026-10-17",
+      "over_target": true
+    },
+    "Identity": {
+      "seconds": 1.526,
+      "kind": "measured",
+      "source": "ci/shard-timings-raw.tsv",
+      "measured_at": "2026-10-17",
+      "over_target": false
+    },
+    "Ingest": {
+      "seconds": 2201.0,
+      "kind": "measured",
+      "source": "ci/shard-timings-raw.tsv (re-measured ALONE after the 137; authoritative) [exit 2: another lane owned that run; seconds are a floor]",
+      "measured_at": "2026-10-17",
+      "over_target": true
+    },
+    "Laravel": {
+      "seconds": 201.947,
+      "kind": "measured",
+      "source": "ci/shard-timings-raw.tsv [exit 2: another lane owned that run; seconds are a floor]",
+      "measured_at": "2026-10-17",
+      "over_target": true
+    },
+    "Live": {
+      "seconds": 1.467,
+      "kind": "measured",
+      "source": "ci/shard-timings-raw.tsv",
+      "measured_at": "2026-10-17",
+      "over_target": false
+    },
+    "Message": {
+      "seconds": 0.513,
+      "kind": "measured",
+      "source": "ci/shard-timings-raw.tsv",
+      "measured_at": "2026-10-17",
+      "over_target": false
+    },
+    "MiniApp": {
+      "seconds": 0.625,
+      "kind": "measured",
+      "source": "ci/shard-timings-raw.tsv",
+      "measured_at": "2026-10-17",
+      "over_target": false
+    },
+    "Mirror": {
+      "seconds": 440.381,
+      "kind": "measured",
+      "source": "ci/shard-timings-raw.tsv [exit 2: another lane owned that run; seconds are a floor]",
+      "measured_at": "2026-10-17",
+      "over_target": true
+    },
+    "MySql": {
+      "seconds": null,
+      "kind": "operator-gated",
+      "source": "needs a reachable mysql:8.4 service; never measured on a dev box",
+      "blocked_by": "TELEFRAME_MYSQL=1 plus a running mysql:8.4 container (CI owns this)",
+      "measured_at": null,
+      "over_target": null
+    },
+    "New": {
+      "seconds": 57.35,
+      "kind": "measured",
+      "source": "ci/shard-timings-raw.tsv [exit 2: another lane owned that run; seconds are a floor]",
+      "measured_at": "2026-10-17",
+      "over_target": false
+    },
+    "Notify": {
+      "seconds": 2.138,
+      "kind": "measured",
+      "source": "ci/shard-timings-raw.tsv",
+      "measured_at": "2026-10-17",
+      "over_target": false
+    },
+    "Passport": {
+      "seconds": 24.483,
+      "kind": "measured",
+      "source": "ci/shard-timings-raw.tsv",
+      "measured_at": "2026-10-17",
+      "over_target": false
+    },
+    "Pg": {
+      "seconds": 12.52,
+      "kind": "measured",
+      "source": "ci/shard-timings-raw.tsv [exit 2: another lane owned that run; seconds are a floor]",
+      "measured_at": "2026-10-17",
+      "over_target": false
+    },
+    "Realtime": {
+      "seconds": 1.027,
+      "kind": "measured",
+      "source": "ci/shard-timings-raw.tsv",
+      "measured_at": "2026-10-17",
+      "over_target": false
+    },
+    "Schema": {
+      "seconds": 1758.487,
+      "kind": "measured",
+      "source": "ci/shard-timings-raw.tsv [exit 2: another lane owned that run; seconds are a floor]",
+      "measured_at": "2026-10-17",
+      "over_target": true
+    },
+    "Stage": {
+      "seconds": 0.936,
+      "kind": "measured",
+      "source": "ci/shard-timings-raw.tsv",
+      "measured_at": "2026-10-17",
+      "over_target": false
+    },
+    "Standalone": {
+      "seconds": 0.918,
+      "kind": "measured",
+      "source": "ci/shard-timings-raw.tsv",
+      "measured_at": "2026-10-17",
+      "over_target": false
+    },
+    "Store": {
+      "seconds": 44.361,
+      "kind": "measured",
+      "source": "ci/shard-timings-raw.tsv",
+      "measured_at": "2026-10-17",
+      "over_target": false
+    },
+    "Supervisor": {
+      "seconds": 0.529,
+      "kind": "measured",
+      "source": "ci/shard-timings-raw.tsv",
+      "measured_at": "2026-10-17",
+      "over_target": false
+    },
+    "Support": {
+      "seconds": null,
+      "kind": "no-suite",
+      "source": "tests/Support holds shared test doubles and helpers, zero test classes \u2014 a wall-clock budget is meaningless",
+      "measured_at": null,
+      "over_target": null
+    },
+    "Teleframe": {
+      "seconds": 0.931,
+      "kind": "measured",
+      "source": "ci/shard-timings-raw.tsv",
+      "measured_at": "2026-10-17",
+      "over_target": false
+    },
+    "Vault": {
+      "seconds": 1.241,
+      "kind": "measured",
+      "source": "ci/shard-timings-raw.tsv",
+      "measured_at": "2026-10-17",
+      "over_target": false
+    }
+  }
+}

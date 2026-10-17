@@ -99,7 +99,8 @@
         "friction": "@php bin/friction-gate.php",
         "friction:full": "@php bin/friction-gate.php --tier=full",
         "claims": "@php bin/check-claim-drift.php --path=docs",
-        "invariants": "@php bin/check-identity-invariants.php"
+        "invariants": "@php bin/check-identity-invariants.php",
+        "test-budget": "@php bin/check-test-wallclock-budget.php"
     },
     "archive": {
         "exclude": [

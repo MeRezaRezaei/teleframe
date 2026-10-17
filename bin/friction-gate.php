@@ -703,6 +703,22 @@ function frictionCatalogue(): array
             'incomplete' => [3],
         ],
         [
+            'name' => 'test-wallclock-budget',
+            'tier' => 'fast',
+            'why' => 'a tests/ area whose wall-clock cost is not under a declared, MEASURED budget. '
+                .'Seven areas are ~83% of 2.4h because the 61-file migration dial re-runs per test '
+                .'METHOD; a budget nobody checks is how that came back',
+            'command' => escapeshellarg(PHP_BINARY).' bin/check-test-wallclock-budget.php',
+            'timeout' => 60,
+            // Only the RUNNABLE identity. Listing ci/shard-budgets.json here
+            // would be a claim nothing can ever satisfy — it is data, not
+            // something a composer script or CI job executes — and the runner
+            // would report this gate orphaned forever. That trap is exactly
+            // what the claim-drift entry's comment above documents.
+            'covers' => ['bin/check-test-wallclock-budget.php'],
+            'incomplete' => [3],
+        ],
+        [
             'name' => 'shard-partition',
             'tier' => 'fast',
             'why' => 'a CI shard list that silently drops tests, or runs one twice',
