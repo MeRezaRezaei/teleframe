@@ -44,6 +44,60 @@ final class RegenerationGoldenTest extends TestCase
 
     /** sha256 of the committed generated/schema-manifest.json (full-run pin).
      *
+     *  Moved 2026-10-17 (the horizontal-relations slice, `9c628c95`): the pin
+     *  did NOT move with the commit that moved the COMMITTED MANIFEST, which is
+     *  the fourth direction this history now records and the reason it is
+     *  written down again.
+     *
+     *  What moved: `9c628c95` added
+     *  `src/Schema/Generator/HorizontalEntityRelations.php` — entity-to-entity
+     *  edges no declared constraint can express — and regenerated the tree.
+     *  `counts.model_relations` went `406` -> `660` and the manifest's internal
+     *  `hash` went `58d760b1` -> `33dcdbbb`. `models` (257), `mirror_tables`
+     *  (257), `types` (664), `constructors` (1685), `methods` (799), `tables`
+     *  (0) and `fks` (0) did not move. The commit touched the manifest and did
+     *  NOT touch this file, so the pin kept naming the PREVIOUS manifest.
+     *
+     *  The manifest was RIGHT and the pin was behind — which is what the
+     *  sibling assertion `assertSame($hashA, $committed)` at :255 exists to
+     *  distinguish, because on a green tree that assertion is what makes a pin
+     *  move a MEASUREMENT rather than a number typed to reach green.
+     *
+     *  DETERMINISM WAS PROVED BEFORE THE PIN MOVED, three ways, and it is the
+     *  2026-10-11 entry's own precondition rather than a formality:
+     *   - three independent runs of `php bin/regenerate` into `/tmp/regen-a`,
+     *     `/tmp/regen-b` and `/tmp/regen-c` all wrote manifest
+     *     `564c7bfb...9e392`;
+     *   - `diff -r /tmp/regen-a /tmp/regen-b` exit 0 and
+     *     `diff -r /tmp/regen-a /tmp/regen-c` exit 0 — byte-identical over the
+     *     whole 3389-file tree, so this is not (a) non-determinism;
+     *   - `diff -r /tmp/regen-a/src/Schema/Generated src/Schema/Generated`
+     *     exit 0 — a fresh run reproduces the COMMITTED tree byte-for-byte, so
+     *     this is not (b) drift either. The committed bytes are what the
+     *     generator emits; nothing was regenerated and nothing under
+     *     `src/Schema/Generated/**` was touched.
+     *
+     *  AND THE `660` IS COUNTED INDEPENDENTLY, so the manifest is not merely
+     *  reproducible but ACCURATE. `SchemaRegenerator::countRelations()` counts
+     *  relation returns in the in-memory bucket; counting the same predicate
+     *  over the COMMITTED files on disk — a different mechanism, different
+     *  authority — gives `209` `return $this->belongsTo(` plus `451` `return
+     *  $this->hasMany(` = `660`, matching the manifest exactly. The tree also
+     *  holds ZERO duplicate relation accessors within any of its 257 models, so
+     *  the 254 new edges are distinct named relations and not the emitter
+     *  double-writing one; 73 models carry at least one edge marked `HORIZONTAL,
+     *  not a foreign key` and 66 carry `ResolvesEntityPeer`, both consistent
+     *  with what `9c628c95` claims it generated.
+     *
+     *  The remaining red on this same commit is NOT here and NOT this kind of
+     *  stale side: `ModelGeneratorTest::test_every_declared_foreign_key_becomes_
+     *  a_relation` still asserts `assertSame($inLayer * 2, $emitted)`, i.e. an
+     *  EQUALITY where the test's own name states a FLOOR ("every declared
+     *  foreign key BECOMES a relation"). `9c628c95` added 254 relations that
+     *  deliberately have no FK, so `emitted` is 660 where `inLayer * 2` is 406.
+     *  That is a one-direction assertion implemented as a ceiling, and it lives
+     *  outside this file.
+     *
      *  Moved 2026-10-11 (the `tf_bot_infos_description` fold, `4d9dc1ae`): the
      *  COMMITTED MANIFEST WAS ALREADY CORRECT and it was the PIN that lagged —
      *  the opposite of the 2026-10-10 entry below, and worth stating because
@@ -124,7 +178,7 @@ final class RegenerationGoldenTest extends TestCase
      *  models and twelve relations — and `test_committed_artifact_files_within_
      *  bands_and_marked_generated` would not have caught it either, because a
      *  band is a range and 258 sits inside it. */
-    private const COMMITTED_MANIFEST_SHA256 = '9b57f4772990a7595c60f596393e0b449c49eced308145c7d97eae73d7109e45';
+    private const COMMITTED_MANIFEST_SHA256 = '564c7bfb4f7d60d5a03877b671c048871f1a2730c4490593b293c238a151e392';
 
     public function test_committed_manifest_exists_and_pins_layer_227(): void
     {

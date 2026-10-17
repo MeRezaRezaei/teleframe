@@ -212,6 +212,19 @@ jobs:
       # non-negotiable. Installing git first is what makes the full-history
       # requirement real rather than merely written down. GitLab's runner injects
       # its own tooling and never had this problem; Actions does not.
+      # Composer BINARY cache — see the `verify` job's copy of this step in
+      # verify-php.yml for the full reasoning (run 38764410834, why the key is
+      # not composer.lock, why there is no PHP-version segment, why it precedes
+      # the setup step). Deliberately BEFORE the setup step: the binary is
+      # installed there, and the setup step must stay before actions/checkout.
+      - name: Composer binary cache (so the download usually is not needed)
+        uses: actions/cache@v4
+        with:
+          path: /usr/local/bin/composer
+          key: teleframe-composer-bin-${{ runner.os }}-phar-v1
+          restore-keys: |
+            teleframe-composer-bin-${{ runner.os }}-phar-
+
       - name: Apt build deps + PHP extensions + composer (was .php-setup)
         run: |
           set -euo pipefail
@@ -242,7 +255,84 @@ jobs:
           # than letting a container default decide whether the gate passes.
           printf "memory_limit=1G\n" > /usr/local/etc/php/conf.d/ci-memory.ini
           php -r 'printf("memory_limit=%s\n", ini_get("memory_limit"));'
-          curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer --quiet
+          # ── COMPOSER, CACHED ABOVE AND RETRIED HERE ─────────────────────────
+          #
+          # Full reasoning sits on the composer-binary cache step. What this
+          # block guarantees, in the order the guarantees are earned:
+          #
+          #  * A RESTORED BINARY IS USED AS-IS. `composer_ok` asks the binary
+          #    itself, not the cache's exit status, so a cache hit costs zero
+          #    network and a MISS is indistinguishable from no cache at all.
+          #  * RETRY WITH BACKOFF: 4 attempts, +5s/+10s/+15s. A refused TCP
+          #    handshake is transient by definition — nothing about the
+          #    repository changed between attempt 1 and attempt 2.
+          #  * `--connect-timeout 15` IS NAMED. The bare `curl -sS` this
+          #    replaces died at 4000 ms on 38764410834, so the connect budget
+          #    was being inherited from somewhere and was too tight to survive
+          #    one blip. Naming it makes it deterministic instead of accidental.
+          #  * `-f` CLOSES THE SILENT-HOLE. `curl -sS` returns 0 for a 404/500
+          #    body, which would have piped an HTML error page into the
+          #    installer. `-f` makes any non-2xx a failure like any other.
+          #  * DOWNLOAD TO A FILE, NOT INTO A PIPE. The old shape piped curl
+          #    straight into php, so a TRUNCATED body would have had php execute
+          #    a half-installer that can exit 0 and leave a corrupt binary for a
+          #    later run to trip over. `[ -s ]` plus a file means the installer
+          #    only ever runs on a complete, non-empty body.
+          #  * PROVE, DO NOT ASSUME. `composer --version` is INSIDE the retry
+          #    condition, so a download that "succeeded" but produced an
+          #    unusable binary is retried like a network failure. It runs again
+          #    AFTER the loop, so a poisoned cache hit still fails the job loudly
+          #    instead of being believed.
+          #  * THE FAILURE NAMES THE URL AND SAYS "INFRASTRUCTURE". A future
+          #    reader can tell a network failure from a code failure without
+          #    reading the log above it.
+          #
+          # WHY THE RETRY CANNOT MASK A REAL FAILURE: it wraps ONE http GET of a
+          # PHP installer script. It contains no test, no gate, and no assertion.
+          # When the attempts are exhausted it `exit 1`s and the job is red
+          # exactly as it was on 38764410834 — about 60 seconds later, with four
+          # chances instead of one. Every real gate below (composer install,
+          # guard, stan, smoke, the shards) is untouched and still decides the
+          # verdict on its own.
+          chmod +x /usr/local/bin/composer 2>/dev/null || true
+          COMPOSER_URL="https://getcomposer.org/installer"
+          composer_ok() { command -v composer >/dev/null 2>&1 && composer --version >/dev/null 2>&1; }
+          tf_attempts=0
+          if composer_ok; then
+            echo "composer binary is already present and working — no download needed."
+          else
+            for tf_i in 1 2 3 4; do
+              tf_attempts=$tf_i
+              echo "### composer installer attempt ${tf_i}/4 — GET ${COMPOSER_URL}"
+              if curl -sSfL --connect-timeout 15 --max-time 120 -o /tmp/composer-setup.php "${COMPOSER_URL}" \
+                 && [ -s /tmp/composer-setup.php ] \
+                 && php /tmp/composer-setup.php --install-dir=/usr/local/bin --filename=composer --quiet \
+                 && composer --version >/dev/null 2>&1; then break; fi
+              if [ "$tf_i" -lt 4 ]; then
+                echo "###   attempt ${tf_i}/4 failed — infrastructure, not code — retrying in $((tf_i * 5))s"
+                sleep $((tf_i * 5))
+              fi
+            done
+          fi
+          if ! composer_ok; then
+            echo "::error::composer installer unreachable after ${tf_attempts} attempt(s) — ${COMPOSER_URL}"
+            echo "FATAL — could not install the composer binary from ${COMPOSER_URL}."
+            echo "        INFRASTRUCTURE, NOT CODE: DNS/egress/TLS to getcomposer.org failed ${tf_attempts} times."
+            echo "        NO repository code was tested by this job. Re-run before reading a verdict into it."
+            exit 1
+          fi
+          # A recovered blip is VISIBLE. Without this, a job that absorbed
+          # network retries is indistinguishable in the run list from one that
+          # never hit the network at all — which is precisely the distinction
+          # the next reader needs when deciding whether to trust a green.
+          if [ "$tf_attempts" -gt 1 ]; then
+            { echo "### Transient network blip on the composer installer (RECOVERED)"
+              echo ""
+              echo "- URL: \`${COMPOSER_URL}\`"
+              echo "- Result: failed $((tf_attempts - 1))x, succeeded on attempt ${tf_attempts}/4"
+              echo "- Meaning: INFRASTRUCTURE, not code. Every gate in this job still ran."
+            } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          fi
           composer --version
 
       # GIT_DEPTH: 0 → `fetch-depth: 0`. NON-NEGOTIABLE, and the reasoning is
@@ -637,6 +727,19 @@ jobs:
       # regen-idempotence: `php:8.4-cli` ships no git, and a git-less checkout
       # degrades to a REST tarball with no history. See the regen-idempotence
       # setup step for the full reason.
+      # Composer BINARY cache — see the `verify` job's copy of this step in
+      # verify-php.yml for the full reasoning (run 38764410834, why the key is
+      # not composer.lock, why there is no PHP-version segment, why it precedes
+      # the setup step). Deliberately BEFORE the setup step: the binary is
+      # installed there, and the setup step must stay before actions/checkout.
+      - name: Composer binary cache (so the download usually is not needed)
+        uses: actions/cache@v4
+        with:
+          path: /usr/local/bin/composer
+          key: teleframe-composer-bin-${{ runner.os }}-phar-v1
+          restore-keys: |
+            teleframe-composer-bin-${{ runner.os }}-phar-
+
       - name: Apt build deps + PHP extensions + composer (was .php-setup)
         run: |
           set -euo pipefail
@@ -664,7 +767,84 @@ jobs:
           # letting a container default decide whether the gate passes.
           printf "memory_limit=1G\n" > /usr/local/etc/php/conf.d/ci-memory.ini
           php -r 'printf("memory_limit=%s\n", ini_get("memory_limit"));'
-          curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer --quiet
+          # ── COMPOSER, CACHED ABOVE AND RETRIED HERE ─────────────────────────
+          #
+          # Full reasoning sits on the composer-binary cache step. What this
+          # block guarantees, in the order the guarantees are earned:
+          #
+          #  * A RESTORED BINARY IS USED AS-IS. `composer_ok` asks the binary
+          #    itself, not the cache's exit status, so a cache hit costs zero
+          #    network and a MISS is indistinguishable from no cache at all.
+          #  * RETRY WITH BACKOFF: 4 attempts, +5s/+10s/+15s. A refused TCP
+          #    handshake is transient by definition — nothing about the
+          #    repository changed between attempt 1 and attempt 2.
+          #  * `--connect-timeout 15` IS NAMED. The bare `curl -sS` this
+          #    replaces died at 4000 ms on 38764410834, so the connect budget
+          #    was being inherited from somewhere and was too tight to survive
+          #    one blip. Naming it makes it deterministic instead of accidental.
+          #  * `-f` CLOSES THE SILENT-HOLE. `curl -sS` returns 0 for a 404/500
+          #    body, which would have piped an HTML error page into the
+          #    installer. `-f` makes any non-2xx a failure like any other.
+          #  * DOWNLOAD TO A FILE, NOT INTO A PIPE. The old shape piped curl
+          #    straight into php, so a TRUNCATED body would have had php execute
+          #    a half-installer that can exit 0 and leave a corrupt binary for a
+          #    later run to trip over. `[ -s ]` plus a file means the installer
+          #    only ever runs on a complete, non-empty body.
+          #  * PROVE, DO NOT ASSUME. `composer --version` is INSIDE the retry
+          #    condition, so a download that "succeeded" but produced an
+          #    unusable binary is retried like a network failure. It runs again
+          #    AFTER the loop, so a poisoned cache hit still fails the job loudly
+          #    instead of being believed.
+          #  * THE FAILURE NAMES THE URL AND SAYS "INFRASTRUCTURE". A future
+          #    reader can tell a network failure from a code failure without
+          #    reading the log above it.
+          #
+          # WHY THE RETRY CANNOT MASK A REAL FAILURE: it wraps ONE http GET of a
+          # PHP installer script. It contains no test, no gate, and no assertion.
+          # When the attempts are exhausted it `exit 1`s and the job is red
+          # exactly as it was on 38764410834 — about 60 seconds later, with four
+          # chances instead of one. Every real gate below (composer install,
+          # guard, stan, smoke, the shards) is untouched and still decides the
+          # verdict on its own.
+          chmod +x /usr/local/bin/composer 2>/dev/null || true
+          COMPOSER_URL="https://getcomposer.org/installer"
+          composer_ok() { command -v composer >/dev/null 2>&1 && composer --version >/dev/null 2>&1; }
+          tf_attempts=0
+          if composer_ok; then
+            echo "composer binary is already present and working — no download needed."
+          else
+            for tf_i in 1 2 3 4; do
+              tf_attempts=$tf_i
+              echo "### composer installer attempt ${tf_i}/4 — GET ${COMPOSER_URL}"
+              if curl -sSfL --connect-timeout 15 --max-time 120 -o /tmp/composer-setup.php "${COMPOSER_URL}" \
+                 && [ -s /tmp/composer-setup.php ] \
+                 && php /tmp/composer-setup.php --install-dir=/usr/local/bin --filename=composer --quiet \
+                 && composer --version >/dev/null 2>&1; then break; fi
+              if [ "$tf_i" -lt 4 ]; then
+                echo "###   attempt ${tf_i}/4 failed — infrastructure, not code — retrying in $((tf_i * 5))s"
+                sleep $((tf_i * 5))
+              fi
+            done
+          fi
+          if ! composer_ok; then
+            echo "::error::composer installer unreachable after ${tf_attempts} attempt(s) — ${COMPOSER_URL}"
+            echo "FATAL — could not install the composer binary from ${COMPOSER_URL}."
+            echo "        INFRASTRUCTURE, NOT CODE: DNS/egress/TLS to getcomposer.org failed ${tf_attempts} times."
+            echo "        NO repository code was tested by this job. Re-run before reading a verdict into it."
+            exit 1
+          fi
+          # A recovered blip is VISIBLE. Without this, a job that absorbed
+          # network retries is indistinguishable in the run list from one that
+          # never hit the network at all — which is precisely the distinction
+          # the next reader needs when deciding whether to trust a green.
+          if [ "$tf_attempts" -gt 1 ]; then
+            { echo "### Transient network blip on the composer installer (RECOVERED)"
+              echo ""
+              echo "- URL: \`${COMPOSER_URL}\`"
+              echo "- Result: failed $((tf_attempts - 1))x, succeeded on attempt ${tf_attempts}/4"
+              echo "- Meaning: INFRASTRUCTURE, not code. Every gate in this job still ran."
+            } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          fi
           composer --version
 
       # fetch-depth: 0 — the full-history requirement is a COVERAGE requirement,
