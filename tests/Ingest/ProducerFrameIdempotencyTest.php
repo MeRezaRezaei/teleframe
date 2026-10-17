@@ -352,7 +352,7 @@ final class ProducerFrameIdempotencyTest extends IngestTestCase
              */
             public function __construct(private array &$storage) {}
 
-            public function handle(array $update, ?string $source = null): bool
+            public function handle(array $update, ?string $source = null, ?int $ts = null): bool
             {
                 $this->storage[] = ['update' => $update, 'frame' => $this->poller?->getProducerFrame()];
 

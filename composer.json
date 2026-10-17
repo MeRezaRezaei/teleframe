@@ -98,7 +98,8 @@
         "e2e": "@php bin/test-e2e.php",
         "friction": "@php bin/friction-gate.php",
         "friction:full": "@php bin/friction-gate.php --tier=full",
-        "claims": "@php bin/check-claim-drift.php --path=docs"
+        "claims": "@php bin/check-claim-drift.php --path=docs",
+        "invariants": "@php bin/check-identity-invariants.php"
     },
     "archive": {
         "exclude": [

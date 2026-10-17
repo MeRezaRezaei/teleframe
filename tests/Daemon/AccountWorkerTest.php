@@ -255,7 +255,7 @@ final class RecordingSink implements UpdateSinkInterface
 
     public int $count = 0;
 
-    public function handle(array $update, ?string $source = null): bool
+    public function handle(array $update, ?string $source = null, ?int $ts = null): bool
     {
         $this->updates[] = $update;
         $this->count++;

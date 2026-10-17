@@ -35,7 +35,7 @@ class UpdatePollerTest extends TestCase
         return new class($storage) implements UpdateSinkInterface {
             public function __construct(public array &$storage) {}
 
-            public function handle(array $update, ?string $source = null): bool
+            public function handle(array $update, ?string $source = null, ?int $ts = null): bool
             {
                 $this->storage[] = ['source' => $source, 'update' => $update];
 
@@ -377,7 +377,7 @@ class UpdatePollerTest extends TestCase
         $sink = new class($captured, $refused) implements UpdateSinkInterface {
             public function __construct(private array &$captured, private array &$refused) {}
 
-            public function handle(array $update, ?string $source = null): bool
+            public function handle(array $update, ?string $source = null, ?int $ts = null): bool
             {
                 $want = ($update['message']['id'] ?? 0) !== 1;
                 if ($want) {

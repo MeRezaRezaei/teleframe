@@ -200,6 +200,42 @@ Two further round-2 findings are recorded and unfixed: **D6** (`markdownToEntiti
 proven against the spec, which names tdlib and MadelineProto as reference implementations) and
 **D7** (`UpdateDedup::mark()` re-arms `expire()` on the whole hash every call, so the store is wiped
 by an hour of account-wide silence rather than expiring per update).
+## 6a. Corpus index — every research file, and what each one decided
+
+Ten evidence files, all committed and pushed to private storage. Nothing here is
+un-synthesised.
+
+| File | Size | Requirements | What it decided |
+|---|---|---|---|
+| `2026-10-17-research-delivery.md` | 80 KB | 48 | The governing framing: Telegram guarantees the **bookkeeping**, not the **delivery**. Split every claim into DOCUMENTED GUARANTEE vs OBSERVED PRACTICE. |
+| `2026-10-17-research-limits-bans.md` | 77 KB | 58 | FloodWait contract, backoff, ban triggers, and a folklore/official split. Found the paid-broadcast contradiction (10,000 vs 100,000 Stars) and that `core.telegram.org/api/flood` no longer exists. |
+| `2026-10-17-research-content-media.md` | 73 KB | 52 | Entities, media, file_id semantics, topics, reactions. **R3 is the rtrim rule that became D6.** |
+| `2026-10-17-research-auth-session.md` | 114 KB | 57 | Auth keys, DC migration, 2FA, bot tokens, privacy mode, credential-singleton. Closed the last research hole. |
+| `2026-10-17-research-framework-lessons.md` | 86 KB | 17 lessons | Battle scars from python-telegram-bot, aiogram, Telethon; elevated `tdlib/telegram-bot-api#126` as the authoritative delivery contract. |
+| `2026-10-17-research-framework-lessons-round2.md` | 43 KB | — | Filled 7 of 9 libraries. **GramJS remains UNKNOWN in all six cells** — docs host does not resolve, both repo slugs 404. |
+| `2026-10-17-research-appconfig-limits.md` | 29 KB | 45 fields | Which hardcoded limits are readable from config. **`text_message` has no appConfig key at all.** Caps documented as UTF-8. |
+| `2026-10-17-research-gap-repair.md` | 43 KB | — | The step-by-step repair protocol. Persist `intermediate_state` on every `differenceSlice` BEFORE the next page — the one cursor not re-derivable server-side. |
+| `2026-10-17-research-adversarial-verification.md` | 39 KB | 12 | **Withdrew D4**, split D3, found NEW-1/NEW-2/NEW-5. The lane that tried to refute our own findings. |
+| `2026-10-17-research-round2.md` | 12 KB | — | This round's synthesis and corrections. |
+
+**The auth/session headline, which no package in this domain gets right:** a bot's presence in
+a group is **not** membership of its message stream. Privacy mode is a server-side filter applied
+*before delivery*, on by default, and turning it off requires **re-adding the bot**. So "no update
+arrived" is never evidence that a message does not exist.
+
+Confirmed against **our own shipped schema** rather than a blog —
+`src/Schema/schema/sources/errors.json` carries Telegram's wording verbatim:
+
+> `AUTH_KEY_DUPLICATED`: *"Concurrent usage of the current session from multiple connections was
+> detected, the current session was invalidated by the server for security reasons!"*
+
+That is the credential-singleton constraint, in our own tree, as a first-class error.
+
+**One quality note, stated rather than hidden:** `research-delivery.md` cites 82 bare
+`core.telegram.org/...` paths and 146 capture filenames but **zero full-scheme URLs**, unlike its
+siblings. The claims are traceable and the paths reconstruct, but the file does not meet the
+"every claim carries a URL" bar the other lanes were held to.
+
 ## 7. Fix ledger
 
 | ID | Status | Commit | Proof |

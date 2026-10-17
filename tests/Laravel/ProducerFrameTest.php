@@ -74,7 +74,7 @@ final class ProducerFrameTest extends TestCase
              */
             public function __construct(private array &$storage) {}
 
-            public function handle(array $update, ?string $source = null): bool
+            public function handle(array $update, ?string $source = null, ?int $ts = null): bool
             {
                 $this->storage[] = ['update' => $update, 'frame' => $this->poller?->getProducerFrame()];
 
@@ -91,7 +91,7 @@ final class ProducerFrameTest extends TestCase
     {
         return new class implements UpdateSinkInterface
         {
-            public function handle(array $update, ?string $source = null): bool
+            public function handle(array $update, ?string $source = null, ?int $ts = null): bool
             {
                 throw new \RuntimeException('sink refused');
             }

@@ -690,6 +690,19 @@ function frictionCatalogue(): array
             'incomplete' => [],
         ],
         [
+            'name' => 'identity-invariants',
+            'tier' => 'fast',
+            'why' => 'a documented requirement violated by the code: an update identity that does '
+                .'not identify one update (NEW-1 silently discarded 499 of 500 bus messages), or '
+                .'an entity length covering trailing whitespace (D6, Telegram rtrim rule R3)',
+            'command' => escapeshellarg(PHP_BINARY).' bin/check-identity-invariants.php',
+            'timeout' => 120,
+            'covers' => ['bin/check-identity-invariants.php'],
+            // 3 = INCOMPLETE, an invariant could not be exercised. That is not a
+            // clean tree: a gate that cannot check is not a passing gate.
+            'incomplete' => [3],
+        ],
+        [
             'name' => 'shard-partition',
             'tier' => 'fast',
             'why' => 'a CI shard list that silently drops tests, or runs one twice',

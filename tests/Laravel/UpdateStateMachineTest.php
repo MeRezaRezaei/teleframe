@@ -42,7 +42,7 @@ final class UpdateStateMachineTest extends TestCase
 
             public function __construct(public array &$storage, private readonly int $refuseFirst) {}
 
-            public function handle(array $update, ?string $source = null): bool
+            public function handle(array $update, ?string $source = null, ?int $ts = null): bool
             {
                 $this->handled++;
                 if ($this->handled <= $this->refuseFirst) {

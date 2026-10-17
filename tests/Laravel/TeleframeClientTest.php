@@ -401,7 +401,7 @@ class TeleframeClientTest extends TestCase
 
         $customSink = new class($capturedUpdates) implements \MeRezaRezaei\Teleframe\Core\Contracts\UpdateSinkInterface {
             public function __construct(public array &$storage) {}
-            public function handle(array $update, ?string $source = null): bool
+            public function handle(array $update, ?string $source = null, ?int $ts = null): bool
             {
                 $this->storage[] = ['source' => $source, 'update' => $update];
 
