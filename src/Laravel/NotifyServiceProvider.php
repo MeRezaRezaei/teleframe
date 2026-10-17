@@ -8,6 +8,7 @@ use Illuminate\Contracts\Config\Repository;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Support\ServiceProvider;
 use MeRezaRezaei\Teleframe\Bot\Services\BotClient;
+use MeRezaRezaei\Teleframe\Core\MTProto\SessionData;
 use MeRezaRezaei\Teleframe\Laravel\Notify\ExceptionReporter;
 use MeRezaRezaei\Teleframe\Laravel\Notify\LaravelQueueNotificationQueue;
 use MeRezaRezaei\Teleframe\Laravel\Services\TeleframeClient;
@@ -23,12 +24,14 @@ use MeRezaRezaei\Teleframe\Notify\Level;
 use MeRezaRezaei\Teleframe\Notify\MessageSegmenter;
 use MeRezaRezaei\Teleframe\Notify\MtProtoDocumentUploader;
 use MeRezaRezaei\Teleframe\Notify\NotificationJob;
+use MeRezaRezaei\Teleframe\Notify\NotificationLogger;
 use MeRezaRezaei\Teleframe\Notify\NotificationQueueContract;
 use MeRezaRezaei\Teleframe\Notify\NotificationSender;
 use MeRezaRezaei\Teleframe\Notify\NotificationTransportContract;
 use MeRezaRezaei\Teleframe\Notify\NotifyCommand;
 use MeRezaRezaei\Teleframe\Notify\NotifyService;
 use MeRezaRezaei\Teleframe\Notify\PremiumProbe;
+use MeRezaRezaei\Teleframe\Notify\Psr3NotifyBridge;
 use MeRezaRezaei\Teleframe\Notify\SyncNotificationQueue;
 use MeRezaRezaei\Teleframe\Notify\Topic;
 use MeRezaRezaei\Teleframe\Notify\UserScopeTransport;
@@ -141,6 +144,15 @@ final class NotifyServiceProvider extends ServiceProvider
     /** One inline-fallback warning per process, not one per resolve. */
     private bool $warned = false;
 
+    /**
+     * The ONE lazily-resolved MTProto account scope, shared by the user-scope
+     * transport and the premium probe. `TeleframeClient::user()` builds a new
+     * scope per call, so two holders would be two accounts' worth of state and
+     * a second dial for an account already live. Built at RESOLVE time, never
+     * at register.
+     */
+    private ?LazyUserScope $accountScope = null;
+
     public function register(): void
     {
         $this->mergeConfigFrom(__DIR__.'/config/notify.php', 'teleframe.notify');
@@ -150,6 +162,8 @@ final class NotifyServiceProvider extends ServiceProvider
         $this->registerQueue($config);
 
         $this->registerTransport($config);
+
+        $this->registerLoggers($config);
 
         // Exception reporting seam. The renderer (HtmlAttachment) shipped
         // earlier but nothing fed it, so a Laravel exception only reached
@@ -161,18 +175,30 @@ final class NotifyServiceProvider extends ServiceProvider
         $this->app->singleton(ExceptionReporter::class, fn (): ExceptionReporter => new ExceptionReporter(
             enabled: (bool) ($config->get('teleframe.notify.exceptions.enabled') ?? false),
             sink: $this->exceptionSink(),
-            logger: $this->app->bound(LoggerInterface::class)
-                ? $this->app->make(LoggerInterface::class)
-                : new NullLogger,
+            logger: $this->hostLogger() ?? new NullLogger,
         ));
 
-        // Live premium probe: only ever built when the host bound a
-        // transport that can actually answer users.getFullUser.
-        $this->app->singleton(PremiumProbe::class, fn ($app): PremiumProbe => new PremiumProbe(
-            call: $app->make(self::PREMIUM_TRANSPORT_KEY),
-            ttlSeconds: (int) ($app->make('config')->get('teleframe.notify.premium_probe.ttl_seconds') ?? 60),
-            logger: $app->bound(LoggerInterface::class) ? $app->make(LoggerInterface::class) : new NullLogger,
-        ));
+        // Live premium probe: built only when something that can actually
+        // ANSWER users.getFullUser exists — the host's own bound transport,
+        // or the notify user-scope the transport already resolves. It used to
+        // be reachable through the host seam alone, so a stock user_scope
+        // install could not probe and the premium rows never fired (F1-3).
+        $this->app->singleton(PremiumProbe::class, function ($app): PremiumProbe {
+            $call = $this->premiumDialer($app);
+
+            if ($call === null) {
+                throw new RuntimeException(
+                    self::PREMIUM_TRANSPORT_KEY.' is unbound and no MTProto user scope could be resolved — '
+                    .'users.getFullUser needs a user account (a bot token cannot call it).'
+                );
+            }
+
+            return new PremiumProbe(
+                call: $call,
+                ttlSeconds: (int) ($app->make('config')->get('teleframe.notify.premium_probe.ttl_seconds') ?? 60),
+                logger: $this->hostLogger() ?? new NullLogger,
+            );
+        });
 
         // Schedule seam: 'null' (the shipped default — probe-only) or
         // 'temporal', READ FROM teleframe.notify.schedules. This used to be a
@@ -244,29 +270,16 @@ final class NotifyServiceProvider extends ServiceProvider
             (string) ($app->make('config')->get('teleframe.bot_token') ?? ''),
         ));
 
-        $this->app->singleton(NotifyCommand::SERVICE_KEY, static function ($app) use ($config): NotifyService {
-            $defaultChat = (string) ($config->get('teleframe.notify.default_chat') ?? '');
-
+        // Non-static on purpose: it reads $this (hostLogger, the premium id
+        // resolver), exactly like the transport and queue closures above.
+        $this->app->singleton(NotifyCommand::SERVICE_KEY, function ($app) use ($config): NotifyService {
             // Topic registry: design §4 defaults (shipped by the sibling
             // Topic::defaults()) + host/package seeds merged from
             // teleframe.notify.topics — a row IS a decision. Rows map
             // 1:1 onto Topic::define(): name/level/description/chat/
             // thread_id/throttle_per_hour (threadId/throttle accepted as
             // camel legacy aliases).
-            $registry = Topic::defaults();
-            foreach ((array) ($config->get('teleframe.notify.topics') ?? []) as $row) {
-                if (! is_array($row)) {
-                    continue;
-                }
-                $registry = $registry->define(
-                    name: (string) ($row['name'] ?? ''),
-                    level: Level::fromPsr3((string) ($row['level'] ?? 'info')),
-                    description: (string) ($row['description'] ?? ''),
-                    chat: $row['chat'] ?? $defaultChat,
-                    threadId: isset($row['thread_id']) ? (int) $row['thread_id'] : ($row['threadId'] ?? null),
-                    throttlePerHour: isset($row['throttle_per_hour']) ? (int) $row['throttle_per_hour'] : ($row['throttle'] ?? null),
-                );
-            }
+            $registry = self::topicRegistry($config);
 
             // Capability rows: built-in table + host merge rows.
             $table = (new CapabilityTable)->merge((array) ($config->get('teleframe.notify.capabilities') ?? []));
@@ -292,6 +305,15 @@ final class NotifyServiceProvider extends ServiceProvider
             // (Topic::throttlePerHour). All three are consulted inside
             // NotifyService on every send; these are the seams that make
             // them real in a Laravel host.
+            //
+            // PREMIUM (F1-3): the probe used to need BOTH a configured
+            // user_id AND a host-bound transport, so on a stock user_scope
+            // install neither existed, the probe was never built, and
+            // "premium lifts the limit" could not fire at all. The dialer is
+            // now the host seam when bound, else the very scope the notify
+            // transport already resolves (which has call(string, array)), and
+            // an unset user_id is derived from that scope's own session. Both
+            // halves are lazy: nothing is resolved at register.
             $premiumUserId = (int) ($config->get('teleframe.notify.premium_probe.user_id') ?? 0);
 
             return new NotifyService(
@@ -304,15 +326,218 @@ final class NotifyServiceProvider extends ServiceProvider
                 inlineBudget: (int) ($config->get('teleframe.notify.inline_budget') ?? 800),
                 attachmentDir: $attachmentDir !== '' ? $attachmentDir : null,
                 premium: (bool) ($config->get('teleframe.notify.premium') ?? false),
-                logger: $app->bound(LoggerInterface::class) ? $app->make(LoggerInterface::class) : null,
-                premiumProbe: ($premiumUserId > 0 && $app->bound(self::PREMIUM_TRANSPORT_KEY))
-                    ? $app->make(PremiumProbe::class)
-                    : null,
+                logger: $this->hostLogger(),
+                premiumProbe: self::premiumWired($app, $premiumUserId) ? $app->make(PremiumProbe::class) : null,
                 premiumUserId: $premiumUserId > 0 ? $premiumUserId : null,
+                // An UNSET id means "derive it from the signed-in account",
+                // not "no probe" — that derivation is what re-arms the
+                // premium rows on a stock user_scope install.
+                premiumUserIdResolver: $premiumUserId > 0 ? null : $this->accountUserIdResolver($app),
                 budgets: self::psr16($app),
-                enforceBudgets: (bool) ($config->get('teleframe.notify.budgets.enforce') ?? true),
+                // ADVISORY by default (F1-2): the shipped per_chat_rate row
+                // is Telegram's real 1 msg/s, so an ENFORCED default threw
+                // out of a host's second log call in the same second — the
+                // exact opposite of the high-rate logger this package is.
+                // The guard is unchanged: over budget is logged at warning
+                // and enforcement is the one-key opt-in.
+                enforceBudgets: (bool) ($config->get('teleframe.notify.budgets.enforce') ?? false),
             );
         });
+    }
+
+    /**
+     * The topic registry every notify surface shares: design §4 defaults
+     * (shipped by the sibling Topic::defaults()) + host/package seeds merged
+     * from teleframe.notify.topics. Rows map 1:1 onto Topic::define():
+     * name/level/description/chat/thread_id/throttle_per_hour
+     * (threadId/throttle accepted as camel legacy aliases).
+     *
+     * Extracted so NotificationLogger and NotifyService resolve the SAME
+     * rows — a logger that routed to different topics than the service would
+     * be a logger that lies about where its records went.
+     */
+    private static function topicRegistry(mixed $config): Topic
+    {
+        $defaultChat = (string) ($config->get('teleframe.notify.default_chat') ?? '');
+        $registry = Topic::defaults();
+
+        foreach ((array) ($config->get('teleframe.notify.topics') ?? []) as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+
+            $registry = $registry->define(
+                name: (string) ($row['name'] ?? ''),
+                level: Level::fromPsr3((string) ($row['level'] ?? 'info')),
+                description: (string) ($row['description'] ?? ''),
+                chat: $row['chat'] ?? $defaultChat,
+                threadId: isset($row['thread_id']) ? (int) $row['thread_id'] : ($row['threadId'] ?? null),
+                throttlePerHour: isset($row['throttle_per_hour']) ? (int) $row['throttle_per_hour'] : ($row['throttle'] ?? null),
+            );
+        }
+
+        return $registry;
+    }
+
+    /**
+     * THE LOGGER HALF (F1-1). `Psr3NotifyBridge` and `NotificationLogger`
+     * shipped with ZERO construction sites: `grep -rn
+     * "Psr3NotifyBridge\|NotificationLogger" src/` returned only their own
+     * files. The bridge's own docblock pointed hosts at "the real service
+     * resolves from FacadeSupport::SERVICE_KEY" — which resolves a
+     * NotifyService, not a logger, so a stock install could not point a log
+     * channel at this package without hand-writing the bridge. That is what
+     * left the headline framing ("more like logger system") unreachable.
+     *
+     * Both are bound here, under the fixed `teleclient.notify.*` keys and the
+     * FQCNs, with LAZY sinks: resolving either costs nothing and dials
+     * nothing; the first log call is what resolves the service.
+     *
+     * The bridge is NOT bound as Psr\Log\LoggerInterface — that would take
+     * over the host's log channel and loop (see FacadeSupport::PSR3_KEY).
+     */
+    private function registerLoggers(Repository $config): void
+    {
+        $this->app->singleton(Psr3NotifyBridge::class, static fn ($app): Psr3NotifyBridge => new Psr3NotifyBridge(
+            // Resolved per CALL, not per resolve: binding the logger must
+            // never build the notify service (and therefore never resolve the
+            // queue, the sender or a transport) for a host that only asks
+            // whether the seam exists.
+            static fn (Level $level, string $brief, array $context, ?string $topic): string => $app
+                ->make(NotifyCommand::SERVICE_KEY)
+                ->log($level, $brief, $context, $topic),
+        ));
+        $this->app->alias(Psr3NotifyBridge::class, FacadeSupport::PSR3_KEY);
+
+        $this->app->singleton(NotificationLogger::class, static fn ($app): NotificationLogger => new NotificationLogger(
+            sink: static fn (Level $level, string $brief, array $context, ?string $topic): string => $app
+                ->make(NotifyCommand::SERVICE_KEY)
+                ->log($level, $brief, $context, $topic),
+            registry: self::topicRegistry($config),
+        ));
+        $this->app->alias(NotificationLogger::class, FacadeSupport::LEVEL_LOGGER_KEY);
+    }
+
+    /**
+     * The host's PSR-3 logger for notify's OWN internal diagnostics — or null
+     * when that logger IS this package's bridge, which would close a loop:
+     * notify logs its own warnings through LoggerInterface, the bridge turns
+     * a log record into a notify send, and that send logs again.
+     */
+    private function hostLogger(): ?LoggerInterface
+    {
+        if (! $this->app->bound(LoggerInterface::class)) {
+            return null;
+        }
+
+        $logger = $this->app->make(LoggerInterface::class);
+
+        return $logger instanceof Psr3NotifyBridge ? null : $logger;
+    }
+
+    /**
+     * Whether a premium probe can be built at all: the host's own dialer when
+     * it bound one, else the notify user scope, which already exposes the
+     * `call(string, array): array` shape users.getFullUser needs. With neither
+     * there is no way to answer, so the static flag governs — never a probe
+     * built to answer nothing.
+     */
+    private function premiumDialer(mixed $app): ?callable
+    {
+        if ($app->bound(self::PREMIUM_TRANSPORT_KEY)) {
+            return $app->make(self::PREMIUM_TRANSPORT_KEY);
+        }
+
+        $scope = $this->accountScope($app);
+
+        if ($scope === null) {
+            return null;
+        }
+
+        return static function (string $method, array $params) use ($scope): array {
+            $resolved = $scope->scope();
+
+            if (! method_exists($resolved, 'call')) {
+                return [];
+            }
+
+            return $resolved->call($method, $params);
+        };
+    }
+
+    /** Whether $app can answer a premium probe — see premiumDialer(). */
+    private static function premiumWired(mixed $app, int $configuredUserId): bool
+    {
+        return $configuredUserId > 0
+            ? $app->bound(self::PREMIUM_TRANSPORT_KEY) || self::hasAccountScope($app)
+            : self::hasAccountScope($app);
+    }
+
+    /** Whether a notify account scope can be resolved (without resolving it). */
+    private static function hasAccountScope(mixed $app): bool
+    {
+        return $app->bound(self::USER_SCOPE_KEY) || $app->bound(TeleframeClient::class);
+    }
+
+    /**
+     * The signed-in account's own Telegram user id, read from the resolved
+     * scope's session — the value users.getFullUser needs and the one an
+     * operator would otherwise have to look up and hardcode.
+     *
+     * Never throws into a send: an unresolvable scope, a scope without a
+     * session or a session without an id all answer null, and the static
+     * premium flag governs exactly as before.
+     *
+     * @return \Closure(): (int|null)
+     */
+    private function accountUserIdResolver(mixed $app): \Closure
+    {
+        $scope = $this->accountScope($app);
+
+        if ($scope === null) {
+            return static fn (): ?int => null;
+        }
+
+        return static function () use ($scope): ?int {
+            try {
+                $resolved = $scope->scope();
+            } catch (Throwable) {
+                return null;
+            }
+
+            if (! method_exists($resolved, 'getSession')) {
+                return null;
+            }
+
+            $session = $resolved->getSession();
+
+            if (! $session instanceof SessionData) {
+                return null;
+            }
+
+            return ($session->userId !== null && $session->userId > 0) ? $session->userId : null;
+        };
+    }
+
+    /**
+     * The ONE lazily-resolved MTProto account scope, shared by the user-scope
+     * transport and the premium probe (TeleframeClient::user() builds a new
+     * scope per call, so two holders would be two accounts and a second
+     * dial). Memoized per provider instance; built at resolve time only.
+     */
+    private function accountScope(mixed $app): ?LazyUserScope
+    {
+        if ($this->accountScope !== null) {
+            return $this->accountScope;
+        }
+
+        $resolver = $this->userScopeResolver($app);
+
+        if ($resolver === null) {
+            return null;
+        }
+
+        return $this->accountScope = new LazyUserScope($resolver, $this->hostLogger());
     }
 
     public function boot(): void
@@ -503,8 +728,8 @@ final class NotifyServiceProvider extends ServiceProvider
                 throw new RuntimeException("unknown notify transport \"{$driver}\" — expected bot|user_scope.");
             }
 
-            $logger = $app->bound(LoggerInterface::class) ? $app->make(LoggerInterface::class) : null;
-            $scopeResolver = $this->userScopeResolver($app);
+            $logger = $this->hostLogger();
+            $scope = $this->accountScope($app);
 
             // No scope can be produced → build the transport UNCONFIGURED.
             // Its first send throws "no MTProto user scope bound" naming the
@@ -512,11 +737,9 @@ final class NotifyServiceProvider extends ServiceProvider
             // there. Every other seam is withheld for the same reason: a
             // half-wired user sender that resolves a peer against no account
             // is a path that cannot fail loudly at the right moment.
-            if ($scopeResolver === null) {
+            if ($scope === null) {
                 return new UserScopeTransport(logger: $logger);
             }
-
-            $scope = new LazyUserScope($scopeResolver, $logger);
 
             return new UserScopeTransport(
                 scopeResolver: static fn (): object => $scope->scope(),

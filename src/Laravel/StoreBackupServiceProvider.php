@@ -334,13 +334,62 @@ final class StoreBackupServiceProvider extends ServiceProvider
     }
 
     /**
+     * IS A DUMP TRIGGER DECLARED? (F13-1, 2026-10-16.)
+     *
+     * The watchdog's question is not "is the watchdog on?" but "is something going
+     * to touch the heartbeat I am about to expect?" — and that is a different
+     * question from both switches above it, which is why neither can answer it.
+     *
+     * Two declarations count, either one sufficient:
+     *   schedule.package_schedule.enabled — the package's own trigger, so the
+     *     package both arms the dump AND knows it fires. Evidence.
+     *   schedule.external_trigger — the host declares a trigger this package cannot
+     *     see (cron, systemd, Temporal, a person). Testimony.
+     *
+     * WHAT THIS REMOVES. Before it, a stock install — enabled=true,
+     * schedule.enabled=true, both shipped defaults — registered the 'backup'
+     * expectation and the hourly check, expecting a heartbeat every 48h, while
+     * nothing in this package could produce one: the package-owned trigger is
+     * default-off (see scheduleBackupDump()'s double-fire ruling, which STANDS —
+     * cron is invisible here and the package cannot prove a default-on trigger
+     * would not double-fire) and `publisher` defaults to 'null'. The dump was
+     * coming from a crontab the package cannot read. So the alarm was armed by
+     * default on exactly the hosts that had followed the shipped instructions,
+     * about a backup that was working: "backup missing", forever, with no switch
+     * that silenced it except deleting the backup.
+     *
+     * WHY false IS THE DEFAULT AND NOT A REGRESSION. The package cannot detect a
+     * crontab, so with no evidence of a trigger it does not claim to be waiting for
+     * one. That is the safe direction: a dump that stops firing is silent rather
+     * than reported — and a host that WANTS the report declares its trigger and
+     * gets it back, with the no-show detection that is the point of the watchdog.
+     *
+     * It gates the EXPECTATION only. The hourly `teleframe:notify watch --check`
+     * stays registered (gated on the master switch alone — see
+     * scheduleBackupWatchdogCheck()), because with an empty expectation list
+     * check() returns nothing: a check with nothing to check costs one cheap
+     * process, and it is what makes the alarm return the moment a trigger is
+     * declared, with no further change.
+     */
+    private static function triggerArmed(ConfigRepository $config): bool
+    {
+        return (bool) ($config->get('teleframe.store.backup.schedule.package_schedule.enabled') ?? false)
+            || (bool) ($config->get('teleframe.store.backup.schedule.external_trigger') ?? false);
+    }
+
+    /**
      * The DERIVED 'backup' registration: topic ⇒ expect-every, read fresh on
      * every check() (design §5). Gated by the master switch AND the schedule
-     * switch, and the expect window is interval ×
-     * watchdog_expect_multiplier with a 3600 s floor (fresh-install grace) —
-     * at the shipped multiplier of 2 this is exactly
+     * switch AND a declared dump trigger (triggerArmed(), F13-1), and the expect
+     * window is interval × watchdog_expect_multiplier with a 3600 s floor
+     * (fresh-install grace) — at the shipped multiplier of 2 this is exactly
      * BackupScheduleSpec::watchdogInterval(), which is the same window the
      * backup-watchdog-check schedule polls at.
+     *
+     * THE THIRD GATE IS F13-1. The first two answer "is the watchdog wanted?"; the
+     * third answers "is there anything to be late?". With no declared trigger there
+     * is nothing to be late for, and registering anyway is what produced the false
+     * "backup missing" alarm on a default install.
      *
      * @return \Closure(): array<string, int>
      */
@@ -350,6 +399,10 @@ final class StoreBackupServiceProvider extends ServiceProvider
             $scheduled = (bool) ($config->get('teleframe.store.backup.schedule.enabled') ?? false);
 
             if (! self::masterEnabled($config) || ! $scheduled) {
+                return [];
+            }
+
+            if (! self::triggerArmed($config)) {
                 return [];
             }
 
@@ -658,7 +711,14 @@ final class StoreBackupServiceProvider extends ServiceProvider
      * one-line-cron posture) while still wanting the no-show alert — so
      * schedule.enabled must not decide this. The master switch does, and
      * `false` now genuinely silences it (it did not before: see
-     * masterEnabled()). A host WITH Temporal maps the
+     * masterEnabled()).
+     *
+     * NOT gated on a declared dump trigger, unlike the EXPECTATION it checks
+     * (F13-1). Those are different questions and the check answers neither of
+     * them: it is registered on a default install, finds an empty expectation
+     * list, and reports nothing. Keeping it registered is what lets the alarm
+     * come back the instant a host declares a trigger — no second boot, no
+     * schedule edit — and a check with nothing to check is one cheap process. A host WITH Temporal maps the
      * `teleclient.notify.check-no-show` activity onto the same command; a
      * host without any scheduler runs `php artisan teleframe:notify watch
      * --check` from cron. Registered as the command STRING (not a closure),

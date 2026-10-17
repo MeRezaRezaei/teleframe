@@ -162,9 +162,18 @@ final class PassportCredentialsVerifier
      * point the envelope is accepted, instead of inheriting it implicitly from
      * a property of a call three lines away — and it is the anchor the two
      * nested checks below hang off, neither of which any production code path
-     * calls today (nothing in `src/` ever invokes `decryptDataCredentials()` or
-     * `decryptFileCredentials()`; `SecureValueTraversal` deliberately only
-     * COUNTS the nested `SecureData`/files and never decrypts them).
+     * calls today. (The DECRYPTOR is reached, and has been all along:
+     * `PassportDataEnvelope::decryptWith()` calls
+     * `PassportDecryptor::decryptDataCredentials()` at
+     * src/Teleframe/Passport/PassportDataEnvelope.php:103, which
+     * `PassportDocumentResolver.php:191,330` reach. An earlier version of this
+     * comment claimed "nothing in `src/` ever invokes
+     * `decryptDataCredentials()` or `decryptFileCredentials()`", which was
+     * false, and would have licensed deleting a live decrypt path as dead
+     * code. What is genuinely never exercised is the NESTED per-field
+     * verification: `SecureValueTraversal` only COUNTS the nested
+     * `SecureData`/files and never decrypts them, so the two checks below stay
+     * unproven by anything but their own tests.)
      *
      * @throws RuntimeException with {@see self::INTEGRITY_ERROR} on every refusal
      */

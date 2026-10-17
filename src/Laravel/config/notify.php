@@ -27,6 +27,30 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | THE LOGGER HALF — no key, because it is not a setting. Two container
+    | seams ship bound on every install, so this package can be a LOG
+    | system, not only a notifier that can log:
+    |
+    |   teleclient.notify.psr3        Psr3NotifyBridge    — a PSR-3
+    |   teleclient.notify.level_logger NotificationLogger — a Level→topic
+    |                                        funnel that returns the job id
+    |
+    | Point a log channel at the first one to have ordinary `Log::warning()`
+    | calls arrive as notifications on their level's topic:
+    |
+    |     'channels' => ['telegram' => [
+    |         'driver' => 'custom', 'via' => \MeRezaRezaei\Teleframe\Notify\FacadeSupport::PSR3_KEY,
+    |     ]],
+    |
+    | Or resolve it directly: `app(Psr3NotifyBridge::class)->error('…')`.
+    |
+    | It is NOT bound as Psr\Log\LoggerInterface on purpose: notify logs
+    | its own internal warnings through that interface, so binding the bridge
+    | there would feed notify's diagnostics back into a notify send.
+    */
+
+    /*
+    |--------------------------------------------------------------------------
     | Transport — WHICH Telegram account the notifier sends as. This is the
     | key that made `UserScopeTransport` reachable; before it existed the
     | class shipped with no config key, no import and no binding anywhere in
@@ -86,13 +110,21 @@ return [
        send-rate rows). Per-send override: PendingNotify::premium(bool).
 
        THE OWNER ASKED FOR MORE THAN THIS: "enhanced check on … if they have
-       premium" is a LIVE flag, not a config guess. With
-       `premium_probe.user_id` set AND the host binding
-       teleclient.notify.premium.transport (users.getFullUser is MTProto — a
-       bot token cannot call it), every send re-confirms the flag against the
-       account and the raised caps apply. A probe that fails answers
-       `unknown` and the static flag above still governs, so a broken probe
-       never costs a send its caps and never breaks the send.
+       premium" is a LIVE flag, not a config guess. On any MTProto user-scope
+       install the probe now runs WITHOUT configuration: it dials
+       users.getFullUser through the very account scope the notify transport
+       already resolves, and with `premium_probe.user_id` unset it reads that
+       account's own id out of its session. Every send then re-confirms the
+       flag and the raised caps apply. A probe that fails answers `unknown`
+       and the static flag above still governs, so a broken probe never costs
+       a send its caps and never breaks the send.
+
+       A BOT token still cannot answer users.getFullUser, so a bot-transport
+       install has no probe and the static flag is the whole answer — that is
+       the transport's real limit, not an inert setting.
+
+       A host with its own dialer (or a scope of its own shape) can still
+       override the wiring verbatim:
 
            $this->app->bind(NotifyServiceProvider::PREMIUM_TRANSPORT_KEY, fn () =>
                fn (string $method, array $params): array =>
@@ -100,8 +132,10 @@ return [
                        ->user()->mtproto->call($method, $params)); */
     'premium' => (bool) env('TELEFRAME_NOTIFY_PREMIUM', false),
     'premium_probe' => [
-        /* Telegram user id whose premium flag is probed. 0 = no live probe
-           (the static flag above governs, as before). */
+        /* Telegram user id whose premium flag is probed. 0 = derive it from
+           the signed-in account scope (the default, and what makes the probe
+           reachable at all). Set it only to probe a DIFFERENT account than
+           the one sending. */
         'user_id' => (int) env('TELEFRAME_NOTIFY_PREMIUM_USER_ID', 0),
         /* Sync cache TTL for the probe result (a failing target is not
            re-probed on every send). */
@@ -114,22 +148,25 @@ return [
     | consulted (CapabilityCheck::checkRate's send_rate / per_chat_rate /
     | topic_budget rows and each topic row's throttle_per_hour).
     |
-    | They are now enforced on every send, counted in the host's PSR-16 cache
-    | so a budget holds across processes. Over budget = a LOUD
-    | NotifyException, never a silent drop — the same posture as every other
-    | cap in the pipeline.
+    | They are consulted on every send, counted in the host's PSR-16 cache so
+    | a budget holds across processes.
     |
-    | `enforce => false` makes the guards ADVISORY: the over-budget send is
-    | logged at warning and still goes out. The right posture for a host
-    | that would rather flood than lose a watchdog alert.
+    | `enforce => false` (THE SHIPPED DEFAULT) makes the guards ADVISORY: an
+    | over-budget send is logged at warning and still goes out. This used to
+    | ship `true`, and the shipped per_chat_rate row is Telegram's REAL
+    | per-chat bot limit of 1 msg/s — so a stock install's SECOND log call in
+    | the same second raised a NotifyException straight back into the caller's
+    | log statement. A package whose own description is "no one uses telegram
+    | for high rate of notifications" must not throw on ordinary use by
+    | default, and a lost watchdog alert is worse than a noisy chat.
     |
-    | WATCH OUT: the shipped per_chat_rate row is 1 msg/s (Telegram's real
-    | per-chat bot limit), so two notifications in the same second to the
-    | same chat raise. Merge a `capabilities` row to widen it, or set
-    | enforce=false.
+    | `enforce => true` is the one-key opt-in for a host that would rather
+    | hard-fail than flood, and it restores the loud NotifyException (never a
+    | silent drop either way). Merge a `capabilities` row to widen
+    | per_chat_rate rather than disabling the guard.
     */
     'budgets' => [
-        'enforce' => (bool) env('TELEFRAME_NOTIFY_BUDGET_ENFORCE', true),
+        'enforce' => (bool) env('TELEFRAME_NOTIFY_BUDGET_ENFORCE', false),
     ],
 
     /*

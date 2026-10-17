@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Store\Schedules\Worker;
 
 use Closure;
+use MeRezaRezaei\Teleframe\App\AppDefinition;
 use Temporal\WorkerFactory;
 
 /**
@@ -147,6 +148,21 @@ final class TemporalWorker
         ?Closure $sdkProbe = null,
         private readonly array $defaultBuckets = [],
     ) {
+        // Refuse an unrepresentable (app, call) pair HERE, at construction,
+        // rather than letting it reach the worker. bin/teleframe-worker hands
+        // this constructor raw pairs from `--app=`/`--call=` flags, and that
+        // path never goes through AppDefinition::define(), so nothing else would
+        // catch a name holding the wire separator. The worker would register a
+        // workflow type it cannot serve, and then report the schedule NOT SERVED
+        // by a worker it had already registered.
+        //
+        // Validating at construction also means the operator sees the rename
+        // suggestion while there is still nothing to unwind, instead of after a
+        // Roadrunner handshake and a worker registration.
+        foreach ($this->appCalls as $pair) {
+            AppDefinition::assertPairRepresentable((string) $pair[0], (string) $pair[1]);
+        }
+
         $this->sdkProbe = $sdkProbe;
     }
 

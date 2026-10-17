@@ -33,10 +33,51 @@ final class AppResponder
 {
     private readonly HandlerRegistry $handlerTable;
 
+    /**
+     * Every refusal install() has raised in THIS process, oldest first.
+     *
+     * install() keeps its loud contract (it throws), but a caller that must not
+     * die on a bad declaration — provider boot() installs every configured
+     * app, so one shadowed row would otherwise take down every process, artisan
+     * included — needs the refusal as a VALUE to report and move on. The
+     * exception is the module's own AppException naming the app and the
+     * trigger, so `teleframe:app list` can show the same sentence the boot
+     * reported. The app name is kept as a FIELD, not parsed back out of the
+     * message, so a lookup cannot match a name that is a prefix of another.
+     *
+     * @var list<array{app: string, trigger: string, priority: int, exception: AppException}>
+     */
+    private array $refusals = [];
+
     public function __construct(
         ?HandlerRegistry $handlerTable = null,
     ) {
         $this->handlerTable = $handlerTable ?? HandlerRegistry::instance();
+    }
+
+    /**
+     * The install() refusals recorded in this process, oldest first.
+     *
+     * @return list<AppException> empty when every app installed clean
+     */
+    public function refusals(): array
+    {
+        return array_map(static fn (array $refusal): AppException => $refusal['exception'], $this->refusals);
+    }
+
+    /**
+     * The refusal recorded for one app name, or null when that app installed
+     * clean (or was never installed in this process).
+     */
+    public function refusalFor(string $name): ?AppException
+    {
+        foreach ($this->refusals as $refusal) {
+            if ($refusal['app'] === $name) {
+                return $refusal['exception'];
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -64,16 +105,26 @@ final class AppResponder
      * `on('updateNewMessage')` at default priority 0, matcher resolving
      * `app:app-a` and app-b's closure never being invoked.
      *
-     * This install() used to do nothing about it. A silently dead handler is the
-     * exact failure class this repo keeps paying to remove, so it is a HARD
-     * refusal here rather than a warning nobody reads: the app's own triggers
-     * are validated BEFORE anything is registered, so a refusal leaves the table
-     * exactly as it was (no half-installed app).
+     * That guard compared match STRINGS and so missed the wider grammar: a
+     * host's `onMessage()` catch-all `'*'`, a `'prefix*'`, or any higher-
+     * priority superset row installed an app's trigger green and dead (F16-1).
+     * refuseShadowed() now decides containment over the whole shipped grammar;
+     * see its docblock for the rule and for what stays deliberately allowed.
+     *
+     * This install() used to do nothing about any of it. A silently dead handler
+     * is the exact failure class this repo keeps paying to remove, so it is a
+     * HARD refusal here rather than a warning nobody reads: the app's own
+     * triggers are validated BEFORE anything is registered, so a refusal leaves
+     * the table exactly as it was (no half-installed app). The refusal is ALSO
+     * recorded on this responder (refusals()) before it propagates, so a caller
+     * that must not die on it — provider boot installs every configured app —
+     * can report it and continue.
      *
      * @return int count of triggers installed (0 when already installed)
      *
-     * @throws \InvalidArgumentException when another app already holds an equal
-     *                                   match at an equal priority
+     * @throws \InvalidArgumentException when another owner's preceding row
+     *                                   matches every update this app's
+     *                                   trigger would match
      */
     public function install(AppDefinition $app): int
     {
@@ -101,16 +152,45 @@ final class AppResponder
     }
 
     /**
-     * Refuse before registering: for every trigger this app declares, is there
-     * already a registration with the SAME match and the SAME priority that
-     * belongs to somebody else?
+     * Refuse before registering: would this app's trigger EVER run?
      *
-     * Only exact match + exact priority. A different match is not a conflict
-     * (the two patterns are independent rows in the table), and a deliberately
-     * different priority is the documented way to disambiguate — which of the two
-     * wins is then the host's stated intent, not an accident.
+     * THE RULE (F16-1). HandlerMatcher is first-match-wins over
+     * HandlerRegistry::all() — priority DESC, stable tie-break by
+     * registration order. A trigger appended to that table therefore sits
+     * after every row already in it, and precedes it only when its priority is
+     * strictly higher. So a trigger is DEAD exactly when some other owner's
+     * row precedes it AND that row matches every update this trigger would
+     * have matched. That is the whole class, and it is decidable with the
+     * shipped grammar using string functions alone (covers() below) — no
+     * regex, no matcher replay.
      *
-     * @throws \InvalidArgumentException
+     * WHAT USED TO BE MISSED. The shipped guard compared the match STRINGS, so
+     * only two apps declaring the IDENTICAL pattern collided. The common cases
+     * slipped through installed-green-and-never-run:
+     *   - a host's `onMessage()` catch-all `'*'` at priority 0 — what
+     *     HandlerRegistry::onMessage() registers — installed FIRST, which is the
+     *     ordinary order when a host subscribes and then declares an app;
+     *   - a `'prefix*'` row ahead of the exact match it contains;
+     *   - a higher-priority `'*'`/`'prefix*'` row from any owner.
+     * In all three, install() returned the trigger count, the `app:{name}` tag
+     * sat on the table, isInstalled() was true, `teleframe:app list` showed the
+     * app installed — and the handler never ran. Silent wrong, order-dependent.
+     *
+     * WHAT IS STILL ALLOWED, deliberately:
+     *  - a different priority — priority IS the documented disambiguation lever
+     *    and "the host has stated which one wins" is not an accident (pinned by
+     *    a_different_priority_is_allowed_and_the_higher_one_wins);
+     *  - disjoint patterns — two independent rows;
+     *  - a pattern the other row does not cover, in either direction;
+     *  - WITHIN-app overlap (the same app declaring `'*'` and an exact match):
+     *    one app's two triggers are one program, and the table's own first-match
+     *    posture over them is that app author's stated intent. Refusing it
+     *    would break a legal shipping declaration to police a self-shadow. The
+     *    consequence is stated here so it is not a hidden hole: a within-app
+     *    narrower trigger behind the app's own catch-all stays dead, and the
+     *    host who wants both must give them different priorities.
+     *
+     * @throws \InvalidArgumentException when this app's trigger could never win
      */
     private function refuseShadowed(AppDefinition $app): void
     {
@@ -118,33 +198,112 @@ final class AppResponder
 
         foreach ($app->triggers() as $trigger) {
             foreach ($this->handlerTable->all() as $registered) {
-                if ($registered->match !== $trigger->match) {
+                // A lower-priority existing row sorts AFTER the trigger about
+                // to be appended, so the new trigger wins and the host's stated
+                // priority stands. Not a refusal.
+                if ($registered->priority < $trigger->priority) {
                     continue;
                 }
 
-                if ($registered->priority !== $trigger->priority) {
-                    continue;
-                }
-
-                // A same-app row is this app's own earlier trigger; the
-                // within-app duplicate is AppDefinition's call-name rule's job
-                // for calls, and for triggers the table's own first-match posture
-                // is the host's stated intent.
+                // A same-app row is this app's own earlier trigger — the
+                // within-app exemption documented above.
                 if ($registered->tag === $tag) {
                     continue;
                 }
 
-                throw new \InvalidArgumentException(sprintf(
-                    'app [%s] trigger [%s] at priority %d is unreachable: [%s] already registered the same '
-                    .'match at the same priority, and handler matching is first-match-wins, so this app\'s '
-                    .'handler would never run. Give one of them a different priority, or a different match.',
+                if (! self::covers($registered->match, $trigger->match)) {
+                    continue;
+                }
+
+                $refusal = new \InvalidArgumentException(sprintf(
+                    'app [%s] trigger [%s] at priority %d is unreachable: %s already registered the match [%s] '
+                    .'at priority %d, which matches every update this trigger would match, and handler matching is '
+                    .'first-match-wins, so this app\'s handler would never run. Give one of them a different '
+                    .'priority, or a different match.',
                     $app->name,
                     $trigger->match,
                     $trigger->priority,
                     $this->describeOwner($registered->tag),
+                    $registered->match,
+                    $registered->priority,
                 ));
+
+                // Recorded BEFORE it propagates: the throw is the loud contract
+                // callers already depend on, and the record is what lets a
+                // caller that must not die (provider boot) report it. Idempotent
+                // per (app, trigger): provider boot and `teleframe:app register`
+                // both install in the same process, and the same refusal must
+                // not be counted twice.
+                foreach ($this->refusals as $recorded) {
+                    if ($recorded['app'] === $app->name
+                        && $recorded['trigger'] === $trigger->match
+                        && $recorded['priority'] === $trigger->priority) {
+                        throw $refusal;
+                    }
+                }
+
+                $this->refusals[] = [
+                    'app' => $app->name,
+                    'trigger' => $trigger->match,
+                    'priority' => $trigger->priority,
+                    'exception' => new AppException(
+                        'app ['.$app->name.'] not installed: '.$refusal->getMessage(),
+                        $refusal,
+                    ),
+                ];
+
+                throw $refusal;
             }
         }
+    }
+
+    /**
+     * Does $outer match EVERY update $inner matches — i.e. if $outer precedes
+     * $inner in the table, does it swallow all of $inner's updates?
+     *
+     * The shipped grammar is decidable with string functions alone, so this is
+     * a comparison of the three regex-free forms, never a matcher replay and
+     * never a regex:
+     *   '*'        covers everything
+     *   'Prefix*'  covers every constructor starting with Prefix
+     *   'Foo'      covers exactly 'Foo' — and nothing else, never 'FooBar'
+     *
+     * A pattern carrying a `%s` token is sscanf-shaped, so the only
+     * containment this can decide for it is equality (handled first, and the
+     * case the shipped guard already covered). It is never guessed: an
+     * undecidable shape is reported as "does not cover", which leaves the
+     * trigger installed exactly as it behaves today.
+     */
+    private static function covers(string $outer, string $inner): bool
+    {
+        if ($outer === $inner) {
+            return true;
+        }
+
+        if (str_contains($outer, '%s') || str_contains($inner, '%s')) {
+            return false;
+        }
+
+        if ($outer === '*') {
+            return true;
+        }
+
+        // An exact outer covers only itself, which the equality above already
+        // answered: 'Foo' does not cover 'FooBar'.
+        if (! str_ends_with($outer, '*')) {
+            return false;
+        }
+
+        $outerPrefix = substr($outer, 0, -1);
+
+        // An exact inner under a prefix outer: 'updateNewMessage*' covers 'updateNewMessage'.
+        if (! str_ends_with($inner, '*')) {
+            return str_starts_with($inner, $outerPrefix);
+        }
+
+        // Two prefix forms: the shorter/equal prefix swallows the longer one
+        // ('update*' covers 'updateNewMessage*', never the reverse).
+        return str_starts_with(substr($inner, 0, -1), $outerPrefix);
     }
 
     /** A readable owner name for the refusal: the tag, or the callable's shape. */

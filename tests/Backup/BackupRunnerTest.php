@@ -523,11 +523,15 @@ final class BackupRunnerTest extends TestCase
             // the test's own footprint rather than the boundary rule.
             file_put_contents($small, substr($contents, 0, 9973));
 
-            foreach ([[$source, 3000003], [$source, 1000001], [$small, 7], [$source, ChunkPlanner::PREMIUM_CAP]] as [$file, $chunkSize]) {
+            // The premium-cap row CLAIMS premium: a free account cannot send a
+            // PREMIUM_CAP document (F12-1), and the point of this row is the
+            // boundary rule AT the cap, not the cap's account tier — so the
+            // tier is declared rather than assumed.
+            foreach ([[$source, 3000003, false], [$source, 1000001, false], [$small, 7, false], [$source, ChunkPlanner::PREMIUM_CAP, true]] as [$file, $chunkSize, $premium]) {
                 $vault = new InMemoryVault;
 
                 $stats = BackupRunner::run(
-                    ['paths' => [$file], 'set' => 'ident', 'chunk_size' => $chunkSize],
+                    ['paths' => [$file], 'set' => 'ident', 'chunk_size' => $chunkSize, 'premium' => $premium],
                     $vault,
                     'pw',
                 );

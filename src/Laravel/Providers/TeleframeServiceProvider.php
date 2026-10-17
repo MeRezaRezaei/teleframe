@@ -494,10 +494,42 @@ class TeleframeServiceProvider extends ServiceProvider
                 // It is the SAME passphrase the command seals the chunks with
                 // (TELEFRAME_BACKUP_PASSPHRASE), so the index and the chunks
                 // it indexes are one sealed set.
+                //
+                // THE PER-SET DESTINATION (teleframe.backup.sets.<id>.
+                // peer_type / .peer_id) is read HERE, from the set row, and
+                // not from the block above: the destination belongs to the
+                // SET, so one process can back a free account to a broadcast
+                // channel and a premium account to a group. The vault already
+                // took both as constructor arguments — nothing ever handed it
+                // a value, so the two documented set-row keys were reachable
+                // only by building the vault by hand, and declaring them here
+                // without this would have made them config read by nothing.
+                //
+                // AN UNSET ROW LANDS ON THE VAULT'S OWN DEFAULTS, which is the
+                // path this line took before the keys existed: PEER_CHANNEL,
+                // peerId null, find-or-create by title. That is why declaring
+                // them changed nothing for a host that does not set them.
+                $setRow = $config->get('teleframe.backup.sets.'.$setId);
+                $setRow = is_array($setRow) ? $setRow : [];
+
+                // An unknown kind is NOT normalised here: TelegramVault's
+                // constructor refuses it by name, which is the error an
+                // operator who typed 'supergroup' needs to see.
+                $peerType = (string) ($setRow['peer_type'] ?? TelegramVault::PEER_CHANNEL);
+
+                // env() hands back a STRING and the vault takes ?int. 0 is not
+                // "unset" either — casting null to 0 would name a dialog id
+                // that cannot exist and turn the find-or-create fallback into
+                // a hard "no such peer" failure on every run.
+                $rawPeerId = $setRow['peer_id'] ?? null;
+                $peerId = ($rawPeerId === null || $rawPeerId === '') ? null : (int) $rawPeerId;
+
                 return TelegramVault::forScope(
                     $resolver($accountId),
                     $setId,
                     $passphrase,
+                    $peerType,
+                    $peerId,
                 );
             };
         });

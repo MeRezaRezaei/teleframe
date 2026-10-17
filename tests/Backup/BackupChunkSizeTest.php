@@ -15,13 +15,17 @@ use PHPUnit\Framework\TestCase;
  *
  * The owner's "it make files into 4 gig chunks" (verbatim 2026-09-24:40) is
  * capability S8 = TStore, already honoured by Store\ChunkPlanner. This suite
- * pins the two facts that were previously implicit and got conflated:
+ * pins the three facts that were previously implicit and got conflated:
  *
  *  1. the default is 4 MiB of BYTES, stated as a number so a future edit
  *     cannot silently drift it; and
- *  2. the ONLY hard ceiling is Telegram's document cap, and that ceiling is
- *     read from ChunkPlanner — the same single source of truth the TStore
- *     path uses — rather than being restated as a literal in this module.
+ *  2. the hard ceiling is read from ChunkPlanner — the same single source
+ *     of truth the TStore path uses — rather than restated as a literal; and
+ *  3. WHICH ceiling applies is THE ACCOUNT's, declared with `premium => true`
+ *     on the backup set. A free account cannot send a PREMIUM_CAP document,
+ *     so a set that claimed the premium cap without claiming to be premium
+ *     used to validate cleanly and then fail at upload time (F12-1) — the
+ *     single most expensive moment to discover a configuration error.
  */
 final class BackupChunkSizeTest extends TestCase
 {
@@ -71,11 +75,13 @@ final class BackupChunkSizeTest extends TestCase
     {
         // Exactly the cap is legal: it is the largest single document any
         // account can send, so the guard must be 'greater than', not 'gte'.
+        // It also has to be CLAIMED (`premium => true`) — see
+        // test_free_account_refuses_the_premium_cap below.
         $root = self::makeSet();
         $vault = new InMemoryVault;
 
         $stats = BackupRunner::run(
-            ['paths' => [$root.'/a.txt'], 'set' => 'docs', 'chunk_size' => ChunkPlanner::PREMIUM_CAP],
+            ['paths' => [$root.'/a.txt'], 'set' => 'docs', 'chunk_size' => ChunkPlanner::PREMIUM_CAP, 'premium' => true],
             $vault,
             'pw',
         );
@@ -92,7 +98,7 @@ final class BackupChunkSizeTest extends TestCase
         $this->expectExceptionMessage('exceeds the Telegram document cap');
 
         BackupRunner::run(
-            ['paths' => [$root.'/a.txt'], 'set' => 'docs', 'chunk_size' => ChunkPlanner::PREMIUM_CAP + 1],
+            ['paths' => [$root.'/a.txt'], 'set' => 'docs', 'chunk_size' => ChunkPlanner::PREMIUM_CAP + 1, 'premium' => true],
             $vault,
             'pw',
         );
@@ -105,7 +111,7 @@ final class BackupChunkSizeTest extends TestCase
 
         try {
             BackupRunner::run(
-                ['paths' => [$root.'/a.txt'], 'set' => 'docs', 'chunk_size' => ChunkPlanner::PREMIUM_CAP + 1],
+                ['paths' => [$root.'/a.txt'], 'set' => 'docs', 'chunk_size' => ChunkPlanner::PREMIUM_CAP + 1, 'premium' => true],
                 $vault,
                 'pw',
             );
@@ -116,6 +122,76 @@ final class BackupChunkSizeTest extends TestCase
             self::assertStringContainsString((string) ChunkPlanner::PREMIUM_CAP, $e->getMessage());
             self::assertStringContainsString('one whole document', $e->getMessage());
         }
+    }
+
+    // ------------------------------------------------------------------
+    // F12-1 — the free-account gap. A chunk_size between FREE_CAP and
+    // PREMIUM_CAP used to validate cleanly and then fail at UPLOAD time on
+    // a non-premium account, which is the worst possible moment: after the
+    // whole set has been scanned, chunked and encrypted.
+    // ------------------------------------------------------------------
+
+    public function test_free_account_refuses_the_premium_cap(): void
+    {
+        $root = self::makeSet();
+        $vault = new InMemoryVault;
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('exceeds the FREE-account Telegram document cap');
+
+        BackupRunner::run(
+            ['paths' => [$root.'/a.txt'], 'set' => 'docs', 'chunk_size' => ChunkPlanner::PREMIUM_CAP],
+            $vault,
+            'pw',
+        );
+    }
+
+    public function test_free_account_refusal_names_the_free_cap_and_the_way_out(): void
+    {
+        $root = self::makeSet();
+        $vault = new InMemoryVault;
+
+        try {
+            BackupRunner::run(
+                ['paths' => [$root.'/a.txt'], 'set' => 'docs', 'chunk_size' => ChunkPlanner::FREE_CAP + 1],
+                $vault,
+                'pw',
+            );
+            self::fail('expected a free-account chunk_size above FREE_CAP to be rejected');
+        } catch (InvalidArgumentException $e) {
+            self::assertStringContainsString((string) ChunkPlanner::FREE_CAP, $e->getMessage());
+            self::assertStringContainsString('premium => true', $e->getMessage());
+            self::assertStringContainsString((string) ChunkPlanner::PREMIUM_CAP, $e->getMessage());
+        }
+    }
+
+    public function test_chunk_size_exactly_at_the_free_cap_is_accepted(): void
+    {
+        $root = self::makeSet();
+        $vault = new InMemoryVault;
+
+        $stats = BackupRunner::run(
+            ['paths' => [$root.'/a.txt'], 'set' => 'docs', 'chunk_size' => ChunkPlanner::FREE_CAP],
+            $vault,
+            'pw',
+        );
+
+        self::assertSame(['uploaded' => 1, 'skipped' => 0, 'files' => 1, 'bytes' => 18], $stats);
+    }
+
+    public function test_premium_flag_must_be_a_boolean(): void
+    {
+        $root = self::makeSet();
+        $vault = new InMemoryVault;
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('premium must be a boolean');
+
+        BackupRunner::run(
+            ['paths' => [$root.'/a.txt'], 'set' => 'docs', 'premium' => 'yes'],
+            $vault,
+            'pw',
+        );
     }
 
     public function test_non_positive_chunk_size_is_still_rejected(): void
@@ -153,7 +229,7 @@ final class BackupChunkSizeTest extends TestCase
         );
         $large = new InMemoryVault;
         BackupRunner::run(
-            ['paths' => [$root.'/c.txt'], 'set' => 'docs', 'chunk_size' => ChunkPlanner::PREMIUM_CAP],
+            ['paths' => [$root.'/c.txt'], 'set' => 'docs', 'chunk_size' => ChunkPlanner::PREMIUM_CAP, 'premium' => true],
             $large,
             'pw',
         );

@@ -5,13 +5,16 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Laravel\Services;
 
 use Closure;
+use Illuminate\Container\Container;
 use MeRezaRezaei\Teleframe\Bot\Services\BotClient;
+use MeRezaRezaei\Teleframe\Bus\CommittedRowSink;
 use MeRezaRezaei\Teleframe\Core\Contracts\SignalSink;
 use MeRezaRezaei\Teleframe\Core\Contracts\UpdateSinkInterface;
 use MeRezaRezaei\Teleframe\Core\Exceptions\Rpc\AuthKeyException;
 use MeRezaRezaei\Teleframe\Core\Exceptions\Rpc\FloodWaitException;
 use MeRezaRezaei\Teleframe\Core\Exceptions\TelegramException;
 use MeRezaRezaei\Teleframe\Core\Services\UserAccountScope;
+use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
 use MeRezaRezaei\Teleframe\Laravel\Events\TelegramGapDetected;
 use MeRezaRezaei\Teleframe\Laravel\Events\TelegramResynced;
 use MeRezaRezaei\Teleframe\Laravel\Events\TelegramSessionRevoked;
@@ -148,6 +151,24 @@ class UpdatePollerService
      */
     protected ?string $producerFrame = null;
 
+    /**
+     * The truth writer the producer path commits through, or null for a host
+     * with no container.
+     *
+     * RESOLVED ONCE, LAZILY, and never required. `UpdateIngestor` is a
+     * container-resolvable class in every Laravel host, so this is a lookup;
+     * on a framework-free host — or a container that cannot build one — it is
+     * null and the sink publishes an identity-only entry carrying the -1/-1
+     * sentinels (D-042) rather than the pre-inversion payload.
+     *
+     * It is NOT resolved in the constructor: a host that only ever polls
+     * through a non-committing sink (EventDispatcherSink, a fan-out of two
+     * sinks) must not be made to build a database writer it never calls.
+     */
+    private bool $committerResolved = false;
+
+    private ?UpdateIngestor $committer = null;
+
     public function __construct(?UpdateSinkInterface $sink = null, private ?SignalSink $signalSink = null)
     {
         $this->sink = $sink ?? new EventDispatcherSink;
@@ -171,6 +192,49 @@ class UpdatePollerService
     public function getSink(): UpdateSinkInterface
     {
         return $this->sink;
+    }
+
+    /**
+     * The truth writer this poller commits through, resolved once from the
+     * container and memoised — INCLUDING a null, so a host without one pays
+     * the lookup once rather than once per update.
+     *
+     * Guarded rather than bare `app()`: this class is documented as usable
+     * outside a framework, and a framework-free host must get the
+     * identity-only entry, not a fatal on a container that was never booted.
+     */
+    public function committer(): ?UpdateIngestor
+    {
+        if (! $this->committerResolved) {
+            $this->committerResolved = true;
+
+            try {
+                $container = Container::getInstance();
+
+                if ($container->bound(UpdateIngestor::class) || $container->has('app')) {
+                    $this->committer = $container->make(UpdateIngestor::class);
+                }
+            } catch (Throwable) {
+                // No container, or one that cannot build a writer. Identity-only
+                // entries are the honest degradation; the daemon path always
+                // has both, because it runs inside the host app.
+                $this->committer = null;
+            }
+        }
+
+        return $this->committer;
+    }
+
+    /**
+     * Inject the truth writer, skipping the container lookup. For a host that
+     * binds its own ingestor, and for a test that wants one specific writer.
+     */
+    public function withCommitter(?UpdateIngestor $committer): static
+    {
+        $this->committerResolved = true;
+        $this->committer = $committer;
+
+        return $this;
     }
 
     /**
@@ -868,7 +932,18 @@ class UpdatePollerService
             }
 
             // Send to pluggable sink (EventDispatcher, Redis, Postgres, etc.)
-            if (! $this->sink->handle($update, $source)) {
+            //
+            // THE INVERSION, in one branch (D-039/D-040). A sink that speaks
+            // CommittedRowSink takes the two-phase form: it commits the row
+            // through the writer this poller resolved, under the frame minted
+            // above, and only then publishes the committed key. Every other
+            // sink keeps the one-argument face — an event dispatcher has no row
+            // to name and must not be handed a database writer.
+            $handled = $this->sink instanceof CommittedRowSink
+                ? $this->sink->handleCommitted($update, $source, $this->committer(), $frame)
+                : $this->sink->handle($update, $source);
+
+            if (! $handled) {
                 return;
             }
 

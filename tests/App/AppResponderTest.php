@@ -100,7 +100,14 @@ final class AppResponderTest extends TestCase
     {
         // A foreign tagged row sits in the table before the app installs:
         // uninstall must count ONLY the app:echo-bot rows, never others.
-        $this->table->on('*', self::handler(), tag: 'watchdog');
+        //
+        // The foreign row is a CATCH-ALL at priority -1, not 0: a catch-all that
+        // PRECEDES an app trigger at the same priority makes that trigger
+        // unreachable, and install() refuses it by name (F16-1 — the refusal is
+        // pinned in AppResponderTriggerShadowingTest). A foreign catch-all one
+        // step BELOW is the honest shape for this test, whose subject is the
+        // tagged-row count and not the ordering.
+        $this->table->on('*', self::handler(), -1, tag: 'watchdog');
 
         $this->responder->install($this->app());
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Laravel\Console;
 
 use Illuminate\Console\Command;
+use InvalidArgumentException;
 use MeRezaRezaei\Teleframe\App\AppCallSpec;
 use MeRezaRezaei\Teleframe\App\AppDefinition;
 use MeRezaRezaei\Teleframe\App\AppRuntime;
@@ -76,42 +77,94 @@ final class AppCommand extends Command
             // the shared pipeline only. AppRuntime::register() would
             // re-define and trip the registry's first-exact-match duplicate
             // guard, so the responder install is used directly.
-            $runtime->responder()->install($app);
-            $names[] = $app->name;
+            //
+            // A refused install is REPORTED, not fatal (F16-5): one app's
+            // unreachable trigger must not abort the whole run and hide the apps
+            // that did install. handle() catches RuntimeException, which is NOT
+            // InvalidArgumentException — without this guard the refusal left
+            // artisan as a bare stack trace with no app names on it.
+            try {
+                $runtime->responder()->install($app);
+                $names[] = $app->name;
+            } catch (InvalidArgumentException) {
+                // Recorded on the responder; reported below with every refusal.
+            }
+        }
+
+        $refusals = $runtime->responder()->refusals();
+        if ($refusals !== []) {
+            $this->error(count($refusals).' app(s) refused — their triggers would never run:');
+            foreach ($refusals as $refusal) {
+                $this->line('  - '.$refusal->getMessage());
+            }
         }
 
         if ($names === []) {
-            $this->info('No apps defined (teleframe.app.apps is empty) — nothing to register.');
+            if ($refusals === []) {
+                $this->info('No apps defined (teleframe.app.apps is empty) — nothing to register.');
+            }
 
-            return self::SUCCESS;
+            return $refusals === [] ? self::SUCCESS : self::FAILURE;
         }
 
         $this->info('Registered '.count($names).' app(s): '.implode(', ', $names)
             .' — triggers live on the shared handler table under tag app:{name}.');
 
-        return self::SUCCESS;
+        return $refusals === [] ? self::SUCCESS : self::FAILURE;
     }
 
     private function listApps(): int
     {
-        $apps = $this->service()->registry()->all();
+        $runtime = $this->service();
+        $apps = $runtime->registry()->all();
         if ($apps === []) {
             $this->info('No apps defined (teleframe.app.apps is empty).');
 
             return self::SUCCESS;
         }
 
-        $this->table(['name', 'mode', 'triggers', 'calls'], array_map(
+        // The STATUS column is the half this command must not skip (F16-5): an
+        // app whose trigger could never win the first-match table is refused at
+        // install (AppResponder::refuseShadowed) and provider boot reports it
+        // rather than dying. "installed" here means the app's triggers are on the
+        // shared hot table; a refused app says so IN this table, so the operator
+        // reads the reason without turning on a log.
+        $this->table(['name', 'mode', 'triggers', 'calls', 'status'], array_map(
             static fn (AppDefinition $app): array => [
                 $app->name,
                 $app->mode->value,
                 count($app->triggers),
                 count($app->calls),
+                self::status($runtime, $app),
             ],
             $apps,
         ));
 
+        $refused = $runtime->responder()->refusals();
+        if ($refused !== []) {
+            $this->error(count($refused).' app(s) refused:');
+            foreach ($refused as $refusal) {
+                $this->line('  - '.$refusal->getMessage());
+            }
+
+            return self::FAILURE;
+        }
+
         return self::SUCCESS;
+    }
+
+    /**
+     * What the shared handler table actually holds for this app: the trigger
+     * tag is the identity proof, and a refusal recorded at install is the
+     * negative of it.
+     */
+    private static function status(AppRuntime $runtime, AppDefinition $app): string
+    {
+        if ($runtime->responder()->isInstalled($app->name)) {
+            return 'installed';
+        }
+
+        return 'REFUSED — see below';
     }
 
     private function calls(): int

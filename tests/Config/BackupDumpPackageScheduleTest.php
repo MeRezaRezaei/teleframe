@@ -230,6 +230,52 @@ final class BackupDumpPackageScheduleTest extends TestCase
     }
 
     /**
+     * GATE 8 — AND TURNING IT ON ARMS THE ALARM (F13-1). The trigger is also the
+     * evidence the watchdog waits for, so this key is one of the two ways to
+     * declare that a dump will fire; `schedule.external_trigger` is the other
+     * (a host that keeps a crontab). Before F13-1 the two halves disagreed: the
+     * package could not fire the dump by default, yet it armed an alarm for a
+     * dump it could not fire.
+     */
+    public function test_the_package_trigger_is_also_the_evidence_the_watchdog_waits_for(): void
+    {
+        self::assertSame(
+            [],
+            $this->watchdogExpectations(),
+            'with the trigger off, nothing may be expected — this is the default install, and'
+            ."\nthe expectation it used to register was the false 'backup missing' alarm.",
+        );
+
+        self::assertSame(
+            ['backup' => 172800],
+            $this->watchdogExpectations(packageSchedule: true),
+            'with the package trigger on, the no-show expectation must be armed: the package both'
+            ."\nknows the dump fires and watches that it keeps firing.",
+        );
+    }
+
+    /**
+     * The derived 'backup' no-show registration, as the provider builds it from
+     * the live config.
+     *
+     * @return array<string, int>
+     */
+    private function watchdogExpectations(?bool $packageSchedule = null): array
+    {
+        $config = $this->app->make('config');
+
+        if ($packageSchedule !== null) {
+            $config->set('teleframe.store.backup.schedule.package_schedule.enabled', $packageSchedule);
+        }
+
+        $source = (new ReflectionMethod(StoreBackupServiceProvider::class, 'backupWatchSource'))
+            ->invoke(null, $config);
+        self::assertInstanceOf(\Closure::class, $source);
+
+        return $source();
+    }
+
+    /**
      * Run the provider's boot-time dump registration against a real Schedule
      * and report the dump events it registered.
      *

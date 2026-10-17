@@ -62,6 +62,29 @@ namespace MeRezaRezaei\Teleframe\Tests\Config;
  * watchdog.alert_log (read by registerWatchdog() via alertLogPath()).
  * Declared surface 169 -> 172, READ 159 -> 162. DeclaredKeyCoverageTest
  * caught all three UNCLASSIFIED first, which is this registry working.
+ *
+ * WHAT CHANGED 2026-10-16 (F13-1): one key added,
+ * teleframe.store.backup.schedule.external_trigger — the DECLARATION a host
+ * makes when the dump is fired by something this package cannot see (cron,
+ * systemd, Temporal, a person). Read by
+ * StoreBackupServiceProvider::triggerArmed(), which gates the 'backup'
+ * no-show EXPECTATION: with no declared trigger a default install no longer
+ * arms an alarm for a heartbeat nothing in the package can produce. Declared
+ * surface 172 -> 173, READ 162 -> 163.
+ *
+ * WHAT CHANGED 2026-10-16 (the backup per-set peer/tier keys): three keys
+ * added on the shipped sets.default row — teleframe.backup.sets.default.
+ * peer_type, .peer_id and .premium. These were the INVERSE of the usual
+ * defect: the code consumed them and NO config file declared them, so
+ * docs/backup.md told a host to write a key the published config had never
+ * heard of. premium was already READ (BackupRunner::premiumFlag() on the set
+ * row BackupCommand::runAction forwards); peer_type and .peer_id were NOT
+ * read by anything — TelegramVault took both as constructor arguments and
+ * the vault factory in TeleframeServiceProvider never handed it a value — so
+ * declaring them without wiring would have created the dead-config class
+ * instead of closing it. Both are wired now, at TeleframeServiceProvider's
+ * telegram branch (readersOf() shape B: the set row is read and the leaf
+ * indexed). Declared surface 173 -> 176, READ 163 -> 166.
  */
 final class ConfigKeyRegistry
 {
@@ -83,7 +106,7 @@ final class ConfigKeyRegistry
     public const CLASS_READ_CONDITIONAL = 'READ-CONDITIONAL';
 
     /**
-     * READ — 158 keys, each with a proven reader.
+     * READ — 166 keys, each with a proven reader.
      *
      * @var list<string>
      */
@@ -110,6 +133,25 @@ final class ConfigKeyRegistry
         'teleframe.backup.passphrase',
         'teleframe.backup.scheduled',
         'teleframe.backup.sets.default.excludes',
+        // The three PER-SET keys on the shipped sets.default row, all READ.
+        //
+        // premium: read by BackupRunner::premiumFlag($setConfig) on the set
+        // row BackupCommand::runAction forwards verbatim, and the value
+        // reaches behaviour — it selects which per-document cap
+        // assertChunkSize() checks. Declared 2026-10-16; it had been read
+        // since the F12 fix with no config file declaring it, which is the
+        // same defect shape as this registry's own READ_CONDITIONAL
+        // paragraph records for target.peer_id.
+        'teleframe.backup.sets.default.premium',
+        // peer_type / peer_id: read by the teleclient.backup.vault-factory
+        // bind in TeleframeServiceProvider, telegram branch — the row
+        // teleframe.backup.sets.<setId> is fetched and each leaf indexed,
+        // then handed to TelegramVault::forScope() as its peerType/peerId.
+        // Wires the two constructor arguments that no caller had ever filled
+        // in; an unset row falls to TelegramVault::PEER_CHANNEL / null,
+        // which is the path the line took before the keys existed.
+        'teleframe.backup.sets.default.peer_id',
+        'teleframe.backup.sets.default.peer_type',
         'teleframe.backup.sets.default.paths',
         'teleframe.bot_session',
         'teleframe.bot_token',
@@ -208,6 +250,13 @@ final class ConfigKeyRegistry
         'teleframe.store.backup.queue',
         'teleframe.store.backup.schedule.dsn',
         'teleframe.store.backup.schedule.enabled',
+        // F13-1: the declared trigger that arms the 'backup' no-show
+        // EXPECTATION. READ by StoreBackupServiceProvider::triggerArmed(), which
+        // is why a default install no longer registers an expectation for a
+        // heartbeat nothing in the package can produce. It is read, and the
+        // value reaches behaviour (the registration list itself) — nothing is
+        // folded into boolean algebra with it and nothing discards it.
+        'teleframe.store.backup.schedule.external_trigger',
         'teleframe.store.backup.schedule.interval_seconds',
         'teleframe.store.backup.schedule.package_schedule.daily_at',
         'teleframe.store.backup.schedule.package_schedule.enabled',

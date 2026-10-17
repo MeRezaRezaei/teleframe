@@ -27,7 +27,6 @@ use MeRezaRezaei\Teleframe\Handler\HandlerSink;
 use MeRezaRezaei\Teleframe\Handler\UpdateDispatcher;
 use MeRezaRezaei\Teleframe\Ingest\AccountRouteSeeder;
 use MeRezaRezaei\Teleframe\Laravel\Models\TfAccount;
-use MeRezaRezaei\Teleframe\Teleclient;
 use Throwable;
 
 /**
@@ -413,12 +412,10 @@ class DaemonCommand extends Command
     private function buildBusDrain(): IngestConsumer
     {
         $adapter = new LaravelRedisAdapter(Redis::connection());
-        $client = app(Teleclient::class);
         $routed = $this->handlerSink();
 
         return new IngestConsumer(
             $adapter,
-            $client,
             null,
             $routed === null
                 ? null
@@ -1430,7 +1427,6 @@ class DaemonCommand extends Command
     private function runIngestLoop(bool $once): int
     {
         $adapter = new LaravelRedisAdapter(Redis::connection());
-        $client = app(Teleclient::class);
         // NO MIRROR INGESTER — D-040, and for the same reason as
         // buildBusDrain() above: this is the BUS PATH, and the bus is where
         // `UpdateIngestor` has to be the writer, because its committed row is
@@ -1449,7 +1445,6 @@ class DaemonCommand extends Command
         // here", never a fatal.
         $consumer = new IngestConsumer(
             $adapter,
-            $client,
             null,
             $routed === null
                 ? null

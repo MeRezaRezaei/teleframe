@@ -98,6 +98,28 @@ final class AppRuntime
      * SchedulePublisher::install() WOULD be handed, per call, WITHOUT
      * installing (the read side of `calls`; `installCalls()` is the write).
      *
+     * THE MERGE, AND WHY IT IS array_replace() AND NOT `+=` (F16-6).
+     *
+     * `+=` on a name⇒payload map is FIRST-wins: on a colliding key it keeps
+     * the first payload and silently DROPS the second. That is the exact
+     * shape this package refuses everywhere else — AppRegistry::define()
+     * refuses a duplicate app name loudly and AppDefinition::define() refuses
+     * a within-app duplicate call name loudly — so a silent fold here is the
+     * one place the posture quietly stops holding. array_replace() is
+     * LAST-wins: still one row per key, but the semantics are named in the
+     * code instead of being a side effect of the operator.
+     *
+     * The collision is LATENT, not live, and that is measured rather than
+     * assumed. AppCallSpec::callId() is a function of the (app, call) PAIR
+     * plus a 12-hex sha256 digest, the registry refuses a duplicate app name,
+     * and a within-app duplicate call name is refused at declare time, so no
+     * two reachable payloads carry the same key today. The two operators are
+     * therefore IDENTICAL on every reachable input — which is precisely why
+     * this line needs to say so on the page, and why no behavioural test can
+     * witness the difference. tests/App/AppRuntimeCallMergeTest.php is the
+     * gate that does: it fails the moment `+=` comes back to either merge
+     * site, and it fails again if this comment stops naming the collision.
+     *
      * @return array<string, array{interval_seconds: int, activity: string, app: string, call: string}>
      */
     public function calls(): array
@@ -105,7 +127,7 @@ final class AppRuntime
         $spec = [];
 
         foreach ($this->registeredApps() as $app) {
-            $spec += (new AppCallSpec)->installSpec($app);
+            $spec = array_replace($spec, (new AppCallSpec)->installSpec($app));
         }
 
         return $spec;
@@ -217,6 +239,16 @@ final class AppRuntime
      * 'skipped (null schedule driver)' — mirrors how BackupScheduleSpec/
      * NotifyCommand install).
      *
+     * THE MERGE IS THE SAME ONE calls() MAKES (F16-6), and carries the same
+     * comment because this is the WRITE side: it is the payload that reaches
+     * the schedule host, so a colliding key folded away here would arm one
+     * app's cadence and silently drop the other app's call. array_replace()
+     * (last-wins) rather than `+=` (first-wins, which drops the second
+     * payload in silence); the collision is latent today because
+     * AppCallSpec::callId() keys on the (app, call) pair and both duplicate
+     * routes refuse loud. Same gate, same reasoning:
+     * tests/App/AppRuntimeCallMergeTest.php.
+     *
      * @return array<string, string> schedule id ⇒ install status
      */
     public function installCalls(): array
@@ -224,7 +256,7 @@ final class AppRuntime
         $payload = [];
 
         foreach ($this->registeredApps() as $app) {
-            $payload += (new AppCallSpec)->installSpec($app);
+            $payload = array_replace($payload, (new AppCallSpec)->installSpec($app));
         }
 
         return $this->schedules->install($payload);

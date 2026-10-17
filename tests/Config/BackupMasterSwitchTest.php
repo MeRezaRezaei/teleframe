@@ -36,6 +36,15 @@ use ReflectionMethod;
  * THE FIX. One reader (masterEnabled()) returning the key's own value, and
  * every call site gating on it with AND.
  *
+ * WHAT CAME AFTER (F13-1, 2026-10-16). The table below gained a third switch,
+ * `triggerArmed()`, because the watchdog's expectation is gated on something
+ * neither of these two answers: is there anything to BE LATE for? On the
+ * shipped defaults there was not — the package's own dump trigger is
+ * default-off and a crontab is invisible to the package — so a default install
+ * armed an alarm for a heartbeat nothing here can produce, and every host on
+ * the shipped posture was told "backup missing" forever. The master switch was
+ * never wrong about its own key; it was answering a different question.
+ *
  * WHY EVERY ASSERTION HERE IS BEHAVIOURAL. The first version of this file
  * guarded the source with a lexical rule ("no line may contain both
  * masterEnabled() and ||"), and it fired on the FIXED code:
@@ -105,18 +114,25 @@ final class BackupMasterSwitchTest extends TestCase
      * SITE 1 — the derived 'backup' watchdog registration, asked the operator's
      * question directly against the real provider method.
      *
-     * The middle row is the bug, stated as a truth table instead of as algebra:
-     * master off, schedule on, must arm NOTHING.
+     * The middle rows are the bugs, stated as a truth table instead of as
+     * algebra: master off, schedule on, must arm NOTHING; and — F13-1 — no
+     * DECLARED TRIGGER means nothing is expected, so nothing can be reported
+     * missing. The table grew a third switch when it grew that row, because a
+     * truth table that cannot express the new condition cannot pin it either.
      */
     #[DataProvider('masterSwitchTruthTable')]
     public function test_the_watchdog_registration_follows_the_master_switch(
         bool $master,
         bool $schedule,
+        bool $packageTrigger,
+        bool $externalTrigger,
         bool $expectedArmed,
     ): void {
         $config = $this->app->make('config');
         $config->set('teleframe.store.backup.enabled', $master);
         $config->set('teleframe.store.backup.schedule.enabled', $schedule);
+        $config->set('teleframe.store.backup.schedule.package_schedule.enabled', $packageTrigger);
+        $config->set('teleframe.store.backup.schedule.external_trigger', $externalTrigger);
 
         $source = (new ReflectionMethod(StoreBackupServiceProvider::class, 'backupWatchSource'))
             ->invoke(null, $config);
@@ -124,11 +140,15 @@ final class BackupMasterSwitchTest extends TestCase
 
         $registrations = $source();
 
+        $posture = 'master='.self::yn($master).' schedule='.self::yn($schedule)
+            .' package_trigger='.self::yn($packageTrigger)
+            .' external_trigger='.self::yn($externalTrigger);
+
         if ($expectedArmed) {
             self::assertArrayHasKey(
                 'backup',
                 $registrations,
-                "master={$master} schedule={$schedule} must arm the backup watchdog",
+                $posture.' must arm the backup watchdog.',
             );
 
             return;
@@ -137,21 +157,131 @@ final class BackupMasterSwitchTest extends TestCase
         self::assertSame(
             [],
             $registrations,
-            "master={$master} schedule={$schedule} armed the backup watchdog anyway."
+            $posture.' armed the backup watchdog anyway.'
             ."\nPre-fix, the 'master off + schedule on' row returned ['backup']: the key"
-            ."\nwas read and then absorbed, which is the defect this class exists for.",
+            ."\nwas read and then absorbed, which is the defect this class exists for."
+            ."\nPost-F13-1, the same is true of a row with NO declared dump trigger: the"
+            ."\npackage cannot see a crontab, so it does not claim to be waiting for a"
+            ."\nheartbeat nothing in the package fires.",
         );
     }
 
     /**
-     * @return iterable<string, array{bool, bool, bool}>
+     * @return iterable<string, array{bool, bool, bool, bool, bool}>
      */
     public static function masterSwitchTruthTable(): iterable
     {
-        yield 'shipped defaults (both on)' => [true, true, true];
-        yield 'master off, schedule on — the defect' => [false, true, false];
-        yield 'master on, schedule off' => [true, false, false];
-        yield 'both off' => [false, false, false];
+        // The three switches the expectation actually answers to, then what it does.
+        yield 'master off, schedule on — the absorbed-key defect' => [false, true, true, false, false];
+        yield 'master on, schedule off' => [true, false, true, false, false];
+        yield 'both switches off' => [false, false, true, true, false];
+
+        // F13-1 — the alarm only exists where something fires the dump.
+        yield 'shipped defaults: both switches on, NO declared trigger' => [true, true, false, false, false];
+        yield 'the package trigger declared — evidence' => [true, true, true, false, true];
+        yield 'an external trigger declared — testimony' => [true, true, false, true, true];
+        yield 'either declaration, master off — master still wins' => [false, true, true, true, false];
+        yield 'either declaration, schedule off — schedule still wins' => [true, false, true, true, false];
+    }
+
+    /**
+     * F13-1 — THE SHIPPED DEFAULT ARMS NO ALARM. This is the defect in one
+     * assertion: on a stock install the package registered a 'backup'
+     * expectation and an hourly check for a heartbeat that nothing in the
+     * package could produce, so every host on the shipped posture was told
+     * "backup missing" forever, about a backup that was working.
+     *
+     * It asserts the DEFAULT, with no key set, so it fails if a future default
+     * quietly re-arms it — and it is the row the truth table's shipped-default
+     * entry cannot prove on its own, because that test SETS its values.
+     */
+    public function test_the_shipped_default_arms_no_backup_expectation(): void
+    {
+        $config = $this->app->make('config');
+
+        self::assertTrue(
+            (bool) $config->get('teleframe.store.backup.enabled'),
+            'premise broken: this test is about a default install, where the master switch is on.',
+        );
+        self::assertTrue(
+            (bool) $config->get('teleframe.store.backup.schedule.enabled'),
+            'premise broken: this test is about a default install, where the schedule switch is on.',
+        );
+        self::assertFalse(
+            (bool) $config->get('teleframe.store.backup.schedule.external_trigger'),
+            'premise broken: external_trigger must ship false, or "no trigger declared" is unreachable.',
+        );
+
+        $source = (new ReflectionMethod(StoreBackupServiceProvider::class, 'backupWatchSource'))
+            ->invoke(null, $config);
+        self::assertInstanceOf(\Closure::class, $source);
+
+        self::assertSame(
+            [],
+            $source(),
+            'a default install must register NO backup watchdog expectation. With both'
+            ."\nswitches on and no declared trigger, it registered ['backup' => 172800] and"
+            ."\nthe hourly check then reported that heartbeat missing forever — for a dump"
+            ."\nnothing in this package fires. Declare a trigger (schedule.external_trigger,"
+            ."\nor schedule.package_schedule.enabled) to get the alarm back.",
+        );
+    }
+
+    /**
+     * F13-1 — AND THE ALARM IS ONE KEY AWAY, WITH NO SCHEDULE TO RE-EDIT.
+     *
+     * The fix must not have cost the capability. Declaring a trigger re-arms
+     * the expectation at the shipped 48h window (daily interval × the shipped
+     * multiplier of 2), and the hourly check — which is registered on the master
+     * switch alone and was left that way — starts finding something to poll.
+     */
+    public function test_declaring_a_trigger_arms_the_expectation_at_the_shipped_window(): void
+    {
+        $config = $this->app->make('config');
+        $config->set('teleframe.store.backup.schedule.external_trigger', true);
+
+        $source = (new ReflectionMethod(StoreBackupServiceProvider::class, 'backupWatchSource'))
+            ->invoke(null, $config);
+        self::assertInstanceOf(\Closure::class, $source);
+
+        $registrations = $source();
+
+        self::assertArrayHasKey(
+            'backup',
+            $registrations,
+            'declaring a trigger must arm the backup watchdog. F13-1 fixed a false alarm by'
+            ."\nrequiring a declaration — if this cannot arm it, the fix removed the capability"
+            ."\nwith the false positive.",
+        );
+        self::assertSame(
+            172800,
+            $registrations['backup'],
+            'the window must stay the shipped one — daily interval (86400) × the shipped'
+            ."\nwatchdog_expect_multiplier (2) — so the alarm fires on the schedule the host"
+            ."\nwas already promised.",
+        );
+
+        // The poll survives the empty default: the check is gated on the master
+        // switch alone, so a host that declares a trigger needs no second change.
+        // Substring, not equality: a scheduled event's command carries the
+        // interpreter and artisan prefix, which is a framework detail.
+        $polled = array_values(array_filter(
+            $this->scheduledCommands(),
+            static fn (string $command): bool => str_contains($command, 'teleframe:notify watch --check'),
+        ));
+
+        self::assertNotSame(
+            [],
+            $polled,
+            'the hourly check must stay registered on the master switch alone. With no'
+            ."\ntrigger declared it has nothing to poll, which is the silence F13-1 wants;"
+            ."\nunregistering it would make the alarm need a second change to come back.",
+        );
+    }
+
+    private static function yn(bool $value): string
+    {
+        return $value ? 'on' : 'off';
     }
 
     /**

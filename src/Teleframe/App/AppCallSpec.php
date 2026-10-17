@@ -85,9 +85,15 @@ final class AppCallSpec
      * call names cannot contain the separator: `app="a-b", call="c"` and
      * `app="a", call="b-c"` would both read `app-call-a-b-c`. Reintroducing a
      * silent-overwrite collision — the very failure this class exists to
-     * prevent — one separator deeper is not a trade worth making, and the
-     * names are arbitrary non-empty strings (AppDefinition::define only
-     * rejects a blank one). The digest is taken over `app . NUL . call`, which
+     * prevent — one separator deeper is not a trade worth making.
+     *
+     * Declared names cannot reach that state: AppDefinition::define() refuses a
+     * blank name AND a name carrying the wire separator
+     * (self::refuseUnrepresentableName()), so for anything that came through
+     * declare() the plain joined id is already injective. The digest is not
+     * redundant belt-and-braces, though, because AppCallSpec is constructible
+     * directly — an id assembled from an arbitrary pair must not be one
+     * declare() would have refused. It is taken over `app . NUL . call`, which
      * no declared name can contain, so the mapping is injective up to the
      * digest's own collision resistance. The readable app/call prefix is kept
      * in front of it: ids surface in CLI output and in `teleframe:app calls`,

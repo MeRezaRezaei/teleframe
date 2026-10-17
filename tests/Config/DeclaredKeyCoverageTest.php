@@ -165,11 +165,25 @@ final class DeclaredKeyCoverageTest extends TestCase
      * alertLogPath(). The coverage test caught all three UNCLASSIFIED first,
      * which is this registry refusing to let a new declaration join the
      * dead-config class unnoticed — the second time it has done so.
+     *
+     * 2026-10-16 (F13-1): one key added, schedule.external_trigger, so 173
+     * declared = 163 READ + 5 DEAD + 0 READ-BUT-IGNORED + 5
+     * READ_CONDITIONAL. It is READ by StoreBackupServiceProvider::triggerArmed()
+     * — the declared-trigger gate on the 'backup' no-show expectation. A new
+     * config key, so the count moved; the class it lands in did not.
+     *
+     * 2026-10-16 (backup per-set peer/tier keys): three keys added on the
+     * shipped sets.default row — peer_type, peer_id, premium — so 176 declared
+     * = 166 READ + 5 DEAD + 0 READ-BUT-IGNORED + 5 READ_CONDITIONAL. The
+     * inverse defect: the code consumed these and no config file declared
+     * them. premium was already READ by BackupRunner::premiumFlag(); peer_type
+     * and peer_id had NO reader at all, so declaring them is only correct
+     * alongside the vault-factory wiring that now supplies them.
      */
     public function test_the_registry_still_covers_the_whole_declared_surface(): void
     {
-        self::assertCount(172, ConfigKeyRegistry::declaredKeys());
-        self::assertCount(162, ConfigKeyRegistry::READ);
+        self::assertCount(176, ConfigKeyRegistry::declaredKeys());
+        self::assertCount(166, ConfigKeyRegistry::READ);
         self::assertCount(5, ConfigKeyRegistry::DEAD);
         self::assertCount(0, ConfigKeyRegistry::READ_BUT_IGNORED);
         self::assertCount(5, ConfigKeyRegistry::READ_CONDITIONAL);

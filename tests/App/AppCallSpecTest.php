@@ -10,6 +10,8 @@ use MeRezaRezaei\Teleframe\App\AppDefinition;
 use MeRezaRezaei\Teleframe\App\AppMode;
 use MeRezaRezaei\Teleframe\App\AppTrigger;
 use MeRezaRezaei\Teleframe\Handler\Update;
+use MeRezaRezaei\Teleframe\Store\Schedules\Worker\TemporalWorker;
+use MeRezaRezaei\Teleframe\Store\Schedules\Worker\WorkflowTypeCatalog;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -163,5 +165,133 @@ final class AppCallSpecTest extends TestCase
     public function test_install_spec_with_no_calls_yields_an_empty_payload(): void
     {
         self::assertSame([], $this->spec->installSpec($this->app()));
+    }
+
+    /**
+     * The (app, call) name shapes a host actually writes, each of which declare()
+     * accepts and each of which the wire type must therefore be able to CARRY.
+     *
+     * @return list<array{0: string, 1: string}>
+     */
+    private static function representablePairs(): array
+    {
+        return [
+            ['echo-bot', 'status-ping'],
+            ['a-b', 'c'],
+            ['a', 'b-c'],
+            ['a.b', 'c_d'],
+            ['UPPER.Case-App', 'MiXeD_case.call'],
+            ['9lives', '0'],
+            ['x', 'y'],
+            ['echo_bot_2', 'status.ping-2'],
+            ['échó-bot', 'státus-ping'],
+        ];
+    }
+
+    public function test_worker_and_catalog_agree_for_every_name_define_accepts(): void
+    {
+        // THE F16-4 CONTRACT, stated as a property over every accepted name rather
+        // than as one probe: what a schedule arms, what the worker registers, and
+        // what the catalog can parse back must be the SAME string.
+        //
+        // Before the declare-time guard, a name holding the separator broke this in
+        // a way nothing reported: the schedule armed, the worker registered the very
+        // same type (so the tick ran — the activity reads app/call off the payload),
+        // and the catalog printed "NOT SERVED by any worker in this package … every
+        // tick will fail to start a workflow" about a type this package HAD
+        // registered. The false red is exactly a disagreement between these two.
+        $catalog = new WorkflowTypeCatalog;
+
+        foreach (self::representablePairs() as [$app, $call]) {
+            $payload = $this->spec->installSpec(
+                AppDefinition::define($app, AppMode::Bot, calls: [
+                    AppCall::every($call, 3600, 'messages.sendMessage', ['message' => 'alive']),
+                ]),
+            );
+
+            self::assertCount(1, $payload, sprintf('one call arms one entry for (%s, %s)', $app, $call));
+
+            $type = $payload[array_key_first($payload)]['activity'];
+
+            self::assertSame(
+                WorkflowTypeCatalog::appCallType($app, $call),
+                $type,
+                sprintf('the producer and the catalog must build the same type for (%s, %s)', $app, $call),
+            );
+            self::assertSame(
+                [$app, $call],
+                $catalog->parseAppCall($type),
+                sprintf('the catalog must recover the declared pair (%s, %s) from the type it was built from', $app, $call),
+            );
+            self::assertTrue(
+                $catalog->serves($type),
+                sprintf('the catalog must not print a false red about the type of (%s, %s): %s', $app, $call, $catalog->verdict($type)),
+            );
+
+            $worker = new TemporalWorker(appCalls: [[$app, $call]]);
+
+            self::assertSame(
+                [$type],
+                $worker->appCallTypes(),
+                sprintf('a worker started for (%s, %s) registers exactly the type the schedule armed', $app, $call),
+            );
+            self::assertContains(
+                $type,
+                $worker->servedTypes(),
+                sprintf('and it is a served type of that worker (%s, %s)', $app, $call),
+            );
+        }
+    }
+
+    public function test_two_accepted_pairs_that_read_the_same_dashed_string_still_render_different_types(): void
+    {
+        // WHY THE SCHEDULE ID NEEDS A DIGEST BUT THE TYPE STRING CANNOT HAVE ONE.
+        //
+        // callId() joins the pair with '-', so ('a-b','c') and ('a','b-c') both read
+        // `app-call-a-b-c` and the digest over `app . NUL . call` is what keeps them
+        // apart. The workflow type joins the pair with a SPACE, so those two pairs
+        // render `telegram.app.run-call a-b c` and `telegram.app.run-call a b-c` —
+        // different strings, and no digest is needed.
+        //
+        // That is only true while a declared name may not contain a space. One spaced
+        // name and the mapping stops being injective: ('my app','status-ping') and
+        // ('my','app status-ping') both render `telegram.app.run-call my app
+        // status-ping`, so a worker started for one pair serves the other pair's
+        // type and the pair is unrecoverable from the string. This assertion pins the
+        // property the declare-time guard in AppDefinition::define() buys.
+        $left = $this->spec->installSpec(AppDefinition::define('a-b', AppMode::Bot, calls: [
+            AppCall::every('c', 60, 'messages.sendMessage'),
+        ]));
+        $right = $this->spec->installSpec(AppDefinition::define('a', AppMode::Bot, calls: [
+            AppCall::every('b-c', 60, 'messages.sendMessage'),
+        ]));
+
+        $leftType = $left[array_key_first($left)]['activity'];
+        $rightType = $right[array_key_first($right)]['activity'];
+
+        self::assertSame('telegram.app.run-call a-b c', $leftType);
+        self::assertSame('telegram.app.run-call a b-c', $rightType);
+        self::assertNotSame($leftType, $rightType, 'the type string must not collide the way a dashed id does');
+
+        $catalog = new WorkflowTypeCatalog;
+
+        self::assertSame(['a-b', 'c'], $catalog->parseAppCall($leftType));
+        self::assertSame(['a', 'b-c'], $catalog->parseAppCall($rightType));
+    }
+
+    public function test_a_name_holding_the_wire_separator_is_refused_so_no_type_string_is_built(): void
+    {
+        // The producer half of F16-4, pinned next to the composer: this is the exact
+        // input that used to arm `telegram.app.run-call my app status-ping`, which no
+        // parser could take apart again. The refusal is asserted (not the absence of
+        // a failure): define() is the only door to an AppDefinition, so a refused name
+        // cannot reach installSpec() at all.
+        // @see AppNameRepresentsOnTheWireTest for the guard's full contract
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('may not contain a space');
+
+        AppDefinition::define('my app', AppMode::Bot, calls: [
+            AppCall::every('status-ping', 3600, 'messages.sendMessage', ['message' => 'alive']),
+        ]);
     }
 }

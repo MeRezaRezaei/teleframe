@@ -65,7 +65,7 @@ final class NotifyService
      *                                           with a probe wired the flag is RE-CONFIRMED per send.
      *                                           Best-effort: an `unknown` answer falls back to the
      *                                           static flag, never to a raised cap it cannot prove.
-     * @param  int|null  $premiumUserId  the user id the probe answers for; null = no probe
+     * @param  int|null  $premiumUserId  the user id the probe answers for; null = ask $premiumUserIdResolver
      * @param  CacheInterface|null  $budgets  durable PSR-16 store for the
      *                                        send-rate / per-chat-rate / per-topic-hourly counters. Null
      *                                        = per-process counters (see guardBudgets()).
@@ -73,7 +73,22 @@ final class NotifyService
      *                                (NotifyException, never a silent drop); false = advisory
      *                                (logged at warning, the send still goes out — the
      *                                right posture for a watchdog alert you cannot afford
-     *                                to lose).
+     *                                to lose, and the SHIPPED Laravel posture, because the
+     *                                per_chat_rate row is Telegram's real 1 msg/s and an
+     *                                enforced default threw out of a logger's second call
+     *                                in the same second). The constructor keeps `true`:
+     *                                a hand-constructed service is a deliberate choice and
+     *                                the strict one, while the shipped config key is the
+     *                                posture a stock install gets.
+     * @param  (\Closure(): (int|null))|null  $premiumUserIdResolver  derives the probe's user
+     *                                                                id when none is configured — the
+     *                                                                signed-in account's own id. It is
+     *                                                                what re-arms the premium
+     *                                                                multiplier rows on a stock
+     *                                                                user-scope install, where the
+     *                                                                id was never configured and the
+     *                                                                probe therefore never ran.
+     *                                                                NEVER throws into a send.
      */
     public function __construct(
         private readonly Topic $registry,
@@ -91,6 +106,7 @@ final class NotifyService
         private readonly ?int $premiumUserId = null,
         private readonly ?CacheInterface $budgets = null,
         private readonly bool $enforceBudgets = true,
+        private readonly ?\Closure $premiumUserIdResolver = null,
     ) {}
 
     /**
@@ -109,13 +125,48 @@ final class NotifyService
             return $status; // an explicit premium flag is final
         }
 
-        if ($this->premiumProbe === null || $this->premiumUserId === null) {
+        if ($this->premiumProbe === null) {
             return $status;
         }
 
-        $probed = $this->premiumProbe->probe($this->premiumUserId);
+        // An unset configured id is NOT "no probe": it means "ask the
+        // resolver", which is how the premium rows come alive on an install
+        // that never hardcoded a user id.
+        $userId = $this->premiumUserId ?? $this->resolvedPremiumUserId();
+
+        if ($userId === null) {
+            return $status;
+        }
+
+        $probed = $this->premiumProbe->probe($userId);
 
         return $probed->isPremium() ? $probed : $status;
+    }
+
+    /**
+     * The derived probe user id, or null when it cannot be determined. The
+     * resolver reads a resolved account scope and can therefore fail on a
+     * missing session; it is caught here and logged at debug, because a
+     * premium lookup must never be the reason a send fails — the static flag
+     * governs, exactly as it did before.
+     */
+    private function resolvedPremiumUserId(): ?int
+    {
+        if ($this->premiumUserIdResolver === null) {
+            return null;
+        }
+
+        try {
+            $id = ($this->premiumUserIdResolver)();
+        } catch (Throwable $e) {
+            $this->logger?->debug('notify: the premium user-id resolver failed; premium stays as flagged', [
+                'exception' => $e,
+            ]);
+
+            return null;
+        }
+
+        return (is_int($id) && $id > 0) ? $id : null;
     }
 
     /**

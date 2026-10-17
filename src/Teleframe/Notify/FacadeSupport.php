@@ -42,4 +42,33 @@ final class FacadeSupport
      * durable state, no host obligation).
      */
     public const WATCHDOG_KEY = 'teleclient.notify.watchdog';
+
+    /**
+     * Container seam: `Psr3NotifyBridge` — the PSR-3 `LoggerInterface`
+     * adapter that turns ordinary log records into notify sends, which is
+     * what makes this a logger system rather than a notifier that can log.
+     *
+     * DELIBERATELY NOT `Psr\Log\LoggerInterface`: binding that key here
+     * would hijack the host's whole log channel and close a loop — notify's
+     * OWN internal warnings are logged through LoggerInterface, so a bridge
+     * bound as LoggerInterface would feed them back into a send, forever.
+     * A host opts in by naming this key (or the class name) explicitly:
+     *
+     *     Log::channel(...)  /  config('logging.channels.telegram')
+     *         -> app(MeRezaRezaei\Teleframe\Notify\FacadeSupport::PSR3_KEY)
+     *
+     * @see Psr3NotifyBridge
+     */
+    public const PSR3_KEY = 'teleclient.notify.psr3';
+
+    /**
+     * Container seam: `NotificationLogger` — the typed `Level`→topic log
+     * funnel (registry row first, `Level::defaultTopic()` as the fallback)
+     * that returns the notified job id. The PSR-3 half above is for a host
+     * that logs with PSR-3 words; this one is for a host that logs with
+     * `Level` cases and wants the job id back.
+     *
+     * @see NotificationLogger
+     */
+    public const LEVEL_LOGGER_KEY = 'teleclient.notify.level_logger';
 }

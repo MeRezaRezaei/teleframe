@@ -6,12 +6,13 @@ namespace MeRezaRezaei\Teleframe\Backup;
 
 use InvalidArgumentException;
 use MeRezaRezaei\Teleframe\Core\Services\UserAccountScope;
+use MeRezaRezaei\Teleframe\Store\Backup\PeerTargetRegistry;
 use RuntimeException;
 
 /**
- * Telegram-channel-backed vault (plan Phase 4, ported from the owner's
+ * Telegram-peer-backed vault (plan Phase 4, ported from the owner's
  * sdd/backup TelegramVault design onto teleframe primitives): one private
- * broadcast channel per backup set, titled CHANNEL_PREFIX + setId. Chunks
+ * CHANNEL OR GROUP per backup set, titled CHANNEL_PREFIX + setId. Chunks
  * are force_file documents NAMED by their content hash (the on-channel name
  * must stay byte-identical to the hash the prune GC compares against its
  * manifest keep-set; the redundant plaintext hash CAPTION is dropped for a
@@ -21,7 +22,7 @@ use RuntimeException;
  * salt). Latest manifest wins, chunk lookup is exact-name, marker detection
  * is str_starts_with/substr only (src/ is regex-free by policy).
  *
- * Every teleframe call lives behind an injectable call map so tests run
+ * EVERY teleframe call lives behind an injectable call map so tests run
  * offline; scopeApi()/forScope() build that map from a real UserAccount-
  * Scope/BotAccountScope using teleframe's actual surfaces: the
  * upload.saveFilePart/saveBigFilePart part loop (StorageMedia part math),
@@ -39,6 +40,33 @@ use RuntimeException;
  * falling back to a globally computable key. Manifests additionally
  * carry a monotonic `generation` so a rollback to an older (or forged,
  * empty) manifest is refused instead of becoming truth.
+ *
+ * CHANNELS AND GROUPS (F12-2). The owner wrote "treat the same thing with
+ * channels and groups" and gave the reason — "channels and groups have the
+ * ability that you can add someone into them for backup". This vault used
+ * to be broadcast-channel-only: the dialog filter skipped every chat whose
+ * `_` was not 'channel', and the sole creator was a broadcast
+ * channels.createChannel, so a host with an existing private group had no
+ * way to point the vault at it and got a brand-new channel instead.
+ *
+ * The peer KIND is a constructor parameter now ($peerType, 'channel' |
+ * 'group'), and it uses the SAME vocabulary and the SAME classifier the
+ * TStore target layer already ships (Store\Backup\PeerTargetRegistry::
+ * classifyPeerType) rather than inventing a second one: a group is
+ * `{_:'channel', megagroup:true}` (a supergroup, which dials exactly like
+ * an owned channel — PeerTarget::inputPeer() is inputPeerChannel for
+ * BOTH) or a legacy `{_:'chat'}` basic group, which dials as
+ * inputPeerChat. Creation mints a SUPERGROUP via the existing
+ * UserAccountScope::createChannel megagroup flag, because that is the
+ * group kind Telegram still supports and the only one that can be
+ * populated with the members the owner's reason is about;
+ * messages.createChat is not on the scope.
+ *
+ * A peer can also be resolved BY ID ($peerId), not only by title. An
+ * explicit id that the account cannot see is a hard error rather than a
+ * fall-through to find-or-create: an operator who named a peer asked for
+ * THAT peer, and silently minting a different one would archive to a
+ * destination nobody is reading.
  */
 final class TelegramVault implements VaultInterface
 {
@@ -49,6 +77,35 @@ final class TelegramVault implements VaultInterface
     public const CHANNEL_ABOUT = 'teleframe encrypted backup vault';
 
     public const CHUNK_CAPTION = 'teleframe encrypted backup chunk';
+
+    /** Broadcast channel — the historical and still-default destination kind. */
+    public const PEER_CHANNEL = 'channel';
+
+    /** Group: a supergroup (megagroup) or a legacy basic chat. */
+    public const PEER_GROUP = 'group';
+
+    /** Every accepted destination kind. Order is the constructor default's first. */
+    public const PEER_TYPES = [self::PEER_CHANNEL, self::PEER_GROUP];
+
+    /**
+     * The caption PREFIX a chunk document carries when its own metadata
+     * fragment rides along (F12-3). A benign, constant, human-readable
+     * head — so a chunk is still recognisable as a backup chunk to anyone
+     * scrolling the peer — with the opaque coded fragment appended.
+     *
+     * It is a PREFIX, not the whole caption: `CHUNK_CAPTION` stays the
+     * exact text a vault with no metadata to carry posts, so a legacy
+     * reader (and the test that pins the benign label) still recognises it.
+     */
+    public const CHUNK_CAPTION_PREFIX = self::CHUNK_CAPTION.' ';
+
+    /**
+     * Marker for the opaque per-chunk metadata fragment inside a caption,
+     * zero-regex (str_starts_with only). Deliberately NOT a hash: it is
+     * the prefix of the ALREADY-SEALED blob, so nothing about the chunk is
+     * legible to Telegram from the caption's shape.
+     */
+    public const CHUNK_CONTEXT_MARKER = 'TBC1:';
 
     private const SEARCH_LIMIT = 100;
 
@@ -66,6 +123,23 @@ final class TelegramVault implements VaultInterface
 
     private int $channelAccessHash = 0;
 
+    /** TL constructor of the RESOLVED peer: 'channel' | 'chat'. Never guessed after resolution. */
+    private string $peerConstructor = 'channel';
+
+    /**
+     * The set's own metadata fragment, encoded once per run: {set, generation}
+     * AEAD-sealed under the manifest key and base64'd. Appended to every
+     * chunk caption so a chunk POST corroborates the manifest that claims
+     * it without the manifest being the only index (F12-3).
+     *
+     * NULL when this vault has no manifest key, or before a manifest has
+     * been written: the fragment is derived FROM the manifest's own
+     * generation, so it is only known once the manifest exists. In that
+     * state putChunk() falls back to the bare benign caption — never to a
+     * half-formed or forged fragment.
+     */
+    private ?string $chunkContext = null;
+
     /** Highest manifest generation this instance has accepted (rollback tripwire). */
     private int $highestGeneration = 0;
 
@@ -79,13 +153,26 @@ final class TelegramVault implements VaultInterface
      *                                           (putManifest()/getLatestManifest() throw): there is no secret to
      *                                           authenticate the index with, and a key taken from the channel would
      *                                           be one the channel audience already holds.
+     * @param  string  $peerType  the destination KIND, 'channel' | 'group'. 'channel' = broadcast (the
+     *                            historical default, byte-identical behaviour); 'group' = a
+     *                            supergroup or basic chat, created as a supergroup when missing. A
+     *                            group is what makes the owner's "you can add someone into them
+     *                            for backup" reachable. Typed `string`, not a literal union,
+     *                            because the value arrives from an untyped config row and THIS
+     *                            constructor is where it is narrowed — a caller that can only
+     *                            pass the two literals would make the guard unreachable, not
+     *                            unnecessary.
+     * @param  int|null  $peerId  resolve THIS peer id instead of searching by title. An id the
+     *                            account cannot see is a hard error, never a find-or-create fallback.
      *
-     * @throws InvalidArgumentException when a required callable is missing
+     * @throws InvalidArgumentException when a required callable is missing, or $peerType is not a known kind
      */
     public function __construct(
         private readonly string $setId,
         private readonly array $api,
         private readonly ?string $manifestPassphrase = null,
+        private readonly string $peerType = self::PEER_CHANNEL,
+        private readonly ?int $peerId = null,
     ) {
         $missing = [];
         foreach (self::API_KEYS as $key) {
@@ -96,25 +183,54 @@ final class TelegramVault implements VaultInterface
         if ($missing !== []) {
             throw new InvalidArgumentException('vault api map is missing callable(s): '.implode(', ', $missing));
         }
+
+        if (! in_array($peerType, self::PEER_TYPES, true)) {
+            throw new InvalidArgumentException(sprintf(
+                'backup set "%s" peer_type must be one of %s, got "%s"',
+                $setId,
+                implode('|', self::PEER_TYPES),
+                $peerType,
+            ));
+        }
     }
 
-    /** Channel title for a backup set: CHANNEL_PREFIX + setId. */
+    /** Channel title for a backup set: CHANNEL_PREFIX + setId. A group uses the same title. */
     public static function channelTitle(string $setId): string
     {
         return self::CHANNEL_PREFIX.$setId;
     }
 
     /** Vault over a real scope: the default call map below. */
-    public static function forScope(UserAccountScope $scope, string $setId, ?string $manifestPassphrase = null): self
+    public static function forScope(
+        UserAccountScope $scope,
+        string $setId,
+        ?string $manifestPassphrase = null,
+        string $peerType = self::PEER_CHANNEL,
+        ?int $peerId = null,
+    ): self {
+        return new self($setId, self::scopeApi($scope), $manifestPassphrase, $peerType, $peerId);
+    }
+
+    /** The destination KIND this vault addresses: 'channel' | 'group'. */
+    public function peerType(): string
     {
-        return new self($setId, self::scopeApi($scope), $manifestPassphrase);
+        return $this->peerType;
     }
 
     /**
      * The real teleframe call map (live path; offline tests inject fakes):
      *
-     * - findChannel(title): ?array{id,access_hash}   dialog scan for exact-title channel
-     * - createChannel(title, about): array{id,access_hash}  channels.createChannel broadcast
+     * - findChannel(title, peerType, peerId): ?array{id,access_hash,peer}
+     *     dialog scan for the requested KIND — by id when $peerId is given,
+     *     otherwise by exact title. 'peer' is the TL constructor to dial
+     *     with: 'channel' for a broadcast/supergroup, 'chat' for a basic
+     *     group. The kind is classified with the SAME rule the TStore
+     *     target registry uses (PeerTargetRegistry::classifyPeerType), so
+     *     a supergroup is never mistaken for a broadcast channel.
+     * - createChannel(title, about, peerType): array{id,access_hash,peer}
+     *     channels.createChannel — broadcast for 'channel', MEGAGROUP for
+     *     'group' (a supergroup is the group kind Telegram still supports,
+     *     and the only one that accepts the members the owner means)
      * - uploadBytes(name, bytes): array   inputFile-ish (upload part loop)
      * - sendDocument(peer, inputFile, caption): int msg id
      * - sendText(peer, text): int    msg id
@@ -142,33 +258,59 @@ final class TelegramVault implements VaultInterface
      */
     public static function scopeApi(UserAccountScope $scope): array
     {
+        $classifier = new PeerTargetRegistry;
+
         return [
-            'findChannel' => function (string $title) use ($scope): ?array {
+            'findChannel' => function (string $title, string $peerType = self::PEER_CHANNEL, ?int $peerId = null) use ($scope, $classifier): ?array {
                 $dialogs = $scope->getDialogs(100);
                 $chats = $dialogs['chats'] ?? [];
                 if (! is_array($chats)) {
                     return null;
                 }
                 foreach ($chats as $chat) {
-                    if (! is_array($chat) || ($chat['_'] ?? '') !== 'channel') {
+                    if (! is_array($chat)) {
                         continue;
                     }
-                    if (($chat['title'] ?? null) === $title) {
-                        return ['id' => (int) $chat['id'], 'access_hash' => (int) ($chat['access_hash'] ?? 0)];
+                    $constructor = self::peerConstructorOf($chat);
+                    if (! self::matchesPeerType($chat, $peerType, $classifier)) {
+                        continue;
                     }
+                    // BY ID when one was named, otherwise by exact title. An
+                    // id is a hard identity and wins over the title, so a
+                    // renamed peer configured by id stays resolvable.
+                    if ($peerId !== null) {
+                        if ((int) ($chat['id'] ?? 0) !== $peerId) {
+                            continue;
+                        }
+                    } elseif (($chat['title'] ?? null) !== $title) {
+                        continue;
+                    }
+
+                    return [
+                        'id' => (int) $chat['id'],
+                        'access_hash' => (int) ($chat['access_hash'] ?? 0),
+                        'peer' => $constructor,
+                    ];
                 }
 
                 return null;
             },
-            'createChannel' => function (string $title, string $about) use ($scope): array {
-                $updates = $scope->createChannel($title, $about);
+            'createChannel' => function (string $title, string $about, string $peerType = self::PEER_CHANNEL) use ($scope): array {
+                $updates = $scope->createChannel($title, $about, $peerType === self::PEER_GROUP);
                 $chats = $updates['chats'] ?? [];
                 $chat = is_array($chats) ? ($chats[0] ?? null) : null;
                 if (is_array($chat) && isset($chat['id'])) {
-                    return ['id' => (int) $chat['id'], 'access_hash' => (int) ($chat['access_hash'] ?? 0)];
+                    // channels.createChannel ALWAYS mints a `channel` object
+                    // (broadcast or megagroup), never a `chat`, so the
+                    // constructor is known without inspecting the reply.
+                    return [
+                        'id' => (int) $chat['id'],
+                        'access_hash' => (int) ($chat['access_hash'] ?? 0),
+                        'peer' => 'channel',
+                    ];
                 }
 
-                throw new RuntimeException("failed to create backup channel {$title}");
+                throw new RuntimeException("failed to create backup {$peerType} {$title}");
             },
             'uploadBytes' => fn (string $name, string $bytes): array => self::uploadBytes($scope, $name, $bytes),
             'sendDocument' => function (array $peer, array $inputFile, string $caption) use ($scope): int {
@@ -195,6 +337,80 @@ final class TelegramVault implements VaultInterface
         ];
     }
 
+    /**
+     * The TL constructor a dialog row dials as: 'chat' for a legacy basic
+     * group, 'channel' for a broadcast channel OR a supergroup (a
+     * supergroup is a `channel` object and dials as inputPeerChannel —
+     * Store\Backup\PeerTarget::inputPeer() documents the same ruling).
+     */
+    private static function peerConstructorOf(array $chat): string
+    {
+        $constructor = $chat['_'] ?? null;
+
+        return is_string($constructor) && $constructor === 'chat' ? 'chat' : 'channel';
+    }
+
+    /**
+     * Does a dialog of this TL constructor belong to the requested peer
+     * KIND? The kinds do not partition the constructors 1:1 — a `channel`
+     * object is either a broadcast channel or a supergroup — so the
+     * megagroup flag is what separates the two channel kinds, and that
+     * verdict is DELEGATED to the shipped classifier rather than restated:
+     * Store\Backup\PeerTargetRegistry::classifyPeerType() already encodes
+     * the ruling ("megagroup-flagged channels → 'group'; broadcast channels
+     * → 'channel'"), and a second copy of that test in this module is a
+     * second thing to drift.
+     *
+     * A basic `chat` is always a group and never a channel — the
+     * classifier's own default would call it 'channel' (anything unknown
+     * defaults to channel), so that one case is ruled here and only here.
+     */
+    private static function matchesPeerType(array $chat, string $peerType, PeerTargetRegistry $classifier): bool
+    {
+        if (self::peerConstructorOf($chat) === 'chat') {
+            return $peerType === self::PEER_GROUP;
+        }
+
+        return $classifier->classifyPeerType($chat) === $peerType;
+    }
+
+    /**
+     * Post one chunk: the document is named by its CIPHERTEXT hash (the
+     * plaintext content address must never appear on the wire), and the
+     * caption carries the chunk's metadata as an OPAQUE, SEALED fragment.
+     *
+     * WHY A SEALED FRAGMENT AND NOT THE PLAINTEXT HASH (F12-3). The
+     * caption used to be one constant on every chunk, so a chunk document
+     * said nothing about itself and the manifest was the SOLE index: a
+     * chunk could not be located, dated or cross-checked from its own
+     * message. The obvious repair — restore the redundant plaintext-hash
+     * caption — is refused, because a document labelled with the sha256 of
+     * its own PLAINTEXT is a block-level chosen-plaintext confirmation
+     * oracle for anyone who can list the peer (that is why it was dropped
+     * in the first place; see the class docblock).
+     *
+     * So the per-chunk metadata rides in as an AEAD-SEALED blob, exactly
+     * the mechanism putManifest() already uses for the whole manifest and
+     * that the owner described ("the metadata of them will be the message
+     * context … a coding string so telegram cannot see what is inside").
+     * Telegram sees a base64 blob whose shape leaks nothing; the set id,
+     * the generation, and — for anyone holding the passphrase — the chunk's
+     * position in its generation come out of it.
+     *
+     * ONE FRAGMENT PER RUN, not one per chunk, and that is deliberate
+     * rather than a shortcut. Every chunk of a backup run is one
+     * generation: the fragment is written once, when the manifest that
+     * names those chunks is posted, and reused verbatim for the rest of
+     * the run. Re-sealing per chunk would multiply the KDF-independent
+     * AEAD work by the chunk count for an identical string, and — more to
+     * the point — it would produce a fragment that is NOT deterministic,
+     * so two people reading the same chunk's caption could not tell
+     * whether they were looking at the same generation's context. A
+     * fragment that agrees, message for message, is the half of the
+     * corroboration that is actually worth having; the chunk↔manifest link
+     * that REMAINS is the ciphertext document name the prune GC already
+     * keeps byte-identical to a hash.
+     */
     public function putChunk(string $hash, string $bytes): string
     {
         $inputFile = ($this->api['uploadBytes'])($hash, $bytes);
@@ -202,9 +418,50 @@ final class TelegramVault implements VaultInterface
             throw new RuntimeException("uploadBytes did not return an inputFile for chunk {$hash}");
         }
 
-        $msgId = ($this->api['sendDocument'])($this->inputPeer(), $inputFile, self::CHUNK_CAPTION);
+        $msgId = ($this->api['sendDocument'])($this->inputPeer(), $inputFile, $this->chunkCaption());
 
         return (string) $msgId;
+    }
+
+    /**
+     * The caption a chunk document carries: the benign label plus this
+     * set's sealed context fragment when there is one, and the bare label
+     * otherwise.
+     *
+     * The label is a PREFIX of every metadata-carrying caption, so a vault
+     * written before this change (bare label) and one written after (label
+     * + fragment) are the same shape to a human reader, and a reader that
+     * only knows the label still recognises every chunk.
+     */
+    private function chunkCaption(): string
+    {
+        if ($this->chunkContext === null) {
+            return self::CHUNK_CAPTION;
+        }
+
+        return self::CHUNK_CAPTION_PREFIX.self::CHUNK_CONTEXT_MARKER.$this->chunkContext;
+    }
+
+    /**
+     * The opaque fragment: {set, generation} sealed under the MANIFEST key
+     * and base64'd — the same encoding putManifest() uses, so one decoder
+     * opens both and a chunk's context and the manifest that claims it
+     * cannot be opened by different keys.
+     *
+     * `generation` is read back OUT of the sealed JSON rather than taken
+     * from the caller, so the fragment can only ever describe a generation
+     * this vault has actually accepted (the tripwire in getLatestManifest()
+     * already refuses a rolled-back one).
+     */
+    private function sealChunkContext(array $manifest): void
+    {
+        $this->chunkContext = base64_encode(VaultCrypto::encryptChunk(
+            $this->manifestKey(),
+            (string) json_encode(
+                ['set' => $this->setId, 'generation' => self::generationOf($manifest)],
+                JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES,
+            ),
+        ));
     }
 
     /**
@@ -255,6 +512,15 @@ final class TelegramVault implements VaultInterface
         return $names;
     }
 
+    /**
+     * Post the manifest. As well as sealing the index, this STAMPS the
+     * set's chunk-context fragment from the manifest it just posted, so
+     * every chunk document uploaded after it carries the same sealed
+     * generation context (F12-3). A chunk uploaded before any manifest
+     * exists — which is every chunk of the FIRST run, since the manifest is
+     * posted last — carries the bare benign caption, and the next run's
+     * chunks carry the fragment.
+     */
     public function putManifest(string $json): string
     {
         // Resolve the channel first (so channelAccessHash is validated),
@@ -268,6 +534,11 @@ final class TelegramVault implements VaultInterface
         $text = self::MANIFEST_MARKER.base64_encode($sealed);
         $msgId = ($this->api['sendText'])($peer, $text);
         $this->wireChunkMap = null; // the next manifest rewrites the address map
+
+        $decoded = json_decode($json, true);
+        if (is_array($decoded)) {
+            $this->sealChunkContext($decoded);
+        }
 
         return (string) $msgId;
     }
@@ -307,6 +578,13 @@ final class TelegramVault implements VaultInterface
         $this->highestGeneration = $bestGeneration;
 
         $this->wireChunkMap = $this->parseWireChunkMap($best);
+
+        // Re-stamp the chunk-context fragment from the manifest this vault
+        // has now ACCEPTED as truth (F12-3): chunks uploaded by a later run
+        // then carry the generation context of the generation they belong
+        // to, without the fragment ever being forgeable — it is sealed
+        // under the same key as the manifest it mirrors.
+        $this->sealChunkContext($best);
 
         return $best;
     }
@@ -706,7 +984,20 @@ final class TelegramVault implements VaultInterface
         }
     }
 
-    /** Lazily resolved (find-or-create) and cached channel id for this set. */
+    /**
+     * Lazily resolved (find-or-create) and cached peer id for this set.
+     *
+     * THREE SHAPES, one name kept for compatibility with callers that ask
+     * "which peer is this set on":
+     *
+     *  - no $peerId: find the dialog carrying this set's exact title AND
+     *    the requested kind; mint one when absent. The historical path,
+     *    byte-identical for a broadcast channel.
+     *  - $peerId set: find the dialog with THAT id (and kind). Never mint —
+     *    an operator who named a peer asked for that peer, and silently
+     *    creating a different one would archive to a destination nobody is
+     *    reading. An id the account cannot see throws, loudly, by name.
+     */
     public function channelId(): int
     {
         if ($this->channelId !== null) {
@@ -714,24 +1005,48 @@ final class TelegramVault implements VaultInterface
         }
 
         $title = self::channelTitle($this->setId);
-        $found = ($this->api['findChannel'])($title);
+        $found = ($this->api['findChannel'])($title, $this->peerType, $this->peerId);
+
+        if (! is_array($found) && $this->peerId !== null) {
+            throw new RuntimeException(sprintf(
+                'backup set "%s" is configured for peer id %d but no dialog of kind "%s" with that id is visible to this '
+                .'account — refusing to create a different peer, because a vault pointed at the wrong destination is '
+                .'indistinguishable from a working backup. Check the id, or drop peer_id to fall back to find-or-create '
+                .'by title ("%s").',
+                $this->setId,
+                $this->peerId,
+                $this->peerType,
+                $title,
+            ));
+        }
+
         $ref = is_array($found)
-            ? ['id' => (int) $found['id'], 'access_hash' => (int) ($found['access_hash'] ?? 0)]
-            : ($this->api['createChannel'])($title, self::CHANNEL_ABOUT);
+            ? $found
+            : ($this->api['createChannel'])($title, self::CHANNEL_ABOUT, $this->peerType);
+
         $this->channelId = (int) $ref['id'];
         $this->channelAccessHash = (int) ($ref['access_hash'] ?? 0);
+        // The TL constructor comes from the RESOLVED peer, never from
+        // $peerType: a basic group is a 'group' that dials as inputPeerChat,
+        // while a supergroup is a 'group' that dials as inputPeerChannel.
+        // Fakes and older call maps that return only id/access_hash leave it
+        // at 'channel', which is what every channel ever written used.
+        $peer = $ref['peer'] ?? null;
+        if ($peer === 'chat' || $peer === 'channel') {
+            $this->peerConstructor = $peer;
+        }
 
         // An unresolved access hash is an ERROR, not a degraded default. It
         // used to flow straight into the manifest key derivation, where 0
         // produced a globally constant, publicly computable key (H5); a peer
-        // that cannot be addressed is a broken channel, and pretending
+        // that cannot be addressed is a broken destination, and pretending
         // otherwise hides it.
         if ($this->channelAccessHash === 0) {
             $resolvedId = $this->channelId;
             $this->channelId = null;
             $this->channelAccessHash = 0;
             throw new RuntimeException(
-                "backup channel '{$title}' resolved to id {$resolvedId} with NO access_hash; "
+                "backup {$this->peerType} '{$title}' resolved to id {$resolvedId} with NO access_hash; "
                 .'refusing to address it (and refusing to derive any key from it)',
             );
         }
@@ -739,10 +1054,22 @@ final class TelegramVault implements VaultInterface
         return $this->channelId;
     }
 
-    /** MTProto inputPeerChannel for the vault channel. @return array<string, mixed> */
+    /**
+     * The MTProto inputPeer for the vault destination.
+     *
+     * A supergroup is a `channel` object and dials as inputPeerChannel; only
+     * a legacy basic `chat` needs inputPeerChat. The constructor is the
+     * resolved peer's, not the configured kind's.
+     *
+     * @return array<string, mixed>
+     */
     public function inputPeer(): array
     {
         $this->channelId();
+
+        if ($this->peerConstructor === 'chat') {
+            return ['_' => 'inputPeerChat', 'chat_id' => $this->channelId];
+        }
 
         return ['_' => 'inputPeerChannel', 'channel_id' => $this->channelId, 'access_hash' => $this->channelAccessHash];
     }
@@ -856,7 +1183,7 @@ final class TelegramVault implements VaultInterface
             return (int) $newest['id'];
         }
 
-        throw new RuntimeException('cannot resolve sent message id in channel '.($peer['channel_id'] ?? '?'));
+        throw new RuntimeException('cannot resolve sent message id in peer '.($peer['channel_id'] ?? $peer['chat_id'] ?? '?'));
     }
 
     /**

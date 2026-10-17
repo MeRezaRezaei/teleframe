@@ -99,10 +99,16 @@ return [
            backup from it in schedules" — and the honest reading of that is
            `php artisan schedule:run`, not a host hand-written crontab.
 
-           Turn this ON and the package registers the dump on Laravel's own
-           scheduler (StoreBackupServiceProvider::scheduleBackupDump(), console
-           boot, alongside the hourly no-show check). Delete your cron line in
-           the same change — see DOUBLE-FIRE below.
+Turn this ON and the package registers the dump on Laravel's own
+            scheduler (StoreBackupServiceProvider::scheduleBackupDump(), console
+            boot, alongside the hourly no-show check). Delete your cron line in
+            the same change — see DOUBLE-FIRE below.
+
+            Turning this ON IS ALSO THE DECLARATION THE WATCHDOG WAITS FOR
+            (F13-1). The no-show expectation on the 'backup' heartbeat is armed
+            only when a dump trigger is DECLARED, and this key is one of the two
+            ways to declare it (the other is schedule.external_trigger below).
+            Evidence that the trigger fires, so the expectation is not a guess.
 
            DOUBLE-FIRE — READ BEFORE ENABLING. Default is FALSE and it has to
            stay that way, because the two postures are invisible to each other:
@@ -134,6 +140,49 @@ return [
                silently never runs. */
             'daily_at' => env('TELEFRAME_STORE_BACKUP_PACKAGE_SCHEDULE_DAILY_AT', '03:47'),
         ],
+        /* THE TRIGGER DECLARATION (F13-1, 2026-10-16) — the answer to the
+           question the key above cannot answer FOR THE WATCHDOG: does
+           something actually fire the dump, and does the package KNOW it?
+
+           Read by StoreBackupServiceProvider::triggerArmed(), which gates the
+           'backup' no-show EXPECTATION. `true` = something outside Laravel's
+           scheduler fires the dump: a crontab line, a systemd timer, a Temporal
+           workflow armed by `teleframe:tstore schedule --install`, a person.
+           Declare it and the watchdog watches the 'backup' heartbeat against
+           that trigger, alerting on `backup.missing` when it goes quiet.
+
+           WHY IT EXISTS — THE FALSE-ALARM DEFAULT. Before it, a stock install
+           (enabled=true, schedule.enabled=true) registered the 'backup'
+           expectation and the hourly check, expecting a heartbeat every 48h,
+           while nothing the package ships could produce one: the package-owned
+           trigger is default-OFF (DOUBLE-FIRE above) and `publisher` is
+           'null', so the dump was supposed to come from a crontab the package
+           cannot see. Every host that followed the shipped instructions was
+           told "backup missing" forever, about a backup that was running fine.
+           An alarm you can silence only by deleting the thing it watches is an
+           alarm nobody keeps — and the audit that found it was right that the
+           default-OFF ruling itself is sound. The alarm was what was left out
+           of it.
+
+           DEFAULT false, and false is the honest direction: the package cannot
+           discover a crontab, so with no evidence of a trigger it does not
+           pretend to be waiting for one. Silence is the absence of a false
+           alarm. Opt IN to the alert by declaring the trigger you actually
+           run; schedule.package_schedule.enabled is the other declaration,
+           because turning the package's own trigger on is itself the evidence
+           that a dump will fire, so it needs no second key.
+
+           WHAT false DOES NOT DO: it does not stop a dump — nothing in this
+           block is on the dump path — and it does not stop a successful run
+           recording its heartbeat (the producer side is
+           DatabaseBackupService's touch, which reads no config). It means
+           nothing is EXPECTING that heartbeat, so no missing-dump alert can be
+           raised from it. Turn it on when a dump really is firing and you want
+           the no-show alert; leave it off when dumps are run by hand and you do
+           not want one. Verify either way with
+           `php artisan teleframe:tstore schedule`, which prints whether
+           "backup" is registered. */
+        'external_trigger' => (bool) env('TELEFRAME_STORE_BACKUP_EXTERNAL_TRIGGER', false),
         /* Frontend address handed to your bound Temporal client. Nothing in
            this package dials it — your TemporalScheduleClient does. */
         'dsn' => env('TELEFRAME_STORE_BACKUP_TEMPORAL_DSN', '127.0.0.1:7233'),

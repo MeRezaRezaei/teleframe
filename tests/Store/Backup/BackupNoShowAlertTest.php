@@ -39,6 +39,18 @@ use Psr\Log\NullLogger;
  * key in the PSR-16 store, then check() through the SHARED watchdog binding —
  * in a process that never called register() — must land a sendDocument on the
  * notification core.
+ *
+ * THE POSTURE THIS FILE DECLARES (F13-1, 2026-10-16). setUp() declares a dump
+ * trigger, and it is the whole point rather than boilerplate: the 'backup'
+ * expectation is now gated on evidence that a dump will actually fire, because
+ * on the shipped default nothing in this package can fire one and the watchdog
+ * was reporting "backup missing" forever on exactly the hosts running the
+ * documented cron posture. This file is the other posture — the operator's own
+ * named example, a backup that runs and is watched — so it declares the trigger
+ * (schedule.external_trigger: cron/Temporal/manual) and then proves the alert
+ * still lands end to end. Nothing else in the file changed: the derived
+ * registration, the durable key, the queue, the logger and the CLI check are
+ * all still what these tests were written to prove.
  */
 final class BackupNoShowAlertTest extends TestbenchTestCase
 {
@@ -66,6 +78,12 @@ final class BackupNoShowAlertTest extends TestbenchTestCase
             'teleframe.notify.default_chat' => '@ops',
             'teleframe.store.backup.schedule.enabled' => true,
             'teleframe.store.backup.schedule.interval_seconds' => 3600,
+            // The DECLARED TRIGGER (F13-1) — the one line that says "a dump
+            // fires here, and I want to hear when it stops". It is what arms
+            // the 'backup' expectation below; without it the watchdog is
+            // correctly silent on a host that declared nothing. See the class
+            // docblock for why this file declares one.
+            'teleframe.store.backup.schedule.external_trigger' => true,
         ]);
 
         $this->app->singleton(MessageCompiler::class, fn (): MessageCompiler => new MessageCompiler($this->tmp.'/tpl', $this->tmp.'/cache'));
@@ -308,8 +326,18 @@ final class BackupNoShowAlertTest extends TestbenchTestCase
         // The store backup module must stay constructible on its own: no
         // notify queue bound, no logger bound, no cache bound.
         $app = new Container;
+
+        // A declared trigger, for the same reason setUp() declares one (F13-1):
+        // the derived 'backup' registration only exists where a host has said a
+        // dump fires. Asserting the empty list on the shipped default instead
+        // would stop proving the thing this test is about — that the derived
+        // source survives with no notify, logger or cache seam at all.
+        $backupConfig = require __DIR__.'/../../../src/Laravel/config/store-backup.php';
+        self::assertIsArray($backupConfig);
+        $backupConfig['schedule']['external_trigger'] = true;
+
         $app->instance('config', new Repository([
-            'teleframe.store.backup' => require __DIR__.'/../../../src/Laravel/config/store-backup.php',
+            'teleframe.store.backup' => $backupConfig,
         ]));
 
         (new StoreBackupServiceProvider($app))->register();

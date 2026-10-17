@@ -6,6 +6,7 @@ namespace MeRezaRezaei\Teleframe\Laravel;
 
 use Illuminate\Contracts\Config\Repository;
 use Illuminate\Support\ServiceProvider;
+use InvalidArgumentException;
 use MeRezaRezaei\Teleframe\App\AppCall;
 use MeRezaRezaei\Teleframe\App\AppDefinition;
 use MeRezaRezaei\Teleframe\App\AppMode;
@@ -123,6 +124,18 @@ final class AppServiceProvider extends ServiceProvider
      * A malformed config row is a CONFIG ERROR and stays loud: the registry
      * closure already throws, and the refusal is wrapped in the module's own
      * AppException naming the app — never a silent drop.
+     *
+     * A REFUSED INSTALL IS REPORTED, NOT FATAL (F16-5). install() throws when
+     * a trigger could never win the first-match table (AppResponder's
+     * refuseShadowed), and the app rows come from a config file a host edits
+     * casually. Unhandled, ONE unreachable trigger threw out of boot() — which
+     * takes down every Laravel process, `php artisan` included, before any
+     * command could run or print why. So each app is installed under its own
+     * guard: a refusal is recorded on the responder (AppResponder::refusals(),
+     * an AppException naming the app and the trigger), the remaining apps still
+     * install, and `teleframe:app list` shows the same sentence. The
+     * alternative — swallowing it — is the failure this repo keeps paying to
+     * remove, so it is neither silent nor fatal.
      */
     private function installTriggers(): void
     {
@@ -139,7 +152,13 @@ final class AppServiceProvider extends ServiceProvider
         foreach ($runtime->registry()->all() as $app) {
             // Idempotent per name: `teleframe:app register` re-installs the
             // same apps in this same process and must not double-register.
-            $runtime->responder()->install($app);
+            try {
+                $runtime->responder()->install($app);
+            } catch (InvalidArgumentException) {
+                // Already recorded on the responder (AppResponder::refusals()).
+                // One app's bad trigger row must not take down the process; the
+                // refusal stays visible through `teleframe:app list`.
+            }
         }
     }
 

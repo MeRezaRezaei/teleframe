@@ -6,6 +6,7 @@ namespace MeRezaRezaei\Teleframe\Daemon;
 
 use Closure;
 use InvalidArgumentException;
+use MeRezaRezaei\Teleframe\Bus\RedisStreamSink;
 use MeRezaRezaei\Teleframe\Core\Contracts\UpdateSinkInterface;
 use MeRezaRezaei\Teleframe\Core\Exceptions\DcMigrationException;
 use MeRezaRezaei\Teleframe\Core\Exceptions\Rpc\FloodWaitException;
@@ -123,6 +124,15 @@ final class AccountWorker
             // root that holds both the poller and the account config, which is
             // why the injection lives here and not in the poller.
             $poller->setProducerAccountId($this->accountId());
+
+            // D-041, second half: the sink READS the frame this poller minted.
+            // Under the S1 inversion the poller mints it, the sink commits the
+            // row under it and publishes the committed key — and the sink is
+            // constructed by DaemonCommand BEFORE this worker exists, so this
+            // is the one place both halves are in reach of each other.
+            if ($sink instanceof RedisStreamSink) {
+                $sink->withProducerFrameSource($poller);
+            }
 
             if ($state !== null) {
                 $poller->setSequenceState($state);

@@ -399,6 +399,16 @@ final class PassportServiceProvider extends ServiceProvider
                 // session-fixation defence — the id is rotated on the way in,
                 // after the fingerprint comparison has already happened.
                 onLogin: self::hostLoginRide($app),
+                // The §4 FILE download seam, so a document slot resolves
+                // instead of refusing WIRE_UNAVAILABLE. Omitting it left the
+                // service's documentCoverage() building
+                // `new PassportDocumentResolver(null, null)` — every file
+                // slot named WIRE_UNAVAILABLE even in an install whose scope
+                // was bound correctly. `documents:` stays null on purpose: the
+                // service's own fallback builds the resolver FROM this wire
+                // and materialises the key per run, so nothing resolves a PEM
+                // at container time.
+                wire: $app->make(PassportSupport::WIRE_KEY),
             );
         });
     }
@@ -420,6 +430,14 @@ final class PassportServiceProvider extends ServiceProvider
                 confirmer: $app->make(PassportSupport::CONFIRMER_KEY),
                 logger: $app->bound(LoggerInterface::class) ? $app->make(LoggerInterface::class) : null,
                 onLogin: self::hostLoginRide($app),
+                // The §4 FILE download seam — the SAME reason, and the SAME
+                // shape, as the anonymous service: without it this service's
+                // documentCoverage() builds its resolver with a null wire and
+                // every file slot refuses WIRE_UNAVAILABLE. The wire is inert
+                // by construction — UserScopePassportWire takes a nullable
+                // scope and refuses inside call(), so handing it over cannot
+                // turn a silent failure into a boot failure.
+                wire: $app->make(PassportSupport::WIRE_KEY),
             );
         });
     }

@@ -70,7 +70,19 @@ final class WatchdogDurableAlertWiringTest extends TestCase
      */
     public function test_the_provider_wires_the_durable_sink_to_the_configured_path(): void
     {
-        $this->app->make('config')->set('teleframe.store.backup.watchdog.alert_log', $this->logPath);
+        $config = $this->app->make('config');
+        $config->set('teleframe.store.backup.watchdog.alert_log', $this->logPath);
+
+        // A DECLARED TRIGGER, and this is not incidental (F13-1). The derived
+        // 'backup' expectation is gated on evidence that a dump will actually
+        // fire, so a default install registers nothing — which is the fix for
+        // the false "backup missing" alarm a stock install used to raise. This
+        // gate is about the SINK, so it declares the cron posture explicitly
+        // (TELEFRAME_STORE_BACKUP_EXTERNAL_TRIGGER=true: "a dump fires here, I
+        // want to be told when it stops") and then proves the record lands.
+        // Without the declaration the watchdog is correct and silent, which is
+        // a different claim and is pinned in BackupMasterSwitchTest.
+        $config->set('teleframe.store.backup.schedule.external_trigger', true);
 
         $watchdog = $this->app->make(BackupSupport::WATCHDOG_KEY);
 

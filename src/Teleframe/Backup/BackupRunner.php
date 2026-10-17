@@ -181,10 +181,13 @@ LUA;
      *
      * So the number that Telegram actually constrains is the *document*
      * cap, and the single source of truth for it is
-     * `Store\ChunkPlanner::PREMIUM_CAP` (the largest document any account
-     * can send; 2 GiB for a free account). That cap is validated against in
-     * assertChunkSize() below rather than restated here, so the two
-     * modules cannot drift apart into a second, divergent constant.
+     * `Store\ChunkPlanner` — the largest document any account can send
+     * (PREMIUM_CAP), or a free account's (FREE_CAP). Those caps are
+     * validated against in assertChunkSize() below rather than restated
+     * here, so the two modules cannot drift apart into a second,
+     * divergent constant. assertChunkSize() checks the cap for THE
+     * ACCOUNT (set `premium => true` to claim the premium one), so a
+     * free-account set cannot be configured into an upload-time failure.
      */
     public const DEFAULT_CHUNK_SIZE = 4 * 1024 * 1024; // 4 MiB — dedup granularity, not a document cap
 
@@ -204,7 +207,7 @@ LUA;
     private const READ_BLOCK_SIZE = 1024 * 1024;
 
     /**
-     * @param  array<string, mixed>  $setConfig  {paths: list<string>, excludes?: list<string>, chunk_size?: int, set?: string}
+     * @param  array<string, mixed>  $setConfig  {paths: list<string>, excludes?: list<string>, chunk_size?: int, set?: string, premium?: bool}
      * @return array{uploaded: int, skipped: int, files: int, bytes: int}
      */
     public static function run(array $setConfig, VaultInterface $vault, string $passphrase): array
@@ -227,12 +230,19 @@ LUA;
             $excludes = $setConfig['excludes'];
         }
 
+        // The account tier is resolved ONCE, before the chunk-size branch, so a
+        // malformed `premium` is a config error whether or not the set also
+        // overrides chunk_size — validating it only inside that branch would
+        // let a bad tier ride along uninspected on a set that takes the
+        // default size.
+        $premium = self::premiumFlag($setConfig);
+
         $chunkSize = self::DEFAULT_CHUNK_SIZE;
         if (($setConfig['chunk_size'] ?? null) !== null) {
             if (! is_int($setConfig['chunk_size']) || $setConfig['chunk_size'] < 1) {
                 throw new InvalidArgumentException('setConfig chunk_size must be a positive integer');
             }
-            $chunkSize = self::assertChunkSize($setConfig['chunk_size']);
+            $chunkSize = self::assertChunkSize($setConfig['chunk_size'], $premium);
         }
 
         $setId = is_string($setConfig['set'] ?? null) ? $setConfig['set'] : '';
@@ -519,32 +529,100 @@ LUA;
     // ------------------------------------------------------------------
 
     /**
-     * Reject a chunk_size that no account could ever upload. The cap is read
+     * Reject a chunk_size THE ACCOUNT cannot upload. The caps are read
      * from `Store\ChunkPlanner` — the single source of truth for Telegram's
      * document limits (PART_SIZE 512 KiB, FREE_MAX_PARTS 4000, PREMIUM_MAX_PARTS
      * 8000) — rather than duplicated as a literal here, so a future change to
      * the part math moves both modules at once.
      *
-     * PREMIUM_CAP is the ceiling that holds for EVERY account; a free account
-     * is bounded lower (FREE_CAP, 2 GiB), but this module has no account
-     * context to check that against, so it validates the universal ceiling and
-     * leaves the free-account check to the TStore path, which does know
-     * whether the account is premium.
+     * THE ACCOUNT, NOT THE UNIVERSE (F12-1). This used to validate against
+     * PREMIUM_CAP alone and to confess in its own docblock that it "has no
+     * account context to check that against". That was the unguarded gap: an
+     * owner who read the owner's own "4 gig chunks" and configured
+     * `chunk_size = 4194304000` got a setConfig that VALIDATED CLEANLY and
+     * then failed at upload time on a free account — on exactly the accounts
+     * most likely to be running a backup they cannot afford to lose, and
+     * late enough that a whole scan-and-encrypt pass has already happened.
+     * A configuration error that is checked at configuration time is cheap;
+     * the same error surfacing at the last upload is not.
+     *
+     * So the signal is plumbed in, and it is the SAME signal
+     * `ChunkPlanner::planChunks($premium)` already takes — one vocabulary for
+     * "is this account premium", not a second one. It defaults to FREE, which
+     * is ChunkPlanner's own doctrine ("THE DEFAULT IS FREE_CAP … a free
+     * account is rejected by Telegram at the part-count limit, so the default
+     * is deliberately the cap that always works"). The shipped 4 MiB default
+     * is far below both caps, so a default install is unaffected by this in
+     * either direction; only a deliberately oversized chunk_size — the one
+     * value that used to validate unsafely — now needs to say so.
      *
      * @return int the validated size
      */
-    private static function assertChunkSize(int $size): int
+    private static function assertChunkSize(int $size, bool $premium): int
     {
-        if ($size > ChunkPlanner::PREMIUM_CAP) {
+        if ($premium) {
+            if ($size > ChunkPlanner::PREMIUM_CAP) {
+                throw new InvalidArgumentException(sprintf(
+                    'setConfig chunk_size %d exceeds the Telegram document cap of %d bytes (4 GiB, 512 KiB parts * %d) — a backup chunk is uploaded as one whole document, so it cannot exceed it',
+                    $size,
+                    ChunkPlanner::PREMIUM_CAP,
+                    ChunkPlanner::PREMIUM_MAX_PARTS,
+                ));
+            }
+
+            return $size;
+        }
+
+        if ($size > ChunkPlanner::FREE_CAP) {
             throw new InvalidArgumentException(sprintf(
-                'setConfig chunk_size %d exceeds the Telegram document cap of %d bytes (4 GiB, 512 KiB parts * %d) — a backup chunk is uploaded as one whole document, so it cannot exceed it',
+                'setConfig chunk_size %d exceeds the FREE-account Telegram document cap of %d bytes (512 KiB parts * %d), '
+                .'and this set is not marked premium — a backup chunk is uploaded as one whole document, so a free account '
+                .'would be refused by Telegram at the part-count limit, mid-backup, after the whole set was scanned and '
+                .'encrypted. Set `premium => true` on the backup set if the account really is premium (cap %d bytes), or '
+                .'lower chunk_size.',
                 $size,
+                ChunkPlanner::FREE_CAP,
+                ChunkPlanner::FREE_MAX_PARTS,
                 ChunkPlanner::PREMIUM_CAP,
-                ChunkPlanner::PREMIUM_MAX_PARTS,
             ));
         }
 
         return $size;
+    }
+
+    /**
+     * The set's account tier: `premium => true` on the backup set row.
+     *
+     * ABSENT MEANS FREE, and that is the safe direction: ChunkPlanner's
+     * free cap is the ceiling that ALWAYS works, so the default refuses a
+     * size a premium-only account could have sent rather than accepting a
+     * size a free account would reject at upload.
+     *
+     * A present-but-not-bool is a CONFIG ERROR, checked rather than coerced:
+     * `premium: "yes"` is exactly the kind of value that silently evaluates
+     * truthy in a loose read and lies to the guard it exists to feed. Absent
+     * is a default; present and wrong is a mistake worth naming.
+     *
+     * @param  array<string, mixed>  $setConfig
+     */
+    private static function premiumFlag(array $setConfig): bool
+    {
+        $premium = $setConfig['premium'] ?? null;
+        if ($premium === null) {
+            return false;
+        }
+
+        if (! is_bool($premium)) {
+            throw new InvalidArgumentException(sprintf(
+                'setConfig premium must be a boolean, got %s — it names whether the ACCOUNT behind this backup set is a '
+                .'Telegram premium account, which decides the per-document upload cap (%d bytes free, %d bytes premium)',
+                gettype($premium),
+                ChunkPlanner::FREE_CAP,
+                ChunkPlanner::PREMIUM_CAP,
+            ));
+        }
+
+        return $premium;
     }
 
     // ------------------------------------------------------------------

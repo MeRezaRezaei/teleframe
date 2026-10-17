@@ -723,7 +723,14 @@ final class TstoreCommand extends Command
             $this->info('Watchdog: "backup" registered (expectEverySeconds '.$expectEvery.', lastSeen '
                 .($lastSeen === null ? 'never (grace period)' : gmdate('c', $lastSeen)).').');
         } else {
-            $this->info('Watchdog: "backup" is NOT registered (set teleframe.store.backup.schedule.enabled).');
+            // NOT "set schedule.enabled". The expectation is gated on a DECLARED
+            // dump trigger (F13-1), and printing the switch that cannot arm it
+            // would send a host to set a key and see no change — which is how
+            // this line was a lie before: a stock install was told the fix was a
+            // key that was already true.
+            $this->info('Watchdog: "backup" is NOT registered — no dump trigger is declared, so nothing is expected to go quiet.');
+            $this->info('  Declare the trigger you actually run: schedule.package_schedule.enabled=true (Laravel\'s own scheduler — then delete any cron line), '
+                .'or schedule.external_trigger=true (cron / systemd / Temporal / by hand). Both default false: a crontab is invisible to this package.');
         }
 
         return self::SUCCESS;
