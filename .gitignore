@@ -70,3 +70,6 @@ inspection-snapshot/
 
 # the agent's own CI config + AGENTS.md copy, read by the opencode CI lanes
 .opencode-ci/
+
+# Firecrawl research artefacts — raw web captures, never committed
+.firecrawl/
