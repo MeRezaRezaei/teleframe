@@ -11,6 +11,8 @@ use MeRezaRezaei\Teleframe\Realtime\ChannelNames;
 use MeRezaRezaei\Teleframe\Schema\Generated\Models\TlMessage;
 use MeRezaRezaei\Teleframe\Schema\Generated\Models\TlUser;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\AbstractLogger;
+use Stringable;
 
 /**
  * Fake CentrifugoBridge that records every publish call instead of
@@ -57,6 +59,15 @@ final class UpdateStoredCentrifugoListenerTest extends TestCase
         self::assertSame(ChannelNames::accountMessages(7, 42), $bridge->published[1][0]);
     }
 
+    /**
+     * Suppression here is NOT observable as "no exception": __invoke() wraps both
+     * publishes in `catch (Throwable)`, so no bridge can ever propagate and a
+     * not-threw assertion would be unfalsifiable — the same blind spot as the
+     * constant-true assertion it replaces. The observable is the RECORDED
+     * FAILURE, so that is what is asserted: the dropped publish must be logged at
+     * error level with the account id and the underlying message. Drop the log
+     * call, the level, or a context field in src/ and this goes red.
+     */
     public function test_suppresses_publish_failures(): void
     {
         $bridge = new class implements CentrifugoBridge
@@ -66,14 +77,32 @@ final class UpdateStoredCentrifugoListenerTest extends TestCase
                 throw new \RuntimeException('centrifugo offline');
             }
         };
-        $listener = new UpdateStoredCentrifugoListener($bridge);
+        $logger = new class extends AbstractLogger
+        {
+            /** @var list<array{level: string, message: string, context: array<string, mixed>}> */
+            public array $records = [];
 
-        // Must not throw — realtime failures never break ingest
+            /** @param array<string, mixed> $context */
+            public function log($level, Stringable|string $message, array $context = []): void
+            {
+                $this->records[] = [
+                    'level' => (string) $level,
+                    'message' => (string) $message,
+                    'context' => $context,
+                ];
+            }
+        };
+        $listener = new UpdateStoredCentrifugoListener($bridge, $logger);
+
+        // Realtime failures never break ingest.
         $model = new TlUser;
         $listener(new UpdateStored($model, 1));
 
-        // No assertion needed — reaching this line without exception is the proof
-        self::assertTrue(true);
+        self::assertCount(1, $logger->records, 'the dropped publish must be recorded, not swallowed silently');
+        self::assertSame('error', $logger->records[0]['level']);
+        self::assertSame('teleframe.realtime: publish failed', $logger->records[0]['message']);
+        self::assertSame(1, $logger->records[0]['context']['account_id']);
+        self::assertSame('centrifugo offline', $logger->records[0]['context']['exception']);
     }
 
     public function test_chat_id_from_peer_id(): void

@@ -131,8 +131,15 @@ final class MirrorCoreCoverageTest extends TestCase
     public function test_assert_invariants_passes_on_committed_catalog(): void
     {
         // Must not throw: ctors non-empty, no nullable shapes, no banned types.
-        $this->catalog->assertInvariants();
-        self::assertTrue(true);
+        // assertInvariants() is void, so it returns nothing to observe and the
+        // throw IS the assertion: captured, then asserted null.
+        $thrown = null;
+        try {
+            $this->catalog->assertInvariants();
+        } catch (\Throwable $e) {
+            $thrown = $e;
+        }
+        self::assertNull($thrown, 'assertInvariants must not throw: '.($thrown instanceof \Throwable ? $thrown->getMessage() : ''));
     }
 
     public function test_assert_invariants_rejects_empty_first_base_column(): void

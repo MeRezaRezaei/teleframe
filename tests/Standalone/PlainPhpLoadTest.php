@@ -675,13 +675,17 @@ final class PlainPhpLoadTest extends TestCase
 
         self::assertSame($service, $service->service());
 
-        // Inert: a default config cannot mint anything.
+        // Inert: a default config cannot mint anything. The throw IS the
+        // assertion. It is captured and asserted non-null, so a swallowed
+        // refusal and a wrong-typed refusal both gate red, and the green path
+        // spends one real assertion instead of a constant.
+        $thrown = null;
         try {
             $service->start(SessionFingerprint::of('a-session'));
-            self::fail('a default config must refuse to start an anonymous login');
-        } catch (PassportLoginException) {
-            self::assertTrue(true);
+        } catch (PassportLoginException $e) {
+            $thrown = $e;
         }
+        self::assertNotNull($thrown, 'a default config must refuse to start an anonymous login');
 
         // The binding is NOT optional, stated at the type level.
         $fingerprint = (new \ReflectionMethod($service, 'login'))->getParameters()[2];

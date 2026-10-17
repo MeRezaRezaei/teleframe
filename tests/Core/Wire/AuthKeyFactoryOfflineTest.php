@@ -155,9 +155,17 @@ class AuthKeyFactoryOfflineTest extends TestCase
         $prime = hex2bin(AuthKeyFactory::KNOWN_DH_PRIME_HEX);
         $this->assertSame(256, strlen($prime));
         foreach ([2, 3, 4, 5, 6, 7] as $g) {
-            AuthKeyFactory::assertKnownDhParams($g, $prime); // must not throw
+            $thrown = null;
+            try {
+                AuthKeyFactory::assertKnownDhParams($g, $prime);
+            } catch (\Throwable $e) {
+                $thrown = $e;
+            }
+            $this->assertNull(
+                $thrown,
+                'official prime must be accepted for g='.$g.($thrown instanceof \Throwable ? ': '.$thrown->getMessage() : '')
+            );
         }
-        $this->assertTrue(true);
     }
 
     public function test_assert_known_dh_params_rejects_foreign_prime(): void
@@ -187,12 +195,21 @@ class AuthKeyFactoryOfflineTest extends TestCase
     {
         $nonce = random_bytes(16);
         $serverNonce = random_bytes(16);
-        AuthKeyFactory::assertNonceEcho(
-            ['nonce' => $nonce, 'server_nonce' => $serverNonce],
-            $nonce,
-            $serverNonce,
-            'ctx'
-        ); // exact echo: must not throw
+        $echoThrow = null;
+        try {
+            AuthKeyFactory::assertNonceEcho(
+                ['nonce' => $nonce, 'server_nonce' => $serverNonce],
+                $nonce,
+                $serverNonce,
+                'ctx'
+            );
+        } catch (\Throwable $e) {
+            $echoThrow = $e;
+        }
+        $this->assertNull(
+            $echoThrow,
+            'exact echo must be accepted: '.($echoThrow instanceof \Throwable ? $echoThrow->getMessage() : '')
+        );
 
         try {
             AuthKeyFactory::assertNonceEcho(
@@ -217,7 +234,6 @@ class AuthKeyFactoryOfflineTest extends TestCase
         } catch (RuntimeException $e) {
             $this->assertSame('AuthKeyFactory: ctx server_nonce mismatch', $e->getMessage());
         }
-        $this->assertTrue(true);
     }
 
     public function test_generate_completes_full_offline_handshake_against_fake_server(): void

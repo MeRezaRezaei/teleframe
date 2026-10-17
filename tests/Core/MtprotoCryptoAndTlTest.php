@@ -377,12 +377,20 @@ class MtprotoCryptoAndTlTest extends TestCase
 
     public function test_password_calculator_accepts_valid_srp_scalars(): void
     {
-        PasswordCalculator::assertSrpScalarsValid(
-            new BigInteger(str_repeat("\xBB", 256), 256), // 0 < B < p, B % p != 0
-            new BigInteger(self::dhPrime(), 256),
-            new BigInteger(1)
-        );
-        $this->assertTrue(true);
+        // Accepting is the entire contract, and the callee is void, so there is
+        // no return value to observe: the throw IS the assertion. Captured, then
+        // asserted null.
+        $thrown = null;
+        try {
+            PasswordCalculator::assertSrpScalarsValid(
+                new BigInteger(str_repeat("\xBB", 256), 256), // 0 < B < p, B % p != 0
+                new BigInteger(self::dhPrime(), 256),
+                new BigInteger(1)
+            );
+        } catch (\Throwable $e) {
+            $thrown = $e;
+        }
+        $this->assertNull($thrown, 'valid SRP scalars must be accepted: '.($thrown instanceof \Throwable ? $thrown->getMessage() : ''));
     }
 
     /** @return string The official 2048-bit MTProto SRP safe prime (raw bytes) */
