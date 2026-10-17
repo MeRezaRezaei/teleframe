@@ -64,10 +64,13 @@ src/Teleframe/Bus/UpdateDedup.php:18:final class UpdateDedup
 One hit: the class declaration. `tests/Bus/UpdateDedupTest.php` exercises it; **no production path
 calls it.** Telegram's own maintainer names this exact failure.
 
-### D3 — The second dedup guard is unwired *and* its config key does not exist
+### D3 — The second dedup guard's config key does not exist · **PARTLY REFUTED 2026-10-17**
 
-`UpdateDispatcher.php:72` accepts `ReplayDedup` in the middleware chain, and `ReplayDedup.php:18`
-claims:
+**The "unwired" half was wrong.** `ReplayDedup` *is* wired unconditionally at
+`UpdateDispatcher.php:108`; the round-2 adversarial lane verified this. It was never connected to a
+pipeline by hand, but it is on the dispatch path.
+
+**The config-key half stands.** `ReplayDedup.php:18` claims:
 
 > *"a Laravel coordinator reads `teleframe.handler.dedup_ttl`"*
 
@@ -82,44 +85,45 @@ $ grep -n "^\s*'handler'" src/Laravel/config/teleframe.php
 NO 'handler' section in config/teleframe.php
 ```
 
-No provider registration, no shipped config key. **A docblock and a doc page both name a config key
-that does not exist** — the same false-doc defect class as the V1.3 refusal finding, and the second
-instance of *built-and-tested-but-unwired*. Even wired, `ReplayDedup` is an **in-process,
-60-second-TTL, `InMemoryCache`** set — which cannot survive the restart that is exactly when a
-redelivery happens. The framework lane's verdict: dedup must be a **durable membership test**, not
-a TTL window, because the retention wall is **24 hours**
-(`core.telegram.org/bots/api#getting-updates`, verified in capture: *"they will not be kept longer
-than 24 hours"*). A 60 s window is three orders of magnitude short.
+A docblock and a doc page both name a config key that does not exist — the same false-doc defect
+class as the V1.3 refusal finding.
 
-### D4 — Length validation counts codepoints, not UTF-16 code units (SILENT REJECTION)
+**The TTL argument still bites, but at NEW-1.** `ReplayDedup` defaults to **60 s**
+(`ReplayDedup.php:29`) against a documented **24-hour** retention wall
+(`core.telegram.org/bots/api#getting-updates`, verified in capture). That is not a defect on its own
+— a 60 s window is a reasonable *replay* window. It becomes catastrophic only because
+`updateId()` is constant per constructor, which turns a narrow replay guard into a mass-drop. Fix
+`updateId()` first; the TTL becomes a tuning question after that.
 
-`src/Teleframe/Notify/CapabilityCheck.php:32` and `:46`:
+### D4 — **WITHDRAWN 2026-10-17**. The premise was wrong; see below.
 
-```php
-$length = mb_strlen($text);      // codepoints
-$length = mb_strlen($caption);   // codepoints
-```
+This section originally claimed the length cap is measured in UTF-16 code units and that
+`CapabilityCheck.php:32`'s `mb_strlen` therefore accepts payloads 2× over the cap. **That is false.**
 
-`CapabilityTable` declares `'text_message' => base 4096, unit 'chars'` and `caption => 1024`, and
-the limits lane established from the official docs that the measurement unit is **UTF-16 code
-units**. Proven in this repo:
+The official Bot API wording (`core.telegram.org/bots/api`, `.firecrawl/x-scrape-test.md:5165`) is:
 
-```
-mb_strlen(codepoints) = 4096
-UTF-16 code units     = 8192
-exceeds 4096 in UTF-16 units? YES -> server would reject
-```
+> `text | String | Yes | Text of the message to be sent, 1-4096 **characters** after entities parsing`
 
-4096 astral-plane emoji pass our gate as exactly 4096 and are **2× over** the real cap. A validator
-built on `mb_strlen` therefore **accepts payloads the server rejects** — the failure is a late,
-server-side, unreproducible rejection rather than a local refusal. `text` (1–4096) and `caption`
-(0–1024) are separate limits with different floors; conflating them under-validates captions 4×.
+The UTF-16 rule is scoped to **entity `offset`/`length` only** (`MessageEntity.offset`: *"Offset in
+UTF-16 code units"*). Two different fields with two different units were conflated here. appConfig
+introduces a third: caps are documented as **UTF-8** (`"The maximum UTF-8 length of media captions"`,
+`caption_length_limit_default: 1024`).
+
+The honest residual is far weaker and is an open question, not a bug: whether an astral-plane emoji
+counts as 1 or 2 characters against the 4096 cap is **not settled by the documentation**, so a
+validator should not silently assume the optimistic reading. That needs a live probe.
+
+Full correction trail: `.brain/evidence/2026-10-17-research-round2.md` §2.
 
 ### D5 — Content-identity hash is used as the *forward* dedup key
 
 `UpdateDispatcher.php:36-45` documents forward identity as *"the payload content hash for bus-path
-frames"*, which is D1's bug reused as a second mechanism: two legitimate identical messages are
-suppressed as a replay of each other.
+frames"*. Round 2 showed this is far worse than stated: on the bus path the "payload" is a
+per-constructor constant (`IngestConsumer.php:583` hands `['_'] => $entry['constructor']`), and
+`HandlerSink.php:24` never passes `$ts`, so `Update::updateId()` — which hashes
+`accountId . "\0" . ts . "\0" . payload` — collapses to **one constant per (account, constructor)**.
+Proof in this repo: 500 distinct bus messages produce exactly **1** distinct `updateId()`. This is
+the same defect as **NEW-1** and is the single most severe finding of the whole research effort.
 
 ## 3. Verified-correct, so the sweep is not one-sided
 
@@ -178,7 +182,21 @@ MTProto user accounts**. Any such figure in this repo is folklore and must be la
 
 ## 6. Next move
 
-D4 is a real, isolated, provable bug with a small blast radius and a clear fix — measure in UTF-16
-code units via the primitive `EntityParser` already owns. It is the right first repair because it is
-independently verifiable, whereas D1/D2/D3 change the delivery contract and want the operator's
-design sign-off. The full requirements inventory is in `.brain/evidence/2026-10-17-research-*.md`.
+**Withdrawn 2026-10-17.** This section previously recommended D4 as the first repair. D4 was
+refuted — the cap is documented in characters/bytes, not UTF-16 — so it is not a defect at all.
+
+**NEW-1 replaces it.** On the bus path all messages of one constructor share a single `updateId()`,
+so both `ReplayDedup` and `forwardKey()` drop them: a bus-path handler runs once per process
+lifetime and 499 of 500 legitimate messages are discarded. It is proven by a runnable script, it is
+larger than anything round 1 found, and it explains the operator's own pain better than any of the
+original five claims.
+
+Fixing NEW-1 is a **design decision, not a patch**: the bus deliberately hands identity rather than
+payload, and the identity handed must become distinct per message — most naturally by threading the
+committed `(account_id, seq, position)` key the bus already carries into `Update::fromBus()`.
+
+Two further round-2 findings are recorded and unfixed: **D6** (`markdownToEntities` emits a
+`messageEntityPre` whose `length` includes trailing whitespace, violating the official rtrim rule —
+proven against the spec, which names tdlib and MadelineProto as reference implementations) and
+**D7** (`UpdateDedup::mark()` re-arms `expire()` on the whole hash every call, so the store is wiped
+by an hour of account-wide silence rather than expiring per update).
