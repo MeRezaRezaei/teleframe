@@ -115,8 +115,32 @@ class EntityParser
                     }
                     $startOffset = $utf16Offset;
                     $plainText .= $blockContent;
-                    $blockLen = self::getUtf16Length($blockContent);
-                    $utf16Offset += $blockLen;
+
+                    // D6 (2026-10-17) — THE rtrim RULE, first half. Telegram,
+                    // verbatim (core.telegram.org/api/entities):
+                    //   "the _length_ of an entity must not include the length of
+                    //    trailing newlines or whitespaces, rtrim entities before
+                    //    computing their length: however, the next _offset_ must
+                    //    include the length of newlines or whitespaces that
+                    //    precede it."
+                    //
+                    // So there are two different numbers here and conflating them
+                    // breaks the message either way:
+                    //
+                    //   $blockLen      the MEASURED entity length. rtrim FIRST.
+                    //                   Measuring the untrimmed content made a
+                    //                   block ending in "\n\n" claim 2 units it
+                    //                   must not claim, so Telegram rendered the
+                    //                   trailing newlines INSIDE the code block.
+                    //   $advanceLen    the PLAIN TEXT consumed. Untrimmed, because
+                    //                   the whitespace stays in $plainText and
+                    //                   the next entity's offset must include it.
+                    //
+                    // Trimming $utf16Offset instead would satisfy this rule and
+                    // shift every later entity in the message — the second half.
+                    $blockLen = self::getUtf16Length(rtrim($blockContent));
+                    $advanceLen = self::getUtf16Length($blockContent);
+                    $utf16Offset += $advanceLen;
                     $entity = [
                         '_' => 'messageEntityPre',
                         'offset' => $startOffset,
