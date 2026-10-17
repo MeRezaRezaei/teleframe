@@ -11,6 +11,18 @@ traceable either to a scraped source or to a measurement taken in this repo.
 
 ---
 
+> **READ `docs/standards/testing-method.md` FIRST.** This document is the *measured speed*
+> companion and is downstream of it. The operator corrected the direction: *"what you are aoming is
+> solving some obvious problems in tests but the actual reason is far behind and its not knwoing how
+> to make tests for apps in gneral"*. Speed is the symptom. The governing question — what layers a
+> test suite for an external-protocol boundary must have — is answered in `testing-method.md`.
+>
+> **Correction, recorded 2026-10-17:** priority #1 below (migrate once per process + transaction
+> isolation) was attempted and **broke 126 of 557 tests in `tests/Ingest`**. After-commit event
+> dispatch is load-bearing here: a rolled-back transaction defers `UpdateStored` forever, so the
+> events never fire. The idea is not wrong, it is **blocked by a design constraint this document did
+> not know about** — which is the argument for `testing-method.md` existing.
+
 ## 1. The governing doctrine, in Fowler's own words
 
 Sourced from `martinfowler.com/articles/practical-test-pyramid.html`, scraped to
