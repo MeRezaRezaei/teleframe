@@ -193,12 +193,171 @@ absent.
 3. **L3 cassettes** for the Telegram responses we most mishandle (entities, `file_id`, FloodWait).
 4. **R1 enforced mechanically** — a runner rule that fails the commit lane if a network call appears.
 5. Only then revisit speed. The speed work in `testing-standards.md` is not wasted — it is simply
-   **downstream** of this document, and its own priority #1 (transaction isolation) is *blocked* by
-   after-commit event dispatch until someone decides how those two coexist.
+   **downstream** of this document.
+
+### 7.1 The speed block is RESOLVED — and it was never really blocked
+
+An earlier revision recorded priority #1 of `testing-standards.md` as *blocked* by after-commit
+`UpdateStored` dispatch: transaction-scoped isolation rolled back rows whose events had already
+fired, breaking 126 of 557 Ingest tests. The block was a **wrong search, not a real constraint** —
+Laravel ships the answer, and its own documentation states it
+([laravel.com/docs/11.x/database-testing](https://laravel.com/docs/11.x/database-testing)):
+
+| trait | mechanism | cost |
+| --- | --- | --- |
+| `RefreshDatabase` | one transaction per test; **does not migrate if the schema is up to date** | fast, **but events that dispatch `afterCommit` are rolled back with the row** |
+| `DatabaseMigrations` | migrate down + up per test | *"significantly slower"* |
+| `DatabaseTruncation` | migrate once, **truncate between tests** | isolation by deletion, **no enclosing transaction** — after-commit events fire and persist |
+
+`DatabaseTruncation` is the isolation model that satisfies both constraints at once. **The lesson is
+not the trait, it is the rule: a blocked item must be re-searched against the framework's own
+vocabulary before it is recorded as blocked.** Three failed searches would have gone looking.
+
+## 8. The smell vocabulary — name it or you cannot review it
+
+`docs/standards/` previously had no word for "this is a bad test", so review was taste. The
+canonical vocabulary is Meszaros's, on the book's own companion site: **15 base smells (Code 5,
+Behavior 6, Project 4) + 7 aliases + 49 named causes = 74 rows**
+([xunitpatterns.com](http://xunitpatterns.com/List%20of%20All%20Smells%20and%20Causes.html)).
+
+### 8.1 The three that are dangerous here, and why
+
+1. **`Overspecified Software` → `Fragile Test`.** Here the specification belongs to a third party on
+   *their* release schedule, so `Interface Sensitivity` and `Context Sensitivity` are near-guaranteed
+   and are **not fixable on our side**. Assert the committed row key, the bytes, the RPC error class —
+   never the internal call sequence.
+2. **`Fake Object` drift — the only smell that is invisible.** A permissive fake yields a fully green
+   suite proving nothing. A green fast lane with no contract lane *is* `Neverfail Test` →
+   `Production Bugs`. This is why §3's honest-double rule and the L5 differential lane are one
+   mechanism, not two.
+3. **`Slow Tests` — upstream of everything.** Meszaros's chain is `Slow Tests → Infrequently Run
+   Tests → Production Bugs`. Its causes here (`Slow Component Usage`, `Asynchronous Test`) are the
+   *default shape* of this suite, not an accident of it. The operator's instinct that repeated slow
+   tests do not let progress advance is this chain, named.
+
+Plus one Meszaros's 2007 catalogue predates, from Google
+([Change-Detector Tests Considered Harmful](https://testing.googleblog.com/2015/01/testing-on-toilet-change-detector-tests.html)):
+a change-detector test *"provide[s] negative value… should be re-written or deleted."* Asserting only
+that output equals the input unchanged proves nothing and pins the implementation.
+
+### 8.2 Myths this sweep killed — recorded so nobody re-cites them
+
+| claim | verdict |
+| --- | --- |
+| "Christian Schenz's test-smell list" | **no primary source** — `schenk.io` is a squatted parked domain; no such list is cited anywhere |
+| "Fowler's Test Smells entry" | **does not exist** — 4 probes, 4× 404 on martinfowler.com |
+| "Google's 12-name Test Smells list" | **no primary source**; the URL now serves the blog home |
+| Test Data Builder / Expected Exception / Ignore Test / Lazy Test / Golden Master / Snapshot | **404 on xunitpatterns.com**, absent from its 288-name catalogue → UNSOURCED |
+
+## 9. The craft of one test
+
+Template
+([PHPUnit 13.4](https://docs.phpunit.de/en/13.4/writing-tests-for-phpunit.html), AssertJ soft
+assertions, Gherkin
+[Background](https://cucumber.io/docs/gherkin/reference/)):
+
+```php
+public function it_switches_the_active_account_to_the_target(): void
+{
+    // Arrange — fresh, minimal, ONLY what the assertion depends on
+    $manager = $this->fake();
+    $target  = Account::factory()->make(['id' => 7]);
+
+    // Act — exactly one act; a second act is a second test
+    $active = $manager->switchTo($target);
+
+    // Assert — the outcome as a whole, so the failure carries the diagnosis
+    $this->assertSame(
+        ['account_id' => 7, 'switched_at' => $active->switchedAt],
+        $active->toArray()
+    );
+}
+```
+
+Three rules that most improve a weak test:
+
+1. **The name is a sentence, and the assertion carries the diagnosis.** PHPUnit: *"assert the data
+   structure as a whole using a single assertion… shows all values that differ, not just the first
+   one."* A red test must **localize** a defect, not merely detect it.
+2. **One act per test — split on structure, not on assertion count.** PHPUnit: *"Do not use a data
+   provider when: the cases require different assertions or a different structure."* Nobody credible
+   says "one assertion"; everyone says **one behaviour**. (Meszaros, `Assertion Roulette`.)
+3. **Arrange only what the assertion depends on.** Pass only attributes that *affect the outcome* —
+   if deleting one leaves the test green, it was never part of the behaviour being tested.
+
+## 10. What actually proves the tests work
+
+Coverage is not evidence of testing. Three disciplines do real work, and **one of them would not
+have caught our shipped rtrim defect** — which is the point of knowing them.
+
+| discipline | verdict for the rtrim defect (`messageEntityPre` length included trailing whitespace) |
+| --- | --- |
+| **Mutation testing** (Infection, the PHP tool) | **NO, not on its own.** A `FunctionCallRemoval` mutant on `rtrim(...)` *is* the buggy code and is very likely generated — but it **survives** unless the suite already asserts on trailing whitespace. Mutation testing audits assertion *strength*; it cannot create the missing assertion. |
+| **Property-based testing** (Hypothesis) | **YES**, and with shrinking it hands you the counterexample. The property: for all generated text and all entities produced from it, `rtrim(substr_utf16(text, e.offset, e.length)) === substr_utf16(text, e.offset, e.length)` — no produced entity's slice ends in whitespace. |
+| **TDD** | **Not after the fact.** Beck's discipline constrains the *order of writing*; it cannot repair a suite that already shipped green. |
+
+### 10.1 The oracle rule — why our own defect was possible
+
+The property above is only worth writing if its oracle is **independent**. Beck's named mistake is
+*copying computed values*: when a test recomputes an expected result with the same production
+primitive it is checking, a bug in that primitive passes silently. That is exactly how a UTF-16
+offset defect hides. So:
+
+- the oracle must be `mb_strlen($s, 'UTF-16')`, **not** the production `getUtf16Length()`;
+- the generator must yield **trailing whitespace** *and* **astral-plane characters**, because that is
+  the code-point vs code-unit trap that UTF-16 arithmetic actually fails on.
+
+### 10.2 Defensible vs indefensible metrics
+
+Line coverage is a bad target (Marick, *How to Misuse Code Coverage*; PIT: *"coverage does **not**
+check that your tests are able to **detect faults**"*). Defensible: **mutation score** (assertion
+strength), **branch coverage**, and **assertion density**. Our measured density is **1.7–3.5
+assertions per test method**; `tests/Handler` at **1.7** is the weakest area and the first candidate
+for review under §9's rules.
+
+## 11. Recorded fixtures are a cache, never a truth
+
+Applies to cassettes, golden files and snapshots alike.
+
+1. **A cassette is a cache of a third party's behaviour.** vcrpy's own remedy for "the API changed"
+   is *delete the file and re-record* — never patch the fixture by hand.
+2. **Expiry is a scheduled job with an owner and a max age, not a memory.** Ruby VCR re-records *"on
+   a configurable regular interval to keep them fresh and current."*
+3. **Split record mode by environment.** A developer may record on miss; **CI must hard-fail on
+   miss** (Jest `--ci` refuses to store a new snapshot).
+4. **A re-recorded cassette diff is reviewed like a code diff.** An unreviewed re-record is a rubber
+   stamp — the snapshot failure mode.
+5. **Redact at write time, inside the recorder** (`filter_headers`, `before_record_request`
+   returning `None` to skip), and close the network by default. Once a credential reaches disk it is
+   in git history, which `bin/scan-credentials.php` scans from every ref.
+
+## 12. Ordering, revised by the findings
+
+1. **`DatabaseTruncation` swap** in `tests/Ingest` — removes the dominant cost in a 4,564-method
+   suite, and is *already solved* (§7.1).
+2. **The independent-oracle property for the entity codec** (§10) — cheap, and it is the one that
+   would have caught a shipped defect.
+3. **L5 differential** — `ArrayRedis` vs real Redis already exists; extend to the other doubles that
+   tests trust.
+4. **`tests/Handler` assertion density** at 1.7 — review under §9's three rules.
+5. **L3 cassettes** for entities, `file_id`, FloodWait — with §11's expiry discipline from day one.
 
 ---
 
-## 8. Sources
+## 13. Sources
+
+Round two — industry detail (91 URLs scraped across four lanes; full corpora, with dead ends and
+measured negatives recorded, in `.brain/evidence/`):
+
+- `2026-10-17-research-test-smells.md` — Meszaros' 74-row smell catalogue; the three dangerous here;
+  four killed myths.
+- `2026-10-17-research-test-craft.md` — AAA/GWT, naming, builders, assertion ladders, data providers.
+- `2026-10-17-research-tdd-and-effectiveness.md` — TDD depth, Infection/PIT/Stryker, Hypothesis,
+  the coverage critique; the "would it have caught it" table.
+- `2026-10-17-research-test-data-and-fixtures.md` — data strategy table, snapshot rubber-stamping,
+  cassette lifecycle, `DatabaseTruncation`.
+
+Round one:
 
 - `martinfowler.com/bliki/ContractTest.html` — the core finding, aimed at exactly this pathology.
 - `docs.pact.io/getting_started/what_is_pact_good_for` — consumer-driven contracts, **and the
