@@ -200,3 +200,21 @@ Two further round-2 findings are recorded and unfixed: **D6** (`markdownToEntiti
 proven against the spec, which names tdlib and MadelineProto as reference implementations) and
 **D7** (`UpdateDedup::mark()` re-arms `expire()` on the whole hash every call, so the store is wiped
 by an hour of account-wide silence rather than expiring per update).
+## 7. Fix ledger
+
+| ID | Status | Commit | Proof |
+|---|---|---|---|
+| **NEW-1** bus-path mass-drop | **FIXED** | `482a5007` | red 5→1, green 5→5 distinct ids; `tests/Bus/BusEntryIdentityIsDistinctTest.php` |
+| **D6** entity rtrim violation | **FIXED** | `cff36653` | red 12→10 and 7→5, green; `tests/Core/EntityLengthExcludesTrailingWhitespaceTest.php` |
+| D4 length unit | **WITHDRAWN** | `9f53a2ca` | premise false — cap is documented in characters, not UTF-16 |
+| D3 config key `dedup_ttl` | OPEN | — | named in a docblock and `docs/handlers.md`, absent from `config/teleframe.php` |
+| D7 `UpdateDedup` whole-hash TTL | OPEN | — | latent; only matters if D2 is ever wired |
+| D1 content identity collision | OPEN (weakened) | — | narrower than first stated |
+| D2 `UpdateDedup` unwired | **NOT OURS TO FIX** | — | deliberate recorded decision, `.brain/verbatim-goals.md:3502` |
+
+**What the two fixes have in common.** Neither defect was found by reading more research. Both
+were found by asking one question of existing code: *which documented requirement does this line
+violate?* NEW-1 violated the "identity must be distinct per update" requirement; D6 violated the
+rtrim requirement that had been sitting in `research-content-media.md` R3 since round 1 — **already
+written down, and not implemented**. That is the argument for building the requirement-violation
+gate: a requirement nobody checks against code is documentation, not a contract.
