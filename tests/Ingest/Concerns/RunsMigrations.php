@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Tests\Ingest\Concerns;
 
+use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Foundation\Application;
+use Illuminate\Foundation\Testing\DatabaseTruncation;
 use Illuminate\Support\Facades\DB;
 use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
 
@@ -13,9 +15,160 @@ use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
  * sqlite :memory: connection + the shipped curated dial (provider-registered
  * migrations/) migrated together with the off-dial root-namespace entity
  * anchors the ingest surface writes to (User first; grows with the walker).
+ *
+ * ## ISOLATION IS TRUNCATION, NOT ROLLBACK
+ *
+ * The dial is 61 migration files and used to be re-run from `setUp()` on every
+ * one of `tests/Ingest`'s 557 test methods — the 2201s. Migrating once and
+ * wrapping each test in a transaction is the obvious next step and it is
+ * WRONG: `UpdateStored` declares `ShouldDispatchAfterCommit`, so a listener
+ * queued on a transaction that never commits never runs, and its writes are
+ * rolled back with the row. That attempt broke 126 of 557 tests.
+ *
+ * So this trait uses `Illuminate\Foundation\Testing\DatabaseTruncation`:
+ * migrate ONCE per process, TRUNCATE between tests, and enclose nothing in a
+ * transaction. After-commit listeners therefore fire exactly as they do in
+ * production, and their writes are durable for the rest of the test.
+ * `tests/Ingest/IngestDatabaseIsolationTest.php` pins both halves.
  */
 trait RunsMigrations
 {
+    use DatabaseTruncation;
+
+    /**
+     * The migrated `:memory:` database this process is running tests against,
+     * and the connection config it was migrated from.
+     *
+     * `DatabaseTruncation` decides "have I migrated yet?" from the framework's
+     * process-global `RefreshDatabaseState::$migrated`, and it has no handling
+     * for in-memory databases at all: it assumes the tables outlive the
+     * connection, which is true of a file or a real server and false of
+     * `:memory:`. Both assumptions are wrong here. `$migrated` is shared with
+     * `RefreshDatabase`, so in a full-suite run it can already be true against
+     * a database this trait never migrated, and `:memory:` gets a brand new
+     * empty database for every application instance. Hence the local statics,
+     * keyed by the connection config so a subclass that overrides
+     * `defineIngestDatabase()` (a real sqlite FILE, as `tests/Bus` does) is
+     * never handed another connection's data.
+     *
+     * @var array{config: string, pdo: \PDO}|null
+     */
+    private static ?array $migratedIngestDatabase = null;
+
+    /**
+     * MIGRATE-ONCE / TRUNCATE-EVERY-TIME, replacing the per-method migrate.
+     *
+     * Testbench calls this from `parent::setUp()` — its
+     * `setUpTheTestEnvironmentTraits()` runs `truncateDatabaseTables()` for any
+     * class whose trait graph contains `DatabaseTruncation`
+     * (`class_uses_recursive`), so nothing here needs to call it by hand.
+     *
+     * Overridden rather than inherited because the framework's own first-run
+     * branch re-runs `migrate:fresh` whenever its global flag is unset, which is
+     * the 2201s again (a stale flag, or a flag another suite set).
+     */
+    protected function truncateDatabaseTables(): void
+    {
+        $this->beforeTruncatingDatabase();
+
+        if ($this->restoreMigratedIngestDatabase()) {
+            $this->truncateTablesForAllConnections();
+        } else {
+            $this->freshIngestSurface();
+        }
+
+        $this->afterTruncatingDatabase();
+    }
+
+    /**
+     * Hand this method the already-migrated database, if there is one to hand.
+     *
+     * Returns false when there is nothing reusable, or when the cached database
+     * no longer holds the dial (a PDO can outlive the schema that was built on
+     * it) — in which case the caller migrates again.
+     */
+    private function restoreMigratedIngestDatabase(): bool
+    {
+        $cached = self::$migratedIngestDatabase;
+
+        if ($cached === null
+            || ! $this->ingestDatabaseIsInMemory()
+            || $cached['config'] !== $this->ingestConnectionConfig()) {
+            return false;
+        }
+
+        DB::connection('ingest')->setPdo($cached['pdo']);
+
+        try {
+            $migrated = DB::connection('ingest')->getSchemaBuilder()->hasTable('migrations');
+        } catch (\Throwable) {
+            $migrated = false;
+        }
+
+        if ($migrated) {
+            return true;
+        }
+
+        self::$migratedIngestDatabase = null;
+
+        return false;
+    }
+
+    /**
+     * Wipe and re-migrate the dial, then keep the database for the next method.
+     *
+     * `migrate:fresh` rather than `migrate` because a connection that is not
+     * `:memory:` (a real sqlite FILE, which `tests/Bus` overrides in) can carry
+     * tables and rows from a previous method, and the ledger alone would not
+     * make that state disappear.
+     *
+     * ## WHY A NON-IN-MEMORY CONNECTION IS NEVER CACHED
+     *
+     * Those overrides `unlink()` their file in `setUp()` and rely on getting a
+     * fresh one each method; handing them the previous method's PDO would point
+     * them at an unlinked inode. Two files in the suite pay one `migrate:fresh`
+     * per method for that, which is what they cost today, and every other test
+     * in the area gets the fast path.
+     */
+    private function freshIngestSurface(): void
+    {
+        $this->artisan('migrate:fresh', array_merge($this->migrateFreshUsing(), [
+            '--force' => true,
+            '--realpath' => true,
+            '--path' => UpdateIngestor::migrationPaths(),
+        ]));
+
+        $this->app[Kernel::class]->setArtisan(null);
+
+        if ($this->ingestDatabaseIsInMemory()) {
+            self::$migratedIngestDatabase = [
+                'config' => $this->ingestConnectionConfig(),
+                'pdo' => DB::connection('ingest')->getPdo(),
+            ];
+        }
+    }
+
+    private function ingestDatabaseIsInMemory(): bool
+    {
+        return config('database.connections.ingest.database') === ':memory:';
+    }
+
+    /**
+     * Everything that decides WHICH database this is, so a cached PDO is only
+     * ever handed back to a connection that asked for the same one.
+     */
+    private function ingestConnectionConfig(): string
+    {
+        $config = config('database.connections.ingest');
+
+        return (string) json_encode([
+            'driver' => $config['driver'] ?? null,
+            'database' => $config['database'] ?? null,
+            'prefix' => $config['prefix'] ?? null,
+            'paths' => UpdateIngestor::migrationPaths(),
+        ]);
+    }
+
     /**
      * SQLite :memory: for logic tests — plan Tech Stack: PG-only paths
      * (deferrable FKs, uuid native) are exercised by the CI/live gate.

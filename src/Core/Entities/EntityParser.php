@@ -55,7 +55,7 @@ class EntityParser
 
         return [
             'text' => $plainText,
-            'entities' => $entities,
+            'entities' => self::sortEntities($entities),
         ];
     }
 
@@ -116,40 +116,20 @@ class EntityParser
                     $startOffset = $utf16Offset;
                     $plainText .= $blockContent;
 
-                    // D6 (2026-10-17) — THE rtrim RULE, first half. Telegram,
-                    // verbatim (core.telegram.org/api/entities):
-                    //   "the _length_ of an entity must not include the length of
-                    //    trailing newlines or whitespaces, rtrim entities before
-                    //    computing their length: however, the next _offset_ must
-                    //    include the length of newlines or whitespaces that
-                    //    precede it."
-                    //
-                    // So there are two different numbers here and conflating them
-                    // breaks the message either way:
-                    //
-                    //   $blockLen      the MEASURED entity length. rtrim FIRST.
-                    //                   Measuring the untrimmed content made a
-                    //                   block ending in "\n\n" claim 2 units it
-                    //                   must not claim, so Telegram rendered the
-                    //                   trailing newlines INSIDE the code block.
-                    //   $advanceLen    the PLAIN TEXT consumed. Untrimmed, because
-                    //                   the whitespace stays in $plainText and
-                    //                   the next entity's offset must include it.
-                    //
-                    // Trimming $utf16Offset instead would satisfy this rule and
-                    // shift every later entity in the message — the second half.
-                    $blockLen = self::getUtf16Length(rtrim($blockContent));
-                    $advanceLen = self::getUtf16Length($blockContent);
-                    $utf16Offset += $advanceLen;
-                    $entity = [
-                        '_' => 'messageEntityPre',
-                        'offset' => $startOffset,
-                        'length' => $blockLen,
-                    ];
-                    if ($lang !== '') {
-                        $entity['language'] = $lang;
-                    }
-                    $entities[] = $entity;
+                    // D6 (2026-10-17): the MEASURED length is computed inside
+                    // pushEntity(), which is the only caller of entityLength().
+                    // What this call site owns is the OTHER half of the rule —
+                    // the running offset advances over the UNTRIMMED content,
+                    // because the whitespace stays in the plain text and the
+                    // next entity's offset must include it.
+                    $utf16Offset += self::getUtf16Length($blockContent);
+                    self::pushEntity(
+                        $entities,
+                        'messageEntityPre',
+                        $startOffset,
+                        $blockContent,
+                        $lang !== '' ? ['language' => $lang] : [],
+                    );
                     $i = $closePos + 3;
 
                     continue;
@@ -169,13 +149,8 @@ class EntityParser
                     $codeContent = implode('', array_slice($chars, $i + 1, $closePos - ($i + 1)));
                     $startOffset = $utf16Offset;
                     $plainText .= $codeContent;
-                    $codeLen = self::getUtf16Length($codeContent);
-                    $utf16Offset += $codeLen;
-                    $entities[] = [
-                        '_' => 'messageEntityCode',
-                        'offset' => $startOffset,
-                        'length' => $codeLen,
-                    ];
+                    $utf16Offset += self::getUtf16Length($codeContent);
+                    self::pushEntity($entities, 'messageEntityCode', $startOffset, $codeContent);
                     $i = $closePos + 1;
 
                     continue;
@@ -206,14 +181,14 @@ class EntityParser
                             $emojiId = substr($url, 14);
                             $startOffset = $utf16Offset;
                             $plainText .= $altText;
-                            $altLen = self::getUtf16Length($altText);
-                            $utf16Offset += $altLen;
-                            $entities[] = [
-                                '_' => 'messageEntityCustomEmoji',
-                                'offset' => $startOffset,
-                                'length' => $altLen,
-                                'document_id' => (int) $emojiId,
-                            ];
+                            $utf16Offset += self::getUtf16Length($altText);
+                            self::pushEntity(
+                                $entities,
+                                'messageEntityCustomEmoji',
+                                $startOffset,
+                                $altText,
+                                ['document_id' => (int) $emojiId],
+                            );
                             $i = $closeParen + 1;
 
                             continue;
@@ -254,14 +229,14 @@ class EntityParser
                         $url = implode('', array_slice($chars, $closeBracket + 2, $closeParen - ($closeBracket + 2)));
                         $startOffset = $utf16Offset;
                         $plainText .= $linkText;
-                        $linkLen = self::getUtf16Length($linkText);
-                        $utf16Offset += $linkLen;
-                        $entities[] = [
-                            '_' => 'messageEntityTextUrl',
-                            'offset' => $startOffset,
-                            'length' => $linkLen,
-                            'url' => $url,
-                        ];
+                        $utf16Offset += self::getUtf16Length($linkText);
+                        self::pushEntity(
+                            $entities,
+                            'messageEntityTextUrl',
+                            $startOffset,
+                            $linkText,
+                            ['url' => $url],
+                        );
                         $i = $closeParen + 1;
 
                         continue;
@@ -287,19 +262,18 @@ class EntityParser
                 if ($matchedIdx !== null) {
                     $entry = $stack[$matchedIdx];
                     array_splice($stack, $matchedIdx, 1);
-                    $lenUnits = $utf16Offset - $entry['start_offset'];
-                    if ($lenUnits > 0) {
-                        $entities[] = [
-                            '_' => $entry['type'],
-                            'offset' => $entry['start_offset'],
-                            'length' => $lenUnits,
-                        ];
-                    }
+                    self::pushEntity(
+                        $entities,
+                        $entry['type'],
+                        $entry['start_offset'],
+                        substr($plainText, $entry['start_byte']),
+                    );
                 } else {
                     $stack[] = [
                         'delim' => $twoChar,
                         'type' => $type,
                         'start_offset' => $utf16Offset,
+                        'start_byte' => strlen($plainText),
                     ];
                 }
                 $i += 2;
@@ -324,19 +298,18 @@ class EntityParser
                 if ($matchedIdx !== null) {
                     $entry = $stack[$matchedIdx];
                     array_splice($stack, $matchedIdx, 1);
-                    $lenUnits = $utf16Offset - $entry['start_offset'];
-                    if ($lenUnits > 0) {
-                        $entities[] = [
-                            '_' => $entry['type'],
-                            'offset' => $entry['start_offset'],
-                            'length' => $lenUnits,
-                        ];
-                    }
+                    self::pushEntity(
+                        $entities,
+                        $entry['type'],
+                        $entry['start_offset'],
+                        substr($plainText, $entry['start_byte']),
+                    );
                 } else {
                     $stack[] = [
                         'delim' => $c,
                         'type' => $type,
                         'start_offset' => $utf16Offset,
+                        'start_byte' => strlen($plainText),
                     ];
                 }
                 $i++;
@@ -350,8 +323,8 @@ class EntityParser
             $i++;
         }
 
-        // Sort entities by start offset
-        usort($entities, fn ($a, $b) => $a['offset'] <=> $b['offset']);
+        // Canonical order — see sortEntities() for why offset ASC is not enough.
+        $entities = self::sortEntities($entities);
 
         return [
             'text' => $plainText,
@@ -359,6 +332,9 @@ class EntityParser
         ];
     }
 
+    /**
+     * @param  list<array<string, mixed>>  $entities
+     */
     protected static function traverseDomNode(DOMNode $node, string &$plainText, int &$utf16Offset, array &$entities): void
     {
         foreach ($node->childNodes as $child) {
@@ -367,33 +343,157 @@ class EntityParser
                 $plainText .= $text;
                 $utf16Offset += self::getUtf16Length($text);
             } elseif ($child instanceof DOMElement) {
-                $startOffset = $utf16Offset;
                 $tagName = strtolower($child->tagName);
+                $startOffset = $utf16Offset;
+                // The BYTE position as well as the UTF-16 offset: the content an
+                // entity covers has to be handed to pushEntity() so the rtrim
+                // rule can be applied to it. $plainText only ever grows by
+                // appending, so a byte offset taken before the recursion still
+                // indexes exactly this element's text afterwards.
+                $startByte = strlen($plainText);
 
                 // Recursively parse child nodes
                 self::traverseDomNode($child, $plainText, $utf16Offset, $entities);
-                $length = $utf16Offset - $startOffset;
 
-                if ($length > 0) {
-                    $entityType = self::mapTagToEntityType($tagName);
-                    if ($entityType) {
-                        $entity = [
-                            '_' => $entityType,
-                            'offset' => $startOffset,
-                            'length' => $length,
-                        ];
+                $entityType = self::mapTagToEntityType($tagName);
 
-                        if ($tagName === 'a' && $child->hasAttribute('href')) {
-                            $entity['url'] = $child->getAttribute('href');
-                        } elseif ($tagName === 'tg-emoji' && $child->hasAttribute('emoji-id')) {
-                            $entity['document_id'] = (int) $child->getAttribute('emoji-id');
-                        }
-
-                        $entities[] = $entity;
-                    }
+                if ($entityType !== null) {
+                    self::pushEntity(
+                        $entities,
+                        $entityType,
+                        $startOffset,
+                        substr($plainText, $startByte),
+                        self::elementExtras($child, $tagName),
+                    );
                 }
             }
         }
+    }
+
+    /**
+     * THE ONLY WAY AN ENTITY LEAVES THIS CLASS.
+     *
+     * Two invariants hold here by construction, rather than by 18 emitting
+     * sites each having to remember them:
+     *
+     *   1. `length` EXCLUDES trailing whitespace (entityLength).
+     *   2. `length` is NEVER 0.
+     *
+     * (2) is not redundant with the `$length > 0` guards the delimiter
+     * branches used to carry: rtrim can CREATE a zero-length span out of a
+     * non-empty one, because `rtrim(" \n ")` is `""`. The fenced block
+     * "```\n \n```" measured 2 units before the rule existed and measures 0
+     * after it, so a guard written against the untrimmed width stops being a
+     * guard exactly where the rule starts to bite. Telegram answers
+     * ENTITY_BOUNDS_INVALID for a zero-length entity, so this is a message
+     * that fails to send, not one that renders oddly.
+     *
+     * @param  list<array<string, mixed>>  $entities
+     * @param  array<string, mixed>  $extras  type-specific wire fields
+     */
+    private static function pushEntity(array &$entities, string $type, int $offset, string $content, array $extras = []): void
+    {
+        $length = self::entityLength($content);
+
+        if ($length <= 0) {
+            return;
+        }
+
+        $entities[] = ['_' => $type, 'offset' => $offset, 'length' => $length] + $extras;
+    }
+
+    /**
+     * THE rtrim RULE (D6, 2026-10-17), as a RULE rather than a call site.
+     *
+     * core.telegram.org/api/entities, verbatim:
+     *   "the _length_ of an entity must not include the length of trailing
+     *    newlines or whitespaces, `rtrim` entities before computing their
+     *    length: however, the next _offset_ must include the length of
+     *    newlines or whitespaces that precede it."
+     *
+     * The rule has TWO halves and conflating them breaks the message either
+     * way:
+     *
+     *   entityLength($content)     the MEASURED length — trailing whitespace
+     *                              EXCLUDED. This is what goes on the wire.
+     *   getUtf16Length($content)  the CONSUMED width — UNTRIMMED, because the
+     *                              whitespace stays in the plain text and the
+     *                              NEXT entity's offset must include it.
+     *
+     * Trimming the running offset instead would satisfy this rule and shift
+     * every later entity in the message.
+     *
+     * MEASURED (2026-10-17): the rule was implemented at ONE of the 18
+     * emitting sites — the markdown fenced block — and 882 of 2054 entities
+     * produced across a wrapper x payload x decoration corpus violated it, in
+     * 18 branches, including the entire HTML path and `pre` itself. That is
+     * the shape of a defect that lives at call sites: the next branch added
+     * quietly reintroduces it. It is a property of every entity, so it is a
+     * property of ONE function now.
+     */
+    private static function entityLength(string $content): int
+    {
+        return self::getUtf16Length(rtrim($content));
+    }
+
+    /**
+     * CANONICAL ENTITY ORDER: offset ASC, then length DESC — the CONTAINER
+     * before the content it contains.
+     *
+     * This is NOT a rule stated in Telegram's documentation:
+     * core.telegram.org/api/entities says only "Nested entities are supported"
+     * and never mentions ordering. It is load-bearing because it is the order
+     * BOTH reference implementations Telegram names on that page produce:
+     *
+     *   - tdlib, `MessageEntity::operator<` (td/telegram/MessageEntity.h):
+     *     offset ascending, then `length > other.length` — LONGER FIRST — and
+     *     `check_is_sorted()` asserts the invariant everywhere it builds an
+     *     entity list.
+     *   - danog/telegram-entities `Entities::toHtml()` PREPENDS each entity's
+     *     closing tag at its offset, so the entity rendered last is closed
+     *     last and the FIRST entity in the array is the outermost one.
+     *
+     * Neither emission path can produce that order on its own. `traverseDomNode`
+     * recurses BEFORE it knows its own length, so HTML emits nested entities
+     * inner-first (`<b>a<i>b </i></b>` came out italic then bold); markdown
+     * pushes at CLOSE time, so `**_x_**` — same offset — also came out
+     * inner-first. Sorting once, on the way out, makes the order a property of
+     * the OUTPUT instead of a property of 18 traversal paths each getting it
+     * right. `usort` is stable, so entities covering the identical span keep
+     * their relative order, which is the one case where no order can be wrong:
+     * they format exactly the same text.
+     *
+     * @param  list<array<string, mixed>>  $entities
+     * @return list<array<string, mixed>>
+     */
+    private static function sortEntities(array $entities): array
+    {
+        usort(
+            $entities,
+            static fn (array $a, array $b): int => [$a['offset'], -$a['length']] <=> [$b['offset'], -$b['length']],
+        );
+
+        return $entities;
+    }
+
+    /**
+     * The type-specific wire fields of a DOM element: `url` for `<a href>`,
+     * `document_id` for `<tg-emoji emoji-id>`. Split out so traverseDomNode
+     * reads as measure-then-emit with no branching in the middle of it.
+     *
+     * @return array<string, mixed>
+     */
+    private static function elementExtras(DOMElement $element, string $tagName): array
+    {
+        if ($tagName === 'a' && $element->hasAttribute('href')) {
+            return ['url' => $element->getAttribute('href')];
+        }
+
+        if ($tagName === 'tg-emoji' && $element->hasAttribute('emoji-id')) {
+            return ['document_id' => (int) $element->getAttribute('emoji-id')];
+        }
+
+        return [];
     }
 
     protected static function mapTagToEntityType(string $tagName): ?string
