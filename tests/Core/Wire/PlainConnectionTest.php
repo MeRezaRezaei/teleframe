@@ -180,7 +180,7 @@ class PlainConnectionTest extends TestCase
     public function test_request_logs_plain_handshake_events_over_socket_pair(): void
     {
         $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
-        $this->assertNotFalse($pair);
+        $this->assertNotFalse($pair, 'the socket pair must be created, or nothing below observes anything');
         [$clientSock, $serverSock] = $pair;
 
         $logger = new ArrayLogger;
@@ -192,25 +192,25 @@ class PlainConnectionTest extends TestCase
             PlainConnection::buildPlainEnvelope($resPayload, 0x6A4670610004F478)
         ));
 
-        $this->assertSame($resPayload, $conn->request($reqPayload));
+        $this->assertSame($resPayload, $conn->request($reqPayload), 'request() must return the peer payload verbatim');
         $conn->close();
 
         $sent = $this->recordsOf($logger, 'teleframe.mtproto.plain.init.request.sent');
-        $this->assertCount(1, $sent);
-        $this->assertSame('debug', $sent[0]['level']);
-        $this->assertSame(strlen($reqPayload), $sent[0]['context']['bytes']);
+        $this->assertCount(1, $sent, 'exactly ONE request.sent record per request() call');
+        $this->assertSame('debug', $sent[0]['level'], 'request.sent must log at debug');
+        $this->assertSame(strlen($reqPayload), $sent[0]['context']['bytes'], 'request.sent must record the byte count of the payload SENT');
 
         $received = $this->recordsOf($logger, 'teleframe.mtproto.plain.init.response.received');
-        $this->assertCount(1, $received);
-        $this->assertSame('debug', $received[0]['level']);
-        $this->assertSame(strlen($resPayload), $received[0]['context']['bytes']);
+        $this->assertCount(1, $received, 'exactly ONE response.received record per request() call');
+        $this->assertSame('debug', $received[0]['level'], 'response.received must log at debug');
+        $this->assertSame(strlen($resPayload), $received[0]['context']['bytes'], 'response.received must record the byte count of the payload RECEIVED');
 
         $close = $this->recordsOf($logger, 'teleframe.mtproto.plain.close');
-        $this->assertCount(1, $close);
-        $this->assertSame('debug', $close[0]['level']);
+        $this->assertCount(1, $close, 'exactly ONE close record per close() call');
+        $this->assertSame('debug', $close[0]['level'], 'close must log at debug');
 
         // instance-level events never fire: they belong to the connect() seam
-        $this->assertCount(0, $this->recordsOf($logger, 'teleframe.mtproto.plain.connect.start'));
+        $this->assertCount(0, $this->recordsOf($logger, 'teleframe.mtproto.plain.connect.start'), 'instance-level connect events must NOT fire from the request() seam');
 
         fclose($serverSock);
     }
@@ -218,7 +218,7 @@ class PlainConnectionTest extends TestCase
     public function test_connect_logs_lifecycle_events_over_loopback(): void
     {
         $server = stream_socket_server('tcp://127.0.0.1:0');
-        $this->assertNotFalse($server);
+        $this->assertNotFalse($server, 'the loopback listener must be created, or nothing below observes anything');
         $addr = stream_socket_get_name($server, false);
         [$host, $port] = explode(':', $addr);
 
@@ -226,23 +226,23 @@ class PlainConnectionTest extends TestCase
         $conn = PlainConnection::connect($host, (int) $port, timeout: 5.0, logger: $logger);
 
         $client = stream_socket_accept($server, 5.0);
-        $this->assertNotFalse($client);
+        $this->assertNotFalse($client, 'connect() must produce an accepted client socket on the far side');
         fread($client, 1); // drain the 0xef init byte
 
         $start = $this->recordsOf($logger, 'teleframe.mtproto.plain.connect.start');
-        $this->assertCount(1, $start);
-        $this->assertSame('debug', $start[0]['level']);
-        $this->assertSame($host, $start[0]['context']['host']);
-        $this->assertSame((int) $port, $start[0]['context']['port']);
-        $this->assertSame(5.0, $start[0]['context']['timeout']);
+        $this->assertCount(1, $start, 'exactly ONE connect.start record per connect() call');
+        $this->assertSame('debug', $start[0]['level'], 'connect.start must log at debug');
+        $this->assertSame($host, $start[0]['context']['host'], 'connect.start must record the host it dialled');
+        $this->assertSame((int) $port, $start[0]['context']['port'], 'connect.start must record the port it dialled');
+        $this->assertSame(5.0, $start[0]['context']['timeout'], 'connect.start must record the timeout it was given');
 
         $open = $this->recordsOf($logger, 'teleframe.mtproto.plain.connect.open');
-        $this->assertCount(1, $open);
-        $this->assertSame('debug', $open[0]['level']);
+        $this->assertCount(1, $open, 'exactly ONE connect.open record per connect() call');
+        $this->assertSame('debug', $open[0]['level'], 'connect.open must log at debug');
 
         $init = $this->recordsOf($logger, 'teleframe.mtproto.plain.init.byte.sent');
-        $this->assertCount(1, $init);
-        $this->assertSame('debug', $init[0]['level']);
+        $this->assertCount(1, $init, 'exactly ONE init.byte.sent record per connect() call');
+        $this->assertSame('debug', $init[0]['level'], 'init.byte.sent must log at debug');
 
         $conn->close();
         fclose($client);

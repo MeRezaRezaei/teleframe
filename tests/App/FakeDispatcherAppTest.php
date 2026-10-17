@@ -96,7 +96,11 @@ final class FakeDispatcherAppTest extends TestCase
 
         // The callback RAN through the real matcher + pipeline and recorded.
         self::assertSame(['/ping'], $seen);
-        self::assertCount(1, $result['dispatched']);
+        self::assertCount(
+            1,
+            $result['dispatched'],
+            'the one updateNewMessage the fake fed in was dispatched exactly once',
+        );
         self::assertSame([], $result['sent'], 'the app closure records the reply instead of sending');
         self::assertSame(7, $result['dispatched'][0]->accountId);
     }

@@ -409,29 +409,29 @@ class EncryptedConnectionTest extends TestCase
             'config' => TLEncoder::encodeObject('help.getConfig', []),
         ]);
         $this->assertSame(['nearest', 'config'], array_keys($got), 'input key order preserved');
-        $this->assertSame($canned['nearest'], $got['nearest']);
-        $this->assertSame($canned['config'], $got['config']);
+        $this->assertSame($canned['nearest'], $got['nearest'], 'the result under the key "nearest" must be help.getNearestDc verbatim');
+        $this->assertSame($canned['config'], $got['config'], 'the result under the key "config" must be help.getConfig verbatim');
 
         // The sent container must be well-formed naked encoding with correct
         // inner msg_id/seqno conventions.
         $sent = $this->decryptFakeServerRequest($serverSock, $authKey);
-        $this->assertSame(0x73F1F8DC, unpack('V', substr($sent['payload'], 0, 4))[1]);
+        $this->assertSame(0x73F1F8DC, unpack('V', substr($sent['payload'], 0, 4))[1], 'the sent payload must open with the msg_container constructor id');
         $inner = self::parseClientNakedContainer($sent['payload']);
-        $this->assertCount(2, $inner);
-        $this->assertSame('help.getNearestDc', $inner[0]['body']['_']);
-        $this->assertSame('help.getConfig', $inner[1]['body']['_']);
-        $this->assertSame($pin + 4, $inner[0]['msg_id']);
-        $this->assertSame($pin + 8, $inner[1]['msg_id']);
-        $this->assertSame(1, $inner[0]['seqno']);
-        $this->assertSame(3, $inner[1]['seqno']);
-        $this->assertSame(0, $inner[0]['msg_id'] % 4);
-        $this->assertSame(0, $inner[1]['msg_id'] % 4);
-        $this->assertGreaterThan($inner[0]['msg_id'], $inner[1]['msg_id']);
+        $this->assertCount(2, $inner, 'the sent container must hold exactly the TWO requested bodies');
+        $this->assertSame('help.getNearestDc', $inner[0]['body']['_'], 'container SLOT 0 must be help.getNearestDc, the FIRST request, not the second');
+        $this->assertSame('help.getConfig', $inner[1]['body']['_'], 'container SLOT 1 must be help.getConfig, the SECOND request, not the first');
+        $this->assertSame($pin + 4, $inner[0]['msg_id'], 'container SLOT 0 must carry the FIRST request msg_id (pin+4)');
+        $this->assertSame($pin + 8, $inner[1]['msg_id'], 'container SLOT 1 must carry the SECOND request msg_id (pin+8)');
+        $this->assertSame(1, $inner[0]['seqno'], 'container SLOT 0 must carry seqno 1 — the first content message (2n+1)');
+        $this->assertSame(3, $inner[1]['seqno'], 'container SLOT 1 must carry seqno 3 — the second content message (2n+1)');
+        $this->assertSame(0, $inner[0]['msg_id'] % 4, "container SLOT 0 msg_id must be client-side (0 mod 4)");
+        $this->assertSame(0, $inner[1]['msg_id'] % 4, "container SLOT 1 msg_id must be client-side (0 mod 4)");
+        $this->assertGreaterThan($inner[0]['msg_id'], $inner[1]['msg_id'], 'the SECOND body msg_id must exceed the FIRST one, so a swap of the two bodies breaks here');
         // outer envelope id strictly greater than every inner id
-        $this->assertGreaterThan($inner[1]['msg_id'], $sent['message_id']);
+        $this->assertGreaterThan($inner[1]['msg_id'], $sent['message_id'], 'the OUTER envelope msg_id must exceed every inner msg_id it carries');
         // container envelope = non-content-related message: EVEN seq_no above every
         // inner seq, content counter not consumed (live DC4 enforces this: code 34)
-        $this->assertSame(4, $sent['seq_no']);
+        $this->assertSame(4, $sent['seq_no'], 'the container envelope itself is a non-content message, so its seq_no is EVEN and sits above both inner seqnos (4, not 3)');
 
         $conn->close();
         fclose($serverSock);
@@ -525,23 +525,23 @@ class EncryptedConnectionTest extends TestCase
             'a' => TLEncoder::encodeObject('help.getNearestDc', []),
             'b' => TLEncoder::encodeObject('help.getConfig', []),
         ]);
-        $this->assertSame(self::nearestDcPayload(), $got['a']);
-        $this->assertSame(['_' => 'boolTrue'], $got['b']);
-        $this->assertSame($newSalt, $conn->getServerSalt());
+        $this->assertSame(self::nearestDcPayload(), $got['a'], 'key a must carry help.getNearestDc result, even after the bad_server_salt resend');
+        $this->assertSame(['_' => 'boolTrue'], $got['b'], 'key b must carry help.getConfig result, even after the bad_server_salt resend');
+        $this->assertSame($newSalt, $conn->getServerSalt(), 'the connection must have ADOPTED the new server salt the bad_server_salt error carried');
 
         $first = $this->decryptFakeServerRequest($serverSock, $authKey);
         $second = $this->decryptFakeServerRequest($serverSock, $authKey);
         // both attempts carry a well-formed container; the resend uses the fresh
         // salt and fresh (strictly increasing) outer + inner ids
-        $this->assertSame(0x73F1F8DC, unpack('V', substr($first['payload'], 0, 4))[1]);
-        $this->assertSame(0x73F1F8DC, unpack('V', substr($second['payload'], 0, 4))[1]);
-        $this->assertSame(0, $first['server_salt']);
-        $this->assertSame($newSalt, $second['server_salt']);
-        $this->assertGreaterThan($first['message_id'], $second['message_id']);
+        $this->assertSame(0x73F1F8DC, unpack('V', substr($first['payload'], 0, 4))[1], 'ATTEMPT 1 must open with the msg_container constructor id');
+        $this->assertSame(0x73F1F8DC, unpack('V', substr($second['payload'], 0, 4))[1], 'ATTEMPT 2 (the resend) must open with the msg_container constructor id too');
+        $this->assertSame(0, $first['server_salt'], 'ATTEMPT 1 must still carry the ORIGINAL server salt, not the new one the error handed out');
+        $this->assertSame($newSalt, $second['server_salt'], 'ATTEMPT 2 must carry the NEW server salt from the bad_server_salt error');
+        $this->assertGreaterThan($first['message_id'], $second['message_id'], 'the resend OUTER envelope id must be strictly greater than the first attempt');
         $firstInner = self::parseClientNakedContainer($first['payload']);
         $secondInner = self::parseClientNakedContainer($second['payload']);
-        $this->assertSame([$pin + 4, $pin + 8], [$firstInner[0]['msg_id'], $firstInner[1]['msg_id']]);
-        $this->assertSame([$pin + 16, $pin + 20], [$secondInner[0]['msg_id'], $secondInner[1]['msg_id']]);
+        $this->assertSame([$pin + 4, $pin + 8], [$firstInner[0]['msg_id'], $firstInner[1]['msg_id']], 'ATTEMPT 1 inner ids must be the original pin+4 / pin+8');
+        $this->assertSame([$pin + 16, $pin + 20], [$secondInner[0]['msg_id'], $secondInner[1]['msg_id']], 'ATTEMPT 2 inner ids must be FRESH pin+16 / pin+20, not the reused first-attempt ids');
         $this->assertGreaterThan($firstInner[1]['msg_id'], $secondInner[0]['msg_id'], 'fresh inner ids on resend');
 
         $conn->close();

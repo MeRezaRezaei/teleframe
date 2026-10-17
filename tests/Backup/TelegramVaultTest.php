@@ -87,10 +87,10 @@ final class TelegramVaultTest extends TestCase
 
         self::assertSame('1', $msgId);
         $upload = $this->callOf($api, 'uploadBytes');
-        self::assertNotNull($upload);
+        self::assertNotNull($upload, 'the chunk must ride an uploadBytes call');
         self::assertSame(['hash-a', 'bytes-a'], $upload['args'], 'chunk uploads under its hash as file name');
         $send = $this->callOf($api, 'sendDocument');
-        self::assertNotNull($send);
+        self::assertNotNull($send, 'the uploaded chunk must then ride a sendDocument call');
         self::assertSame(TelegramVault::CHUNK_CAPTION, $send['args'][2], 'caption is the benign constant, never the plaintext hash');
         self::assertSame('hash-a', $send['args'][1]['name'], 'document file name stays the content hash (prune GC keep-set depends on it)');
         self::assertSame('bytes-a', $vault->getChunk('hash-a'));
@@ -194,8 +194,8 @@ final class TelegramVaultTest extends TestCase
             ['createChannel', 'deleteMessages', 'findChannel', 'findMessagesByName', 'listHistoryPage', 'sendDocument', 'sendText', 'uploadBytes'],
             array_keys($map)
         );
-        foreach ($map as $callable) {
-            self::assertIsCallable($callable);
+        foreach ($map as $name => $callable) {
+            self::assertIsCallable($callable, "scopeApi must expose {$name} as a callable");
         }
     }
 
@@ -214,8 +214,8 @@ final class TelegramVaultTest extends TestCase
         self::assertSame('hash-150', $entries[0]['name'], 'newest first, like findMessagesByName');
         self::assertSame('hash-001', $entries[149]['name'], 'oldest last');
         foreach ($entries as $entry) {
-            self::assertSame(['id', 'name'], array_keys($entry), 'findMessagesByName entry shape');
-            self::assertIsString($entry['id']);
+            self::assertSame(['id', 'name'], array_keys($entry), "entry {$entry['name']}: findMessagesByName entry shape");
+            self::assertIsString($entry['id'], "entry {$entry['name']}: the id must be a string");
         }
     }
 

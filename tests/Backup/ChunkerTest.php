@@ -70,9 +70,9 @@ final class ChunkerTest extends TestCase
 
         self::assertSame(hash('sha256', 'ab'), $chunks[0]['hash']);
         self::assertSame(hash('sha256', 'c'), $chunks[1]['hash']);
-        foreach ($chunks as $chunk) {
-            self::assertSame(64, strlen($chunk['hash']));
-            self::assertTrue(ctype_xdigit($chunk['hash']));
+        foreach ($chunks as $i => $chunk) {
+            self::assertSame(64, strlen($chunk['hash']), "chunk {$i}: the hash must be 32 bytes rendered as hex");
+            self::assertTrue(ctype_xdigit($chunk['hash']), "chunk {$i}: the hash must be hex, not raw bytes");
         }
     }
 

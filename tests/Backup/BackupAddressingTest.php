@@ -103,7 +103,7 @@ final class BackupAddressingTest extends TestCase
                 self::assertNotContains(
                     $name,
                     $plainHashes,
-                    'a document named by its plaintext content address is a chosen-plaintext confirmation oracle',
+                    "wire name {$name} is a plaintext content address: a chosen-plaintext confirmation oracle",
                 );
             }
 
@@ -111,8 +111,13 @@ final class BackupAddressingTest extends TestCase
             // the address book that maps them to the wire names.
             $manifest = $vault->getLatestManifest();
             self::assertArrayHasKey('wire_chunks', $manifest);
+            $addressBook = array_flip($manifest['wire_chunks']);
             foreach ($plainHashes as $plainHash) {
-                self::assertArrayHasKey($plainHash, array_flip($manifest['wire_chunks']));
+                self::assertArrayHasKey(
+                    $plainHash,
+                    $addressBook,
+                    "the manifest must carry the address book entry mapping plaintext {$plainHash} to its wire name",
+                );
             }
         } finally {
             self::rrmdir($root);

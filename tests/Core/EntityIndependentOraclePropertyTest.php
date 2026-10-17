@@ -765,13 +765,13 @@ final class EntityIndependentOraclePropertyTest extends TestCase
         // means bold THEN italic; inner-first is the defect.
         $html = EntityParser::htmlToEntities('<b>a<i>b</i>c</b>');
 
-        self::assertSame('abc', $html['text']);
-        self::assertCount(2, $html['entities']);
-        self::assertSame('messageEntityBold', $html['entities'][0]['_']);
-        self::assertSame(0, $html['entities'][0]['offset']);
+        self::assertSame('abc', $html['text'], 'case 1 <b>a<i>b</i>c</b>: the extracted text is abc, with no tag residue');
+        self::assertCount(2, $html['entities'], 'case 1: the nesting must emit exactly TWO entities, neither dropped nor duplicated');
+        self::assertSame('messageEntityBold', $html['entities'][0]['_'], 'case 1: entity 0 of 2 must be the CONTAINER (bold, covering all 3 units) — inner-first is the defect');
+        self::assertSame(0, $html['entities'][0]['offset'], 'case 1: the container starts at unit 0 of abc');
         self::assertSame(3, $html['entities'][0]['length'], 'bold covers all of "abc"');
-        self::assertSame('messageEntityItalic', $html['entities'][1]['_']);
-        self::assertSame(1, $html['entities'][1]['offset']);
+        self::assertSame('messageEntityItalic', $html['entities'][1]['_'], 'case 1: entity 1 of 2 must be the CONTENT (italic, covering the middle unit)');
+        self::assertSame(1, $html['entities'][1]['offset'], 'case 1: the inner italic starts at unit 1 of abc, not at 0');
         self::assertSame(1, $html['entities'][1]['length'], 'italic covers just "b"');
 
         // (2) SAME OFFSET, DIFFERENT LENGTH — the case an offset-only sort gets
@@ -781,17 +781,17 @@ final class EntityIndependentOraclePropertyTest extends TestCase
         // the longer one — must come first.
         $sameOffset = EntityParser::htmlToEntities('<b><i>x</i> y</b>');
 
-        self::assertSame('x y', $sameOffset['text']);
-        self::assertCount(2, $sameOffset['entities']);
-        self::assertSame(0, $sameOffset['entities'][0]['offset']);
+        self::assertSame('x y', $sameOffset['text'], 'case 2 <b><i>x</i> y</b>: the extracted text is x y');
+        self::assertCount(2, $sameOffset['entities'], 'case 2: the same-offset nesting must emit exactly TWO entities');
+        self::assertSame(0, $sameOffset['entities'][0]['offset'], 'case 2: entity 0 of 2 starts at unit 0 — this case is only interesting if both offsets are 0');
         self::assertSame(0, $sameOffset['entities'][1]['offset'], 'this case is only interesting if the two offsets are equal');
         self::assertGreaterThan(
             $sameOffset['entities'][1]['length'],
             $sameOffset['entities'][0]['length'],
             'the FIRST entity must be the longer one — that is the container',
         );
-        self::assertSame('messageEntityBold', $sameOffset['entities'][0]['_']);
-        self::assertSame('messageEntityItalic', $sameOffset['entities'][1]['_']);
+        self::assertSame('messageEntityBold', $sameOffset['entities'][0]['_'], 'case 2: with both offsets equal, the LONGER entity (bold, 3 units) must be listed first');
+        self::assertSame('messageEntityItalic', $sameOffset['entities'][1]['_'], 'case 2: the SHORTER entity (italic, 1 unit) must be listed second');
 
         // (3) THE PROPERTY, over the whole corpus: no entity may be preceded by
         // a strictly shorter entity that starts at the same offset. A
@@ -830,7 +830,7 @@ final class EntityIndependentOraclePropertyTest extends TestCase
         // be dropped.
         $identical = EntityParser::htmlToEntities('<b><i>x</i></b>');
 
-        self::assertSame('x', $identical['text']);
+        self::assertSame('x', $identical['text'], 'case 4 <b><i>x</i></b>: the extracted text is x');
         self::assertCount(2, $identical['entities'], 'both entities must survive');
         // Sorted by type so the assertion does not itself impose an order the
         // contract does not define: what is pinned is that BOTH survive and

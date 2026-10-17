@@ -11,6 +11,7 @@ use MeRezaRezaei\Teleframe\App\AppRegistry;
 use MeRezaRezaei\Teleframe\App\AppResponder;
 use MeRezaRezaei\Teleframe\App\AppTrigger;
 use MeRezaRezaei\Teleframe\Handler\Update;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -72,30 +73,35 @@ final class AppNameRepresentsOnTheWireTest extends TestCase
         ]);
     }
 
-    public function test_a_leading_or_trailing_space_is_refused_rather_than_trimmed_away(): void
+    /** The three edge-space names, one named case each. */
+    public static function edgeSpaceNames(): array
     {
-        // Both edge spaces produce an UNPARSEABLE type (two separators in a row),
-        // so they are refused too — and NOT silently normalised: every consumer of a
-        // name prints it verbatim (payload `app`/`call` keys, the `app:{name}` tag,
-        // `teleframe:app list`), and rewriting the host's declared row behind its back
-        // would also collapse two distinct rows onto one AppRegistry key.
-        foreach ([' myapp', 'myapp ', ' myapp '] as $spaced) {
-            $threw = null;
+        return [
+            'leading space' => [' myapp'],
+            'trailing space' => ['myapp '],
+            'both edges' => [' myapp '],
+        ];
+    }
 
-            try {
-                AppDefinition::define($spaced, AppMode::Bot, calls: [
-                    AppCall::every('status-ping', 60, 'messages.sendMessage'),
-                ]);
-            } catch (\InvalidArgumentException $e) {
-                $threw = $e;
-            }
+    /**
+     * Both edge spaces produce an UNPARSEABLE type (two separators in a row),
+     * so they are refused too — and NOT silently normalised: every consumer of a
+     * name prints it verbatim (payload `app`/`call` keys, the `app:{name}` tag,
+     * `teleframe:app list`), and rewriting the host's declared row behind its back
+     * would also collapse two distinct rows onto one AppRegistry key.
+     *
+     * One case per name, so a failure says WHICH edge was trimmed instead of
+     * asserting "something threw" once per loop turn.
+     */
+    #[DataProvider('edgeSpaceNames')]
+    public function test_an_edge_space_in_a_name_is_refused_rather_than_trimmed_away(string $spaced): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('may not contain a space');
 
-            self::assertInstanceOf(
-                \InvalidArgumentException::class,
-                $threw,
-                sprintf('define(%s) must refuse the edge space rather than trim it', var_export($spaced, true)),
-            );
-        }
+        AppDefinition::define($spaced, AppMode::Bot, calls: [
+            AppCall::every('status-ping', 60, 'messages.sendMessage'),
+        ]);
     }
 
     public function test_the_refusal_names_the_offending_row_and_a_legal_replacement(): void

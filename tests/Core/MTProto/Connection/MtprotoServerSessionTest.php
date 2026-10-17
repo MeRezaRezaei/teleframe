@@ -107,12 +107,12 @@ final class MtprotoServerSessionTest extends TestCase
         $envelope = $this->clientEnvelope($request, $clientId, 1, $key, $sessionId, $serverSalt);
 
         $decoded = $session->decodeRequest($envelope);
-        $this->assertCount(1, $decoded);
-        $this->assertSame($clientId, $decoded[0]['msg_id']);
-        $this->assertSame($clientId, $decoded[0]['original_msg_id']);
-        $this->assertSame(1, $decoded[0]['seq_no']);
-        $this->assertSame('help.getConfig', $decoded[0]['method']);
-        $this->assertSame([], $decoded[0]['params']);
+        $this->assertCount(1, $decoded, 'a single-message envelope must decode to exactly ONE request');
+        $this->assertSame($clientId, $decoded[0]['msg_id'], 'the decoded msg_id must be the id the client sent');
+        $this->assertSame($clientId, $decoded[0]['original_msg_id'], 'original_msg_id must equal msg_id (no resend yet)');
+        $this->assertSame(1, $decoded[0]['seq_no'], 'the first content message must carry seq_no 1');
+        $this->assertSame('help.getConfig', $decoded[0]['method'], 'the decoded method must be the help.getConfig the client wrapped in invokeWithLayer');
+        $this->assertSame([], $decoded[0]['params'], 'help.getConfig takes no params, so the decoded params must be an empty array');
 
         $reply = $session->encodeResponse($decoded[0]['original_msg_id'], 'help.getConfig', ['_' => 'boolTrue']);
 
@@ -122,10 +122,10 @@ final class MtprotoServerSessionTest extends TestCase
 
         $offset = 0;
         $rpc = TLDecoder::decodeObject($message['payload'], $offset);
-        $this->assertSame('rpc_result', $rpc['_']);
+        $this->assertSame('rpc_result', $rpc['_'], 'the reply payload must decode as an rpc_result');
         $this->assertSame($clientId, $rpc['req_msg_id'], 'rpc_result must echo the request msg_id');
-        $this->assertIsArray($rpc['result']);
-        $this->assertSame('boolTrue', $rpc['result']['_']);
+        $this->assertIsArray($rpc['result'], 'the rpc_result result must be a decoded object, not a raw id');
+        $this->assertSame('boolTrue', $rpc['result']['_'], 'the rpc_result result must be the boolTrue that was encoded');
     }
 
     public function test_request_with_invoke_after_msg_wrapper_is_unwrapped(): void
@@ -167,26 +167,26 @@ final class MtprotoServerSessionTest extends TestCase
         $envelope = $this->clientEnvelope($container, $base + 8, 2, $key, $sessionId, $serverSalt);
 
         $decoded = $session->decodeRequest($envelope);
-        $this->assertCount(2, $decoded);
+        $this->assertCount(2, $decoded, 'the naked container must decode to exactly TWO requests');
 
-        $this->assertSame('help.getNearestDc', $decoded[0]['method']);
-        $this->assertSame([], $decoded[0]['params']);
-        $this->assertSame($base, $decoded[0]['msg_id']);
-        $this->assertSame($base, $decoded[0]['original_msg_id']);
+        $this->assertSame('help.getNearestDc', $decoded[0]['method'], 'container SLOT 0 must be help.getNearestDc, the FIRST inner body');
+        $this->assertSame([], $decoded[0]['params'], 'container SLOT 0 (help.getNearestDc) takes no params');
+        $this->assertSame($base, $decoded[0]['msg_id'], 'container SLOT 0 must carry the FIRST inner msg_id');
+        $this->assertSame($base, $decoded[0]['original_msg_id'], 'container SLOT 0 original_msg_id must equal its msg_id (no resend yet)');
         $this->assertSame(1, $decoded[0]['seq_no'], 'inner content messages keep their own odd seq_no');
 
-        $this->assertSame('users.getUsers', $decoded[1]['method']);
-        $this->assertSame([['_' => 'inputUserSelf']], $decoded[1]['params']['id']);
-        $this->assertSame($base + 4, $decoded[1]['msg_id']);
-        $this->assertSame($base + 4, $decoded[1]['original_msg_id']);
+        $this->assertSame('users.getUsers', $decoded[1]['method'], 'container SLOT 1 must be users.getUsers, the SECOND inner body');
+        $this->assertSame([['_' => 'inputUserSelf']], $decoded[1]['params']['id'], 'container SLOT 1 must carry its inputUserSelf id vector');
+        $this->assertSame($base + 4, $decoded[1]['msg_id'], 'container SLOT 1 must carry the SECOND inner msg_id');
+        $this->assertSame($base + 4, $decoded[1]['original_msg_id'], 'container SLOT 1 original_msg_id must equal its msg_id (no resend yet)');
 
         $reply = $session->encodeResponse($decoded[1]['original_msg_id'], 'users.getUsers', ['_' => 'boolTrue']);
         $message = PacketCodec::decryptPacket($reply, $key, fromServer: true, expectedSessionId: $sessionId);
         $offset = 0;
         $rpc = TLDecoder::decodeObject($message['payload'], $offset);
-        $this->assertSame('rpc_result', $rpc['_']);
+        $this->assertSame('rpc_result', $rpc['_'], 'the reply must be an rpc_result');
         $this->assertSame($base + 4, $rpc['req_msg_id'], 'batch sibling answers its own inner msg_id');
-        $this->assertSame('boolTrue', $rpc['result']['_']);
+        $this->assertSame('boolTrue', $rpc['result']['_'], 'the reply result must be the boolTrue the test asked for');
     }
 
     public function test_pong_echoes_recorded_ping_id(): void

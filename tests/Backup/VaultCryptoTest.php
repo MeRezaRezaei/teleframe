@@ -28,8 +28,8 @@ final class VaultCryptoTest extends TestCase
         $a = VaultCrypto::newSalt();
         $b = VaultCrypto::newSalt();
 
-        self::assertSame(16, strlen($a));
-        self::assertSame(16, strlen($b));
+        self::assertSame(16, strlen($a), 'the first salt is 16 random bytes rendered as hex');
+        self::assertSame(16, strlen($b), 'the second salt is 16 random bytes rendered as hex');
         self::assertNotSame($a, $b);
     }
 
@@ -56,8 +56,8 @@ final class VaultCryptoTest extends TestCase
         $saltB = str_repeat("\x04", 16);
         $base = VaultCrypto::deriveKey(self::PASSPHRASE, $saltA);
 
-        self::assertNotSame($base, VaultCrypto::deriveKey(self::PASSPHRASE, $saltB));
-        self::assertNotSame($base, VaultCrypto::deriveKey('different passphrase', $saltA));
+        self::assertNotSame($base, VaultCrypto::deriveKey(self::PASSPHRASE, $saltB), 'a different salt must derive a different key');
+        self::assertNotSame($base, VaultCrypto::deriveKey('different passphrase', $saltA), 'a different passphrase must derive a different key');
     }
 
     public function test_derive_key_rejects_wrong_salt_length(): void

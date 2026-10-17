@@ -75,13 +75,8 @@ final class VaultManifestTrustTest extends TestCase
 
         // A set-b-keyed reader pointed at set-a's manifest text: the same
         // bytes, the same access hash, a different key.
-        $text = null;
-        foreach ($api->calls as $call) {
-            if ($call['call'] === 'sendText') {
-                $text = (string) $call['args'][1];
-            }
-        }
-        self::assertIsString($text);
+        $text = $this->sentManifestText($api);
+        self::assertIsString($text, 'the writer must have posted the manifest as a text message');
         $api->postText($channelB, $text);
 
         $other = new TelegramVault('set-b', $this->map($api), self::PASSPHRASE);
@@ -97,13 +92,8 @@ final class VaultManifestTrustTest extends TestCase
         $vault = new TelegramVault('set1', $this->map($api), self::PASSPHRASE);
         $vault->putManifest('{"version":1,"generation":1,"paths":["/home/me/.ssh/id_rsa"]}');
 
-        $text = null;
-        foreach ($api->calls as $call) {
-            if ($call['call'] === 'sendText') {
-                $text = (string) $call['args'][1];
-            }
-        }
-        self::assertIsString($text);
+        $text = $this->sentManifestText($api);
+        self::assertIsString($text, 'the vault must have posted the manifest as a text message');
         self::assertStringStartsWith(TelegramVault::MANIFEST_MARKER, $text);
 
         // The H5 key, spelled out: a KEYLESS BLAKE2b over a value Telegram
@@ -172,8 +162,8 @@ final class VaultManifestTrustTest extends TestCase
         ];
 
         self::assertCount(3, array_unique($keys), 'set id and passphrase both separate the manifest key');
-        foreach ($keys as $key) {
-            self::assertSame(32, strlen($key));
+        foreach ($keys as $i => $key) {
+            self::assertSame(32, strlen($key), "key {$i}: a derived manifest key is 32 raw bytes");
         }
     }
 
@@ -286,5 +276,23 @@ final class VaultManifestTrustTest extends TestCase
         $this->expectExceptionMessage('Decryption failed');
 
         $vault->getLatestManifest();
+    }
+
+    /**
+     * The body of the LAST sendText call the fake recorded — how a test gets
+     * hold of the exact manifest text the writer sealed and posted. Named, so
+     * the search the test used to inline says what it is looking for; returns
+     * null when nothing was sent, which the caller asserts on.
+     */
+    private function sentManifestText(FakeVaultApi $api): mixed
+    {
+        $text = null;
+        foreach ($api->calls as $call) {
+            if ($call['call'] === 'sendText') {
+                $text = (string) $call['args'][1];
+            }
+        }
+
+        return $text;
     }
 }

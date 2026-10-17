@@ -154,14 +154,14 @@ final class PrunerTest extends TestCase
             $redis->calls(),
             static fn (array $call): bool => $call[0] === 'set',
         ));
-        self::assertCount(1, $setCalls);
+        self::assertCount(1, $setCalls, 'the lock is taken exactly once');
         self::assertSame('tg:backup:lock:docs', $setCalls[0][1][0], 'set id comes from the latest manifest');
 
         $evalCalls = array_values(array_filter(
             $redis->calls(),
             static fn (array $call): bool => $call[0] === 'eval',
         ));
-        self::assertCount(1, $evalCalls);
+        self::assertCount(1, $evalCalls, 'the lock is released exactly once');
         self::assertSame('tg:backup:lock:docs', $evalCalls[0][1][1][0], 'release targets the same key');
     }
 

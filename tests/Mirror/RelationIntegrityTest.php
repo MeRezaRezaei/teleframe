@@ -291,10 +291,10 @@ final class RelationIntegrityTest extends IngestTestCase
         // last. The media child is the one with PREFIXED local legs, because it
         // already owns peer_type/peer_id for a peer inside its own payload.
         $media = $message->media();
-        self::assertInstanceOf(HasOne::class, $media);
+        self::assertInstanceOf(HasOne::class, $media, 'TfMessage::media() must be a hasOne — one media row per message');
         self::assertSame('id', $media->getForeignKeyName(), 'the id leg stays a single column — Eloquent takes relation keys as STRINGS, so the peer legs are pinned as where-clauses (see ResolvesMessagePeerScope)');
-        self::assertSame('id', $media->getLocalKeyName());
-        self::assertSame('tf_messages_media', $media->getRelated()->getTable());
+        self::assertSame('id', $media->getLocalKeyName(), 'the media relation must join on the parent id column, never on a media table column');
+        self::assertSame('tf_messages_media', $media->getRelated()->getTable(), 'the media relation must target tf_messages_media, the prefixed-legs table');
         self::assertSame(
             ['account_id', 'message_peer_type', 'message_peer_id'],
             $this->shortLegs($this->pinnedLegs($media)),
@@ -304,10 +304,10 @@ final class RelationIntegrityTest extends IngestTestCase
         );
 
         $entities = $message->entities();
-        self::assertInstanceOf(HasMany::class, $entities);
-        self::assertSame('id', $entities->getForeignKeyName());
-        self::assertSame('id', $entities->getLocalKeyName());
-        self::assertSame('tf_messages_entities', $entities->getRelated()->getTable());
+        self::assertInstanceOf(HasMany::class, $entities, 'TfMessage::entities() must be a hasMany — the entities vector is a list');
+        self::assertSame('id', $entities->getForeignKeyName(), 'the entities relation key stays the single column id; the peer legs are pinned as where-clauses');
+        self::assertSame('id', $entities->getLocalKeyName(), 'the entities relation must join on the parent id column, never on an entities table column');
+        self::assertSame('tf_messages_entities', $entities->getRelated()->getTable(), 'the entities relation must target tf_messages_entities, the short-legs table');
         self::assertSame(
             ['account_id', 'peer_type', 'peer_id'],
             $this->shortLegs($this->pinnedLegs($entities)),
@@ -325,10 +325,10 @@ final class RelationIntegrityTest extends IngestTestCase
         // parent-side leg.
         $row = new TfMessageReplyMarkupRows(['account_id' => self::ACCOUNT, 'id' => 5, 'position' => 2]);
         $buttons = $row->buttons();
-        self::assertInstanceOf(HasMany::class, $buttons);
+        self::assertInstanceOf(HasMany::class, $buttons, 'TfMessageReplyMarkupRows::buttons() must be a hasMany — a row carries several buttons');
         self::assertSame('parent_position', $buttons->getForeignKeyName(), 'the button side of the relation must be parent_position, never the button\'s own position');
         self::assertSame('position', $buttons->getLocalKeyName(), 'the row side of the relation must be the row\'s position');
-        self::assertSame('tf_messages_reply_markup_rows_buttons', $buttons->getRelated()->getTable());
+        self::assertSame('tf_messages_reply_markup_rows_buttons', $buttons->getRelated()->getTable(), 'the buttons relation must target the buttons child table, never the row table itself');
         self::assertSame(
             ['account_id', 'peer_id', 'peer_type'],
             $this->onlyPeerAndTenantLegs($this->shortLegs($this->pinnedLegs($buttons))),
@@ -340,7 +340,7 @@ final class RelationIntegrityTest extends IngestTestCase
         $buttonFk = $this->crossDomainKeys('tf_messages_reply_markup_rows_buttons');
         self::assertCount(1, $buttonFk, 'tf_messages_reply_markup_rows_buttons must carry exactly one cross-domain FK');
         self::assertSame(['account_id', 'peer_type', 'peer_id', 'id', 'parent_position'], $buttonFk[0]['columns'], 'the FK must carry the whole peer-scoped message key as well as parent_position, or it is not unique within a message');
-        self::assertSame('tf_messages_reply_markup_rows', $buttonFk[0]['foreign_table']);
+        self::assertSame('tf_messages_reply_markup_rows', $buttonFk[0]['foreign_table'], 'the buttons cross-domain FK must name tf_messages_reply_markup_rows as its parent');
         self::assertSame('CASCADE', strtoupper((string) $buttonFk[0]['on_delete']), 'a positioned vector child cascades with its parent row, exactly as entities cascade with their message');
 
         foreach (self::BELONGS_TO_SIDE as $childClass => [$parentClass, $method]) {
@@ -391,7 +391,7 @@ final class RelationIntegrityTest extends IngestTestCase
             $relation = $child->{$method}();
             self::assertInstanceOf(BelongsTo::class, $relation, sprintf('%s::%s() must be a belongsTo', $childClass, $method));
             self::assertSame('id', $relation->getForeignKeyName(), sprintf('%s::%s() keeps `id` as its single relation key; the peer legs are pinned where-clauses', $childClass, $method));
-            self::assertSame('id', $relation->getOwnerKeyName());
+            self::assertSame('id', $relation->getOwnerKeyName(), sprintf('%s::%s() must resolve the owner on the parent id column', $childClass, $method));
             self::assertSame(
                 'tf_messages.id',
                 (string) $relation->getQualifiedOwnerKeyName(),
@@ -469,7 +469,7 @@ final class RelationIntegrityTest extends IngestTestCase
                 sprintf('%s FK must constrain BOTH halves of the message peer scope — a bare id leg is not unique within an account, which is the whole defect', $child->getTable()),
             );
             self::assertContains('id', $declared[0]['columns'], sprintf('%s FK must constrain the relation key half', $child->getTable()));
-            self::assertSame('tf_messages', $declared[0]['foreign_table']);
+            self::assertSame('tf_messages', $declared[0]['foreign_table'], sprintf('%s cross-domain FK must name tf_messages as its parent', $child->getTable()));
         }
     }
 

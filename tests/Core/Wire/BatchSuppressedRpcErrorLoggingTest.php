@@ -157,10 +157,10 @@ class BatchSuppressedRpcErrorLoggingTest extends TestCase
         }
 
         // --- throw semantics UNCHANGED: still the FIRST error, still typed ---
-        $this->assertInstanceOf(RpcErrorException::class, $thrown);
-        $this->assertStringContainsString('QUERY_TOO_LOUD', $thrown->getMessage());
-        $this->assertStringContainsString('help.getConfig', $thrown->getMessage());
-        $this->assertSame(400, $thrown->getCode());
+        $this->assertInstanceOf(RpcErrorException::class, $thrown, 'the FIRST batch error must still throw the TYPED resolver exception, not a bare TelegramException');
+        $this->assertStringContainsString('QUERY_TOO_LOUD', $thrown->getMessage(), 'the thrown message must carry the FIRST item error text');
+        $this->assertStringContainsString('help.getConfig', $thrown->getMessage(), 'the thrown message must name the FIRST item METHOD, not its neighbour');
+        $this->assertSame(400, $thrown->getCode(), 'the thrown code must be the FIRST item error code');
         $this->assertStringNotContainsString('USER_MIGRATE_4', $thrown->getMessage(), 'first error only is thrown');
 
         // --- the second error is now OBSERVABLE ---
@@ -168,16 +168,16 @@ class BatchSuppressedRpcErrorLoggingTest extends TestCase
         $this->assertCount(1, $records, 'exactly one suppressed error for a two-failure batch');
 
         $record = $records[0];
-        $this->assertSame('debug', $record['level']);
-        $this->assertSame(self::LOG_CHANNEL, $record['message']);
+        $this->assertSame('debug', $record['level'], 'the suppressed-error record must log at debug');
+        $this->assertSame(self::LOG_CHANNEL, $record['message'], 'the suppressed-error record must use the dedicated log channel');
 
         $context = $record['context'];
         $this->assertSame('help.getNearestDc', $context['method'], 'method of the SECOND failing item');
-        $this->assertSame(303, $context['code']);
-        $this->assertSame('USER_MIGRATE_4', $context['message']);
+        $this->assertSame(303, $context['code'], 'the SUPPRESSED (second) item error CODE must be recorded, not the thrown one');
+        $this->assertSame('USER_MIGRATE_4', $context['message'], 'the SUPPRESSED (second) item error MESSAGE must be recorded in full');
         $this->assertSame(2, $context['suppressed_index'], 'position within the batch errors');
-        $this->assertSame(2, $context['batch_error_count']);
-        $this->assertSame(1, $context['thrown_index']);
+        $this->assertSame(2, $context['batch_error_count'], 'the record must state how many items failed in the batch');
+        $this->assertSame(1, $context['thrown_index'], 'the record must state WHICH item was thrown (1) against which were suppressed (2)');
 
         $conn->close();
         fclose($serverSock);
@@ -211,24 +211,24 @@ class BatchSuppressedRpcErrorLoggingTest extends TestCase
             ]);
             $this->fail('expected TelegramException on batch rpc_error');
         } catch (TelegramException $e) {
-            $this->assertStringContainsString('QUERY_TOO_LOUD', $e->getMessage());
-            $this->assertSame(400, $e->getCode());
+            $this->assertStringContainsString('QUERY_TOO_LOUD', $e->getMessage(), 'the thrown message must still carry the FIRST item error text');
+            $this->assertSame(400, $e->getCode(), 'the thrown code must still be the FIRST item error code');
         }
 
         $records = self::suppressedRecords($logger);
         $this->assertCount(2, $records, 'both non-first errors are surfaced');
 
-        $this->assertSame('FLOOD_WAIT_17', $records[0]['context']['message']);
-        $this->assertSame('help.getNearestDc', $records[0]['context']['method']);
-        $this->assertSame(420, $records[0]['context']['code']);
-        $this->assertSame(2, $records[0]['context']['suppressed_index']);
-        $this->assertSame(3, $records[0]['context']['batch_error_count']);
+        $this->assertSame('FLOOD_WAIT_17', $records[0]['context']['message'], 'suppressed record 0 of 2: the SECOND item error text');
+        $this->assertSame('help.getNearestDc', $records[0]['context']['method'], 'suppressed record 0 of 2: the SECOND item method');
+        $this->assertSame(420, $records[0]['context']['code'], 'suppressed record 0 of 2: the SECOND item error code');
+        $this->assertSame(2, $records[0]['context']['suppressed_index'], 'suppressed record 0 of 2: its position in the batch error list');
+        $this->assertSame(3, $records[0]['context']['batch_error_count'], 'suppressed record 0 of 2: the batch error count');
 
-        $this->assertSame('USER_MIGRATE_4', $records[1]['context']['message']);
-        $this->assertSame('help.getConfig', $records[1]['context']['method']);
-        $this->assertSame(303, $records[1]['context']['code']);
-        $this->assertSame(3, $records[1]['context']['suppressed_index']);
-        $this->assertSame(3, $records[1]['context']['batch_error_count']);
+        $this->assertSame('USER_MIGRATE_4', $records[1]['context']['message'], 'suppressed record 1 of 2: the THIRD item error text');
+        $this->assertSame('help.getConfig', $records[1]['context']['method'], 'suppressed record 1 of 2: the THIRD item method');
+        $this->assertSame(303, $records[1]['context']['code'], 'suppressed record 1 of 2: the THIRD item error code');
+        $this->assertSame(3, $records[1]['context']['suppressed_index'], 'suppressed record 1 of 2: its position in the batch error list');
+        $this->assertSame(3, $records[1]['context']['batch_error_count'], 'suppressed record 1 of 2: the batch error count');
 
         $conn->close();
         fclose($serverSock);

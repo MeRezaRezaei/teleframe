@@ -182,19 +182,19 @@ class TLCodecTest extends TestCase
         $bin = TLEncoder::encodeObject('initConnection', $args);
         // Wire shape: the optional must sit between lang_code and query, bit-encoded via flags.
         // Layout: id(4) flags(4) api_id(4) + strings 8+8+4+4+4+4 = offset 44 for the proxy id.
-        $this->assertSame(pack('V', 0xc1cd5ea9), substr($bin, 0, 4));
-        $this->assertSame(pack('V', 0x8795cc26), substr($bin, 44, 4));
+        $this->assertSame(pack('V', 0xc1cd5ea9), substr($bin, 0, 4), 'the buffer must open with the initConnection constructor id');
+        $this->assertSame(pack('V', 0x8795cc26), substr($bin, 44, 4), 'the OPTIONAL proxy must sit at byte 44, between lang_code and query — its position is the wire contract');
 
         $offset = 0;
         $decoded = TLDecoder::decodeObject($bin, $offset);
-        $this->assertSame('initConnection', $decoded['_']);
-        $this->assertSame(1, $decoded['flags']);
-        $this->assertSame('inputClientProxyForTest', $decoded['proxy']['_']);
-        $this->assertSame('127.0.0.1', $decoded['proxy']['host']);
-        $this->assertSame(8080, $decoded['proxy']['port']);
-        $this->assertArrayNotHasKey('params', $decoded);
-        $this->assertSame('help.getNearestDc', $decoded['query']['_']);
-        $this->assertSame(strlen($bin), $offset);
+        $this->assertSame('initConnection', $decoded['_'], 'the decoded object must resolve back to initConnection');
+        $this->assertSame(1, $decoded['flags'], 'the flags word must carry the proxy-present bit set (1)');
+        $this->assertSame('inputClientProxyForTest', $decoded['proxy']['_'], 'the present optional must decode to the real proxy constructor, not to a bare id');
+        $this->assertSame('127.0.0.1', $decoded['proxy']['host'], 'the proxy host must round-trip');
+        $this->assertSame(8080, $decoded['proxy']['port'], 'the proxy port must round-trip');
+        $this->assertArrayNotHasKey('params', $decoded, 'an absent optional must be OMITTED from the decoded array entirely, never present as null');
+        $this->assertSame('help.getNearestDc', $decoded['query']['_'], 'the field AFTER the optional must still decode — the optional must not shift the tail');
+        $this->assertSame(strlen($bin), $offset, 'the decoder must consume the WHOLE buffer, so no trailing bytes are left unread');
     }
 
     public function testUnknownConstructorThrowsWithHexId(): void

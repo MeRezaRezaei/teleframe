@@ -35,14 +35,14 @@ final class RelayTcpGuardW10Test extends TestCase
 
     public function test_is_loopback_host_classifies_bind_hosts(): void
     {
-        self::assertTrue(RelayServer::isLoopbackHost('127.0.0.1'));
-        self::assertTrue(RelayServer::isLoopbackHost('127.8.9.10'));
-        self::assertTrue(RelayServer::isLoopbackHost('localhost'));
-        self::assertTrue(RelayServer::isLoopbackHost('::1'));
-        self::assertFalse(RelayServer::isLoopbackHost('0.0.0.0'));
-        self::assertFalse(RelayServer::isLoopbackHost('::'));
-        self::assertFalse(RelayServer::isLoopbackHost('10.0.0.1'));
-        self::assertFalse(RelayServer::isLoopbackHost('203.0.113.7'));
+        self::assertTrue(RelayServer::isLoopbackHost('127.0.0.1'), '127.0.0.1 is loopback and must be allowed to bind without a secret');
+        self::assertTrue(RelayServer::isLoopbackHost('127.8.9.10'), 'the whole 127.0.0.0/8 block is loopback');
+        self::assertTrue(RelayServer::isLoopbackHost('localhost'), 'localhost must resolve as loopback');
+        self::assertTrue(RelayServer::isLoopbackHost('::1'), 'the IPv6 loopback ::1 must be allowed');
+        self::assertFalse(RelayServer::isLoopbackHost('0.0.0.0'), '0.0.0.0 binds EVERY interface and is NOT loopback');
+        self::assertFalse(RelayServer::isLoopbackHost('::'), 'the IPv6 wildcard is NOT loopback');
+        self::assertFalse(RelayServer::isLoopbackHost('10.0.0.1'), 'a private LAN address is NOT loopback');
+        self::assertFalse(RelayServer::isLoopbackHost('203.0.113.7'), 'a routable public address is NOT loopback');
     }
 
     public function test_non_loopback_bind_without_a_secret_is_refused(): void

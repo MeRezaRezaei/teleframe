@@ -90,10 +90,10 @@ final class PrunePaginationTest extends TestCase
         $entries = $vault->listAllEntries();
 
         self::assertCount(2, $entries);
-        foreach ($entries as $entry) {
-            self::assertSame(['id', 'name'], array_keys($entry));
-            self::assertIsString($entry['id']);
-            self::assertIsString($entry['name']);
+        foreach ($entries as $i => $entry) {
+            self::assertSame(['id', 'name'], array_keys($entry), "entry {$i}: the listing shape is id then name");
+            self::assertIsString($entry['id'], "entry {$i}: the id must be a string, so it survives JSON round-trips");
+            self::assertIsString($entry['name'], "entry {$i}: the wire name must be a string, so delete() can name it exactly");
         }
         self::assertSame(self::KEEP_A, $entries[0]['name'], 'newest first, like findMessagesByName');
     }

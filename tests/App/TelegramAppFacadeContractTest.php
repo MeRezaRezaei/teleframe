@@ -243,7 +243,11 @@ final class TelegramAppFacadeContractTest extends TestCase
         self::assertNotNull($runtime->apps());
 
         $callIds = array_keys($runtime->calls());
-        self::assertCount(1, $callIds);
+        self::assertCount(
+            1,
+            $callIds,
+            'one declared call arms one schedule',
+        );
         self::assertStringStartsWith('app-call-sugar-bot-status-ping-', $callIds[0]);
     }
 

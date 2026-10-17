@@ -239,17 +239,17 @@ final class IdentityMirrorTest extends IngestTestCase
         $dialog->folderId()->create([...$dialog->childKey(), 'folder_id' => 1]);
 
         $stored = TfDialog::forAccount(self::ACCOUNT)->sole();
-        self::assertSame(3, (int) $stored->getAttribute('peer_type'));
-        self::assertSame(-1002000111, (int) $stored->getAttribute('peer_id'));
-        self::assertSame(77, (int) $stored->getAttribute('top_message'));
-        self::assertTrue((bool) $stored->getAttribute('pinned'));
-        self::assertSame(1400, (int) $stored->pts()->sole()->getAttribute('pts'));
-        self::assertTrue((bool) $stored->notifySettings()->sole()->getAttribute('silent'));
+        self::assertSame(3, (int) $stored->getAttribute('peer_type'), 'the dialog row must carry peer_type 3 (channel) from its peer pair');
+        self::assertSame(-1002000111, (int) $stored->getAttribute('peer_id'), 'the dialog row must carry the channel peer_id it was keyed on');
+        self::assertSame(77, (int) $stored->getAttribute('top_message'), 'the dialog row must carry its own top_message, not a sibling value');
+        self::assertTrue((bool) $stored->getAttribute('pinned'), 'pinned must round-trip as a true boolean');
+        self::assertSame(1400, (int) $stored->pts()->sole()->getAttribute('pts'), 'the pts child row must carry its own value');
+        self::assertTrue((bool) $stored->notifySettings()->sole()->getAttribute('silent'), 'the notifySettings child row must round-trip silent=true');
 
         $back = TfDialogsPts::first();
-        self::assertNotNull($back);
-        self::assertSame(3, (int) $back->getAttribute('peer_type'));
-        self::assertSame(-1002000111, (int) $back->dialog()->sole()->getAttribute('peer_id'));
+        self::assertNotNull($back, 'reading the pts child back through the model must return a row, not null');
+        self::assertSame(3, (int) $back->getAttribute('peer_type'), 'the child row must carry its parent peer_type as part of the composite key');
+        self::assertSame(-1002000111, (int) $back->dialog()->sole()->getAttribute('peer_id'), 'the child must resolve to a parent row with the channel peer_id');
     }
 
     public function test_composite_child_key_is_account_scoped_across_accounts(): void

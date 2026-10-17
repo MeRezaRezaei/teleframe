@@ -129,7 +129,12 @@ final class AppRuntimeTest extends TestCase
         $status = $runtime->installCalls();
 
         self::assertCount(2, $status, 'both apps must reach the schedule seam');
-        self::assertCount(2, $publisher->installed);
+        self::assertCount(
+            2,
+            $publisher->installed,
+            'the publisher received one schedule per (app, call) pair — two apps sharing a call name must '
+            .'install two schedules, or the second app updates the first one in place',
+        );
 
         $intervals = [];
         foreach ($publisher->installed as $id => $payload) {

@@ -51,6 +51,66 @@ final class TelegramVaultPeerKindTest extends TestCase
         return $match;
     }
 
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private static function callsOf(FakeVaultApi $api, string $name): array
+    {
+        $matches = [];
+        foreach ($api->calls as $call) {
+            if ($call['call'] === $name) {
+                $matches[] = $call;
+            }
+        }
+
+        return $matches;
+    }
+
+    /**
+     * The recorded scope calls for one MTProto method, in call order.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private static function callsOfMethod(DialogScope $scope, string $method): array
+    {
+        $matches = [];
+        foreach ($scope->calls as $call) {
+            if ($call['method'] === $method) {
+                $matches[] = $call;
+            }
+        }
+
+        return $matches;
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $calls
+     * @return list<mixed>
+     */
+    private static function argumentOfEach(array $calls, int $index): array
+    {
+        $values = [];
+        foreach ($calls as $call) {
+            $values[] = $call['args'][$index];
+        }
+
+        return $values;
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $calls
+     * @return list<mixed>
+     */
+    private static function flagOfEach(array $calls, string $flag): array
+    {
+        $values = [];
+        foreach ($calls as $call) {
+            $values[] = $call['params'][$flag];
+        }
+
+        return $values;
+    }
+
     // ------------------------------------------------------------------
     // F12-2 — channels AND groups
     // ------------------------------------------------------------------
@@ -225,7 +285,7 @@ final class TelegramVaultPeerKindTest extends TestCase
 
         // And the broadcast channel is still reachable as a channel.
         self::assertSame(100, $find('a broadcast channel', TelegramVault::PEER_CHANNEL, null)['id']);
-        self::assertNull($find('a broadcast channel', TelegramVault::PEER_GROUP, null));
+        self::assertNull($find('a broadcast channel', TelegramVault::PEER_GROUP, null), 'and the broadcast channel must NOT be handed to a group-kind vault either');
     }
 
     public function test_the_live_dialog_scan_reports_a_basic_chat_as_a_chat_constructor(): void
@@ -264,17 +324,10 @@ final class TelegramVaultPeerKindTest extends TestCase
         $create('g', 'about', TelegramVault::PEER_GROUP);
         $create('c', 'about', TelegramVault::PEER_CHANNEL);
 
-        $megagroup = [];
-        $broadcast = [];
-        foreach ($scope->calls as $call) {
-            if ($call['method'] === 'channels.createChannel') {
-                $megagroup[] = $call['params']['megagroup'];
-                $broadcast[] = $call['params']['broadcast'];
-            }
-        }
+        $created = self::callsOfMethod($scope, 'channels.createChannel');
 
-        self::assertSame([true, false], $megagroup, 'a group is minted as a MEGAGROUP; a channel stays broadcast');
-        self::assertSame([false, true], $broadcast, 'broadcast and megagroup are opposites on the wire');
+        self::assertSame([true, false], self::flagOfEach($created, 'megagroup'), 'a group is minted as a MEGAGROUP; a channel stays broadcast');
+        self::assertSame([false, true], self::flagOfEach($created, 'broadcast'), 'broadcast and megagroup are opposites on the wire');
     }
 
     // ------------------------------------------------------------------
@@ -326,12 +379,12 @@ final class TelegramVaultPeerKindTest extends TestCase
         $send = $this->callOf($api, 'sendDocument');
         self::assertNotNull($send);
         $caption = $send['args'][2];
-        self::assertIsString($caption);
+        self::assertIsString($caption, 'the chunk caption must be a string the reader can slice');
 
         $fragment = substr($caption, strlen(TelegramVault::CHUNK_CAPTION_PREFIX));
         self::assertStringStartsWith(TelegramVault::CHUNK_CONTEXT_MARKER, $fragment);
         $sealed = base64_decode(substr($fragment, strlen(TelegramVault::CHUNK_CONTEXT_MARKER)), true);
-        self::assertIsString($sealed);
+        self::assertIsString($sealed, 'the fragment must carry valid base64 ciphertext after the marker');
 
         // Same key the manifest is sealed under: one decoder opens both, and
         // a chunk's context can never be read by a different key than the
@@ -356,12 +409,12 @@ final class TelegramVaultPeerKindTest extends TestCase
         $send = $this->callOf($api, 'sendDocument');
         self::assertNotNull($send);
         $caption = $send['args'][2];
-        self::assertIsString($caption);
+        self::assertIsString($caption, 'the chunk caption must be a string the reader can slice');
         $sealed = base64_decode(
             substr($caption, strlen(TelegramVault::CHUNK_CAPTION_PREFIX) + strlen(TelegramVault::CHUNK_CONTEXT_MARKER)),
             true
         );
-        self::assertIsString($sealed);
+        self::assertIsString($sealed, 'the fragment must carry valid base64 ciphertext');
 
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('Decryption failed');
@@ -381,14 +434,9 @@ final class TelegramVaultPeerKindTest extends TestCase
         $vault->putChunk('hash-a', 'bytes-a');
         $vault->putChunk('hash-b', 'bytes-b');
 
-        $captions = [];
-        foreach ($api->calls as $call) {
-            if ($call['call'] === 'sendDocument') {
-                $captions[] = $call['args'][2];
-            }
-        }
+        $captions = self::argumentOfEach(self::callsOf($api, 'sendDocument'), 2);
 
-        self::assertCount(2, $captions);
+        self::assertCount(2, $captions, 'both chunks of the run were posted as documents');
         self::assertSame($captions[0], $captions[1], 'one generation, one context, message for message');
     }
 

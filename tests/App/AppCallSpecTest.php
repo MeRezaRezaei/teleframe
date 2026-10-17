@@ -131,12 +131,20 @@ final class AppCallSpecTest extends TestCase
             $byApp[$payload['app']] = $payload;
         }
 
-        self::assertSame('alpha-bot', $byApp['alpha-bot']['app']);
+        self::assertSame('alpha-bot', $byApp['alpha-bot']['app'], "alpha-bot's row still names itself");
         self::assertSame(3600, $byApp['alpha-bot']['interval_seconds'], "app alpha's cadence must survive");
-        self::assertSame('telegram.app.run-call alpha-bot status-ping', $byApp['alpha-bot']['activity']);
-        self::assertSame('beta-bot', $byApp['beta-bot']['app']);
+        self::assertSame(
+            'telegram.app.run-call alpha-bot status-ping',
+            $byApp['alpha-bot']['activity'],
+            'alpha-bot keeps its OWN activity type — a shared key folded beta into it',
+        );
+        self::assertSame('beta-bot', $byApp['beta-bot']['app'], "beta-bot's row still names itself");
         self::assertSame(60, $byApp['beta-bot']['interval_seconds'], "app beta's cadence must survive");
-        self::assertSame('telegram.app.run-call beta-bot status-ping', $byApp['beta-bot']['activity']);
+        self::assertSame(
+            'telegram.app.run-call beta-bot status-ping',
+            $byApp['beta-bot']['activity'],
+            'beta-bot keeps its OWN activity type — both apps declare status-ping and both survive',
+        );
     }
 
     public function test_two_app_and_call_pairs_that_read_the_same_joined_string_still_differ(): void

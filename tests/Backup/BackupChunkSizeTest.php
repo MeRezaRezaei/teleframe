@@ -194,23 +194,33 @@ final class BackupChunkSizeTest extends TestCase
         );
     }
 
-    public function test_non_positive_chunk_size_is_still_rejected(): void
+    /**
+     * One rejected size per case, so a failure names WHICH size was accepted.
+     *
+     * @return array<string, array{int}>
+     */
+    public static function nonPositiveChunkSizes(): array
+    {
+        return [
+            'zero' => [0],
+            'negative' => [-1],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('nonPositiveChunkSizes')]
+    public function test_non_positive_chunk_size_is_still_rejected(int $bad): void
     {
         $root = self::makeSet();
         $vault = new InMemoryVault;
 
-        foreach ([0, -1] as $bad) {
-            try {
-                BackupRunner::run(
-                    ['paths' => [$root.'/a.txt'], 'set' => 'docs', 'chunk_size' => $bad],
-                    $vault,
-                    'pw',
-                );
-                self::fail('expected chunk_size '.$bad.' to be rejected');
-            } catch (InvalidArgumentException $e) {
-                self::assertStringContainsString('positive integer', $e->getMessage());
-            }
-        }
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('positive integer');
+
+        BackupRunner::run(
+            ['paths' => [$root.'/a.txt'], 'set' => 'docs', 'chunk_size' => $bad],
+            $vault,
+            'pw',
+        );
     }
 
     /**

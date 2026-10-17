@@ -42,7 +42,7 @@ final class RestorerTest extends TestCase
 
         foreach ($expected as $relative => $content) {
             $restoredPath = $target.'/'.$relative;
-            self::assertFileExists($restoredPath);
+            self::assertFileExists($restoredPath, "{$relative} must be restored, nested paths included");
             self::assertSame(hash('sha256', $content), hash_file('sha256', $restoredPath), $relative);
         }
     }

@@ -103,18 +103,18 @@ class AuthKeyFactoryOfflineTest extends TestCase
             .'9ACBD045111BC5F1'
         );
 
-        $this->assertSame('16f548177058e8d39c41cbad4d419446beb12eb9b8f5ad28ea824b8015f17d81', bin2hex(AuthKeyFactory::tmpAesKey($newNonce, $serverNonce)));
-        $this->assertSame('c4d14166c1378e35c698460047dbb6075441be9984611c28837357ebbf8cb5bd', bin2hex(AuthKeyFactory::tmpAesIv($newNonce, $serverNonce)));
+        $this->assertSame('16f548177058e8d39c41cbad4d419446beb12eb9b8f5ad28ea824b8015f17d81', bin2hex(AuthKeyFactory::tmpAesKey($newNonce, $serverNonce)), 'the derived tmp AES key must equal the OFFICIAL Telegram transcript value');
+        $this->assertSame('c4d14166c1378e35c698460047dbb6075441be9984611c28837357ebbf8cb5bd', bin2hex(AuthKeyFactory::tmpAesIv($newNonce, $serverNonce)), 'the derived tmp AES IV must equal the OFFICIAL Telegram transcript value');
 
         $plain = AesIge::decrypt($encryptedAnswer, AuthKeyFactory::tmpAesKey($newNonce, $serverNonce), AuthKeyFactory::tmpAesIv($newNonce, $serverNonce));
         $innerDh = AuthKeyFactory::decodeHashPrefixed($plain);
-        $this->assertSame('server_DH_inner_data', $innerDh['_']);
-        $this->assertSame(3, $innerDh['g']);
-        $this->assertSame(256, strlen($innerDh['dh_prime']));
-        $this->assertSame(AuthKeyFactory::KNOWN_DH_PRIME_HEX, bin2hex($innerDh['dh_prime']));
-        $this->assertSame(256, strlen($innerDh['g_a']));
-        $this->assertStringStartsWith('8539db1e497692ee8bd112463f5f2669', bin2hex($innerDh['g_a']));
-        $this->assertSame(1783001185, $innerDh['server_time']);
+        $this->assertSame('server_DH_inner_data', $innerDh['_'], 'the answer must decrypt (with the derived key/iv) to server_DH_inner_data');
+        $this->assertSame(3, $innerDh['g'], 'the official transcript answers with g=3');
+        $this->assertSame(256, strlen($innerDh['dh_prime']), 'dh_prime must be the full 256-byte MTProto prime');
+        $this->assertSame(AuthKeyFactory::KNOWN_DH_PRIME_HEX, bin2hex($innerDh['dh_prime']), 'dh_prime must be the KNOWN official prime, byte for byte');
+        $this->assertSame(256, strlen($innerDh['g_a']), 'g_a must be a full 256-byte key');
+        $this->assertStringStartsWith('8539db1e497692ee8bd112463f5f2669', bin2hex($innerDh['g_a']), 'g_a must start with the official transcript bytes 8539db1e497692ee8bd112463f5f2669');
+        $this->assertSame(1783001185, $innerDh['server_time'], 'server_time must be the official transcript value, so the decryption is the right plaintext');
     }
 
     public function test_decode_hash_prefixed_rejects_corrupted_hash(): void

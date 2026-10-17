@@ -317,7 +317,10 @@ final class AppHotReloadReseatTest extends TestCase
         }
 
         self::assertFalse($this->reloadRequested($command), 'unrecognised payloads are somebody else\'s channel traffic');
-        self::assertFalse($this->appsReloadRequested($command));
+        self::assertFalse(
+            $this->appsReloadRequested($command),
+            'an unrecognised payload must not reach the APP reseat either — each kind acts on its own registry',
+        );
     }
 
     // ── helpers ─────────────────────────────────────────────────────────

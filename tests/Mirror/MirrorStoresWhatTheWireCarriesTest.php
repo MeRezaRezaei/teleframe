@@ -391,13 +391,11 @@ final class MirrorStoresWhatTheWireCarriesTest extends TestCase
         // and the shipped DDL splits that union across TWO tables (class
         // docblock, "THE `Chat` SPLIT"). The `chat` is asserted here; the
         // `channel` is asserted against `tf_channels` below. Both are strict.
-        self::assertSame('synthetic chat', (string) $db->table('tf_chats')->where('id', self::CHAT_ID)->value('title'));
-        self::assertSame('chat', (string) $db->table('tf_chats')->where('id', self::CHAT_ID)->value('constructor'));
+        self::assertSame('synthetic chat', (string) $db->table('tf_chats')->where('id', self::CHAT_ID)->value('title'), 'the CHAT half of the union must land its title on tf_chats with the wire value');
+        self::assertSame('chat', (string) $db->table('tf_chats')->where('id', self::CHAT_ID)->value('constructor'), 'tf_chats must carry the real ctor the wire sent, not the union name Chat');
         self::assertSame(
-            self::CHAT_ID,
-            (int) $db->table('tf_chats')->where('id', self::CHAT_ID)->value('participants_count') === 2
-                ? self::CHAT_ID
-                : -1,
+            2,
+            (int) $db->table('tf_chats')->where('id', self::CHAT_ID)->value('participants_count'),
             'chat.participants_count is a REQUIRED field of `chat` (TL:102) — it must be 2, not the wire-false sentinel',
         );
 
@@ -586,8 +584,8 @@ final class MirrorStoresWhatTheWireCarriesTest extends TestCase
     public function test_a_hash_written_into_a_peer_vanishes_before_the_mirror_is_asked(): void
     {
         // The schema itself is the first authority: no peer carries a hash.
-        self::assertSame('peerUser#59511722 user_id:long = Peer', TLRegistry::signature('peerUser'));
-        self::assertSame('peerChannel#a2a5371e channel_id:long = Peer', TLRegistry::signature('peerChannel'));
+        self::assertSame('peerUser#59511722 user_id:long = Peer', TLRegistry::signature('peerUser'), 'peerUser declares only user_id — the canonical line is the first authority on that');
+        self::assertSame('peerChannel#a2a5371e channel_id:long = Peer', TLRegistry::signature('peerChannel'), 'and peerChannel declares only channel_id — neither peer carries a hash');
         self::assertNotContains(
             'access_hash',
             $this->declaredFieldNames('peerUser'),
@@ -666,7 +664,7 @@ final class MirrorStoresWhatTheWireCarriesTest extends TestCase
 
         // The wire really did carry it: one message, with its body intact.
         self::assertCount(1, $payload['messages'], 'the page must carry the message the fixture encoded');
-        self::assertSame('a synthetic body, so the loss below is a loss of TEXT', $payload['messages'][0]['message']);
+        self::assertSame('a synthetic body, so the loss below is a loss of TEXT', $payload['messages'][0]['message'], 'the message body must survive the encode/decode round trip intact');
 
         $facts = iterator_to_array((new MirrorNestedSourceWalker($this->shippedCatalog()))->collect($payload));
         self::assertSame(

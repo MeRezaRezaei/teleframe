@@ -56,7 +56,13 @@ final class AppReachabilityUnconfiguredBootTest extends TestCase
             $this->app->resolved('teleclient.app.registry'),
             'boot did not touch the registry — a config-only install costs nothing',
         );
-        self::assertFalse($this->app->resolved('teleclient.app.transport'));
-        self::assertFalse($this->app->resolved('teleclient.app.schedules'));
+        self::assertFalse(
+            $this->app->resolved('teleclient.app.transport'),
+            'nothing to install means no transport seam is built either',
+        );
+        self::assertFalse(
+            $this->app->resolved('teleclient.app.schedules'),
+            'and no schedule seam — the registry is the only thing boot may have touched, and it was not',
+        );
     }
 }

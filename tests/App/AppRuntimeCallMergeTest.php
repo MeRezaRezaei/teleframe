@@ -85,34 +85,77 @@ final class AppRuntimeCallMergeTest extends TestCase
             'the merged key set must be exactly the union of every per-app installSpec() key, in registry order',
         );
 
-        $specBuilder = new AppCallSpec;
-
         foreach ($spec as $id => $payload) {
-            $recomputed = $specBuilder->callId(
-                AppDefinition::define((string) $payload['app'], AppMode::User, calls: [
-                    AppCall::every((string) $payload['call'], 1, 'messages.sendMessage'),
-                ]),
-                AppCall::every((string) $payload['call'], 1, 'messages.sendMessage'),
+            $app = (string) $payload['app'];
+            $call = (string) $payload['call'];
+
+            // NOT recomputed from callId(). An expectation built with the SUT's own
+            // formula cannot disagree with that formula — the same shape of defect as
+            // recomputing a Telegram rtrim with rtrim. Measured, not assumed:
+            // planting an app/call swap inside AppCallSpec::callId() left every
+            // `assertSame($recomputed, $id)` in this loop GREEN, and turned this
+            // test red only on the enumerated key shape below. So the key is pinned
+            // by its pre-calculated FORM — the part the pair decides, plus the fixed
+            // 12-hex digest tail — and the digest's own VALUE is pinned as a literal
+            // in the test that follows.
+            self::assertMatchesRegularExpression(
+                '/\Aapp-call-'.preg_quote($app, '/').'-'.preg_quote($call, '/').'-[0-9a-f]{12}\z/',
+                (string) $id,
+                "the row for ({$app}, {$call}) must sit under exactly its own wire key — "
+                ."app-call-{$app}-{$call}-<12 hex>. A key that does not name ITS pair is the wrong result.",
             );
 
             self::assertSame(
-                $recomputed,
-                $id,
-                'the key under which a payload sits must be the id recomputed from THAT payload\'s own '
-                .'(app, call) pair — a key that does not match its row is the wrong result',
-            );
-
-            self::assertStringStartsWith('app-call-'.$payload['app'].'-'.$payload['call'].'-', (string) $id);
-            self::assertSame(
-                'telegram.app.run-call '.$payload['app'].' '.$payload['call'],
+                'telegram.app.run-call '.$app.' '.$call,
                 $payload['activity'],
+                "the row under the ({$app}, {$call}) key must carry the activity that pair names",
             );
             self::assertSame(
-                self::intervalOf($declared, (string) $payload['app'], (string) $payload['call']),
+                self::intervalOf($declared, $app, $call),
                 $payload['interval_seconds'],
-                "app {$payload['app']}'s cadence must survive the merge under its own key",
+                "app {$app}'s cadence must survive the merge under its own key",
             );
         }
+    }
+
+    /**
+     * The digest half of the wire key, ENUMERATED rather than recomputed.
+     *
+     * The union test above used to assert "this key equals callId() rebuilt from
+     * this payload" — an expectation computed with the very formula under test,
+     * which is the defect shape this package already shipped once (a Telegram
+     * rtrim recomputed with rtrim). Measured: planting an app/call swap inside
+     * callId() left all of those assertions green.
+     *
+     * So the digest is pinned HERE, as literals written before the test ran.
+     * No test in the suite pinned a digest VALUE before this one. If the digest
+     * input, algorithm or length changes, this goes red and the wire-key
+     * contract becomes a decision somebody makes on purpose.
+     */
+    public function test_the_schedule_id_digests_are_pre_calculated_literals(): void
+    {
+        [$runtime] = self::runtimeWithManyApps();
+
+        $spec = $runtime->calls();
+
+        // sha256("<app>\0<call>") truncated to 12, written out by hand.
+        self::assertArrayHasKey(
+            'app-call-join-a-status-ping-72e60eff7ba6',
+            $spec,
+            'sha256("join-a\0status-ping")[:12] is 72e60eff7ba6 — the first app\'s first call',
+        );
+        self::assertArrayHasKey(
+            'app-call-join-a-b-sweep-1-d04e57f81b4e',
+            $spec,
+            'sha256("join-a-b\0sweep-1")[:12] is d04e57f81b4e — and the digest is over app.NUL.call, '
+            .'not the joined "app-call" string, so an app name containing a hyphen still digests its own pair',
+        );
+        self::assertArrayHasKey(
+            'app-call-worker-2-status-ping-20e401554561',
+            $spec,
+            'sha256("worker-2\0status-ping")[:12] is 20e401554561 — two apps sharing the call name '
+            .'still install two distinct schedules',
+        );
     }
 
     public function test_the_accumulation_is_stable_across_repeated_invocations(): void

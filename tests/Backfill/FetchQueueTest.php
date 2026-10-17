@@ -17,11 +17,11 @@ final class FetchQueueTest extends TestCase
     public function test_quota_slice_mirrors_fork_headroom_math(): void
     {
         // intdiv(intdiv(remaining, 2), cost) — >= 50% always reserved.
-        self::assertSame(5, FetchQueue::quotaSlice(10, 1));
-        self::assertSame(5, FetchQueue::quotaSlice(100, 10));
+        self::assertSame(5, FetchQueue::quotaSlice(10, 1), 'quotaSlice(remaining=10, cost=1) buys 5');
+        self::assertSame(5, FetchQueue::quotaSlice(100, 10), 'quotaSlice(remaining=100, cost=10) buys 5');
         self::assertSame(0, FetchQueue::quotaSlice(1, 1), 'odd remainder reserves everything');
-        self::assertSame(0, FetchQueue::quotaSlice(0, 1));
-        self::assertSame(0, FetchQueue::quotaSlice(-5, 1));
+        self::assertSame(0, FetchQueue::quotaSlice(0, 1), 'no remaining quota buys nothing');
+        self::assertSame(0, FetchQueue::quotaSlice(-5, 1), 'a negative remaining buys nothing');
         self::assertSame(0, FetchQueue::quotaSlice(10, 0), 'zero-cost fetch is refused, not infinite');
     }
 
@@ -72,7 +72,7 @@ final class FetchQueueTest extends TestCase
 
         for ($i = 1; $i <= 4; $i++) {
             $peer = $queue->pop();
-            self::assertSame('@doomed', $peer);
+            self::assertSame('@doomed', $peer, "attempt {$i}: the peer must stay pending until MAX_ATTEMPTS is spent");
             $queue->fail($peer, 'rpc.DatabaseError'); // back to pending, not dead yet
         }
 

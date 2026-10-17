@@ -311,18 +311,18 @@ final class VaultMtprotoAnswererTest extends TestCase
             $firstReply = $this->decryptServerEnvelope($this->readEnvelope($client, $clientCipher), $browserKey, $sessionId);
             $offset = 0;
             $first = TLDecoder::decodeObject($firstReply['payload'], $offset);
-            self::assertSame('rpc_result', $first['_']);
-            self::assertSame($m1, $first['req_msg_id']);
+            self::assertSame('rpc_result', $first['_'], 'the FIRST reply must be an rpc_result');
+            self::assertSame($m1, $first['req_msg_id'], 'the FIRST reply must echo the first request msg_id');
 
             $granted = $this->readProbeLine($probeTest);
             self::assertNotNull($granted, 'the relay must pass the ticket-granted account id through');
             self::assertSame(42, $granted['granted_account'], 'the socket must be bound to the ticket-granted account');
 
             $line1 = $this->readProbeLine($probeTest);
-            self::assertNotNull($line1);
-            self::assertSame('A', $line1['scope']);
-            self::assertSame('help.getConfig', $line1['method']);
-            self::assertSame(hash('sha256', $vaultKeyA), $line1['vault_key_sha']);
+            self::assertNotNull($line1, 'the vault must have written its first dispatch record');
+            self::assertSame('A', $line1['scope'], 'the FIRST dispatch must run on account A scope');
+            self::assertSame('help.getConfig', $line1['method'], 'the FIRST dispatch must be help.getConfig — the method the browser sent');
+            self::assertSame(hash('sha256', $vaultKeyA), $line1['vault_key_sha'], 'the FIRST dispatch must seat with account A vault key, not the other account');
 
             // --- Account switch: bump the generation (RelayActiveAccount::switchTo). ---
             file_put_contents($genFile, '2');
@@ -348,20 +348,20 @@ final class VaultMtprotoAnswererTest extends TestCase
             $secondReply = $this->decryptServerEnvelope($this->readEnvelope($client, $clientCipher), $browserKey, $sessionId);
             $offset = 0;
             $second = TLDecoder::decodeObject($secondReply['payload'], $offset);
-            self::assertSame('rpc_result', $second['_']);
-            self::assertSame($m2, $second['req_msg_id']);
+            self::assertSame('rpc_result', $second['_'], 'the SECOND reply must also be an rpc_result');
+            self::assertSame($m2, $second['req_msg_id'], 'the SECOND reply must echo the SECOND request msg_id');
             self::assertSame(['_' => 'boolTrue'], $second['result'], 'the canned vault result round-trips on the switched scope too');
 
             $line2 = $this->readProbeLine($probeTest);
-            self::assertNotNull($line2);
-            self::assertSame('B', $line2['scope']);
+            self::assertNotNull($line2, 'the vault must have written its second dispatch record');
+            self::assertSame('B', $line2['scope'], 'the SECOND dispatch must run on account B scope — the generation bump must re-seat it');
             self::assertSame('B', $line2['seated'], 'the dispatch re-seated on the ACTIVE account');
-            self::assertSame('updates.getState', $line2['method']);
-            self::assertSame(hash('sha256', $vaultKeyB), $line2['vault_key_sha']);
+            self::assertSame('updates.getState', $line2['method'], 'the SECOND dispatch must be updates.getState — the probe method still dispatched');
+            self::assertSame(hash('sha256', $vaultKeyB), $line2['vault_key_sha'], 'the SECOND dispatch must seat with account B vault key');
 
             // The browser session never changed — both decrypts used the same
             // key + session_id; the second reply proves the key still seats.
-            self::assertSame($sessionId, $secondReply['session_id']);
+            self::assertSame($sessionId, $secondReply['session_id'], 'the browser session_id must be UNCHANGED across the account switch — only the scope moved');
         } finally {
             if (is_resource($client)) {
                 fclose($client);
@@ -458,8 +458,8 @@ final class VaultMtprotoAnswererTest extends TestCase
             $nsc = $this->decryptServerEnvelope($this->nextEnvelope($client, $clientCipher), $browserKey, $sessionId);
             $offset = 0;
             $nscDecoded = TLDecoder::decodeObject($nsc['payload'], $offset);
-            self::assertSame('new_session_created', $nscDecoded['_']);
-            self::assertSame($sessionId, $nsc['session_id']);
+            self::assertSame('new_session_created', $nscDecoded['_'], 'the FIRST server envelope must be new_session_created (salt handoff) before any rpc_result');
+            self::assertSame($sessionId, $nsc['session_id'], 'the new_session_created must carry the session id the browser opened');
             $serverSalt = (int) $nscDecoded['server_salt'];
 
             $payload1 = $this->readRpcResult($client, $clientCipher, $browserKey, $sessionId, $m1);
@@ -472,19 +472,19 @@ final class VaultMtprotoAnswererTest extends TestCase
             self::assertIsArray($rpc1['result'], 'the root Vector<User> must decode');
             self::assertCount(1, $rpc1['result'], 'users.getUsers answers a one-element Vector<User>');
             $user = $rpc1['result'][0];
-            self::assertIsArray($user);
-            self::assertSame('user', $user['_']);
-            self::assertSame(1724372757, $user['id']);
-            self::assertTrue($user['self']);
+            self::assertIsArray($user, 'users.getUsers: the single Vector<User> item must decode to an array, not a scalar');
+            self::assertSame('user', $user['_'], 'users.getUsers: the spliced item must carry the real user ctor, under the BROWSER id');
+            self::assertSame(1724372757, $user['id'], 'users.getUsers: the fake self user id must be the one the answerer packed');
+            self::assertTrue($user['self'], 'users.getUsers: the fake self user must be flagged self');
 
             // 2. updates.getState stays DISPATCHED: the probe records it and the
             // result is a real updates.state (carrying pts) — not a local Bool.
             $m2 = $base + 4;
             $rpc2 = $this->rpcRoundTrip($client, $clientCipher, $browserKey, $sessionId, $serverSalt, 3, $m2, ['_' => 'updates.getState']);
             $state = $rpc2['result'];
-            self::assertIsArray($state);
-            self::assertSame('updates.state', $state['_']);
-            self::assertSame(777, $state['pts']);
+            self::assertIsArray($state, 'updates.getState: the DISPATCHED method must answer a real state object, not a swallowed Bool');
+            self::assertSame('updates.state', $state['_'], 'updates.getState: the dispatched answer must be updates.state');
+            self::assertSame(777, $state['pts'], 'updates.getState: the dispatched answer must carry a REAL pts (777), proving a genuine state round-trip');
 
             // 3. auth.exportLoginToken is AUTHORITATIVE (verbatim request #4): the
             // ticket already granted the account at the WS upgrade, so the
@@ -502,13 +502,13 @@ final class VaultMtprotoAnswererTest extends TestCase
             $exported = $rpc3['result'];
             self::assertSame('auth.loginTokenSuccess', $exported['_'], 'exportLoginToken must answer authoritative loginTokenSuccess, never a QR token');
             $exportedAuthorization = $exported['authorization'];
-            self::assertIsArray($exportedAuthorization);
-            self::assertSame('auth.authorization', $exportedAuthorization['_']);
+            self::assertIsArray($exportedAuthorization, 'auth.exportLoginToken: the loginTokenSuccess must carry an authorization object');
+            self::assertSame('auth.authorization', $exportedAuthorization['_'], 'auth.exportLoginToken: the nested object must be auth.authorization, not a bare Bool');
             $exportedUser = $exportedAuthorization['user'];
-            self::assertIsArray($exportedUser);
-            self::assertSame('user', $exportedUser['_']);
-            self::assertSame(1724372757, $exportedUser['id']);
-            self::assertTrue($exportedUser['self']);
+            self::assertIsArray($exportedUser, 'auth.exportLoginToken: the authorization must carry the fake self user');
+            self::assertSame('user', $exportedUser['_'], 'auth.exportLoginToken: the authorization user must carry the real user ctor');
+            self::assertSame(1724372757, $exportedUser['id'], 'auth.exportLoginToken: the authorization user id must be the one the answerer packed');
+            self::assertTrue($exportedUser['self'], 'auth.exportLoginToken: the authorization user must be flagged self');
 
             // 4. auth.importLoginToken(token) -> the same authoritative
             // loginTokenSuccess whose nested auth.authorization carries the
@@ -522,15 +522,15 @@ final class VaultMtprotoAnswererTest extends TestCase
             ]), $browserKey, $sessionId, $serverSalt, 7, $m4);
             $rpc4 = $this->decodeRpcWithUserCtorOverlay($this->readRpcResult($client, $clientCipher, $browserKey, $sessionId, $m4), $m4);
             $success = $rpc4['result'];
-            self::assertSame('auth.loginTokenSuccess', $success['_']);
+            self::assertSame('auth.loginTokenSuccess', $success['_'], 'auth.importLoginToken: the token must be answered AUTHORITATIVE (loginTokenSuccess), never a QR token handout');
             $authorization = $success['authorization'];
-            self::assertIsArray($authorization);
-            self::assertSame('auth.authorization', $authorization['_']);
+            self::assertIsArray($authorization, 'auth.importLoginToken: the loginTokenSuccess must carry an authorization object');
+            self::assertSame('auth.authorization', $authorization['_'], 'auth.importLoginToken: the nested object must be auth.authorization, not a bare Bool');
             $authUser = $authorization['user'];
-            self::assertIsArray($authUser);
-            self::assertSame('user', $authUser['_']);
-            self::assertSame(1724372757, $authUser['id']);
-            self::assertTrue($authUser['self']);
+            self::assertIsArray($authUser, 'auth.importLoginToken: the authorization must carry the fake self user');
+            self::assertSame('user', $authUser['_'], 'auth.importLoginToken: the authorization user must carry the real user ctor');
+            self::assertSame(1724372757, $authUser['id'], 'auth.importLoginToken: the authorization user id must be the one the answerer packed');
+            self::assertTrue($authUser['self'], 'auth.importLoginToken: the authorization user must be flagged self');
 
             // 5. account.registerDevice -> boolTrue (heartbeat/local ack). The
             // query carries every non-flag field of the layer-229 signature.
@@ -543,20 +543,20 @@ final class VaultMtprotoAnswererTest extends TestCase
                 'secret' => 'secret',
                 'other_uids' => [],
             ]);
-            self::assertSame(['_' => 'boolTrue'], $rpc5['result']);
+            self::assertSame(['_' => 'boolTrue'], $rpc5['result'], 'account.registerDevice: the local table must answer boolTrue (the heartbeat/ack form)');
 
             // 6. account.getAccountTtl -> accountDaysTTL {days: 365}.
             $m6 = $base + 20;
             $rpc6 = $this->rpcRoundTrip($client, $clientCipher, $browserKey, $sessionId, $serverSalt, 11, $m6, ['_' => 'account.getAccountTtl']);
             $ttl = $rpc6['result'];
-            self::assertSame('accountDaysTTL', $ttl['_']);
-            self::assertSame(365, $ttl['days']);
+            self::assertSame('accountDaysTTL', $ttl['_'], 'account.getAccountTtl: the local table must answer accountDaysTTL');
+            self::assertSame(365, $ttl['days'], 'account.getAccountTtl: the manufactured TTL must carry days=365, never a default');
 
             // The dispatch was hit EXACTLY once (updates.getState) — none of the
             // locally-answered methods ever reached the vault.
             $line = $this->readProbeLine($probeTest);
             self::assertNotNull($line, 'updates.getState must have reached the vault dispatch');
-            self::assertSame('updates.getState', $line['method']);
+            self::assertSame('updates.getState', $line['method'], 'the ONE dispatch the vault saw must be updates.getState — every other method on this page is answered locally');
             self::assertNull($this->readProbeLine($probeTest, 0.25), 'no locally-answered method may reach the dispatch (registered probe count must be exactly 1)');
         } finally {
             if (is_resource($client)) {

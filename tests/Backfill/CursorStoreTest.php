@@ -29,9 +29,9 @@ final class CursorStoreTest extends TestCase
 
     public function test_a_fresh_account_reads_as_empty_not_null(): void
     {
-        self::assertSame([], $this->store->cursorsFor(7));
-        self::assertNull($this->store->findCursor(7, 'chat'));
-        self::assertSame([], $this->store->terminalPeers(7));
+        self::assertSame([], $this->store->cursorsFor(7), 'an unwritten account has no cursor rows at all');
+        self::assertNull($this->store->findCursor(7, 'chat'), 'an unwritten account has no cursor for the peer');
+        self::assertSame([], $this->store->terminalPeers(7), 'an unwritten account has no terminal peers');
     }
 
     public function test_upsert_then_read_back_keeps_column_names(): void

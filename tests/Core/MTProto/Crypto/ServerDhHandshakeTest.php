@@ -86,14 +86,14 @@ final class ServerDhHandshakeTest extends TestCase
 
         // --- Step 1: req_pq_multi -> resPQ
         $resPq = (array) $server->handle((object) ['_' => 'req_pq_multi', 'nonce' => $nonce]);
-        $this->assertSame('resPQ', $resPq['_']);
-        $this->assertSame($nonce, $resPq['nonce']);
-        $this->assertSame(16, strlen((string) $resPq['server_nonce']));
+        $this->assertSame('resPQ', $resPq['_'], 'step 1 resPQ: the answer to req_pq_multi must be resPQ');
+        $this->assertSame($nonce, $resPq['nonce'], 'step 1 resPQ: the resPQ must echo the request nonce');
+        $this->assertSame(16, strlen((string) $resPq['server_nonce']), 'step 1 resPQ: the server nonce must be a fresh 16-byte random');
         $serverNonce = (string) $resPq['server_nonce'];
         $pq = (string) $resPq['pq'];
-        $this->assertCount(1, $resPq['server_public_key_fingerprints']);
-        $this->assertSame('awaiting_client_dh', $server->state());
-        $this->assertSame($nonce, $server->browserNonce());
+        $this->assertCount(1, $resPq['server_public_key_fingerprints'], 'step 1 resPQ: exactly ONE server public-key fingerprint is advertised');
+        $this->assertSame('awaiting_client_dh', $server->state(), 'step 1 resPQ: having answered resPQ the machine must be awaiting req_DH_params');
+        $this->assertSame($nonce, $server->browserNonce(), 'step 1 resPQ: the browser nonce must be the one req_pq_multi carried');
 
         // --- Step 2: req_DH_params -> server_DH_params_ok
         [$p, $q] = PqFactorizer::factorize($pq);
@@ -112,9 +112,9 @@ final class ServerDhHandshakeTest extends TestCase
             'public_key_fingerprint' => $resPq['server_public_key_fingerprints'][0],
             'encrypted_data' => AuthKeyFactory::rsaPadEncrypt($public, $inner),
         ]);
-        $this->assertSame('server_DH_params_ok', $serverDh['_']);
-        $this->assertSame($nonce, $serverDh['nonce']);
-        $this->assertSame($serverNonce, $serverDh['server_nonce']);
+        $this->assertSame('server_DH_params_ok', $serverDh['_'], 'step 2 server_DH_params_ok: the answer to req_DH_params must be server_DH_params_ok');
+        $this->assertSame($nonce, $serverDh['nonce'], 'step 2 server_DH_params_ok: the answer must echo the request nonce');
+        $this->assertSame($serverNonce, $serverDh['server_nonce'], 'step 2 server_DH_params_ok: the answer must echo the server nonce resPQ issued');
 
         $plain = AesIge::decrypt(
             (string) $serverDh['encrypted_answer'],
@@ -122,13 +122,13 @@ final class ServerDhHandshakeTest extends TestCase
             AuthKeyFactory::tmpAesIv($newNonce, $serverNonce)
         );
         $innerDh = AuthKeyFactory::decodeHashPrefixed($plain);
-        $this->assertSame('server_DH_inner_data', $innerDh['_']);
-        $this->assertSame($nonce, $innerDh['nonce']);
-        $this->assertSame($serverNonce, $innerDh['server_nonce']);
-        $this->assertSame(3, $innerDh['g']);
-        $this->assertSame(hex2bin(AuthKeyFactory::KNOWN_DH_PRIME_HEX), $innerDh['dh_prime']);
-        $this->assertSame(256, strlen((string) $innerDh['g_a']));
-        $this->assertIsInt($innerDh['server_time']);
+        $this->assertSame('server_DH_inner_data', $innerDh['_'], 'step 2 server_DH_inner_data: the RSA-padded answer must decrypt to server_DH_inner_data');
+        $this->assertSame($nonce, $innerDh['nonce'], 'step 2 server_DH_inner_data: the decrypted inner data must carry the request nonce');
+        $this->assertSame($serverNonce, $innerDh['server_nonce'], 'step 2 server_DH_inner_data: the decrypted inner data must carry the server nonce');
+        $this->assertSame(3, $innerDh['g'], 'step 2 server_DH_inner_data: g must be 3 — the MTProto DH generator, never a round number');
+        $this->assertSame(hex2bin(AuthKeyFactory::KNOWN_DH_PRIME_HEX), $innerDh['dh_prime'], 'step 2 server_DH_inner_data: dh_prime must be the OFFICIAL 2048-bit MTProto prime, not any other');
+        $this->assertSame(256, strlen((string) $innerDh['g_a']), 'step 2 server_DH_inner_data: g_a must be a full 256-byte auth key');
+        $this->assertIsInt($innerDh['server_time'], 'step 2 server_DH_inner_data: server_time must be an int — an uninitialised read is null, not 0');
 
         $g = new BigInteger((string) $innerDh['g']);
         $prime = new BigInteger(bin2hex((string) $innerDh['dh_prime']), 16);
@@ -154,18 +154,18 @@ final class ServerDhHandshakeTest extends TestCase
                 AuthKeyFactory::tmpAesIv($newNonce, $serverNonce)
             ),
         ]);
-        $this->assertSame('dh_gen_ok', $dhGen['_']);
-        $this->assertSame($nonce, $dhGen['nonce']);
-        $this->assertSame($serverNonce, $dhGen['server_nonce']);
+        $this->assertSame('dh_gen_ok', $dhGen['_'], 'step 3 dh_gen_ok: the answer to set_client_DH_params must be dh_gen_ok');
+        $this->assertSame($nonce, $dhGen['nonce'], 'step 3 dh_gen_ok: the answer must echo the request nonce');
+        $this->assertSame($serverNonce, $dhGen['server_nonce'], 'step 3 dh_gen_ok: the answer must echo the server nonce');
 
         // Independent re-derivation: client key = g_a^b, server key = g_b^a.
         $clientKey = str_pad($gA->modPow($b, $prime)->toBytes(), 256, "\x00", STR_PAD_LEFT);
         $serverKey = (string) $server->authKey();
-        $this->assertSame(256, strlen($serverKey));
-        $this->assertSame($clientKey, $serverKey);
-        $this->assertSame('seated', $server->state());
-        $this->assertSame($nonce, $server->browserNonce());
-        $this->assertSame(AuthKeyFactory::newNonceHash1($newNonce, $serverKey), $dhGen['new_nonce_hash1']);
+        $this->assertSame(256, strlen($serverKey), 'derivation: the SEATED auth key must be a full 256 bytes');
+        $this->assertSame($clientKey, $serverKey, 'derivation: the INDEPENDENT client re-derivation (g_a^b) must equal the key the server seated (g_b^a)');
+        $this->assertSame('seated', $server->state(), 'derivation: having seated a key the machine must report itself seated');
+        $this->assertSame($nonce, $server->browserNonce(), 'derivation: seating the key must not disturb the browser nonce req_pq_multi carried');
+        $this->assertSame(AuthKeyFactory::newNonceHash1($newNonce, $serverKey), $dhGen['new_nonce_hash1'], 'derivation: new_nonce_hash1 must be computed over the SEATED key — it is what proves both sides derived the same one');
     }
 
     public function test_rejects_out_of_order_requests(): void

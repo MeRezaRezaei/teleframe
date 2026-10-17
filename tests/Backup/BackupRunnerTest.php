@@ -29,7 +29,7 @@ final class BackupRunnerTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_run_uploads_unique_chunks_and_posts_manifest_last(): void
+    public function test_run_reports_uploaded_skipped_files_and_bytes(): void
     {
         $root = self::makeSet();
         $vault = new InMemoryVault;
@@ -46,36 +46,89 @@ final class BackupRunnerTest extends TestCase
             ],
             $stats,
         );
+    }
+
+    public function test_run_writes_a_manifest_header_carrying_version_set_and_creation_time(): void
+    {
+        $root = self::makeSet();
+        $vault = new InMemoryVault;
+
+        BackupRunner::run(['paths' => [$root], 'set' => 'docs'], $vault, 'correct horse');
 
         $manifest = $vault->getLatestManifest();
-        self::assertNotNull($manifest);
+        self::assertNotNull($manifest, 'the run must post a manifest');
         self::assertSame(1, $manifest['version']);
         self::assertSame('docs', $manifest['set']);
-        self::assertIsString($manifest['created'] ?? null);
-        self::assertNotSame('', $manifest['created']);
-        self::assertIsString($manifest['salt'] ?? null);
-        self::assertSame(32, strlen((string) $manifest['salt']));
-        self::assertTrue(ctype_xdigit((string) $manifest['salt']));
+        self::assertIsString($manifest['created'] ?? null, 'the manifest must carry a creation timestamp');
+        self::assertNotSame('', $manifest['created'], 'a present-but-empty creation timestamp is not a timestamp');
+    }
 
+    public function test_run_writes_a_fresh_hex_salt_into_every_manifest(): void
+    {
+        $root = self::makeSet();
+        $vault = new InMemoryVault;
+
+        BackupRunner::run(['paths' => [$root], 'set' => 'docs'], $vault, 'correct horse');
+
+        $manifest = $vault->getLatestManifest();
+        self::assertNotNull($manifest, 'the run must post a manifest');
+        self::assertIsString($manifest['salt'] ?? null, 'the manifest must carry a key salt');
+        self::assertSame(32, strlen((string) $manifest['salt']), 'the salt is 16 random bytes rendered as hex');
+        self::assertTrue(ctype_xdigit((string) $manifest['salt']), 'the salt must be hex, not raw bytes');
+    }
+
+    public function test_run_lists_every_file_with_its_size_and_relative_path(): void
+    {
+        $root = self::makeSet();
+        $vault = new InMemoryVault;
+
+        BackupRunner::run(['paths' => [$root], 'set' => 'docs'], $vault, 'correct horse');
+
+        $manifest = $vault->getLatestManifest();
+        self::assertNotNull($manifest, 'the run must post a manifest');
         $files = $manifest['files'] ?? [];
-        self::assertIsArray($files);
-        self::assertCount(3, $files);
+        self::assertIsArray($files, 'the manifest must carry a files array');
+        self::assertCount(3, $files, 'a.txt, sub/b.txt and c.txt are all listed');
 
         [$a, $b, $c] = $files;
-        self::assertSame('a.txt', $a['path']);
-        self::assertSame(strlen(self::A_CONTENT), $a['size']);
-        self::assertSame($a['chunks'], $b['chunks']);
-        self::assertSame('b.txt', $b['path']);
-        self::assertSame('c.txt', $c['path']);
-        self::assertNotSame($a['chunks'], $c['chunks']);
+        self::assertSame('a.txt', $a['path'], 'a.txt is addressed by its path relative to the backup root');
+        self::assertSame(strlen(self::A_CONTENT), $a['size'], 'a.txt size is its byte length');
+        self::assertSame('b.txt', $b['path'], 'the nested file is addressed by its basename');
+        self::assertSame('c.txt', $c['path'], 'c.txt is addressed by its path relative to the backup root');
+    }
 
+    public function test_files_sharing_content_share_a_chunk_and_distinct_files_do_not(): void
+    {
+        $root = self::makeSet();
+        $vault = new InMemoryVault;
+
+        BackupRunner::run(['paths' => [$root], 'set' => 'docs'], $vault, 'correct horse');
+
+        $manifest = $vault->getLatestManifest();
+        self::assertNotNull($manifest, 'the run must post a manifest');
+        [$a, $b, $c] = $manifest['files'];
+        self::assertSame($a['chunks'], $b['chunks'], 'a.txt and b.txt hold the SAME bytes, so they address one chunk');
+        self::assertNotSame($a['chunks'], $c['chunks'], 'c.txt holds different bytes, so it cannot address the chunk a.txt addresses');
+    }
+
+    public function test_the_manifest_publishes_each_unique_chunk_hash_exactly_once(): void
+    {
+        $root = self::makeSet();
+        $vault = new InMemoryVault;
+
+        BackupRunner::run(['paths' => [$root], 'set' => 'docs'], $vault, 'correct horse');
+
+        $manifest = $vault->getLatestManifest();
+        self::assertNotNull($manifest, 'the run must post a manifest');
+        [$a, $b, $c] = $manifest['files'];
         $chunkHashes = $manifest['chunk_hashes'] ?? [];
-        self::assertIsArray($chunkHashes);
-        self::assertCount(2, array_unique($chunkHashes));
-        self::assertCount(2, $chunkHashes);
+        self::assertIsArray($chunkHashes, 'the manifest must publish a chunk_hashes array');
+        self::assertCount(2, array_unique($chunkHashes), 'the three files dedup to exactly two distinct chunks');
+        self::assertCount(2, $chunkHashes, 'and the published list holds no duplicate entry for either');
         self::assertEqualsCanonicalizing(
             array_merge($a['chunks'], $c['chunks']),
             array_values($chunkHashes),
+            'the published chunk_hashes are the chunks of a.txt (shared with b.txt) plus those of c.txt',
         );
     }
 
@@ -166,12 +219,32 @@ final class BackupRunnerTest extends TestCase
         self::assertSame(4, $stats['files']);
         $manifest = $vault->getLatestManifest();
         self::assertNotNull($manifest);
-        $byPath = [];
-        foreach ($manifest['files'] as $file) {
-            $byPath[$file['path']] = $file;
+        $emptyFile = self::manifestFileNamed($manifest, 'empty.txt');
+        self::assertSame(
+            [],
+            $emptyFile['chunks'],
+            'an empty file must contribute no chunk at all, or the manifest posts an empty document',
+        );
+        self::assertSame(0, $emptyFile['size'], 'an empty file must be recorded as size 0, not left unmeasured');
+    }
+
+    /**
+     * The manifest entry the named file occupies. Named rather than indexed so
+     * a manifest that omits the file fails as "carries no file named X" instead
+     * of as an unrelated comparison against a null array access.
+     *
+     * @param  array<string, mixed>  $manifest
+     * @return array<string, mixed>
+     */
+    private static function manifestFileNamed(array $manifest, string $path): array
+    {
+        foreach ($manifest['files'] ?? [] as $file) {
+            if (($file['path'] ?? null) === $path) {
+                return $file;
+            }
         }
-        self::assertSame([], $byPath['empty.txt']['chunks']);
-        self::assertSame(0, $byPath['empty.txt']['size']);
+
+        self::fail("the posted manifest carries no file named {$path}");
     }
 
     public function test_missing_path_fails_loud(): void
@@ -368,8 +441,8 @@ final class BackupRunnerTest extends TestCase
             $peak = memory_get_peak_usage(true);
 
             self::assertSame($chunkCount, $stats['uploaded'], 'every unique chunk must be uploaded');
-            self::assertSame(0, $stats['skipped']);
-            self::assertSame($fileSize, $stats['bytes']);
+            self::assertSame(0, $stats['skipped'], 'every chunk is distinct, so none is a dedup skip');
+            self::assertSame($fileSize, $stats['bytes'], 'the run must report the whole source size as bytes read');
             self::assertSame(['uploaded' => $chunkCount, 'skipped' => 0, 'files' => 1, 'bytes' => $fileSize], $stats);
 
             // THE BOUND. Peak growth is a function of the chunk size, so it
@@ -436,8 +509,8 @@ final class BackupRunnerTest extends TestCase
             $manifest = $vault->getLatestManifest();
             self::assertNotNull($manifest);
             $file = $manifest['files'][0];
-            self::assertSame($fileSize, $file['size']);
-            self::assertCount($chunkCount, $file['chunks']);
+            self::assertSame($fileSize, $file['size'], 'the manifest must record the whole source size, not a chunk multiple');
+            self::assertCount($chunkCount, $file['chunks'], 'the manifest must publish exactly one entry per chunk');
 
             $key = VaultCrypto::deriveKey('pw', (string) hex2bin((string) $manifest['salt']));
 

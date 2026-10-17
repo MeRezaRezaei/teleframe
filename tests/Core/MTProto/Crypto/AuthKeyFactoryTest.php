@@ -24,36 +24,20 @@ class AuthKeyFactoryTest extends TestCase
         $logger = new ArrayLogger;
         $session = $this->generateViaFakeServer(new FakeHandshakeServer, $logger);
 
-        $this->assertSame(256, strlen($session->authKey));
+        $this->assertSame(256, strlen($session->authKey), 'the generated session must carry a full 256-byte auth key');
 
         $messages = array_column($logger->records, 'message');
-        $this->assertContains('teleframe.mtproto.authkey.generate.start', $messages);
-        $this->assertContains('teleframe.mtproto.authkey.dh.params.received', $messages);
-        $this->assertContains('teleframe.mtproto.authkey.derived', $messages);
-        $this->assertContains('teleframe.mtproto.authkey.generate.done', $messages);
-        $this->assertNotContains('teleframe.mtproto.authkey.generate.failed', $messages);
-        $this->assertNotContains('teleframe.mtproto.authkey.dh.params.invalid', $messages);
+        $this->assertContains('teleframe.mtproto.authkey.generate.start', $messages, 'the lifecycle must open with generate.start');
+        $this->assertContains('teleframe.mtproto.authkey.dh.params.received', $messages, 'the DH step must log when server params arrive');
+        $this->assertContains('teleframe.mtproto.authkey.derived', $messages, 'the derivation step must be logged');
+        $this->assertContains('teleframe.mtproto.authkey.generate.done', $messages, 'a successful generation must log generate.done');
+        $this->assertNotContains('teleframe.mtproto.authkey.generate.failed', $messages, 'a successful generation must NOT log generate.failed');
+        $this->assertNotContains('teleframe.mtproto.authkey.dh.params.invalid', $messages, 'a valid DH exchange must NOT log dh.params.invalid');
 
-        foreach ($this->recordsOf($logger, 'teleframe.mtproto.authkey.generate.start') as $record) {
-            $this->assertSame('debug', $record['level']);
-            $this->assertSame(2, $record['context']['dc']);
-        }
-
-        foreach ($this->recordsOf($logger, 'teleframe.mtproto.authkey.dh.params.received') as $record) {
-            $this->assertSame('debug', $record['level']);
-            $this->assertSame(2, $record['context']['dc']);
-            $this->assertNotSame(0, $record['context']['key_fingerprint']);
-        }
-
-        foreach ($this->recordsOf($logger, 'teleframe.mtproto.authkey.derived') as $record) {
-            $this->assertSame('debug', $record['level']);
-            $this->assertSame(256, $record['context']['key_length']);
-        }
-
-        foreach ($this->recordsOf($logger, 'teleframe.mtproto.authkey.generate.done') as $record) {
-            $this->assertSame('debug', $record['level']);
-            $this->assertSame(256, $record['context']['key_length']);
-        }
+        $this->assertLifecycleEvent($logger, 'teleframe.mtproto.authkey.generate.start', ['dc' => 2]);
+        $this->assertLifecycleEvent($logger, 'teleframe.mtproto.authkey.dh.params.received', ['dc' => 2], notSame: ['key_fingerprint' => 0]);
+        $this->assertLifecycleEvent($logger, 'teleframe.mtproto.authkey.derived', ['key_length' => 256]);
+        $this->assertLifecycleEvent($logger, 'teleframe.mtproto.authkey.generate.done', ['key_length' => 256]);
 
         // never log credential material: every context is length/hash/step metadata
         $secretKeys = ['nonce', 'new_nonce', 'server_nonce', 'auth_key', 'authKey', 'g_a', 'g_b', 'secret'];
@@ -172,5 +156,38 @@ class AuthKeyFactoryTest extends TestCase
             $logger->records,
             static fn (array $record): bool => $record['message'] === $message
         ));
+    }
+
+    /**
+     * ONE lifecycle event, asserted as a Custom Assertion.
+     *
+     * The four bare `foreach ($this->recordsOf(...))` loops this replaces all
+     * asserted the same three things at the same three lines, so a failure
+     * could only say "Failed asserting that two strings are identical" and
+     * name neither the event nor the record.
+     *
+     * It is also STRONGER: a `foreach` over an empty set asserts nothing, so
+     * the old form could only ever inspect a record that happened to exist.
+     * The first assertion here requires the record to be there, which is what
+     * makes the rest of them mean something.
+     *
+     * @param  array<string, mixed>  $expected  context key => expected value, asserted on EVERY record of the event
+     * @param  array<string, mixed>  $notSame   context key => a value the key must NOT carry, on every record
+     */
+    private function assertLifecycleEvent(ArrayLogger $logger, string $event, array $expected, array $notSame = []): void
+    {
+        $records = $this->recordsOf($logger, $event);
+
+        $this->assertNotSame([], $records, "the {$event} event must have been logged at all, or nothing below asserts anything");
+
+        foreach ($records as $i => $record) {
+            $this->assertSame('debug', $record['level'], "{$event} record {$i}: level");
+            foreach ($expected as $key => $value) {
+                $this->assertSame($value, $record['context'][$key] ?? null, "{$event} record {$i}: context[{$key}]");
+            }
+            foreach ($notSame as $key => $value) {
+                $this->assertNotSame($value, $record['context'][$key] ?? null, "{$event} record {$i}: context[{$key}] must not be the placeholder");
+            }
+        }
     }
 }

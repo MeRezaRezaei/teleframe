@@ -156,8 +156,8 @@ final class BackupW26Test extends TestCase
         self::assertFileExists($target.'/sub/deep/file.txt');
         self::assertSame($content, file_get_contents($target.'/sub/deep/file.txt'));
         self::assertSame(0700, fileperms($target) & 0777, 'created target dir is 0700, not the old 0777');
-        self::assertSame(0700, fileperms($target.'/sub') & 0777);
-        self::assertSame(0700, fileperms($target.'/sub/deep') & 0777);
+        self::assertSame(0700, fileperms($target.'/sub') & 0777, 'every created directory is 0700, the first nested one included');
+        self::assertSame(0700, fileperms($target.'/sub/deep') & 0777, 'every created directory is 0700, at any depth');
         self::assertSame(0600, fileperms($target.'/sub/deep/file.txt') & 0777, 'restored files are 0600');
     }
 

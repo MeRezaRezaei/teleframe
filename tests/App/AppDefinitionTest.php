@@ -111,11 +111,21 @@ final class AppDefinitionTest extends TestCase
 
         self::assertSame($exact, $app->triggerFor('updateNewMessage'));
         self::assertSame($other, $app->triggerFor('updateNewChannel'));
-        self::assertNull($app->triggerFor('updateNewChannelMember'));
+        self::assertNull(
+            $app->triggerFor('updateNewChannelMember'),
+            'a name nobody registered answers null',
+        );
         // exact only — the matcher's prefix grammar is NOT triggerFor's:
         // a '*' pattern id never answers an exact query
-        self::assertNull($app->triggerFor('updateNewMessage*'));
-        self::assertNull($app->triggerFor('nothing-here'));
+        self::assertNull(
+            $app->triggerFor('updateNewMessage*'),
+            "triggerFor() is EXACT: the '*' suffix grammar belongs to the matcher, so a wildcard id "
+            .'never answers an exact query even though the matcher would fire it',
+        );
+        self::assertNull(
+            $app->triggerFor('nothing-here'),
+            'and a name no trigger declares at all is null too',
+        );
     }
 
     public function test_definition_is_immutable_against_input_mutation(): void
@@ -128,9 +138,18 @@ final class AppDefinitionTest extends TestCase
         $triggers[] = AppTrigger::on('*', self::handler());
         $calls[] = AppCall::every('second', 60, 'messages.sendMessage');
 
-        self::assertCount(1, $app->triggers());
-        self::assertCount(1, $app->calls());
-        self::assertSame('echo-bot', $app->name);
+        self::assertCount(
+            1,
+            $app->triggers(),
+            'appending to the caller\'s trigger array after define() must not reach the definition — '
+            .'the trigger this test appended is for the caller, not for echo-bot',
+        );
+        self::assertCount(
+            1,
+            $app->calls(),
+            'same for a call appended after define(): one call stays one call',
+        );
+        self::assertSame('echo-bot', $app->name, 'and the name the definition carries is the declared one');
     }
 
     public function test_a_trigger_with_two_sscanf_tokens_refuses_at_declare_time(): void

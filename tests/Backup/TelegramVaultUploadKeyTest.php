@@ -92,34 +92,14 @@ final class TelegramVaultUploadKeyTest extends TestCase
         // The premise of the fix, pinned against the vendored upstream spec
         // rather than against this repo's own prose: api.tl is the file the
         // schema pipeline is generated from.
-        $tl = (string) file_get_contents(
-            dirname(__DIR__, 2).'/src/Schema/schema/sources/api.tl'
-        );
-        $line = '';
-        foreach (explode("\n", $tl) as $candidate) {
-            if (str_starts_with(ltrim($candidate), 'upload.saveBigFilePart#de7b673d')) {
-                $line = trim($candidate);
-                break;
-            }
-        }
+        $line = self::tlDeclaration('upload.saveBigFilePart#de7b673d');
         self::assertNotSame('', $line, 'api.tl must still declare upload.saveBigFilePart#de7b673d');
 
         // Field names in spec order, taken from the .tl line itself. String
         // functions only — the repo's zero-regex ethos applied to its tests too.
-        $specNames = [];
         $space = strpos($line, ' ');
         self::assertNotFalse($space);
-        $body = substr($line, $space);
-        $equals = strpos($body, '=');
-        if ($equals !== false) {
-            $body = substr($body, 0, $equals);
-        }
-        foreach (explode(' ', trim($body)) as $token) {
-            if ($token === '') {
-                continue;
-            }
-            $specNames[] = explode(':', $token)[0];
-        }
+        $specNames = self::fieldNamesOf(substr($line, $space));
 
         // The registry must be faithful to the spec. If this fails, the REGISTRY
         // is what is wrong — not the caller — and the fix belongs elsewhere.
@@ -170,7 +150,7 @@ final class TelegramVaultUploadKeyTest extends TestCase
             $wire = TLEncoder::encodeObject('upload.saveBigFilePart', $params);
 
             $decoded = TLDecoder::decodeObject($wire);
-            self::assertSame('upload.saveBigFilePart', $decoded['_']);
+            self::assertSame('upload.saveBigFilePart', $decoded['_'], "part {$index}: the encoder must emit this constructor");
 
             // Order proof: the decoded key sequence is the registry's declared
             // order, so the part count is packed at the declared slot whatever
@@ -181,9 +161,9 @@ final class TelegramVaultUploadKeyTest extends TestCase
             // Value proof: the declared int carries the true part count.
             $countKey = $declared[2];
             self::assertSame($expectedParts, $decoded[$countKey], "part {$index}: part count must reach the wire");
-            self::assertSame($params['file_part'], $decoded['file_part']);
-            self::assertSame($params['file_id'], $decoded['file_id']);
-            self::assertSame($params['bytes'], $decoded['bytes']);
+            self::assertSame($params['file_part'], $decoded['file_part'], "part {$index}: file_part must reach the wire unchanged");
+            self::assertSame($params['file_id'], $decoded['file_id'], "part {$index}: file_id must reach the wire unchanged");
+            self::assertSame($params['bytes'], $decoded['bytes'], "part {$index}: bytes must reach the wire unchanged");
         }
     }
 
@@ -201,14 +181,60 @@ final class TelegramVaultUploadKeyTest extends TestCase
         }
         self::assertNotEmpty($calls);
         foreach ($calls as $call) {
-            self::assertSame('upload.saveFilePart', $call['method']);
+            self::assertSame('upload.saveFilePart', $call['method'], 'a small payload must take the saveFilePart path');
             foreach (array_keys($call['params']) as $key) {
                 self::assertContains($key, $declared, "'{$key}' is not declared by upload.saveFilePart");
             }
             // saveFilePart has no part-count field at all; the big-file key
             // must not leak onto the small-file path.
-            self::assertArrayNotHasKey('file_total_parts', $call['params']);
+            self::assertArrayNotHasKey('file_total_parts', $call['params'], 'saveFilePart declares no part count, so the big-file key must not leak onto it');
         }
+    }
+
+    /**
+     * The one declaration line in the vendored `api.tl` that opens with
+     * $signature — the file the schema pipeline is generated from. Named, so
+     * the test says which declaration it is reading; '' when api.tl no longer
+     * declares it, which the caller asserts on.
+     */
+    private static function tlDeclaration(string $signature): string
+    {
+        $tl = (string) file_get_contents(
+            dirname(__DIR__, 2).'/src/Schema/schema/sources/api.tl'
+        );
+
+        foreach (explode("\n", $tl) as $candidate) {
+            if (str_starts_with(ltrim($candidate), $signature)) {
+                return trim($candidate);
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * The declared field names of a `.tl` declaration body, in spec order,
+     * with the `= type` result annotation stripped. String functions only —
+     * the repo's zero-regex ethos applied to its tests too.
+     *
+     * @return list<string>
+     */
+    private static function fieldNamesOf(string $body): array
+    {
+        $equals = strpos($body, '=');
+        if ($equals !== false) {
+            $body = substr($body, 0, $equals);
+        }
+
+        $names = [];
+        foreach (explode(' ', trim($body)) as $token) {
+            if ($token === '') {
+                continue;
+            }
+            $names[] = explode(':', $token)[0];
+        }
+
+        return $names;
     }
 
     /**

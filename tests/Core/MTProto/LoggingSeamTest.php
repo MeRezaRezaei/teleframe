@@ -106,16 +106,16 @@ class LoggingSeamTest extends TestCase
         $conn = $this->idPinnedConn($this->pinnedConn(new EncryptedConnection($session, $clientSock, logger: $logger)));
 
         $this->seed($serverSock, $authKey, $this->cannedResult($this->nearestDc()));
-        $this->assertSame($this->nearestDc(), $conn->call('help.getNearestDc'));
+        $this->assertSame($this->nearestDc(), $conn->call('help.getNearestDc'), 'call() must return the canned rpc_result verbatim');
 
         $calls = $this->recordsOf($logger, 'teleframe.mtproto.connection.call');
-        $this->assertCount(2, $calls); // start + done
-        $this->assertSame('start', $calls[0]['context']['phase']);
-        $this->assertSame('help.getNearestDc', $calls[0]['context']['method']);
-        $this->assertSame('done', $calls[1]['context']['phase']);
-        $this->assertSame(1, $calls[1]['context']['messages']);
-        $this->assertGreaterThan(0, $calls[1]['context']['bytes']);
-        $this->assertGreaterThanOrEqual(0, $calls[1]['context']['ms']);
+        $this->assertCount(2, $calls, 'one call() must produce exactly TWO connection.call records: the start and the done'); // start + done
+        $this->assertSame('start', $calls[0]['context']['phase'], 'the FIRST record must be the start phase');
+        $this->assertSame('help.getNearestDc', $calls[0]['context']['method'], 'the start record must name the method that was called');
+        $this->assertSame('done', $calls[1]['context']['phase'], 'the SECOND record must be the done phase');
+        $this->assertSame(1, $calls[1]['context']['messages'], 'the done record must state how many messages came back (1 rpc_result)');
+        $this->assertGreaterThan(0, $calls[1]['context']['bytes'], 'the done record must state a non-zero payload size');
+        $this->assertGreaterThanOrEqual(0, $calls[1]['context']['ms'], 'the done record must state a real, non-negative elapsed time');
 
         $conn->close();
         fclose($serverSock);

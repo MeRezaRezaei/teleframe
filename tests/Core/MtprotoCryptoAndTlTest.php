@@ -127,22 +127,22 @@ class MtprotoCryptoAndTlTest extends TestCase
     public function test_mt_proto_input_types_builders(): void
     {
         $userInput = InputUser::user(12345, 123456789012345678);
-        $this->assertEquals('inputUser', $userInput['_']);
-        $this->assertEquals(12345, $userInput['user_id']);
-        $this->assertSame(123456789012345678, $userInput['access_hash']);
+        $this->assertEquals('inputUser', $userInput['_'], 'InputUser::user must build the inputUser constructor');
+        $this->assertEquals(12345, $userInput['user_id'], 'the user_id must be carried through');
+        $this->assertSame(123456789012345678, $userInput['access_hash'], 'the access_hash is a 64-bit long and must not lose precision');
 
         $channelInput = InputChannel::channel(67890, 876543210987654321);
-        $this->assertEquals('inputChannel', $channelInput['_']);
-        $this->assertEquals(67890, $channelInput['channel_id']);
-        $this->assertSame(876543210987654321, $channelInput['access_hash']);
+        $this->assertEquals('inputChannel', $channelInput['_'], 'InputChannel::channel must build the inputChannel constructor');
+        $this->assertEquals(67890, $channelInput['channel_id'], 'the channel_id must be carried through');
+        $this->assertSame(876543210987654321, $channelInput['access_hash'], 'the access_hash is a 64-bit long and must not lose precision');
 
         $fileInput = InputFile::file(111, 4, 'photo.jpg', 'md5_sum');
-        $this->assertEquals('inputFile', $fileInput['_']);
-        $this->assertEquals(4, $fileInput['parts']);
+        $this->assertEquals('inputFile', $fileInput['_'], 'InputFile::file must build the inputFile constructor');
+        $this->assertEquals(4, $fileInput['parts'], 'the part count must be the number of parts supplied');
 
         $bigFileInput = InputFile::big(222, 100, 'video.mp4');
-        $this->assertEquals('inputFileBig', $bigFileInput['_']);
-        $this->assertEquals(100, $bigFileInput['parts']);
+        $this->assertEquals('inputFileBig', $bigFileInput['_'], 'InputFile::big must build the inputFileBig constructor');
+        $this->assertEquals(100, $bigFileInput['parts'], 'the big-file part count must be the number of parts supplied');
     }
 
     // --- decryptPacket post-decrypt validation hardening (audit fix #3) ---

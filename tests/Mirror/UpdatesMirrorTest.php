@@ -241,25 +241,25 @@ final class UpdatesMirrorTest extends IngestTestCase
 
         // `tf_updates_from` deliberately STAYS: `from_id` is `Peer` on every
         // `Update` constructor that declares it, so that one IS a nested object.
-        self::assertSame(501558149, (int) $typing->from()->sole()->getAttribute('peer_id'));
+        self::assertSame(501558149, (int) $typing->from()->sole()->getAttribute('peer_id'), 'the typed peer stays a NESTED object (from_id is a Peer), so its id lands on the tf_updates_from child, not folded onto the row');
 
         // The folded scalars, on the fact row, carrying the real values.
-        self::assertSame(22, (int) $typing->getAttribute('chat_id'));
-        self::assertSame(501558149, (int) $status->getAttribute('user_id'));
+        self::assertSame(22, (int) $typing->getAttribute('chat_id'), 'a userTyping update carries chat_id and it must fold onto the row WITH its real value 22');
+        self::assertSame(501558149, (int) $status->getAttribute('user_id'), 'a userStatus update carries user_id and it must fold onto the row WITH its real value');
 
         // And the strict half: the sibling folded columns these two
         // constructors do NOT declare read the wire-false sentinel, which is
         // what `NOT NULL DEFAULT 0` is for. A row written as 0 throughout
         // fails the two assertions above; a row written as 22 throughout fails
         // these. Neither can satisfy the set.
-        self::assertSame(0, (int) $typing->getAttribute('user_id'));
-        self::assertSame(0, (int) $typing->getAttribute('channel_id'));
-        self::assertSame(0, (int) $status->getAttribute('chat_id'));
-        self::assertSame(0, (int) $status->getAttribute('channel_id'));
+        self::assertSame(0, (int) $typing->getAttribute('user_id'), 'userTyping does NOT declare user_id, so that column must read the wire-false sentinel 0');
+        self::assertSame(0, (int) $typing->getAttribute('channel_id'), 'userTyping does NOT declare channel_id either, so that column must read 0');
+        self::assertSame(0, (int) $status->getAttribute('chat_id'), 'userStatus does NOT declare chat_id, so that column must read 0 — no row can satisfy both updates');
+        self::assertSame(0, (int) $status->getAttribute('channel_id'), 'userStatus does NOT declare channel_id either, so that column must read 0');
 
-        self::assertSame(50, (int) $typing->action()->sole()->getAttribute('progress'));
-        self::assertSame('userStatusOnline', $status->status()->sole()->getAttribute('constructor'));
-        self::assertSame(1750000000, (int) $status->status()->sole()->getAttribute('expires'));
+        self::assertSame(50, (int) $typing->action()->sole()->getAttribute('progress'), 'the MessageAction progress must land on the folded tf_updates_actions child with its real value');
+        self::assertSame('userStatusOnline', $status->status()->sole()->getAttribute('constructor'), 'the UserStatus must land on the folded tf_updates_status child carrying the real ctor');
+        self::assertSame(1750000000, (int) $status->status()->sole()->getAttribute('expires'), 'the UserStatus expires must land on the folded child with its real value');
 
         // The retired tables are gone and must not be resurrected by any future
         // edit to this fixture — the reason both of the above are columns.
