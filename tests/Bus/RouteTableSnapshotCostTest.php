@@ -8,7 +8,6 @@ use MeRezaRezaei\Teleframe\Bus\IngestConsumer;
 use MeRezaRezaei\Teleframe\Bus\RedisStreamSink;
 use MeRezaRezaei\Teleframe\Bus\RouteTable;
 use MeRezaRezaei\Teleframe\Bus\StreamSchema;
-use MeRezaRezaei\Teleframe\Teleclient;
 use MeRezaRezaei\Teleframe\Tests\Ingest\IngestTestCase;
 use MeRezaRezaei\Teleframe\Tests\Support\ArrayRedis;
 
@@ -54,7 +53,6 @@ final class RouteTableSnapshotCostTest extends IngestTestCase
         $this->redis = new ArrayRedis;
         $this->consumer = new IngestConsumer(
             $this->redis,
-            $this->app->make(Teleclient::class),
         );
     }
 

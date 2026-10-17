@@ -7,6 +7,7 @@ namespace MeRezaRezaei\Teleframe\Laravel;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\ConnectionInterface;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use MeRezaRezaei\Teleframe\Ingest\MirrorResultIngester;
@@ -621,6 +622,18 @@ final class MirrorIngesterFactory
                 $class = 'MeRezaRezaei\Teleframe\Mirror\Models\\'.basename($file, '.php');
                 if (! class_exists($class)) {
                     continue; // trait/concern files are not models
+                }
+                // `class_exists()` is the wrong guard on its own: it is FALSE for a
+                // trait (which is why the concerns above are skipped) but TRUE for
+                // an ordinary class, and this directory holds one — `UnmappedEntityPeer`,
+                // the exception the peer-resolution traits throw, parked beside them on
+                // purpose. Only an Eloquent model has a table, so the model test is
+                // the real guard; without it `getTable()` below fatals on that class
+                // and takes every mirror write with it. Same guard as the sibling
+                // enumerations (tests/Mirror/MirrorModelKeyTypeMatchesShapeTest:378,
+                // tests/Schema/EveryForeignKeyIsReachableThroughARelationTest:1156).
+                if (! is_subclass_of($class, Model::class)) {
+                    continue;
                 }
                 $model = new $class;
                 self::$modelIndex[$model->getTable()] ??= $class;

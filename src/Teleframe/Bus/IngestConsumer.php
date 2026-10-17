@@ -9,33 +9,42 @@ use Illuminate\Database\Eloquent\Model;
 use InvalidArgumentException;
 use JsonException;
 use LogicException;
-use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
-use MeRezaRezaei\Teleframe\Teleclient;
+use MeRezaRezaei\Teleframe\Mirror\Models\TfUpdate;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
+use RuntimeException;
 
 /**
  * The bus consumer (plan Task 2): reads one batch for the shared
- * consumer group from the updates stream and clears it:
+ * consumer group from the updates stream and clears it.
  *
- *  - decode failure (poison payload) → re-posted verbatim to the
- *    dead-letter stream and acked — one bad entry never wedges the
- *    group;
- *  - RouteTable match → forwarded verbatim to the target stream and
- *    acked (counted as forwarded);
- *  - no route (the default path) → ingested into truth under the
- *    entry's own account_id, with the optional onStored hook fired
- *    after the row commits. The ingest half is a seam: without a
- *    mirrorIngester this is Teleclient::ingest into P2 JSONB truth
- *    (BC); with one, the entry goes through the NF5 mirror pipeline
- *    (observe → relational DB updated → Eloquent models — the
- *    verbatim's daily loop, cycles 10–12).
+ * ## THE ENTRY NAMES A COMMITTED ROW, SO THE CONSUMER READS A ROW
  *
- * Ingest-path failures get a bounded retry: an entry whose ingest
- * throws (unknown constructor against this build, transient DB
- * hiccup, throwing onStored hook, ...) stays un-acked and is retried
- * on the next consumeOnce() cycle; after self::INGEST_ATTEMPTS
- * consecutive throws it is dead-lettered with reason `ingest-failed`
+ * A v2 stream entry is `{v, account_id, seq, position, constructor, ts}` as
+ * flat fields — it carries NO payload (D-039). The producer committed the row
+ * BEFORE publishing it, so:
+ *
+ *  - a pre-v2 (or otherwise unreadable) entry is REFUSED and dead-lettered
+ *    without a payload, never mis-parsed into an empty update — a
+ *    half-migrated fleet fails loudly instead of dropping updates;
+ *  - a RouteTable match (matched on the published `constructor`) → forwarded
+ *    RE-SPECIFIED to the target stream, and fanned into the handler pipeline
+ *    as an identity row; and
+ *  - no route (the default path) → the named `(account_id, seq, position)`
+ *    is HYDRATED from `tf_updates` and handed to the onStored hook. The two
+ *    ingest sites that used to live here are gone: one wrote a second,
+ *    differently-shaped copy of an update the producer had already stored, and
+ *    the other was the fallback for a seam the bus path no longer carries.
+ *
+ * A `-1/-1` sentinel entry (D-042: a constructor that stored no row) names no
+ * row, which is a real inconsistency and RAISES — so it walks the ordinary
+ * strike/dead-letter path instead of being acknowledged as though it had
+ * been found.
+ *
+ * Ingest-path failures get a bounded retry: an entry whose path throws
+ * (an unresolvable key, a throwing onStored hook, ...) stays un-acked and is
+ * retried on the next consumeOnce() cycle; after self::INGEST_ATTEMPTS
+ * consecutive throws it is dead-lettered with reason `ingest-failed <key>`
  * and the error message, then acked — a persistently failing entry
  * can no longer wedge the group, while transient faults still get
  * their retries. The strike counter persists in Redis instead of
@@ -43,8 +52,15 @@ use Psr\Log\NullLogger;
  * entry id with a whole-key TTL (self::STRIKE_TTL), so a restarted
  * consumer keeps the tally and an entry that already crossed the cap
  * goes straight to the dead-letter on its next failure — no infinite
- * retry loop across restarts. The field is reset to "0" on the
+ * retry loop across restarts. The field is deleted on the
  * entry's first success.
+ *
+ * THE DEAD LETTER RETAINS NO PAYLOAD (D-043). The row is already committed,
+ * so keeping its bytes on Redis would put the system of record back on the
+ * bus. What a DL row carries instead is the composite key in `reason`, so an
+ * operator can trace it back to its `tf_updates` row by query. The reduction
+ * in forensic power is real and deliberate: a bad update's bytes are no
+ * longer reconstructible from the dead-letter.
  *
  * Resilience seams delivered on top (bus-consumer audit):
  *
@@ -58,8 +74,8 @@ use Psr\Log\NullLogger;
  *    pending re-read (batch `0`) remains the fallback reclaim for
  *    same-name orphans.
  *  - replayDeadLetter(): operator-triggered, synchronous re-delivery
- *    of dead-lettered entries back onto the main stream (same
- *    payload, re-routed through the live route table at consume time).
+ *    of dead-lettered entries back onto the main stream (re-notification
+ *    of a committed row, re-routed through the live route table).
  *
  * Every handled entry is acked before the batch ends, so a crash
  * mid-batch redelivers at most the un-acked tail.
@@ -79,21 +95,6 @@ final class IngestConsumer
 
     /** Dead-letter replay window per xrange pass (entries deleted as replayed). */
     private const DL_REPLAY_BATCH = 100;
-
-    /**
-     * The bus entry version that predates the `v` discriminator.
-     *
-     * A v1 entry is `{account_id, update, ts}` and carries no version field at
-     * all, so an absent `v` IS v1 — absence is the discriminator, not a missing
-     * value to reject.
-     */
-    private const ENTRY_V1 = 1;
-
-    /**
-     * The first entry version that names a committed row instead of carrying a
-     * payload, and therefore must never take the mirror seam.
-     */
-    private const ENTRY_V2 = 2;
 
     /**
      * Approximate bound on the dead-letter stream. A dead-letter is an
@@ -151,9 +152,21 @@ final class IngestConsumer
     /** Monotonic per-process instance counter; see defaultConsumerName(). */
     private static int $instanceCounter = 0;
 
+    /**
+     * @param  RedisConnectionContract  $redis  the updates stream's connection
+     *
+     * The five hooks below bind POSITIONALLY at every call site, so the dead
+     * `Teleclient $client` parameter that used to sit in slot two was dropped
+     * together with every call site, not before them. It had no remaining
+     * read: the bus-inversion refactor deleted the last one — the
+     * `UpdateIngestor::withinFrame(fn => $client->ingest(...))` second write of
+     * an update the producer had already committed, which the deletion of the
+     * payload made impossible to restore. Shifting the hooks without touching
+     * the call sites would have wired `onStored` onto the slot `onRouted` was
+     * given, and so on, so the two had to move as one change.
+     */
     public function __construct(
         private readonly RedisConnectionContract $redis,
-        private readonly Teleclient $client,
         ?callable $onStored = null,
         ?callable $onRouted = null,
         ?callable $mirrorIngester = null,
@@ -410,16 +423,24 @@ final class IngestConsumer
 
             foreach ($entries as $dlId => $fields) {
                 if (! $this->retryable($fields)) {
-                    continue; // poison stays on the DL for forensics
+                    continue; // nothing replayable; stays for forensics
                 }
 
-                $payload = $fields;
-                unset($payload['reason'], $payload['error']);
-
-                // Back onto the main stream: the consumer group re-routes
-                // the entry through the live route table (same route as the
-                // original failure, or the default ingest path).
-                $this->redis->xadd(StreamSchema::STREAM, '*', $payload, ['maxlen' => RedisStreamSink::DEFAULT_MAXLEN]);
+                // Re-published RE-SPECIFIED, never verbatim (step 6). Under v1
+                // this copied whatever shape arrived, which is how the dead
+                // letter and routed-target streams became mixed-version by
+                // construction; a v1 codec reading a v2 entry mis-parses it,
+                // and a v2 codec reading a v1 entry refuses it.
+                //
+                // identityOf() also MIGRATES a pre-migration row — see there —
+                // and drops the meta tags either way: they described the
+                // failure that put the entry HERE, not the entry.
+                $this->redis->xadd(
+                    StreamSchema::STREAM,
+                    '*',
+                    StreamSchema::fields($this->identityOf($fields)),
+                    ['maxlen' => RedisStreamSink::DEFAULT_MAXLEN],
+                );
 
                 $this->redis->xdel(StreamSchema::DL, [$dlId]);
                 $replayed++;
@@ -490,33 +511,76 @@ final class IngestConsumer
     private function handleEntry(string $entryId, array $fields, int &$forwarded, array $routes): bool
     {
         try {
-            $entry = StreamSchema::decode($fields['update'] ?? '');
-        } catch (JsonException|InvalidArgumentException) {
-            // Poison: preserve the payload verbatim for forensics,
-            // then ack so the group keeps moving.
-            $this->logger->warning('bus entry does not decode; dead-lettered verbatim', [
+            // THE ENTRY IS THE FIELD MAP. A v2 stream entry carries
+            // {v, account_id, seq, position, constructor, ts} as flat fields
+            // (D-039) — there is no inner `update` blob to unpack, because the
+            // payload is not on the bus and the row is the system of record.
+            $entry = StreamSchema::fromFields($fields);
+        } catch (InvalidArgumentException) {
+            // NOT a v2 entry. Step 3, and the whole reason the version
+            // discriminator exists: a rolling upgrade hands a pre-migration
+            // payload-carrying entry to a consumer that cannot read one, and
+            // the choices are mis-parse it (drop updates invisibly) or refuse
+            // it (loudly, recoverably).
+            //
+            // ONE last chance before the refusal, and only for a host that has
+            // explicitly bound the mirror seam: an entry a producer published
+            // BEFORE the migration is drained through the writer it was
+            // produced under, because draining is the recoverable direction
+            // and refusing is the lossy one (D-045.2). The SHIPPED daemon binds
+            // nothing here, so the stock path refuses — and the refusal is
+            // itself an entry, re-specified and payload-free, so the
+            // dead-letter stream is never mixed-version either.
+            if ($this->drainLegacy($fields)) {
+                $this->ack($entryId);
+
+                return true;
+            }
+
+            $this->logger->warning('bus entry is not a v'.StreamSchema::VERSION.' entry; dead-lettered without a payload', [
                 'entry' => $entryId,
+                'version' => StreamSchema::versionOf($fields),
             ]);
-            $this->deadLetter($fields);
+
+            $this->deadLetter($fields, 'refused-v'.StreamSchema::versionOf($fields));
             $this->ack($entryId);
 
             return true;
         }
 
         try {
-            // Matched against the pass-wide snapshot — no Redis round trip here.
-            $target = RouteTable::matchIn($routes, $entry['update']);
+            // Matched against the pass-wide snapshot — no Redis round trip
+            // here, and against the CONSTRUCTOR the entry publishes, which is
+            // the one thing matching has always read.
+            $target = RouteTable::matchConstructorIn($routes, $entry['constructor']);
 
             if ($target !== null) {
-                $this->redis->xadd($target, '*', $fields, ['maxlen' => RedisStreamSink::DEFAULT_MAXLEN]);
+                // Re-specified, not forwarded verbatim: the target stream is a
+                // bus stream, and a writer that copied whatever shape it was
+                // handed is what made the dead-letter and routed streams
+                // mixed-version by construction (step 6).
+                $this->redis->xadd(
+                    $target,
+                    '*',
+                    StreamSchema::fields($entry),
+                    ['maxlen' => RedisStreamSink::DEFAULT_MAXLEN],
+                );
 
                 if ($this->onRouted !== null) {
                     // The matched entry fans into the handler pipeline too —
-                    // one payload shape, one pipeline (friction I.1). The
-                    // hook returns a bool (HandlerSink::handle always true);
-                    // it is honoured only as a diagnostic, never as the
-                    // forward signal — the entry reached the target stream.
-                    $handled = ($this->onRouted)($entry['update'], (int) $entry['account_id']);
+                    // one shape, one pipeline (friction I.1). The hook returns
+                    // a bool (HandlerSink::handle always true); it is honoured
+                    // only as a diagnostic, never as the forward signal — the
+                    // entry reached the target stream.
+                    //
+                    // THE HOOK RECEIVES THE IDENTITY, NOT THE PAYLOAD. This
+                    // is the same minimal identity row the event path has
+                    // always handed the pipeline (`Update::fromMirror()`:
+                    // `['_'] => ctor` and nothing else), so the two intake
+                    // rows stay convergent — and a handler that needs payload
+                    // fields reads the committed row, which is what S2's
+                    // horizontal relations exist to make cheap.
+                    $handled = ($this->onRouted)(['_' => $entry['constructor']], $entry['account_id']);
 
                     if ($handled === false) {
                         $this->logger->warning('bus routed handler declined the entry after it was published', [
@@ -532,48 +596,22 @@ final class IngestConsumer
                 return true;
             }
 
-            if ($this->mirrorIngester !== null && self::entryVersion($fields) < self::ENTRY_V2) {
-                // The verbatim's daily loop: observe → relational DB
-                // (NF5 mirror) → Eloquent models. The ingester classifies
-                // and gates the UpdateStored event itself (cycles 10–12).
-                //
-                // V1 ENTRIES ONLY — see entryVersion(). An entry the migration
-                // has already versioned carries a row, and both writers
-                // converge on the same tables, so running the seam over it
-                // would write the same update twice.
-                ($this->mirrorIngester)($entry['update'], (int) $entry['account_id']);
-            } else {
-                // THE FRAME IDENTITY IS SCOPED HERE, and this is the only
-                // reason `handleEntry()` threads `$entryId` all the way down.
-                //
-                // A seq-less update (a bare `update*` ctor) has no delivering
-                // seq to key on, so `UpdateIngestor` derives one from the frame
-                // identity. That derivation is what makes `xautoclaim` SAFE:
-                // re-delivering an in-flight entry — which happens routinely,
-                // because the shipped default runs two consumers on one group
-                // and reclaims whatever a slow worker's PEL has been idle for —
-                // re-derives the SAME key and upserts. An earlier allocation
-                // scheme read `MAX(seq) + 1`, so the second delivery of one
-                // entry read MAX after the first delivery had committed, took
-                // the next value, and APPENDED a duplicate row.
-                //
-                // Scoped rather than passed because the seam below is the BC
-                // client face `Teleclient::ingest($update, $accountId)` — a
-                // published two-argument API. `withinFrame()` carries the
-                // identity for the duration of this one call instead of
-                // breaking that face, and restores the previous value in a
-                // `finally` so a throw cannot leak one entry's frame into the
-                // next entry's ingest.
-                $root = UpdateIngestor::withinFrame(
-                    $entryId,
-                    fn (): ?Model => $this->client->ingest($entry['update'], $entry['account_id']),
-                );
+            // THE DEFAULT PATH IS HYDRATION (step 4). The row was committed by
+            // the producer BEFORE this entry was published — that ordering is
+            // the whole invariant (D-039/D-040) — so the consumer's job is to
+            // resolve the key it names and hand the stored row on. Both ingest
+            // sites that used to live here are gone: one wrote a second,
+            // differently-shaped copy of an update the producer had already
+            // stored, the other was the fallback for a seam that no longer
+            // carries the bus path at all.
+            $root = $this->hydrate($entry);
 
-                // onStored mirrors UpdateStored: it fires only when the
-                // ingest actually stored a root (null = nothing storeable).
-                if ($this->onStored !== null && $root !== null) {
-                    ($this->onStored)($root, $entry['account_id']);
-                }
+            // onStored mirrors UpdateStored: it fires only when the entry
+            // names a stored row. A key that resolves to nothing raises
+            // inside hydrate() rather than handing on a null root, so there
+            // is no "row is gone" branch to silently pass here.
+            if ($this->onStored !== null) {
+                ($this->onStored)($root, $entry['account_id']);
             }
         } catch (\Throwable $e) {
             if (! $this->strike($entryId)) {
@@ -596,7 +634,7 @@ final class IngestConsumer
                 'entry' => $entryId,
                 'error' => $e->getMessage(),
             ]);
-            $this->deadLetter($fields, 'ingest-failed', $e->getMessage());
+            $this->deadLetter($fields, 'ingest-failed '.$this->keyLabelOf($fields), $e->getMessage());
             $this->clearStrike($entryId);
             $this->ack($entryId);
 
@@ -610,45 +648,96 @@ final class IngestConsumer
     }
 
     /**
-     * The bus entry version, read from the entry's own `v` field.
+     * Resolve the committed row an entry names, or raise.
      *
-     * ## WHY THE SEAM IS GATED RATHER THAN DELETED
+     * The composite key is `(account_id, seq, position)` — the real primary
+     * key of `tf_updates`, which has no surrogate id (D-039). A key that
+     * names no row is a genuine inconsistency and RAISES, so it walks the
+     * ordinary strike/dead-letter path: a `-1/-1` sentinel entry (a
+     * constructor that stored nothing, D-042) reaches the cap and is
+     * dead-lettered with its sentinel named, instead of being acknowledged as
+     * though a row had been found.
      *
-     * D-040 makes `UpdateIngestor` the daemon's truth writer and retires the
-     * mirror seam from the bus path. It does not delete the branch, and the
-     * reason is the entries already on the stream: a producer that ran before
-     * this change published v1 entries that are sitting in
-     * `tg:stream:updates` right now, and the seam is the writer whose
-     * behaviour those entries were produced under. Deleting the branch would
-     * re-home them on a writer they were never shaped for.
+     * Never null: the miss above is raised, not returned, so the caller has
+     * no null branch to forget.
      *
-     * Leaving it UNCONDITIONAL is the opposite failure and the more dangerous
-     * one, because it is silent. The mirror's `MirrorFactWriter` and
-     * `UpdateIngestor` converge on the same tables: run both over one entry
-     * and the same update is written twice, in two different shapes, with no
-     * error anywhere. So the branch is keyed on the entry's own version, and
-     * a v2 entry — the first version that names a committed row rather than
-     * carrying a payload — is refused the seam outright.
-     *
-     * ABSENCE IS THE DISCRIMINATOR. A v1 entry is `{account_id, update, ts}`
-     * and carries no `v` field at all, so an unmarked entry is v1 — that is
-     * what makes the entries a pre-migration producer already published
-     * drainable rather than dead. An unrecognisable marker is read as v1 for
-     * the same reason: an entry this consumer cannot positively identify as
-     * post-migration must not be handed to a v1-only writer, and the
-     * recoverable direction here is the one that commits a row.
-     *
-     * @param  array<string, string>  $fields  the raw stream entry field map
+     * @param  array{v: int, account_id: int, seq: int, position: int, constructor: string, ts: int}  $entry
      */
-    private static function entryVersion(array $fields): int
+    private function hydrate(array $entry): Model
     {
-        $raw = $fields['v'] ?? null;
+        $stored = TfUpdate::forAccount($entry['account_id'])
+            ->where('seq', $entry['seq'])
+            ->where('position', $entry['position'])
+            ->first();
 
-        if ($raw === null || ! ctype_digit($raw)) {
-            return self::ENTRY_V1;
+        if ($stored === null) {
+            throw new RuntimeException(sprintf(
+                'bus entry names no committed tf_updates row (%s) for constructor "%s"',
+                StreamSchema::keyLabel($entry),
+                $entry['constructor'],
+            ));
         }
 
-        return (int) $raw;
+        return $stored;
+    }
+
+    /**
+     * The composite key of a raw field map, for the dead-letter `reason`.
+     *
+     * Falls back to the raw fields when the map is not a v2 entry at all —
+     * a refused v1 entry still has to be traceable, and its numbers are read
+     * as best they can be rather than invented.
+     *
+     * @param  array<string, string>  $fields
+     */
+    private function keyLabelOf(array $fields): string
+    {
+        return StreamSchema::keyLabel($fields);
+    }
+
+    /**
+     * Drain ONE pre-migration entry through the mirror seam, if a host bound
+     * one. False whenever there is no seam to drain with.
+     *
+     * Scoped deliberately narrow, because it is the last thing standing
+     * between a half-migrated fleet and a silent loss:
+     *
+     *  - it runs ONLY for an entry the v2 codec refused, never for one the
+     *    codec read, so it can never double-write a v2 entry's row; and
+     *  - it runs ONLY when a host bound the seam, which the shipped daemon
+     *    does not — so on the stock path this is dead code that costs one
+     *    null check, and the entry is refused loudly instead.
+     *
+     * A throw from the seam is swallowed HERE and reported as "not drained",
+     * so the caller takes the refusal path. It is never allowed to abort the
+     * batch.
+     *
+     * @param  array<string, string>  $fields
+     */
+    private function drainLegacy(array $fields): bool
+    {
+        if ($this->mirrorIngester === null) {
+            return false;
+        }
+
+        try {
+            $legacy = StreamSchema::decodeLegacy($fields['update'] ?? '');
+
+            ($this->mirrorIngester)($legacy['update'], (int) $legacy['account_id']);
+
+            return true;
+        } catch (\Throwable) {
+            // Every failure lands here, decode failures included: there is no
+            // payload to hand the seam, so there is nothing to drain and the
+            // entry is refused. Listing JsonException/InvalidArgumentException
+            // alongside \Throwable named two branches the union already
+            // covers, so they could never be reached on their own.
+            $this->logger->warning('a pre-migration bus entry could not be drained through the mirror seam', [
+                'version' => StreamSchema::versionOf($fields),
+            ]);
+
+            return false;
+        }
     }
 
     /**
@@ -687,16 +776,39 @@ final class IngestConsumer
     }
 
     /**
-     * A DL entry is retryable when its payload decodes to a canonical bus
-     * entry. True poison (undecodable update) cannot ever be processed, so
-     * replay leaves it on the dead-letter stream for forensics.
+     * A DL entry is replayable when there is SOMETHING to replay: a v2 entry
+     * this build reads, or a legacy pre-migration entry that still carries the
+     * payload the old consumer preserved.
+     *
+     * Under D-043 a v2 DL entry retains NO payload, so `retryable()` is a
+     * SHAPE check and nothing more: it used to decode a payload to decide
+     * whether the original update could be re-ingested, and the bytes it
+     * tested are deliberately no longer kept. What replay can now re-do is the
+     * notification — re-route the entry and re-fan it into the handler
+     * pipeline — and the row it names is already committed, which is the
+     * entire point of the inversion.
+     *
+     * An entry with NEITHER a readable identity NOR a decodable legacy
+     * payload stays on the DL: there is nothing to notify anyone with.
      *
      * @param  array<string, string>  $fields
      */
     private function retryable(array $fields): bool
     {
+        if (StreamSchema::versionOf($fields) === StreamSchema::VERSION) {
+            try {
+                StreamSchema::fromFields($fields);
+
+                return true;
+            } catch (InvalidArgumentException) {
+                return false;
+            }
+        }
+
+        // A pre-migration DL row: the old consumer preserved the payload for
+        // forensics, so it carries one and it can still be read.
         try {
-            StreamSchema::decode($fields['update'] ?? '');
+            StreamSchema::decodeLegacy($fields['update'] ?? '');
 
             return true;
         } catch (JsonException|InvalidArgumentException) {
@@ -705,8 +817,22 @@ final class IngestConsumer
     }
 
     /**
-     * Post an entry to the dead-letter stream: the original fields
-     * verbatim, optionally tagged with a reason and error message.
+     * Post an entry to the dead-letter stream, RE-SPECIFIED as a v2 entry and
+     * carrying NO payload (D-043).
+     *
+     * This used to copy the original fields verbatim, which under v1 preserved
+     * the update bytes for forensics. Under v2 there is nothing to preserve:
+     * the row is committed, so keeping its bytes on Redis would put the
+     * system of record back on the bus — the exact inversion this slice
+     * removes.
+     *
+     * THE COST, STATED PLAINLY: an operator investigating a bad update can no
+     * longer reconstruct its bytes from the dead-letter. What they get instead
+     * is `reason` naming the composite key, so the DL row is traceable to its
+     * `tf_updates` row by query.
+     *
+     * A refused pre-v2 entry carries no identity either, so it is published
+     * as the bare v2 shell naming what it could read — never as a payload.
      *
      * @param  array<string, string>  $fields
      */
@@ -717,7 +843,69 @@ final class IngestConsumer
             'error' => $error,
         ], static fn (string $value): bool => $value !== '');
 
-        $this->redis->xadd(StreamSchema::DL, '*', $fields + $tag, ['maxlen' => self::DL_MAXLEN]);
+        $this->redis->xadd(
+            StreamSchema::DL,
+            '*',
+            StreamSchema::fields($this->identityOf($fields)) + $tag,
+            ['maxlen' => self::DL_MAXLEN],
+        );
+    }
+
+    /**
+     * The identity half of a raw field map, as a canonical v2 entry.
+     *
+     * THE ONE PLACE a malformed or legacy entry becomes a well-formed one, so
+     * no writer on the bus can emit a shape the codec refuses.
+     *
+     * A v2 entry passes straight through — minus any extra keys, which is how
+     * a dead-letter's `reason`/`error` tags are dropped on the way back.
+     *
+     * A PRE-MIGRATION entry is MIGRATED, not discarded: the old consumer
+     * preserved the payload on the dead-letter stream, and that row is a real
+     * operator artifact. Its `account_id`, `ts` and constructor are read out of
+     * the payload it still carries, and published as a v2 identity carrying the
+     * `-1/-1` sentinels. The constructor is extracted rather than dropped
+     * because routing reads it: migrating a legacy dead-letter row while
+     * discarding its constructor would turn a routable update into an
+     * unroutable one — the silent loss D-042 exists to prevent, arriving
+     * through the migration instead of through the publish.
+     *
+     * The payload itself is NOT carried across, under any path.
+     *
+     * @param  array<string, string>  $fields
+     * @return array<string, mixed>
+     */
+    private function identityOf(array $fields): array
+    {
+        try {
+            return StreamSchema::fromFields($fields);
+        } catch (InvalidArgumentException) {
+            // Not a v2 entry.
+        }
+
+        $accountId = (int) ($fields['account_id'] ?? 0);
+        $ts = (int) ($fields['ts'] ?? 0);
+        $constructor = '';
+
+        try {
+            $legacy = StreamSchema::decodeLegacy($fields['update'] ?? '');
+            $accountId = $legacy['account_id'];
+            $ts = $legacy['ts'];
+            $constructor = (string) ($legacy['update']['_'] ?? '');
+        } catch (JsonException|InvalidArgumentException) {
+            // No readable legacy payload: the sentinels and an empty
+            // constructor are the honest answer, and a `*` catch-all route
+            // still matches it.
+        }
+
+        return [
+            'v' => StreamSchema::VERSION,
+            'account_id' => $accountId,
+            'seq' => StreamSchema::NO_ROW_SEQ,
+            'position' => StreamSchema::NO_ROW_POSITION,
+            'constructor' => $constructor,
+            'ts' => $ts,
+        ];
     }
 
     private function ack(string $entryId): void

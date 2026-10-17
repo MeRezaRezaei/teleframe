@@ -543,11 +543,38 @@ $checks = [
 
     // Bus
     'Bus\StreamSchema loads' => static fn (): bool => class_exists(StreamSchema::class),
+    // The v2 entry NAMES a committed tf_updates row; it does not carry the
+    // update (D-039). The round-trip is over the committed key, and the
+    // constructor is on the wire because routing reads it (D-042).
     'Bus\StreamSchema encode/decode round-trip' => static function (): bool {
-        $entry = ['account_id' => 42, 'update' => ['_' => 'updateNewMessage', 'seq' => 7], 'ts' => 1720000000];
+        $entry = [
+            'v' => StreamSchema::VERSION,
+            'account_id' => 42,
+            'seq' => 7,
+            'position' => 3,
+            'constructor' => 'updateNewMessage',
+            'ts' => 1720000000,
+        ];
 
         return StreamSchema::decode(StreamSchema::encode($entry)) === $entry;
     },
+    'Bus\StreamSchema refuses a payload-carrying entry' => static function (): bool {
+        try {
+            StreamSchema::encode(['account_id' => 42, 'update' => ['_' => 'updateNewMessage'], 'ts' => 1720000000]);
+        } catch (InvalidArgumentException) {
+            return true;
+        }
+
+        return false;
+    },
+    'Bus\StreamSchema reads a v2 entry off the wire field map' => static fn (): bool => StreamSchema::fromFields([
+        'v' => '2',
+        'account_id' => '42',
+        'seq' => '7',
+        'position' => '3',
+        'constructor' => 'updateNewMessage',
+        'ts' => '1720000000',
+    ])['seq'] === 7,
 
     // Supervisor (Cycle 20): the package-owned process supervisor and its ops
     // read-model must construct with NO container booted and NO process spawned.

@@ -54,7 +54,7 @@ final class RouteTable
      * This performs a full all() read of the hash. Callers on a hot
      * path should read the snapshot once and use matchIn() instead.
      *
-     * @param array<string, mixed> $update
+     * @param  array<string, mixed>  $update
      */
     public function match(array $update): ?string
     {
@@ -75,8 +75,30 @@ final class RouteTable
      */
     public static function matchIn(array $routes, array $update): ?string
     {
-        $constructor = (string) ($update['_'] ?? '');
+        return self::matchConstructorIn($routes, (string) ($update['_'] ?? ''));
+    }
 
+    /**
+     * Match a bare CONSTRUCTOR name against an already-read route snapshot.
+     *
+     * ## WHY THE NAME, AND NOT THE PAYLOAD, IS THE MATCHING INPUT NOW
+     *
+     * A v2 bus entry carries no payload (D-039): the row is the system of
+     * record and the entry names it. Routing still has to work, because
+     * `RouteTable::matchIn()` has always read exactly one thing — the update's
+     * constructor — and that string is published in the entry for precisely
+     * this reason (D-042). So the entry arrives already holding the only
+     * value matching needs, and the entry reader passes it here directly
+     * instead of rebuilding a one-key array to carry it.
+     *
+     * matchIn() keeps its payload-array face for a caller that still HAS a
+     * payload, and both land on this one implementation, so the two cannot
+     * disagree about what a route matches.
+     *
+     * @param  array<string, string>  $routes  A snapshot from all().
+     */
+    public static function matchConstructorIn(array $routes, string $constructor): ?string
+    {
         foreach ($routes as $pattern => $target) {
             $prefix = str_ends_with($pattern, '*') ? substr($pattern, 0, -1) : $pattern;
 

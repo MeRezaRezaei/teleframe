@@ -316,7 +316,7 @@ final class BusProductionDrainTest extends TestbenchTestCase
         $consumer->ensureGroup();
 
         $k = 25; // more than one BATCH (10), so several cycles run
-        $seeded = $this->seedEntries($k);
+        $seeded = $this->seedEntries($k, legacy: true);
 
         self::assertCount($k, $seeded, 'precondition: the stream is loaded past a single batch');
 
@@ -356,7 +356,7 @@ final class BusProductionDrainTest extends TestbenchTestCase
         $consumer->ensureGroup();
 
         $k = 25;
-        $seeded = $this->seedEntries($k);
+        $seeded = $this->seedEntries($k, legacy: true);
         $drained = 0;
         for ($cycle = 0; $cycle < 5 && $drained < $k; $cycle++) {
             $drained += $consumer->consumeOnce()['processed'];
@@ -535,7 +535,7 @@ final class BusProductionDrainTest extends TestbenchTestCase
         $peak = 0;
         $consumed = 0;
         for ($cycle = 0; $cycle < 12; $cycle++) {
-            $this->seedEntries(9);
+            $this->seedEntries(9, legacy: true);
             $consumed += $consumer->consumeOnce()['processed'];
             $peak = max($peak, $this->redis->llen(StreamSchema::STRIKES_KEY));
         }
@@ -617,7 +617,6 @@ final class BusProductionDrainTest extends TestbenchTestCase
 
         return new IngestConsumer(
             $this->redis,
-            $this->app->make(Teleclient::class),
             null,
             null,
             static function (array $update, int $accountId) use ($stored): void {
@@ -633,26 +632,49 @@ final class BusProductionDrainTest extends TestbenchTestCase
      */
     private function consumer(): IngestConsumer
     {
-        return new IngestConsumer($this->redis, $this->app->make(Teleclient::class));
+        return new IngestConsumer($this->redis);
     }
 
     /**
+     * @param  bool  $legacy  seed the PRE-MIGRATION payload-carrying shape
+     *                        instead of a v2 committed-key entry.
      * @return list<string> the seeded stream entry ids
      */
-    private function seedEntries(int $count): array
+    private function seedEntries(int $count, bool $legacy = false): array
     {
         $ids = [];
 
         for ($i = 0; $i < $count; $i++) {
-            $ids[] = $this->redis->xadd(StreamSchema::STREAM, '*', [
-                'account_id' => '42',
-                'update' => StreamSchema::encode([
+            $fields = $legacy
+                // Built with json_encode, NOT StreamSchema::encode() — which is
+                // the point, not a workaround: the v2 encoder REFUSES an entry
+                // carrying `update`, so it cannot be the tool that manufactures
+                // one. This is the pre-migration shape a producer running before
+                // the S1 inversion published, and it is what `successfulConsumer()`
+                // exists to drain: see its docblock.
+                ? [
+                    'account_id' => '42',
+                    'update' => json_encode([
+                        'account_id' => 42,
+                        'update' => ['_' => 'updateNewMessage', 'i' => $i],
+                        'ts' => time(),
+                    ], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE),
+                    'ts' => (string) time(),
+                ]
+                // The v2 shape: the entry NAMES a committed row and carries no
+                // update (D-039). `constructor` is published because routing
+                // reads it (D-042), which is what lets a routed drain succeed
+                // with no database round-trip at all.
+                : StreamSchema::fields([
+                    'v' => StreamSchema::VERSION,
                     'account_id' => 42,
-                    'update' => ['_' => 'updateNewMessage', 'i' => $i],
+                    'seq' => StreamSchema::NO_ROW_SEQ,
+                    'position' => StreamSchema::NO_ROW_POSITION,
+                    'constructor' => 'updateNewMessage',
                     'ts' => time(),
-                ]),
-                'ts' => (string) time(),
-            ]);
+                ]);
+
+            $ids[] = $this->redis->xadd(StreamSchema::STREAM, '*', $fields);
         }
 
         return $ids;

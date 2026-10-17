@@ -214,13 +214,17 @@ final class UpdateIngestor
 
     /**
      * Namespace tag for an identity derived from a PAYLOAD rather than from a
-     * Redis frame id, so the two identity spaces are disjoint BEFORE the hash.
+     * producer frame (D-041), so the two identity spaces are disjoint BEFORE
+     * the hash.
      *
-     * A Redis stream entry id is `<ms>-<seq>`, so this prefix can never begin a
-     * real one. Without it, a content identity and a frame identity would be two
-     * bare strings differing only in their bytes, and the frameKey() probe —
-     * which exists to separate two identities that hashed alike — would be the
-     * only thing standing between them. See contentIdentity().
+     * A producer frame is `producer:<accountId>:<fromPts>:<ordinal>` — colons
+     * where a Redis stream entry id has its `<ms>-<seq>` hyphen, and no
+     * derivation builds one that starts with this prefix. So the prefix ALONE
+     * decides which of the two spaces a string came from. Without it, a content
+     * identity and a frame identity would be two bare strings differing only in
+     * their bytes, and the frameKey() probe — which exists to separate two
+     * identities that hashed alike — would be the only thing standing between
+     * them. See contentIdentity().
      */
     private const CONTENT_IDENTITY_PREFIX = 'payload:';
 
@@ -353,17 +357,33 @@ final class UpdateIngestor
      * The frame identity in scope for the ingest happening right now, or null.
      *
      * WHY THIS IS AMBIENT RATHER THAN A CONSTRUCTOR OR A THIRD REQUIRED ARG.
-     * `IngestConsumer` already holds the entry's Redis stream id
-     * (`foreach ($batch as $entryId => $fields)` →
-     * `handleEntrySafely(string $entryId, …)` → `handleEntry(string $entryId,
-     * …)`), but the seam it hands the payload to is the BC client face —
-     * `Teleclient::ingest($update, $accountId)` — which is a public API frozen
-     * at two arguments, and `Teleframe::ingest()` above it. Threading a third
+     * The seam an identity has to reach through is the BC client face —
+     * `Teleclient::ingest($update, $accountId)` — a public API frozen at two
+     * arguments, and `Teleframe::ingest()` above it. Threading a third
      * argument through both would be a breaking change to two published faces
      * to serve one caller. So the identity is carried as a SCOPED value for the
      * duration of one ingest instead: `withinFrame()` sets it, restores the
      * previous value in a `finally`, and `ingest()` reads it only when the
      * caller passed no explicit frame of its own.
+     *
+     * THE CALLER THIS WAS BUILT FOR IS GONE — read the rest of this as history,
+     * not as a live path. It was justified by exactly one: pre-inversion
+     * `IngestConsumer` DID hold the entry's Redis stream id
+     * (`foreach ($batch as $entryId => $fields)` →
+     * `handleEntrySafely(string $entryId, …)` → `handleEntry(string $entryId,
+     * …)`) and wrapped its `ingest()` write in this scope. That write is gone
+     * and is not coming back. This side no longer ingests at all: the producer
+     * commits the row FIRST and the entry then NAMES it with
+     * `(account_id, seq, position)` (D-039/D-040), so an entry id does not
+     * exist at the moment the key that entry will name is derived — and
+     * nothing here reads a frame back out of the entry, because `hydrate()`
+     * resolves the committed row by key instead. The frame is producer-minted
+     * now — `producer:<accountId>:<fromPts>:<ordinal>` (D-041), threaded by
+     * `CommittedRowSink::handleCommitted()` as `ingest()`'s EXPLICIT third
+     * argument, which is the preferred form anyway (last paragraph below).
+     *
+     * So the scope is kept for BC on those two frozen faces, not because a bus
+     * path needs it: nothing in `src/` invokes `withinFrame()` any more.
      *
      * Safe because PHP ingest is synchronous and single-threaded: the value is
      * set immediately before the work and cleared immediately after, so no two
@@ -528,12 +548,26 @@ final class UpdateIngestor
      *
      * A seq-less update (a bare `update*` ctor with no container naming a
      * delivering seq) has no natural key, so one has to be supplied. Supply it
-     * as the Redis stream entry id the payload arrived under: the fact key is
-     * then derived from it, which is what makes a re-delivery an UPSERT rather
-     * than a duplicate row. `IngestConsumer` supplies it automatically for
-     * every bus entry; `withinFrame()` is how it does so without changing the
-     * published two-argument `Teleclient::ingest()` / `Teleframe::ingest()`
-     * faces.
+     * as the PRODUCER FRAME the update was minted under: the fact key is then
+     * derived from it, which is what makes a re-delivery an UPSERT rather than
+     * a duplicate row.
+     *
+     * NOT the Redis stream entry id the payload arrived under, which is what
+     * this said before the bus inversion and cannot be true now.
+     * `UpdatePollerService::mintProducerFrame()` mints
+     * `producer:<accountId>:<fromPts>:<ordinal>` (D-041) and
+     * `CommittedRowSink::handleCommitted()` threads it in as this argument. The
+     * entry is published AFTER this commit and carries the committed row key
+     * `(account_id, seq, position)` (D-039/D-040), so the entry id does not
+     * exist yet at the moment the key that entry will name is derived — and no
+     * consumer reads the frame back out of the entry, because the entry NAMES
+     * the row.
+     *
+     * `withinFrame()` still sets this same ambient scope and stays public API —
+     * it is what lets a caller holding an identity reach this method without a
+     * third argument on the published two-argument `Teleclient::ingest()` /
+     * `Teleframe::ingest()` faces — but no `src/` bus path calls it any more:
+     * its last production caller was the pre-inversion `IngestConsumer` write.
      *
      * WITHOUT one this is a DIRECT ingest — a host calling the public API, or a
      * backfill page — and the seq-less form then derives its key from the
@@ -659,9 +693,13 @@ final class UpdateIngestor
      * is the property that actually matters for idempotency.
      *
      * Note this passes an explicit identity, so it takes precedence over any
-     * ambient `withinFrame()` scope — correct, because nothing calls this from
-     * inside a bus frame today, and if it ever did, the response's own identity
-     * is the more specific of the two.
+     * ambient `withinFrame()` scope — and that precedence is real behaviour,
+     * not a formality, on both sides: `ingest()` reads `$frameId ?? self::$frame`.
+     * No `src/` caller opens such a scope at all now (the `IngestConsumer`
+     * ingest that did was deleted by the bus inversion), so today this rule is
+     * stated here rather than exercised by a caller; if a scope is ever opened
+     * around this call, the response's own identity is the more specific of the
+     * two and still wins.
      *
      * @param  array<string, mixed>  $params
      * @param  array<string, mixed>  $response
@@ -1051,7 +1089,8 @@ final class UpdateIngestor
      *     identity  = "payload:" . sha256(canonical)
      *
      * …and that string is then handed to `frameKey()`, which hashes it into the
-     * negative 45-bit key space alongside a real Redis entry id. Deriving the
+     * negative 45-bit key space alongside a real producer frame (D-041 —
+     * `producer:<accountId>:<fromPts>:<ordinal>`). Deriving the
      * identity here and the KEY there is deliberate: `frameKey()` is the single
      * expression of the key space, and a payload identity and a frame identity
      * are indistinguishable once inside it — same range, same probe, same
@@ -1060,9 +1099,10 @@ final class UpdateIngestor
      *
      * THE `payload:` PREFIX is what keeps the two identity spaces apart BEFORE
      * the hash, rather than relying on the probe to separate two strings that
-     * happen to differ. A Redis entry id is `<ms>-<n>` and cannot collide with a
-     * `payload:`-prefixed string, so no content identity can ever be mistaken
-     * for — or probe against — a frame identity.
+     * happen to differ. A producer frame is colon-delimited
+     * (`producer:<accountId>:<fromPts>:<ordinal>`, D-041) and cannot collide
+     * with a `payload:`-prefixed string, so no content identity can ever be
+     * mistaken for — or probe against — a frame identity.
      *
      * ## THE RESIDUAL, STATED PLAINLY
      *
@@ -1077,12 +1117,18 @@ final class UpdateIngestor
      *
      * It is also NOT reachable on the bus, which is the only producer that can
      * re-deliver and the only one where two identical payloads are genuinely two
-     * facts: `IngestConsumer` supplies the Redis entry id for every entry, so
-     * those two rows stay two rows — see
+     * facts: the producer mints a frame for every update it commits
+     * (`producer:<accountId>:<fromPts>:<ordinal>`, D-041, handed in by
+     * `CommittedRowSink::handleCommitted()`), so those two rows stay two rows —
+     * see
      * `tests/Ingest/SeqLessFrameKeyedUpdateTest::test_two_bus_entries_carrying_the_same_payload_are_two_rows`,
-     * which asserts exactly that and must keep passing. What collapses here is
-     * only the case where a caller hands the SAME bytes to the mirror twice with
-     * no identity attached, and there the one row is the right answer anyway.
+     * which asserts exactly that, IS the gate against a dropped frame, and must
+     * keep passing. That test publishes through `handleCommitted()` with a
+     * minted frame; the frameless `handle()` face commits nothing and publishes
+     * the `-1/-1` sentinels, which the consumer refuses (D-042). What collapses
+     * here is only the case where a caller hands the SAME bytes to the mirror
+     * twice with no identity attached, and there the one row is the right
+     * answer anyway.
      *
      * @param  array<string, mixed>  $payload
      */
@@ -1165,9 +1211,13 @@ final class UpdateIngestor
      * namespaced so they are disjoint before hashing (see CONTENT_IDENTITY_PREFIX
      * / RESPONSE_IDENTITY_PREFIX):
      *
-     *  - a Redis stream entry id — the bus, via withinFrame(). The best
-     *    identity available and the one that keeps two byte-identical payloads
-     *    as two rows.
+     *  - a producer frame — `producer:<accountId>:<fromPts>:<ordinal>` (D-041),
+     *    handed to `ingest()` as an argument by
+     *    `CommittedRowSink::handleCommitted()`, or set ambiently by
+     *    `withinFrame()`. The best identity available, and the one that keeps
+     *    two byte-identical payloads as two rows. NOT a Redis stream entry id:
+     *    the row is committed before the entry naming it is published
+     *    (D-039/D-040), so no entry id exists to derive from.
      *  - `payload:<sha256>` — the payload's own content, when the caller
      *    supplied nothing (see contentIdentity()).
      *  - `response:<method>:<sha256>` — a method and its reply body, from
@@ -1217,11 +1267,13 @@ final class UpdateIngestor
      * insert() that raised on a duplicate are all deleted with it, rather than
      * left behind as a "kept for safety" helper nothing calls.
      *
-     * WHY THE ORDER OF (account, frame) MATTERS. The account leads, so two
-     * accounts carrying the SAME Redis entry id — which happens the moment two
-     * streams, or two consumers with distinct group names, ingest the same
-     * payload — derive different keys. `account_id` is already half the primary
-     * key, so the derivation only has to keep the other half distinct.
+     * WHY THE ORDER OF (account, frame) MATTERS. The account leads, so the SAME
+     * frame string committed under two accounts derives two different keys,
+     * which is the whole of what stops a frame that repeats across tenants from
+     * folding two tenants' updates onto one row — see
+     * `SeqLessFrameKeyedUpdateTest::test_the_same_frame_id_under_two_accounts_is_two_rows`.
+     * `account_id` is already half the primary key, so the derivation only has
+     * to keep the other half distinct.
      *
      *
      * THE KEY COLLISION POLICY, and it is NOT "overwrite and hope it is rare".
@@ -1320,8 +1372,10 @@ final class UpdateIngestor
      * untouched. $position is the member's slot within that seq, and is
      * ignored for the seq-less form, which derives its own.
      *
-     * $frameId is the Redis stream entry id the payload arrived under (see
-     * withinFrame()). With one, the seq-less key is derived from it and is
+     * $frameId is the producer frame this update was minted under —
+     * `producer:<accountId>:<fromPts>:<ordinal>` (D-041), handed in by
+     * `CommittedRowSink::handleCommitted()`, or set ambiently by
+     * `withinFrame()`. With one, the seq-less key is derived from it and is
      * therefore stable across re-delivery. Without one, the key is derived from
      * the payload's own content (see contentIdentity()) — which is equally
      * stable across a re-ingest, and no longer the constant `(0, 0)` that let
@@ -1355,13 +1409,14 @@ final class UpdateIngestor
         ?string $frameId = null,
     ): Model {
         if ($seq === null) {
-            // THE FRAME IDENTITY, OR THE PAYLOAD'S OWN. A supplied frame (the
-            // Redis stream entry id, via withinFrame()) is the better identity
-            // and always wins. With none, the key is derived from the payload's
-            // own content rather than falling back to the constant `(0, 0)`,
-            // which is where the original data-loss defect lived: two DIFFERENT
-            // frameless updates of one account shared that one key, and the
-            // arriving one purged the other's ~14 child tables.
+            // THE FRAME IDENTITY, OR THE PAYLOAD'S OWN. A supplied producer
+            // frame (D-041, via CommittedRowSink::handleCommitted()) is the
+            // better identity and always wins. With none, the key is derived
+            // from the payload's own content rather than falling back to the
+            // constant `(0, 0)`, which is where the original data-loss defect
+            // lived: two DIFFERENT frameless updates of one account shared that
+            // one key, and the arriving one purged the other's ~14 child
+            // tables.
             //
             // BOTH identities go through frameKey(), so one place still
             // expresses the whole key space — the same 45-bit negative range

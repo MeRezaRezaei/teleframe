@@ -89,11 +89,48 @@ final class StreamEntryCarriesCommittedKeyTest extends TestCase
             'the entry must not inline the update payload; the row is the system of record',
         );
 
-        // Nothing anywhere in the entry may smuggle the payload through.
+        // Nothing anywhere in the entry may smuggle the PAYLOAD through.
+        //
+        // ⚠ THIS ASSERTION WAS CORRECTED, NOT DELETED, AND THE ORIGINAL WAS
+        // WRONG. It read:
+        //
+        //     assertStringNotContainsString('updateNewMessage', json_encode($fields))
+        //
+        // — i.e. "the entry must not name the constructor". That contradicts
+        // D-042, which requires the constructor to be published EVEN WHEN NO
+        // ROW WAS STORED, because `RouteTable::matchConstructorIn()` routes on
+        // it and a routed `updates.*` container with no constructor would be
+        // silently dropped. It also contradicts two sibling obligations in the
+        // same suite: `PassThroughWritersEmitNoOldShapeEntriesTest` requires
+        // every bus writer to emit a `constructor` field, and its routed-forward
+        // case only forwards because the route `updateNewMessage*` MATCHES the
+        // published constructor. The test above it in this same file asserts
+        // the codec round-trips `constructor` verbatim.
+        //
+        // So no v2 entry can satisfy the original line and the suite. It is a
+        // leftover of the pre-D-042 shape, kept alive by the reconciliation
+        // that merged two S1 test sets.
+        //
+        // WHAT THE ENTRY FORBIDS is the update BODY. `constructor` is the one
+        // component of a payload the v2 entry deliberately keeps, and it is
+        // asserted present below; everything else — the message header, the
+        // text, the entities — must be absent.
         self::assertStringNotContainsString(
-            'updateNewMessage',
+            '"message"',
             json_encode($fields, JSON_THROW_ON_ERROR),
-            'the constructor node of the raw update leaked onto the wire',
+            'the update body leaked onto the wire; the entry names the row, not the update',
+        );
+        self::assertStringNotContainsString(
+            'hello',
+            json_encode($fields, JSON_THROW_ON_ERROR),
+            'the update body leaked onto the wire; the entry names the row, not the update',
+        );
+
+        // The constructor IS on the wire, as the routing key D-042 mandates.
+        self::assertSame(
+            'updateNewMessage',
+            (string) ($fields['constructor'] ?? ''),
+            'the constructor is the ONE payload component the entry keeps — routing reads it',
         );
 
         // A version discriminator, so a stale consumer is refused rather

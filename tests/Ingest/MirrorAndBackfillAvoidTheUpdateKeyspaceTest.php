@@ -315,8 +315,8 @@ final class MirrorAndBackfillAvoidTheUpdateKeyspaceTest extends IngestTestCase
     }
 
     /**
-     * THE INVERTED ASSERTION — D-040: the daemon's bus path is now the
-     * direct path, and it COMMITS the row.
+     * THE INVERTED ASSERTION — D-041: the daemon's bus path COMMITS THE ROW,
+     * and it does so on the PRODUCER side, before the entry exists.
      *
      * Every other assertion in this file counts what is NOT there. This one
      * counts what IS: a daemon-published seq-less `update*` produces EXACTLY
@@ -329,23 +329,50 @@ final class MirrorAndBackfillAvoidTheUpdateKeyspaceTest extends IngestTestCase
      * — which is what happens if the mirror seam and `UpdateIngestor` both
      * reach the same tables, because both converge on the same keyspace.
      *
-     * The producer is the real `RedisStreamSink` and the consumer is built
-     * with the EXACT argument list `DaemonCommand::buildBusDrain()` now
-     * passes (mirror ingester `null`). It is not a hand-picked consumer: this
-     * is the shape the daemon ships, and the wiring itself is pinned in
+     * ⚠ WHICH SIDE WRITES MOVED, AND THE COUNT NOW MEASURES SOMETHING ELSE.
+     *
+     * This test used to prove the property by having the SINK publish with no
+     * committer (asserting 0 rows as a precondition) and then the CONSUMER
+     * commit the row on the UpdateIngestor branch. Under S1 that arrangement
+     * is dead: the consumer no longer writes, it resolves a key the producer
+     * published, and an entry naming no row is refused rather than ingested —
+     * so "sink commits nothing, consumer commits one" became "sink commits
+     * nothing, consumer refuses", and the count this file exists to pin could
+     * no longer be produced at all.
+     *
+     * The property is therefore asserted on the PRODUCTION producer call,
+     * `RedisStreamSink::handleCommitted()` — the same method
+     * `UpdatePollerService::processUpdate()` drives — which commits through
+     * `UpdateIngestor` and only then publishes. The count still has to be
+     * exactly one, but it now carries a second, stronger obligation: the
+     * consumer pass must NOT add a row. Under the old arrangement the same
+     * number proved "the consumer wrote"; here it proves "the producer wrote
+     * and the consumer wrote nothing", which is the inversion itself.
+     *
+     * The consumer is built with the EXACT argument list
+     * `DaemonCommand::buildBusDrain()` now passes (mirror ingester `null`).
+     * It is not a hand-picked consumer: this is the shape the daemon ships,
+     * and the wiring itself is pinned in
      * `tests/Bus/BusProductionDrainTest::test_the_daemons_bus_drain_carries_no_mirror_ingester`.
      */
     public function test_a_daemon_published_seq_less_update_writes_exactly_one_update_row(): void
     {
         $redis = new ArrayRedis;
 
-        // Published exactly as the daemon's sink publishes it.
-        (new RedisStreamSink($redis, self::ACCOUNT))->handle($this->update(8001), (string) self::ACCOUNT);
+        // Published exactly as the daemon's producer publishes it: commit
+        // through UpdateIngestor FIRST, then append the entry naming the key.
+        $sink = new RedisStreamSink($redis, self::ACCOUNT);
+        $sink->handleCommitted($this->update(8001), (string) self::ACCOUNT, new UpdateIngestor, null);
 
         self::assertSame(
-            0,
+            1,
             DB::table('tf_updates')->where('account_id', self::ACCOUNT)->count(),
-            'precondition: publishing onto the bus commits nothing by itself',
+            'D-041: the row is committed BEFORE the entry is published — the producer is the writer',
+        );
+        self::assertCount(
+            1,
+            $redis->streamEntries(StreamSchema::STREAM),
+            'and exactly one entry names it',
         );
 
         $consumer = $this->daemonBusConsumer($redis);
@@ -353,13 +380,14 @@ final class MirrorAndBackfillAvoidTheUpdateKeyspaceTest extends IngestTestCase
 
         $result = $consumer->consumeOnce();
 
-        self::assertSame(1, $result['processed'], 'the daemon bus drain handled the entry');
-        self::assertSame(0, $result['forwarded'], 'an unrouted update is ingested, not forwarded');
+        self::assertSame(1, $result['processed'], 'the daemon bus drain resolved the entry');
+        self::assertSame(0, $result['forwarded'], 'an unrouted update is hydrated, not forwarded');
 
         self::assertSame(
             1,
             DB::table('tf_updates')->where('account_id', self::ACCOUNT)->count(),
-            'D-040: the daemon bus path is the UpdateIngestor path, so it commits exactly one tf_updates row',
+            'D-040/D-041: the consumer READ the committed row rather than writing a second one — '
+            .'still exactly one tf_updates row after the drain',
         );
         self::assertSame(
             [8001],
@@ -385,35 +413,40 @@ final class MirrorAndBackfillAvoidTheUpdateKeyspaceTest extends IngestTestCase
         self::assertSame(
             1,
             DB::table('tf_updates')->where('account_id', self::ACCOUNT)->count(),
-            'and the row count is still exactly one after a second pass — the frame-derived key upserts '
-            .'rather than appending',
+            'and the row count is still exactly one after a second pass — hydration reads, it never '
+            .'appends',
         );
     }
 
     /**
-     * THE VERSION DISCRIMINATOR — the mirror branch is unreachable for a v2
-     * entry and still drains a v1 one.
+     * THE VERSION DISCRIMINATOR — the mirror seam drains a PRE-MIGRATION entry
+     * and is structurally unreachable for a v2 one.
      *
      * Retiring the seam from the daemon's bus path must not remove it. Entries
      * published by a PRE-MIGRATION producer are already on `tg:stream:updates`
-     * when the new code rolls out; if the branch were deleted outright, or left
-     * unconditional, those entries either lose their drain or get written twice.
+     * when the new code rolls out; if the branch were deleted outright, those
+     * entries lose their drain entirely.
      *
      * Both halves are asserted on ONE consumer with a bound seam, so the only
      * thing that differs between them is the entry's own version:
      *
      *  - a v1 entry — the shipped `{account_id, update, ts}` shape, which
      *    carries NO `v` field at all — drains through the seam exactly as it
-     *    always has. Absence is the discriminator: the shape that predates it
-     *    is what an unmarked entry is.
-     *  - a v2 entry — marked with the `v` field step 3 of the migration will
-     *    publish — is refused the seam and takes `Teleclient::ingest()`
-     *    instead, so `UpdateIngestor` is the only writer that touches it.
+     *    always has. Absence is the discriminator: the shape that predates the
+     *    marker is what an unmarked entry is.
+     *  - a v2 entry is refused the seam and resolves its committed row instead.
      *
-     * The v2 body here is still the v1 payload, because no producer emits a
-     * real v2 entry until step 3. That is deliberate and it is what makes this
-     * a test of the DISCRIMINATOR rather than of the entry shape: the marker
-     * gates the branch independently of what the body still carries.
+     * ⚠ THE SECOND HALF'S MECHANISM CHANGED, AND IT GOT STRONGER, NOT WEAKER.
+     * This test used to build its "v2" entry as the v1 payload with a `v`
+     * marker bolted on, and the marker alone is what gated the branch. That
+     * construction is no longer expressible: `StreamSchema::encode()` REFUSES
+     * an entry carrying `update`, so a v2 entry cannot hold a payload at all.
+     * A v2 entry here is now `{v, account_id, seq, position, constructor, ts}`
+     * naming a row the producer already committed (D-039) — and the seam is
+     * refused it for a structural reason rather than a marker: `drainLegacy()`
+     * runs only for an entry the v2 codec refused, and this one is readable.
+     * So the ungated double-write below can no longer be reached from a v2
+     * entry even if the marker check were deleted tomorrow.
      */
     public function test_the_mirror_seam_drains_a_v1_entry_and_is_refused_a_v2_one(): void
     {
@@ -422,22 +455,35 @@ final class MirrorAndBackfillAvoidTheUpdateKeyspaceTest extends IngestTestCase
         $stored->mirror = 0;
         $stored->seen = [];
 
-        // v1: no `v` field, published by the real sink.
-        (new RedisStreamSink($redis, self::ACCOUNT))->handle($this->update(8001), (string) self::ACCOUNT);
-
-        // v2: the same payload, marked. The field sits on the stream entry
-        // alongside `account_id`/`ts`/`update`, which is where S1 step 3's
-        // already-committed test expects it (`StreamEntryCarriesCommittedKeyTest`).
+        // v1: no `v` field, the payload inlined — a pre-migration producer's
+        // entry, exactly as it sits on the stream today. Built with
+        // `json_encode`, because the v2 encoder refuses an `update` key and
+        // that refusal is the guarantee under test.
         $redis->xadd(StreamSchema::STREAM, '*', [
             'account_id' => (string) self::ACCOUNT,
-            'v' => '2',
-            'update' => StreamSchema::encode([
+            'update' => json_encode([
                 'account_id' => self::ACCOUNT,
-                'update' => $this->update(9001),
+                'update' => $this->update(8001),
                 'ts' => 1_758_000_000,
-            ]),
+            ], JSON_THROW_ON_ERROR),
             'ts' => '1758000000',
         ]);
+
+        // v2: THE PRODUCTION ORDER, performed by hand — commit the row, then
+        // publish the entry naming it. `UpdateIngestor::ingest()` is the call
+        // `RedisStreamSink::commit()` makes, and it is the only thing under
+        // test here that writes.
+        $root = (new UpdateIngestor)->ingest($this->update(9001), self::ACCOUNT);
+        self::assertNotNull($root, 'precondition: the v2 fixture committed a row to name');
+
+        $redis->xadd(StreamSchema::STREAM, '*', StreamSchema::fields([
+            'v' => StreamSchema::VERSION,
+            'account_id' => self::ACCOUNT,
+            'seq' => (int) $root->getAttribute('seq'),
+            'position' => (int) $root->getAttribute('position'),
+            'constructor' => 'updateNewMessage',
+            'ts' => 1_758_000_000,
+        ]));
 
         $consumer = $this->daemonBusConsumer($redis, function (array $update, int $accountId) use ($stored): void {
             $stored->mirror++;
@@ -467,14 +513,14 @@ final class MirrorAndBackfillAvoidTheUpdateKeyspaceTest extends IngestTestCase
         self::assertSame(
             1,
             DB::table('tf_updates')->where('account_id', self::ACCOUNT)->count(),
-            'and EXACTLY ONE row was committed, by the v2 entry on the UpdateIngestor branch. Zero '
-            .'means the seam swallowed the v2 entry too, which is the state this step is fixing.',
+            'and EXACTLY ONE row exists, the one the PRODUCER committed before publishing. Two means '
+            .'the seam re-wrote a v2 entry it must never see; zero means the drain was broken.',
         );
         self::assertSame(
             [9001],
             DB::table('tf_updates_pts')->where('account_id', self::ACCOUNT)->pluck('pts')->all(),
-            'and it is the v2 entry that produced the row — the v1 drain through the seam '
-            .'contributed nothing, exactly as the zero-assertion above measures',
+            'and it is the v2 entry\'s row — the v1 drain through the seam contributed nothing, '
+            .'exactly as the zero-assertion above measures',
         );
     }
 
@@ -493,7 +539,6 @@ final class MirrorAndBackfillAvoidTheUpdateKeyspaceTest extends IngestTestCase
     {
         return new IngestConsumer(
             $redis,
-            $this->app->make(Teleclient::class),
             null,
             null,
             $mirrorIngester,

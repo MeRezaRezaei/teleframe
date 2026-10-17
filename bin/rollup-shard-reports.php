@@ -236,7 +236,7 @@ function skippedElsewhere(): array
             'why' => 'a live Telegram DC socket, the live vault roundtrip, the Redis-two hot-reload proof and the vault-terminal validation all need TELEGRAM_USER_SESSION + TELEGRAM_API_ID/HASH or an explicit opt-in gate. This repository must not carry those (AGENTS.md: session strings are credentials and .env is never committed), so in CI they skip by design',
             'classes' => [
                 'MeRezaRezaei\Teleframe\Laravel\Tests\LiveSessionAdapterTest',
-                'MeRezaRezaei\Teleframe\Tests\Backup\LiveVaultSmokeTest',
+                'MeRezaRezaei\Teleframe\Tests\Live\LiveBackupVaultTest',
                 'MeRezaRezaei\Teleframe\Tests\Ingest\HotReloadLiveTest',
                 'MeRezaRezaei\Teleframe\Tests\Laravel\Console\VaultTerminalLiveTest',
             ],

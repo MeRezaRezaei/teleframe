@@ -14,7 +14,7 @@ final class RedisStreamSinkTest extends TestCase
 {
     public function test_handle_appends_entry_to_the_updates_stream_and_returns_true(): void
     {
-        $redis = new ArrayRedis();
+        $redis = new ArrayRedis;
         $sink = new RedisStreamSink($redis, 42);
         $before = time();
 
@@ -31,19 +31,54 @@ final class RedisStreamSinkTest extends TestCase
         [$id, $fields] = $entries[0];
         self::assertNotSame('', $id);
         self::assertSame('42', $fields['account_id']);
-        self::assertSame($update, StreamSchema::decode($fields['update'])['update']);
+
+        // THE ENTRY IS THE FIELD MAP (D-039). There is no inner `update` blob
+        // to decode — the entry names the committed row and stops there.
+        self::assertArrayNotHasKey('update', $fields);
+
+        $entry = StreamSchema::fromFields($fields);
+        self::assertSame(StreamSchema::VERSION, $entry['v']);
+        self::assertSame(42, $entry['account_id']);
+
         $ts = (int) $fields['ts'];
         self::assertGreaterThanOrEqual($before, $ts);
         self::assertLessThanOrEqual($after, $ts);
-
-        $entry = StreamSchema::decode($fields['update']);
-        self::assertSame(42, $entry['account_id']);
         self::assertSame($ts, $entry['ts']);
+
+        // The constructor IS published (D-042): routing matches on it, so an
+        // entry with no stored row is still routable rather than dropped.
+        self::assertSame('updateNewMessage', $entry['constructor']);
+
+        // This sink was constructed with no committer, so nothing was written
+        // and the key is the sentinel — NOT zero, which is a legal value.
+        self::assertSame(StreamSchema::NO_ROW_SEQ, $entry['seq']);
+        self::assertSame(StreamSchema::NO_ROW_POSITION, $entry['position']);
+
+        // The payload itself is gone, body and all.
+        self::assertStringNotContainsString('message', json_encode($fields, JSON_THROW_ON_ERROR));
+    }
+
+    public function test_an_update_with_no_constructor_is_published_rather_than_refused(): void
+    {
+        $redis = new ArrayRedis;
+
+        // `UpdateIngestor::ingest()` throws on a payload with no constructor
+        // node, and this sink has no committer anyway — but the consumer must
+        // still SEE the entry, because the dead-letter path is built on exactly
+        // this payload arriving and failing to be ingestible.
+        self::assertTrue((new RedisStreamSink($redis, 8))->handle([], '8'));
+
+        $entry = StreamSchema::fromFields($redis->streamEntries(StreamSchema::STREAM)[0][1]);
+
+        self::assertSame(8, $entry['account_id']);
+        self::assertSame('', $entry['constructor']);
+        self::assertSame(StreamSchema::NO_ROW_SEQ, $entry['seq']);
+        self::assertSame(StreamSchema::NO_ROW_POSITION, $entry['position']);
     }
 
     public function test_handle_returns_true_even_when_source_is_omitted(): void
     {
-        $redis = new ArrayRedis();
+        $redis = new ArrayRedis;
         $sink = new RedisStreamSink($redis, 1);
 
         self::assertTrue($sink->handle(['_' => 'updateNewChannelMessage']));
@@ -73,7 +108,7 @@ final class RedisStreamSinkTest extends TestCase
 
     public function test_two_accounts_write_distinct_entries_to_one_stream(): void
     {
-        $redis = new ArrayRedis();
+        $redis = new ArrayRedis;
         (new RedisStreamSink($redis, 10))->handle(['_' => 'a'], '10');
         (new RedisStreamSink($redis, 20))->handle(['_' => 'b'], '20');
 

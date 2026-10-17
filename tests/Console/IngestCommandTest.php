@@ -150,14 +150,25 @@ final class IngestCommandTest extends TestCase
         $this->app->instance(IngestCommand::CONSUMER_CLASS, $this->fakeConsumer);
     }
 
+    /**
+     * Seed `count` entries shaped the way a v2 producer publishes them.
+     *
+     * `StreamSchema::fields()` is the map every writer hands to `xadd()`, so
+     * the stream this command reads carries exactly what RedisStreamSink
+     * writes. The old fixture called `StreamSchema::encode()` over an inline
+     * `update` payload, which the v2 encoder REFUSES by design (D-039: the
+     * entry names a committed row, it does not carry it).
+     */
     private function seedEntries(int $count): void
     {
         for ($i = 0; $i < $count; $i++) {
-            $this->redis->xadd(StreamSchema::STREAM, '*', ['update' => StreamSchema::encode([
+            $this->redis->xadd(StreamSchema::STREAM, '*', StreamSchema::fields([
                 'account_id' => 42,
-                'update' => ['_' => 'updateNewMessage', 'seq' => $i],
+                'seq' => $i,
+                'position' => 1,
+                'constructor' => 'updateNewMessage',
                 'ts' => time(),
-            ])]);
+            ]));
         }
     }
 }

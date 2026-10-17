@@ -9,7 +9,6 @@ use MeRezaRezaei\Teleframe\Bus\RedisConnectionContract;
 use MeRezaRezaei\Teleframe\Bus\RedisStreamSink;
 use MeRezaRezaei\Teleframe\Bus\RouteTable;
 use MeRezaRezaei\Teleframe\Bus\StreamSchema;
-use MeRezaRezaei\Teleframe\Teleclient;
 use MeRezaRezaei\Teleframe\Tests\Ingest\IngestTestCase;
 use MeRezaRezaei\Teleframe\Tests\Support\ArrayRedis;
 
@@ -92,7 +91,6 @@ final class PassThroughWritersEmitNoOldShapeEntriesTest extends IngestTestCase
         $this->recorder = $this->recordingRedis($this->redis);
         $this->consumer = new IngestConsumer(
             $this->recorder,
-            $this->app->make(Teleclient::class),
         );
     }
 
@@ -194,13 +192,24 @@ final class PassThroughWritersEmitNoOldShapeEntriesTest extends IngestTestCase
     {
         $original = ['_' => 'updateNewMessage', 'message' => ['_' => 'message', 'id' => 55]];
 
+        // A PRE-MIGRATION dead-letter row, exactly as the old consumer wrote
+        // it: the payload preserved verbatim on the DL stream.
+        //
+        // Built with json_encode, NOT StreamSchema::encode(), and that is the
+        // file's own convention rather than a workaround: the two v1 fixtures
+        // in the sibling test files (`test_a_v1_shaped_entry_is_refused_loudly_
+        // by_a_v2_decode`, `test_a_v1_shaped_entry_is_undecodable_by_the_v2_
+        // codec_on_every_bus_stream`) both use json_encode for the same
+        // reason — StreamSchema::encode() REFUSES a payload-carrying entry,
+        // which is exactly the guarantee under test, so it cannot be the tool
+        // that manufactures one.
         $this->recorder->xadd(StreamSchema::DL, '*', [
             'account_id' => (string) self::ACCOUNT,
-            'update' => StreamSchema::encode([
+            'update' => json_encode([
                 'account_id' => self::ACCOUNT,
                 'update' => $original,
                 'ts' => time(),
-            ]),
+            ], JSON_THROW_ON_ERROR),
             'ts' => (string) time(),
             'reason' => 'ingest-failed',
             'error' => 'transient hiccup',

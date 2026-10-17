@@ -18,19 +18,33 @@ use RuntimeException;
  * older rows, newest first) — the raw material of listAllEntries' uncapped
  * walk. deleteMessages drops the given ids from the store
  * (messages.deleteMessages + revoke).
+ *
+ * PEER KINDS. Each peer is registered with a kind ('channel' = broadcast,
+ * 'group' = megagroup supergroup or legacy basic chat) and an optional TL
+ * constructor ('channel' | 'chat'), mirroring the live dialog rows the
+ * scopeApi() walk classifies. findChannel honours the vault's requested
+ * kind and an optional peer id, and createChannel records which kind it was
+ * asked for. Both default to the historical channel-only behaviour, so a
+ * caller that never passes them sees exactly what it always saw.
  */
 final class FakeVaultApi
 {
     /** @var list<array{call: string, args: list<mixed>}> every api invocation in order */
     public array $calls = [];
 
-    /** @var array<string, int> channel title → id */
+    /** @var array<string, int> peer title → id */
     private array $channels = [];
 
-    /** @var array<string, int> channel title → access hash (0 = never resolved) */
+    /** @var array<string, int> peer title → access hash (0 = never resolved) */
     private array $accessHashes = [];
 
-    /** @var array<int, list<array{id: int, name: string, is_text: bool}>> channel id → messages, oldest first */
+    /** @var array<int, string> peer id → 'channel' | 'group' (the requested kind) */
+    private array $peerKinds = [];
+
+    /** @var array<int, string> peer id → TL constructor: 'channel' | 'chat' */
+    private array $peerConstructors = [];
+
+    /** @var array<int, list<array{id: int, name: string, is_text: bool}>> peer id → messages, oldest first */
     private array $messages = [];
 
     /** @var array<string, string> document name → uploaded bytes */
@@ -45,15 +59,25 @@ final class FakeVaultApi
         $this->nextChannelId = $nextChannelId;
     }
 
-    /** Pre-seed an existing channel titled $title; returns its id. */
-    public function addChannel(string $title): int
+    /**
+     * Pre-seed an EXISTING peer titled $title; returns its id.
+     *
+     * @param  string  $peerType  'channel' (broadcast) | 'group' (supergroup / basic chat)
+     * @param  int|null  $id  pin the id instead of allocating the next one
+     */
+    public function addChannel(string $title, string $peerType = 'channel', ?int $id = null, string $peerConstructor = 'channel'): int
     {
-        $id = $this->nextChannelId++;
-        $this->channels[$title] = $id;
-        $this->messages[$id] = [];
+        $peerId = $id ?? $this->nextChannelId;
+        if ($id === null) {
+            $this->nextChannelId++;
+        }
+        $this->channels[$title] = $peerId;
+        $this->messages[$peerId] = [];
         $this->accessHashes[$title] = 4242;
+        $this->peerKinds[$peerId] = $peerType;
+        $this->peerConstructors[$peerId] = $peerConstructor;
 
-        return $id;
+        return $peerId;
     }
 
     /**
@@ -70,13 +94,13 @@ final class FakeVaultApi
         }
     }
 
-    /** Post a raw text message (already in the channel, not via the vault). */
+    /** Post a raw text message (already in the peer, not via the vault). */
     public function postText(array|int $channel, string $text): int
     {
         return $this->appendMessage($channel, $text, true);
     }
 
-    /** Post a raw document message named $name (already in the channel). */
+    /** Post a raw document message named $name (already in the peer). */
     public function postDocument(array|int $channel, string $name, string $bytes): int
     {
         $this->documents[$name] = $bytes;
@@ -87,32 +111,60 @@ final class FakeVaultApi
     /** How many times createChannel was invoked through the map. */
     public function createChannelCalls(): int
     {
-        $n = 0;
-        foreach ($this->calls as $call) {
-            if ($call['call'] === 'createChannel') {
-                $n++;
-            }
-        }
+        return $this->createChannelCount;
+    }
 
-        return $n;
+    private int $createChannelCount = 0;
+
+    /** The peer kind of the given id, or null when the peer is unknown. */
+    public function peerKind(int $peerId): ?string
+    {
+        return $this->peerKinds[$peerId] ?? null;
     }
 
     /** @return array<string, callable> the injectable call map */
     public function map(): array
     {
         return [
-            'findChannel' => function (string $title): ?array {
-                $this->calls[] = ['call' => 'findChannel', 'args' => [$title]];
+            'findChannel' => function (string $title, string $peerType = 'channel', ?int $peerId = null): ?array {
+                $this->calls[] = ['call' => 'findChannel', 'args' => [$title, $peerType, $peerId]];
 
-                return isset($this->channels[$title])
-                    ? ['id' => $this->channels[$title], 'access_hash' => $this->accessHashes[$title] ?? 0]
-                    : null;
+                foreach ($this->channels as $knownTitle => $id) {
+                    if ($knownTitle !== $title && $peerId !== $id) {
+                        continue;
+                    }
+                    // Kind must match BOTH ways: a vault asking for a channel
+                    // must not be handed a group, and vice versa.
+                    if (($this->peerKinds[$id] ?? 'channel') !== $peerType) {
+                        continue;
+                    }
+                    // An explicit id is an identity, not a title: it wins, so a
+                    // renamed peer configured by id stays resolvable.
+                    if ($peerId !== null && $id !== $peerId) {
+                        continue;
+                    }
+
+                    return [
+                        'id' => $id,
+                        'access_hash' => $this->accessHashes[$knownTitle] ?? 0,
+                        'peer' => $this->peerConstructors[$id] ?? 'channel',
+                    ];
+                }
+
+                return null;
             },
-            'createChannel' => function (string $title, string $about): array {
-                $this->calls[] = ['call' => 'createChannel', 'args' => [$title, $about]];
-                $id = $this->addChannel($title);
+            'createChannel' => function (string $title, string $about, string $peerType = 'channel'): array {
+                $this->calls[] = ['call' => 'createChannel', 'args' => [$title, $about, $peerType]];
+                $this->createChannelCount++;
+                $id = $this->addChannel($title, $peerType);
 
-                return ['id' => $id, 'access_hash' => $this->accessHashes[$title] ?? 4242];
+                return [
+                    'id' => $id,
+                    'access_hash' => $this->accessHashes[$title] ?? 4242,
+                    // channels.createChannel always mints a `channel` object,
+                    // broadcast or megagroup — never a `chat`.
+                    'peer' => 'channel',
+                ];
             },
             'uploadBytes' => function (string $name, string $bytes): array {
                 $this->calls[] = ['call' => 'uploadBytes', 'args' => [$name, $bytes]];
@@ -130,17 +182,17 @@ final class FakeVaultApi
                 $this->calls[] = ['call' => 'sendDocument', 'args' => [$peer, $inputFile, $caption]];
                 $name = (string) ($inputFile['name'] ?? '');
 
-                return $this->appendMessage($peer['channel_id'] ?? 0, $name, false);
+                return $this->appendMessage(self::peerKey($peer), $name, false);
             },
             'sendText' => function (array $peer, string $text): int {
                 $this->calls[] = ['call' => 'sendText', 'args' => [$peer, $text]];
 
-                return $this->appendMessage($peer['channel_id'] ?? 0, $text, true);
+                return $this->appendMessage(self::peerKey($peer), $text, true);
             },
             'findMessagesByName' => function (array $peer, string $namePrefix, int $limit): array {
                 $this->calls[] = ['call' => 'findMessagesByName', 'args' => [$peer, $namePrefix, $limit]];
 
-                $messages = array_reverse($this->messages[$peer['channel_id'] ?? 0] ?? []); // newest first
+                $messages = array_reverse($this->messages[self::peerKey($peer)] ?? []); // newest first
                 $entries = [];
                 foreach ($messages as $message) {
                     if (count($entries) >= $limit) {
@@ -158,7 +210,7 @@ final class FakeVaultApi
                 $this->calls[] = ['call' => 'listHistoryPage', 'args' => [$peer, $limit, $offsetId]];
 
                 $entries = [];
-                foreach (array_reverse($this->messages[$peer['channel_id'] ?? 0] ?? []) as $message) { // newest first
+                foreach (array_reverse($this->messages[self::peerKey($peer)] ?? []) as $message) { // newest first
                     if ($offsetId !== 0 && $message['id'] >= $offsetId) {
                         continue; // offset_id cursor: strictly-older rows only
                     }
@@ -173,7 +225,7 @@ final class FakeVaultApi
             'deleteMessages' => function (array $peer, array $ids): array {
                 $this->calls[] = ['call' => 'deleteMessages', 'args' => [$peer, $ids]];
 
-                $key = $peer['channel_id'] ?? 0;
+                $key = self::peerKey($peer);
                 $this->messages[$key] = array_values(array_filter(
                     $this->messages[$key] ?? [],
                     static fn (array $message): bool => ! in_array($message['id'], $ids, true),
@@ -184,10 +236,22 @@ final class FakeVaultApi
         ];
     }
 
+    /**
+     * The message-store key for an inputPeer. A supergroup dials as
+     * inputPeerChannel (channel_id); a legacy basic group dials as
+     * inputPeerChat (chat_id). Both name the same peer id.
+     *
+     * @param  array<string, mixed>  $peer
+     */
+    private static function peerKey(array $peer): int
+    {
+        return (int) ($peer['channel_id'] ?? $peer['chat_id'] ?? 0);
+    }
+
     private function appendMessage(array|int $channel, string $name, bool $isText): int
     {
         $id = $this->nextMsgId++;
-        $key = is_array($channel) ? ($channel['channel_id'] ?? 0) : $channel;
+        $key = is_array($channel) ? self::peerKey($channel) : $channel;
         $this->messages[$key][] = ['id' => $id, 'name' => $name, 'is_text' => $isText];
 
         return $id;

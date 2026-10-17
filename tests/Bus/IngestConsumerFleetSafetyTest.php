@@ -8,7 +8,6 @@ use MeRezaRezaei\Teleframe\Bus\IngestConsumer;
 use MeRezaRezaei\Teleframe\Bus\RedisStreamSink;
 use MeRezaRezaei\Teleframe\Bus\RouteTable;
 use MeRezaRezaei\Teleframe\Bus\StreamSchema;
-use MeRezaRezaei\Teleframe\Teleclient;
 use MeRezaRezaei\Teleframe\Tests\Ingest\IngestTestCase;
 use MeRezaRezaei\Teleframe\Tests\Support\ArrayRedis;
 
@@ -96,8 +95,8 @@ final class IngestConsumerFleetSafetyTest extends IngestTestCase
         // string and this test FAILED. An earlier draft of this file passed
         // explicit names here, which made the assertion true by construction
         // and hid the very bug this exists to catch.
-        $a = $this->nameOf(new IngestConsumer($this->redis, $this->app->make(Teleclient::class)));
-        $b = $this->nameOf(new IngestConsumer($this->redis, $this->app->make(Teleclient::class)));
+        $a = $this->nameOf(new IngestConsumer($this->redis));
+        $b = $this->nameOf(new IngestConsumer($this->redis));
 
         self::assertNotSame(
             $a,
@@ -110,7 +109,6 @@ final class IngestConsumerFleetSafetyTest extends IngestTestCase
     {
         $consumer = new IngestConsumer(
             $this->redis,
-            $this->app->make(Teleclient::class),
             consumerName: 'stable-identity',
         );
 
@@ -181,7 +179,6 @@ final class IngestConsumerFleetSafetyTest extends IngestTestCase
     {
         return new IngestConsumer(
             $this->redis,
-            $this->app->make(Teleclient::class),
             consumerName: $name,
         );
     }
