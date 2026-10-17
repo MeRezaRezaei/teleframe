@@ -347,6 +347,7 @@ jobs:
       # its entire body, so a newline-separated sequence would report only the exit
       # code of the LAST command and a failure in `composer guard` would be masked
       # by a green `composer smoke`.
+      # ─────────────────────────────────────────────────────────────────────
       - name: composer validate + install + guard + stan + smoke (one retry)
         run: |
           run_verify() {
@@ -365,6 +366,27 @@ jobs:
             attempt=$((attempt + 1))
             echo "### verify attempt ${attempt} of 2 — a genuine transient stall is absorbed here, a real failure is not"
           done
+
+      # The friction gate's COVERAGE analysis, in 0.1s.
+      #
+      # WHY THIS IS SEPARATE FROM `composer friction`. That runs seven real
+      # checks, four of which this workflow already runs above; running it here
+      # would double the CI time to re-prove what is green. What this step adds
+      # is the one thing the surrounding steps CANNOT catch: whether every gate
+      # this repository owns is still wired into SOMETHING.
+      #
+      # WHY THAT MATTERS, and it is not hypothetical. When CI moved off
+      # .gitlab-ci.yml, every reader still naming it by that literal filename
+      # silently matched zero and went GREEN having proved nothing — which is
+      # worse than red, because red is read. bin/friction-gate.php --list
+      # discovers the CI surface from the workflows themselves and fails when a
+      # gate is named nowhere: an UNCOVERED gate, or an ORPHANED one this
+      # repository runs but no workflow and no composer script invokes.
+      #
+      # `--list` executes no checks, so it costs ~0.1s and cannot flake on a
+      # slow suite. Run `composer friction` locally for the checks themselves.
+      - name: Friction gate — coverage analysis (no checks executed)
+        run: php bin/friction-gate.php --list
 
   # ───────────────────────────────────────────────────────────────────────────
   # verify-shards — the sharded suite (.gitlab-ci.yml:259-375)

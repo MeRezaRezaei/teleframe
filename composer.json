@@ -95,7 +95,10 @@
             "@smoke"
         ],
         "warm": "@php bin/warm-live-host.php",
-        "e2e": "@php bin/test-e2e.php"
+        "e2e": "@php bin/test-e2e.php",
+        "friction": "@php bin/friction-gate.php",
+        "friction:full": "@php bin/friction-gate.php --tier=full",
+        "claims": "@php bin/check-claim-drift.php --path=docs"
     },
     "archive": {
         "exclude": [
