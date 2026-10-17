@@ -47,7 +47,30 @@ final class TeleframeFacadeTest extends IngestTestCase
     protected function setUp(): void
     {
         parent::setUp();
+
+        // The handler table is a PROCESS-GLOBAL static that the service
+        // provider binds as a container singleton, and matching is
+        // first-match-wins. Four methods below register into it, so without
+        // this reset the registrations survive into every later test that
+        // dispatches through the real pipeline in the same process.
+        //
+        // Measured, not assumed: at HEAD, run alone this file's pipeline test
+        // reads 0 registered handlers, and after the registering methods it
+        // reads 4 (1+2+1, matching the four test bodies). Under
+        // --order-by=reverse it failed outright (expected [5], got [] at :95),
+        // and random seeds 3, 4 and 5 of 5 failed -- it was green only by the
+        // accident of PHPUnit's default declaration order.
+        // Pattern copied from tests/App/AppReachabilityIntakeTest.php.
+        HandlerRegistry::reset();
+
         $this->teleframe = $this->app->make(Teleframe::class);
+    }
+
+    protected function tearDown(): void
+    {
+        HandlerRegistry::reset();
+
+        parent::tearDown();
     }
 
     public function test_ingest_delegates_to_the_real_ingestor(): void
