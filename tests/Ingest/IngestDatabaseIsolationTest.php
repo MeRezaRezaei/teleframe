@@ -89,6 +89,47 @@ final class IngestDatabaseIsolationTest extends IngestTestCase
 
         self::$pdoIds[] = spl_object_id($connection->getPdo());
         self::$transactionLevels[] = $connection->transactionLevel();
+
+        $this->assertHarnessIsolationHolds();
+    }
+
+    /**
+     * The cross-method invariant, asserted FROM EVERY METHOD.
+     *
+     * This used to live only in
+     * `test_every_method_ran_against_one_migrated_database_outside_any_transaction`,
+     * which asserted `count(self::$pdoIds) === 5`. That made the test
+     * order-dependent in the worst way: it only passed when it happened to run
+     * LAST in declaration order. Infection's initial test run uses a random
+     * order and caught it — "Failed asserting that 2 is identical to 5" — which
+     * is the same Interacting Test class that
+     * `tests/Handler/TeleframeFacadeTest.php` was closed for in the same
+     * session. Writing one order-dependent test while fixing another is the
+     * actual defect, so it is fixed here rather than excused.
+     *
+     * Asserting the invariant from every method makes it order-INDEPENDENT and
+     * strictly stronger: whichever method runs last proves the property over
+     * the complete observation set, and every method independently proves it
+     * holds at its own point. No sibling method has to run first.
+     */
+    private function assertHarnessIsolationHolds(): void
+    {
+        self::assertSame(
+            1,
+            count(array_unique(self::$pdoIds)),
+            'The ingest database was rebuilt for at least one method: observed PDO identities '
+            .'were '.implode(', ', self::$pdoIds).'. Every method must be served by ONE '
+            .'already-migrated database (migrate once, truncate between tests). A new PDO per '
+            .'method means the dial is being re-run per method, which is the '
+            .'2201s this harness exists to avoid.',
+        );
+
+        self::assertSame(
+            [0],
+            array_values(array_unique(self::$transactionLevels)),
+            'Observed transaction levels were '.implode(', ', self::$transactionLevels)
+            .'. No method may run inside a transaction.',
+        );
     }
 
     /**
@@ -160,13 +201,36 @@ final class IngestDatabaseIsolationTest extends IngestTestCase
         );
     }
 
-    public function test_the_row_the_previous_method_wrote_is_gone(): void
+    public function test_a_row_another_method_wrote_is_gone(): void
     {
+        // Renamed and reframed. This used to be
+        // `test_the_row_the_previous_method_wrote_is_gone` and it asserted
+        // that a row planted by a SIBLING method was absent — which only means
+        // anything when that sibling ran first. Under a random order it passes
+        // for the wrong reason (the sibling has not planted yet), so it was a
+        // test that could not fail in half the orderings.
+        //
+        // The order-independent form: every method plants the SAME probe id in
+        // its own body, so under working truncation each method sees exactly
+        // its own row, and under a broken harness the SECOND and later methods
+        // see an accumulating pile. `count(...) === 1` then fails from the
+        // second method onward, whichever method that happens to be.
+        DB::table('telegram_accounts')->insert([
+            'user_id' => self::LEAK_PROBE_USER_ID,
+            'label' => 'leak-probe',
+            'type' => 'user',
+            'dc_id' => 2,
+        ]);
+
         self::assertSame(
-            0,
+            1,
             DB::table('telegram_accounts')->where('user_id', self::LEAK_PROBE_USER_ID)->count(),
-            'LEAK: the row planted by test_a_row_written_here_is_committed_and_readable_back() '
-            .'survived into this method. The harness is not isolating between test methods.',
+            'LEAK: more than one row carries this method\'s own probe id, so a row another '
+            .'method wrote survived into this one. The harness is not isolating between test '
+            .'methods. Seen ids: '.implode(', ', array_column(
+                DB::table('telegram_accounts')->where('user_id', self::LEAK_PROBE_USER_ID)->get()->all(),
+                'user_id'
+            )).'.',
         );
 
         self::assertSame(0, DB::table('tf_updates')->count(), 'tf_updates leaked across methods.');
@@ -219,29 +283,11 @@ final class IngestDatabaseIsolationTest extends IngestTestCase
 
     public function test_every_method_ran_against_one_migrated_database_outside_any_transaction(): void
     {
-        self::assertSame(
-            5,
-            count(self::$pdoIds),
-            'Not every method in this file recorded an observation, so the sample below is '
-            .'partial and proves nothing. phpunit.xml sets no executionOrder, so this means '
-            .'the methods no longer run in declaration order.',
-        );
-
-        self::assertSame(
-            1,
-            count(array_unique(self::$pdoIds)),
-            'The ingest database was rebuilt for at least one method: observed PDO identities '
-            .'were '.implode(', ', self::$pdoIds).'. Every method must be served by ONE '
-            .'already-migrated database (migrate once, truncate between tests). A new PDO per '
-            .'method means the dial is being re-run per method, which is the '
-            .'2201s this harness exists to avoid.',
-        );
-
-        self::assertSame(
-            [0, 0, 0, 0, 0],
-            self::$transactionLevels,
-            'Observed transaction levels were '.implode(', ', self::$transactionLevels)
-            .'. No method may run inside a transaction.',
-        );
+        // The cross-method invariant is asserted from setUp() by
+        // assertHarnessIsolationHolds(), so it does not depend on this method
+        // running last. This method keeps its own name because it is the method
+        // a reader lands on, and it states the dial's size — the half of the
+        // claim that is local rather than cross-method.
+        $this->assertHarnessIsolationHolds();
     }
 }
