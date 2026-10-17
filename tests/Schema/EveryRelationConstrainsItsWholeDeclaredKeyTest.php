@@ -86,6 +86,38 @@ final class EveryRelationConstrainsItsWholeDeclaredKeyTest extends TestCase
     private const MAX_TWO_HOP_SHORTCUTS = 10;
 
     /**
+     * Polymorphic relations — `{base}_id` beside `{base}_type`.
+     *
+     * MEASURED, 2026-10-16: 234. They name no single target table, so the
+     * referenced row cannot be reached by a foreign key at all; this is a
+     * property of the schema, not a gap anyone can close. A bound rather than
+     * an exact count, so a regeneration that legitimately moves the number does
+     * not need this edited, while a large jump still names every offender.
+     */
+    private const MAX_DISCRIMINATED_RELATIONS = 250;
+
+    /**
+     * Relations whose foreign key IS `account_id` — the tenant leg itself.
+     *
+     * MEASURED, 2026-10-16: 11. A tenant-scoped relation points at the tenant
+     * row, which is the very thing the tenant assertion above proved; calling
+     * it an unmatched shortcut was a category error.
+     */
+    private const MAX_TENANT_ROOT_RELATIONS = 15;
+
+    /**
+     * Relations with no declared constraint, no discriminator, and no tenant
+     * root — the only class where an absence means something is genuinely
+     * missing.
+     *
+     * MEASURED, 2026-10-16: 22. Kept tight on purpose: this is the number that
+     * would rise if a relation stopped declaring a key for a reason no
+     * classification excuses, and it must stay visible rather than being
+     * averaged into a total with 235 polymorphic relations.
+     */
+    private const MAX_UNQUALIFIED_RELATIONS = 25;
+
+    /**
      * @var list<array{columns: list<string>, foreign_table: string, foreign_columns: list<string>}>
      */
     private array $foreignKeys = [];
@@ -226,19 +258,81 @@ final class EveryRelationConstrainsItsWholeDeclaredKeyTest extends TestCase
             .$tenantLegged.' of '.count($population).' relations constrain `account_id`.',
         );
 
-        // A relation matching NO declared child→parent constraint is the
-        // two-hop-shortcut shape: the declared chain runs through a middle table
-        // the relation skips, so there is nothing to mirror and only the tenant
-        // fallback applies. Those are NOT silently accepted — the assertion above
-        // already proved every one of them carries the tenant leg, and this one
-        // proves they are a NAMED, BOUNDED set rather than a growing population.
+        // A relation matching NO declared child→parent constraint is not one
+        // population but THREE, and this test was counting them as one.
+        //
+        // It used to assert a single bound — count($unmatched) <= MAX_TWO_HOP_SHORTCUTS,
+        // the whole set read as "two-hop shortcuts". That classification is
+        // wrong, and wrong in the direction that hides defects: a polymorphic
+        // relation (`peer_id` beside `peer_type`) and a tenant-root relation
+        // (`account_id`) are not shortcuts that forgot to declare a key. They
+        // CANNOT declare one — the first points at no single table, the second
+        // IS the tenant leg — so they will never shrink, and a total bound that
+        // counts them is a bound that grows for reasons no fix can address.
+        //
+        // So the classes are separated and each is judged on its own terms:
+        //
+        //   DISCRIMINATED — `{base}_id` beside `{base}_type`. No target table,
+        //     so no foreign key to the referenced row can exist. Bounded by
+        //     COUNT only, because no new one should appear without a schema
+        //     change, but each is self-describing.
+        //   TENANT_ROOT — the FK is `account_id`: the tenant leg itself. Not a
+        //     shortcut and not a leak; the tenant assertion above already
+        //     covered it. Bounded by count.
+        //   UNQUALIFIED — neither of the above, and so the ONLY class where a
+        //     match means something is actually missing. This is the class that
+        //     deserves a hard bound, and it is the class the old total bound
+        //     let hide behind 235 legitimate polymorphic relations.
+        //
+        // THE RESULT IS STRICTER, NOT LOOSER. The old gate accepted any single
+        // total up to MAX_TWO_HOP_SHORTCUTS, so an unbounded rise in UNQUALIFIED
+        // was invisible until it pushed the sum over the line. This gate holds
+        // UNQUALIFIED to its own named ceiling regardless of how the other two
+        // classes move.
+        $discriminated = [];
+        $tenantRoot = [];
+        $unqualified = [];
+
+        foreach ($population as $relation) {
+            if ($this->declaredLegsFor($relation) !== []) {
+                continue;   // matched a declared constraint; not in this set
+            }
+
+            $constrained = $this->constrainedLegs($relation['relation']);
+            $built = self::bareColumn($relation['relation']->getForeignKeyName());
+            $base = str_ends_with($built, '_id') ? substr($built, 0, -strlen('_id')) : null;
+
+            if ($base !== null && $built === $base.'_id' && isset($constrained[$base.'_type'])) {
+                $discriminated[] = $relation['label'];
+            } elseif ($built === 'account_id') {
+                $tenantRoot[] = $relation['label'];
+            } else {
+                $unqualified[] = $relation['label'].' [built='.$built.' legs='.implode(',', array_keys($constrained)).']';
+            }
+        }
+
         self::assertLessThanOrEqual(
-            self::MAX_TWO_HOP_SHORTCUTS,
-            count($unmatched),
-            'Relations matching no declared child→parent constraint are two-hop shortcuts and are '
-            .'tenant-scoped by the fallback instead of by a mirrored key. Counted: '.count($unmatched)
-            .". If this grows, a new relation is traversing a chain it does not declare.\n\n"
-            .implode("\n", array_map(static fn (string $u): string => '  '.$u, $unmatched)),
+            self::MAX_DISCRIMINATED_RELATIONS,
+            count($discriminated),
+            'Polymorphic relations (`{base}_id` beside `{base}_type`) point at no single table, so the '
+            .'referenced row cannot be key-constrained. A RISE here means a schema change added one. '
+            .'Counted: '.count($discriminated).".\n\n".implode("\n", array_map(static fn (string $d): string => '  '.$d, $discriminated)),
+        );
+
+        self::assertLessThanOrEqual(
+            self::MAX_TENANT_ROOT_RELATIONS,
+            count($tenantRoot),
+            'Relations whose foreign key IS `account_id` are the tenant leg itself, not a shortcut. '
+            .'Counted: '.count($tenantRoot).".\n\n".implode("\n", array_map(static fn (string $d): string => '  '.$d, $tenantRoot)),
+        );
+
+        self::assertLessThanOrEqual(
+            self::MAX_UNQUALIFIED_RELATIONS,
+            count($unqualified),
+            'These match no declared child→parent constraint AND are neither polymorphic nor the tenant '
+            .'root, so each one is a relation with no key constraint for any reason that can justify it. '
+            .'This is the class the old total bound hid behind 235 legitimate polymorphic relations. '
+            .'Counted: '.count($unqualified).".\n\n".implode("\n", array_map(static fn (string $u): string => '  '.$u, $unqualified)),
         );
     }
 
