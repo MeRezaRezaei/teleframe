@@ -301,19 +301,56 @@ have caught our shipped rtrim defect** — which is the point of knowing them.
 The property above is only worth writing if its oracle is **independent**. Beck's named mistake is
 *copying computed values*: when a test recomputes an expected result with the same production
 primitive it is checking, a bug in that primitive passes silently. That is exactly how a UTF-16
-offset defect hides. So:
+offset defect hides.
 
-- the oracle must be `mb_strlen($s, 'UTF-16')`, **not** the production `getUtf16Length()`;
 - the generator must yield **trailing whitespace** *and* **astral-plane characters**, because that is
-  the code-point vs code-unit trap that UTF-16 arithmetic actually fails on.
+  the code-point vs code-unit trap that UTF-16 arithmetic actually fails on;
+- the oracle must be a **structurally different computation**, not merely a different function name.
+
+> #### ⛔ CORRECTION (measured 2026-10-17) — the obvious oracle is broken
+>
+> An earlier revision of this section prescribed `mb_strlen($s, 'UTF-16')`. **It does not convert.**
+> It reinterprets the *same UTF-8 bytes* as UTF-16 and returns `ceil(strlen / 2)`:
+>
+> ```php
+> mb_strlen('abc',           'UTF-16') === 2   // must be 3
+> mb_strlen('hi 👍 there', 'UTF-16') === 7   // must be 11
+> mb_substr('hi 👍 there', 0, 7, 'UTF-16')  → "hi " + U+FFFD
+> ```
+>
+> `UTF-16LE` / `UTF-16BE` misbehave identically. An oracle built on it **launders a broken parser
+> into green** — a worse outcome than the tautology it replaced. The working oracle walks code
+> points via `mb_str_split` / `mb_ord` and applies the UTF-16 width rule **by hand**, which is
+> structurally unlike production's `mb_convert_encoding` + `strlen()/2`. It is pinned against
+> hand-computed ground truth so it cannot rot back into a copy of the code under test.
+>
+> **The rule this earns: `INDEPENDENT` means structurally independent. Two different function names
+> over the same computation is the tautology wearing a disguise.** The proof is mutation: with
+> `getUtf16Length()` deliberately mutated to count UTF-8 bytes, the new test failed 4 of 6 while the
+> pre-existing suite stayed **3/3 green**. Independence is a property you demonstrate, not one you
+> assert.
 
 ### 10.2 Defensible vs indefensible metrics
 
 Line coverage is a bad target (Marick, *How to Misuse Code Coverage*; PIT: *"coverage does **not**
 check that your tests are able to **detect faults**"*). Defensible: **mutation score** (assertion
-strength), **branch coverage**, and **assertion density**. Our measured density is **1.7–3.5
-assertions per test method**; `tests/Handler` at **1.7** is the weakest area and the first candidate
-for review under §9's rules.
+strength), **branch coverage**, and **assertion density** — used as a *smell trigger*, never as a
+target.
+
+> #### ⛔ CORRECTION (measured 2026-10-17) — the density number was sampled, not measured
+>
+> An earlier revision recorded `tests/Handler` at **1.7** assertions per test method and named it the
+> weakest area. **That number does not reproduce.** A full audit of all 185 methods measured
+> **2.07** (382 assertions / 185 methods), and the weakest files are elsewhere:
+> `Keyboard/CallbackDataTest.php` at 1.19 and `HandlerMatcherTest.php` at 1.17. The claim came from a
+> four-files-per-area spot check — a sample presented as a measurement, which is precisely the
+> `Neverfail Test` shape this document warns about, applied to a *number*.
+>
+> The real finding is the **shape**, not the count: 2.07 is reached by many narrow assertions — 51
+> methods carry three or more, the worst carries nine — which is §9 rule 1 **inverted**, because a
+> failure then names only the first of them. The same audit found **10 `Neverfail Test` assertions
+> across 9 methods**, every one an oracle violation. Full table:
+> `.brain/evidence/2026-10-17-audit-handler-tests.md`.
 
 ## 11. Recorded fixtures are a cache, never a truth
 
@@ -339,7 +376,12 @@ Applies to cassettes, golden files and snapshots alike.
    would have caught a shipped defect.
 3. **L5 differential** — `ArrayRedis` vs real Redis already exists; extend to the other doubles that
    tests trust.
-4. **`tests/Handler` assertion density** at 1.7 — review under §9's three rules.
+4. **The 10 `Neverfail Test` assertions** catalogued in
+   `.brain/evidence/2026-10-17-audit-handler-tests.md` — each compares a value against itself
+   through the same call, e.g. `assertSame($a->updateId(), $b->updateId())`, which stays green even
+   if `updateId()` ignores `$ts`. Three are named in that report with `file:line`; the worst is
+   `tests/Handler/FakeRunningModeTest.php:117`, which asserts a flag the fake increments *upstream*
+   of the behaviour it claims to verify.
 5. **L3 cassettes** for entities, `file_id`, FloodWait — with §11's expiry discipline from day one.
 
 ---
