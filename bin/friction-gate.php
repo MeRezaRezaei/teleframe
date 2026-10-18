@@ -688,6 +688,13 @@ function frictionCatalogue(): array
                 'bin/ci-definitions.php',
             ],
             'incomplete' => [],
+            // Per-IDENTITY exemptions, not a blanket one: the claim-drift gate
+            // itself IS a CI job (wired into verify-php.yml by goal 46.84). Only
+            // the bare all-tiers invocation and the --tier dispatch are local.
+            'local_only' => [
+                'bin/friction-gate.php' => 'CI runs bin/friction-gate.php --list, and the checks themselves by name. The BARE all-tiers invocation is what `composer friction` wraps locally; running it in CI would re-prove seven checks verify-php.yml already runs.',
+                'bin/friction-gate.php --tier' => 'CI does not dispatch by --tier; it names the checks it wants, so a red one is visible in the run that failed it. --tier is the local knob for running one tier without the rest.',
+            ],
         ],
         [
             'name' => 'identity-invariants',
@@ -735,6 +742,7 @@ function frictionCatalogue(): array
             'timeout' => 60,
             'covers' => ['bin/reap-orphan-tests.php'],
             'incomplete' => [],
+            'local_only' => 'A leaked phpunit is a MACHINE-hygiene problem and this host is where it leaks. A CI runner starts clean, kills nothing, and would prove nothing: running it there is a green that certifies an absence, which is the shape of gate this file exists to distrust.',
         ],
         [
             'name' => 'public-surface-enumerable',
@@ -856,6 +864,7 @@ function frictionCatalogue(): array
             'timeout' => 0,
             'covers' => ['bin/test-e2e.php'],
             'incomplete' => [],
+            'local_only' => 'Needs a real Telegram session in .env, which by policy never reaches a hosted runner (AGENTS.md, "Known gaps", and the credential guard). The operator runs it locally when they choose to; CI must never be the thing that holds a live credential.',
         ],
         // ---- THE PUBLISH BASELINE, AND WHY IT IS CLAIMED AT ALL.
         // Discovered from .gitlab-ci.yml:publish-public. The job that resolves
@@ -890,6 +899,7 @@ function frictionCatalogue(): array
                 'bin/infection-result-assert.php',
             ],
             'incomplete' => [],
+            'local_only' => 'Opt-in by policy and deliberately expensive: a full infection run is minutes per slice, and folding it into every push would buy nothing a scheduled mutation run does not buy better. `composer mutants` / `composer mutants:gate` are the deliberate entry points; see bin/run-mutation-gate.sh for the slice configs.',
         ],
     ];
 }
@@ -923,6 +933,126 @@ function frictionUncovered(array $discovered, array $catalogue): array
     }
 
     return $uncovered;
+}
+
+/**
+ * Gates that are named, and claimed, and run by NOTHING.
+ *
+ * WHY THIS IS A THIRD CLASS AND NOT A TWIST ON `frictionUncovered()`.
+ * `composer.json` is one of this runner's command surfaces, so a gate named only
+ * by a composer script counts as WIRED. That is true of the manifest and false of
+ * the repository: `composer verify` is `@guard | @test | @stan | @smoke`, and a
+ * script outside that chain is a script nobody types.
+ *
+ * MEASURED, 2026-10-18, goal 46.84. Four gates were named by composer.json and by
+ * no workflow and no CI file at all:
+ *
+ *   bin/check-test-wallclock-budget.php   bin/check-identity-invariants.php
+ *   bin/check-claim-drift.php             bin/reap-orphan-tests.php
+ *
+ * and `--list` printed `uncovered: 0  orphaned: 0` and exited 0 for all four.
+ * One of them — the wall-clock budget gate — was at that moment RED on the clean
+ * committed tree, for four days, and CI was structurally incapable of noticing.
+ * That is the worst failure shape this file exists to prevent: a gate that has
+ * stopped being run, reported as one that is wired.
+ *
+ * WHY IT FAILS AND `ORPHANED` DOES NOT. ORPHANED is a gate this runner claims
+ * that nothing else names — the operator is already looking for it. DEAD is the
+ * inverse: this repository says it matters, and nothing runs it. Silence is the
+ * defect, so it is a failure.
+ *
+ * THE EXEMPTION, and it is narrow. A gate that genuinely cannot run in CI says
+ * so ON ITS CATALOGUE ENTRY, with a reason, and the exemption is printed on every
+ * run. An unexplained exemption is how a gate dies quietly, which is the sentence
+ * bin/check-test-wallclock-budget.php already uses for `blocked_by`; the same rule
+ * is applied here rather than invented twice.
+ *
+ * @param  array<string, array{sources: list<string>, samples: list<string>}>  $discovered
+ * @param  list<array<string, mixed>>  $catalogue
+ * @return list<array{id: string, sources: list<string>, samples: list<string>, exempt: bool, why: string|null}>
+ */
+function frictionDeadGates(string $root, array $discovered, array $catalogue): array
+{
+    // The CI half of the command surfaces: everything that is not composer.json.
+    // A gate is alive if ANY of these name it, directly or through the
+    // indirect-chain resolver, which records the workflow at the head of its
+    // chain.
+    $ciText = [];
+    foreach (frictionCommandSources($root) as $source) {
+        $name = (string) ($source['name'] ?? '');
+        if (! str_starts_with($name, 'composer.json:')) {
+            $ciText[] = (string) ($source['text'] ?? '');
+        }
+    }
+    $ciBlob = implode("\n", $ciText);
+
+    $covering = [];
+    foreach ($catalogue as $entry) {
+        foreach ((array) ($entry['covers'] ?? []) as $id) {
+            $covering[(string) $id] = $entry;
+        }
+    }
+
+    $dead = [];
+
+    foreach ($discovered as $id => $seen) {
+        $fromCi = false;
+        $composerScripts = [];
+
+        foreach ($seen['sources'] as $source) {
+            if (str_starts_with((string) $source, 'composer.json:')) {
+                $composerScripts[] = substr((string) $source, strlen('composer.json:'));
+
+                continue;
+            }
+            $fromCi = true;
+        }
+
+        if ($fromCi || $composerScripts === []) {
+            continue;
+        }
+
+        $reached = false;
+        foreach ($composerScripts as $script) {
+            foreach (['composer '.$script, 'composer run '.$script, 'composer run-script '.$script] as $form) {
+                if (str_contains($ciBlob, $form)) {
+                    $reached = true;
+                    break 2;
+                }
+            }
+        }
+
+        if ($reached) {
+            continue;
+        }
+
+        $entry = $covering[$id] ?? null;
+        $why = '';
+        if (is_array($entry)) {
+            $declared = $entry['local_only'] ?? null;
+            // A string exempts the whole entry; an array exempts only the
+            // identities it names, which is what a catalogue entry that covers
+            // several gates of different natures needs.
+            if (is_string($declared)) {
+                $why = trim($declared);
+            } elseif (is_array($declared)) {
+                $why = isset($declared[$id]) && is_string($declared[$id])
+                    ? trim($declared[$id])
+                    : '';
+            }
+        }
+        $exempt = $why !== '';
+
+        $dead[] = [
+            'id' => $id,
+            'sources' => $seen['sources'],
+            'samples' => $seen['samples'],
+            'exempt' => $exempt,
+            'why' => $exempt ? $why : null,
+        ];
+    }
+
+    return $dead;
 }
 
 /**
@@ -1325,6 +1455,17 @@ function frictionPrintList(array $discovered, array $catalogue, string $root): v
 {
     $uncovered = frictionUncovered($discovered, $catalogue);
     $orphaned = frictionOrphanedClaims($discovered, $catalogue);
+    $dead = frictionDeadGates($root, $discovered, $catalogue);
+    $deadFailing = 0;
+    $deadExempt = [];
+    foreach ($dead as $gate) {
+        if ($gate['exempt']) {
+            $deadExempt[] = $gate;
+
+            continue;
+        }
+        $deadFailing++;
+    }
 
     $sources = frictionCommandSources($root);
     $sourceNames = [];
@@ -1341,6 +1482,7 @@ function frictionPrintList(array $discovered, array $catalogue, string $root): v
     printf('  claims       : %d catalogue entr%s%s', count($catalogue), count($catalogue) === 1 ? 'y' : 'ies', PHP_EOL);
     printf('  uncovered    : %d%s', count($uncovered), $uncovered === [] ? '' : '  <-- FAILS THE RUN');
     printf('  orphaned     : %d%s', count($orphaned), $orphaned === [] ? '' : '  (run here, by no CI job — reported, not a failure)');
+    printf('  declared-dead: %d%s%s', $deadFailing, $deadExempt === [] ? '' : sprintf(' (%d exempt, each with a stated reason)', count($deadExempt)), $deadFailing === 0 ? '' : '  <-- FAILS THE RUN');
     printf('%s', PHP_EOL);
 
     $byTier = ['fast' => [], 'full' => [], 'ci' => []];
@@ -1382,6 +1524,28 @@ function frictionPrintList(array $discovered, array $catalogue, string $root): v
 
         printf('  Not a failure: the gate runs here. But it runs NOWHERE else, so a red one is%s', PHP_EOL);
         printf('  found by hand or not at all.%s', PHP_EOL);
+    }
+
+    if ($dead !== []) {
+        printf('DECLARED-BUT-DEAD — named by composer.json, claimed, run by NOTHING:%s', PHP_EOL);
+
+        foreach ($dead as $gate) {
+            if ($gate['exempt']) {
+                printf('  %s  [EXEMPT — declared local_only]%s', $gate['id'], PHP_EOL);
+                printf('      %s%s', (string) $gate['why'], PHP_EOL);
+
+                continue;
+            }
+            printf('  %s%s', $gate['id'], PHP_EOL);
+            printf('      named only by: %s%s', implode(', ', $gate['sources']), PHP_EOL);
+            printf('      seen in      : %s%s', implode(', ', $gate['samples']), PHP_EOL);
+        }
+
+        if ($deadFailing > 0) {
+            printf('  A composer script is a COMMAND SURFACE, not a JOB. Wire the script into a%s', PHP_EOL);
+            printf('  workflow, fold it into composer verify, or declare local_only WITH a reason%s', PHP_EOL);
+            printf('  on its catalogue entry. This run FAILED because %d of these run nowhere.%s', $deadFailing, PHP_EOL);
+        }
     }
 }
 
@@ -1699,7 +1863,14 @@ TXT);
 if ($mode === 'list') {
     frictionPrintList($discovered, $catalogue, $root);
 
-    exit(frictionUncovered($discovered, $catalogue) === [] ? 0 : 1);
+    // Two things fail this mode: a gate nobody claims, and a gate this
+    // repository claims that nothing runs. The second is the one that let a RED
+    // gate sit on the clean committed tree for four days behind an `uncovered: 0`
+    // (goal 46.84), so it is checked here and not only printed.
+    $deadGates = frictionDeadGates($root, $discovered, $catalogue);
+    $deadBlocking = array_values(array_filter($deadGates, static fn (array $g): bool => ! $g['exempt']));
+
+    exit(frictionUncovered($discovered, $catalogue) === [] && $deadBlocking === [] ? 0 : 1);
 }
 
 // ---- Run.

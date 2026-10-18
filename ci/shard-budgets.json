@@ -46,7 +46,8 @@
     },
     "Bus": {
       "seconds": 364.412,
-      "kind": "floor",
+      "kind": "operator-gated",
+      "blocked_by": "DISCHARGED BY: re-run this area's tests ALONE on a clean tree and record the wall clock — bin/run-phpunit-shard.php writes the row, bin/rollup-shard-reports.php rolls it up — then set kind=measured, measured_at=<date>, and drop this field. Until then the seconds below are a LOWER BOUND on a run that exited non-zero and must not be read as how long the area takes.",
       "source": "ci/shard-timings-raw.tsv [exit 1: another lane owned that run; seconds are a floor]",
       "measured_at": null,
       "over_target": true,
@@ -68,7 +69,8 @@
     },
     "Console": {
       "seconds": 689.228,
-      "kind": "floor",
+      "kind": "operator-gated",
+      "blocked_by": "DISCHARGED BY: re-run this area's tests ALONE on a clean tree and record the wall clock — bin/run-phpunit-shard.php writes the row, bin/rollup-shard-reports.php rolls it up — then set kind=measured, measured_at=<date>, and drop this field. Until then the seconds below are a LOWER BOUND on a run that exited non-zero and must not be read as how long the area takes.",
       "source": "ci/shard-timings-raw.tsv [exit 2: another lane owned that run; seconds are a floor]",
       "measured_at": null,
       "over_target": true,
@@ -111,7 +113,8 @@
     },
     "Handler": {
       "seconds": 336.531,
-      "kind": "floor",
+      "kind": "operator-gated",
+      "blocked_by": "DISCHARGED BY: re-run this area's tests ALONE on a clean tree and record the wall clock — bin/run-phpunit-shard.php writes the row, bin/rollup-shard-reports.php rolls it up — then set kind=measured, measured_at=<date>, and drop this field. Until then the seconds below are a LOWER BOUND on a run that exited non-zero and must not be read as how long the area takes.",
       "source": "ci/shard-timings-raw.tsv [exit 2: another lane owned that run; seconds are a floor]",
       "measured_at": null,
       "over_target": true,
@@ -126,7 +129,8 @@
     },
     "Ingest": {
       "seconds": 2201.0,
-      "kind": "floor",
+      "kind": "operator-gated",
+      "blocked_by": "DISCHARGED BY: re-run this area's tests ALONE on a clean tree and record the wall clock — bin/run-phpunit-shard.php writes the row, bin/rollup-shard-reports.php rolls it up — then set kind=measured, measured_at=<date>, and drop this field. Until then the seconds below are a LOWER BOUND on a run that exited non-zero and must not be read as how long the area takes.",
       "source": "ci/shard-timings-raw.tsv (re-measured ALONE after the 137; authoritative) [exit 2: another lane owned that run; seconds are a floor]",
       "measured_at": null,
       "over_target": true,
@@ -134,7 +138,8 @@
     },
     "Laravel": {
       "seconds": 201.947,
-      "kind": "floor",
+      "kind": "operator-gated",
+      "blocked_by": "DISCHARGED BY: re-run this area's tests ALONE on a clean tree and record the wall clock — bin/run-phpunit-shard.php writes the row, bin/rollup-shard-reports.php rolls it up — then set kind=measured, measured_at=<date>, and drop this field. Until then the seconds below are a LOWER BOUND on a run that exited non-zero and must not be read as how long the area takes.",
       "source": "ci/shard-timings-raw.tsv [exit 2: another lane owned that run; seconds are a floor]",
       "measured_at": null,
       "over_target": true,
@@ -163,7 +168,8 @@
     },
     "Mirror": {
       "seconds": 440.381,
-      "kind": "floor",
+      "kind": "operator-gated",
+      "blocked_by": "DISCHARGED BY: re-run this area's tests ALONE on a clean tree and record the wall clock — bin/run-phpunit-shard.php writes the row, bin/rollup-shard-reports.php rolls it up — then set kind=measured, measured_at=<date>, and drop this field. Until then the seconds below are a LOWER BOUND on a run that exited non-zero and must not be read as how long the area takes.",
       "source": "ci/shard-timings-raw.tsv [exit 2: another lane owned that run; seconds are a floor]",
       "measured_at": null,
       "over_target": true,
@@ -179,7 +185,8 @@
     },
     "New": {
       "seconds": 57.35,
-      "kind": "floor",
+      "kind": "operator-gated",
+      "blocked_by": "DISCHARGED BY: re-run this area's tests ALONE on a clean tree and record the wall clock — bin/run-phpunit-shard.php writes the row, bin/rollup-shard-reports.php rolls it up — then set kind=measured, measured_at=<date>, and drop this field. Until then the seconds below are a LOWER BOUND on a run that exited non-zero and must not be read as how long the area takes.",
       "source": "ci/shard-timings-raw.tsv [exit 2: another lane owned that run; seconds are a floor]",
       "measured_at": null,
       "over_target": false,
@@ -201,7 +208,8 @@
     },
     "Pg": {
       "seconds": 12.52,
-      "kind": "floor",
+      "kind": "operator-gated",
+      "blocked_by": "DISCHARGED BY: re-run this area's tests ALONE on a clean tree and record the wall clock — bin/run-phpunit-shard.php writes the row, bin/rollup-shard-reports.php rolls it up — then set kind=measured, measured_at=<date>, and drop this field. Until then the seconds below are a LOWER BOUND on a run that exited non-zero and must not be read as how long the area takes.",
       "source": "ci/shard-timings-raw.tsv [exit 2: another lane owned that run; seconds are a floor]",
       "measured_at": null,
       "over_target": false,
@@ -216,7 +224,8 @@
     },
     "Schema": {
       "seconds": 1758.487,
-      "kind": "floor",
+      "kind": "operator-gated",
+      "blocked_by": "DISCHARGED BY: re-run this area's tests ALONE on a clean tree and record the wall clock — bin/run-phpunit-shard.php writes the row, bin/rollup-shard-reports.php rolls it up — then set kind=measured, measured_at=<date>, and drop this field. Until then the seconds below are a LOWER BOUND on a run that exited non-zero and must not be read as how long the area takes.",
       "source": "ci/shard-timings-raw.tsv [exit 2: another lane owned that run; seconds are a floor]",
       "measured_at": null,
       "over_target": true,
@@ -251,11 +260,12 @@
       "over_target": false
     },
     "Support": {
-      "seconds": null,
-      "kind": "no-suite",
-      "source": "tests/Support holds shared test doubles and helpers, zero test classes \u2014 a wall-clock budget is meaningless",
-      "measured_at": null,
-      "over_target": null
+      "seconds": 0.43,
+      "kind": "measured",
+      "source": "measured 2026-10-18 against pinned commit 5810d653 (clean tree), 3 runs, median of 0.42/0.38/0.43, exit 0, vendor/bin/phpunit tests/Support",
+      "measured_at": "2026-10-18",
+      "over_target": false,
+      "note": "This entry used to claim `kind: no-suite` with the rationale \"tests/Support holds shared test doubles and helpers, zero test classes\". That became FALSE at ae2fb8a5, which added FakeUserScopeDifferentialTest — a test landed in a directory the budget had declared empty, which is precisely the class of committed number AGENTS.md:255-258 forbids. The gate caught it and nothing was listening (goal 46.84). Measured rather than re-declared, because a second plausible number would repeat the defect this entry already committed once."
     },
     "Teleframe": {
       "seconds": 0.931,

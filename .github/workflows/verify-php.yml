@@ -517,6 +517,53 @@ jobs:
       - name: Friction gate — coverage analysis (no checks executed)
         run: php bin/friction-gate.php --list
 
+      # The wall-clock budget check, in 0.1s, and it is the step that makes the
+      # step above honest.
+      #
+      # WHY IT IS HERE AND NOT LEFT TO `composer friction`. `composer friction`
+      # is a LOCAL convenience; nothing in CI ran it. And bin/friction-gate.php
+      # --list, which is what CI runs, executes NO checks by design — it only
+      # asks whether every gate is still wired into something. So for four days
+      # (2026-10-18, goal 46.84) this file was RED on the clean committed tree —
+      # nine budgets declared `kind: "floor"`, which the gate's own schema does
+      # not accept, and an area declaring `no-suite` that holds a test — and CI
+      # was STRUCTURALLY INCAPABLE of going red on it, because the coverage step
+      # counted `composer.json` as a command surface and reported
+      # `uncovered: 0 orphaned: 0`.
+      #
+      # A gate's `why:` in the catalogue says it: "a budget nobody checks is how
+      # that came back". It came back.
+      #
+      # It costs 0.1s because it validates JSON and reads directories; it runs
+      # no suite, which is why it can live here without spending CI time. And it
+      # is deliberately NOT folded into `--list`: a coverage analysis that also
+      # executes checks cannot be run for its coverage, because a slow check
+      # would make coverage expensive, and an expensive coverage check is one
+      # nobody runs.
+      - name: Test wall-clock budget — every area under a declared budget
+        run: composer test-budget
+
+      # Two more gates that were, until goal 46.84, named by composer.json and
+      # by no job at all — which the coverage step counted as WIRED, because a
+      # composer script is a command surface. They are wired here because both
+      # catch things that have actually happened in this repository:
+      #
+      #   identity-invariants  NEW-1 silently discarded 499 of 500 bus messages.
+      #                        A gate written from that scar, run by nobody.
+      #   claim-drift          "docs and ledgers asserting a surface that the tree
+      #                        has since outgrown". On the day it was wired,
+      #                        AGENTS.md still documented a POST
+      #                        accounts/{id}/presence route that returns 404 — the
+      #                        real POST is /presence/touch. A report gate, so it
+      #                        exits 0 unless --strict; the value is the report.
+      #
+      # Both are pure reads: JSON, directories and a class scan. Neither runs the
+      # suite, which is why they cost ~0.2s here rather than a shard.
+      - name: Identity invariants — an update identity that identifies one update
+        run: composer invariants
+      - name: Claim drift — docs asserting a surface the tree has outgrown (report)
+        run: composer claims
+
   # ───────────────────────────────────────────────────────────────────────────
   # verify-shards — the sharded suite (.gitlab-ci.yml:259-375)
   #

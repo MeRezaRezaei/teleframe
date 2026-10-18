@@ -9681,3 +9681,181 @@ red about the work that had been sitting unverified since 2026-10-15 — which i
 **Mirror first, then GitHub, as `AGENTS.md` requires:** pipeline 2355
 `publish-public` **success** on `08d3a36e`; GitHub Actions running the full set on
 the resulting publish, `security` **success**, `verify-php` `pending`.
+
+---
+
+## [ ] 46.84 — A GATE IS RED, NOTHING COLLECTS IT, AND THE INSTRUMENT THAT SHOULD HAVE NOTICED IS BLIND TO EXACTLY THAT.
+
+### THE EXTRACTION (round 2, 2026-10-18: three lanes in ONE step, all collected)
+
+| Lane | Lens | Verdict |
+| --- | --- | --- |
+| 1 | master-goal stop condition (b) | *(running — collected below if it finished)* |
+| 2 | the operator's standing METHOD directives | *(running)* |
+| 3 | friction hunt against the live tree | **six findings; the worst in the project right now** |
+
+Lane 3's worst is taken. Its finding was **independently reproduced three times by
+me before a single character was changed**, which is the bar every finding in this
+ledger now has to clear.
+
+### ⛔ FINDING 1 — THE WALL-CLOCK BUDGET GATE IS RED ON THE CLEAN COMMITTED TREE
+
+```
+$ php bin/check-test-wallclock-budget.php
+  areas on disk: 37   budgets declared: 37   measured: 26   unmeasured: 0
+
+  FAIL  budget for "Bus" needs "kind" to be one of measured / assumed / operator-gated / no-suite (got 'floor')
+  FAIL  budget for "Console" … (got 'floor')        FAIL  "Handler" …
+  FAIL  budget for "Ingest" … (got 'floor')         FAIL  "Laravel" …
+  FAIL  budget for "Mirror" … (got 'floor')         FAIL  "New" …
+  FAIL  budget for "Pg" … (got 'floor')             FAIL  "Schema" …
+  FAIL  budget for "Support" declares kind=no-suite but tests/Support CONTAINS TESTS —
+        the cheapest possible way to disable this gate is refused
+
+RESULT: FAIL — the suite's wall-clock cost is not under a declared, measured budget.
+BUDGET_EXIT=1
+```
+
+### ⛔ AND **NOTHING ANYWHERE RUNS IT** — which is why this is finding 1 and not a footnote
+
+```
+$ grep -rn "check-test-wallclock-budget\|test-budget" .github/workflows/ .gitlab-ci.yml composer.json
+composer.json:104:  "test-budget": "@php bin/check-test-wallclock-budget.php",
+```
+
+**One hit, in `composer.json`, and nothing invokes that script.** `composer verify`
+is `@guard | @test | @stan | @smoke` — `test-budget` is not in it. No workflow runs
+it. `.gitlab-ci.yml` does not. **CI is structurally incapable of going red on it.**
+
+And the catalogue entry's own `why:` is the sentence this finding is about:
+
+> *"a budget nobody checks is how that came back"*
+
+**The budget is now unchecked.** The gate that exists to stop this is the gate that
+stopped happening.
+
+### ⛔ FINDING 4 — ONE COMMIT SHIPPED BOTH THE HONESTY FIX AND THE GATE BREAK
+
+```
+$ git show e6682744 -- ci/shard-budgets.json | grep -E "^[+-].*kind"
+-      "kind": "measured",   ×9
++      "kind": "floor",      ×9
+```
+
+`e6682744` — *"ci: stop nine corrupted runs from being published as measurements"* —
+did the right thing: it refused to call corrupted runs measurements. And in the same
+commit it wrote a value **the only thing that reads it does not understand**
+(`bin/check-test-wallclock-budget.php:143`: `$VALID = ['measured', 'assumed',
+'operator-gated', 'no-suite']`). So it turned nine gates red **with no collector**.
+Only a running gate could have seen that, and there was no running gate.
+
+### ⛔ FINDING 2 — WHY IT SURVIVED: THE COVERAGE CHECK CERTIFIES GATES NOBODY RUNS
+
+```
+$ php bin/friction-gate.php --list
+  gates named : 30 distinct identities
+  claims       : 22 catalogue entries
+  uncovered    : 0  orphaned     : 0        EXIT=0
+```
+
+`composer.json` is one of the gate's 32 "command surfaces", so a gate named **only**
+by a composer script nobody invokes counts as wired. Measured — these four are in
+**no workflow and no CI file at all**:
+
+```
+check-test-wallclock-budget.php  workflows=[NONE]  composer=[yes]
+check-identity-invariants.php    workflows=[NONE]  composer=[yes]
+check-claim-drift.php            workflows=[NONE]  composer=[yes]
+reap-orphan-tests.php            workflows=[NONE]  composer=[yes]
+```
+
+Four of the ten FAST-tier gates are simultaneously "covered" and never executed,
+while `--list` prints green. **Fixing finding 1 without fixing this means the next
+one survives identically.** That is why this goal takes both.
+
+### ⛔ FINDING 3 — A COMMITTED LIE, AND IT IS THE SAME LIE THE GATE REFUSES
+
+`ci/shard-budgets.json`, area `Support`:
+```json
+{ "seconds": null, "kind": "no-suite",
+  "source": "tests/Support holds shared test doubles and helpers, zero test classes …" }
+```
+```
+$ grep -l "extends TestCase" tests/Support/*.php
+tests/Support/FakeUserScopeDifferentialTest.php
+```
+`ae2fb8a5` put a test in a directory the budget declared empty. That is precisely
+what `AGENTS.md:255-258` forbids — a committed number describing a tree that was
+never committed — and the gate caught it. Nobody was listening.
+
+### ⛔ FINDINGS 5 AND 6 — THE CONTRACT, ASSERTING THINGS THE TREE HAS OUTGROWN
+
+`AGENTS.md:210` documents `GET/POST accounts/{id}/presence` and points at
+`DashboardRoutes.php:71-77`. Measured:
+
+```
+$ grep -n "presence\|switch" src/Laravel/Http/Controllers/Dashboard/DashboardRoutes.php
+87: $router->get('accounts/{id}/presence', …)
+88: $router->post('accounts/{id}/presence/touch', …)
+93: $router->post('accounts/{id}/switch', …)
+$ sed -n '71,77p' …/DashboardRoutes.php
+    $router->get('/', …DashboardController…)          ← the dashboard, not presence
+    $router->get('apps', …)  $router->post('apps', …)
+```
+
+**There is no `POST accounts/{id}/presence`.** The POST is `/presence/touch`.
+Anyone coding against that line writes a route that 404s. And `:71-77` is the
+dashboard/apps block.
+
+`AGENTS.md:220` says *"Every path below carries an `@generated` marker"* while
+listing `src/Laravel/Migrations/`; that directory has **0** markers and
+`regen-gates.yml:580` says the opposite — *"the curated dial is hand-authored, so
+`--ship` is a no-op by design."*
+
+### THE RULING ON HOW TO FIX THE NINE `floor` AREAS — and the trap in it
+
+There is an obvious fix that is wrong: teach the gate `floor` as a sixth legal kind.
+That would make nine **unmeasured** budgets **pass**, which is exactly what the
+gate's own `no-suite` branch refuses — *"the cheapest possible way to disable this
+gate is refused"*. A new permissive kind is that cheat wearing a different hat.
+
+The gate already ships the honest answer, at `check-test-wallclock-budget.php:179`:
+
+> `budget for "%s" is operator-gated but does not name "blocked_by" — an unexplained permanent exemption is how a gate dies quietly`
+
+**`operator-gated` + a named `blocked_by` is the true statement**: these nine areas
+have no trustworthy number because the runs that produced them were corrupted, and
+re-measurement is owed. The gate goes green **while saying the debt out loud**, and
+`blocked_by` names who owes it. Re-measuring nine areas is real work and belongs to
+its own plan, not to a gate repair smuggled into a schema edit.
+
+### MISSION PLAN
+
+- [ ] **1. Collect the gate.** Wire `composer test-budget` into `.github/workflows/verify-php.yml`
+      as its own step. It is 0.1 s of JSON validation — it runs no suite, which is
+      why it can live in CI without costing anything.
+- [ ] **2. Reconcile `ci/shard-budgets.json`.** Nine `floor` → `operator-gated` with a
+      named `blocked_by`; area `Support` loses its false `no-suite` claim and is
+      measured like any other. **No new permissive kind.**
+- [ ] **3. The meta-fix.** `friction-gate.php` must distinguish *named by a job that
+      runs* from *named by a composer script nobody invokes*, and report the second
+      class as its own failure — `declared-but-dead`. Without this, step 1 is a patch
+      and the same class returns.
+- [ ] **4. Fix the two false `AGENTS.md` claims** (the `POST …/presence` route that
+      404s, and the `@generated` marker overstatement), with the real `file:line`.
+- [ ] **5. Red first.** Paste the gate's red before the fix and its green after, and
+      make the new `declared-but-dead` class **observed failing** on the four scripts
+      it is supposed to catch, then green. *A gate never observed failing is not a gate.*
+
+### VERIFY
+
+```bash
+timeout -k 5 180 php bin/check-test-wallclock-budget.php        # exit 0, zero FAIL
+timeout -k 5 180 php bin/friction-gate.php --list               # uncovered 0, dead 0
+timeout -k 5 60  grep -c "test-budget" .github/workflows/verify-php.yml   # 1
+timeout -k 5 60  grep -n "accounts/{id}/presence" AGENTS.md    # /touch, and the true line
+timeout -k 5 120 vendor/bin/phpunit tests/Config --colors=never
+timeout -k 5 300 php bin/scan-credentials.php
+```
+
+**Never** `composer verify`, never bare `vendor/bin/phpunit`.
