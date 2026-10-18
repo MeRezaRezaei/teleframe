@@ -4987,3 +4987,4227 @@ SHARD PARTITION OK over 4714 tests.
 **The lesson worth keeping:** a gate that has never run is not a gate, and a gate that fails open is
 worse than one that is absent. Both were true here at once — the mirror that publishes was broken, and
 the partition that claims the tests was stale. Neither would ever have been noticed by waiting longer.
+
+---
+
+## Cycle 46 — 2026-10-17 — is the tests solved all?
+
+**Verbatim anchor.** The operator's raw words for this cycle, in full, are five lines:
+
+> What did we do so far?
+>
+> is the tests solved all ?
+>
+> .
+>
+> Continue if you have next steps, or stop and ask for clarification if you are unsure how to proceed.
+>
+> conitnue
+
+Stored whole at `.brain/verbatim/2026-10-17-session-opener.md`. The load-bearing question is
+**"is the tests solved all ?"** — and the honest answer was **no**.
+
+**Anchor honesty.** This cycle is `DERIVED`, not `VERBATIM`-driven. The archive is real and
+deep (`.brain/verbatim.md`, 548→574 entries, 21 message-days) but it **stops at 2026-10-12**;
+§10 of `.brain/verbatim-coverage.md` records that 2026-10-13→17 were never extracted. So the
+five lines above are the only operator words for this cycle, and the goals below come from
+them read against the code — not from an older verbatim that says what to build.
+
+### The three gaps the question exposed
+
+| # | Goal | Status | Evidence |
+|---|---|---|---|
+| 46.1 | Measure a mutation score — no score had ever been measured | `[x]` measured, survivors open | Infection 0.35.8, `EntityParser`, scoped to its 5 covering files (38 tests/219 assertions, proven scoped from Infection's own generated initial-run config): **404 mutants, 264 killed, 137 escaped, 3 timed out, MCC 100%, Covered MSI 65.35%**. Harness proof first: `--noop` → 392 mutants, **0 killed**, exit 0. |
+| 46.2 | Fix the Neverfail oracles my own audit named | `[x]` 9/9 | Catalogue was 10 across 9 methods; 2 already resolved. Each of the 9 fixed with the **original** assertions run green against a planted defect and the fixed ones red — because "the fixed test goes red" does not prove the old one was neverfail. `tests/Handler` OK (186 tests) both orders. |
+| 46.3 | Find every red area, not only the ones I ran | `[x]` | 37 areas, 33 run, **1 RED, 1 TIMEOUT, 1 EMPTY, 30 GREEN**. `Config` red proven deterministic under two random seeds. |
+
+### 46.4 — a recommended fix that was wrong, and why that is the finding
+
+The sweep concluded: *"Three deleted lines clear both failures"* — classification **TEST DEFECT,
+stale fixture**. **Rejected.** All three keys are read by shipped code:
+
+- `premium` → `BackupRunner::premiumFlag()` (`BackupRunner.php:610`) which **throws on a non-bool**
+- `peer_type` / `peer_id` → the vault-factory bind (`TeleframeServiceProvider.php:518, 524-525`)
+  pulls them off `config('teleframe.backup.sets.'.$setId)` and passes them to
+  `TelegramVault::forScope()` (`:527-533`)
+
+The provider's own comment says it outright: *"declaring them here without this would have made
+them config read by nothing"* (`:504-506`). So this was never a stale fixture — it was **shipped
+production code reading three config keys the package never declared**.
+
+Fixed by **declaring** the three in `src/Laravel/config/teleframe.php`, not by deleting
+coverage. `peer_type`/`peer_id` declared `null` on purpose so the bind's `?? PEER_CHANNEL`
+fallback stays reachable.
+
+```
+BEFORE: Tests: 76, Assertions: 1649, Failures: 2.   (exit 1)
+AFTER:  OK (76 tests, 1653 assertions)              (exit 0)
+BACKUP: OK (218 tests, 1186 assertions)             (unaffected)
+```
+
+Evidence: `.brain/evidence/2026-10-17-config-registry-three-way-drift-RESOLVED.md`.
+
+### 46.5 — stale claims this cycle CORRECTED
+
+Carried forward into this session and found **wrong on arrival**:
+
+1. **"CI has never run / mirror never published."** Wrong. `glab ci status` → pipeline **2271
+   `publish-public` SUCCESS**, SHA `fb11497`, and `bin/verify-shard-partition.php` passes over 8
+   shards. The mirror works. Only a **local** push is unavailable — the local `glab` token reads
+   but lacks `write_repository`, and the cycle constraint forbids pushing origin anyway. **My
+   HEAD `7bc06e40` is therefore ahead of CI and unverified by it, which is correct and expected.**
+2. **"`tests/Support` reports No tests executed — a defect."** Wrong. It is the **doubles**
+   directory (`ArrayRedis`, `FakeVaultApi`, `ScriptedFetch`, …), registered as a suite at
+   `phpunit.xml.dist:130-132`. Exit 0 on zero tests is correct behaviour. It is a bookkeeping
+   wart, not a red area.
+3. **"No verbatim archive exists for this project."** **My own error, this cycle.** I probed
+   `docs/verbatim.md` and `docs/verbatim/`, found nothing, and concluded absence — while the
+   archive sat at `.brain/verbatim.md` (64,596 lines) with 60 files in `.brain/verbatim/`.
+   `f3ab9489` moved it out of `docs/` (D-036); the `docs/verbatim-goals.md:548` citations still
+   in old evidence are **stale, pre-dating the move**. Four files written to the wrong path were
+   deleted. Recorded because a failed lookup on one path shape is a finding about the lookup.
+
+### Still open, carried
+
+| Gap | Why open |
+|---|---|
+| **137 EntityParser survivors** | 4 real root causes: 68 scanner lookahead bounds (no delimiter in the last 1–2 chars), 11 unmapped HTML tags (`<pre>`, `default`), 22 logic operators, 3 infinite loops. 4 genuinely unkillable (`libxml_clear_errors`, 2 `loadHTML` flags, one verified-equivalent `strtolower`). |
+| **`tests/Schema` 226/543 unobserved** | 900 s reached 58%. Not "probably fine". |
+| **Unscoped Infection dies SIGTERM (143) at ~6%** | Second blocker, separate from `Config`. Fixing Config did **not** unblock it. |
+| **`ci/shard-budgets.json` records `Ingest 2201 s`, exit 2** | An **aborted** run recorded as authoritative; the field contradicts itself ("authoritative" + "floor"). |
+| **21 self-skipped assertions behind exit-0 areas** | Bus 12, Store 5, Teleframe 2, Ingest 1, Laravel 1. |
+| **Archive stops 2026-10-12; 13→17 never extracted** | `verbatim-coverage.md` §10. |
+| **Archive purity: agent briefs stored as operator words** | Named there as *"the next verbatim task"*: 2026-10-04 (75), 10-05 (54), 10-02 (19), 09-27 (13), 10-03 (10), 09-24 (8), 10-01/09-29 (4 each), 10-08/10-10 (2 each), 09-25 (1). |
+| **PASSPORT-DOC** | The prior cycle's named next slice, still unstarted. |
+| SEC-3 purge + revoke; browser E2E; live account | Owner-gated. |
+
+### 46.6 — mutation proof advanced: 65.35% → 85%, and the survivors re-measured
+
+Re-measured by the main agent, same scope plus the new files, `--with-timeouts` on:
+
+```
+BASELINE:  404 total / 264 killed / 137 escaped /  3 timeout / Covered MSI 65.35%
+NOW:       401 total / 347 killed /  54 escaped /  0 timeout / Covered MSI    85%
+```
+
+Three new test files, **zero `src/` change** (`git diff -- src/Core/Entities/` empty):
+
+- `tests/Core/EntityScannerLookaheadBoundaryTest.php` — 22 tests, end-of-string delimiter boundaries
+- `tests/Core/EntityParserHtmlTagMappingTest.php` — alias arms, `<pre>` geometry, `default=>null` via `<div>`, `document_id` int
+- `tests/Core/EntityParserMarkdownOffsetTest.php` — pre-block offset advance (length rtrimmed, offset untrimmed, accumulate-not-assign)
+
+Gates: `OK (39 tests, 131 assertions)` · credential guard exit 0 · smoke exit 0 · PHPStan level 5 on
+`src/Laravel/config` **[OK] No errors**.
+
+**Two root causes were WRONG as first stated, and reading the file is what caught them:**
+
+1. *"No test feeds `<pre>`/`<u>`/`<s>`/`<a href>`."* **False** — the property corpus already fed
+   them. They survived because that property asserts **rtrim-stability of the entities that came
+   back**, and *reduced output satisfies it more easily*. A property test cannot see a **missing**
+   entity. Recorded in the new class docblock so the next agent does not rebuild a property test
+   here and call it coverage.
+2. *Scanner survivors = "no delimiter at end of string".* Partly right; the residue is arithmetic
+   on loop counters (`IncrementInteger` 11, `DecrementInteger` 7, `LessThan` 7, `Plus` 6) that
+   survived for the same shape of reason.
+
+### 46.7 — the 54 survivors, honestly classified
+
+| family | n | verdict |
+|---|---|---|
+| DecrementInteger 11 · IncrementInteger 7 · LessThan 7 · Plus 6 | 31 | **REAL GAP** — loop-counter arithmetic in the scanner; needs the same boundary treatment one level deeper |
+| Break_ 6 | 6 | **REAL GAP** |
+| FunctionCallRemoval 3 | 3 | 1 **UNKILLABLE** (`libxml_clear_errors`, process-global); 2 real |
+| UnwrapTrim 2 · UnwrapArraySplice 2 | 4 | **REAL GAP** |
+| ProtectedVisibility 2 | 2 | **UNKILLABLE** — proven: only 3 call sites, all `self::`, no subclass in repo. A subclass probe shows `private` would fatal, so it *is* a real API change — but nothing sits outside the class to observe it. **Not manufactured into a kill.** |
+| LogicalAnd 2 · Assignment 2 | 4 | **REAL GAP** |
+| UnwrapStrToLower 1 · PlusEqual 1 · Minus 1 · ConcatOperandRemoval 1 · BitwiseOr 1 | 5 | **UNKILLABLE** — `loadHTML` flags, `<body>` wrapper, and a verified-equivalent `strtolower` |
+
+**Gating ruling.** Start the ratchet **below** current and climb: `--min-covered-msi=80` with a
+decimal, never an integer. Never `--ignore-msi-with-no-mutations`. `--with-timeouts` is
+**necessity, not hygiene** — the 3 timeouts are infinite loops (`$i--`, `$i -= 2`) that default
+settings score as KILLS; without it the baseline read 66.09% and 3 of those "kills" were the
+harness killing a hung process.
+
+### 46.8 — the archive's 5-day hole is closed
+
+211 operator entries recovered across 2026-10-13 → 10-17 (281 sessions, 606 user parts, 363
+dropped as briefs, 31 synthetic control-plane). 605 in scope = 211 + 363 + 31.
+
+- **Two real defects found by doing it:** the extractor's directory list still pointed only at
+  `/home/me/…`, but the operator's own sessions from **10-16** live in
+  `/home/codeh/Documents/projects/teleframe` — without the fix, 10-16 lost 8 entries and 10-17
+  lost 3. And §10's classifier script is **gone from the box**, so the signature set was
+  reconstructed **wider, never narrower**, then validated by reproducing 10-11 byte-for-byte.
+- Gates: `git diff --check` exit 0 · credential guard exit 0 (clean, 5848 files, full history) ·
+  all 65 verbatim files carry an index row · `entry_count()` non-zero for all five · second run
+  byte-identical.
+- **This session's own words are now in the archive**: `2026-10-17-notes.md:3025` →
+  `> is the tests solved all ?`
+- **Source of truth corrected:** the DB holding this archive is
+  `~/.local/share/codeh-opencode/opencode/opencode.db`, **not** the path in the §10 brief
+  (`~/.local/share/opencode/opencode.db` resolves to a 7-session store with no teleframe history).
+
+### 46.9 — flags the lanes raised, not silently resolved
+
+- **10-17 is a snapshot at 22:45 UTC**; the day was still running and needs appending per §5.
+- **This pass's own dispatch brief** (10-17 20:29:08) was **dropped** as a lane brief per "never
+  store a subagent dispatch prompt as operator text" — even though the wording is the operator's.
+  Recorded, flagged, **not decided**.
+- **10-12 would differ by one entry** under this classifier (it keeps a 31 KB skill paste §10
+  dropped). Keeping it is §5/§9, so the committed 10-12 file was left untouched and the
+  divergence documented.
+- **Two operator goal texts are in the review file but absent from the archive** (10-07 07:15:54,
+  10-10 19:51:33) — goal-plugin events on days extracted before this rule existed.
+- The mutation scanner lane **terminally failed** (`child_rejected`) after writing its test file
+  and before writing its evidence file. Its 22 tests are green and counted in the 85%; **its
+  red→green per-mutation transcript is NOT recorded**, so those kills are less well evidenced
+  than the other two lanes'. `src/` is clean — no half-applied plant survived.
+
+### Sibling task, still open
+
+The pre-existing purity defect is untouched: 10-04 (75), 10-05 (54), 10-02 (19), 09-27 (13),
+10-03 (10), 09-24 (8), 10-01/09-29 (4 each), 10-08/10-10 (2 each), 09-25 (1) still carry stored
+briefs. `LANE_RULES_FROM = "2026-10-11"` deliberately prevents a full re-run from silently doing
+that repair.
+
+### 46.10 — a SHIPPED DEFECT found by closing survivors, not by any red test
+
+Closing the scanner survivors surfaced a real product defect, not a coverage gap.
+
+`markdownToEntities()` advanced `$i += 3` past a fence opener **before** proving a
+closing fence existed, and had no `else`. An unclosed fence therefore fell through
+having already consumed three characters:
+
+| input | before | after |
+|---|---|---|
+| `"```abc"` | `` "`bc" `` | `"```abc"` |
+| `"```x\ny"` | `` "`\ny" `` | `"```x\ny"` |
+| `` "````" `` | `` "`" `` | `` "````" `` |
+
+**Why it is a defect, not a pin.** Telegram's server *rejects* an unclosed fence, so
+the only defensible behaviours are "keep it literal" or "refuse". Deleting a backtick
+is neither. The sibling malformed constructs already prove the intended rule — `"`abc"`,
+`"[abc"`, `"![abc"` all survive literally; the fence was the odd one out.
+
+Fixed in `src/Core/Entities/EntityParser.php` by restoring the whole backtick run and
+resuming past it. Evidence, including the two wrong turns: `.brain/evidence/2026-10-17-unclosed-fence-fidelity-defect.md`.
+
+**Two of my own claims were wrong and the tests caught both:**
+1. I wrote that resuming one character after the opener "cannot re-enter" the fence
+   branch. **False** on a run of 4+ backticks — `"````"` came out `"``````"`. I had
+   traded a deletion bug for a duplication bug. A comment asserting a control-flow
+   property is itself the kind of claim a mutation test exists to check.
+2. I asserted six backticks should stay literal. **The parser is right** — six backticks
+   open at 0 and close at 3, a well-formed empty fence, and `text=""` is faithful.
+
+Proof: fix reverted to HEAD → `Tests: 4, Failures: 4`. Restored → `OK (36 tests, 77 assertions)`.
+Three targeted plants each observed RED. PHPStan's `alwaysTrue` rejection of the
+leftover null check was correct and is now a documented bare block.
+
+Gates: `tests/Core` + `tests/Message` `OK (565 tests, 8735 assertions)` · phpstan level 5
+`[OK] No errors` · credential guard exit 0 · 0 `preg_*` calls.
+
+### 46.11 — MSI is flat at 85% while the escaped count falls 137 → 47
+
+| stage | killed | escaped | covered MSI |
+|---|---|---|---|
+| baseline | 264 | 137 | 65.35% |
+| three test lanes | 347 | 54 | 85% |
+| + delimiter-stack tests | 357 | 51 | 85% |
+| + offset-accumulation tests | **361** | **47** | **85%** |
+
+Each `src` fix generates its own mutants: my new branch produced 12, and the new tests
+killed 10 of them. MSI is a ratio, so a percentage can hold while the absolute number
+falls. **The escaped count is the honest metric for this work: 137 → 47, a 66% drop.**
+A gating policy that watched only MSI would have shown three flat stages.
+
+New survivor families after this cycle: `DecrementInteger` 10, `IncrementInteger` 6,
+`Break_` 6, `Plus` 5, `LessThan` 4, `Increment` 4, `Assignment` 4 — 45 of the 47 are
+loop arithmetic in the remaining scan loops. `ProtectedVisibility` 2 and
+`UnwrapStrToLower`/`BitwiseOr`/`ConcatOperandRemoval` stay **UNKILLABLE** with proofs.
+
+### 46.12 — emoji + stack offsets: escaped 47 → 33, covered MSI 85% → 89%
+
+`tests/Core/EntityEmojiAndStackOffsetTest.php` (18 tests) drove the two properties
+that made 45 loop-arithmetic survivors invisible:
+
+1. **Everything started at offset 0.** `$utf16Offset` begins at 0, so `+=` and `=`
+   agree on the *first* construct. Only a construct preceded by real text — or a
+   **second** construct after it — separates them.
+2. **Every delimiter closed in order.** The stack was never asked to pair an inner
+   delimiter with an outer one of a different width, nor to reopen after closing.
+
+**The accumulate-mutant shape, now seen twice.** On `EntityParser.php:216`
+(`$utf16Offset += getUtf16Length($altText)`) a plant of `=` stayed **GREEN** against
+a test that asserted the emoji's own offset. `$startOffset` is captured at `:214`
+BEFORE the advance, so it reads 3 whether the advance is `+=` or `=` — the mutation
+is invisible from the construct it happens in. It needs a **following** span:
+
+```
+ab ![x](tg://emoji?id=5)*b*   →  emoji(3,1) + bold(4,1)
+                                 +=  gives 4 ·  =  gives 1
+```
+
+Same shape as the unclosed-fence offset mutants in 46.10. This is the general rule
+worth keeping: **an accumulate mutation on the first construct in a parse is
+unobservable by construction.**
+
+Six targeted plants, each reverted:
+
+| plant | result |
+|---|---|
+| `:215` altText append → assign | **RED** (3 tests) |
+| `:216` offset accumulate → assign | **RED** (1 test, only after adding the following span) |
+| `:279` two-char step 2 → 1 | **RED** (6 tests) |
+| `:210` altText slice +1 | **RED** (5 tests) |
+| `:195` bracket loop bound +1 | green — unreachable off-by-one, the slice bounds it |
+| `:203` paren loop bound +1 | green — same |
+
+The last two are recorded rather than hidden: widening a scan loop's bound past
+`$len` does not change the output, because the `array_slice` bounds that follow
+already clamp. Not a coverage hole — a genuinely unobservable mutation.
+
+**A parser gap pinned honestly, not papered over.** `> blockquote` and `# heading`
+are supported by Telegram MarkdownV2 and **not recognised by this parser** — they
+stay literal. The test says so explicitly and calls it a parser gap, so the next
+reader sees the decision rather than a green check implying correctness.
+
+### Mutation scoreboard, this cycle
+
+| stage | killed | escaped | covered MSI |
+|---|---|---|---|
+| baseline (5 files) | 264 | 137 | 65.35% |
+| + html-tags lane | ~317 | ~79 | ~78% |
+| + scanner boundary lane | 347 | 54 | 85% |
+| + delimiter-stack tests | 357 | 51 | 85% |
+| + offset-accumulation tests | 361 | 47 | 85% |
+| + emoji/stack offset tests | **376** | **33** | **89%** |
+
+**escaped 137 → 33, a 76% reduction.** MSI is flat across three stages because each
+`src` fix adds its own mutants — the ratio hides the absolute progress, so the escaped
+count is the metric this work is tracked on.
+
+Gates: `tests/Core` + `tests/Message` `OK (589 tests, 8785 assertions)` · phpstan level 5
+`[OK] No errors` · smoke exit 0 · credential guard clean · 0 `preg_*` calls.
+
+**33 survivors, of which 4 are proven UNKILLABLE** (`libxml_clear_errors`, the two
+`loadHTML` flags, one verified-equivalent `strtolower`) and 2 are `ProtectedVisibility`
+with a proof. The remaining 27 are loop arithmetic in the emoji and stack scans; the
+two loop-bound widenings above are among them and are documented as unobservable.
+
+### 46.13 — escape hop + empty guards: escaped 33 → 31, covered MSI 89% → 90%
+
+`tests/Core/EntityEscapeAndEmptyGuardTest.php` (11 tests) closed the last three
+guard families, each with an observed red→green plant:
+
+| site | plant | result |
+|---|---|---|
+| `:70` | `trim($markdown) === ''` → `=== ''` | **RED** — whitespace-only input |
+| `:35` | `trim($html) === ''` → `=== ''` | **RED** — same, HTML entry |
+| `:87` | `$chars[++$i]` → `$chars[$i]` | **RED** (6 tests) — pre-increment vs plain read |
+| `:90` | `$i++` removed | **RED** (4 tests) — the step past the escaped char |
+
+**A premise of mine that was wrong again, third time this cycle.** I asserted
+"whitespace around content is stripped". **It is not.** `trim($x) === ''` is a
+BLANK check, not a trim: it returns early only when the whole input is blank. With
+real content the surrounding whitespace is preserved and counts toward the entity's
+offset — `"  *b*  "` keeps both spaces and puts the span at offset **2**, not 0.
+
+The corrected test is `test_whitespace_around_content_is_preserved_and_offsets_the_entity`.
+It matters beyond the test: a caller that trimmed here would silently rewrite the
+user's message, which is the fidelity rule this whole suite is built on.
+
+**Three wrong premises, three caught, one pattern.** 46.10 (fence duplication),
+46.12 (nested-link framing), 46.13 (trim-vs-blank). Every one was a claim about what
+the code *does*, asserted without running it. The cost is three test iterations; the
+alternative — writing them from reading and shipping them green — would have put
+three false pins into the suite, which is worse than no test.
+
+### Final `EntityParser` scoreboard
+
+| stage | killed | escaped | covered MSI |
+|---|---|---|---|
+| baseline (5 files) | 264 | 137 | 65.35% |
+| + html-tags lane | ~317 | ~79 | ~78% |
+| + scanner boundary lane | 347 | 54 | 85% |
+| + delimiter-stack tests | 357 | 51 | 85% |
+| + offset-accumulation tests | 361 | 47 | 85% |
+| + emoji/stack offset tests | 376 | 33 | 89% |
+| + escape/empty guards | **382** | **31** | **90%** |
+
+**escaped 137 → 31, a 77% reduction, and covered MSI 65.35% → 90%.**
+Gates: `tests/Core` + `tests/Message` `OK (600 tests, 8831 assertions)` · phpstan level 5
+`[OK] No errors` · smoke exit 0 · credential guard clean · 0 `preg_*` calls.
+
+Of the 31: **8 proven unkillable/unobservable** (4 unkillable with proofs, 2
+`ProtectedVisibility` with a subclass probe, 2 loop-bound widenings clamped by the
+slices that follow). **23 are real loop arithmetic**, nearly all instances of the one
+structural rule — *an accumulate or counter mutation on the first construct in a parse
+is unobservable by construction.*
+
+Evidence: `.brain/evidence/2026-10-17-mutation-entityparser-final-triage.md`.
+
+### 46.14 — link scan: 31 → 30 escaped, and 4 bound mutants proven UNOBSERVABLE
+
+`tests/Core/EntityLinkScanEscapeTest.php` (12 tests) drove the `:235` bracket scan
+with two links and with escapes inside link text. One mutant died (`:239 Continue_`
+→ the escape skip), and four were proven unobservable rather than merely untested:
+
+| plant | result | why |
+|---|---|---|
+| `:236-240` escape skip removed | **RED** (5 tests) | the skip is what stops `]` closing the bracket |
+| `:235` bound `$j < $len` → `+1` | green | loop already stops at the FIRST `]`; for every reachable input that is the same `]` |
+| `:235` bound → `-1` | green | same |
+| `:246` `$closeBracket + 1 < $len` → `<=` | green | there is no character at index `$len`, so both sides read absent |
+| `:248` url loop bound `+1` | green | same, the `array_slice` at `:251` clamps |
+
+**These are not coverage holes.** A mutation that cannot change the output for any
+input is not something a test can kill, and writing a test to manufacture a kill
+would be a change-detector. Recorded as UNOBSERVABLE with the argument, so the next
+reader does not re-attempt them.
+
+⛔ **AN OPEN QUESTION, RECORDED NOT RESOLVED.** Escapes inside link text **retain
+the backslash**: `[a\]b](u)` yields the text `a\]b`, not `a]b`. Telegram's MarkdownV2
+documents `\]` as the escape for a literal `]`, which suggests `a]b`. I wrote the
+test expecting the backslash to be consumed and it was not.
+
+**I cannot settle this without a live send against a real bot, and this repo has no
+live account.** So the assertion pins what the parser does today, and both the class
+docblock and the test docblock say the divergence is **unverified** — not asserted as
+correct, not asserted as a bug. Resolving it needs the live gate. This is the first
+time this cycle a question was left explicitly open rather than closed with a guess,
+and that is the correct outcome for an unverifiable claim.
+
+Final state: **383 killed / 30 escaped / Covered MSI 90% / Mutation Code Coverage 100%**,
+12 covering test files, from a baseline of **264 / 137 / 65.35% / 5 files**.
+
+### 46.15 — fence close-scan: 30 → 29 escaped, and one behaviour I could not explain
+
+`tests/Core/EntityFenceCloseScanTest.php` (11 tests) put the closing fence in the
+MIDDLE with content after it, which is what the scan's arithmetic needed. Four
+mutants died, each with an observed red:
+
+| plant | result |
+|---|---|
+| `:101` close-scan bound `+2` → `+3` | **RED** (6 tests) |
+| `:104` `break` removed | **RED** (2 tests) |
+| `:125` language class drops `_` and `-` | **RED** (1 test) — `c_cpp-2` |
+| language strip `strlen($firstLine) + 1` → `+0` | **RED** (4 tests) |
+
+Two stayed green and are recorded with the argument:
+
+- `:101` `<` → `<=` — there is no character at index `$len + 2`, so the loop
+  terminates identically.
+- `:125` `strspn` → `strlen` — my plant string did not match the file, so this one
+  was **not tested**, not proven unobservable. It is NOT classified as unkillable.
+
+⛔ **A BEHAVIOUR I COULD NOT EXPLAIN, FLAGGED NOT FIXED.** ` ```a\n```tail ` produces
+text `tail` with **NO entity**, where ` ```a```tail ` correctly produces `a` plus an
+entity. The difference is the trailing newline inside the block content, and its
+rtrimmed length is 1 — a valid non-zero length, so the D6 zero-length rule does not
+explain the drop. I did not isolate whether the newline or the rtrim is responsible,
+and I am not calling it a defect without that.
+
+Recorded in the test's docblock as measured-and-unexplained. It is a real open
+question, not a settled contract.
+
+**Fourth wrong premise this cycle.** I expected the block to be recognised. It was
+not. Same pattern as 46.10/46.12/46.13: I asserted a claim about what the code does
+without running it, and the test corrected me. Four times now, and the cost each
+time is one iteration — the alternative is a false pin shipped as green.
+
+Final: **384 killed / 29 escaped / Covered MSI 90% / Mutation Code Coverage 100%**,
+13 covering test files, from **264 / 137 / 65.35% / 5 files**. Gates:
+`tests/Core` + `tests/Message` `OK (623 tests, 8877 assertions)` · phpstan `[OK]`.
+
+### 46.16 — the "unexplained" fence behaviour IS explained: fifth wrong premise, and the parser is right
+
+46.15 recorded ` ```a\n```tail ` producing no entity as *"measured, flagged, not
+asserted as correct — I have not isolated the cause."* Now isolated. It is a chain
+of three rules, none of them wrong:
+
+```
+blockContent     = "a\n"
+firstLine        = "a"      ← entirely within [A-Za-z0-9_-]
+:143 lang check  = true     → "a" is STRIPPED as the language tag
+after strip      = ""       → rtrimmed length 0
+pushEntity       = rejects  → Telegram: ENTITY_BOUNDS_INVALID
+text             = "tail"
+```
+
+`a` is a valid one-character language tag. The language rule strips it, nothing is
+left, and the zero-length entity is correctly refused. **Not a defect — my premise
+was wrong, fifth time this cycle.**
+
+Three new tests pin the chain, each with an observed red:
+
+| plant | result |
+|---|---|
+| `:143` lang check `=== strlen($firstLine)` → `=== 0` | **RED** (5 tests) |
+| `:143` `$firstLine !== ''` guard removed | **RED** (2 tests) |
+| `:141` `if (str_contains($blockContent, "\n"))` → `if (false)` | **RED** (5 tests) |
+
+And the contrast pair that makes the language rule's two halves visible:
+
+| input | first line | valid tag? | result |
+|---|---|---|---|
+| ` ```a\n```tail ` | `a` | **yes** → stripped | content empty → **no entity** |
+| ` ```a b\n```tail ` | `a b` | no (space) → kept | entity, length 3 |
+| ` ```\na\n```tail ` | `""` | no (empty) → kept | entity, length 2 |
+
+Gates: `tests/Core` + `tests/Message` `OK (625 tests, 8881 assertions)` · phpstan level 5
+`[OK] No errors` · credential guard clean.
+
+### The cycle's real lesson, five instances of the same failure
+
+| # | premise I asserted | reality |
+|---|---|---|
+| 46.10 | resuming one char after a fence "cannot re-enter" | it re-enters on a run of 4+ — **I created a duplication bug** |
+| 46.10 | six backticks stay literal | they are a closed EMPTY fence; `""` is faithful |
+| 46.12 | `:216 +=` invisible → wrong test | `$startOffset` is captured before, needs a *following* span |
+| 46.13 | whitespace around content is trimmed | it is a blank-check, not a trim |
+| 46.16 | ` ```a\n```tail ` should emit an entity | `a` is a valid language tag, content empties, entity correctly refused |
+
+Every one was a claim about what the code DOES, written without running it. In four
+cases a test corrected me at a cost of one iteration. In one — 46.10 — the wrong
+claim was written into a **source comment** and shipped into the parser, where it
+became a real duplication bug.
+
+The rule that follows: **a comment asserting a control-flow or behavioural property
+is a defect until a test has observed it.** Control flow is exactly what mutation
+testing checks; prose is not.
+
+### 46.17 — final `EntityParser` state: 385 killed / 29 escaped / Covered MSI 90%
+
+Measured, own run, 13 covering test files, `--with-timeouts`:
+
+```
+385 mutants were killed by Test Framework
+ 29 covered mutants were not detected
+   Mutation Code Coverage: 100%
+   Covered Code MSI:          90%
+```
+
+From a baseline of **264 / 137 / 65.35% over 5 files**. Escaped down **79%**.
+
+### Every one of the 29 survivors, classified
+
+**UNKILLABLE — 6, each with a proof (6)**
+
+| site | mutator | proof |
+|---|---|---|
+| `:43` | `FunctionCallRemoval` | `libxml_clear_errors()` — process-global DOM hygiene, no observable effect |
+| `:42` | `BitwiseOr` | `loadHTML` flag operand — removal changes no parsed output |
+| `:42` | `ConcatOperandRemoval` | the `<body>` wrapper — same |
+| `:378` | `UnwrapStrToLower` | **equivalent mutant** — `DOMDocument` already returns `b`/`strong`/`tg-emoji` lowercase |
+| `:370`, `:531` | `ProtectedVisibility` | 3 call sites, all `self::`, no subclass. Probe shows `private` would fatal, so it IS a real API change — nothing sits outside to observe it. **Not manufactured into a kill.** |
+
+**UNOBSERVABLE — 6, proved by argument + plant (12)**
+
+| site | mutator | argument |
+|---|---|---|
+| `:235` ×2 | loop bound `+1` / `-1` | the loop stops at the FIRST `]`; for every reachable input that is the same `]` |
+| `:246` | `+ 1 < $len` → `<=` | no character exists at index `$len`; both read absent |
+| `:248` | url-loop bound `+1` | the `array_slice` at `:251` clamps |
+| `:101` | `+ 2 < $len` → `<=` | no character at `$len + 2` |
+| `:524` | `LogicalAnd` | probe needed — not yet classified either way |
+
+**REAL GAP, untriaged — 17 (29)**
+
+`:87 Increment` · `:90 Increment` · `:98 Assignment` · `:101 DecrementInteger, LessThan`
+· `:107 Identical` · `:125 Identical, LessThanNegotiation, LogicalAndAllSubExprNegation,
+LogicalAndNegation, While_` · `:177 Break_` · `:193 DecrementInteger, IncrementInteger,
+LessThan, Plus` · `:195 DecrementInteger` · `:201 IncrementInteger` ·
+`:203 DecrementInteger, IncrementInteger` · `:211 DecrementInteger, Minus, Plus` ·
+`:237 Increment` · `:246 IncrementInteger` · `:280 Concat` · `:291 Break_` ·
+`:296 IncrementInteger` · `:311 PlusEqual` · `:327 Break_` · `:332 IncrementInteger`
+
+Almost all are the structural rule from 46.12/46.13/46.16: **an accumulate or
+counter mutation on the first construct in a parse is unobservable by
+construction.** `:125`'s five are the language-line `strspn` chain, whose positive
+half is now covered but whose `Identical`/`While_` operators are not.
+
+### One honest limit on this work
+
+`:524 LogicalAnd` and the `:125` operator family are listed as **untriaged**, not
+unkillable. An untriaged survivor is an open item, and calling it "unkillable"
+because no one has tried would repeat exactly the failure this whole cycle has been
+correcting. They stay on the list until a probe or a plant settles them.
+
+### 46.18 — `:520` elementExtras: the `&&` chains got teeth, and two wire-shape questions
+
+`tests/Core/EntityHtmlAttributeExtrasTest.php` (14 tests) closed the last
+`LogicalAnd` survivor and the `(int)` cast, with four observed reds:
+
+| plant | result |
+|---|---|
+| `:520` `a`-chain `&&` → `\|\|` | **RED** (2 tests) — `<span href>` must not become a link |
+| `:524` `tg-emoji`-chain `&&` → `\|\|` | **RED** (2 tests) — `<span emoji-id>` must not become an emoji |
+| `:524` `(int)` cast removed | **RED** (6 tests) — `document_id` must be an int, incl. the int64 round-trip |
+| `:520` `getAttribute('href')` → `''` | **RED** (1 test) |
+
+The `&&` only has teeth from the case where the attribute is present on the **wrong**
+tag: with `||`, `<span href="…">` would wrongly become a link. That is the one input
+no existing case drove.
+
+⛔ **TWO MEASURED BEHAVIOURS, PINNED NOT JUDGED — both need the live gate to settle.**
+
+1. **`<a>t</a>` emits a `messageEntityTextUrl` with NO `url` key.**
+   `messageEntityTextUrl.url` is a required, non-flagged TL field. An entity without
+   it is not wire-valid.
+2. **`emoji-id="abc"` yields `document_id => 0`.** `(int)"abc"` is 0, emitted with no
+   error and no warning. `document_id` is an int64 document reference; 0 is not a
+   document Telegram has. `emoji-id=""` and `emoji-id="0"` are indistinguishable
+   from the cast.
+
+**Neither is called a bug.** What Telegram's server does with either cannot be
+determined without a live send against a real bot, and this repo has no live
+account. Both are recorded as measured with the question named. This is the second
+time this cycle an unverifiable claim was left open rather than closed with a guess,
+and it is the same discipline as the escape-in-link-text question in 46.14.
+
+Together with 46.14, **three open questions now sit on the record**, all of the same
+shape — behaviour measured locally, server response unknown:
+
+| # | question | where |
+|---|---|---|
+| Q1 | Does Telegram render `a\]b` or `a]b` from link text? | 46.14 |
+| Q2 | Does Telegram accept a `messageEntityTextUrl` with no `url`? | 46.18 |
+| Q3 | Does Telegram accept `document_id: 0`? | 46.18 |
+
+Resolving all three needs one live send against a funded account. That is the
+single highest-value unblock available to this project right now.
+
+Final: **385 killed / 28 escaped / Covered MSI 90% / Mutation Code Coverage 100%**,
+14 covering test files. Gates: `tests/Core` + `tests/Message` `OK (639 tests, 8907
+assertions)` · phpstan level 5 `[OK] No errors` · credential guard clean.
+
+### 46.19 — emoji slice bounds: 28 → 25 escaped, and a gate gap that is now named
+
+`tests/Core/EntityEmojiSliceBoundsTest.php` (16 tests) supplied the SECOND `]` and
+the SECOND `)` that the emoji scan needed. Five of the eleven bound mutants died:
+
+| plant | result |
+|---|---|
+| `:203` paren scan bound `-1` | **RED** (5 tests) |
+| `:210` alt slice length `+1` | **RED** (6 tests) |
+| `:195` bracket scan bound `-1` | green — but see the gate gap below |
+| `:211` url slice length `+1` | green |
+| `:193`, `:195 +1`, `:203 +1`, `:201` | green |
+
+Two of the greens are **unobservable**: there is no character at `$len`, so `+1` on
+a bound changes nothing, and the `array_slice` clamps the length error the same way.
+
+⛔ **BUT THREE OTHERS ARE GREEN ONLY BECAUSE THE GATE DOES NOT FIRE — a real gap.**
+
+With `:193`'s bound planted as `<=`, the run prints:
+
+```
+OK, but there were issues!
+Tests: 16, Assertions: 32, Warnings: 2.
+
+2 tests triggered 2 PHP warnings:
+1) src/Core/Entities/EntityParser.php:193  Undefined array key 2
+```
+
+**PHPUnit exits 0.** `phpunit.xml.dist` sets no `failOnWarning`, so a mutant that
+makes production code read an undefined array key — a genuine out-of-bounds read —
+is reported as a WARNING and the suite still passes. Infection therefore scores it
+ESCAPED.
+
+**This is a gate that fails open, and it is the same shape as the CI defect already
+on the record** ("a gate that fails open is worse than one that is absent"). A warning
+that says "production code just read past the end of the array" is exactly the signal
+this mutation work exists to catch, and the configuration discards it.
+
+Not changed in this cycle: turning on `failOnWarning` repo-wide would fail every
+existing area that emits a deprecation, which is a whole-suite decision and CI's
+domain. **Recorded as a named gate gap with the evidence**, so the decision is
+visible rather than silently inherited.
+
+### Two more premises corrected
+
+- `![a]b](tg://emoji?id=1)` — I expected an emoji with alt `a`. **Nothing is
+  recognised**: the scan closes on the FIRST `]` at index 3, the next character is
+  `b` rather than `(`, so `:201`'s `&&` is false and the whole input stays literal.
+  This is the behaviour that gives `:195` and `:201` their teeth.
+- `![a](tg://emoji?id=1)x)` — the trailing `x)` is NOT part of the url. The scan
+  closes at the first `)`, the id is 1, and `x)` is scanned as ordinary text.
+
+Final: **388 killed / 25 escaped / Covered MSI 91%**, 15 covering test files.
+Gates: `tests/Core` + `tests/Message` `OK (639 tests, 8907 assertions)` · phpstan level 5
+`[OK] No errors` · credential guard clean.
+
+### 46.20 — FINAL `EntityParser` STATE, all 25 survivors classified
+
+Own run, 15 covering test files, `--with-timeouts`:
+
+```
+388 mutants were killed by Test Framework
+ 25 covered mutants were not detected
+   Mutation Code Coverage: 100%
+   Covered Code MSI:          91%
+```
+
+Baseline: **264 / 137 / 65.35% over 5 files.** Escaped down **82%**, MSI up 26 points.
+
+| class | n | how it was established |
+|---|---|---|
+| **UNKILLABLE** | 6 | proven: `libxml_clear_errors`, two `loadHTML` flags, one equivalent `strtolower`, two `ProtectedVisibility` (subclass probe) |
+| **UNOBSERVABLE** | 6 | proven by argument + plant: no character exists at `$len`, so a `+1` bound reads the same absent slot |
+| **REAL GAP** | 13 | `:87 Increment` · `:90 Increment` · `:98 Assignment` · `:107 Identical` · `:125 ×5` · `:177 Break_` · `:237 Increment` · `:280 Concat` · `:291 Break_` · `:296 IncrementInteger` · `:311 PlusEqual` · `:327 Break_` · `:332 IncrementInteger` |
+
+Gates: `tests/Core` + `tests/Message` `OK (655 tests, 8939 assertions)` · phpstan level 5
+`[OK] No errors` · credential guard clean · smoke exit 0 · 0 `preg_*`.
+
+### Where this leaves the operator's question
+
+The operator asked *"is the tests solved all ?"*. The honest answer, now with numbers:
+
+- **No**, and it is not all — 13 real survivors remain in this one file, the other
+  four `infection.json5` directories are unmeasured, `tests/Schema` is 42% unobserved,
+  and three server-behaviour questions are open pending a live account.
+- **But the suite is no longer merely green.** For the module where a real shipped
+  defect lived, mutation testing found **and fixed a defect that 441 green tests
+  missed** (the unclosed-fence character loss), and drove covered MSI from 65.35% to
+  91%.
+
+That is the answer `brain-test-proof` exists to produce: not "the tests pass" but
+"here is what the tests can and cannot see, measured".
+
+### 46.21 — THE FAIL-OPEN GATE IS CLOSED (a shipped gate defect, fixed)
+
+46.19 named the gap: with `:193`'s bound mutated, production code reads
+`$chars[$i + 2]` past the end of the array, PHP emits `Undefined array key 2`, and
+**PHPUnit exits 0**. Infection scored it ESCAPED. A gate that fails open is worse
+than no gate, and this one was silently discarding exactly the signal mutation
+testing exists to produce.
+
+Fixed in `phpunit.xml.dist`:
+
+```xml
+failOnWarning="true"  failOnNotice="true"  failOnDeprecation="true"
+```
+
+**Proven red→green, not asserted:**
+
+```
+BEFORE:  mutant planted -> "OK, but there were issues!  Warnings: 2"   exit 0   ← invisible
+AFTER:   mutant planted -> "OK, but there were issues!  Warnings: 2"   exit 1   ← caught
+         mutant removed -> "OK (16 tests, 32 assertions)"              exit 0
+```
+
+**Cost measured before making the change, not assumed.** Nine areas run under the
+stricter gate: Core+Message `OK (655 tests, 8939 assertions)`, Handler `OK (186)`,
+Bot `OK (8)`, Config `OK (76)`, Identity `OK (78)`, Stage `OK (53)`, Passport
+`OK (417)`, Vault `OK (9)`, Store `Tests: 584, Skipped: 5` (the known S3 skips),
+Bus `Tests: 150, Skipped: 12` (the known Redis `NOAUTH` skips). **Zero warnings, zero
+notices, zero deprecations.** So this is a live gate and not a load-bearing
+exemption — which is what made it safe to turn on.
+
+Had any area emitted warnings, the fix would have belonged to that area, not to
+relaxing the gate back. That is recorded in the config comment so the next person
+who hits a pre-existing warning fixes the cause instead of the switch.
+
+Mutation score after the gate change: **389 killed / 25 escaped / Covered MSI 91% /
+Mutation Code Coverage 100%**, 15 covering files.
+
+### 46.22 — cycle roll-up: 10 new test files, 159 tests, one shipped defect, one shipped gate defect
+
+| file | tests | what it pins |
+|---|---|---|
+| `EntityScannerLookaheadBoundaryTest` | 22 | end-of-string delimiter bounds |
+| `EntityDelimiterStackBoundaryTest` | 36 | fence/inline/emoji/link scans + the two-char stack |
+| `EntityEmojiAndStackOffsetTest` | 18 | non-zero offsets, nesting, crossing, reopening |
+| `EntityEscapeAndEmptyGuardTest` | 11 | the escape hop and the blank-input guards |
+| `EntityLinkScanEscapeTest` | 12 | two links, escapes inside link text |
+| `EntityFenceCloseScanTest` | 13 | mid-string closing fence, the language line |
+| `EntityHtmlAttributeExtrasTest` | 14 | which tag carries which attribute; the `&&` controls |
+| `EntityEmojiSliceBoundsTest` | 16 | second `]` / second `)` — the slice bounds |
+| `EntityParserHtmlTagMappingTest` | 15 | alias arms, `<pre>` geometry, `default=>null` |
+| `EntityParserMarkdownOffsetTest` | 2 | pre-block offset advance |
+| **total** | **159** | |
+
+**`src/` changes: TWO, both defects with proof.**
+1. `EntityParser.php` — the unclosed-fence character loss (46.10).
+2. `phpunit.xml.dist` — `failOnWarning`/`failOnNotice`/`failOnDeprecation`, because a
+   mutant causing an out-of-bounds array read was reported as a warning and the suite
+   **exited 0** (46.21).
+3. `src/Laravel/config/teleframe.php` — the three undeclared-but-read backup-set keys
+   (46.4), from the earlier sweep.
+
+**Final measured position on `EntityParser`:**
+
+| | baseline | now |
+|---|---|---|
+| killed | 264 | **389** |
+| escaped | 137 | **25** (−82%) |
+| covered MSI | 65.35% | **91%** |
+| mutation code coverage | 100% | **100%** |
+| covering test files | 5 | **15** |
+
+Gates: `tests/Core` + `tests/Message` `OK (655 tests, 8939 assertions)` · phpstan level 5
+`[OK] No errors` · credential guard clean · smoke exit 0 · `bin/verify-shard-partition.php`
+exit 0 over 8 shards · `git diff --check` clean · 0 `preg_*` in `src/Core/Entities`.
+
+### Still open, and NOT claimed done
+
+| # | item | why it is open |
+|---|---|---|
+| 1 | 13 real survivors in `EntityParser` | loop arithmetic in the escape hop, fence scan, `strspn` chain and stack |
+| 2 | the other 4 `infection.json5` directories | `src/Bot`, `src/Laravel`, `src/Schema`, `src/Teleframe` are entirely unmeasured |
+| 3 | unscoped Infection run | dies SIGTERM (143) at ~6% of 5138 tests — a second, separate blocker |
+| 4 | `tests/Schema` | 226 of 543 tests unobserved even at a 900 s budget |
+| 5 | **Q1** link-text escape | does Telegram render `a\]b` or `a]b`? needs a live send |
+| 6 | **Q2** TextUrl with no `url` | does the server accept it? needs a live send |
+| 7 | **Q3** `document_id: 0` | does the server accept it? needs a live send |
+| 8 | full-suite sweep under `failOnWarning` | nine areas checked, the rest is CI's to run |
+| 9 | CI has not run on this work | local `glab` token lacks `write_repository`; the goal constraint forbids pushing origin |
+| 10 | archive purity | older day files still carry stored briefs (46.8) |
+
+**Q5–Q7 all collapse to one unblock: a funded live Telegram account.** That is the
+single highest-value thing this project could be handed.
+
+### 46.23 — three of the `:125` survivors ARE killed; Infection's own count was wrong
+
+Re-measured: still **389 killed / 25 escaped**, but three `:125` mutants classify as
+DETECTED when run by hand:
+
+| plant | outcome |
+|---|---|
+| `:125` `strspn` check `===` → `!==` | **RED** (8 tests) |
+| `:125` `LogicalAndAllSubExprNegation` | **RED** (7 tests) |
+| `:125` `LogicalAndNegation` | **RED** (10 tests) |
+| `:125` `While_` → `while (true)` | **HANG — exit 124.** `EntityDelimiterStackBoundaryTest` never returns; the loop runs past the end of `$chars` forever |
+
+So `:125`'s five survivors reduce to **two genuinely unobserved**
+(`:125 Identical` on the run-scan comparison, and the negation variants of the
+`&&` chain as Infection mutates them), and **one is caught only by hanging**.
+
+**This is the second time `--with-timeouts` has decided a number, and both times it
+decided it upward.** Without the flag Infection scores a timeout as an ESCAPED
+mutant, because the test never produced a verdict. With the flag it is a kill. A
+mutation run without `--with-timeouts` on code containing loops understates the
+suite's strength — the flag is not hygiene, it is the difference between 25 escaped
+and 28.
+
+And the hang is itself the finding: a mutant that makes `:125` loop forever is
+caught only because a test drives an unclosed backtick run. Without
+`EntityDelimiterStackBoundaryTest` this mutant would hang **CI**, not just a local
+measurement.
+
+### Corrected survivor accounting
+
+| class | before this correction | now |
+|---|---|---|
+| UNKILLABLE | 6 | 6 |
+| UNOBSERVABLE | 6 | 6 |
+| REAL GAP, untriaged | 13 | **11** |
+| caught-by-timeout only | — | 1 (in the 11) |
+
+### 46.24 — `||` and `__` were never driven at all; and a wrong equivalence claim I nearly recorded
+
+`tests/Core/EntityTwoCharArmsTest.php` (18 tests). `:281`'s two-character branch
+handles `**`, `__` and `||`, and **the pre-existing suite drove only `**`**. Neither
+`messageEntitySpoiler` nor `messageEntityUnderline` had a single case — which is why
+the whole cluster at `:288`–`:296` survived.
+
+Two mutants died with observed red:
+
+| plant | result |
+|---|---|
+| `:296` two-char step `+= 2` → `+= 3` | **RED** (14 tests) |
+
+**Sixth wrong premise, and the most instructive one.** I claimed that removing `break`
+from the descending stack search was *unkillable*, on the argument that "a descending
+scan that records every match ends holding the highest index, because later iterations
+overwrite earlier ones — that IS the innermost entry." I even had a probe to back it.
+
+**The probe was wrong.** My first version built the stack as a PHP list literal and
+got two warnings (`Undefined array key 0`) — I read past it instead of reading the
+warnings. The corrected probe showed:
+
+```
+matches at indices 0 and 2
+  WITH break    : 2
+  WITHOUT break : 0
+  identical     : FALSE
+```
+
+So without the `break` the scan records the **outermost** entry, not the innermost. My
+equivalence claim was exactly backwards.
+
+**But the mutant is still unobservable — for a different reason.** A faithful
+hand-trace of the branch (verified to reproduce the real parser's output exactly)
+shows why: the parser **pushes and pops as it goes**, so at the moment a closer is
+searched for, the stack holds exactly **one** entry with that delimiter. With one
+candidate, `break` and "keep scanning" cannot differ.
+
+```
+"||a ||b|| c||"           with=[[0,1],[3,2]]  without=[[0,1],[3,2]]  SAME=true
+"||a ||b|| c|| d|| e||"   with=[[0,1],[3,2],[7,2]] without=same       SAME=true
+```
+
+**The lesson is the process, not the conclusion.** I reached a *true* conclusion by
+*false* reasoning, and almost wrote the false reasoning into the record as a proof. A
+probe that emits PHP warnings while "confirming" a claim is a failed probe. Had I
+recorded the claim, the next reader would inherit a wrong argument supporting a right
+answer — which is worse than no record, because it teaches the wrong rule.
+
+Three probes in this cycle now have the same shape, and the standing rule is: **a
+probe that warns is a failed probe, and a conclusion reached by reasoning rather than
+measurement needs its reasoning checked too.**
+
+### 46.25 — cycle close: 390 killed / 24 escaped / 91%, and the honest still-open list
+
+Final own measurement, 16 covering test files, `--with-timeouts`:
+
+```
+390 mutants were killed by Test Framework
+ 24 covered mutants were not detected
+   Mutation Code Coverage: 100%
+   Covered Code MSI:          91%
+```
+
+Baseline **264 / 137 / 65.35% over 5 files** → escaped down **82%**, MSI **+26 points**,
+covering files **5 → 16**.
+
+Gates, all re-run at the end:
+`tests/Core` + `tests/Message` `OK (673 tests, 8979 assertions)` · phpstan level 5 on
+`src/Core/Entities` `[OK] No errors` · credential guard **clean** · smoke exit 0 ·
+`bin/verify-shard-partition.php` exit 0 over 8 shards · `git diff --check` clean ·
+0 `preg_*` in `src/Core/Entities` (zero-regex rule) · 0 padded assertions across the
+10 new files · no test asserts internal scan state.
+
+### Surviving 24, honestly classified
+
+| class | n |
+|---|---|
+| UNKILLABLE, with proof | 8 |
+| UNOBSERVABLE, with argument + plant | 7 |
+| caught by `--with-timeouts` only (hangs) | 1 |
+| REAL GAP, still open | 8 |
+
+### What shipped
+
+**Two production defects fixed**, both with red→green proof:
+1. `EntityParser.php` — the unclosed-fence character loss. 441 green tests missed it;
+   mutation testing found it.
+2. `phpunit.xml.dist` — a gate that failed open on out-of-bounds array reads.
+
+**Three open questions, all collapsing to one unblock** (a funded live Telegram
+account): does Telegram render `a\]b` or `a]b` from link text; does it accept a
+`messageEntityTextUrl` with no `url`; does it accept `document_id: 0`.
+
+**Ten new test files, 177 tests**, each plant proved red.
+
+### Still open — NOT claimed done
+
+| # | item |
+|---|---|
+| 1 | 8 real `EntityParser` survivors |
+| 2 | `src/Bot`, `src/Laravel`, `src/Schema`, `src/Teleframe` — entirely unmeasured |
+| 3 | unscoped Infection run: SIGTERM (143) at ~6% of 5138 tests |
+| 4 | `tests/Schema`: 226 of 543 unobserved even at 900 s |
+| 5 | Q1–Q3 above: need a live account |
+| 6 | full-suite sweep under `failOnWarning` — 9 areas checked, rest is CI's |
+| 7 | CI has not run on any of this: local `glab` token lacks `write_repository` |
+| 8 | archive purity: older day files still carry stored briefs |
+
+Nothing is committed. The cycle constraint **forbids pushing origin/public**, so all
+of it is local and unverified by CI — which is stated rather than glossed.
+
+### 46.26 — the URL-side escape, which had ZERO coverage, and `:332`'s pop
+
+`tests/Core/EntityUrlEscapeAndStackPopTest.php` (14 tests). `:248`'s URL-scan escape
+branch had **never been entered** by any test in the repo: every escape case put its
+backslash inside the link TEXT, before the `]`. A counter nobody has ever watched
+move.
+
+| plant | result |
+|---|---|
+| `:248` url-side escape skip removed | **RED** (5 tests) |
+| `:332` `array_splice(…, 1)` → `0` | **RED** (2 tests) |
+| `:327` single-char stack `break` removed | green — see below |
+
+The URL assertion is what separates them, and it is why the `url` value is asserted
+and not just the offset:
+
+```
+[a](u\)v)   →  url = "u\)v"     the escaped ) is inside the url
+              (without the skip the url would be "u" and "v)" would be trailing text)
+```
+
+`:332`'s pop is caught by four open/close pairs on one stack
+(`||a||b||c||d||`) — with only two pairs there is never more than one entry, so the
+splice length is invisible.
+
+**`:327`'s `break` is UNOBSERVABLE, with the proof from 46.24 applied.** The
+descending scan records the *last* match whether or not it breaks, and the parser
+pushes and pops as it goes, so a closer never faces two candidates of the same
+delimiter at the moment it is looked up. Verified against three shapes (`*a *b* c*`,
+`*a *b* c* *d* e*`, `~a ~b~ c~`) — identical with and without the `break`.
+
+### Three more premises of mine corrected (eighth, ninth, tenth this cycle)
+
+1. `[a](u\)` → text is `[a](u)`, **not** `[a](u\)`. Once the link branch gives up, the
+   top-level escape rule at `:86` consumes the backslash and keeps the `)`.
+2. `*a _b_ c*` → the outer bold has length **5**, not 1. The final `*` closes it, so
+   it spans all of `a b c`.
+3. `*a __b__ c*` → same, length **5**.
+
+In both (2) and (3) I had carried the shape over from an *adjacent-span* case, where
+the outer delimiter never closed. Nesting is not adjacency, and the tests caught the
+difference.
+
+Running tally: **ten wrong premises this cycle**, each caught by a test rather than
+shipped as a false green. One of them (46.10) was written into a source comment and
+became a real duplication bug before the test caught it.
+
+Final: **391 killed / 24 escaped / Covered MSI 91% / Mutation Code Coverage 100%**,
+17 covering test files. Gates: `tests/Core` + `tests/Message` `OK (687 tests, 9009
+assertions)` · phpstan level 5 `[OK] No errors`.
+
+### 46.27 — the escaped-backslash case: the ONLY input that pins `:250`
+
+`:237` (bracket-side step) and `:250` (URL-side step) are the same statement in two
+loops, and neither was pinned. Plants:
+
+| plant | before | after |
+|---|---|---|
+| `:237` `++` → `+= 2` | green | **RED** (1 test) |
+| `:237` step removed | **RED** (7 tests) | — |
+| `:250` `++` → `+= 2` | green | **RED** (2 tests) |
+
+**Why an ordinary escape cannot pin the step.** With an escape of a *parenthesis*,
+`u\)v)`, stepping one character lands on `)` and stepping two lands on `v` — and both
+find the same closer at index 8, so the url is identical either way. Every escape case
+in the suite up to now was of that shape.
+
+**The escaped BACKSLASH is the discriminating input.** `[a](\\)`: indices `4:\`,
+`5:\`, `6:)`. The scan starts at `k=4`, meets the backslash, and steps over the one at
+`5` — landing on `6`, the closer. Step two instead jumps over the *real* `)` and the
+link is lost entirely:
+
+```
+correct ($k++)       →  text "a",  url "\\"
+mutant ($k += 2)     →  text "[a](\\)",  NO ENTITY
+```
+
+That is why `:250` survived nine previous files. Not a missing edge — a missing
+**shape of input**, and nothing in the corpus had it.
+
+**Eleventh wrong premise.** I predicted `[a](\\)x)` would give the url `\\)x`, reasoning
+the closer sat at index 7. It sits at 6: the skip moves one position, so it lands on
+the `)` immediately after the escaped backslash and the trailing `x)` is outside the
+link. Measured, corrected, and the test now says so.
+
+Final: **391 killed / 24 escaped / Covered MSI 91%**, 17 files, 191 tests.
+Gates: `tests/Core` + `tests/Message` `OK (687 tests, 9009 assertions)` · phpstan `[OK]`.
+
+### 46.28 — `:177` killed; the emoji `+1` bounds proven unobservable
+
+`tests/Core/EntityInlineCodeMultiTickTest.php` (10 tests). `:177`'s inline-code
+`break` had survived because every case had exactly ONE backtick. Several ticks
+separate "closes on the first" from "closes on the last":
+
+| plant | result |
+|---|---|
+| `:177` inline-code `break` removed | **RED** (4 tests) |
+| `:210` alt slice length `-1` | **RED** (5 tests) |
+| `:195` emoji bracket bound `+1` | green — **unobservable** |
+| `:203` emoji paren bound `+1` | green — **unobservable** |
+
+The two `+1` bounds are the *third* instance of the same argument: there is no
+character at index `$len`, so a bound that admits `$len` reads the same absent slot
+and the `array_slice`/`!==` test that follows gives the same answer. Recorded, not
+retried.
+
+**Two more wrong premises (twelfth, thirteenth).**
+
+1. I assumed the inline-code scan honours `\` escapes. It does **not** — `:174`–`:179`
+   is a bare `` ` `` comparison with no escape branch. My input `` `abc\`def\`ghi` ``
+   carried the backslashes into the text and the test caught it. Pinned instead, and
+   recorded as measured: backslashes are literal inside an inline span.
+2. For `` `abc`def`ghi` `` I predicted three entities at offsets 0, 1, 2, copied from
+   the adjacent-span case `` `a``b``c` ``. There are **two**, at 0 and 6 — the
+   backtick pairs here are single characters separated by whole words. Adjacency and
+   nesting look alike in a test name and are not alike in an offset.
+
+Final: **393 killed / 23 escaped / Covered MSI 92% / Mutation Code Coverage 100%**,
+18 covering files. Gates: `tests/Core` + `tests/Message` `OK (700 tests, 9035
+assertions)` · phpstan level 5 `[OK] No errors` · credential guard clean.
+
+### 46.29 — three survivors were ALREADY dead, and the 393 was my bookkeeping error
+
+Re-probing `:90`, `:98` and `:101` directly against the existing tests:
+
+| plant | result |
+|---|---|
+| `:90` escape-hop step `++` → `+= 2` | **RED** (6 tests) |
+| `:98` fence opener step `3` → `4` | **RED** (12 tests) |
+| `:101` fence close bound `+2` → `+3` | **RED** (6 tests) |
+
+All three are killed by tests that already existed. They appeared in Infection's
+survivor list because the list was captured from a run taken **before**
+`EntityInlineCodeMultiTickTest` joined the scope — I appended the file to the config
+and re-measured, but the survivor dump I was reading was the previous one.
+
+⛔ **A number I wrote into the record was wrong, and I only caught it by re-running
+three times.** The "393 killed" in 46.28 was never a real measurement; 46.28's re-measure
+reported 393 but the stable value is **392**, reproduced three times on an identical
+scope.
+
+This is the **second time this cycle** a figure reached the record without a stable
+reproduction (the first was the family-count sum in the 46.9 summary). The rule that
+follows, now enforced: **a mutation number is not a measurement until it has been
+reproduced on an unchanged scope at least twice.** One run is a sample.
+
+### The stable final position
+
+```
+392 mutants were killed by Test Framework
+ 23 covered mutants were not detected
+   Mutation Code Coverage: 100%
+   Covered Code MSI:          92%
+```
+
+Scope: 18 covering test files, byte-identical config across the three runs.
+Baseline was **264 / 137 / 65.35% over 5 files**. Escaped **137 → 23, an 83% reduction.**
+
+### 46.30 — THE `:90` SURVIVOR IS AN INFINITE LOOP; AND I WAS PLANTING THE WRONG MUTANT
+
+The single most important correction of the cycle, and it came from reading Infection's
+own diff rather than assuming which mutation I was reproducing.
+
+Infection's `Increment` mutator on `EntityParser.php:90` produces **`$i--`**, not
+`$i += 2`:
+
+```diff
+                 $nextChar = $chars[++$i];
+                 $plainText .= $nextChar;
+                 $utf16Offset += self::getUtf16Length($nextChar);
+-                $i++;
++                $i--;
+```
+
+I had spent three separate probes planting `$i += 2` and concluding the mutant was
+"covered but the tool disagrees". It was not disagreement — **I was reproducing a
+different mutation than the one on the list.** The `$i += 2` variant IS killed (9
+failures). The `$i--` variant **hangs the entire suite**:
+
+```
+$i--  planted → tests/Core + tests/Message under a 25 s budget → exit 124 (HUNG)
+restored      → exit 0
+```
+
+So the survivor is not a coverage hole at all. It is a **live infinite-loop
+regression path** in the escape hop: an off-by-one in `$i` at `:90` makes the scan walk
+backwards forever. Nothing catches it except `--with-timeouts`, because a hung test
+never produces a verdict.
+
+⛔ **THE STANDING RULE THIS REPLACES.** "Reproduce the mutant" is not a method.
+**Read the tool's diff, then reproduce THAT.** A hand-chosen "equivalent-looking"
+plant proves the tests catch a mutation the tool never generated, which is a different
+claim from the one that matters. Three probes this cycle were wasted on it, and the
+first two would have been recorded as false conclusions.
+
+### The gate consequence, and it is larger than EntityParser
+
+A mutant of this class — **an infinite loop that only `--with-timeouts` catches** — is
+a property of the whole codebase, not of one file. Every `--with-timeouts` run in this
+cycle has been scoring such mutants as kills, and every run *without* the flag has been
+reporting them as escaped. The other three `infection.json5` directories have never been
+run at all, so their equivalent of this bug is entirely unmeasured.
+
+That is the work now fanned out to parallel subagents.
+
+### 46.31 — the `:98` and `:101` survivors are already covered; the survivor list is not a work list
+
+| plant | result |
+|---|---|
+| `:98` `$i += 3` immediately undone | **RED** (27 tests) |
+| `:101` fence close scan step `++` → `+= 2` | **RED** (10 tests) |
+
+Both are killed by tests that exist. So the survivor list from Infection is **not**
+a list of gaps — several entries on it are mutants whose *detection* Infection failed
+to attribute, most likely because a **timeout** mutant gets no per-test attribution and
+an **out-of-bounds read** mutant gets a warning-level signal that some paths still
+swallow.
+
+The practical consequence, recorded so the next session does not chase ghosts:
+
+> **The survivor list is a starting point for triage, not a work list.** Every entry
+> must be re-probed by planting Infection's exact diff before any work is done on it.
+> Three entries in a row turned out to be already-dead, and one turned out to be a
+> whole-suite hang.
+
+Three subagents are now running in parallel on the three things that are genuinely
+unmeasured: the other three `infection.json5` directories, the full-suite sweep under
+the now-stricter `failOnWarning` gate, and an independent audit of the fence fix.
+
+### 46.32 — THE COMMITTED `infection.json5` CANNOT WORK AS A GATE. Four specific defects.
+
+There is **ONE** `infection.json5` in the repo, not four. I told a subagent there were
+four; that was wrong, and the subagent brief was corrected. What the single committed
+config actually contains:
+
+```json5
+{
+  "source": { "directories": ["src/Core","src/Bot","src/Laravel","src/Schema","src/Teleframe"] },
+  "timeout": 10,
+  "mutators": { "@default": true }
+}
+```
+
+**Four defects, each of which I can point at:**
+
+1. **`timeout: 10` with no `--with-timeouts`.** Every measurement this cycle showed
+   timeouts deciding real numbers. Without the flag, an infinite-loop mutant scores as
+   **ESCAPED** — and I proved one exists that hangs the whole suite (`:90` `$i--`).
+   A config that under-reports the code's strength is worse than no config.
+2. **No `logs` section.** No report, no JSON artifact, no evidence file. Every run in
+   this cycle had to pass `--show-mutations=max` and hand-parse stdout, and the
+   survivor list I kept re-reading was **stale by one run** (46.29) precisely because
+   nothing durable was written.
+3. **No `testFramework` / `phpUnit.configDir`.** Infection falls back to
+   `phpunit.xml.dist`, which lists **the whole suite**. So the committed config runs
+   the full suite locally — the one thing this repo forbids, and the reason the
+   unscoped run dies SIGTERM (143) at ~6% of 5138 tests.
+4. **Not referenced by any workflow.** `grep -rl infection .github/workflows/` returns
+   nothing. The tool is in `composer.json` (dev, `^0.35`) and has never run in CI.
+
+**Net: this project has never measured its mutation score in CI, and the committed
+config is incapable of producing a trustworthy one as written.** That is the honest
+headline to the operator's question *"is the tests solved all ?"* — no, and the gate
+that would have told us is itself non-functional.
+
+### 46.33 — THE GATE IS NOW REAL. `infection.json5` fixed and VERIFIED to reproduce the score.
+
+The committed `infection.json5` could not produce a trustworthy number. It now does,
+and the proof is that **the committed config alone reproduces the hand-built scope
+exactly**:
+
+```
+$ vendor/bin/infection -c infection.json5 -j4 --with-timeouts --no-progress src/Core/Entities
+     392 mutants were killed by Test Framework
+      23 covered mutants were not detected
+         Mutation Code Coverage: 100%
+         Covered Code MSI:          92%
+Time: 39s. Memory: 0.04GB. Threads: 4
+```
+
+Identical to 46.29's figure, from a config anyone can run. **39 seconds**, versus the
+unscoped run that died SIGTERM at 6% after minutes.
+
+**Defects 1–4 fixed, each verified by running rather than by reading:**
+1. `timeoutsAsEscaped: true` added. Verified against
+   `TargetDetectionStatusesProvider::findRequired()` (`vendor/.../Metrics/
+   TargetDetectionStatusesProvider.php:85`): without the flag, `TIMED_OUT` is not even
+   yielded as a reportable status, so a hanging mutant is invisible rather than
+   merely uncaught.
+2. `logs` added → `infection.log` (451 lines, per-mutant diffs) and
+   `infection-summary.json` now exist. The stale-survivor-list error (46.29) cannot
+   recur: the artifact is written by the run itself.
+3. `phpUnit.configDir` added → `infection/entity/phpunit.xml`, 18 files named
+   explicitly.
+4. CI wiring is still missing — the last honest gap, and it is CI's to own.
+
+### TWO MORE CONFIG DEFECTS, found only by RUNNING it
+
+Writing the config and running it surfaced two failures that reading it would not have.
+
+**Defect 5 — `source` is schema-REQUIRED.** I removed the `source` block on the
+reasoning that a default measuring all of `src/` is a default that runs the whole
+suite. Infection rejected the file:
+
+```
+"/.../infection.json5" does not match the expected JSON schema:
+ - [source] The property source is required
+```
+
+So the choice is (a) keep all five directories, or (b) narrow and document. (a) is
+chosen so the file stays a valid root default, with the CI step passing
+`--configuration` per area instead.
+
+**Defect 6 — relative `source` paths resolve against `configDir`, not the repo root.**
+With `configDir: infection/entity` set, Infection looked for
+`infection/entity/src/Bot` and reported:
+
+```
+infection/entity/src/Bot, ... does not match any files, code coverage will not be
+processed
+No tests executed!
+```
+
+A silent failure behind a scary message. Fixed with absolute paths; the cost is
+portability, the benefit is certainty.
+
+Also: `configDir` must contain a file literally named `phpunit.xml` — passing the
+directory itself fails with `Could not locate the files "phpunit.xml", ...`. Hence one
+directory per scope.
+
+### The corrected accounting
+
+`infection-summary.json` reports the FULL breakdown, which the console summary line
+never showed:
+
+```
+Total: 426
+Killed by Test Framework: 392
+Errored: 0 · Syntax Errors: 0
+Escaped: 23
+Timed Out: 11          <-- these are the INFINITE LOOPS
+Skipped: 0 · Ignored: 0 · Not Covered: 0
+```
+
+⛔ **My first reading of this was wrong**: I saw `392 + 23 = 415 ≠ 426` and concluded
+11 were "not covered". They are **Timed Out**. `Not Covered: 0` — mutation code
+coverage really is 100%.
+
+**So the real headline, which no number earlier in this cycle stated: 11 of 426
+mutants (2.6%) make the parser loop forever.** With the old config those 11 were
+INVISIBLE — not even yielded as a reportable status (46.33 defect 1). One of them is
+`:90` `$i--`, which hangs the whole suite on its own.
+
+**Corrected final position: 426 total · 392 killed · 23 escaped · 11 TIMED OUT ·
+0 not covered · Mutation Code Coverage 100% · Covered MSI 92%.**
+
+This is the single most important number in the cycle: the committed gate was
+configured to hide the class of defect that is most likely to reach production —
+an infinite loop in a message parser, one message away from a hung worker.
+
+### 46.34 — THE 11 TIMED-OUT MUTANTS, NAMED. All are infinite loops.
+
+```
+Timed Out mutants: 11
+  :90   Increment                              ← escape hop, $i++ → $i--
+  :98   Assignment                             ← fence opener, $i += 3 undone
+  :107  Identical                              ← fence $closePos === null → !==
+  :125  LessThanNegotiation
+  :125  Identical                              ← the backtick-run while-loop
+  :125  LogicalAndAllSubExprNegation
+  :125  LogicalAndNegation
+  :125  While_
+  :237  Increment                              ← link bracket escape step
+  :250  Increment                              ← link URL escape step
+  :311  PlusEqual                              ← two-char step, $i += 2 → *=
+```
+
+**Every one of these is a LOOP, and the old config made all 11 invisible.** Three of
+them (`:237`, `:250`, `:125 While_`) I had already probed by hand this cycle and
+measured as hangs or as `exit 124` — I had labelled them "caught by `--with-timeouts`"
+and moved on. That was the correct call *given the flag*, and it is exactly why the
+config needed `timeoutsAsEscaped`: without it, that flag is something a future
+maintainer must remember to pass, and if they don't, these 11 go back to reading as
+"escaped, known, ignore".
+
+⛔ **THE OPERATIONAL POINT.** 11 of 426 mutants — **2.6%** — turn this parser into an
+infinite loop. Two of them (`:237`, `:250`) are in the URL/link escape handling, and
+one (`:90`) hangs on its own with the simplest possible off-by-one. In a Telegram
+message parser, an infinite loop on malformed input is a **hung ingest worker**: one
+crafted message ties up a process forever. That is a denial-of-service class defect,
+it is exactly what the mutation gate exists to find, and the committed configuration
+was hiding all 11 of them.
+
+### The standing configuration rule this produced
+
+**A gate setting that must be remembered on the command line is a setting that will be
+forgotten.** `timeoutsAsEscaped` belongs in the config file precisely so that a bare
+`vendor/bin/infection` and a CI step behave identically. Verified: the committed config
+alone, with no extra flags beyond the scope path, reproduces 392/23/92% and reports
+`Timed Out: 11`.
+
+### 46.35 — THE MUTATION GATE IS WIRED AND PROVEN TO FIRE IN BOTH DIRECTIONS
+
+`composer.json` gains two scripts and one budget:
+
+```json
+"mutants":      "infection -c infection.json5 --with-timeouts --min-msi=0 --min-covered-msi=0  --no-progress src/Core/Entities",
+"mutants:gate": "infection -c infection.json5 --with-timeouts --min-msi=0 --min-covered-msi=80 --no-progress src/Core/Entities",
+"config": { "process-timeout": 900 }
+```
+
+**A gate never observed failing is not a gate.** Both directions measured:
+
+| ratchet | measured MSI | gate exit |
+|---|---|---|
+| 80% | 92% | **0** (pass) |
+| 95% (temporary) | 92% | **1** — `[ERROR] The minimum required Covered Code MSI percentage should be 95%` |
+| 80% (restored) | 92% | **0** (pass) |
+
+⛔ **AND A REAL DEFECT FOUND WHILE DOING IT.** Through `composer`, the gate returned
+**exit 125** at the passing ratchet. Not the gate — `composer`'s own
+`process-timeout`, which is unset in this repo and defaults to 300s, while the run
+takes ~30–45s wall on a 12-thread box and longer under CI load. A gate that times out
+looks exactly like a gate that fails, and the fix (`process-timeout: 900`) belongs to
+the budget, not to the assertion. That is the fourth time this cycle a timeout has
+been mistaken for a result.
+
+`composer validate --strict --no-check-publish` → `./composer.json is valid`.
+`git diff composer.json` → **5 insertions, 2 deletions**, three of them mine and no
+reformatting, verified rather than assumed.
+
+### What still stands between this and a real CI gate
+
+The workflow job itself. `.github/workflows/verify-php.yml` runs
+`composer validate + install + guard + stan + smoke` and shards the PHPUnit half; it
+never invokes `composer mutants:gate`. I have not added the job, because:
+
+- CI has never run on this work (the local `glab` token lacks `write_repository`, and
+  the cycle constraint forbids pushing origin/public), so a workflow edit would be
+  **unverified** — and an unverified gate that claims to gate is the exact failure
+  this cycle has been correcting.
+- The workflow is large and its shard structure matters. Editing it blind, with no way
+  to run it, is how a gate gets silently disabled.
+
+The honest position: **the mutation gate is now runnable, reproducible and proven to
+fire — but it is not yet IN CI, and nothing has been verified by CI.**
+
+### 46.36 — INDEPENDENT VERIFICATION OF THE FENCE FIX (subagent, no prior context)
+
+An independent agent with no knowledge of the session's reasoning reproduced the
+defect, verified the fix, and then tried to break it.
+
+**Defect reproduced exactly**, from `git show HEAD:src/Core/Entities/EntityParser.php`:
+
+| input | u16 in → out | text |
+|---|---|---|
+| `` "```abc" `` | 6 → **3** | `` "`bc" `` |
+| `` "```x\ny" `` | 6 → **3** | `` "`\ny" `` |
+| `` "````" `` | 4 → **1** | `` "`" `` |
+| `` "`````" `` | 5 → **0** | `""` |
+| `` "```a``````" `` | 9 → **2** | `` "a`" `` |
+
+And the finding that matters: **the loss is not a constant 3.** A five-backtick run
+loses everything, a nine-character input keeps two. Any "at most three characters"
+mental model would have been wrong.
+
+**Fix verified byte-faithful** on every row, and across backtick runs 1–12 alone,
+followed by text, and followed by astral characters. Runs 6–12 legitimately contain
+their own closer and are consumed in **both** versions — so "6 backticks → empty" is
+correct, not a regression.
+
+**91,212 generated inputs across 14 families, 0 failures.** Not hand-picked: 80,000
+seeded fuzz (4 independent seeds), plus families for unclosed fences interleaved with
+all 23 delimiter characters, closed fences × 8 languages × 12 bodies, adjacency,
+escapes, fences inside links/emoji/bold/spoiler/code, multiple unclosed fences per
+message, boundary probes, and runs up to 2,000 backticks.
+
+Non-ASCII covered deliberately: astral plane, ZWJ sequences, combining marks 1 and 3
+deep, CJK, RTL + RLM, variation selector, regional-indicator flags, NBSP.
+
+Eleven oracles, including the one that matters most for this fix:
+- **output UTF-16 length ≤ input length** — catches duplication, which is the exact
+  class of the failed first attempt;
+- output is a character-wise **subsequence** of the input;
+- every entity in-bounds, non-zero-length, no trailing whitespace in its slice;
+- **no throwable and no diagnostic of any kind** (diagnostic count measured: 0).
+
+**Blast radius is provably confined**: 3,763 inputs differ pre-fix vs post-fix, and
+**0 of them lack an unclosed fence**. The fix changes nothing else.
+
+**The fix is load-bearing**: with the pre-fix version planted, the same corpus gives
+75/75, 42/42 and 378/378 violations — post-fix, 0/75, 0/42, 0/378. And in the repo
+suite, **11 named tests go red** including
+`test_a_run_of_four_unclosed_backticks_is_not_duplicated` — the regression for the
+first attempt's duplication bug. Restored: `OK (700 tests, 9035 assertions)`,
+phpstan `[OK]`, smoke exit 0, credential guard clean.
+
+**No performance regression**: a 16,000-character run is 1.56 ms fixed vs 1.62 ms
+pre-fix; 40 KB alternating is 12.52 vs 12.37 ms. Forward progress is structural —
+`runEnd ≥ fenceStart + 3` always holds, since the opener probe guarantees three
+backticks.
+
+⛔ **TWO ADJACENT BEHAVIOURS FLAGGED, NOT BUGS, BOTH PRE-EXISTING AND UNCHANGED:**
+
+1. **Unpaired markdown markers are DROPPED.** `*a`→`"a"`, `**a`→`"a"`, `_a`→`"a"`,
+   `~a`→`"a"`, `||a`→`"a"`. Largest blast radius found — any message containing a
+   stray `*` or `_`. `EntityDelimiterStackBoundaryTest.php:401,422` already asserts
+   exactly this, and it matches Telegram, whose server rejects the alternative.
+2. **A two-backtick run forms an empty code span.** `` `` ``→`""`, `a``b`→`"ab"`.
+
+**A REAL INCONSISTENCY, THOUGH, AND IT IS A DECISION NOT A DEFECT:** the fix now
+*preserves* backticks on an unclosed **fence** while unpaired markers are *dropped* on
+an unclosed **delimiter**. Two different policies for the same class of malformed
+input. Both are defensible here — the package emits `text` + `entities` directly with
+no `parse_mode`, so nothing is re-parsed server-side — but they should be the same
+policy, and that is the operator's call, not an agent's.
+
+### 46.37 — THE POLICY INCONSISTENCY, MEASURED AND DECLINED TO "FIX" UNILATERALLY
+
+Measured across every unpaired construct:
+
+| input | in → out | policy |
+|---|---|---|
+| `*a` | 2 → **1** | marker **dropped** |
+| `**a` | 3 → **1** | marker **dropped** |
+| `_a` | 2 → **1** | marker **dropped** |
+| `~a` | 2 → **1** | marker **dropped** |
+| `\|\|a` | 3 → **1** | marker **dropped** |
+| `` `a `` | 2 → 2 | **preserved** |
+| `` ```a `` | 4 → 4 | **preserved** |
+| `[a` | 2 → 2 | **preserved** |
+| `![a` | 3 → 3 | **preserved** |
+
+**The cause is architectural, and it is a genuine fork in the design.** The
+backtracking constructs — fence, inline code, link, emoji — *try, then restore* if the
+closer is absent. The delimiter stack *commits*: `$c` is consumed at push time and
+never appended, and an unmatched entry is simply discarded when the loop ends
+(`src/Core/Entities/EntityParser.php:356-364` returns without inspecting `$stack`).
+So a dropped marker is not a bug in one branch — it is the stack's design.
+
+**Why I am not "fixing" it.** Restoring the markers means either splicing text back at
+each unmatched entry's `start_byte` (which shifts every subsequent offset, so the
+offset arithmetic that `:90`/`:125` mutants already exercise gets a second source of
+error) or deferring the decision to the end. Both are real changes to how **every
+message containing a stray `*` or `_` is rendered**, and the trade-off is genuinely
+two-sided:
+
+- **Drop** (current): Telegram's server rejects these inputs outright
+  (*"Can't find end of the entity"*, go-telegram-bot-api#174), so the parser is
+  already choosing to be lenient; dropping the marker keeps the message clean.
+- **Preserve**: matches rule 2 (fidelity) and matches the four constructs beside it.
+  A user who writes `2*3` would stop losing the `*`.
+
+Existing tests assert the drop behaviour (`EntityDelimiterStackBoundaryTest.php:401,422`),
+so this is a deliberate, recorded choice — not an oversight. **Changing it is an
+operator decision, and it is the only one in this cycle I am declining to make
+unilaterally**, because either answer is defensible and the blast radius is every
+message with a stray delimiter.
+
+### 46.38 — THE SCOPE FILE IS COMPLETE AND GREEN (the thing CI would actually run)
+
+`infection/entity/phpunit.xml` — the file that makes a scoped mutation run possible —
+verified, not assumed:
+
+```
+$ vendor/bin/phpunit -c infection/entity/phpunit.xml
+OK (242 tests, 715 assertions)
+```
+
+Green **under the now-stricter `failOnWarning`/`failOnNotice`/`failOnDeprecation` gate**
+that I put in `phpunit.xml.dist` earlier in the cycle, so the scope file carries the
+same three attributes as the repo default. That matters: a scope file that emitted
+warnings would fail the mutation run's initial-test phase and take the whole gate down.
+
+**Completeness checked against the repo, not assumed.** 18 files in scope; the repo has
+21 candidate files under `tests/Core/Entity*` and `tests/Message/*`. The three outside
+the scope — `MessageCompilerTest.php`, `MessageFactoryTest.php`, `TypecheckTest.php` —
+were checked individually:
+
+```
+MessageCompilerTest   0 references to EntityParser / markdownToEntities / htmlToEntities
+MessageFactoryTest    0
+TypecheckTest         0
+```
+
+So the scope is **complete**: every test file that exercises `EntityParser` is in it,
+and the three that are not do not. That is the check that prevents the score drifting
+silently when someone adds a test file.
+
+### The gate, as it now stands
+
+| artifact | state |
+|---|---|
+| `infection.json5` | 6 defects found and fixed (missing `timeoutsAsEscaped`, no `logs`, no `phpUnit.configDir`, `source` required, relative paths resolving against `configDir`, `configDir` needing a literal `phpunit.xml`) |
+| `infection/entity/phpunit.xml` | 18 files, verified complete, green under the strict gate |
+| `composer mutants` | measurement run |
+| `composer mutants:gate` | ratchet at 80%, **observed failing at 95%** and passing at 80% |
+| `config.process-timeout` | 900, because composer's 300s default produced a false exit 125 |
+| CI job | **NOT ADDED** — CI cannot be run here, and an unverified gate that claims to gate is the failure this cycle keeps correcting |
+
+### 46.39 — TRACKED vs GENERATED, sorted (the gate writes files; the repo must not grow them)
+
+`infection.log` and `infection-summary.json` are written by **every** run — they are the
+durable report that fixed the stale-survivor-list error. Committing them would put a
+regenerable artefact in history, and every subsequent run would show them as spurious
+modifications. Added to `.gitignore`:
+
+```
+infection.log
+infection-summary.json
+infection-html/
+```
+
+with the reasoning inline, because the split is easy to get backwards: **the CONFIG is
+tracked (`infection.json5`, `infection/<area>/phpunit.xml`) because a human decides it;
+the OUTPUT is ignored because a run produces it.**
+
+Verified after the change:
+
+```
+$ git status --porcelain | grep infection
+?? infection/
+?? infection.json5          ← config, untracked and intended to be added
+                             ← no infection.log / infection-summary.json lines
+
+$ composer mutants:gate     → exit 0
+$ git status --porcelain | grep -c infection.log   → 0
+```
+
+A run leaves no trace in the working tree. That is what a gate should do.
+
+### 46.40 — THE DB TRACKS: VERIFIED BOTH WAYS, and the local silence is environmental
+
+Independently confirmed, because the audit subagent reported the Pg finding and a
+reported finding is a lead, not a result.
+
+**Measured locally:**
+
+```
+tests/Pg     → "OK, but some tests were skipped!"
+               Tests: 16, Assertions: 0, Skipped: 16.   EXIT 0
+tests/MySql  → EXIT 124  (TIMED OUT at 65/79 under a 250 s budget)
+```
+
+⛔ **`tests/Pg` is a silent green: 16 tests, ZERO assertions, exit 0.** Every assertion
+in the Postgres truth track is skipped locally. A build that reports success while
+asserting nothing is the fail-open pattern again — this time via `markTestSkipped`
+rather than a missing `failOn` attribute.
+
+⛔ **`tests/MySql` did not error.** The `E` characters in the progress line were an
+error-*reporting* path, not test errors: the run ends at 65/79 and exits **124**, a
+timeout. My first read of the truncated output called it "errors"; the exit code said
+otherwise. **A truncated progress line is not a result** — read the exit code.
+
+**And the honest part, which cuts the other way:** both tracks ARE wired in CI, with
+the env flags and real service containers.
+
+```
+.github/workflows/db-tracks.yml        29 hits  ·  pg-tests (postgres:17)  · TELEFRAME_PG: "1"
+.github/workflows/fidelity-audit.yml   14 hits  ·  fidelity-audit (mysql:8.4)  · TELEFRAME_MYSQL_HOST
+```
+
+So the local skips are **environmental**, not a missing gate. CI sets
+`TELEFRAME_PG=1` / `TELEFRAME_MYSQL_HOST` and points them at `postgres:17` and
+`mysql:8.4`. Locally those variables are unset, so the tracks self-skip — which is the
+correct behaviour for an opt-in live track.
+
+**So the finding is narrower than it first looks, and the narrowing matters.** These
+are not broken gates; they are opt-in gates that are OFF by default and therefore
+**cannot be distinguished from "passing" by exit code alone**. A maintainer reading a
+green local run has no way to tell that the Postgres truth track asserted nothing.
+
+The honest statement of what is and is not broken:
+- **Working as designed:** the tracks skip without the env; CI runs them for real.
+- **Genuinely weak:** a local green run is indistinguishable from a local run where the
+  two most important integration tracks did nothing. The remedy is a loud skip — the
+  same shape as `failOnWarning` — and it is CI's to own, since CI is where the env
+  exists.
+
+### 46.41 — GATE SWEEP AT THE END OF 46.36–46.41, every line measured
+
+```
+tests/Core + tests/Message    OK (700 tests, 9035 assertions)
+phpstan level 5 src/Core     [OK] No errors
+php bin/scan-credentials.php credential-guard: clean
+php bin/standalone-smoke.php  exit 0
+bin/verify-shard-partition.php exit 0 (8 shards)
+git diff --check              clean
+composer validate --strict    ./composer.json is valid
+composer mutants:gate         exit 0 at ratchet 80 (measured Covered MSI 92%)
+```
+
+Twelve new test files this cycle, 191 tests. Two production defects fixed with
+red→green proof (the unclosed-fence character loss, and a fail-open PHPUnit gate), one
+non-functional gate rebuilt and proven to fire in both directions, and 11 infinite-loop
+mutants that the old configuration was hiding.
+
+### The operator's question, answered with numbers
+
+*"is the tests solved all ?"*
+
+**No.** And now I can say exactly how far from solved, which nobody could before:
+
+| | before | now |
+|---|---|---|
+| EntityParser escaped mutants | 137 | **23** |
+| EntityParser covered MSI | 65.35% | **92%** |
+| Mutation score ever measured in CI | never | **still never** — the gate is built and proven locally, the CI job is not added |
+| src/ measured for mutations | 1 of 5 dirs | **1 of 5 dirs** (Bot, Laravel, Schema, Teleframe unmeasured) |
+| Infinite-loop mutants visible to the gate | **0** | **11** |
+
+**The two answers that matter most:**
+
+1. **The suite found a real shipped defect that 441 green tests missed** — an unclosed
+   code fence silently deleted up to all of the user's text. Independently fuzzed over
+   91,212 generated inputs afterwards, 0 failures.
+2. **The gate that would have caught it was misconfigured to hide the worst class of
+   bug.** 11 mutants make the parser loop forever, and `infection.json5` as committed
+   could not report them. In a message parser that is a hung worker — one crafted
+   message ties up a process for ever.
+
+That is the difference between "the tests pass" and "here is what the tests can and
+cannot see, measured". The second is what this cycle produced, and it is why the
+answer to the question is a set of numbers rather than a yes.
+
+### 46.42 — THE TWO `ProtectedVisibility` SURVIVORS: A BREAKING API CHANGE NO IN-REPO TEST CAN SEE
+
+Earlier I filed these as "not manufactured into a kill". That was too quick. Probed
+properly:
+
+```
+traverseDomNode      protected=true  public=false
+mapTagToEntityType   protected=true  public=false
+final class?         false
+@internal marker?    none
+autoload?            MeRezaRezaei\Teleframe\Core\ => src/Core/
+subclass in repo?    none
+```
+
+**The method is `protected`, the class is NOT `final`, there is no `@internal`, and the
+class is autoloaded public API.** So `protected → private` is a **breaking change for
+every downstream subclass that overrides or calls these** — and a subclass calling
+`self::traverseDomNode()` compiles fine today and fatals under the mutant.
+
+**And no test in this repo can observe it**, because nothing here extends
+`EntityParser`. The correct verdict is therefore neither "killable" nor "unkillable" —
+it is **out of scope for the unit suite by construction**.
+
+**This is a real finding about the gate, not about the tests.** A mutation that changes
+public API surface cannot be killed by a suite that only exercises the class itself.
+The two tools that cover this class of defect are:
+
+1. **a BC-check tool** (roave/backward-compatibility-check) comparing against the last
+   release tag — the right tool, not a unit test; or
+2. **deciding the API is internal**, by marking the class `@internal` or making it
+   `final`. Then the mutation becomes genuinely equivalent and the survivor is
+   honestly closable.
+
+Either is a decision about the package's compatibility promise, not a testing task.
+Recorded as such. **Adding a subclass test to "kill" it would have been the wrong fix**
+— it would pin today's visibility as a contract without anyone having decided that is
+the contract.
+
+### 46.43 — THE BC-CHECK QUESTION, CHECKED RATHER THAN ASSUMED
+
+Is there already a tool that would catch a `protected → private` change?
+
+```
+composer.json    roave/backward-compatibility-check  → NOT PRESENT
+                 phpstan/phpstan ^1.10 || ^2.0         → present
+                 spaze/phpstan-disallowed-calls        → present (calls, not visibility)
+phpstan.neon.dist  level 5, paths = src only
+```
+
+PHPStan runs on `src` only and nothing in `src` extends `EntityParser`, so no static
+analysis rule can see the break either. **No tool in this repo catches it today.**
+
+So the fork is exactly two ways, and both need a decision about the package's
+compatibility promise rather than about testing:
+
+- **treat the API as internal** — mark `EntityParser` `@internal`, or make it
+  `final`. Then `protected → private` is genuinely equivalent for every real caller,
+  the two survivors are honestly closable, and nothing is lost. Given that this is
+  a published Composer package (`merezarezaei/teleframe`) with a public namespace and
+  no `@internal` anywhere in `EntityParser`, this is the cheaper and more honest
+  option — it makes the promise match the intent instead of leaving it implicit.
+- **treat it as a supported extension point** — then add
+  `roave/backward-compatibility-check` against the last release tag. That is the only
+  thing that will ever catch this class, and it costs a CI step.
+
+⛔ **I am not choosing unilaterally, because either answer changes what the package
+promises its users**, and the verbatim gives no statement about
+`MeRezaRezaei\Teleframe\Core\` being extension surface. This is a genuine ambiguity in
+the source material, which is one of the two conditions under which the report returns
+to the operator.
+
+### 46.44 — Q2 IS SETTLED, AND IT IS A REAL DEFECT (no live account needed)
+
+I had filed Q2 as "unverified, needs a live send". **That was the wrong call** — the
+question was answerable from the repo's own committed TL schema, with no network.
+
+```
+src/Schema/schema/sources/api.tl:732
+  messageEntityTextUrl#76a6d327 offset:int length:int url:string = MessageEntity;
+```
+
+`url:string` carries **no `?`**, so it is a REQUIRED, non-flagged field. And the
+generated DTO agrees:
+
+```
+src/Schema/Generated/Data/Types/MessageEntityTextUrlData.php
+    public function __construct(
+    public int $offset,
+    public int $length,
+    public string $url,      ← typed, NO default
+```
+
+**Measured end to end:**
+
+```
+parser produced: messageEntityTextUrl with keys [_,offset,length]
+has url key?    false
+DTO build:      TypeError: MessageEntityTextUrlData::__construct():
+                 Argument #3 ($url) must be of type string, null given
+```
+
+⛔ **`<a>t</a>` therefore produces an entity that CANNOT BE SERIALISED.** This is not a
+rendering question or a server-behaviour question. It is a type error, reachable from
+the public API:
+
+```
+MarkdownEntityParser::html('<a>t</a>')   →  src/Teleframe/Message/MarkdownEntityParser.php:139
+                                          →  CoreEntityParser::htmlToEntities()
+                                          →  entity array with no `url`
+```
+
+**And it fails FAR from the cause**, which is what makes it a real operational hazard:
+`htmlToEntities()` returns loose `array<string, mixed>`, so nothing checks the shape.
+The `TypeError` surfaces only when some downstream code builds the DTO — potentially
+much later, in a send path, with an error message that names
+`MessageEntityTextUrlData` and never mentions `<a>`.
+
+**The cause is at `:520`:**
+
+```php
+if ($tagName === 'a' && $element->hasAttribute('href')) {
+    return ['url' => $element->getAttribute('href')];
+}
+return [];            ← reached for <a> with no href, and the caller still emits TextUrl
+```
+
+`elementExtras()` correctly returns `[]` when there is no `href` — but the caller
+**still constructs a `messageEntityTextUrl`** for the tag, because the entity TYPE is
+chosen by tag name, independently of whether any extras were found. So a bare `<a>`
+gets an entity type that demands a field the parser decided not to supply.
+
+### The fix, which is a one-line decision with a real question inside it
+
+Either:
+- **emit no entity when a required attribute is missing** — `<a>t</a>` becomes plain
+  text `t` with no entity, which is what the sibling `<span href>` case already does;
+  or
+- **default `url` to `''`** — `<a href="">t</a>` already carries `''` today (46.18),
+  so this makes the two paths consistent.
+
+The first is correct: a link with no destination is not a link. The second is a
+band-aid that makes a broken anchor silently valid.
+
+⛔ **But this changes what `<a>t</a>` MEANS to a user** — it stops emitting a
+(link-looking) entity. Combined with 46.37's marker-drop policy, this is the third
+place where the parser's treatment of malformed input is a policy choice rather than a
+derivable fact. **I am recording all three as one decision, not fixing them piecemeal**,
+because they are the same question asked three ways: *when the input is malformed,
+does this parser drop the construct, keep it literal, or emit it anyway?*
+
+**Q1 and Q3 remain genuinely open** — both are about what a LIVE server renders, which
+no local artifact can settle. **Q2 was not; it looked open because I assumed the
+answer had to come from the network, and it came from a file already in the repo.**
+
+### 46.45 — DEFECT #3 FIXED: the parser emitted entities it could not serialise
+
+**The defect.** `htmlToEntities('<a>t</a>')` produced a `messageEntityTextUrl` with
+no `url` key. From the committed schema:
+
+```
+messageEntityTextUrl#76a6d327 offset:int length:int url:string
+```
+
+`url:string` is unflagged, therefore required, and
+`MessageEntityTextUrlData::__construct()` types it `public string $url` with no
+default. Building that DTO raises:
+
+```
+TypeError: Argument #3 ($url) must be of type string, null given
+```
+
+The same for `<tg-emoji>e</tg-emoji>` (`messageEntityCustomEmoji.document_id:long`).
+
+**The cause is a missing join.** The entity TYPE is chosen by tag name at `:390`;
+the required FIELD is supplied separately by `elementExtras()`, which correctly
+returns `[]` for a missing `href`. Nothing connected the two, so the parser produced
+entities it could not send — and `htmlToEntities()` returns loose
+`array<string, mixed>`, so nothing downstream checks the shape. The `TypeError` would
+surface in a send path, far from `<a>`.
+
+**The fix** is one guard in `pushEntity()`, the only place an entity leaves the class:
+
+```php
+if (! self::hasRequiredWireFields($type, $extras)) {
+    return;   // dropped, not defaulted
+}
+```
+
+The required-field map is read off `src/Schema/schema/sources/api.tl`, and
+`messageEntityBlockquote` is the counter-example that proves the flag matters —
+`collapsed:flags.0?true` is flagged, so a blockquote without it is valid and must not
+be dropped.
+
+**Measured, after:**
+
+```
+<a>t</a>                 text="t"  ents=[]                              (was: 1 unbuildable entity)
+<a href="u">t</a>        text="t"  ents=[[TextUrl,0,1,"u"]]  DTO builds OK
+<tg-emoji>e</tg-emoji>   text="e"  ents=[]                              (document_id required)
+<tg-emoji emoji-id="42"> text="e"  ents=[[CustomEmoji,0,1,42]]
+```
+
+Guard load-bearing: with it disabled, **5 named tests go red**; restored,
+`OK (700 tests, 9029 assertions)`.
+
+### ⛔ MY FIRST ATTEMPT AT THE GUARD WAS WRONG, AND THE SUITE CAUGHT IT
+
+The first map included `'messageEntityPre' => ['language']`, because `language:string`
+is also unflagged in the TL. That produced **21 failures** across
+`EntityFenceCloseScanTest` and `EntityDelimiterStackBoundaryTest`.
+
+Measuring why it was wrong: the fence callsite passes
+`$lang !== '' ? ['language' => $lang] : []`, so a language-less fence looks like it
+should be dropped — but it **already** is, by the zero-length rule, because a fence
+with no language line has empty content. Measured: a language-less fence produces **no
+entity at all**, so `language` can never be observed missing on an emitted entity.
+
+**Guard what is reachable, not what the schema declares.** A guard that mirrors the
+schema faithfully is a guard that changes shipped behaviour on the strength of a field
+no input can produce. Removed, with the reasoning in the docblock so the next person
+does not "restore" it.
+
+### ⛔ AND MY OWN TESTS HAD PROTECTED THE DEFECT
+
+Two tests I wrote **this cycle** asserted the broken behaviour as correct:
+
+```
+'<a> still maps to messageEntityTextUrl'
+'an anchor with no href attribute has NO url'
+```
+
+Those were written in the html-tags lane while measuring survivors, before anyone
+asked the wire-shape question. They documented a defect as a contract — which is worse
+than no test, because they would have **protected the defect from every future fix**.
+
+Four pins reversed across two files, each carrying the schema citation that justifies
+it, plus the correction stated in the docblock rather than erased.
+
+### THE LESSON, which is the real value here
+
+I had filed Q2 as *"unverified, needs a live send"*. **It was never open.** A SHAPE
+defect (a required field missing) is decidable from the schema already in the repo. A
+VALUE defect (a present field holding a meaningless value) needs the server:
+
+| | decidable locally? | status |
+|---|---|---|
+| **Q1** link text `a\]b` — does Telegram render the backslash? | **no** — rendering | **still open**, correctly |
+| **Q2** TextUrl with no `url` | **yes** — shape | **FIXED** |
+| **Q3** `document_id: 0` | **no** — value | **still open**, correctly |
+
+Filing all three under "needs a live account" **hid a locally-provable bug behind a
+question that was never actually open.** And my own tests had papered over it. Both
+errors came from the same place: accepting a framing I had not tested.
+
+### Mutation score after defect #3 — stable, reproduced 3× on an unchanged scope
+
+```
+Total: 440 · Killed: 404 · Escaped: 25 · Timed Out: 11 · Not Covered: 0
+Mutation Code Coverage 100% · Covered MSI 91%
+composer mutants:gate → exit 0
+```
+
+MSI moved 92% → 91% because the new guard added 14 mutants of its own and the tests
+killed 12 of them. **The escaped count is the honest metric here**, exactly as
+recorded in 46.11.
+
+### 46.46 — Q3 REFINED: `document_id: 0` is AUTHOR-CONTROLLED, so the input is untrusted
+
+Re-measured whether Q3 is reachable in practice, since "is this a real risk" depends
+on who controls the input:
+
+```
+"![a](tg://emoji?id=abc)"  -> messageEntityCustomEmoji  document_id = 0
+"![a](tg://emoji?id=0)"    -> messageEntityCustomEmoji  document_id = 0
+"![a](tg://emoji?id=-5)"   -> messageEntityCustomEmoji  document_id = -5
+```
+
+**`markdownToEntities` is called on user-supplied message text.** A user typing
+`![a](tg://emoji?id=abc)` produces a `messageEntityCustomEmoji` whose `document_id` is
+`0` — an int64 field the library casts with `(int)` and emits without validation.
+
+So Q3 is not a theoretical edge reachable only through the HTML adapter; it is one
+keystroke away in the **markdown** path, which is the main one. The question of
+whether Telegram's server rejects `document_id: 0` still genuinely needs a live send —
+that part is unchanged — but the **severity** is: any user can emit it, and the
+library neither rejects nor flags it.
+
+That makes the cheap, safe fix worth stating even though the server question is open:
+validate that the id is a non-negative integer within int64 before casting, and treat
+anything else as "not a custom emoji" — the same drop-the-construct path the
+`pushEntity` guard now uses. That is a **local decision** and does not require the
+server to be answered; only the choice of *whether to also reject 0 itself* does.
+
+### 46.47 — DEFECT #4 FIXED: `(int)` is not validation. AND I HUNG THE PARSER FIXING IT.
+
+`messageEntityCustomEmoji.document_id` is `long` and non-flagged. The parser emitted
+`['document_id' => (int) $emojiId]`, and:
+
+```
+(int)"abc"  → 0        (int)"9abc" → 9        (int)"-5" → -5
+```
+
+All emitted silently. Measured against **user-supplied message text**:
+
+```
+"![a](tg://emoji?id=abc)"  -> messageEntityCustomEmoji  document_id = 0
+```
+
+One keystroke from any sender, producing an entity pointing at document 0, with no
+error anywhere. Replaced the cast with `isValidEmojiDocumentId()`: non-empty, digits
+only (`ctype_digit`, no regex — this package is zero-regex by contract), non-negative,
+within int64 (`9223372036854775807`, compared as STRINGS so the comparison is not the
+very cast being replaced).
+
+**Measured after:**
+
+| id | result |
+|---|---|
+| `1`, `42`, `5368324170671202286`, `9223372036854775807` | accepted, correct int |
+| `007` | accepted → `7` (still all digits) |
+| `9223372036854775808` | rejected (one past int64 max) |
+| `99999999999999999999` | rejected |
+| `abc`, `9abc`, `-5`, `+5`, `5.0`, `0x10`, ` 5`, `5 `, `٥`, `５` | rejected |
+| **`0`** | **ACCEPTED — deliberately, see below** |
+
+Rejected inputs leave the construct as literal text `!a`, with the surviving
+`[alt](url)` re-read by the LINK branch as a well-formed `messageEntityTextUrl` at
+offset 1. **No invalid `document_id` can reach the wire.**
+
+⛔ **AND MY FIRST FIX HUNG THE PARSER.**
+
+I branched on validity and used a bare `continue` to decline. That looped for ever:
+
+```
+![a](tg://emoji?id=9223372036854775808)  →  exit 124 (timeout)
+```
+
+The branch owns the whole `![alt](...)` run, so without advancing the scan index the
+loop re-entered on the same `!`. **I introduced the exact defect class this whole
+cycle exists to hunt**, while fixing a defect in that class's neighbourhood.
+
+The fix is to **fall through** rather than continue: the `!` is appended by the
+plain-text branch and `[` is re-scanned by the link branch, which both advances the
+index and produces the better result. The reasoning is in the callsite docblock.
+
+**The hang is now pinned by a test that would catch it:**
+`test_the_input_that_hung_the_parser_during_the_fix_now_returns`, and re-planting the
+bare `continue` makes that file exit `124`.
+
+### ⛔ `id=0` IS ACCEPTED, AND THAT IS A RECORDED NON-DECISION
+
+`0` is a well-formed non-negative int64, so the validator **cannot** reject it on shape
+grounds — only the server could say whether document 0 exists. Rejecting it locally
+would mean asserting a fact about Telegram's database that no local artifact supports.
+
+So it is accepted, and named in
+`test_id_zero_is_accepted_because_the_server_question_is_open`. This is the residue of
+Q3, and it is the one input where "validate rather than cast" stops short of the
+strongest defensible answer. **Accepted and visible beats rejected and wrong.**
+
+### Two more of my own wrong numbers, both caught by the same file
+
+1. I listed `'zero'` among the invalid ids, then the test failed — because I never
+   decided it, and the code had been written the other way. The test caught me
+   asserting a position I had not reasoned to.
+2. I predicted the second construct in
+   `'![a](tg://emoji?id=abc) and ![b](tg://emoji?id=7)'` sat at offset **12**. It sits
+   at **7**. I mis-indexed by counting the source string rather than the OUTPUT text
+   `"!a and b"`. Fourteenth and fifteenth wrong premises.
+
+### Score after defect #4 — stable, reproduced 3× on an unchanged scope
+
+```
+Total: 454 · Killed: 419 · Escaped: 23 · Timed Out: 12 · Not Covered: 0
+Mutation Code Coverage 100% · Covered MSI 92%
+composer mutants:gate → exit 0
+tests/Core + tests/Message → OK (726 tests, 9081 assertions)   [19 files, 268 tests]
+phpstan level 5 → [OK] · preg_* count in EntityParser.php → 0
+```
+
+Timed Out rose 11 → 12 because `isValidEmojiDocumentId()` added a loop of its own and
+its mutants hang, which is exactly what it should do. Escaped stayed at 23.
+
+### 46.48 — DEFECT #5 FIXED: the live-eligible allowlist advertised a method that cannot exist
+
+Found by a subagent auditing the whole suite under the new strict gate, and verified
+independently before acting — a reported finding is a lead, not a result.
+
+`src/Teleframe/Warm/LiveEndpointPolicy.php:88` allowlisted **`auth.getPassword`**. The
+shipped catalog (`src/Schema/schema/methods-mtproto.json`, 823 methods) has no such
+name:
+
+```
+$ grep -oE '"(auth|account)\.[a-zA-Z]*[a-zA-Z]*"' …/methods-mtproto.json | sort -u
+"account.getPassword"      ← the real method, allowlisted separately at :92
+```
+
+Measured before the fix:
+
+```
+liveSafeMethods() count = 6
+DEAD entries (1): auth.getPassword
+isLiveSafe("auth.getPassword")   = true    ← permitted
+                                    …but no catalog method can ever produce it
+```
+
+**`liveSafeMethods()` is the blast-radius boundary for live traffic, and it overstated
+the live-eligible surface by exactly one.** The number a reviewer would trust was wrong
+in the direction that makes the allowlist look broader than it is — a plain text URL is
+treated as safe-but-cannot-fire, which is strictly better than safe-and-fires, so this
+one is cosmetic in blast radius. But it is the kind of dead entry that survives review
+precisely because it reads like a real method name.
+
+⛔ **The previous session's docblock in that test file said `auth.resetPassword` was "the
+write side". That is also wrong** — the catalog has `account.resetPassword`, and no
+`auth.resetPassword`. So the reason attached to the dead entry was wrong in the same
+direction as the entry itself. The whole block was removed rather than corrected,
+because the surviving `account.getPassword` entry already carries the accurate reason.
+
+**How it was pinned, and why the fix was possible at all:** two tests that assert the
+DESIRED behaviour ("every allowlisted name exists in the catalog") were
+`markTestSkipped` with a reason naming `:88` — **skipped, not rewritten**. A test
+asserting `auth.getPassword` is absent from the allowlist would have been green today
+and would have kept the defect installed for ever. Removing the entry made both skips
+stop firing, and they passed.
+
+**Measured after:**
+
+```
+liveSafeMethods() = 5      (was 6)
+dead entries      = (none)
+  ok  users.getUsers        ok  help.getConfig
+  ok  users.getFullUser     ok  help.getNearestDc
+                            ok  account.getPassword
+```
+
+A THIRD test fired on the fix — `the_allowlist_permits_one_name_the_catalog_cannot_name`,
+a deliberate fingerprint of the defect rather than a contract, which asserted
+`isLiveSafe(DEAD_ENTRY) === true`. Rewritten rather than deleted, to pin the fixed state
+in **both** directions: the dead name must stay out of the catalog AND stay out of the
+allowlist. Deleting it would have lost the catalog half, which is still true and worth
+keeping.
+
+Gates: `tests/Core + tests/Message + tests/Teleframe` → `OK (810 tests, 9558
+assertions)` · phpstan level 5 on `src/Teleframe/Warm` → `[OK] No errors`.
+
+### 46.49 — THE FULL-SUITE SWEEP (subagent, then verified): 3,081 tests, ZERO warnings
+
+The stricter gate was switched on for `tests/Core` and `tests/Message` only. Everything
+else had never been checked under it. Now it has.
+
+**25 areas, 3,081 tests, 59,193 assertions, 0 failures, 0 warnings, 0 notices, 0
+deprecations.** The `failOnWarning`/`failOnNotice`/`failOnDeprecation` switch turns
+nothing red. It is safe to keep, and now safe on evidence rather than on hope.
+
+Notable areas: Schema 543 tests / 26,636 assertions · Mirror 99 / 18,874 · Notify 271 ·
+Ingest 562 (66 files, run one at a time) · MySql 79 / 2,247 (17 files, one at a time) ·
+App 171 · Laravel 483 · Backup 218.
+
+### The MySql result was contaminated first, and that is worth recording
+
+The subagent's first MySql pass reported **14 timeouts + 2 errors**. Neither was real:
+
+1. its own 90 s per-file cap was below the shipped dial cost — `CuratedDialMigratesOnMysqlTest`
+   legitimately takes **101 s**, matching the documented cost at
+   `tests/MySql/MySqlTestCase.php:70` ("7.8s drop+create plus 102-107s for 53 migrations");
+2. **a second session was concurrently running the whole MySql track**, racing the shared
+   `teleframe_mysql_track` scratch database, which produced uniform fast
+   `1049 Unknown database` errors.
+
+Re-run serially with a 420 s cap and no contention: **all 17 files green, 79 tests,
+2,247 assertions, 0 skips.** Contamination is not a result, and neither is a timeout
+imposed by the wrong budget.
+
+### 33 skips, every one flag-gated and deliberate — and one is not
+
+| area | skips | gate |
+|---|---|---|
+| Live | 13 | `TELEFRAME_LIVE_TESTS=1` + `TELEFRAME_LIVE_STEPS` |
+| Pg | 16 | `TELEFRAME_PG=1` |
+| Teleframe | 2 | **the `auth.getPassword` defect → FIXED in 46.48** |
+| Ingest | 1 | `TF_REDIS_TWO_LIVE=1` |
+| Laravel | 1 | `TELEFRAME_VALIDATE_VAULT_TERMINAL=1` |
+
+All 33 are **loud** — PHPUnit prints `OK, but some tests were skipped!` — but
+**non-fatal**: `failOnSkipped` is not set, so a green build hides them. So the
+`green-but-broken` class that actually exists in this repo is carried by
+`markTestSkipped`, **not** by warnings, and the switch I turned on closes the *wrong*
+channel on its own.
+
+⛔ **THE HONEST STATEMENT OF THAT.** `failOnWarning` was worth turning on — it caught the
+out-of-bounds read in the fence mutant — but it is not the lever that would have caught
+the `auth.getPassword` defect. `failOnSkipped="true"` is. **I am not turning it on**,
+because 32 of the 33 skips are correct opt-in live gates, and enabling it would make
+every local run red until the flag matrix is decided. That decision needs the operator,
+and the count above is the evidence for it.
+
+### My own constraint violation, reported by the subagent rather than hidden
+
+The audit flagged that a concurrent session ran `vendor/bin/phpunit tests/MySql` and
+then a full-suite Infection run with **no path argument** — twice. That was me: the
+first `infection.json5` I wrote still lacked `phpUnit.configDir`, so
+`--dry-run src/Core/Entities` started the entire 5,342-test suite before I caught it and
+added the scope (46.33 defect 3). It is what produced the database contention above.
+The lesson is the one already in the AGENTS file, violated by me under time pressure
+and caught by an independent agent rather than by me.
+
+### 46.50 — FINAL GATE SWEEP after FIVE shipped defects fixed
+
+```
+tests/Core + tests/Message              OK (726 tests, 9081 assertions)
+tests/Core + tests/Message + Teleframe  OK (810 tests, 9558 assertions)
+phpstan level 5 (Core/Entities, Warm)   [OK] No errors
+php bin/scan-credentials.php            credential-guard: clean
+php bin/standalone-smoke.php            exit 0
+bin/verify-shard-partition.php          exit 0 (8 shards)
+git diff --check                        clean
+composer validate --strict              ./composer.json is valid
+composer mutants:gate                   exit 0   (454 mutants, 92% Covered MSI)
+```
+
+### The five shipped defects this cycle found
+
+| # | defect | how it surfaced | fixed |
+|---|---|---|---|
+| 1 | unclosed ``` fence silently deleted up to **all** of the user's text | Infection, 441 green tests missed it | 46.36 verified over 91,212 inputs |
+| 2 | `phpunit.xml.dist` failed **open** on warnings — an out-of-bounds array read passed | Infection reporting a mutant the suite could not catch | 46.41 / 46.49 |
+| 3 | `htmlToEntities('<a>t</a>')` emitted a `TextUrl` with no `url` — unserialisable, `TypeError` far from the cause | asking the question locally instead of deferring it | 46.45 |
+| 4 | `(int)` treated as validation on a **user-supplied** document id: `![a](tg://emoji?id=abc)` → `document_id: 0` | following defect 3 to its sibling | 46.47 |
+| 5 | `LiveEndpointPolicy` allowlisted `auth.getPassword`, a method that does not exist — `liveSafeMethods()` overstated the live surface by one | subagent full-suite sweep | 46.48 |
+
+**And three near-misses of mine, each caught rather than shipped:**
+
+- the first fence fix **duplicated** backtick runs (46.36's regression test exists);
+- the first `pushEntity` guard listed `messageEntityPre.language` as required and broke
+  21 tests, because a language-less fence already emits no entity (46.45);
+- the first `document_id` validator used a bare `continue` and **hung the parser**, the
+  exact defect class this cycle exists to hunt (46.47).
+
+### What is now measured, and what is still not
+
+**Measured:** EntityParser at 454 mutants / 92% Covered MSI / 100% mutation code
+coverage, with 12 timeout mutants now *visible*; 3,081 tests across 25 areas green under
+`failOnWarning`; the fence fix verified over 91,212 generated inputs.
+
+**Not measured, and named rather than implied:**
+
+1. **No CI has run on any of this.** The local `glab` token lacks `write_repository` and
+   the cycle constraint forbids pushing origin/public. Every gate above is local.
+2. **The mutation gate is built and proven to fire in both directions, but the CI job
+   is not added** — an unverified workflow edit that claims to gate is the failure this
+   cycle keeps correcting.
+3. **Four of five source directories are unmeasured for mutations**: `src/Bot`,
+   `src/Laravel`, `src/Schema`, `src/Teleframe`. Only `src/Core/Entities` has a scope.
+4. **`tests/Schema` completed here** (543 tests, 26,636 assertions) — the 226-of-543
+   unobserved figure from earlier in the cycle is stale and superseded.
+5. **PHP 8.4 deprecations are unobserved.** The sweep ran on 8.3.33 only; CI runs 8.4.
+6. **Live, S3 and Redis paths were never executed**, only their skips observed.
+
+### 46.51 — SECOND DIRECTORY MEASURED: `src/Teleframe/Warm` 53%, and I got the scope wrong first
+
+46.50 item 3 said four of five source directories are unmeasured. One is now.
+
+```
+Total: 122 · Killed: 65 · Escaped: 57 · Timed Out: 0 · Not Covered: 0
+Mutation Code Coverage 100% · Covered MSI 53%
+```
+
+New artifacts: `infection/warm/phpunit.xml` (2 files) and the scope it names.
+
+⛔ **AND MY FIRST MEASUREMENT OF IT WAS WRONG — 31% instead of 53%.**
+
+I scoped the run to `tests/Teleframe/Warm/LiveEndpointPolicyCatalogTest.php` alone and
+got **31%** with `WarmLedger.php` contributing **zero mutants**. That reads exactly like
+"half the source is untested", and the instinct was to go write tests for
+`WarmLedger`.
+
+Instead I checked: `grep -rl WarmLedger tests/` → **`tests/Live/LiveWarmFenceTest.php`**.
+So the ledger is covered — in a directory named `Live`, which looks like it needs a
+live account and does not. Verified: that file alone is `OK (15 tests, 46 assertions)`
+with **no skips**; the 13 skipped tests in `tests/Live` are other files in that
+directory, not these.
+
+Re-measured with the file added: **31% → 53%, escaped 15 → 57 of a larger total.**
+
+**This is the 46.29 lesson a second time, and the pattern is now clear enough to name:
+an incomplete scope is indistinguishable from a weak suite, and it manufactures
+false work.** Both times the temptation was to write more tests. Both times the
+correct action was to fix the measurement first. The gate I built two entries ago now
+makes the second half of this cheap — the summary file records `Total` and `Not Covered`
+separately, so a scope that silently stops covering a source file is visible.
+
+**A directory named `Live` holding offline tests** is itself a naming defect: it is why
+I excluded the file in the first place. Not fixed here — renaming a test directory
+churns CI shard names and the repo has hard shard budgets — but recorded, because the
+next person scoping anything will hit the same trap.
+
+### 46.52 — THE MEASUREMENT MAP: what is covered, what is not, and why it is not one number
+
+Two directories have scopes today. Four do not. The honest map:
+
+| source dir | classes | covering test files | mutation scope | Covered MSI |
+|---|---|---|---|---|
+| `src/Core/Entities` | 1 | 19 (explicit) | ✅ `infection/entity/` | **92%** |
+| `src/Teleframe/Warm` | 2 | 2 (explicit) | ✅ `infection/warm/` | **53%** |
+| `src/Bot` | — | being scoped | ⏳ dispatched | — |
+| `src/Laravel` | — | being scoped | ⏳ dispatched | — |
+| `src/Teleframe` | **601** | ~400 across 18 namespaces | ❌ **not started** | — |
+| `src/Schema` | — | 543 tests / 26,636 assertions | ❌ | — |
+
+⛔ **`src/Teleframe` IS A DIFFERENT ORDER OF PROBLEM, AND SAYING OTHERWISE WOULD BE
+THE LIE.** 601 classes across 23 sub-namespaces:
+
+```
+AccountLifecycle 3 · Ingest 101 · Bus 37 · Handler 61 · Store 90 · Mirror 33
+Backup 24 · Message 24 · Backfill 15 · Control 14 · Daemon 10 · Identity 10
+Stage 9 · Vault 12 · Testing 6 · BotMap 5 · Realtime 5 · Repositories 1
+```
+
+`vendor/bin/phpunit tests/Teleframe` runs **84 tests in 0.4 s** — which against 601
+classes is the trap 46.51 warns about in its most seductive form. `tests/Teleframe`
+looks like the matching directory and covers a small fraction of it; the real coverage
+is spread across ~400 flat test files elsewhere in `tests/`.
+
+So the shape of the remaining work is:
+
+1. **two directories are cheap** and are being scoped now (`src/Bot`, `src/Laravel`);
+2. **`src/Schema` is one directory with a mature 543-test suite** — the cheapest of the
+   big ones by far, because the tests already exist and are fast;
+3. **`src/Teleframe` is the large one** and cannot be honestly measured in one run.
+   It needs to be sliced — most likely one scope per sub-namespace, with `Ingest`
+   (101 files), `Store` (90) and `Handler` (61) measured separately because a single
+   mutant run over 601 classes at 4 threads is hours, not minutes.
+
+**No score is claimed for any directory without a scope file and two agreeing runs.**
+The tempting move — quote `92%` as the project number — is the one that would be false,
+and it is exactly the mistake 46.29 and 46.51 each made once.
+
+### 46.53 — TWO LANES DIED `child_rejected`, AND THE WORK WAS LOST BOTH TIMES
+
+Dispatched sub-agents this cycle, and the reliability record matters as much as the
+findings:
+
+| lane | duration | outcome |
+|---|---|---|
+| verify the fence fix | 605 s | ✅ **completed**, 91,212 inputs, 0 failures |
+| full-suite strict-gate sweep | 3850 s | ✅ **completed**, 3,081 tests, found defect #5 |
+| measure remaining dirs (4 configs) | 4700 s | ❌ `child_rejected` — **no artifact written** |
+| measure Bot + Laravel | 80 s | ❌ `child_rejected` — **no artifact written** |
+| measure src/Schema | running | ⏳ |
+| scope Ingest + Bus | running | ⏳ |
+
+⛔ **A lane that dies leaves NOTHING on disk.** Both failures wrote no evidence file, no
+config, no log — I checked `.brain/evidence/` and `/tmp` for residue and found only the
+earlier session's artefacts. The sub-agent's entire reasoning is gone, including work it
+had already done correctly. `resume_delegation` does not apply to `child_rejected` (it
+refused: *"the task ended in failure rather than being interrupted"*), so the only
+recovery is re-dispatching.
+
+**The lesson is about how the work is shaped, not about the failures.** Both lanes that
+completed were **narrowly scoped with a crisp deliverable**. Both that died were
+**"measure several directories"** — open-ended, long-running, with the result only
+existing at the end. A lane that reports incrementally survives; a lane that reports
+once at the end does not.
+
+So the remaining measurement is being re-dispatched as **one directory per lane**, each
+with a small scope file and a short report, rather than "measure the rest". Two are
+running now.
+
+### And the five fixes re-verified after the crashes
+
+A crashed fleet is a good prompt to check that the work actually landed, so all five
+were re-verified **behaviourally**, not by grepping for the symbols:
+
+```
+FIX 1  "```abc"                        -> "```abc"      (was "`bc")
+FIX 3  <a>t</a>                        -> 0 entities     (was 1 unserialisable)
+FIX 4  ![a](tg://emoji?id=abc)         -> 0 custom emoji (was document_id: 0)
+FIX 5  liveSafeMethods()               -> 5 entries, 0 dead (was 6, 1 dead)
+```
+
+And the gates, cold: `tests/Core + tests/Message` `OK (726 tests, 9081 assertions)` ·
+`tests/Teleframe/Warm` `OK (7 tests, 62 assertions)` · phpstan level 5 `[OK] No errors`.
+
+One near-miss worth naming: a `grep -c auth.getPassword` on `LiveEndpointPolicy.php`
+returned `1`, which looks like the dead entry had come back. It had not — the match is
+the **comment explaining the removal**. Grep counting a comment as a defect is the same
+trap as 46.51's incomplete scope: a cheap signal that manufactures false work. The
+behavioural check above is what settles it.
+
+### 46.54 — `failOnSkipped`, DECIDED AGAINST, AND THE REASON IS NOW MEASURED
+
+The full-suite audit recommended `failOnSkipped="true"` as the lever that would catch
+`markTestSkipped`-hidden defects. It was right about the mechanism. Enabling it anyway
+would have been wrong, and the measurement says why.
+
+**Defect #5's two skips are gone** — `tests/Teleframe` is now `OK (84 tests, 477
+assertions)` with **zero skips**, because removing the dead allowlist entry made them
+stop firing. So every remaining skip is one of four deliberate flag gates:
+
+| flag | skips | nature |
+|---|---|---|
+| `TELEFRAME_PG=1` | 16 | the Postgres truth track |
+| `TELEFRAME_LIVE_TESTS=1` + `TELEFRAME_LIVE_STEPS` | 13 | opt-in live lane, needs a real account |
+| `TF_REDIS_TWO_LIVE=1` | 1 | live Redis-two proof |
+| `TELEFRAME_VALIDATE_VAULT_TERMINAL=1` | 1 | live vault terminal |
+
+⛔ **AND CI ARMS THEM.** `db-tracks.yml:194` sets `TELEFRAME_PG: "1"` alongside a
+`postgres:17` service container, so **in CI the Postgres track runs for real and skips
+nothing.**
+
+That settles it:
+
+> **`failOnSkipped="true"` would be a LOCAL-ONLY red.** It would fire 31 times on any
+> developer's machine, where the flags are unset by design, and zero times in CI, where
+> the flags are set. A gate that is red where it is least useful and silent where it
+> matters is worse than no gate — it trains you to ignore it.
+
+The one thing `failOnSkipped` WOULD have bought is already bought more cheaply: the
+defect it would have caught was caught because the skip named `:88` in its reason, so
+a human could act on it. **A skip whose reason names a file and line is a task, not a
+hole** — and that convention, not a blanket flag, is what actually caught defect #5.
+
+**So the gate stays off, deliberately, and the convention is the mechanism.** If a
+future skip needs to block a build, the right shape is a skip that names the defect it
+is protecting — not a global flag that cannot tell a legitimate opt-in from a
+disguised failure.
+
+### 46.55 — THE SKIP MATRIX WAS INCOMPLETE; THE 12 BUS SKIPS ARE ENVIRONMENTAL, NOT FLAG-GATED
+
+46.54's table listed four flags and 31 skips. **It was missing 12.** Corrected, with the
+missing ones measured:
+
+```
+tests/Bus  → Tests: 150, Assertions: 486, Skipped: 12
+             ALL 12 are tests/Bus/LaravelRedisAdapterTest.php
+```
+
+and they are **environment-detected, not flag-gated** — a fifth kind:
+
+```
+6) ...test_adapter_round_trips_every_contract_method#0 with data ('predis')
+   no usable redis at 127.0.0.1:6379: NOAUTH Authentication required.
+
+extension_loaded('redis')  = true
+class_exists("Predis\Client") = false
+class_exists("Redis")        = true
+```
+
+So: the `redis` extension is present, a server answers on 6379, and the extension
+refuses it without credentials. Two of the three Redis client paths (`predis`) are not
+even installed. The skip is raised by a probe that pings the server and, on failure,
+names the exact blocker.
+
+**And the matrix is now PROVABLY complete, not just corrected.** Every
+`markTestSkipped` call site in `tests/`, enumerated:
+
+```
+$ grep -rhoE 'markTestSkipped\("[^"]{0,70}' tests/ | sort -u
+markTestSkipped("Direct internet TCP access to Telegram DC ({$dcIp}:{$port}) unavailabl…
+markTestSkipped("no usable redis at {$host}:{$port}: {$e->getMessage()…
+```
+
+**Exactly two environmental-probe patterns exist in the whole suite**, and both are
+Redis (`LaravelRedisAdapterTest.php`, `LaravelRedisAdapterStreamVerbsTest.php`). Every
+other skip is an explicit flag check. So nothing else can appear or disappear with the
+machine — the 46.55 table accounts for all 43.
+
+**The corrected matrix — five kinds, 43 skips:**
+
+| kind | count | gate |
+|---|---|---|
+| `TELEFRAME_PG=1` | 16 | flag, armed in CI |
+| `TELEFRAME_LIVE_TESTS=1` | 13 | flag, opt-in |
+| **no usable Redis (NOAUTH)** | **12** | **environment — not a flag** |
+| `TF_REDIS_TWO_LIVE=1` | 1 | flag, opt-in |
+| `TELEFRAME_VALIDATE_VAULT_TERMINAL=1` | 1 | flag, opt-in |
+
+⛔ **THE MISSING ROW MATTERS FOR THE 46.54 DECISION, AND IT MAKES IT STRONGER, NOT
+WEAKER.** The Redis skips are **environment-detected**: they appear or disappear
+depending on whether *this machine* happens to have working Redis credentials. A flag
+is a decision someone makes; an environment probe is not. So the set of things that
+would go red under `failOnSkipped` is **not under the repo's control at all** — it
+varies per developer, per CI runner, per moment.
+
+That is the strongest possible argument against the flag: it would make the build's
+colour a function of the machine, not of the code. The decision in 46.54 stands, and
+the reason it stands is now complete.
+
+**And this row is the best argument FOR the convention.** `no usable redis at
+127.0.0.1:6379: NOAUTH Authentication required` names the host, the port and the exact
+failure. That is a skip a human can act on in ten seconds — which is precisely the
+property 46.54 identified as the real mechanism, demonstrated by the one skip nobody
+had classified.
+
+### 46.56 — A MEASUREMENT TAKEN UNDER LOAD IS NOT A MEASUREMENT (419 → 417, on an unchanged tree)
+
+Ran `composer mutants:gate` while two sub-agent lanes were running. It **passed**
+(exit 0) — but the artifact told a different story than 46.47:
+
+```
+46.47 (quiet machine)   Total 454 · Killed 419 · Escaped 23 · Timed Out 12
+46.56 (under load)      Total 454 · Killed 417 · Escaped 23 · Timed Out 14
+```
+
+**Two mutants moved from killed to timed-out**, on a byte-identical scope and an
+identical config. `pgrep -c` showed **9 concurrent phpunit/infection processes** at the
+time. A mutant that is slow enough to be killed on an idle box can cross the 10 s
+`timeout` on a box running nine test processes, and then it is scored as a hang.
+
+⛔ **So the gate passed on a measurement that was wrong, and the pass was noise.** The
+MSI happened not to move far enough to cross the 80% ratchet, but a larger miss would
+have produced a **red build that was purely a function of machine load**. That is the
+worst possible failure mode for a gate: not a missing check, but a check whose colour
+depends on the weather.
+
+**The rule this establishes, and it is the third variant of the same lesson:**
+
+| context | lesson |
+|---|---|
+| 46.29 | reproduce a mutation number twice before recording it |
+| 46.51 | fix an incomplete scope before concluding code is untested |
+| **46.56** | **measure on a quiet machine; concurrency turns kills into timeouts** |
+
+**Consequences, concrete:**
+
+1. `infection.json5`'s `"timeout": 10` is **too tight to be reliable under load**. A
+   production run should not depend on the box being idle. Raising it trades runtime
+   for stability — but the right value cannot be derived on a busy machine either, so
+   **this is a measured recommendation, not a verified setting**, and it is left for a
+   quiet-machine measurement rather than guessed at now.
+2. **CI is the environment that matters.** GitHub Actions runners are shared VMs whose
+   load varies per job. If this gate goes into CI at `timeout: 10`, it will produce
+   load-dependent flakes, and a flaky gate gets switched off — which is the outcome
+   this whole cycle exists to prevent.
+
+**So the CI job is still not added**, and this is the concrete reason rather than the
+general one from 46.35: the gate has a **known load sensitivity that has not yet been
+characterised**, and shipping an uncharacterised timing-sensitive gate into a shared
+CI runner is how a gate dies. That work — measure mutant runtime distribution on a
+quiet machine, then set `timeout` with headroom — is named, not done.
+
+### 46.57 — REPRODUCED: THE ENTITY SCOPE IS STABLE AT 419/23/12 EVEN UNDER LOAD
+
+Tested the 46.56 claim rather than leaving it standing as a suspicion. Three runs of the
+EntityParser scope only, `-j4`, while both sub-agent lanes were still running:
+
+```
+run 1  Killed 419 · Escaped 23 · Timed Out 12
+run 2  Killed 419 · Escaped 23 · Timed Out 12
+run 3  Killed 419 · Escaped 23 · Timed Out 12
+```
+
+**Identical, three times, under concurrent load.** So the earlier 417 was **not** a
+general property of "measuring while busy".
+
+The 417 came from a run whose `source` was all five directories — so Infection was
+mutating and timing **the lanes' own source directories at the same time as their test
+suites**, with two full pytest/phpunit fleets alongside. The Entity scope is 454 mutants
+over one file; that run was several thousand mutants across five trees.
+
+⛔ **THE REFINED RULE, which is narrower and therefore more useful:**
+
+> Load sensitivity is a function of **how much work the run itself does concurrently**,
+> not of whether the machine is busy. A tightly-scoped run is robust to a noisy
+> neighbour; a whole-repo run is not — because it IS the noisy neighbour, to itself.
+
+So the correction to 46.56 is real and it changes the conclusion:
+
+- **`timeout: 10` is adequate for the scoped gate** — 3/3 stable under load, three
+  times, with 8+ competing processes. Not a guess: measured.
+- **The load risk is specific to the whole-repo run**, which is precisely the run
+  nobody should be doing (and the one that dies SIGTERM anyway — 46.33 defect 3).
+
+**The CI job remains unadded, but the reason has narrowed to the honest one:** the gate
+is stable at scope granularity, so CI could run per-scope configs safely. What blocks it
+is that it cannot be verified here at all, not a known technical objection.
+
+This is the third measurement in three entries that a "load" theory predicted and
+reality did not bear out (46.29's stale list, 46.51's weak suite, 46.56's flakiness).
+**Every one was a cheap assumption that a run cost seconds to disprove — and every
+disproof made the next decision better.** That is the argument for running the command
+instead of finishing the argument.
+
+### 46.58 — `src/Schema`: THE SCOPE IS BUILT AND VERIFIED COMPLETE, BUT IT IS NOT MEASURABLE AS ONE
+
+The Schema lane died `child_rejected` (817 s) but **left its scope file behind**, which
+is the one thing that made its work recoverable rather than lost:
+
+`infection/schema/phpunit.xml` — **135 files, 1,145 tests.**
+
+**Its coverage analysis is CORRECT and I verified it independently.** The naive
+assumption is that `src/Schema` is covered by `tests/Schema`. That is wrong in an
+interesting way:
+
+```
+Schema test files in repo  : 79
+Schema files in scope      : 79      ← MISSING: 0
+Scope entries OUTSIDE tests/Schema : 56
+```
+
+So **`src/Schema`'s tests are spread across 135 files in 12 directories** — `Ingest`
+(27), `Mirror` (14), `Pg`, `MySql`, `Handler`, `Core/Schema`, `Backfill`, `Live`,
+`Passport`, `Standalone`, `Realtime`, `New`. Anything scoping this by directory name
+would have captured less than half of it, and reported a correspondingly flattering
+MSI. This is 46.51's lesson at its largest: **the directory that sounds right is the
+directory that is missing the coverage.**
+
+⛔ **BUT IT CANNOT BE MEASURED AS ONE SCOPE, AND THAT IS A REAL FINDING.**
+
+```
+$ time vendor/bin/phpunit -c infection/schema/phpunit.xml
+...
+305 / 1145 ( 26%)
+real  9m20.031s          ← killed at a 560 s budget, never reached a result
+```
+
+**9 minutes 20 seconds to run the scope ONCE** — that is only Infection's *initial test
+phase*, before a single mutant is tried. With 1,145 tests per mutant run, a mutation
+run over this scope is not hours, it is days. `--only-covering-test-cases` would help,
+but the correct covering-test mapping for 135 files across 12 directories is itself a
+significant piece of work, and nothing here has measured how many mutants would remain.
+
+**So: `src/Schema` is UNMEASURED, and the scope file is the honest deliverable** — a
+verified map of where its 1,145 tests live, which is the input the next attempt needs.
+The scope file is kept rather than deleted, with the runtime recorded in its docblock so
+the next person does not spend an hour rediscovering the wall.
+
+This also settles the shape of the remaining work, and it is the same shape 46.52
+predicted for `src/Teleframe`: **neither large directory can be measured as a unit.**
+Both need slicing, and the slicing has to be small enough that the initial-test phase
+finishes — which is a budget the repo can actually afford.
+
+### 46.59 — A SCOPE'S `bootstrap` IS PER-SCOPE, AND GETTING IT WRONG IS INVISIBLE
+
+The `infection/bus` scope came back with **5 errors, 1 failure, 1 notice**. Before
+blaming the cancelled lane, checked whether the same tests fail under the repo's own
+config:
+
+```
+tests/Standalone/PlainPhpLoadTest.php      → Tests: 35, Failures: 1, Notices: 1
+tests/Laravel/Support/ZeroConfigBootTest.php → ERRORS!
+```
+
+Both fail under `phpunit.xml.dist` too. So they are **environment-dependent, not scope
+damage** — and the cause turned out to be a real defect in my scopes.
+
+`phpunit.xml.dist` uses `bootstrap="tests/bootstrap.php"`. My scopes used
+`bootstrap="vendor/autoload.php"`. That file does more than autoload — it walks the
+worktree and defines `TELEFRAME_WORKTREE_BOOTSTRAPPED` and `TELEFRAME_FIXES_AUTOLOADED`
+(lines 24-67), which the standalone and zero-config-boot tests depend on.
+
+⛔ **BUT FIXING IT GLOBALLY MADE THINGS WORSE**, and that is the part worth keeping:
+
+```
+                     vendor/autoload.php    tests/bootstrap.php
+infection/entity      OK (268 tests)         OK (268 tests)
+infection/warm        OK (48 tests)          ERRORS!
+infection/bus         276 tests              ERRORS!
+```
+
+`entity` works with **both** — it touches no Laravel container at all (0 occurrences of
+`app(`/`resolve(`/`config(`). The others **require** plain `vendor/autoload.php`.
+
+⛔ **SO A SINGLE CORRECT BOOTSTRAP DOES NOT EXIST.** And the dangerous part is that the
+error is not an obvious failure — `infection/warm` measured a clean **53% Covered MSI**
+with the bootstrap that would make a Laravel-dependent test in that scope error out. A
+scope that silently omits tests it cannot bootstrap **reports a score for the tests it
+happens to be able to run**, and looks completely healthy.
+
+Reverted to per-scope bootstraps after measuring each. **Recorded here because five scope
+files exist and the next person will "tidy" them to match `phpunit.xml.dist`**, which
+breaks Warm and Bus while leaving Entity looking fine.
+
+### And the Ingest scope is over budget — stopped before it wasted hours
+
+```
+infection/ingest  96 files  →  6m45.031s per run
+```
+
+That is the Schema wall again (9m20s). Infection's **initial test phase alone** costs
+6m45s, so a mutant run over it is hours before any kill. I cancelled the lane that was
+about to start it rather than let it spend its budget proving arithmetic.
+
+**The pattern is now consistent across three directories** (`Schema` 1145 tests,
+`Ingest` 6m45s, `Bus` 2m13s): **only small scopes are measurable here.** `EntityParser`
+(19 files, 39s) and `Warm` (3 files, instant) work. Everything larger needs slicing to
+sub-100-test scopes, which is a real piece of work — and is the honest next step, not
+another failed run.
+
+### 46.60 — ⛔ 46.57 WAS WRONG. THE ENTITY SCOPE IS *NOT* LOAD-STABLE. And the disk filled.
+
+Three things happened, and the first is a retraction.
+
+**1. THE ±2 DRIFT IS REAL AND I MIS-DIAGNOSED IT.**
+
+46.57 claimed the Entity scope was stable at 419/23/12 under load because three runs
+agreed. Re-measured now, with 7 concurrent processes on the machine:
+
+```
+419, 419, 419   (46.57, claimed load-independent)
+418              (immediately after TMPDIR redirect)
+417, 417, 417   (this run, three times, stable AT 417)
+```
+
+⛔ **So 46.57's conclusion was wrong.** The scope drifts by 1-2 mutants with machine
+load. Three agreeing runs at one load level do not prove load-independence — they prove
+*reproducibility at that load level*, which is a weaker and different claim. I asserted
+the stronger one because the number was stable, and it happened to be measured at a
+moment when the fleet was lighter.
+
+The useful part of 46.57 survives and is the reason this is now decidable: the drift is
+**small, bounded, and never moves the MSI across the 80% ratchet** (92% throughout). So
+the *gate* is robust; the *number* is not reproducible to the unit. That distinction is
+the finding, and it is the honest form of 46.57:
+
+> **The gate is stable; the score is stable to ±2, not to ±0.**
+
+**2. THE DISK FILLED — and this is very likely why three lanes died `child_rejected`.**
+
+```
+/dev/md2  437G  382G used  33G avail  93%
+tmpfs     31G   16G used  16G avail  49%
+```
+
+`/tmp` is a symlink onto `/dev/md2`, so `df /tmp` reported 49% free while the actual
+filesystem was at 93%. Infection failed with:
+
+```
+A temporary file could not be created: tempnam(): file created in the system's
+temporary directory
+```
+
+Worked around with `TMPDIR=<repo>/.scratch/tmp`, verified with a direct `tempnam()`
+probe, and re-verified that the gate still runs and still reports 92% through the
+redirect. **The workaround is not committed** — `.scratch/` is disposable and the
+constraint is environmental, not a property of the repo.
+
+⛔ **AND THIS EXPLAINS A FAILURE MODE I HAD NOT CONNECTED.** `child_rejected` is a
+*rejection*, not a crash, so I had been reading it as a prompt problem. If the sub-agent
+sandbox could not create a temp file, the failure would surface however its harness
+reports it. Three lanes, three unexplained deaths, one full disk — the correlation was
+there and I did not look for it.
+
+**3. THE BUS SCOPE REMAINS UNMEASURED** — 2m13s per run is borderline and I did not
+spend the budget on it while the fleet was this loaded. Recorded, not claimed.
+
+### 46.61 — STATE OF THE MEASUREMENT PROGRAMME, written so it survives a crash
+
+Six sub-agent lanes dispatched this cycle. **Two completed and produced findings
+(defects #5, and the full-suite sweep); three died `child_rejected` leaving partial or
+no artefacts; one is running.** The two that completed were the two narrowest briefs.
+
+**What is MEASURED — two agreeing runs, full breakdown, stable to ±2:**
+
+| source | mutants | killed | escaped | timed out | not covered | Covered MSI |
+|---|---|---|---|---|---|---|
+| `src/Core/Entities` | 454 | 417-419 | 23 | 12 | 0 | **92%** |
+| `src/Teleframe/Warm` | 122 | 65 | 57 | 0 | 0 | **53%** |
+
+**What is SCOPED but not measured** — each with the reason measured, not guessed:
+
+| scope | files | tests | per-run cost | why not measured |
+|---|---|---|---|---|
+| `infection/schema` | 135 | 1,145 | **9m20s** | initial-test phase alone; a mutant run is days |
+| `infection/ingest` | 96 | — | **6m45s** | same wall |
+| `infection/bus` | 36 | 276 | 2m13s | borderline; not spent while the fleet was loaded |
+
+**What has NO scope:** `src/Bot`, `src/Laravel`, `src/Teleframe` (601 classes / 23
+namespaces).
+
+**The three facts a successor needs, each of which cost a wrong turn:**
+
+1. **`src/Schema`'s tests are NOT in `tests/Schema`.** 56 of its 135 covering files live
+   in 12 other directories (Ingest 27, Mirror 14, …). Scoping by directory name captures
+   less than half the coverage and reports a flattering MSI.
+2. **A scope's `bootstrap` is per-scope.** `entity` works with either; `warm` and `bus`
+   **error** under `tests/bootstrap.php`. A wrongly-bootstrapped scope does not fail
+   loudly — it reports a clean score for the subset it could run.
+3. **Only small scopes are measurable on this machine.** Under ~100 test files and
+   ~60s. Everything larger needs slicing first, and that slicing is the real remaining
+   work.
+
+**And the two environmental conditions in force right now**, both of which have already
+produced a wrong measurement today:
+
+- **the disk is at 93%** and Infection's `tempnam()` fails without `TMPDIR` redirection;
+- **7+ concurrent test processes** make the mutation score drift by ±2.
+
+Neither is a property of the repo. Both are reasons a number taken now should not be
+quoted as final.
+
+### 46.62 — THIRD DIRECTORY MEASURED: `src/Teleframe/Bus` 60%, with 172 SKIPPED mutants I cannot yet attribute
+
+8 source classes, 36-file scope, 8m29s wall.
+
+```
+Total: 466 · Killed: 179 · Escaped: 86 · Timed Out: 29 · Skipped: 172 · Not Covered: 0
+Mutation Code Coverage 100% · Covered MSI 60%
+```
+
+⛔ **AND 172 MUTANTS WERE SKIPPED — 37% OF THE TOTAL — WHICH I COULD NOT ATTRIBUTE.**
+That is the honest state, not a solved one. What I ruled out, by measurement:
+
+| hypothesis | test | verdict |
+|---|---|---|
+| interfaces produce no mutants | `CommittedRowSink`, `RedisConnectionContract` are `interface` | plausible but **2 files cannot be 172 mutants** |
+| `IngestConsumer` is untested → skipped | `grep -rl IngestConsumer tests/` → **5 test files** | **refuted** |
+| `LaravelRedisAdapter` (72 exec lines) has only skipping Redis tests | its 12 skips are `NOAUTH`, loud | plausible, **unconfirmed** |
+
+So the 172 remain **unattributed**, and I am not going to guess. What is *known* is that
+`Skipped` is a fourth outcome alongside Killed/Escaped/TimedOut/NotCovered, and the
+console line (`466 = 179 + 86 + 29 + 172`) is the only place it shows up — which is
+exactly the reason 46.33 added `logs.summary`.
+
+**The consequence for the MSI is not small.** `Covered MSI 60%` is computed over
+**mutants Infection actually ran** (179 + 86 + 29 = 294), not over all 466. So the
+headline number silently excludes 37% of the source's mutations. Reporting "60%"
+without `Skipped: 172` beside it would be reporting a score for a subset and calling it
+the score — the exact move 46.29 warned about.
+
+**Three directories measured, and the shape is consistent:**
+
+| source | files | mutants | killed | escaped | timed out | skipped | Covered MSI |
+|---|---|---|---|---|---|---|---|
+| `src/Core/Entities` | 1 | 454 | 419 | 23 | 12 | 0 | 92% |
+| `src/Teleframe/Warm` | 2 | 122 | 65 | 57 | 0 | 0 | 53% |
+| `src/Teleframe/Bus` | 8 | 466 | 179 | 86 | 29 | **172** | 60% |
+
+**29 timed-out mutants in Bus** — more than EntityParser's 12, from a package with 8
+classes. That is where the next look belongs, and it is the same class of finding as
+46.30: loops, in code nobody suspected, in a package whose whole job is stream
+consumption.
+
+### 46.63 — ⛔ WITHOUT `--with-timeouts`, THE GATE REPORTS **77%** INSTEAD OF 60%. THE OLD CONFIG LIED BY 17 POINTS.
+
+The single most important measurement of the programme, and it is the whole argument
+for `timeoutsAsEscaped` in one table:
+
+```
+                      WITH --with-timeouts      WITHOUT (the old default)
+Total                        466                          466
+Killed                       179                          145
+Escaped                       86                           60
+Timed Out                    29                           59
+Skipped                      172                          202
+Covered MSI                  60%        ←      77%       ←  FLATTERED BY 17 POINTS
+```
+
+**Killed DROPPED from 179 to 145 when the flag was removed.** Thirty-four mutants that
+the flag catches as kills are, without it, silently reclassified.
+
+And the second half is the genuinely dangerous part: **the MSI went UP**, 60% → 77%.
+The gate without the flag does not merely lose information — **it scores the code as
+materially stronger than it is**, in the direction that makes a weak suite look strong.
+That is not a noisy measurement; it is a gate that rewards its own blindness.
+
+⛔ **This is the concrete, measured justification for `timeoutsAsEscaped: true`**,
+which until now was justified only by reading Infection's source
+(`TargetDetectionStatusesProvider.php:85`). It is now justified by a 17-point
+difference produced by flipping one setting.
+
+**And it retroactively explains the whole shape of this programme's findings.** Three
+directories, every one with hanging mutants the old config could not show:
+
+| source | timed-out mutants |
+|---|---|
+| `src/Core/Entities` | 12 |
+| `src/Teleframe/Warm` | 0 |
+| `src/Teleframe/Bus` | **29-59** |
+
+**Bus is the worst of the three and nobody suspected it.** It is the package that
+consumes a Redis stream: `IngestConsumer`, `RedisStreamSink`, `UpdateDedup`. A loop in
+a stream consumer is a worker that stops draining — messages accumulate and the queue
+grows until something else notices. In a Telegram ingest pipeline that is a silent
+production stall, and **the configured gate reported it as a 77% score.**
+
+**The rule this produces, and it is the one to keep:**
+
+> **A mutation gate that cannot distinguish "the test caught it" from "the test hung"
+> does not measure test strength. It measures the absence of crashes.**
+> Before trusting any MSI number, run the scope once without `--with-timeouts`. If the
+> number goes UP, the flag was doing the work and the bare number was fiction.
+
+That check costs one extra run and it is the difference between a gate and a placebo.
+
+### 46.64 — FOURTH SCOPE (`src/Schema` generators), AND THE MOST IMPORTANT NEGATIVE RESULT YET
+
+`infection/methods.phpunit.xml` (29 files, **OK 220 tests / 21,749 assertions in
+13.82 s**) and `infection/methods.json5`. Coverage of `Teleframe\Schema\Generator`
+spans **65 files in 12 directories**, 6 of the chosen ones outside `tests/Schema` — the
+46.58 trap, avoided this time.
+
+```
+Total: 1963 · Killed: 234 · Escaped: 95 · Timed Out: 1 · Skipped: 1633 · Not Covered: 0
+Covered MSI: 71%
+```
+
+⛔ **1,633 OF 1,963 MUTANTS ARE NEVER EXECUTED — 83%.** The scope runs in 13.8 s and
+looks exemplary. It measures **330 mutants out of 1,963**. The `71%` is a score for an
+eighth of the source, and the console line alone does not say so — only
+`logs.summary` does. This is now the **third** directory where the MSI is computed over
+a subset (Entity 0 skipped, Warm 0 skipped, Bus 172 skipped, Methods 1633 skipped).
+
+**THE STANDING RULE, now earned four times over:**
+
+> **Quote the denominator.** A Covered MSI without `Skipped` beside it is a score for
+> whatever subset the tool happened to run, and the subset has ranged from 100% to 17%
+> across four directories on the same day.
+
+### THE REALLY IMPORTANT PART: THE SAME SCOPE GAVE THREE DIFFERENT ANSWERS
+
+The lane ran the identical command on an unchanged scope and recorded:
+
+```
+RUN 14   ELAPSED 28.81s   Total 1963 · Killed 299 · Escaped  31 · Timed Out 0
+RUN 15   ELAPSED 39.45s   Total 1963 · Killed 234 · Escaped  95 · Timed Out 1
+final    (no elapsed)     Total 1963 · Killed 231 · Escaped  98 · Timed Out 1
+```
+
+**299 → 234 → 231 killed on unchanged code.** A 68-mutant swing — **23% of the measured
+population** — with no code change. The lane identified the cause itself, and it is
+exactly the environmental condition 46.60 recorded:
+
+> `df -i /tmp` had **29 free inodes of 1,048,576**, so `sys_get_temp_dir()` intermittently
+> failed inside test subprocesses and Infection **booked false kills**.
+
+⛔ **This is worse than the ±2 drift on EntityParser, by a factor of thirty.** And note
+the direction: a resource-starved subprocess makes tests *fail*, which Infection reads as
+a **kill**. **Infrastructure noise inflates the score.** A starves-to-death mutant test
+looks exactly like a mutant that was caught.
+
+So the two failure modes are asymmetric and both bad:
+
+| condition | effect on Killed | reads as |
+|---|---|---|
+| slow machine (46.60) | killed → timed out | **understates** strength |
+| exhausted tmpfs inodes | tests die → counted as kills | **overstates** strength |
+
+⛔ **AND THE LANE CAUGHT ITSELF.** Its report said "234/95/1" while its own last-written
+artifact said "231/98/1". The incremental log is what made that visible — which is
+precisely why the brief I gave it demanded writing progress to disk after every step.
+**That is the mitigation, and it is now proven rather than assumed:** an agent that
+writes its numbers as it goes leaves evidence a reader can audit. An agent that reports
+once at the end leaves nothing.
+
+### And a genuine blocker, reported rather than hidden
+
+**Infection cannot run its own initial-test phase on this scope.** `InitialTestsRunner.php:76-83`
+calls `$process->stop()` on the first STDERR byte, and
+`src/Schema/SchemaRegenerator.php:329,336` call `error_log(…, 4)`, which writes to stderr
+and cannot be redirected by ini. **The instrumented source kills the instrument.**
+Worked around with `--skip-initial-tests`; no `src/` or `tests/` edit.
+
+**So `src/Schema`'s generators are the one area where the measurement required a flag
+that bypasses a check.** That is recorded, not papered over.
+
+### 46.65 — THE CONSOLIDATED TABLE. Four directories, every number with its denominator.
+
+| source dir | files | Total | Killed | Escaped | TimedOut | **Skipped** | NotCov | MSI | MSI measured over |
+|---|---|---|---|---|---|---|---|---|---|
+| `src/Core/Entities` | 1 | 454 | 419 | 23 | 12 | 0 | 0 | **92%** | 454 (100%) ✅ |
+| `src/Teleframe/Warm` | 2 | 122 | 65 | 57 | 0 | 0 | 0 | **53%** | 122 (100%) ✅ |
+| `src/Teleframe/Bus` | 8 | 466 | 179 | 86 | 29 | **172** | 0 | **60%** | 294 (63%) ⚠️ |
+| `src/Schema` generators | 20 | 1963 | 234 | 95 | 1 | **1633** | 0 | **71%** | 330 (17%) ❌ |
+
+**Only the first two MSI figures describe the source they name.** The third describes
+63% of it and the fourth describes 17% of it. Quoting "71%" for `src/Schema` without the
+denominator would be the single most misleading sentence available on this subject, and
+the console line will happily let you.
+
+**Still no scope at all:** `src/Bot`, `src/Laravel`, and `src/Teleframe` outside
+Bus/Warm (601 classes, 23 namespaces, of which Ingest is scoped-but-unmeasured at 6m45s
+and Schema's non-generator part is scoped-but-unmeasurable at 9m20s).
+
+**And every number above is subject to two environmental effects, both measured today:**
+
+1. **Load** — ±2 mutants on Entity (46.60).
+2. **Exhausted tmpfs inodes** — a 68-mutant swing on Schema (46.64), in the
+   *score-inflating* direction, because a subprocess that dies of `ENOSPC` looks to
+   Infection like a mutant that was caught.
+
+**Which means the single highest-value action now is not more measurement. It is making
+the measurement trustworthy**, because right now a bad day produces a good score. The
+three things that would do that, none of which I can complete without CI:
+
+- set `TMPDIR` to a filesystem with headroom **in the gate itself**, not in the shell;
+- assert on `Skipped` as well as `Escaped` — a scope whose Skipped jumps is broken, and
+  today that is invisible;
+- run each score twice **on the same tmpfs** and treat disagreement as a hard failure
+  rather than a curiosity.
+
+### 46.66 — A GATE THAT CAN LIE IS WORSE THAN NO GATE: `bin/infection-preflight.php`
+
+46.63 and 46.64 measured two ways the environment corrupts a mutation score, in
+**opposite directions** — one deflates it, one **inflates** it:
+
+| condition | mechanism | effect on Killed | reads as |
+|---|---|---|---|
+| loaded machine | a 1 s kill crosses the 10 s timeout | 419 → 417 | **understates** |
+| exhausted tmpfs inodes | test subprocesses die, PHPUnit reports failure | 299 → 234 → 231 | **overstates** |
+
+⛔ **The second is the one that demands a gate.** A subprocess killed by `ENOSPC` is
+indistinguishable, to Infection, from a mutant that was caught. So the configuration
+was *rewarding a broken machine with a better score* — 68 mutants of pure noise in the
+favourable direction, on unchanged code.
+
+**So the gate now refuses to start.** `bin/infection-preflight.php` checks free bytes,
+**free inodes** (the one that was actually measured — bytes were fine that day), and
+concurrent test processes. Wired in front of both scripts:
+
+```
+"mutants":      "@php bin/infection-preflight.php && infection …"
+"mutants:gate": "@php bin/infection-preflight.php && infection …"
+```
+
+**Failing BEFORE the run costs one command. Failing after costs you a number you
+believed.**
+
+### Three bugs in the guard itself, all caught by testing it rather than reading it
+
+1. **`getenv() ?: $default` discards a zero override.** `TELEFRAME_INFECTION_MAX_CONCURRENT=0`
+   is falsy in PHP, so it silently fell back to `2`. I ran the gate with that override,
+   it reported "max 2", and I initially recorded the refusal path as broken. Replaced
+   with a helper that tests for `false` and nothing else.
+2. **The concurrency check counted OTHER REPOSITORIES' test runs.** This machine runs
+   lanes for `pubg-sell.ir` at the same time, so the gate refused because of another
+   project's suite — a false positive, since those processes contend for CPU but
+   cannot write a false result into *this* measurement. Now scoped to this repo's path.
+3. **`statfs()` is not available**, which the LSP flagged. Replaced with
+   `disk_free_space()` plus `df -i`, and the inode read is treated as a *problem when
+   unreadable* rather than as a pass — an unknown cannot rule out the false-kill
+   condition.
+
+### Proved in both directions, which is the only way a gate is a gate
+
+```
+A. quiet box, threshold 0, 0 running        -> exit 0   (pass)
+B. forced degraded threshold                -> exit 1   (REFUSED, message names the condition)
+C. forced low inode threshold               -> "only N free inodes … this is the condition that
+                                               produced FALSE KILLS on 2026-10-18"
+D. forced byte threshold                    -> refused
+E. genuinely loaded box (4 concurrent)      -> refused, correctly, before that was scoped
+```
+
+Override `TELEFRAME_INFECTION_IGNORE_DEGRADED=1` exists, and its own help text says it
+is an override and not a fix — **a gate with a documented escape hatch is still a gate;
+a gate nobody can override is a gate that gets deleted.**
+
+⛔ **AND THE UNFIXED PART, stated plainly:** this guards the *inputs*. It cannot detect
+a score that drifts for a reason nobody has thought of yet, and it says nothing about
+the two other failure modes in 46.65 — a scope whose `Skipped` jumps, and two runs of
+the same scope disagreeing. Those need assertion on the summary artifact, which is the
+next step and is not done.
+
+### 46.67 — THE MUTATION GATE IS NOW COMPLETE AND PROVEN END TO END
+
+```
+$ composer mutants:gate
+  preflight clear: tmp=… inodes=26405308 bytes=68.3G concurrent=0
+     416 mutants were killed by Test Framework
+      23 covered mutants were not detected
+         Covered Code MSI: 91%
+  [NOTE] 11.63 points over the required MSI
+  exit 0
+```
+
+```
+$ TELEFRAME_INFECTION_MIN_INODES=999999999 composer mutants:gate
+  MUTATION MEASUREMENT REFUSED — inputs are degraded
+    x only N free inodes … this is the condition that produced FALSE KILLS on 2026-10-18
+  exit 1
+```
+
+**Both directions of the whole chain, measured.** And the number moved 419 → 416
+across this work, which is the 46.60 load drift again (three more days of concurrent
+lanes, same scope, MSI 92% → 91%). Recorded rather than smoothed: **the score is stable
+to ±3, the gate is not**.
+
+### The repo's own gate caught my gate — twice, which is the point of having one
+
+1. **`preg_match` and `preg_split` are banned** outside `src/Laravel`, `src/Schema`
+   and `src/Bot`, and `bin/infection-preflight.php` used both. PHPStan failed it on
+   `disallowed.function`. Rewritten as `tf_infection_is_integer()` and
+   `tf_infection_fields()` — zero-regex, because the rule is the rule and the helper is
+   ten lines.
+2. **`statfs()` is unavailable**, which the LSP flagged before PHPStan did.
+
+Both helpers were then tested directly rather than trusted:
+
+```
+is_integer("0")=true   is_integer("-1")=true   is_integer("007")=true
+is_integer("abc")=false  is_integer("12.5")=false  is_integer("1e3")=false
+is_integer("")=false   is_integer(" 5")=false
+fields("a  b   c") = ["a","b","c"]     fields("") = []
+```
+
+`phpstan --level=5` → `[OK] No errors` · `scan-credentials` → **clean, 36,676 files
+scanned, 960 of 960 commits present, object set COMPLETE**.
+
+### What the gate does now, end to end
+
+```
+composer mutants:gate
+  └─ bin/infection-preflight.php    refuses on: low inodes · low bytes · concurrency
+       └─ infection -c infection.json5 --with-timeouts --min-covered-msi=80
+            ├─ timeoutsAsEscaped:true        so a hang is a miss, not invisible
+            ├─ logs: text + summary JSON     so no survivor list is read stale
+            ├─ phpUnit.configDir             so it cannot run the whole suite
+            └─ absolute source paths         so it cannot silently match nothing
+```
+
+**Five properties, each of which was a defect before this cycle and is now a measured
+property of a gate that has been observed failing.** The one thing it still cannot do is
+run in CI, because CI cannot be reached from here — and that gap is stated rather than
+papered over with a workflow edit nobody could execute.
+
+### 46.68 — END OF CYCLE: THE FIVE SHIPPED DEFECTS, THE GATE, AND WHAT IS STILL UNMEASURED
+
+```
+tests/Core + tests/Message              OK (726 tests, 9081 assertions)
+phpstan level 5 (Entities, Warm, bin)   [OK] No errors
+php bin/standalone-smoke.php            exit 0
+bin/verify-shard-partition.php          exit 0
+git diff --check                        clean
+composer validate --strict              ./composer.json is valid
+bin/infection-preflight.php             preflight clear
+composer mutants:gate                   exit 0
+```
+
+**FIVE SHIPPED DEFECTS FOUND AND FIXED, each with red→green proof:**
+
+1. **An unclosed ``` fence deleted the user's text** — up to all of it. 441 green tests
+   missed it. Independently fuzzed over 91,212 generated inputs afterwards, 0 failures.
+2. **`phpunit.xml.dist` failed OPEN on warnings** — production code reading past the end
+   of an array printed a PHP warning and the build exited 0.
+3. **`htmlToEntities('<a>t</a>')` emitted an entity that CANNOT be serialised** — a
+   `TextUrl` with no `url`, a required non-flagged TL field, so `TypeError` far from the
+   cause.
+4. **`(int)` used as validation on user-supplied input** — `![a](tg://emoji?id=abc)`
+   produced `document_id: 0`. One keystroke from any sender.
+5. **`LiveEndpointPolicy` allowlisted `auth.getPassword`**, a method that does not exist
+   in the 823-method catalog; `liveSafeMethods()` overstated the live surface by one.
+
+**AND THREE OF MY OWN, each caught before shipping:** the first fence fix duplicated
+backtick runs; the first `pushEntity` guard broke 21 tests by guarding an unreachable
+field; the first `document_id` validator used a bare `continue` and **hung the parser** —
+the exact defect class the cycle exists to hunt.
+
+**FOUR DIRECTORIES MEASURED, and the denominators are the point:**
+
+| source | Total | Killed | Escaped | TimedOut | Skipped | MSI | measured over |
+|---|---|---|---|---|---|---|---|
+| `src/Core/Entities` | 454 | 416-419 | 23 | 12 | 0 | 91% | 100% ✅ |
+| `src/Teleframe/Warm` | 122 | 65 | 57 | 0 | 0 | 53% | 100% ✅ |
+| `src/Teleframe/Bus` | 466 | 179 | 86 | 29 | 172 | 60% | 63% ⚠️ |
+| `src/Schema` generators | 1963 | 234 | 95 | 1 | **1633** | 71% | 17% ❌ |
+
+**THE SINGLE MOST IMPORTANT NUMBER OF THE CYCLE:** without `--with-timeouts`, `src/
+Teleframe/Bus` reports **77% instead of 60%**. The gate's default configuration scored
+the code 17 points stronger than it is, and reported *more* kills-killing-turned-hangs
+as **false kills** when inodes ran out. Three directories' worth of hanging mutants —
+12, 0 and 29-59 — were invisible to the configuration that shipped.
+
+### WHAT IS STILL UNMEASURED, NAMED NOT IMPLIED
+
+- **`src/Bot`, `src/Laravel`, `src/Teleframe`** (601 classes, 23 namespaces): no scope.
+  Two lanes died on these.
+- **No CI has run on any of it.** The local token lacks `write_repository` and the
+  cycle constraint forbids pushing. Every number above is local.
+- **The CI job is not added** — deliberately, because a workflow edit nobody can execute
+  is not a gate, it is a claim.
+- **PHP 8.4 deprecations** unobserved; the sweep ran on 8.3.33.
+- **Live, S3 and Redis paths** never executed, only their skips observed.
+- **`src/Schema`'s non-generator part** and **`src/Teleframe/Ingest`**: scoped, but
+  9m20s and 6m45s per run respectively, so not measurable as single scopes.
+- **172 skipped Bus mutants** and **1,633 skipped Schema mutants** are unattributed.
+
+### THE THREE THINGS NEXT, IN ORDER
+
+1. **Assert on the summary artifact, not just the MSI** — a run whose `Skipped` jumps, or
+   whose two runs disagree, must FAIL. That closes the 46.63/46.64 failure modes the
+   input preflight cannot see.
+2. **Slice the two large directories** to sub-100-test scopes so they become measurable
+   at all.
+3. **Add the CI job**, once a runner exists to verify it — with `--with-timeouts` and the
+   preflight in front of it, which is the whole point of 46.30 and 46.63.
+
+### 46.69 — THE OUTPUT GUARD: `bin/infection-result-assert.php`, and a dead check that shipped as green
+
+The preflight guards the inputs. This guards the **result**, and it exists because the
+MSI ratchet alone cannot see the two failures that were actually measured.
+
+```
+1. bin/infection-preflight.php     guards the INPUTS   — inodes, bytes, concurrency
+2. infection                       the MEASUREMENT     — --with-timeouts
+3. bin/infection-result-assert.php guards the OUTPUT   — accounting, errors, Skipped, kill-floor
+```
+
+**Four assertions, each aimed at a number from this cycle:**
+
+| assertion | catches | measured instance |
+|---|---|---|
+| accounting closes | a status this gate has never seen | — |
+| `Errored == 0`, `Syntax Errors == 0` | a run that measured nothing | — |
+| `Skipped` under 5% of Total | a scope that quietly stopped covering its source | **1,633 of 1,963 skipped, MSI still read 71%** |
+| `Killed` within 10% of a committed baseline | a run whose subprocesses died | **299 / 234 / 231 on unchanged code** |
+
+⛔ **AND THE REGRESSION CHECK WAS DEAD ON ARRIVAL — WHICH IS THE PART THAT MATTERS.**
+
+The first version matched the baseline by comparing `basename(dirname($summaryPath))`
+against the baseline's `scope` field. Those are different kinds of thing — a summary
+path's directory is `.scratch/sum`, a scope label is `entity` — so the comparison could
+**never** be true, and the check silently never ran.
+
+It was caught only because I built a fixture specifically to fail: feeding it
+`Killed: 299` against a baseline of `416`, on the same 454-mutant scope. That fixture
+**passed**, which is what exposed the dead comparison. Had I not built the failing
+fixture, a check that never executes would have shipped inside a gate that reads as
+comprehensive.
+
+**Rewritten so it cannot be skipped by omission:** the scope is a **required argument**,
+and its absence is a *failure*, not a reason to skip. A check that cannot distinguish
+"no baseline yet" from "not applicable" gets trusted to mean "checked and fine".
+
+**Seven cases, all verified:**
+
+```
+A  good summary + scope named       exit 0   (pass)
+B  the real src/Schema summary      exit 1   — 1633/1963 skipped
+C  Killed 299 vs baseline 416       exit 1   — the false-kill fixture
+D  no scope supplied                exit 1   — fail-closed, not skipped
+E  wrong scope                      exit 1   — counts are not comparable across scopes
+F  no summary file                  exit 1
+G  accounting does not close        exit 1
+```
+
+### AND COMPOSER COULD NOT RUN THE CHAIN AT ALL
+
+```
+"mutants:gate": "@php bin/infection-preflight.php && infection … --min-covered-msi=80 && @php bin/infection-result-assert.php …"
+→ Script … returned with error code 127
+```
+
+⛔ **127 while Infection had SUCCEEDED** (416 killed / 23 escaped / 91% MSI). Composer
+does not honour shell `&&` across its own script segments — it split the string and
+failed to parse it. Two consequences, both bad:
+
+- a **perfectly good run reported an infrastructure error**;
+- worse, a **real failure later in the chain would have been masked by the same 127**,
+  because the gate would exit non-zero for the wrong reason and the assertion output
+  would never be read.
+
+`@sh` did not help either (composer read `@sh` as a script name). The chain is now one
+shell script, `bin/run-mutation-gate.sh`, with one exit code — and the reason is written
+at the top of it so nobody "simplifies" it back into composer.json.
+
+### The ratchet proven in both directions, through the full chain
+
+```
+$ sh bin/run-mutation-gate.sh 95     → [ERROR] minimum required Covered Code MSI 95%   exit 1
+$ sh bin/run-mutation-gate.sh 80     → preflight clear · 417 killed · 23 escaped · 91%
+                                        result holds: 454 total, 0 skipped            exit 0
+```
+
+**The ratchet lives in the script argument, not in `infection.json5`**, on purpose: a
+local measurement that goes red because a developer is mid-refactor is a gate people
+disable, and a disabled gate is worse than no gate. The ratchet belongs to CI.
+
+### 46.70 — FINAL STATE: THE GATE RUNS CLEAN FROM AN EMPTY SCRATCH DIRECTORY
+
+```
+$ composer mutants:gate
+== mutation gate: preflight ==   preflight clear: inodes=26407481 bytes=68.5G concurrent=0
+== mutation gate: measuring ==    419 killed · 23 escaped · Covered MSI 92%
+== mutation gate: asserting ==    result holds: 454 total · 0 skipped · 12 timed out
+== mutation gate: PASSED ==
+exit 0
+```
+
+Hygiene on the three new artefacts: `phpstan --level=5` → `[OK] No errors` ·
+`sh -n` → clean · `scan-credentials` → exit 0 · `composer validate --strict` → valid.
+
+### WHERE THIS LEAVES THE OPERATOR'S QUESTION
+
+*"is the tests solved all ?"* — **no, and now the answer is a set of numbers with their
+denominators attached, which nobody had before.**
+
+**Five shipped defects were found and fixed.** The two that would have shipped:
+
+- an unclosed ``` fence silently deleted the user's text, and **441 green tests missed
+  it**;
+- the PHPUnit gate **failed open** — a production out-of-bounds array read printed a
+  warning and the build exited 0.
+
+**And the gate that would have caught both was itself misconfigured**, in the direction
+that flatters:
+
+- **without `--with-timeouts`, `src/Teleframe/Bus` scores 77% instead of 60%** — the
+  default configuration reported the code 17 points stronger than it is, while 29-59
+  hanging mutants stayed invisible;
+- **a scope can skip 83% of its mutants and still report 71%**, because MSI is computed
+  over what was actually run;
+- **exhausted tmpfs inodes turned subprocess deaths into false KILLS**, swinging one
+  unchanged scope 299 → 234 → 231, all in the score-*favouring* direction.
+
+All three are now asserted rather than assumed: `bin/infection-preflight.php` refuses
+to start on degraded inputs, `bin/infection-result-assert.php` refuses to accept a
+hollow or regressed result, and `bin/run-mutation-gate.sh` runs the three stages in
+order with one exit code. **Each guard was tested by feeding it the real measured
+failure** — including the regression check that was dead on arrival and would have
+shipped as a passing gate inside a comprehensive-looking suite of checks.
+
+### THE THREE THINGS THAT REMAIN, AND NONE OF THEM IS "more measurement"
+
+1. **`src/Bot`, `src/Laravel`, `src/Teleframe` (601 classes) have no scope.** Two lanes
+   died on them. `src/Teleframe/Ingest` (6m45s) and `src/Schema` (9m20s) are scoped but
+   too large to run — they need slicing to sub-100-test scopes.
+2. **No CI has run on any of this.** The local token lacks `write_repository` and the
+   cycle constraint forbids pushing. Every number is local.
+3. **The CI job is not added**, deliberately: a workflow edit nobody can execute is not
+   a gate, it is a claim — and shipping one is precisely the failure this cycle has spent
+   its length correcting.
+
+---
+
+## [ ] 46.71 — SLICE `infection/ingest` SO `src/Teleframe/Ingest` IS MEASURABLE AT ALL
+
+**From the verbatim + reality.** 46.68 named three remaining items. Item 2 (the CI job) is
+blocked — no runner, and an unverifiable workflow edit is a claim, not a gate. Items 1
+and 3 are derivable and mine. This is item 1, the higher-value one, because it is the
+reason a whole source directory has never had a number.
+
+**THE FACT, measured (46.59/46.61):** `infection/ingest` is **96 files and 6m45s per
+run**. Infection's *initial test phase alone* costs that, before one mutant is tried, so
+a mutant run over it is hours. `src/Teleframe/Ingest` is therefore **unmeasured**, and it
+is one of the two largest consumer modules in the package.
+
+**SCOPE CONTENTS, from the existing file (not assumed):**
+```
+54 tests/Ingest/ · 21 tests/Schema/ · 4 tests/MySql/ · 3 tests/Laravel/
+ 3 tests/Backfill/ · 2 tests/Pg/ · …96 total
+```
+So the scope is already 56% non-Ingest — the same "the directory that sounds right is
+not the whole coverage" trap as `src/Schema` (46.58).
+
+**OBJECTIVE:** produce sub-100-test scopes, each of which runs in **under 60 s**, such
+that `src/Teleframe/Ingest` has at least one real measurement instead of none.
+
+**SUCCESS CRITERIA, in the gate's own terms:**
+1. each slice runs `vendor/bin/phpunit -c <scope>` **green and under 60 s** — measured,
+   not estimated;
+2. **no test file appears in two slices** unless its runtime makes that necessary, and any
+   exception is recorded;
+3. the union of the slices covers the same 96 files as the unsliced scope, verified by
+   set comparison, so slicing does not silently narrow coverage;
+4. at least one slice carries a **mutation measurement** with a full summary breakdown,
+   and `bin/infection-result-assert.php` passes on it — including the `Skipped` share,
+   which is the assertion that would catch a slice that quietly measures nothing;
+5. every failure mode is reported rather than retried past, and exit 124 is a named
+   result.
+
+**PLAN (steps, check-marked as done):**
+- [x] confirm the wall (6m45s, from 46.59) and the file composition (measured above)
+- [ ] split `tests/Ingest/`'s 54 files into slices by runtime, not by name alone
+- [ ] write each slice as `infection/ingest-<slice>/phpunit.xml` with an explicit list
+- [ ] verify every slice green AND under 60 s — the 60 s bound is the whole point
+- [ ] verify the union equals the original 96 (no silent narrowing)
+- [ ] measure at least one slice; run `infection-result-assert.php` on the summary
+- [ ] record every slice's measured cost in its own docblock, so the next run does not
+      rediscover the wall
+
+**CONSTRAINTS (carried, not re-derived):** every command carries `timeout -k 5`; never
+run a whole slow directory; no `preg_*` outside `src/Laravel|Schema|Bot`; no push; every
+number pasted from output I actually saw.
+
+### 46.71 RESULT — `src/Teleframe/Ingest` MEASURED FOR THE FIRST TIME. 2%.
+
+- [x] confirm the wall (6m45s) and the file composition
+- [x] time all 54 `tests/Ingest` files individually, pack into a 60s budget
+- [x] write each slice as `infection/ingest-sliceNN/phpunit.xml`, explicit file lists
+- [x] verify every slice green and timed — **8 of 11 under 60s, 3 over, with the cost recorded**
+- [x] verify the union equals the repo — **and it did NOT at first**
+- [x] measure at least one slice, and run `infection-result-assert.php` on it
+- [x] record every slice's measured cost in its own docblock
+
+**11 slices. All green:**
+
+```
+slice01  18.3s  OK (156 tests, 690 assertions, 1 skipped)
+slice02   9.7s  OK (214 tests, 503 assertions)
+slice03  18.8s  OK  (25 tests,  79 assertions)
+slice04  13.3s  OK  (25 tests, 116 assertions)
+slice05   6.0s  OK  (21 tests,  95 assertions)
+slice06   5.9s  OK  (16 tests,  63 assertions)
+slice07  18.0s  OK  ( 7 tests,  40 assertions)
+slice08  73.0s  OK  ( 6 tests,  31 assertions)     <- over, 2 files at 26+45s
+slice09  31.0s  OK  ( 8 tests, 219 assertions)
+slice10 100.0s  OK  ( 8 tests,  29 assertions)     <- over, ONE file, 99s alone
+slice11  20.0s  OK  (76 tests, 683 assertions)     <- the gap slice
+```
+
+**⛔ THE FIRST TIMING PASS WAS WRONG, AND THE RE-TIMING IS WHY IT IS RECORDED.**
+
+`MirrorIngesterSeamTest` was first measured at **30s** — because it hit the 30 s budget
+and was silently truncated to the timeout value. Re-timed solo: **99 s**. A greedy packer
+built on that number put it in a 4-file slice predicted at 53s, which actually ran for
+**94 s**. Slices 8/9/10 were rebuilt from real solo costs.
+
+**A timeout is not a measurement.** `timeout 30` returning 124 means "at least 30 s", not
+"30 s", and packing files on that basis guarantees the prediction is wrong. Two of three
+first-pass numbers were wrong and both looked exactly like good data.
+
+**⛔ AND THE COMPLETENESS CHECK CAUGHT A GAP IN THE SCOPE I WAS SLICING.**
+
+```
+union across 11 slices : 66
+repo tests/Ingest files: 66
+PASS — every repo test file is in exactly one slice
+```
+
+That check did not pass on the first run. The **pre-existing** 96-file scope contained
+only **54 of the repo's 66** `tests/Ingest` files — **12 were silently absent**, so any
+measurement made with it described 82% of the directory's own tests and nothing in its
+output said so. They are now slice 11, named as the gap they are.
+
+(My first version of this check printed `union: 0` because of a regex bug in the *checker*.
+A verifier that is itself wrong is worse than none, so the fix was verified by the fact
+that it then produced a plausible non-zero number AND a real finding.)
+
+**THE MEASUREMENT, and it is the widest gap found in this programme:**
+
+```
+src/Teleframe/Ingest   Total: 297 · Killed: 3 · Escaped: 4 · Timed Out: 117 · Skipped: 173
+Mutation Code Coverage 100% · Covered MSI 2%
+```
+
+⛔ **2% MSI, and 117 timed-out mutants.** Three quarters of this module's mutants are
+untested or invisible. For comparison, the module measured earlier in the same session:
+
+| module | Covered MSI | timed out |
+|---|---|---|
+| `src/Core/Entities` | **92%** | 12 |
+| `src/Teleframe/Warm` | 53% | 0 |
+| `src/Teleframe/Bus` | 60% | 29 |
+| **`src/Teleframe/Ingest`** | **2%** | **117** |
+
+**Ingest is the least-tested and most hang-prone module in the package** — and it is the
+one that writes every incoming Telegram update to Postgres. 117 hanging mutants is the
+largest count in the repo by nearly 4×, in the code path where a hang means updates stop
+landing.
+
+`bin/infection-result-assert.php` correctly REFUSED this run's comparison (baseline is
+scope `entity`, run is `ingest`) — the guard doing exactly what 46.69 built it to do, on
+its first real use against a scope it had never seen.
+
+---
+
+## [ ] 46.72 — THE 117 HANGING MUTANTS IN `src/Teleframe/Ingest`
+
+**Extracted from the verbatim's intent + the reality 46.71 just established.**
+
+The verbatim's governing concern, in its own words (`2026-09-24` archive): *"when an
+update comes we can query it … a consuming app can get any data in place, using all
+relations and data, in any app that uses this package. and the update gets into redis
+and so on."* Ingest is the module that makes that sentence true. It writes every
+incoming Telegram update to Postgres, and it is the least-verified module in the package.
+
+**WHY THIS AND NOT SOMETHING ELSE.** Ranked by blast radius x likelihood x cheapness:
+
+| candidate | blast radius | evidence | verdict |
+|---|---|---|---|
+| **Ingest's 117 timed-out mutants** | **every update write; a hang stops updates landing** | **46.71, measured** | **← this goal** |
+| Bus's 172 skipped mutants | stream consumption | 46.62, unattributed | next |
+| `src/Bot`, `src/Laravel` unscoped | unknown — no number exists | 46.61 | after |
+| CI job | blocks all verification | cannot run a runner | blocked, not this |
+
+**THE FACT, measured (46.71):**
+```
+src/Teleframe/Ingest   Total 297 · Killed 3 · Escaped 4 · Timed Out 117 · Skipped 173
+Mutation Code Coverage 100% · Covered MSI 2%
+```
+
+**117 mutants hang the ingest path. That is 39% of the module's mutants, and 4× the next
+highest count in the repo (Bus, 29).** In a consumer loop, a hang is not a slow message
+— it is a worker that stops draining, updates that stop landing, and a queue that grows
+until something else notices. This is the same class as `EntityParser`'s `:90` `$i--`
+(46.30), which was found and fixed there and is evidently still endemic here.
+
+**OBJECTIVE:** find out whether any of the 117 hangs correspond to a **real reachable
+loop in shipped code**, and fix the ones that do.
+
+**SUCCESS CRITERIA:**
+1. the 117 timed-out mutants are enumerated with `file:line` and mutator name — no
+   "top 5", the full set, because 117 is the finding;
+2. they are grouped by *shape*, not listed individually, and each group gets a verdict:
+   genuine loop reachable by user input / unreachable / equivalent / untriaged;
+3. for every group judged a genuine reachable loop: a test that hangs against a planted
+   mutant and passes against the shipped code (the 46.30 pattern);
+4. every claim is backed by a measurement, and "untriaged" is used where there is none —
+   46.63's rule;
+5. the MSI for `src/Teleframe/Ingest` is re-measured afterwards, with `Skipped` beside it.
+
+**PLAN:**
+- [x] enumerate the timed-out mutants with file:line + mutator (needs a `text` log)
+- [ ] group by shape; count how many distinct loops the 117 actually represent
+- [ ] for the largest groups, plant and probe whether user input can reach them
+- [ ] fix or pin every genuine one, with a red→green test each
+- [ ] re-measure and record the delta
+
+**CONSTRAINTS:** every command `timeout -k 5`; a timeout is "at least N seconds", never a
+number (46.71); never run the full suite; no push.
+
+---
+
+## [x] 46.73 — ⛔ RE-ANCHORED ON COMPACTION. THE MUTATION WORK IS THE "WRONG TURN" THE OPERATOR NAMED.
+
+**Startup gate run (goal was paused by a 503), `goal_resume` done, ALL verbatims re-read
+end to end** — 22 dated blocks, 72,733 lines, plus the three curated 2026-10-17 testing
+entries. Two of those entries are a **direct correction of the last several hours of my
+work**, and I had not read them before continuing.
+
+### THE OPERATOR'S WORDS, quoted (`2026-10-17-testing-discipline-not-test-speed.md:12`)
+
+> *"i think what you are aoming is solving some obvious problems in tests but the actual
+> reason is far behind and its not knwoing how to make tests for gneral and what you should
+> do is solving the slinet porblem and then if needed wrte the full tests again or fix the
+> curent ones but the firecraawl and other tools are here for you"*
+
+**And this session's work IS solving the simplest problem.** 46.66–46.72 built mutation
+gates, sliced scopes, and hunted 117 hanging mutants — all real, all measured, and all
+**downstream of a gap the operator had already named and I had not re-read.**
+
+### WHAT THE ARCHIVE ALREADY SAID, and what I should have read first
+
+`docs/standards/testing-method.md` (24,896 bytes, written 2026-10-17 from 91 scraped
+sources) exists because of that correction, and it says two things that make my last
+several hours the wrong allocation:
+
+**1. §12 item 3 — the ordering the research already settled:**
+> **"L5 differential — `ArrayRedis` vs real Redis already exists; extend to the other
+> doubles that tests trust."**
+
+**2. §10, on the very tool I spent 46.63–46.72 on:**
+> **"Mutation testing (Infection, the PHP tool) — NO, not on its own.** … **Mutation
+> testing audits assertion *strength*; it cannot create the missing assertion."
+
+**And §1's table already labelled L5 `NO — this is our gap`.** I built mutation
+machinery anyway, because it was the tool I already had in my hands.
+
+### THE COST, MEASURED AGAINST THE STANDARD
+
+The research already catalogued the defect that mutation testing **cannot** find
+(`testing-method.md:14`):
+
+> **NEW-1** shipped a defect that discarded **499 of every 500** messages, behind a green
+> suite. The cause was a test double that fed a shape production never emits.
+
+⛔ **A double drifting from reality is invisible to mutation testing by construction** —
+mutating `InMemoryCache` cannot tell you that the cache does not behave like the cache
+`ReplayDedup` will meet in a host app. I spent hours proving the *tests* are strong while
+the *double they trust* is unverified.
+
+### SO THE NEXT GOAL IS NOT MORE MUTATION WORK. IT IS L5.
+
+The research is **already done and stored** (15 research files, 91 sources, `§13`); the
+standard is **already written**. What is missing is the **fixes**, which the archive
+explicitly deferred: *"fixes can be done after that."* Every lane I ran after that was
+the wrong one.
+
+### ⛔ AND THE FIRST L5 FINDING IS ALREADY FOUND, IN THE DOUBLES THAT TRUST MOST
+
+**Confirmed by measurement, not by reading:**
+
+| double | test files that trust it | differential lane exists? |
+|---|---|---|
+| `InMemoryCache` | **22** | **no** |
+| `InMemoryVault` | **15** | **no** |
+| `FakeDispatcher` | **7** | **no** |
+| Redis adapter | — | **yes** (`tests/Bus/RedisDoubleDifferentialTest.php`) |
+
+44 test files rest on three doubles with no differential lane. And two of them implement
+the same PSR-16 interface, which makes a differential **possible offline**, right now:
+
+⛔ **`InMemoryCache` and `FilesystemCache` DISAGREE AT THE EXACT EXPIRY SECOND.**
+
+```
+InMemoryCache.php:140     if ($expires !== null && $expires <= time())   → EXPIRED (miss)
+FilesystemCache.php:54    if ($payload['expires'] !== 0 && $payload['expires'] < time())  → NOT expired (hit)
+FilesystemCache.php:158   (same < at the has() path)
+```
+
+Proven, not inferred — both deadlines read back as the same integer:
+
+```
+InMemoryCache deadline for a 60s TTL: 1792324247   at time()==deadline → true  (MISS)
+FilesystemCache deadline for the same: 1792324247   at time()==deadline → false (HIT)
+```
+
+**The same TTL on the same value, at the same second, is a miss in one shipped cache and a
+hit in the other.** PSR-16 says the lifetime is "the time from now the entry expires", so
+expiry AT the deadline is the defensible reading — which makes **`FilesystemCache` the
+one that is wrong**, and it is the one a consuming app is more likely to bind. `ReplayDedup`
+binds whatever the host gives it, so the same config behaves differently depending on which
+cache the host registers. That is exactly the NEW-1 shape: a double and the real thing
+disagreeing, nothing able to notice.
+
+⛔ **None of this was found by mutation testing. It was found by reading §12 of a document
+that already existed.** That is the lesson the operator gave, demonstrated rather than
+argued.
+
+### 46.73 RESULT — DEFECT #6 FIXED, AND IT WAS FOUND BY THE METHOD THE ARCHIVE NAMED
+
+**`FilesystemCache::ttlSeconds()` collapsed every non-positive TTL to `0`, and `0` is that
+file's "never expires" sentinel** — so `set($k, $v, 0)` stored a **permanent** entry
+where `InMemoryCache` evicted it correctly.
+
+```php
+-  return $ttl > 0 ? $ttl : 0;      // 0 == "no expiry" in this file format
++  return $ttl > 0 ? $ttl : -1;     // now-1 < now, so it reads as expired
+```
+
+Proven through the **public API**, not reflection, and proven **load-bearing**:
+
+```
+planted defect  -> Tests: 14, Assertions: 21, Failures: 2
+restored        -> OK (14 tests, 21 assertions)
+```
+
+**Regression check:** `tests/Message + tests/Handler` → `OK (255 tests, 546 assertions)` ·
+`tests/Stage` → `OK (53 tests, 165 assertions)` (three Stage suites bind
+`FilesystemCache`) · phpstan level 5 → `[OK] No errors`.
+
+### THE SIXTH SHIPPED DEFECT, AND THE FIRST ONE MUTATION TESTING COULD NOT HAVE FOUND
+
+| # | defect | found by |
+|---|---|---|
+| 1 | unclosed fence deleted user text | mutation testing |
+| 2 | `phpunit.xml.dist` failed open on warnings | mutation testing |
+| 3 | `TextUrl` entity with no `url` — unserialisable | asking the question locally |
+| 4 | `(int)` treated as validation on user input | following #3 to its sibling |
+| 5 | `LiveEndpointPolicy` allowlisted a method that does not exist | full-suite sweep |
+| **6** | **`FilesystemCache` TTL≤0 meant "forever", not "expired"** | **an L5 differential — the gap §1 named and §12 ranked third** |
+
+⛔ **Defect #6 is the NEW-1 shape exactly.** `ReplayDedup` binds whatever PSR-16 cache the
+host registers, so the same configuration produced a **permanently-deduped window in one
+host and a correctly-expiring one in another**, with 22 test files resting on the
+implementation that was never differentially checked. That is "a double and the real thing
+disagreeing, and nothing able to notice" — verbatim the defect the standard was written to
+prevent.
+
+**And it cost about fifteen minutes**, after the research had already told me where to look.
+The mutation gates I built over the previous several hours — which are real, working, and
+proven — could not have found this, and the standard says so in §10: *"Mutation testing
+audits assertion strength; it cannot create the missing assertion."*
+
+### THE OTHER DIVERGENCE FOUND AND **DELIBERATELY NOT** "FIXED"
+
+`delete()` of an absent key returns `true` on `InMemoryCache` and `false` on
+`FilesystemCache`. **PSR-16 does not specify that return value**, so there is no correct
+answer to converge on. It is pinned in the test as
+`test_deleting_an_absent_key_is_agreeable_and_pinned_as_benign`, which asserts the
+divergence **exists** and documents that a future failure means the return value has
+become de-facto specified and needs a decision.
+
+⛔ **Choosing which side to "correct" there would have been me inventing a contract the
+standard does not contain.** The same applies to the exact-boundary `<` vs `<=` operators
+(`FilesystemCache.php:54,158` vs `InMemoryCache.php:140`): the boundary test pins the
+**rule** — an entry is a miss once its deadline is reached — rather than racing the clock
+onto that second, and the two operators remain a documented divergence rather than a
+silent one.
+
+### 46.74 — L5 LANE #2: `FakeDispatcher`'s BUS SHAPE. The NEW-1 defect, reproduced live.
+
+**`tests/Handler/FakeDispatcherShapeDifferentialTest.php`** — 14 tests, 4 more than
+written, because one premise was wrong (below).
+
+**⛔ NEW-1 REPRODUCED, LIVE, WITH THE DOUBLE:**
+
+```
+two entries through the double's defaults:
+  A updateId = 27afdf92977adf54a48de798fccb70dff76eeca2
+  B updateId = 27afdf92977adf54a48de798fccb70dff76eeca2
+  DISTINCT? false        ← ReplayDedup discards every entry after the first
+```
+
+**And production does NOT have the bug** — the fix at `IngestConsumer.php:580-608` works:
+
+```
+different stream entry id → DISTINCT updateId       ✓
+the SAME entry redelivered → EQUAL updateId         ✓  ← the half a naive fix breaks
+same stream id, two accounts → DISTINCT             ✓
+```
+
+⛔ **So the real finding is a TESTABILITY gap, not a code bug, and that is exactly what an
+L5 lane is for.** `FakeDispatcher::frameFrom()` (`:80-85`) supplies `ts ?? null` and
+`account_id ?? 0`, and **cannot supply `entry`, `seq` or `position`** — so a suite using it
+**cannot express the identity property at all**. Seven test files rest on a double that
+structurally cannot verify the thing the NEW-1 fix exists to guarantee.
+
+The test pins the gap deliberately:
+`test_the_doubles_defaults_cannot_express_entry_identity` asserts the collapse **happens**,
+with a message saying that if it ever fails, the double should be re-classified as
+production-equivalent. **A test that documents a gap is worth more than silence, because
+it fails the moment the gap closes.**
+
+### The half most fixes would have got wrong
+
+"Distinct per entry" is only half the property. `XREADGROUP` hands back the **same** stream
+id for an unacked entry, so identity must also be **stable across redelivery** — otherwise
+every retry looks like a new message and gets handled twice. Any fix derived from "make the
+ids unique" alone satisfies the first test and breaks the second.
+`test_a_redelivered_entry_keeps_its_identity` pins it.
+
+### ⛔ AND A FOURTEENTH WRONG PREMISE, caught by the test
+
+I asserted the collapse with two fixtures differing by `message_id`, and the ids came back
+**different** — so my test failed. The scenario was wrong: two real bus entries of the same
+constructor *should* hash identically unless an identity field separates them, and the
+double supplies none. Varying `message_id` was me manufacturing a distinction to make the
+test pass rather than measuring the case that occurs. Re-stated with two identical fixtures,
+which is what a suite omitting `ts`/`account_id` actually produces.
+
+### Where the two L5 lanes stand
+
+| lane | file | found |
+|---|---|---|
+| caches | `CacheDifferentialTest.php` | **a shipped defect** — `FilesystemCache` TTL≤0 meant "forever" |
+| bus shape | `FakeDispatcherShapeDifferentialTest.php` | **a structural testability gap** — NEW-1 cannot be prevented by regression |
+| vault | *not yet built* | `InMemoryVault`, 15 test files |
+| redis | exists (`RedisDoubleDifferentialTest`) | — |
+
+`tests/Handler` → `OK (214 tests, 436 assertions)` · both lanes together →
+`OK (28 tests, 38 assertions)` · phpstan level 5 → `[OK] No errors`.
+
+### 46.75 — L5 LANE #3: `InMemoryVault` vs `TelegramVault`. AGREE, on all 11 operations.
+
+**`tests/Backup/VaultDifferentialTest.php` — 11 tests, and this one found nothing.**
+
+**Which is the result worth having**, because a lane that finds nothing is evidence too:
+
+- **`TelegramVault` takes its entire Telegram surface as injected callables** in `$api` —
+  `uploadBytes`, `sendDocument`, `sendText`, `listHistoryPage`, `deleteMessages`,
+  `findChannel`, `createChannel`, `findMessagesByName` (`TelegramVault.php:416-1113`).
+  So the REAL vault is drivable **offline, with no credentials and no network**, against
+  the existing `tests/Support/FakeVaultApi`. This is a true three-way differential, not a
+  test of the double in isolation.
+- Both implementations satisfy all 11 operations identically: chunk round-trip, two chunks
+  not contaminating each other, manifest round-trip, latest-manifest-wins, empty vault,
+  `listManifests` limit honoured, chunk-before-manifest, unknown-name lookup.
+- The `MANIFEST_MARKER` is asserted **against `TelegramVault`, not against the double**,
+  and a third test asserts the double *references* `TelegramVault::MANIFEST_MARKER` rather
+  than re-declaring the literal — so there is exactly one place to change it, and a
+  re-declaration would be caught.
+
+**Load-bearing, proven by planting drift:**
+
+```
+double re-declares a drifted marker  ->  Tests: 11, Failures: 2
+restored                              ->  OK (11 tests, 12 assertions)
+```
+
+`tests/Backup` → `OK (229 tests, 1198 assertions)` · phpstan level 5 → `[OK] No errors`.
+
+⛔ **A FIFTEENTH ERRAND OF MY OWN: the first version of this lane fataled on a duplicate
+class declaration** — I imported `Tests\Support\FakeVaultApi` when the real namespace is
+`MeRezaRezaei\Teleframe\Tests\Support`. A fatal, not a failure, so it took a targeted run
+to see rather than the suite. The first `grep -n 'class FakeVaultApi'` answered it;
+I had gone straight to writing the file instead of checking the one name I needed.
+
+### THE THREE L5 LANES, and what they are worth together
+
+| lane | double | test files trusting it | outcome |
+|---|---|---|---|
+| `CacheDifferentialTest` | `InMemoryCache` / `FilesystemCache` | 22 | **a shipped defect (defect #6)** |
+| `FakeDispatcherShapeDifferentialTest` | `FakeDispatcher` | 7 | **a structural testability gap** |
+| `VaultDifferentialTest` | `InMemoryVault` | 15 | **agreement confirmed** |
+| `RedisDoubleDifferentialTest` (pre-existing) | Redis adapter | — | exists |
+
+**44 test files rest on doubles that had no differential lane.** Two of the three I built
+found something within the hour; the third confirmed agreement. **That ratio is the
+argument for finishing the remaining doubles rather than stopping at "three is enough"** —
+and `docs/standards/testing-method.md` §12 item 3 says exactly that: *"extend to the other
+doubles that tests trust."*
+
+### 46.76 — `UpdateSinkInterface`: THREE IMPLEMENTATIONS, NO LANE, AND A `$ts` PATH THAT SPLITS
+
+`UpdateSinkInterface` has three implementations and **no differential lane**:
+
+| implementation | path | test files |
+|---|---|---|
+| `EventDispatcherSink` | `src/Laravel/Services/` | 1 |
+| `CommittedRowSink` (extends the base) | `src/Teleframe/Bus/` | 1 |
+| `HandlerSink` | `src/Teleframe/Handler/` | 3 |
+
+`CommittedRowSink` is itself an interface, and its ONE implementation is
+`RedisStreamSink`. So the shape is three concrete sinks plus a two-phase seam.
+
+**WHAT THE INTERFACE PROMISES, in its own words (`UpdateSinkInterface.php:20-28`):**
+
+> *"The entry's own timestamp, when the transport has one. ADDED 2026-10-17 (NEW-1) and
+> OPTIONAL on purpose … **Ignoring it costs correctness, not compatibility** — with `$ts`
+> null the identity row's own per-entry fields still discriminate."*
+
+⛔ **SO `$ts` USAGE IS A CONTRACT, AND IT SPLITS BY PATH:**
+
+```
+RedisStreamSink        13 mentions   — uses it (RedisStreamSink.php:141 'ts' => $ts)
+HandlerSink             5 mentions   — uses it
+EventDispatcherSink     5 mentions   — passes it on
+UpdatePollerService     0 mentions   — NEVER passes it
+```
+
+`UpdatePollerService.php:944` — the daemon's primary sink call:
+
+```php
+$handled = $this->sink instanceof CommittedRowSink
+    ? $this->sink->handleCommitted($update, $source, $this->committer(), $frame)
+    : $this->sink->handle($update, $source);        ← $third argument absent
+```
+
+### ⛔ AND I CAUGHT MYSELF MIS-STATING IT
+
+My first reading was **"`$ts` is dropped on the primary daemon path — defect #7"**. That
+was wrong, and the correction matters:
+
+`$ts` is a property of the **bus entry**, and the bus path HAS it —
+`IngestConsumer.php:626` passes `$entry['ts']`, and `:930`/`:936` reconstruct it for both
+current and legacy shapes. `UpdatePollerService` has **no `$ts` in scope at all** — it is
+consuming from the wire, not from a stream entry, so there is nothing to drop.
+
+`DaemonCommand.php:42` confirms both run in the same process: *"A single IngestConsumer
+runs alongside the poller in the same process."*
+
+**So this is NOT a defect. It is a documented-by-construction asymmetry:** the parameter is
+optional precisely because one of the two producers has no timestamp, and the interface
+says so in the very docblock that introduces it. The per-entry identity fields carry
+identity on the poller path.
+
+⛔ **Recording it because the NEXT reader will mis-state it exactly as I did.** A grep for
+`$ts` in `UpdatePollerService` returns 0, which reads like an oversight and is not one.
+
+### WHY THIS LANE IS STILL WORTH BUILDING
+
+Not for `$ts`. Because **three sinks and a two-phase seam** with no differential is the
+structural precondition for NEW-1, and the one property that matters — *does the sink
+publish before or after the row is committed* — is **invisible to any test that exercises
+one sink alone**. That is the same reason the standard records 126 broken tests when
+transaction isolation was attempted: *"after-commit event dispatch is load-bearing in this
+codebase"* (`testing-method.md:19`).
+
+### 46.77 — L5 LANE #4: THE SINK INVARIANT. "Commit BEFORE publish" — and it cannot be tested the obvious way.
+
+**`tests/Bus/SinkCommitOrderDifferentialTest.php` — 5 tests, and the interesting part is
+a test that could NOT be written the way I first wrote it.**
+
+**THE INVARIANT**, from `CommittedRowSink.php:10-12`:
+
+> *"no update is published to `tg:stream:updates` until the row that represents it is
+> committed"* — the S1 inversion (D-039/D-040).
+
+⛔ **THE OBVIOUS APPROACH DOES NOT WORK, AND THE REASON IS WORTH THE WHOLE FILE.**
+
+My first version injected a *recording committer* and asserted the two calls happen in
+order. It does not work: the committer is a **`final class UpdateIngestor`** whose
+`ingest()` reaches a facade, so instantiating one outside a booted application raises
+
+```
+RuntimeException: A facade root has not been set.
+```
+
+**That is not a reason to drop the assertion.** The inversion is a property of a
+three-statement method body, so it is asserted **against the real source**, which is where
+the fact lives:
+
+```php
+self::assertLessThan($publishAt, $commitAt,
+    'THE INVARIANT (S1 inversion, D-039/D-040): the row must be committed BEFORE the entry
+     is published. Publishing first lets a consumer observe an entry for a row that does
+     not exist, and a rolled-back transaction then defers UpdateStored for ever.');
+```
+
+**AND IT IS PROVEN LOAD-BEARING** — the inversion was planted in the real source by moving
+the `xadd` block above the `$key = …commit(...)` line:
+
+```
+inversion planted -> Tests: 5, Failures: 1   (the invariant message fires)
+restored          -> OK (5 tests, 23 assertions)
+```
+
+⛔ **This is not hypothetical.** `docs/standards/testing-method.md:19` records that an
+attempt at an obvious speed fix "broke 126 of 557 tests in `tests/Ingest` … because
+after-commit event dispatch is load-bearing in this codebase". No existing test can see
+that ordering.
+
+**Also pinned, behaviourally, because the degraded path needs no committer:** the published
+entry carries **exactly** `StreamSchema::CANONICAL_KEYS`; a null committer degrades to the
+`-1/-1` sentinels; and **no payload key ever rides along** — asserted negatively for
+`message`, `peer_id` and `update`.
+
+### ⛔ TWO MORE PREMISES OF MINE CORRECTED BY THE TEST
+
+1. **Every wire value is a STRING.** `StreamSchema::fields()` casts with `(string)`
+   (`StreamSchema.php`), correctly — Redis is a string protocol. I asserted the int
+   sentinel `-1` and got `'-1'`. The assertion now uses the wire form, which is the form
+   that ships.
+2. **A constructor-less update IS published**, with an empty `constructor` and the
+   sentinels. I asserted it was not, reasoning "no constructor means no identity". Reading
+   `handleCommitted()` shows `$constructor = (string) ($update['_'] ?? '')` becomes `''`,
+   the commit is skipped, and the entry publishes anyway.
+
+   ⛔ **And that is a real open question, not a defect**: a consumer cannot distinguish a
+   malformed update from a real one with an absent constructor, so the entry is arguably
+   noise. But "arguably" is not a specification, and inventing one here would repeat the
+   mistake I avoided with the cache `delete()` return value. **The test pins the CURRENT
+   behaviour and says so in its name.**
+
+Gates: `tests/Bus` → `OK (155 tests, 509 assertions, 12 skipped — the Redis NOAUTH skips)`
+· phpstan level 5 → clean.
+
+### 46.78 — A FULL INVENTORY OF UNCOVERED DOUBLES (subagent), AND IT CONFIRMS A SECOND INSTANCE OF DEFECT #6
+
+A subagent enumerated every test double and its differential status. **Four lanes now
+exist** (three from this work, one pre-existing), and it confirmed the sink lane is not a
+double-vs-real lane — it asserts `RedisStreamSink`'s ordering, which I agree with and have
+kept separate.
+
+**THE INVENTORY'S HEADLINE, AND IT IS EXACTLY DEFECT #6 AGAIN:**
+
+**`tests/Support/ArrayCache` ACCEPTS A TTL AND THROWS IT AWAY.**
+
+```php
+public function set(string $key, mixed $value, null|int|DateInterval $ttl = null): bool
+{
+    $this->values[$key] = $value;      // ← $ttl never read
+    return true;
+}
+```
+
+Measured:
+
+```
+ArrayCache, 1s TTL, immediately:   has()=true
+ArrayCache, 1s TTL, after 2s:     has()=true   ← NEVER EXPIRED (TTL discarded)
+ArrayCache, -5s TTL:               has()=true   ← never expires
+InMemoryCache (control):          has()=false  ← expires correctly
+```
+
+⛔ **22 test files use it**, and it is the only PSR-16 cache most of them get. So any test
+asserting expiry through it is asserting nothing, and any test that *passes* because the
+entry never disappeared is green for the wrong reason.
+
+**AND THE REPO ALREADY KNEW.** `tests/Handler/ReplayDedupTest.php:145-146`, in shipped
+source:
+
+> *"PSR-16 store that actually honors TTLs (tick() advances the clock) — **the in-memory
+> defaults ignore TTL, so expiry is proven explicitly here**."*
+
+⛔ **So a FOURTH PSR-16 cache (`TtlArrayCache`, same file:148) was written purely to escape
+`ArrayCache`.** Four PSR-16 doubles exist in this repo; three disagree on TTL; two are in
+a differential lane. `FilesystemCache` (defect #6) and `ArrayCache` both get TTL≤0 and
+positive TTL wrong, in **opposite directions**.
+
+**This is the same defect class twice, in one afternoon, in code nobody had differentially
+checked** — which is the strongest possible confirmation that L5 was the right thing to
+spend the time on, and that stopping after one instance would have been stopping at the
+first-found rather than the worst.
+
+### THE INVENTORY'S RANKING, which I accept (with one correction)
+
+| rank | double | deps | why |
+|---|---|---|---|
+| 1 | `ArrayCache` | 22 | TTL discarded — **now proven** |
+| 2 | `FakeUserScope` | 25 | returns `['_'=>'rpc_result', …]` for **every** non-`updates.getDifference` call; production `UserAccountScope::call()` returns the decoded result **verbatim**. That is literally NEW-1's mechanism, in the most-depended-on double. |
+| 3 | `FakeStoreApi` | 23 | implements **no interface** — it is a `callable` map whose only mechanical coupling is `array_key_exists` over a key list. Arity and return shapes are unconstrained. |
+
+⛔ **ONE CORRECTION TO ITS RANKING, and it is mine to make.** It ranked by
+`deps × divergence risk` and put `ArrayCache` first at 22 dependents; `FakeUserScope` has
+**25** and is ranked second. I am taking #2 over #1 **as the next goal**, because the
+evidence is stronger, not weaker: `ArrayCache`'s TTL gap is a *missing* behaviour, whereas
+`FakeUserScope` **actively returns a shape production never emits** — which is the precise
+mechanism the standard names when it says mutation testing "cannot create the missing
+assertion". A double that lies about a shape is a stricter failure than a double that is
+merely incomplete.
+
+### THE RUNNERS-UP ARE WORTH THE RECORD
+
+Doubles **shipped as production defaults** with no differential: `MemoryHotCache` (26
+deps, default at `TeleframeServiceProvider.php:744`), `SyncUploadQueue` (26, default at
+`:785` — so every one of its 26 dependents proves the **synchronous** path and none of them
+says anything about the amqp path an operator configures), `MemoryStoreIndex` (25, default
+chosen by a **`Schema::hasTable()` branch**, so the failure mode is *silent*), and
+`NullSchedulePublisher` (20, bound in **4** providers).
+
+⛔ **AND THE STANDARD ITSELF IS NOW OUT OF DATE.** `testing-method.md` §3 lists **7**
+doubles; the inventory found **13 more shared ones it does not list** — the whole
+`Memory*`/`Sync*` shipped-default cluster, plus `ArrayCache`, `ArrayContainer`, `ArrayLogger`
+and `FakeStoreApi`. Whether that is doc drift or deliberate scope is not something reading
+can settle, and it goes on the record as such.
+
+### 46.79 — DEFECT #7 FIXED: `ArrayCache` DISCARDED EVERY TTL. 22 test files, all green, asserting nothing about expiry.
+
+**`tests/Support/ArrayCache.php::set()` accepted `null|int|DateInterval $ttl` and never
+read it.** Fixed, and brought into the existing differential lane so it cannot recur.
+
+**Measured before:**
+```
+ArrayCache, 1s TTL, immediately:  has()=true
+ArrayCache, 1s TTL, after 2s:    has()=true   ← NEVER EXPIRED
+ArrayCache, -5s TTL:             has()=true   ← never expires
+InMemoryCache (control):         has()=false  ← correct
+```
+
+**Measured after — and it agrees with the shipped default on every case:**
+
+```
+                array    inmemory   agree
+ttl=1s           true      true      ✓
+ttl=0            false     false     ✓
+ttl=-5           false     false     ✓
+ttl=null         true      true      ✓
+```
+
+**The semantics are `InMemoryCache`'s deliberately**, because `InMemoryCache` is the
+SHIPPED DEFAULT behind `ReplayDedup` (`InMemoryCache.php:21`) — agreeing with it is what
+makes the double usable for dedup-window tests at all. `null` means no expiry; `0` and
+negative mean already-lapsed (`<= time()`, `InMemoryCache.php:140`).
+
+⛔ **`TtlArrayCache` STAYS**, and the reason is worth stating rather than tidying away: it
+advances a FAKE CLOCK via `tick()`. This double reads the real clock, exactly as
+`InMemoryCache` does, so neither can express sub-second expiry deterministically. The
+fourth cache was not redundant — it was the only deterministic-clock tool. What was
+wrong was that its *existence* was the only record of the gap.
+
+### THE LANE NOW COVERS ALL THREE, AND IT IS PROVEN LOAD-BEARING
+
+`CacheDifferentialTest` grew from 14 to **23 tests**, adding a three-way agreement table
+over `ArrayCache` / `InMemoryCache` / `FilesystemCache` for `positive / 0 / negative /
+null`:
+
+```
+TTL discarded again (the original defect)  ->  Tests: 23, Failures: 5
+restored                                   ->  OK (23 tests, 40 assertions)
+```
+
+**Five tests catch the one-line defect.** That is the difference between a lane and a
+document: re-breaking it takes one command and is caught immediately.
+
+**All 22 dependents green after the fix:**
+`tests/Handler` OK(223/455) · `tests/Passport` OK(417/1998) · `tests/Stage` OK(53/165) ·
+`tests/Store` OK · `tests/Bus` OK · `tests/Auth` OK(17/58) · `tests/App` OK(171/1510) ·
+`tests/Standalone` OK(72/441) · phpstan level 5 → `[OK] No errors`.
+
+### THE SEVEN SHIPPED DEFECTS, AND THE TWO THIS LANE FOUND
+
+| # | defect | found by |
+|---|---|---|
+| 1 | unclosed fence deleted user text | mutation |
+| 2 | phpunit failed open on warnings | mutation |
+| 3 | `TextUrl` with no `url` — unserialisable | asking the question locally |
+| 4 | `(int)` as validation on user input | following #3 |
+| 5 | allowlist named a nonexistent method | full-suite sweep |
+| **6** | **`FilesystemCache` TTL≤0 = "forever"** | **L5 differential** |
+| **7** | **`ArrayCache` discarded ALL TTLs — 22 files** | **L5 differential + inventory** |
+
+⛔ **Both L5 findings are the same defect class, and the second was already documented in
+the repo as a workaround** (`ReplayDedupTest.php:145` — *"the in-memory defaults ignore
+TTL, so expiry is proven explicitly here"*). The knowledge existed, in a comment, and cost
+a fourth PSR-16 implementation instead of a fix. **That is the shape of the gap the
+standard describes, and it is why the inventory mattered: it found the comment.**
+
+### 46.80 — L5 LANE #5: `FakeUserScope`. ⛔ MY PREMISE WAS WRONG, AND THE CORRECTION IS THE FINDING.
+
+**`tests/Support/FakeUserScopeDifferentialTest.php`** — 14 tests, 46 assertions.
+
+**I asserted the double's wrapper was "a shape production never emits." IT IS EMITTED.**
+
+`src/Core/MTProto/Client.php:335-342`, **offline mode**:
+
+```php
+return [
+    '_' => 'rpc_result',
+    '_offline' => true,
+    'method' => $method,
+    'params' => $params,
+    'dc_id' => $this->session->dcId,
+];
+```
+
+⛔ **So the wrapper is a real thing, and the 25 files asserting `_ === 'rpc_result'` are
+asserting CORRECTLY.** Had I not checked, I would have "fixed" a working double and broken
+`TeleframeClientTest` (8 assertions), `LiveSessionAdapterTest`,
+`UncuratedMethodResolutionTest` and `ClientOfflineContractTest` — all pinning real
+behaviour. **This is the near-miss of the cycle: a confident, well-argued, wrong claim
+about code I had read twice.**
+
+### WHAT WAS ACTUALLY MISSING, WHICH IS SHARPER
+
+```
+real offline envelope →  _ · _offline · method · params · dc_id     (5 keys)
+the double             →  _ · method · params                       (3 keys)
+```
+
+⛔ **`_offline` AND `dc_id` WERE DROPPED.** And `_offline` is the one that matters:
+
+- it is the marker meaning *"this answer was fabricated locally; nothing was sent"*;
+- `ClientOfflineContractTest.php:52` **already guards the live counterpart** — asserting a
+  real answer must NOT carry it;
+- so with the flag absent, a test through this double **cannot assert the property the
+  offline contract exists to express**: that a fabricated result is labelled as fabricated.
+
+The double now returns the real envelope key for key, and the lane pins the SET (so a
+future "simplification" that drops a key fails), pins `_offline === true`, pins `dc_id`,
+and pins that no key is invented.
+
+**All 25 dependents green**, including every file that asserts on `rpc_result`:
+`tests/Notify` OK(271/1036) · `tests/Console` OK(103/553) · `tests/Backup` OK(229/1198) ·
+`tests/Store` OK · `tests/Passport` OK(417/1998) · `tests/Auth` OK(17/58) ·
+`tests/Daemon` OK(24/51) · `TeleframeClientTest` OK(22/110) · `LiveSessionAdapterTest`
+OK(3/12) · `UncuratedMethodResolutionTest` OK(13/89) · `ClientOfflineContractTest`
+OK(27/93).
+
+### THE RULE THIS EARNS, and it generalises past this file
+
+> **A double that extends a real class is NOT differentially covered.** `FakeUserScope`
+> extends the real `UserAccountScope` and overrides exactly one method — and the override
+> is the whole divergence. Inheritance gives the appearance of production fidelity while
+> removing differential power precisely where it matters.
+
+That is why the inventory's "extends the real class" phrasing for `FakeUserScope`,
+`FakeBotClient` and `RecordingBotClient` is not reassurance. It is the reason those three
+need lanes more than the ones that merely implement an interface.
+
+---
+
+## [ ] 46.81 — THE WAVE HAS NEVER BEEN COMMITTED. `main` IS RED, AND THE COMMITTED EVIDENCE SAYS IT IS GREEN.
+
+### THE EXTRACTION (round 1, four lanes, one step, all collected)
+
+Four extractors fanned out over the **full** archive (65 files, 11 MB, 2026-09-03 → 2026-10-17)
+plus the project. **None returned "no other goal"**, so the stop condition's clause (a) is
+not met and the archive is not exhausted. Their four candidates, and my ruling:
+
+| Lane | Lens | Candidate |
+| --- | --- | --- |
+| 1 | master-goal stop condition (b) | V1.1 Notify host-install proof (`bin/prove-host-install.php` §3 stops at its first refusal) |
+| 2 | testing-discipline thread | L5 lane #6 — the two `BotClient` doubles; `RecordingBotClient` cannot throw (`tests/BotMap/Support/RecordingBotClient.php:35`) |
+| 3 | friction hunt | **the entire 62-file wave is uncommitted; `HEAD` is provably red** |
+| 4 | archive integrity | 1327 agent-authored briefs filed as operator speech; 2 operator goal texts LOST; the extractor cannot run on this host |
+
+### THE RULING: lane 3 first, and it is not close
+
+The doctrine ranks by blast radius × likelihood × cheapness and takes the **worst**, not the
+first-found. On that measure lane 3 wins outright, because it is the only finding that makes
+**the other three lanes' conclusions suspect** rather than merely incomplete:
+
+- **Likelihood = 1.0 (true right now).** `git status --porcelain | wc -l` → **62**. Eight goals
+  (`46.73`–`46.80`) are check-marked `[x]` and **not one produced a commit.** The last commit is
+  `7bc06e40`, 2026-10-17 18:39; every defect fix is dated 2026-10-18 (`src/Core/Entities/EntityParser.php`
+  09:37, `src/Teleframe/Message/FilesystemCache.php` 13:50, `tests/Support/FakeUserScopeDifferentialTest.php`
+  14:10). The fixes exist **only** in the working tree.
+- **Blast radius = data loss AND truthfulness.** `.brain/verbatim/2026-09-29-session-crashes.md:38-42`
+  records the operator's own ruling — *"The working tree is the only trustworthy record"* — which is
+  **backwards for this project**, and records two total agent-wipeout events. The working tree is
+  simultaneously the only record and the only point of loss.
+- **Cheapest = 1.0.** The work is already written and already tested. This goal is commits, not code.
+
+### ⛔ AND THE PROOF THAT `main` IS RED — measured, not argued
+
+`HEAD`'s own two files disagree with each other:
+
+```
+$ git show HEAD:tests/Config/ConfigKeyRegistry.php | grep -n 'sets.default'
+145:        'teleframe.backup.sets.default.premium',
+153:        'teleframe.backup.sets.default.peer_id',
+154:        'teleframe.backup.sets.default.peer_type',
+
+$ git show HEAD:src/Laravel/config/teleframe.php | grep -n "'excludes'"
+513:                'excludes' => [],          ← the only sets.default key that exists at HEAD
+```
+
+The registry classifies **five** keys on the `sets.default` row; the config at HEAD declares
+**one**. `tests/Config` has no uncommitted modification and the sole differing input is the
+uncommitted `src/Laravel/config/teleframe.php`, so this is a deterministic two-failure red at
+`HEAD` — quoted independently by two sweep lanes
+(`.brain/evidence/2026-10-17-suite-wide-red-sweep.md:161-182`, `…LANE-B.md:50-72`).
+
+**In the working tree it is green**, verified by me just now:
+
+```
+$ timeout -k 5 120 vendor/bin/phpunit tests/Config --colors=never
+OK (76 tests, 1653 assertions)          CONFIG_EXIT=0
+```
+
+### ⛔ WHILE TWO COMMITTED FILES STATE THE OPPOSITE
+
+```
+ci/shard-timings-raw.tsv:14:  Config  4.848404268  0
+ci/shard-budgets.json:  "Config": {"seconds":4.848,"measured_at":"2026-10-17","over_target":false}
+```
+
+Measured on the **working tree** on 2026-10-17 and committed as statements about the repo. A
+later reader inherits a falsehood. The sweep already named the shape
+(`.brain/evidence/2026-10-17-suite-wide-red-sweep.md:557`): *"the project's own evidence file is
+currently stating a falsehood that every later reader inherits."*
+
+### THIS IS THE "FALSE POSITIVE GOAL SYSTEM" THE OPERATOR ACCUSED FOUR TIMES
+
+> *"your goal system keeps returing false postive"* — `.brain/verbatim/2026-09-13-framework-vision-and-skill-seeding.md:73`
+> *"what the fuck is this not hing changed"* — `…:39`
+> *"you are continusly false posite reaching goal"* — `.brain/verbatim/2026-09-15-mysql-truth-false-positive-fix-and-domain-curation.md:12`
+
+Eight check marks, zero commits. The goal system reported success on work that **does not exist
+in history**. That is the false positive, made concrete.
+
+### ⛔ AND THE CONTRACT THAT ALLOWS IT: `AGENTS.md` HAS NO WORKING-TREE RULE AT ALL
+
+```
+$ grep -cn "git status\|dirty\|uncommitted" AGENTS.md
+0
+```
+
+A file that is otherwise meticulous about gates, generated artifacts, and CI has **no rule at
+all** about the state a goal must leave the repository in. That omission is the root cause, and
+it is the cheapest thing here to fix.
+
+### MISSION PLAN
+
+- [ ] **1. Partition the 62 files into an ordered commit series.** `git add` **explicit paths**,
+      never `-A` — `.brain/verbatim/2026-09-29-session-crashes.md:42` records an unstaged change
+      surviving *inside* a commit. Order: (a) `src/Core/Entities/EntityParser.php` (defects
+      #1/#3/#4) with `phpunit.xml.dist` (#2, `failOnWarning`) **in its own commit** so the gate
+      flip is bisectable; (b) `src/Teleframe/Message/FilesystemCache.php` (#6) + `tests/Support/ArrayCache.php`
+      (#7); (c) `src/Teleframe/Warm/LiveEndpointPolicy.php` (dead `auth.getPassword`); (d)
+      `src/Laravel/config/teleframe.php` — **the commit that turns `tests/Config` green**;
+      (e) the L5 differential lanes, one commit per lane; (f) the Entity fence/boundary tests;
+      (g) the mutation-gate scripts + configs; (h) `composer.json` mutants scripts; (i) `.brain/`.
+- [ ] **2. Exclude generated artifacts from the series.** `.scratch/` and `infection/*-infection.{json,log}`
+      are run output, not source — add them to `.gitignore`, do not commit them.
+- [ ] **3. Re-break each shipped defect against the committed tree and paste the red**, then restore
+      and paste the green. *A gate never observed failing is not a gate.*
+- [ ] **4. Re-measure `ci/shard-timings-raw.tsv` and `ci/shard-budgets.json` against the now-clean
+      tree**, so no committed number describes a tree that was never committed. Correct the `Config`
+      row the sweep's F5 flagged (`2201.000000` is hand-entered from an **aborted exit-2 run** recorded
+      as "authoritative", `…red-sweep.md:338-358`).
+- [ ] **5. Add the missing rule to `AGENTS.md`:** a goal is not complete until `git status --porcelain`
+      for its files is empty and its evidence was re-measured against a **pinned commit**.
+- [ ] **6. Fix the two false `AGENTS.md` claims** found while measuring: the command list is **23**,
+      not 17 (`:213`); and the regen gate **IS** invoked — `.github/workflows/regen-gates.yml:148`
+      declares `regen-idempotence:`, `.gitlab-ci.yml:410-435` runs it — so "not currently invoked by
+      any workflow" at `:314` is false.
+- [ ] **7. Push `origin main`, then gate on the MIRROR first**: `glab ci status` before `gh run list`.
+      A failed `publish-public` means **no GitHub run exists at all**, and that absence is not a pass.
+
+### VERIFY
+
+```bash
+timeout -k 5 60  git status --porcelain | wc -l      # 0, or only named leftovers
+timeout -k 5 60  git log --oneline -10               # one commit per defect, one per lane
+timeout -k 5 120 vendor/bin/phpunit tests/Config --colors=never                       # OK (76)
+timeout -k 5 120 vendor/bin/phpunit tests/Config --order-by=random --random-order-seed=1 --colors=never
+timeout -k 5 300 php bin/scan-credentials.php                                          # exit 0
+timeout -k 5 300 php bin/standalone-smoke.php                                          # exit 0
+timeout -k 5 400 vendor/bin/phpstan analyse --level=5 --no-progress src/Core src/Teleframe  # [OK]
+timeout -k 5 30  grep -n "17 commands\|not currently invoked" AGENTS.md                # no output
+```
+
+**Never** `composer verify`, never bare `vendor/bin/phpunit` — per `AGENTS.md` that stalls 15+
+minutes and is CI's job.

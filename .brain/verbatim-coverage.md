@@ -40,6 +40,11 @@ Maintained per the verbatim-goal-anchoring skill. Sources searched 2026-09-20 du
 | 2026-09-23 | 1 | 1 | done — fix-wave completion + merge + re-scan (request #3) → Cycle 7 |
 | 2026-10-11 | 2 | 4 | done — see §10. 35 main sessions existed that day; 45 user-role parts; only 4 carried operator words |
 | 2026-10-12 | 3 | 26 | done — see §10. 47 main sessions existed that day; 76 user-role parts; only 26 carried operator words |
+| 2026-10-13 | 82 | 30 | done — see §11. 124 user-role parts; 30 carried operator words |
+| 2026-10-14 | 6 | 6 | done — see §11. 17 user-role parts; 6 carried operator words |
+| 2026-10-15 | 87 | 62 | done — see §11. 197 user-role parts; 62 carried operator words |
+| 2026-10-16 | 57 | 50 | done — see §11. 123 user-role parts; 50 carried operator words; 8 of them only reachable after the repo-moved-home fix |
+| 2026-10-17 | 71 | 63 | done (snapshot at 22:45 UTC; the day was still running) — see §11. 145 user-role parts; 63 carried operator words |
 
 ## 2c. 2026-09-20/21 control-layer chain ("sit in the middle") — relay seam
 
@@ -169,9 +174,11 @@ attributed session.
 
 ### 8c. Current totals
 
-Total: **548 canonical entries, 91 session groups, 21 message-days**
-(2026-09-03 → 2026-09-25) across 21 generated day files, plus **10 curated
-files** = 31 files, all 31 carrying an index row in `.brain/verbatim.md`.
+Total (as measured on 2026-09-25, **superseded by §11** — the archive has grown
+five days and three files since): **548 canonical entries, 91 session groups, 21
+message-days** (2026-09-03 → 2026-09-25) across 21 generated day files, plus
+**10 curated files** = 31 files, all 31 carrying an index row in
+`.brain/verbatim.md`.
 
 The pre-repair figure of 634 included 148 agent-authored parts and is retired;
 303 was the curated-only count and never counted the DB-derived days.
@@ -285,3 +292,150 @@ the same classifier (their briefs are interleaved with genuine operator text, so
 a line-level deletion would risk cutting his words), and that is a separate,
 deliberate pass — not something to do silently inside a gap-closing change.
 This is the next verbatim task.
+
+## 11. 2026-10-17 — extraction pass closing the 2026-10-13 → 2026-10-17 gap
+
+**What the gap was.** §10 closed 10-11 and 10-12 and nothing moved after it: the
+cumulative archive and the per-day index both stopped at **2026-10-12**. Five
+working days of real operator speech — 211 entries, including *"is the tests
+solved all ?"*, the operator's own question of 2026-10-17 16:44 — were never
+extracted, even though the sessions existed and the store was reachable.
+
+**Volume measured, not assumed.** From the opencode store (`mode=ro`),
+`session.directory LIKE '%teleframe%'`, `message.data.$.role='user'`,
+`part.data.$.type='text'`:
+
+| Day | sessions | user text parts | in extractor scope | synthetic (control-plane) | **kept** | dropped | session groups in the day file |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 2026-10-13 | 82 | 124 | 123 | 7 | **30** | 86 | 2 |
+| 2026-10-14 | 6 | 17 | 17 | 3 | **6** | 8 | 2 |
+| 2026-10-15 | 87 | 197 | 197 | 3 | **62** | 132 | 6 |
+| 2026-10-16 | 57 | 123 | 123 | 6 | **50** | 67 | 6 |
+| 2026-10-17 | 71 | 145 | 145 | 12 | **63** | 70 | 4 |
+| **total** | **281** | **606** | **605** | **31** | **211** | **363** | **20** |
+
+The reconciliation is exact: 605 = 211 kept + 363 dropped + 31 synthetic. The
+ratio is the same finding §10 recorded, at the same severity: on these days the
+overwhelming majority of `role=user` parts are **agent-authored lane briefs**.
+Storing raw `role=user` would have put 363 dispatch prompts into the archive.
+
+**Classification actually used** — now part of the committed extractor
+(`bin/build-verbatim-teleframe.py`), not an out-of-tree script:
+
+- **Lane-signature set, matched ANYWHERE in the body, case-insensitively.** The
+  six §10 names (`⚠️ SHARED TREE`, `YOU OWN`, `Do NOT commit`, `HARD RULES`,
+  `=== YOUR TASK ===`, `delegate_to_agent`) plus the rest of the set as measured
+  here (`do not edit`, `read-only`, `Touch NOTHING`, `Touch ONLY`, `exclusive`,
+  `Own ONLY`, `own one turn`, `lane node`, `=== YOUR LANE`, `Your full lane
+  spec`, `Repo:`, `repo at `, `Every command bounded`, `timeout -k 5`,
+  `write ONE file`, `DO NOT SCRAPE`, a lane-name backtick, …). It is **not smaller than
+  §10's**: the §10 script is gone from the box, so the set was reconstructed
+  from the ledger's own examples and then widened by everything the 606-part
+  corpus actually contains. Widening is safe here, narrowing is not.
+- **Recovery parts.** `[automatic recovery]` is kept inline (the archive has
+  stored it that way since 2026-10-03) **only when the operator appended words to
+  it**; 12 pure-boilerplate parts were dropped. Measured across the whole
+  corpus, 146 recovery parts carry his words and 392 do not.
+- **Pasted skill documentation stays inline with its trailing ask** (§5), decided
+  by session structure and not by the string: a pasted document arriving in a
+  LIVE conversation is his paste (26 kept here, including 8 copies of
+  `# brain-testing` and 2 of `# Verbatim Goal Anchoring`, each with its trailing
+  ask); the same markers inside a one-part session are the agent pasting into its
+  own lane. This is the §9 incident's tie-breaker, and it matters — a pasted
+  brain-skill body contains `delegate_to_agent` and `HARD RULES` itself, so a
+  signature-only rule would have eaten it.
+- **Goal-plugin `⚠️ Replacing active goal:` events: NONE on these five days.**
+  Checked, as §10 asked. The only textual occurrence is *inside* a lane brief
+  quoting this ledger, which is a brief and was dropped as one. The rule is
+  implemented anyway (both operator goal texts kept, machine footer from
+  `Start working toward this goal now…` dropped) and it is what makes 10-11
+  reproduce byte-for-byte.
+- **Never a subagent dispatch prompt as operator text.** The dispatch prompt for
+  *this very pass* (2026-10-17 20:29:08, one-part session, title "Close 5-day
+  verbatim extraction gap") was dropped as a lane brief and is listed in
+  `.brain/verbatim/.agent-text-review.md`. **Flagged, not hidden:** its wording is
+  the operator's own, re-shaped by the dispatcher. The archive's rule is
+  authorship-in-session, and §5 forbids filing a dispatch prompt as his text; if
+  a later ruling says otherwise, that one entry moves.
+
+**Every drop is auditable, per §9.** `.brain/verbatim/.agent-text-review.md` now
+lists **1462** dropped parts (was 846), each with session id, timestamp, reason
+and first line. Across these five days:
+
+| reason | parts |
+|---|---:|
+| `lane-brief:'do not commit'` | 120 |
+| `agent-prompt-prefix:'This delegated task was interrupted'` (resume prompt) | 92 |
+| `lane-brief:'you own'` | 46 |
+| `agent-prompt-prefix:'You are '` | 29 |
+| `lane-brief:'lane node'` | 16 |
+| `lane-brief:'timeout -k 5'` | 14 |
+| `recovery-boilerplate-only` | 12 |
+| `agent-prompt-prefix:'READ-ONLY '` | 11 |
+| `lane-brief:'⚠️ shared tree'` | 10 |
+| `lane-brief:'do not edit'` | 8 |
+| `lane-brief:'hard rules'` | 2 |
+| `lane-brief:'own only'` | 2 |
+| `lane-brief:'read-only'` | 1 |
+| *(31 synthetic control-plane parts, excluded in SQL)* | 31 |
+
+**Two scoping defects found and fixed, both measured.**
+
+1. **The repo moved home and the extractor's directory list had not.** All five
+   days' `role=user` text was being read from `/home/me/...`; the operator's own
+   sessions since **2026-10-16** live in `/home/codeh/Documents/projects/teleframe`
+   (147 user parts, 112 sessions). Left as it was, 10-16 lost 8 entries and 10-17
+   lost 3 — including *"i noticed the brain skills is not installed and porballbly
+   other skills i need you to install them…"*. That directory is now in `DIRS`.
+2. **Two other paths match `LIKE '%teleframe%'`** — the literal
+   `/home/me/Documents/projects/teleframe</workingdir>` and `/tmp/teleframe`. All
+   **7** of their user parts were read: every one is an agent-authored lane brief
+   (L1/L2 agent briefs, a `FIX lane` brief). Zero operator words, so both stay
+   out, and the fact is recorded rather than assumed.
+
+**Reproducibility, checked rather than claimed.** The extended extractor was run
+into a scratch directory and diffed against the committed files:
+
+- **byte-identical** for all 13 previously reproducible day files
+  (2026-09-27 → 2026-10-09) and for **2026-10-11**;
+- **2026-10-12 differs by exactly one entry, in the safe direction**: this
+  classifier KEEPS the 31 KB `# The Brain — Master Autonomous Companion` paste at
+  19:10:10 that ends with his own ask — *"we should become ready for version one
+  requirements that i said before in verbatims this is your goal"* — which §10's
+  script dropped. Keeping it is §5 and §9; the committed file was left untouched.
+- `LANE_RULES_FROM = 2026-10-11` scopes every new layer forward, so a full
+  re-run cannot silently perform the sibling purity repair below.
+- New `VERBATIM_DAYS=YYYY-MM-DD..YYYY-MM-DD` writes only the day files in range
+  and refuses to rebuild the cumulative aggregate from a partial day set.
+
+**Day 2026-10-17 is a snapshot, not a closed day.** The pass ran at 22:45 UTC on
+2026-10-17; everything the operator said afterwards is absent and must be
+appended, per the §5 convention that an ongoing day's file keeps growing.
+
+**STILL OPEN — the sibling purity task, untouched here.** The pre-existing
+defect §10 measured is unchanged: 2026-10-04 (75), 10-05 (54), 10-02 (19),
+09-27 (13), 10-03 (10), 09-24 (8), 10-01 / 09-29 (4 each), 10-08 / 10-10
+(2 each), 09-25 (1) day files still carry agent-authored briefs. The five new
+day files score **0** on the same scan. Correcting the old ones requires
+re-extracting those days with this classifier, which is a separate deliberate
+pass.
+
+**Two operator goal texts are visible in the review file and are NOT in the
+archive** — 2026-10-07 07:15:54 (*"Make the teleframe mirror a faithful COPY of
+the database Telegram itself designed…"*) and 2026-10-10 19:51:33 (*"Execute the
+2026-10-10 verbatim in its stated order: (1) prove the code is logically…"*).
+They are goal-plugin events on days extracted before this rule existed, so they
+stay out of those files; before this pass they were dropped silently by the SQL
+filter, and now they are dropped with a named reason. They belong to the same
+re-extraction pass, not to this one.
+
+### 11c. Totals after this pass
+
+- **21 generated day files** (2026-09-27 → 2026-10-17), **1825 entries**.
+- **44 curated files**, **1069 entries**.
+- **65 files, 2894 entries — and every one of the 65 carries an index row** in
+  `.brain/verbatim.md` (measured against the directory, not assumed). Three
+  curated 2026-10-17 files that had no row were given one in this pass.
+- **43 indexed dates**, 2026-09-03 → 2026-10-17.
+- `.brain/verbatim.md` cumulative aggregate: **22 day sections, 1827 entries**
+  (1825 generated + the 2 entries of the curated 2026-10-15 section).

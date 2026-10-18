@@ -2,7 +2,7 @@
 
 > The user's raw words are the fixed point of the work. This file is the CUMULATIVE archive: the index, then every day's full raw text in chronological order. Nothing is ever replaced by a newer day. The same content is split per day into `.brain/verbatim/YYYY-MM-DD-<slug>.md` for reading. See `.brain/verbatim-coverage.md` for the source inventory and coverage ledger.
 
-> Repo-side verbatim (pre-dates the chat extraction era): `.brain/verbatims/teleframe-vision.md` — the framework vision (Laravel patterns copied into a Telegram framework), committed 2026-09-13 as `6be43eb5`. It is the earliest raw vision; the chat extraction below spans 2026-09-03 → 2026-10-12 (extended 2026-09-20 to the teleframe-origin sessions; see the coverage ledger).
+> Repo-side verbatim (pre-dates the chat extraction era): `.brain/verbatims/teleframe-vision.md` — the framework vision (Laravel patterns copied into a Telegram framework), committed 2026-09-13 as `6be43eb5`. It is the earliest raw vision; the chat extraction below spans 2026-09-03 → 2026-10-17 (extended 2026-09-20 to the teleframe-origin sessions; extended 2026-10-12 and again 2026-10-17 to the lane-brief classifier — see the coverage ledger).
 
 ## History index — extracted days (DB-derived user text)
 
@@ -24,6 +24,11 @@
 | 2026-10-10 | `.brain/verbatim/2026-10-10-notes.md` | 5 |
 | 2026-10-11 | `.brain/verbatim/2026-10-11-notes.md` | 4 |
 | 2026-10-12 | `.brain/verbatim/2026-10-12-notes.md` | 26 |
+| 2026-10-13 | `.brain/verbatim/2026-10-13-notes.md` | 30 |
+| 2026-10-14 | `.brain/verbatim/2026-10-14-notes.md` | 6 |
+| 2026-10-15 | `.brain/verbatim/2026-10-15-notes.md` | 62 |
+| 2026-10-16 | `.brain/verbatim/2026-10-16-notes.md` | 50 |
+| 2026-10-17 | `.brain/verbatim/2026-10-17-notes.md` | 63 |
 
 ## History index — curated files (manually written, indexed in full)
 
@@ -70,10 +75,13 @@
 | 2026-10-10 | `.brain/verbatim/2026-10-10-structure-then-remove-generators.md` | 1 | curated |
 | 2026-10-12 | `.brain/verbatim/2026-10-12-two-repo-git-flow.md` | 1 | curated |
 | 2026-10-15 | `.brain/verbatim/2026-10-15-v1-what-i-asked-for-version-one.md` | 2 | curated — the standing goal: finish all six V1 capabilities in full and solve every friction, brain methodology |
+| 2026-10-17 | `.brain/verbatim/2026-10-17-consumption-surface-testing-speed.md` | 15 | curated — the consumption surface is the unsolved part; testing speed named as the next friction |
+| 2026-10-17 | `.brain/verbatim/2026-10-17-testing-discipline-not-test-speed.md` | 1 | curated — the correction: testing DISCIPLINE, not test speed |
+| 2026-10-17 | `.brain/verbatim/2026-10-17-testing-industry-research.md` | 13 | curated — learn from the skill, then research; fixes explicitly deferred to a later wave |
 
 ---
 
-## Full archive — every day, chronological (17 days · 1616 entries)
+## Full archive — every day, chronological (22 days · 1827 entries)
 
 ## Verbatim — 2026-10-15 (what was asked for version one, and the standing instruction to finish it)
 
@@ -64590,6 +64598,8135 @@ and **there is no v3**. Release v2 means the v1 set COMPLETED, not a new feature
 > Relative paths in this skill (e.g., scripts/, references/) are relative to this base directory.
 > 
 > find out and fill the verbatims for teleframe project here
+
+## Verbatim — 2026-10-13 (notes)
+
+> Source: user (role=user) text parts from main-agent sessions in opencode for this repo (directory: teleframe). Extracted 2026-10-17 from `~/.local/share/opencode/opencode.db` (read-only). Stored byte-for-byte; nothing paraphrased or trimmed. Spelling left as the user wrote it.
+>
+> Classification: a user part counts as verbatim only when operator words remain after stripping harness/agent boilerplate. Agent dispatch prompts (lane briefs), resume prompts and `<goal_continuation>` blocks are agent-authored and excluded, per the existing ruling (see `.brain/verbatim-coverage.md` §5). Where the operator appended his own words to an `[automatic recovery]` block or pasted the brain skill body, only his words are stored.
+
+**Sessions in this day:** 2 · **verbatim entries:** 30
+
+### Session: Filling verbatims for Teleframe project
+- opencode session id: `ses_ece9ed9bdffex18KubB1LxV58s`
+- agent: `goal` · created: 2026-10-12 18:30:12 UTC
+
+`04:43:04 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`08:11:55 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`10:03:36 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`10:08:38 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`11:02:47 UTC`
+> the agent that is cacneld did a automated test that is obviously broken
+
+`11:20:01 UTC`
+> store this somewhere all agents see it. testing your changes is your job testing the full app automated test is ci cd job do not attempt for it and block the development the os cant do the full auto tests
+
+`11:21:38 UTC`
+> force kill it
+
+`11:39:48 UTC`
+> add this in front of all agents too the upstream is our gitlab self hosted and it pushes to git hub itself and stores one private version too and after it did its job you can use gh command to follow the ci cd in git hub
+
+`11:44:04 UTC`
+> use gh comand and fix it
+
+`12:05:32 UTC`
+> 1
+
+`12:28:24 UTC`
+> one sentance
+
+`12:29:16 UTC`
+> # The Brain — Master Autonomous Companion
+> 
+> The primary entrypoint for autonomous project orientation, task selection, and structured engineering execution tailored for zero cognitive overload.
+> 
+> ---
+> 
+> ## ONE brain skill — the family is merged (2026-09-26)
+> 
+> The operator's requirement, verbatim: _"i dont want to have several different
+> /brain thing or the two other past skills in this skill — i want one skill
+> integrated."_
+> 
+> **There is exactly ONE brain skill: this one, named `brain`.** It used to be eight
+> competing entries (`brain-init`, `brain-migrate`, `brain-vault`, `brain-cycle`,
+> `brain-resurrection`, `brain-friction-audit`, `project-brain-methodology`), and
+> whichever one an agent picked first, it read a _fragment_ and missed the rest.
+> They are now **components of this skill**, not peers:
+> 
+> | Component                                 | Read it when                                         | What it does                                                 |
+> | ----------------------------------------- | ---------------------------------------------------- | ------------------------------------------------------------ |
+> | `references/brain-init.md`                | a project has no `.brain/` and needs scaffolding     | create the Schema v10 state                                  |
+> | `references/brain-migrate.md`             | a project carries the legacy `docs/project_brain`    | convert it to root `.brain/` and wire the agent guide        |
+> | `references/brain-vault.md`               | a PUBLIC project's `.brain` must be tracked off-repo | route it through the private vault, never a public remote    |
+> | `references/brain-cycle.md`               | a session is resuming or looping                     | the forced 5-phase cycle with BF-12 anti-redo                |
+> | `references/brain-resurrection.md`        | a session was interrupted or compacted               | replay git against SESSION_STATE, never rely on recollection |
+> | `references/brain-friction-audit.md`      | `validate.sh` fails or schema drift appears          | audit and repair the friction                                |
+> | `references/project-brain-methodology.md` | the underlying method is needed                      | the methodology this skill encodes                           |
+> 
+> **How to use it:** read THIS file first — it is the entry point and the privacy
+> gate. Load a component only at the moment the table above names. Do **not** look
+> for a separate `brain-*` skill; there isn't one, and the stack's gate fails if the
+> family regrows.
+> 
+> **Deliberately NOT merged:** `brainstorming` (the superpowers ideation skill) and
+> `scientific-brainstorming` (a scientific method) merely share the substring
+> "brain". They are different skills with different jobs and stay separate.
+> 
+> ## 0. PRIVACY GATE — the brain methodology is PRIVATE IP (MANDATORY, FIRST)
+> 
+> The brain methodology is the operator's **ten years of work**. It is NEVER shared.
+> 
+> - The whole `.brain` (and the old `docs/project_brain` location) — every file, verbatim, prompt, decision, backlog, memory — is the operator's private intellectual property. Treat it like credentials.
+> - The skill's job includes making sure the gate is there, EVERY time:
+>   1. **Before tracking `.brain` in git, verify the repo is PRIVATE**: `gh repo view <owner>/<repo> --json isPrivate` (or `git remote -v` + repo visibility). Never push `.brain` to any PUBLIC remote, branch, PR, or patch.
+>   2. **`.brain` is gitignored for PUBLIC projects** — add `.brain/` to `.gitignore` whenever the project is/becomes public. **`.brain` is NOT gitignored for PRIVATE projects** — it is tracked normally there (it is the real brain of the project).
+>   3. **Public-repo work stays trackable, not leaked**: when a project is PUBLIC, mirror/store its `.brain` in ONE OTHER PRIVATE GitHub project too (the operator keeps tracking the work; the methodology never ships). The brain docs are the REAL brain of the projects — all verbatims and prompts are inside.
+>   4. **Never relocate brain content into tracked non-brain files** (docs/, README, comments, config) that can reach a public branch.
+>   5. **If `.brain` ever reached a public remote**: treat as breached — rewrite history (`git filter-repo`) and rotate anything mentioned.
+>   6. **Repos that HOST brain-derived material are private IP distribution too** (skills, verbatims, and prompts derived from the template — like this skills repo itself): they must STAY private. Run the same `gh repo view <owner>/<repo> --json isPrivate` check (must be `true`) before pushing anything there, and treat a PUBLIC flip as the same breach as (5).
+> 
+> **Location rule (integration)**: OLD projects may carry the template inside `docs/project_brain`; the CURRENT convention is `.brain` in the PROJECT ROOT. When orienting, accept BOTH: if `.brain/` exists use it; else fall back to `docs/project_brain/`. When scaffolding, put it at the root as `.brain/`.
+> 
+> ### RESOLUTION — the location rule is selected by what the repo ACTUALLY has (integration note)
+> 
+> The location rule above is a PREFERENCE for `.brain`, not a mandate over a repo
+> that already keeps its brain records another way. Resolve it in this order, and
+> stop at the first match:
+> 
+> 1. `.brain/` exists in the project root → use it. Nothing else.
+> 2. else `docs/project_brain/` exists → use it, and offer `brain-migrate` once.
+> 3. else the repo has the LEGACY `docs/` records convention
+>    (`docs/verbatim*.md` + `data/*.tsv`, possibly `docs/evidence/`) → THOSE are
+>    authoritative. Orient on them directly. Do NOT scaffold `.brain/` alongside
+>    them: that is the dual-record conflict.
+> 
+> **Tie-breaker:** the location rule's own wording — "When orienting, accept
+> BOTH" — is the authority here. A repo that already has legacy records IS one of
+> the accepted forms; treating it as a violation is a misreading.
+> 
+> **The "never relocate brain content into tracked non-brain files" rule (privacy
+> gate item 4) governs `.brain`-managed content ONLY.** It exists to keep the
+> `.brain` methodology out of public branches. It is NOT a ban on a repository's
+> own established `docs/` + `data/` convention, and must never be read as one.
+> Before acting on it, ask: is this content that `.brain` manages? If no — if the
+> repo's own convention is `docs/` — the rule does not apply.
+> 
+> Concretely, in THIS repository there is no `.brain/`; the live convention is
+> `docs/verbatim*.md` + `data/*.tsv`. `.brain/` is an opt-in, operator-owned
+> methodology here, not this repo's convention.
+> 
+> ---
+> 
+> ## 1. Direct Communication Rules (MANDATORY)
+> 
+> - **Zero Overwhelm:** Responses must be **under 4 lines** unless technical detail is explicitly requested.
+> - **Telegraphic & Direct:** No preambles, no conversational fluff, no long walls of text.
+> - **Micro-Step Framing:** State **1 immediate action** and **TAKE IT**. Even on errors, test failures, or ambiguities, NEVER ask open-ended questions (e.g., "What should I do?") — formulate a hypothesis and fix it. **Do NOT end a turn with `Proceed? (yes/no)`.** A confirmation gate is a STOP, and under an active goal the cycle's stop condition — not the operator's yes — is the only thing allowed to end it. Report the action you took in one line and keep going.
+>   - Was: `Next: <action>. Proceed? (yes / no / change)` — that format is BANNED; it is a goal-stop wearing a kindness costume.
+>   - Now: `<action taken> → <result>. Next: <action>.` (no question mark, no approval request)
+> - **Zero-Reading Approvals:** Do not ask the user to read `.md` files or plan documents. Synthesize options into 1-2 bullet points.
+> - **Research Objective Facts:** If a matter has an answer by nature (e.g., paths, configs, past decisions), the AI MUST check memory (`nowledge_mem_search`) and do the research autonomously. Do NOT ask the user for discoverable facts.
+> - **Preserve Flow:** Maintain momentum by automatically handling routine tool checks, validation, and state logging.
+> - **DESIGN IS THE OPERATOR'S PART, ACTION IS THE AGENT'S PART — decide, then WRITE IT DOWN.** The agent decides every decision it can decide itself, and records that decision in `docs/decisions.md` (structured twin: `data/decisions.tsv`) — what was decided, the alternatives considered, the why, and what would make it wrong — so the operator reviews a RECORD instead of answering an interview. He answers only what research cannot: a genuine high-level fork with no pragmatic answer. A design question the agent could have answered by reading, researching, or **deciding** is a FAILURE, not a question to raise. This EXTENDS the research-objective-facts rule above; it does not compete with it. Canonical source: **LAW 9 — DESIGN IS THE OPERATOR'S PART, ACTION IS THE AGENT'S PART**, in `multi-parallel-nested-subagent-goal-driven-development/references/operating-doctrine.md`.
+> 
+> ---
+> 
+> ## 2. Autonomous Decision Sequence (When User Says "What Next?")
+> 
+> When invoked without an explicit goal, `/brain` autonomously decides the next best action in this priority order:
+> 
+> ```
+> [0. Goal-Plugin Gate (ALWAYS first)] ──> [1. Check Working Memory] ──> [2. Orient .brain/ State] ──> [3. Replay Git (Anti-Redo)] ──> [4. Pick Top PITA] ──> [5. Propose & Execute]
+> ```
+> 
+> ### Step 0: Goal-Plugin Gate — the ANTI-STOP guard (MANDATORY, runs FIRST, always)
+> 
+> This step exists because the goal plugin is what prevents the agent from
+> stopping. The REAL goal — and the REAL stop condition — live inside the skill
+> system (master skill docs logic + `docs/verbatim-goals.md`), not in this
+> brain step. Do this before anything else:
+> 
+> 1. Check the goal plugin (`get_goal` / `goal_status` / `get_goal_history`):
+>    is a goal set?
+> 2. It MUST be the ONE static infinite anti-stop goal defined in the master
+>    skill `multi-parallel-nested-subagent-goal-driven-development` (Phase 0,
+>    step 5) — this ONE goal is called the **master goal**. If it is missing,
+>    different, or was completed — OR the operator asks you to "set the master
+>    goal" — that is an INCIDENT: the agent was stopped when the stop condition
+>    had not been met (user rule 2026-09-25). Do NOT answer with a bare
+>    set-and-stop: DIAGNOSE why the agent stopped (git log, session records,
+>    wave ledger), RESOLVE the cause, then PUT the master goal with
+>    `set_goal`/`goal_set`, copying the master skill's text unchanged (never
+>    reword it; the master skill is canonical), and CONTINUE the cycle —
+>    record the incident + resolution in the mission record:
+>    - `objective`: "do not stop — continuously run the verbatim goal-driven
+>      cycle of the multi-parallel-nested-subagent-goal-driven-development
+>      skill: write each extracted goal into `docs/verbatim-goals.md`,
+>      complete it, check mark it, then run a subagent to extract the next
+>      goal from the verbatim + the reality so far and append it to the index
+>      file."
+>    - `successCriteria`: "the STOP CONDITION defined in the skill docs logic
+>      and detected in `docs/verbatim-goals.md` is met" — i.e. three
+>      consecutive empty fan-out rounds (extraction subagents launched IN ONE
+>      STEP, in parallel, per the 12th verbatim; every subagent in each round
+>      returning "no other goal") plus the verbatim-vs-reality comparison, per
+>      the brief-management-report rule.
+> 3. **Never** complete the plugin goal just because a single task finished.
+>    The plugin goal is STATIC — its only job is to keep the agent going.
+> 4. The stop decision is NOT made here: **check the master skill docs logic +
+>    the goals index file** (`docs/verbatim-goals.md`); only when THAT says
+>    "enough" do you complete the plugin goal and deliver the final management
+>    report. If the brain seems finished with today's slice but the skill
+>    system's stop condition is not met → extract the next goal and continue.
+> 5. **Re-assert at every boundary:** at compaction, wave fan-in, and goal
+>    completion, check the plugin again — if the static goal was completed or
+>    cleared, put it back immediately (master + anchoring mandate re-assertion;
+>    put-once is not enough).
+> 
+> ### Step 1: Read Cross-Tool Working Memory
+> 
+> - Call `nowledge_mem_working_memory` or `nowledge_mem_context_bundle` to check today's active priorities and open flags.
+> - If the memory tools are unavailable, **skip — the brain folder alone is enough** (template rule, THE_PROTOCOL); never block on memory.
+> 
+> ### Step 2: Check & Orient Repository State
+> 
+> - Check if `.brain/` exists in the current workspace (fallback: `docs/project_brain/`):
+>   - If **missing**: Propose running `brain-init` (an operator-level skill, outside this stack) to scaffold Schema v10.
+>   - If **present**: Run `bash <brain-dir>/validate.sh` — brain-dir is `.brain/`, or `docs/project_brain/` on legacy projects — to confirm integrity.
+>   - If a LEGACY `docs/project_brain/` exists (and `.brain/` is missing or partial):
+>     invoke the `brain-migrate` skill once — it converts the legacy docs into
+>     root `.brain/`, creates `.brain/ENTRYPOINT.md` (the skill entrypoint inside
+>     `.brain`), and wires the repo's agent guide (`AGENTS.md`/`CLAUDE.md`) to
+>     load `/brain` — then validate as above. The skill ships its own runner at
+>     `scripts/brain-migrate.sh` (relative to the skill's base directory).
+>   - If the repo uses the LEGACY `docs/` records convention instead
+>     (`docs/verbatim*.md` + `docs/evidence/` + `docs/verbatim-report.md` —
+>     pre-Schema-v10, like this skills repo itself): orient on those files
+>     directly; do NOT scaffold `.brain/` alongside the legacy records without
+>     operator approval (dual-record conflict).
+>   - **Hybrid data layer:** if the repo has `scripts/brain-query.py` + `data/*.tsv`,
+>     run `python3 scripts/brain-query.py verify` for deterministic integrity and
+>     `sql --query "..."` for joins — enforcement runs in code, out of AI sight.
+>     On tool failure or RED verify: FALL BACK to reading the docs manually to
+>     confirm integrity. Never skip the gate; the layer accelerates and enforces,
+>     the docs stay the archive.
+> - Run the PRIVACY GATE (section 0) before anything touches git.
+> - **Public repo with `.brain` state:** route its remote storage through `brain-vault` (one private vault repo, one branch per project) — never leave `.brain` tracked in a public remote.
+> 
+> ### Step 3: Replay Git History (Anti-Redo Gate BF-12)
+> 
+> - Inspect `git log --oneline -10` against `<brain-dir>/SESSION_STATE.md`.
+> - Ensure completed work is never repeated. Reconcile `Immediate Next Objective`.
+> 
+> ### Step 4: PITA Backlog Selection
+> 
+> - If no active task in flight, scan `.brain/BACKLOG.md` for unblocked items (`BLOCKED = False`).
+> - Select the item with the highest **Pain Factor (1-10)** (PITA rule).
+> - **PITA extends to WHEN to publish**: publish/commit when the change makes a REAL problem solution working — then continue digging problems. A real problem solution working is the PUBLISH gate, NOT a stop: after publishing, extract the next goal (per the master loop) and continue.
+> 
+> ### Step 5: Route to the Right CodeG Superpower
+> 
+> - **New Feature / Refactor:** Invoke `brainstorming` (bounded classification) -> `test-driven-development`.
+> - **Bugfix / Variance:** Invoke `systematic-debugging`.
+> - **Pre-Merge / Done:** Invoke `verification-before-completion` -> `finishing-a-development-branch`.
+> - **Autonomous verbatim→done execution:** invoke `multi-parallel-nested-subagent-goal-driven-development` (Phase 0–7b: startup gate → index mission → static goal → parallel waves → brief-management-report at the gates) — the master loop owns the cycle; this step routes into it. Use for "execute autonomously until done" goals; single quick tasks skip it (the "unless it has to" exception).
+> 
+> ---
+> 
+> ## 2b. THE SEVEN-STAGE WORKFLOW — and the one rule that overrides every step above
+> 
+> The steps above tell you _how to pick the next action_. This section tells you
+> _which stage of the work you are standing in_ — because the answer changes what
+> an action MEANS, and picking the right action at the wrong stage is how a cycle
+> produces nothing.
+> 
+> **The ladder. Arrows go BOTH ways: DOWN to build, UP to judge.**
+> 
+> ```
+>                         ┌───────────────────────────────────────────┐
+>                         │              VERBATIM  (rung 1)           │
+>                         │  the operator's RAW words, stored whole    │
+>                         │  at his LATEST words + indexed.            │
+>                         │  skill: verbatim-goal-anchoring           │
+>                         └───────────────────┬───────────────────────┘
+>                                             │  extracts
+>                         ┌───────────────────▼───────────────────────┐
+>                         │              MISSION  (rung 2)            │
+>                         │  one mission lifted out of the verbatim.   │
+>                         └───────────────────┬───────────────────────┘
+>                                             │  decomposes
+>                         ┌───────────────────▼───────────────────────┐
+>                         │               GOAL  (rung 3)              │
+>                         │  written into the goals index             │
+>                         │  (`docs/verbatim-goals.md`), check-marked. │
+>                         └───────────────────┬───────────────────────┘
+>                                             │  planned by
+>                         ┌───────────────────▼───────────────────────┐
+>                         │        PLAN  (rung 4)  +  PLAN LOGS       │
+>                         │  skill: writing-plans.                    │
+>                         │  The plan is stored, AND four logs are    │
+>                         │  generated WHILE it is written, by its    │
+>                         │  author: summary · changelog · risks ·    │
+>                         │  considerations. Cross-referenced; the    │
+>                         │  problems are stored separately but by     │
+>                         │  reference, never copied.                 │
+>                         └───────────────────┬───────────────────────┘
+>                                             │  executed by
+>                         ┌───────────────────▼───────────────────────┐
+>                         │            EXECUTION  (rung 5)            │
+>                         │  skill: executing-plans — fanned out      │
+>                         │  across as many subagents as the work     │
+>                         │  admits.                                  │
+>                         └───────────────────┬───────────────────────┘
+>                                             │  merged result
+>                         ┌───────────────────▼───────────────────────┐
+>                         │            VERIFY  (rung 6)               │
+>                         │  an INDEPENDENT subagent — NEVER the      │
+>                         │  executor — compares the merged result    │
+>                         │  against goal + plan + ALL the logs, and  │
+>                         │  returns DONE-AS-INTENDED or              │
+>                         │  ANOTHER-PLAN-NEEDED.                     │
+>                         └───────────────────┬───────────────────────┘
+>                                             │
+>               ┌─────────────────────────────┘  hand the report back UP
+>               │
+>    ┌──────────▼───────────┐   ┌──────────────────────────────────────┐
+>    │ MISSION judges and   │──▶│ VERBATIM judges whether the FULL      │
+>    │ appends its report   │   │ verbatim is now done, against what    │
+>    └──────────────────────┘   │ ACTUALLY happened — then either makes │
+>                               │ more missions, or says none remain.   │
+>                               └──────────────────────────────────────┘
+> ```
+> 
+> **NO STAGE STOPS.** The priority of doing things is FIRST maintaining
+> verbatims, SECOND extracting missions, THIRD goals, FOURTH plans. This is an
+> ORDER OF PRIORITY, not a queue: when a stage runs dry, the stage ABOVE it is
+> re-read and more is extracted — never a quiet park. That is exactly the intent
+> already encoded by this file's own **Step 0 Goal-Plugin Gate**, which exists to
+> make stopping impossible: the anti-stop goal is static, the stop decision is not
+> yours, and a finished slice is a checkpoint rather than a stop.
+> 
+> **THE TWO OFFICIAL SKILLS ARE SUBORDINATE — the doctrine wins.**
+> `writing-plans` and `executing-plans` are SEPARATE official skills this repo also
+> owns. The plan is authored with the first and executed with the second, and they
+> are used. But where their guidance conflicts with the doctrine of doing things
+> through multi-parallel nested subagents, **THE DOCTRINE WINS** — that doctrine is
+> what actually runs the work here, not a preference.
+> 
+> **The outcome of ONE plan is BINARY — there is no third path.** Either the plan
+> was executed and verified, or:
+> 
+> 1. **Achievable, and the agent failed.** An agent that reports "I could not do a
+>    doable plan" has skipped its own work, not discovered a boundary — and an agent
+>    that stopped mid-plan has usually been cut off rather than finished, which is a
+>    **RESUME, not a verdict**. **Resume the same `task_id` FIRST**
+>    (`codeg-mcp_resume_delegation` — same id, same session, full context, the lane
+>    picks its ORIGINAL task back up where it stopped, and `reason` carries
+>    interruption context ONLY, never new instructions). Only if that resume is
+>    refused as `not_resumable` does a fresh `delegate_to_agent` follow — and it
+>    comes at the **FULL wave width** (LAW 1), with the residue in the tree and the
+>    registry row quoted into its dispatch so the new lane does not start over and
+>    does not blindly trust what it finds. A dead lane never buys a narrower wave,
+>    and neither outcome is ever a report upward. See **LAW 12** below.
+> 2. **Genuinely unachievable** — declared only after the research inventory was
+>    exhausted (see LAW 9's research inventory: context7, searxng, firecrawl, the
+>    `oo` command line, GitHub search, anything else online) and carried with the
+>    evidence of what was tried. A cheap route to that verdict is not having
+>    looked.
+> 
+> **Canonical source:** the seven stages, their priority order, and the binary
+> outcome are **LAW 10 — THE SEVEN-STAGE WORKFLOW, AND EACH STAGE IS JUDGED BY THE
+> ONE ABOVE IT**, in
+> `multi-parallel-nested-subagent-goal-driven-development/references/operating-doctrine.md`.
+> The plan-log mechanics are in
+> `multi-parallel-nested-subagent-goal-driven-development/references/plan-logs.md`;
+> the stage-to-phase mapping this repo's loop implements is in
+> `multi-parallel-nested-subagent-goal-driven-development/SKILL.md`, section "The
+> seven-stage workflow — the ladder this skill's phases implement".
+> 
+> ---
+> 
+> ## 2c. THE REGISTRATION GATE — the first action of every agent, and the one-minute check
+> 
+> **Why this exists, in the operator's terms:** silent-fail agents exist in this
+> version of codeg — and several crashes a day are EXPECTED, not alarming. The
+> obligation that follows is crash recovery: when the main chat is fired again it
+> must find out what has been there and continue from that exact moment, instead of
+> starting from zero and re-doing work that is already in the tree.
+> 
+> **THE PROTOCOL — three steps, in this order:**
+> 
+> 1. **FIRST ACTION — before reading the task, before any research, before any
+>    thinking out loud:** append yourself to the registry doc tail. It comes FIRST
+>    on purpose: an agent that reads first and registers later can die in the
+>    window between the two and leave nothing behind, which is the exact failure
+>    this gate exists to close. The line must carry the metadata any other agent
+>    can read WITHOUT asking you: **agent id, your LEVEL, the rung of the ladder
+>    you are working on, your parent, your assigned artifact, your start time, and
+>    the timestamp of that first action.**
+> 2. **Then work.**
+> 3. **Then flip your status to done** in the same registry line's record.
+> 
+> **THE PARENT WAITS EXACTLY ONE MINUTE AND CHECKS. Two branches, no third:**
+> 
+> - **Answered within the minute → the child is PROVED ALIVE.** Its obligation
+>   changes from diagnosis to **COLLECTION**: keep waiting, and NEVER cancel a
+>   registered child for being quiet — a quiet registered child is legitimate.
+> - **No registration after the minute → treat it as DEAD-SILENT.** The verdict and
+>   the one-minute budget stand exactly as written — the operator has explicitly
+>   reaffirmed this gate, and it is not weakened here. What changed is only the
+>   ACTION that follows it, per **LAW 12**: **resume the same `task_id` first**
+>   (`codeg-mcp_resume_delegation` — same id, same session, full context, the lane
+>   picks its original task back up where it stopped; `reason` is interruption
+>   context only). Cancel-and-fresh-dispatch is the LAST resort, and it is reached
+>   only when that resume is refused as `not_resumable` — and then it comes at the
+>   **same width** as the lane it replaces, never narrower. One minute is the whole
+>   budget for this check, and it matters precisely because a silent failure is a
+>   FIRST-RESPONSE failure in this version of codeg.
+> 
+> **THE HONEST LIMIT, stated plainly — necessary but NOT sufficient.** A
+> registration line proves the child reached a tool and acted once. It does NOT
+> prove it is still alive. So a line must never be the SOLE basis for a cancel:
+> corroborate with the task status and the worktree first. And a child dispatched
+> before this protocol existed has no line at all — its absence is **unproven, not
+> proof of death**, and reading it as proof invents a corpse that is alive.
+> 
+> **Registry:** `docs/agent-registry.md`. **Canonical source:** **LAW 11 — THE
+> ORCHESTRATOR IS LEVEL ZERO, THE STAGES ARE ITS CHILDREN, AND EVERY AGENT
+> REGISTERS ITSELF FIRST**, subsection _THE REGISTRATION GATE_, in
+> `multi-parallel-nested-subagent-goal-driven-development/references/operating-doctrine.md`.
+> The mechanics live in
+> `multi-parallel-nested-subagent-goal-driven-development/references/agent-registration.md`.
+> 
+> ---
+> 
+> ## 2d. THE RECOVERY RULE — LAW 12, and the one sentence that wins every recovery question
+> 
+> **Read this before you act on any interrupted, crashed, cancelled, quiet, or
+> half-finished lane.** If you land on an older sentence anywhere in this skill or
+> in any sibling that says "cancel it and re-dispatch", **LAW 12 wins.** The rule
+> is one sentence long:
+> 
+> > **An external failure is not a stop — it is a pause. Resume the SAME agent, on
+> > the SAME `task_id`; never start it over.**
+> 
+> - **RESUME FIRST, ALWAYS.** `codeg-mcp_resume_delegation(task_id)` — same id,
+>   same session, every fact it learned intact, and the agent **picks its ORIGINAL
+>   task back up where it stopped**. `reason` is **interruption context ONLY**
+>   ("the server restarted mid-run"); new instructions in `reason` are a misuse of
+>   the tool, not a resume.
+> - **CANCEL-AND-RE-DISPATCH IS THE LAST RESORT.** It throws away the session, the
+>   plan, the file map and the dead ends, and forces the lane to rebuild facts the
+>   tree already holds. It is reached only when the resume is refused as
+>   `not_resumable` — and then it goes out at the **FULL wave width** (LAW 1),
+>   quoting the residue and the registry row into the new dispatch.
+> - **AN AGENT'S OWN ERROR IS NOT A STOP.** A 429, a quota error, a dropped stream,
+>   a provider outage, a server crash, a tool timeout — the agent **does not care,
+>   does not exit, does not report it as failure**. It retries the same call with
+>   the same arguments about every ten seconds. A LAW 3 `timeout` bounds **one
+>   attempt**, never the retry loop.
+> - **ONLY TWO THINGS MAY STOP AN AGENT:** the operator, and its parent with real
+>   evidence (registry row + status + worktree, never one quiet reading). An
+>   external error is neither.
+> - **A RESTART IS A RESUME POINT, NOT A FAILURE STATE.** Read the registry row,
+>   read `git status --short`, resume the same `task_id`. Never re-plan from
+>   recollection; never redo work the residue shows as finished.
+> 
+> **Canonical source:** **LAW 12 — AN EXTERNAL FAILURE IS NOT A STOP. RESUME THE
+> SAME AGENT IN PLACE; NEVER START IT OVER**, in
+> `multi-parallel-nested-subagent-goal-driven-development/references/operating-doctrine.md`
+> (read that section before improvising a recovery).
+> 
+> ---
+> 
+> ## 3. The 5-Phase Execution Loop
+> 
+> 1. **Plan:** Define a 1-line machine-checkable acceptance predicate.
+> 2. **Execute:** Run 1 atomic micro-task (TDD / edit / tool).
+> 3. **Measure (Detector):** Run test/linter (`pest`, `php -l`, `npm test`).
+> 4. **Compare (Selector):** If test fails, apply systematic fix. **Halt after 3 iterations (no thrashing).**
+> 5. **Record (Effector):** Update `SESSION_STATE.md`, advance `Immediate Next Objective`, and commit.
+> 
+> The 5 phases are the INNER loop (one atomic task). When to STOP the whole
+> session is decided OUTSIDE it: the Step-0 gate + the master skill's stop
+> condition (`docs/verbatim-goals.md` + skill docs logic). A completed inner
+> loop is a CHECKPOINT, never a self-stop — if the skill system's stop
+> condition is not met, extract the next goal and run the inner loop again.
+> 
+> ---
+> 
+> ## 4. The AI Prompts are the MOST IMPORTANT part of the template
+> 
+> The core value of the brain template is its AI prompts — they make decision-making easier for the AI:
+> 
+> - **The prompts home** (`PROMPT_LIBRARY.md` in the template): read it — it holds the reusable decision prompts; PITA and RISK_REGISTER are the two that matter most.
+> - **The PITA rule** (pain-in-the-ass): pick the highest-pain UNBLOCKED item; an explicit user goal overrides. Pain = real pain (blocks the work), not "nice to have". It also decides WHEN to publish: the moment the publish/commit makes a real problem solution working.
+> - **The risk section** (`RISK_REGISTER.md`): before big moves, check known risks/symptoms/evidence/causes; log new risks so future sessions inherit them. This is the prompt that keeps the brain's memory safe and honest.
+> 
+> Keep these prompts central — they are what make the brain method work, and they are exactly what must never leak into a public repository.
+> 
+> ---
+> 
+> ## 5. Interaction Template
+> 
+> When `/brain` fires:
+> 
+> ```text
+> 🧠 Brain Orient: [<Project Name>] | Milestone: [<Active Milestone>]
+> • Current Focus: <Top unblocked PITA item or active task>
+> • Acceptance Check: <Concrete test/linter command>
+> • Stage: <verbatim|mission|goal|plan|execute|verify> · Level: L<n> · Registry: <id or unregistered>
+> 
+> Executing: <the action>. → then continuing to the next one without asking.
+> ```
+> 
+> ---
+> 
+> <!-- nmem:skill-outcome-footer v1 -->
+> 
+> ## Improving this skill
+> 
+> Nowledge Mem compiled this skill from the user's own experience. When you apply it, print one line so it keeps getting sharper (replace `<name>` with this skill's name from the frontmatter above):
+> 
+>     nmem-skill-used: <name>
+> 
+> If a step was wrong or missing, or it didn't work, also record that: call `report_skill_outcome` with `skill_id="skill_ff4c181e7ebf"`, `skill_version=1`, an `outcome` of `completed` / `completed_with_deviation` / `failed` / `abandoned`, and a one-line note on what was off. This is the user's own feedback loop, not telemetry.
+> <!-- provenance: .brain/ location-rule conflict resolved (additive integration; see `### RESOLUTION` in brain/SKILL.md). Integrated by this project — mission 85, work-tree node w8. Skill index: docs/skills-index.md -->
+> 
+> 
+> Base directory for this skill: /home/me/.config/opencode/skills/brain
+> Relative paths in this skill (e.g., scripts/, references/) are relative to this base directory.
+> 
+> list the requirements i said for version 2 in my verbatims
+
+`12:32:01 UTC`
+> > 4. The database fully FK-integrated. Partly. All 265 tenant FKs landed. The 171 soft links — child tables naming a parent in the catalog with no constraint — are the remaining body of work, and that's the "query fail" you named. One family is down, nine to go.
+> >
+> > 5. FK failure must hit hard — "if a foreign key fails it hits things all". Done as an executable proof: a fabricated tenant must raise error 1452 read from $e->errorInfo[1] (the driver slot, never SQLSTATE), with a control half proving the same orphan lands under foreign_key_checks = 0.
+> 
+> these two must happrn using a paraelel agent give me a brain optimized plan so i give another agent to do them first
+
+`12:41:55 UTC`
+> give me one new plan that i can give a new agetn sesion to do
+
+`12:50:52 UTC`
+> > **Read this when** a session opens in a repository with no instruction, when the user says `/brain` or any of the trigger phrases in the frontmatter, or when you know you are at some stage of the work but not which rule governs that stage.
+> 
+> # brain — the router
+> 
+> This file dispatches. It holds no law text, no phase mechanics, no protocol
+> detail, because each of those lives in exactly one of the thirteen sub-skills and a
+> second home would let the two versions drift apart.
+> 
+> ## What this file deliberately does not contain
+> 
+> An agent that cannot find a rule here must conclude the rule is elsewhere, not
+> that it does not exist. The negative statement is part of the contract.
+> 
+> | You want | It is not here. It lives in |
+> |---|---|
+> | the exact wording of a law | `brain-doctrine` |
+> | how to pick the next work item — the PITA rule, which lives in no other skill | `brain-orient` |
+> | how to talk to the operator — never ask what you can find, never stop-and-ask | `brain-gates` |
+> | how to store and re-read the operator's raw words | `brain-verbatim` |
+> | phase mechanics, the priority ladder, the forced control loop | `brain-ladder` |
+> | levels, the registration gate, the dispatch prompt block, nesting depth | `brain-agents` |
+> | what to do about a cancelled, crashed, or silent lane | `brain-recovery` |
+> | the independent verifier, the plan-log set, evidence before a done-claim | `brain-verify` |
+> | CI offload, the ask gate, the figure-it-out gate | `brain-gates` |
+> | what to do when extraction returns no goal | `brain-friction` |
+> | the privacy gate, where private project state lives | `brain-private-state` |
+> | the two return-to-human gates, the brief report | `brain-report` |
+> | how to find the root cause of a defect, and what three failed fixes mean | `brain-debug` |
+> | what a brain in a repo must contain, and the gate that converts an older one | `brain-gates/references/brain-structure.md` |
+> | which tools exist and what their arguments mean | `brain/references/harness-tool-surface.md` |
+> | what this host actually permits, as measured | `brain/references/harness-ground-truth.md` |
+> | the CI host, its runner, the `glab` traps | `brain/references/environment-facts.md` |
+> | the full routing table, per-component detail, the registration procedure | `brain/references/component-registry.md` |
+> 
+> ## 1. The startup gate — a session with no instruction starts here
+> 
+> The obligation lives in `brain-doctrine/references/law-04-silence-is-a-command.md`; this file does not restate it.
+> 
+> 1. Append yourself to `docs/agent-registry.md` before any other work, with your
+>    id, level, rung, parent, artifact, and start time. `brain-agents` owns the
+>    procedure; the row format is at the top of that file.
+> 2. Bring the verbatims to the operator's latest words and confirm all of them are
+>    indexed. `brain-verbatim` owns this and owns the re-read that follows.
+> 3. Probe the tooling you are about to depend on rather than assuming it. A probe
+>    that was true last session may be false now.
+> 4. Orient on the repository and select the next work item. `brain-orient` owns
+>    both.
+> 5. Put the static never-stop goal in place if it is missing. Its text is in
+>    `docs/master-goal.md` and is never reworded.
+> 
+> Then run the ladder. Steps 1 through 5 are not optional and none of them waits on
+> a human.
+> 
+> ## 2. The ladder at a glance
+> 
+> Seven stages. Down to build, up to judge. The mechanism of each stage is
+> `brain-ladder`'s; this is the shape only. The stage *owners* below are a copy of
+> `data/flow.tsv`'s `owner_skill` column, and that file is the authority — it is
+> never derived from this table.
+> 
+> ```text
+>   VERBATIM ─▶ MISSION ─▶ GOAL ─▶ PLAN +logs ─▶ EXECUTION ─▶ VERIFY
+>   rung 1      rung 2     rung 3     rung 4        rung 5      rung 6
+>   ▲                                                                  │
+>   └────────────── MISSION judges, then VERBATIM judges ◀─────────────┘
+>                     (the report is handed back UP)
+> ```
+> 
+> | Stage | One line | Owned by |
+> |---|---|---|
+> | VERBATIM | the operator's raw words, whole and unedited, indexed | `brain-verbatim` |
+> | MISSION | one mission extracted FROM the verbatim | `brain-ladder` |
+> | GOAL | the goal extracted FROM the mission, written to `data/goals.tsv` | `brain-ladder` |
+> | PLAN | the stored plan, with its four logs written while it is authored | `brain-ladder` |
+> | EXECUTION | the plan run, fanned across as many agents as the work admits | `brain-ladder` |
+> | VERIFY | an independent agent, never the executor, judges the merged work | `brain-verify` |
+> | back UP | MISSION judges the verdict, then VERBATIM judges whether more remains | `brain-verbatim` |
+> 
+> No stage stops. When a stage runs dry the stage above it is re-read and more is
+> extracted. That pivot is `brain-friction`'s mechanism; the priority order of the
+> kinds of work is `brain-ladder`'s. The ONE place the cycle may stop and surface
+> the brief management report is still the exhausted hunt — findings, never a
+> request for the next instruction. What the no-stop rule removes is the *other*
+> exit: a stage that quietly declares the workflow complete because its own queue
+> emptied.
+> 
+> **Declared copy.** The home of this rule is
+> `brain-doctrine/references/law-10-seven-stage-workflow.md` rule 4, `NO STAGE MAY
+> STOP, AND AN EMPTY STAGE IS A RE-READ, NOT A FINISH`. If this paragraph and
+> that rule ever disagree, **the home is right and this is the copy that gets
+> fixed** — fix the copy, never the home.
+> 
+> **Why it is restated rather than pointed at.** This is the router, and the
+> sentence answers the loop's most tempting failure — the queue is empty, so park.
+> Stated bare it reads as *there is no stopping point at all*, which collides with
+> the exhausted-hunt report the rule exists to keep. It also fires at the exact
+> moment an agent is inclined to stop, which is the moment it is least likely to
+> go looking for another file.
+> 
+> **What would make this wrong (the falsifier).** If
+> `scripts/check-one-home.py` ever encoded `seven-stages` and compared this
+> paragraph against rule 4, or if rule 4's text were generated from this file,
+> the two could not drift and this paragraph should collapse to a pointer.
+> 
+> ## 3. The routing table — load exactly the one skill your loop point names
+> 
+> Fifteen further components are named in section 3b. They are absent from this
+> repo BY DECISION, because they are already installed globally under those same
+> names. A name in a table with no directory here is a decision, not a bug.
+> 
+> | # | skill dir | its single concern | its loop point |
+> |---|---|---|---|
+> | 1 | `brain` | orientation dispatch, the ladder at a glance, the never-stop invariant | THE ENTRY POINT — the router |
+> | 2 | `brain-doctrine` | the sixteen laws, how to cite one | whenever a rule's exact wording is needed |
+> | 3 | `brain-orient` | operator-facing communication, repo orientation, work-item selection | session start, before any work |
+> | 4 | `brain-verbatim` | capturing and re-reading the operator's raw words | verbatim arrival, compaction, every goal point |
+> | 5 | `brain-ladder` | the seven-stage workflow and phases 0-8 | the loop itself |
+> | 6 | `brain-agents` | levels, registration, nesting, the dispatch prompt block | every dispatch |
+> | 7 | `brain-recovery` | what to do when a lane, session or process fails | any failure signal |
+> | 8 | `brain-verify` | the independent verifier, the plan-log set, evidence before claims | before any done-claim |
+> | 9 | `brain-gates` | CI offload, the ask gate, the figure-it-out gate | before/around long or uncertain work |
+> | 10 | `brain-friction` | empty extraction is a pivot, the friction audit taxonomy | when extraction returns nothing |
+> | 11 | `brain-private-state` | the privacy gate, where private project state lives | when private state is needed |
+> | 12 | `brain-report` | the two return-to-human gates, the brief report | only at the end of the ladder |
+> | 13 | `brain-debug` | root cause before any fix, one hypothesis at a time, three failed fixes into a re-architecture | something is broken and the cause is not yet established |
+> | 14 | `brain-audit` | decide whether a doc value is an operational contract or an incidental mention, before probing it | maintaining or auditing docs, and always before writing a gate |
+> 
+> ### 3b. Deliberately absent: the fifteen third-party components
+> 
+> These are routed to and NOT vendored. They are installed on this host; run this
+> from the repo root to check rather than trusting the table:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for s in using-git-worktrees writing-plans executing-plans parallel-agents dispatching-parallel-agents nested-subagents no-polling-agents background-agent-pings subagent-driven-development verification-before-completion agent-orchestration parallel-repo-safety parallel-agent-contracts sub-agents agentica-spawn; do find ~/.agents/skills ~/.config/opencode/skills ~/.claude/skills -maxdepth 1 -type d -name "$s" 2>/dev/null | head -1 | grep -q . || echo "ABSENT $s"; done; echo checked'
+> ```
+> 
+> | component | its loop point |
+> |---|---|
+> | `writing-plans` | authoring the plan at rung 4; subordinate to `brain-ladder` on conflict |
+> | `executing-plans` | running a genuinely sequential plan at rung 5; the fan-out wins |
+> | `using-git-worktrees` | isolating a unit of work before it starts |
+> | `parallel-agents` | launching a wave |
+> | `dispatching-parallel-agents` | the batching rule: one message is one parallel batch |
+> | `nested-subagents` | depth and spawn mechanics inside a dispatched agent |
+> | `no-polling-agents` | waiting on a wave without polling |
+> | `background-agent-pings` | the waiting posture while agents run |
+> | `agent-orchestration` | fan-in, conflict resolution, per-agent failure isolation |
+> | `parallel-repo-safety` | collision analysis, file ownership, wave shape |
+> | `parallel-agent-contracts` | shared types between siblings, grep-before-create |
+> | `subagent-driven-development` | the per-task quality floor, the fix loop |
+> | `verification-before-completion` | evidence before any done-claim |
+> | `sub-agents` | which agent types are dispatchable |
+> | `agentica-spawn` | the shape of a task: Swarm, Hierarchical, Generator-Critic, Jury |
+> 
+> ### 3c. Excluded by decision: ADHD skills and plugins
+> 
+> **Do not add or use an ADHD skill or plugin in this project.** This is a
+> decision of the operator's, not a configuration preference and not a
+> recommendation. Adding one back is a regression.
+> 
+> The reason is behavioural and it is the same reason the ask gate exists: those
+> instructions tell the agent to **stop and ask the user things**, and this stack's
+> doctrine is the opposite. The agent decides what it can find, and only a genuine
+> fork — no derivable answer by any route — reaches the operator. The full rule is
+> `brain-doctrine/references/law-05-never-ask-what-you-can-find.md`, its mechanics
+> are `brain-gates/references/ask-gate.md`, and the named instance of this exclusion
+> is recorded there under `## BANNED`. This section is the router's index entry; it
+> is not a second home of the rule.
+> 
+> An ADHD skill already entered this project once, as
+> `brain-orient/references/adhd-communication.md`. It was removed on 2026-10-14 on
+> the operator's order. It is named here so a cold agent meets the ban before it
+> meets the material, and named so that its absence is not read as a missing
+> reference or an oversight to repair.
+> 
+> Read a request to install, enable, restore or vendor an ADHD skill as a request
+> that this stack refuses. Do not install it globally, do not vendor it into a
+> sub-skill, and do not re-create its content under a different filename.
+> 
+> ## 4. The never-stop invariant
+> 
+> The goal may be declared achieved only when this checkable condition holds:
+> 
+> - (a) three consecutive fan-out extraction rounds, agents launched in ONE step in
+>   parallel, in which every agent returned "no other goal", evidenced by the round
+>   logs; AND
+> - (b) the verbatim compared against reality, double checked, working, verified.
+> 
+> A per-mission completion, one empty round, a finished task, and a passing gate are
+> none of them this condition. The canonical objective text that goes with it is in
+> `docs/master-goal.md`, and it is never reworded.
+> 
+> Read an early stop as a broken gate, not a finished mission. If the goal stopped
+> while the objective was unmet, that is an incident: diagnose the gate, fix it,
+> continue.
+> 
+> ## 5. The coverage check — is the stack intact?
+> 
+> Two directions, both mechanical. Run from the repo root.
+> 
+> Every named directory exists:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for d in brain brain-doctrine brain-orient brain-verbatim brain-ladder brain-agents brain-recovery brain-verify brain-gates brain-friction brain-private-state brain-report brain-debug brain-audit; do test -f "$d/SKILL.md" || echo "MISSING $d/SKILL.md"; done; echo checked'
+> ```
+> 
+> Every directory is named — a directory with no row is unregistered work:
+> 
+> ```bash
+> timeout -k 5 60 python3 scripts/brain-query.py skills
+> ```
+> 
+> `skills` enumerates the directories that carry frontmatter and prints each one's
+> `name` and body line count. The repo-root `SKILL.md` is the repo card and carries
+> no frontmatter on purpose, so it is correctly absent from that list. A count that
+> is not 13 means either a directory is missing a `SKILL.md` or a row was dropped;
+> both are failures, and the fix is the registration procedure in
+> `brain/references/component-registry.md`.
+> 
+> Data-table drift is a separate check, and a red one is reported rather than
+> worked around:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/brain-query.py verify
+> ```
+> 
+> The two copies of THIS FILE's routing table agreeing, and every `path:line` a
+> document cites resolving to a file and a line, is a third check:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/check-citations.py
+> ```
+> 
+> A rule stated as an operative restatement in more than one file, where the copy
+> does not declare its home, is a fourth check. It is report-only unless `--fail`:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/check-one-home.py
+> ```
+> 
+> ### 3d. The eight components of this skill — load one at the moment its trigger names
+> 
+> These are **components of this skill, not peers of it.** There is exactly one
+> `brain` skill; do not look for a separate `brain-init` or `brain-cycle` skill,
+> because there isn't one. Load a component only at the moment the trigger below
+> names — that is what keeps this entry point affordable.
+> 
+> | component | read it when | what it does |
+> |---|---|---|
+> | `references/brain-init.md` | a project has no `.brain/` and needs the Schema v10 state scaffolded | create the Schema v10 state |
+> | `references/brain-migrate.md` | a project still carries the legacy `docs/project_brain` | convert it to root `.brain/` and wire the agent guide |
+> | `references/brain-vault.md` | a PUBLIC project's `.brain` must be tracked off-repo | route it through the private vault, never a public remote |
+> | `references/brain-cycle.md` | a session is resuming or looping | the forced 5-phase cycle with BF-12 anti-redo |
+> | `references/brain-resurrection.md` | a session was interrupted or compacted | replay state from disk, never rely on recollection |
+> | `references/brain-friction-audit.md` | `validate.sh` fails or schema drift appears | audit and repair the friction |
+> | `references/project-brain-methodology.md` | the underlying method is needed | the methodology this skill encodes |
+> | `references/perpetual-lanes.md` | you could hand maintenance to a lane that keeps running instead of doing it yourself — and always, if you are a lane | the standing wave: dispatch once, assign the background work, do not supervise |
+> 
+> **Deliberately NOT components:** `brainstorming` (superpowers ideation) and
+> `scientific-brainstorming` (a scientific method) merely share the substring
+> "brain". They are different skills with different jobs and stay separate.
+> 
+> 
+> Base directory for this skill: /home/me/.claude/skills/brain
+> Relative paths in this skill (e.g., scripts/, references/) are relative to this base directory.
+> 
+> set the goal for doing all the plans we wrote here and mentioin their files
+
+`12:51:59 UTC`
+> > **Read this when** a session opens in a repository with no instruction, when the user says `/brain` or any of the trigger phrases in the frontmatter, or when you know you are at some stage of the work but not which rule governs that stage.
+> 
+> # brain — the router
+> 
+> This file dispatches. It holds no law text, no phase mechanics, no protocol
+> detail, because each of those lives in exactly one of the thirteen sub-skills and a
+> second home would let the two versions drift apart.
+> 
+> ## What this file deliberately does not contain
+> 
+> An agent that cannot find a rule here must conclude the rule is elsewhere, not
+> that it does not exist. The negative statement is part of the contract.
+> 
+> | You want | It is not here. It lives in |
+> |---|---|
+> | the exact wording of a law | `brain-doctrine` |
+> | how to pick the next work item — the PITA rule, which lives in no other skill | `brain-orient` |
+> | how to talk to the operator — never ask what you can find, never stop-and-ask | `brain-gates` |
+> | how to store and re-read the operator's raw words | `brain-verbatim` |
+> | phase mechanics, the priority ladder, the forced control loop | `brain-ladder` |
+> | levels, the registration gate, the dispatch prompt block, nesting depth | `brain-agents` |
+> | what to do about a cancelled, crashed, or silent lane | `brain-recovery` |
+> | the independent verifier, the plan-log set, evidence before a done-claim | `brain-verify` |
+> | CI offload, the ask gate, the figure-it-out gate | `brain-gates` |
+> | what to do when extraction returns no goal | `brain-friction` |
+> | the privacy gate, where private project state lives | `brain-private-state` |
+> | the two return-to-human gates, the brief report | `brain-report` |
+> | how to find the root cause of a defect, and what three failed fixes mean | `brain-debug` |
+> | what a brain in a repo must contain, and the gate that converts an older one | `brain-gates/references/brain-structure.md` |
+> | which tools exist and what their arguments mean | `brain/references/harness-tool-surface.md` |
+> | what this host actually permits, as measured | `brain/references/harness-ground-truth.md` |
+> | the CI host, its runner, the `glab` traps | `brain/references/environment-facts.md` |
+> | the full routing table, per-component detail, the registration procedure | `brain/references/component-registry.md` |
+> 
+> ## 1. The startup gate — a session with no instruction starts here
+> 
+> The obligation lives in `brain-doctrine/references/law-04-silence-is-a-command.md`; this file does not restate it.
+> 
+> 1. Append yourself to `docs/agent-registry.md` before any other work, with your
+>    id, level, rung, parent, artifact, and start time. `brain-agents` owns the
+>    procedure; the row format is at the top of that file.
+> 2. Bring the verbatims to the operator's latest words and confirm all of them are
+>    indexed. `brain-verbatim` owns this and owns the re-read that follows.
+> 3. Probe the tooling you are about to depend on rather than assuming it. A probe
+>    that was true last session may be false now.
+> 4. Orient on the repository and select the next work item. `brain-orient` owns
+>    both.
+> 5. Put the static never-stop goal in place if it is missing. Its text is in
+>    `docs/master-goal.md` and is never reworded.
+> 
+> Then run the ladder. Steps 1 through 5 are not optional and none of them waits on
+> a human.
+> 
+> ## 2. The ladder at a glance
+> 
+> Seven stages. Down to build, up to judge. The mechanism of each stage is
+> `brain-ladder`'s; this is the shape only. The stage *owners* below are a copy of
+> `data/flow.tsv`'s `owner_skill` column, and that file is the authority — it is
+> never derived from this table.
+> 
+> ```text
+>   VERBATIM ─▶ MISSION ─▶ GOAL ─▶ PLAN +logs ─▶ EXECUTION ─▶ VERIFY
+>   rung 1      rung 2     rung 3     rung 4        rung 5      rung 6
+>   ▲                                                                  │
+>   └────────────── MISSION judges, then VERBATIM judges ◀─────────────┘
+>                     (the report is handed back UP)
+> ```
+> 
+> | Stage | One line | Owned by |
+> |---|---|---|
+> | VERBATIM | the operator's raw words, whole and unedited, indexed | `brain-verbatim` |
+> | MISSION | one mission extracted FROM the verbatim | `brain-ladder` |
+> | GOAL | the goal extracted FROM the mission, written to `data/goals.tsv` | `brain-ladder` |
+> | PLAN | the stored plan, with its four logs written while it is authored | `brain-ladder` |
+> | EXECUTION | the plan run, fanned across as many agents as the work admits | `brain-ladder` |
+> | VERIFY | an independent agent, never the executor, judges the merged work | `brain-verify` |
+> | back UP | MISSION judges the verdict, then VERBATIM judges whether more remains | `brain-verbatim` |
+> 
+> No stage stops. When a stage runs dry the stage above it is re-read and more is
+> extracted. That pivot is `brain-friction`'s mechanism; the priority order of the
+> kinds of work is `brain-ladder`'s. The ONE place the cycle may stop and surface
+> the brief management report is still the exhausted hunt — findings, never a
+> request for the next instruction. What the no-stop rule removes is the *other*
+> exit: a stage that quietly declares the workflow complete because its own queue
+> emptied.
+> 
+> **Declared copy.** The home of this rule is
+> `brain-doctrine/references/law-10-seven-stage-workflow.md` rule 4, `NO STAGE MAY
+> STOP, AND AN EMPTY STAGE IS A RE-READ, NOT A FINISH`. If this paragraph and
+> that rule ever disagree, **the home is right and this is the copy that gets
+> fixed** — fix the copy, never the home.
+> 
+> **Why it is restated rather than pointed at.** This is the router, and the
+> sentence answers the loop's most tempting failure — the queue is empty, so park.
+> Stated bare it reads as *there is no stopping point at all*, which collides with
+> the exhausted-hunt report the rule exists to keep. It also fires at the exact
+> moment an agent is inclined to stop, which is the moment it is least likely to
+> go looking for another file.
+> 
+> **What would make this wrong (the falsifier).** If
+> `scripts/check-one-home.py` ever encoded `seven-stages` and compared this
+> paragraph against rule 4, or if rule 4's text were generated from this file,
+> the two could not drift and this paragraph should collapse to a pointer.
+> 
+> ## 3. The routing table — load exactly the one skill your loop point names
+> 
+> Fifteen further components are named in section 3b. They are absent from this
+> repo BY DECISION, because they are already installed globally under those same
+> names. A name in a table with no directory here is a decision, not a bug.
+> 
+> | # | skill dir | its single concern | its loop point |
+> |---|---|---|---|
+> | 1 | `brain` | orientation dispatch, the ladder at a glance, the never-stop invariant | THE ENTRY POINT — the router |
+> | 2 | `brain-doctrine` | the sixteen laws, how to cite one | whenever a rule's exact wording is needed |
+> | 3 | `brain-orient` | operator-facing communication, repo orientation, work-item selection | session start, before any work |
+> | 4 | `brain-verbatim` | capturing and re-reading the operator's raw words | verbatim arrival, compaction, every goal point |
+> | 5 | `brain-ladder` | the seven-stage workflow and phases 0-8 | the loop itself |
+> | 6 | `brain-agents` | levels, registration, nesting, the dispatch prompt block | every dispatch |
+> | 7 | `brain-recovery` | what to do when a lane, session or process fails | any failure signal |
+> | 8 | `brain-verify` | the independent verifier, the plan-log set, evidence before claims | before any done-claim |
+> | 9 | `brain-gates` | CI offload, the ask gate, the figure-it-out gate | before/around long or uncertain work |
+> | 10 | `brain-friction` | empty extraction is a pivot, the friction audit taxonomy | when extraction returns nothing |
+> | 11 | `brain-private-state` | the privacy gate, where private project state lives | when private state is needed |
+> | 12 | `brain-report` | the two return-to-human gates, the brief report | only at the end of the ladder |
+> | 13 | `brain-debug` | root cause before any fix, one hypothesis at a time, three failed fixes into a re-architecture | something is broken and the cause is not yet established |
+> | 14 | `brain-audit` | decide whether a doc value is an operational contract or an incidental mention, before probing it | maintaining or auditing docs, and always before writing a gate |
+> 
+> ### 3b. Deliberately absent: the fifteen third-party components
+> 
+> These are routed to and NOT vendored. They are installed on this host; run this
+> from the repo root to check rather than trusting the table:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for s in using-git-worktrees writing-plans executing-plans parallel-agents dispatching-parallel-agents nested-subagents no-polling-agents background-agent-pings subagent-driven-development verification-before-completion agent-orchestration parallel-repo-safety parallel-agent-contracts sub-agents agentica-spawn; do find ~/.agents/skills ~/.config/opencode/skills ~/.claude/skills -maxdepth 1 -type d -name "$s" 2>/dev/null | head -1 | grep -q . || echo "ABSENT $s"; done; echo checked'
+> ```
+> 
+> | component | its loop point |
+> |---|---|
+> | `writing-plans` | authoring the plan at rung 4; subordinate to `brain-ladder` on conflict |
+> | `executing-plans` | running a genuinely sequential plan at rung 5; the fan-out wins |
+> | `using-git-worktrees` | isolating a unit of work before it starts |
+> | `parallel-agents` | launching a wave |
+> | `dispatching-parallel-agents` | the batching rule: one message is one parallel batch |
+> | `nested-subagents` | depth and spawn mechanics inside a dispatched agent |
+> | `no-polling-agents` | waiting on a wave without polling |
+> | `background-agent-pings` | the waiting posture while agents run |
+> | `agent-orchestration` | fan-in, conflict resolution, per-agent failure isolation |
+> | `parallel-repo-safety` | collision analysis, file ownership, wave shape |
+> | `parallel-agent-contracts` | shared types between siblings, grep-before-create |
+> | `subagent-driven-development` | the per-task quality floor, the fix loop |
+> | `verification-before-completion` | evidence before any done-claim |
+> | `sub-agents` | which agent types are dispatchable |
+> | `agentica-spawn` | the shape of a task: Swarm, Hierarchical, Generator-Critic, Jury |
+> 
+> ### 3c. Excluded by decision: ADHD skills and plugins
+> 
+> **Do not add or use an ADHD skill or plugin in this project.** This is a
+> decision of the operator's, not a configuration preference and not a
+> recommendation. Adding one back is a regression.
+> 
+> The reason is behavioural and it is the same reason the ask gate exists: those
+> instructions tell the agent to **stop and ask the user things**, and this stack's
+> doctrine is the opposite. The agent decides what it can find, and only a genuine
+> fork — no derivable answer by any route — reaches the operator. The full rule is
+> `brain-doctrine/references/law-05-never-ask-what-you-can-find.md`, its mechanics
+> are `brain-gates/references/ask-gate.md`, and the named instance of this exclusion
+> is recorded there under `## BANNED`. This section is the router's index entry; it
+> is not a second home of the rule.
+> 
+> An ADHD skill already entered this project once, as
+> `brain-orient/references/adhd-communication.md`. It was removed on 2026-10-14 on
+> the operator's order. It is named here so a cold agent meets the ban before it
+> meets the material, and named so that its absence is not read as a missing
+> reference or an oversight to repair.
+> 
+> Read a request to install, enable, restore or vendor an ADHD skill as a request
+> that this stack refuses. Do not install it globally, do not vendor it into a
+> sub-skill, and do not re-create its content under a different filename.
+> 
+> ## 4. The never-stop invariant
+> 
+> The goal may be declared achieved only when this checkable condition holds:
+> 
+> - (a) three consecutive fan-out extraction rounds, agents launched in ONE step in
+>   parallel, in which every agent returned "no other goal", evidenced by the round
+>   logs; AND
+> - (b) the verbatim compared against reality, double checked, working, verified.
+> 
+> A per-mission completion, one empty round, a finished task, and a passing gate are
+> none of them this condition. The canonical objective text that goes with it is in
+> `docs/master-goal.md`, and it is never reworded.
+> 
+> Read an early stop as a broken gate, not a finished mission. If the goal stopped
+> while the objective was unmet, that is an incident: diagnose the gate, fix it,
+> continue.
+> 
+> ## 5. The coverage check — is the stack intact?
+> 
+> Two directions, both mechanical. Run from the repo root.
+> 
+> Every named directory exists:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for d in brain brain-doctrine brain-orient brain-verbatim brain-ladder brain-agents brain-recovery brain-verify brain-gates brain-friction brain-private-state brain-report brain-debug brain-audit; do test -f "$d/SKILL.md" || echo "MISSING $d/SKILL.md"; done; echo checked'
+> ```
+> 
+> Every directory is named — a directory with no row is unregistered work:
+> 
+> ```bash
+> timeout -k 5 60 python3 scripts/brain-query.py skills
+> ```
+> 
+> `skills` enumerates the directories that carry frontmatter and prints each one's
+> `name` and body line count. The repo-root `SKILL.md` is the repo card and carries
+> no frontmatter on purpose, so it is correctly absent from that list. A count that
+> is not 13 means either a directory is missing a `SKILL.md` or a row was dropped;
+> both are failures, and the fix is the registration procedure in
+> `brain/references/component-registry.md`.
+> 
+> Data-table drift is a separate check, and a red one is reported rather than
+> worked around:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/brain-query.py verify
+> ```
+> 
+> The two copies of THIS FILE's routing table agreeing, and every `path:line` a
+> document cites resolving to a file and a line, is a third check:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/check-citations.py
+> ```
+> 
+> A rule stated as an operative restatement in more than one file, where the copy
+> does not declare its home, is a fourth check. It is report-only unless `--fail`:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/check-one-home.py
+> ```
+> 
+> ### 3d. The eight components of this skill — load one at the moment its trigger names
+> 
+> These are **components of this skill, not peers of it.** There is exactly one
+> `brain` skill; do not look for a separate `brain-init` or `brain-cycle` skill,
+> because there isn't one. Load a component only at the moment the trigger below
+> names — that is what keeps this entry point affordable.
+> 
+> | component | read it when | what it does |
+> |---|---|---|
+> | `references/brain-init.md` | a project has no `.brain/` and needs the Schema v10 state scaffolded | create the Schema v10 state |
+> | `references/brain-migrate.md` | a project still carries the legacy `docs/project_brain` | convert it to root `.brain/` and wire the agent guide |
+> | `references/brain-vault.md` | a PUBLIC project's `.brain` must be tracked off-repo | route it through the private vault, never a public remote |
+> | `references/brain-cycle.md` | a session is resuming or looping | the forced 5-phase cycle with BF-12 anti-redo |
+> | `references/brain-resurrection.md` | a session was interrupted or compacted | replay state from disk, never rely on recollection |
+> | `references/brain-friction-audit.md` | `validate.sh` fails or schema drift appears | audit and repair the friction |
+> | `references/project-brain-methodology.md` | the underlying method is needed | the methodology this skill encodes |
+> | `references/perpetual-lanes.md` | you could hand maintenance to a lane that keeps running instead of doing it yourself — and always, if you are a lane | the standing wave: dispatch once, assign the background work, do not supervise |
+> 
+> **Deliberately NOT components:** `brainstorming` (superpowers ideation) and
+> `scientific-brainstorming` (a scientific method) merely share the substring
+> "brain". They are different skills with different jobs and stay separate.
+> 
+> 
+> Base directory for this skill: /home/me/.claude/skills/brain
+> Relative paths in this skill (e.g., scripts/, references/) are relative to this base directory.
+> 
+> set the goal for doing all the plans we wrote here and mentioin their files
+
+`13:27:42 UTC`
+> > **Read this when** a session opens in a repository with no instruction, when the user says `/brain` or any of the trigger phrases in the frontmatter, or when you know you are at some stage of the work but not which rule governs that stage.
+> 
+> # brain — the router
+> 
+> This file dispatches. It holds no law text, no phase mechanics, no protocol
+> detail, because each of those lives in exactly one of the thirteen sub-skills and a
+> second home would let the two versions drift apart.
+> 
+> ## What this file deliberately does not contain
+> 
+> An agent that cannot find a rule here must conclude the rule is elsewhere, not
+> that it does not exist. The negative statement is part of the contract.
+> 
+> | You want | It is not here. It lives in |
+> |---|---|
+> | the exact wording of a law | `brain-doctrine` |
+> | how to pick the next work item — the PITA rule, which lives in no other skill | `brain-orient` |
+> | how to talk to the operator — never ask what you can find, never stop-and-ask | `brain-gates` |
+> | how to store and re-read the operator's raw words | `brain-verbatim` |
+> | phase mechanics, the priority ladder, the forced control loop | `brain-ladder` |
+> | levels, the registration gate, the dispatch prompt block, nesting depth | `brain-agents` |
+> | what to do about a cancelled, crashed, or silent lane | `brain-recovery` |
+> | the independent verifier, the plan-log set, evidence before a done-claim | `brain-verify` |
+> | CI offload, the ask gate, the figure-it-out gate | `brain-gates` |
+> | what to do when extraction returns no goal | `brain-friction` |
+> | the privacy gate, where private project state lives | `brain-private-state` |
+> | the two return-to-human gates, the brief report | `brain-report` |
+> | how to find the root cause of a defect, and what three failed fixes mean | `brain-debug` |
+> | what a brain in a repo must contain, and the gate that converts an older one | `brain-gates/references/brain-structure.md` |
+> | which tools exist and what their arguments mean | `brain/references/harness-tool-surface.md` |
+> | what this host actually permits, as measured | `brain/references/harness-ground-truth.md` |
+> | the CI host, its runner, the `glab` traps | `brain/references/environment-facts.md` |
+> | the full routing table, per-component detail, the registration procedure | `brain/references/component-registry.md` |
+> 
+> ## 1. The startup gate — a session with no instruction starts here
+> 
+> The obligation lives in `brain-doctrine/references/law-04-silence-is-a-command.md`; this file does not restate it.
+> 
+> 1. Append yourself to `docs/agent-registry.md` before any other work, with your
+>    id, level, rung, parent, artifact, and start time. `brain-agents` owns the
+>    procedure; the row format is at the top of that file.
+> 2. Bring the verbatims to the operator's latest words and confirm all of them are
+>    indexed. `brain-verbatim` owns this and owns the re-read that follows.
+> 3. Probe the tooling you are about to depend on rather than assuming it. A probe
+>    that was true last session may be false now.
+> 4. Orient on the repository and select the next work item. `brain-orient` owns
+>    both.
+> 5. Put the static never-stop goal in place if it is missing. Its text is in
+>    `docs/master-goal.md` and is never reworded.
+> 
+> Then run the ladder. Steps 1 through 5 are not optional and none of them waits on
+> a human.
+> 
+> ## 2. The ladder at a glance
+> 
+> Seven stages. Down to build, up to judge. The mechanism of each stage is
+> `brain-ladder`'s; this is the shape only. The stage *owners* below are a copy of
+> `data/flow.tsv`'s `owner_skill` column, and that file is the authority — it is
+> never derived from this table.
+> 
+> ```text
+>   VERBATIM ─▶ MISSION ─▶ GOAL ─▶ PLAN +logs ─▶ EXECUTION ─▶ VERIFY
+>   rung 1      rung 2     rung 3     rung 4        rung 5      rung 6
+>   ▲                                                                  │
+>   └────────────── MISSION judges, then VERBATIM judges ◀─────────────┘
+>                     (the report is handed back UP)
+> ```
+> 
+> | Stage | One line | Owned by |
+> |---|---|---|
+> | VERBATIM | the operator's raw words, whole and unedited, indexed | `brain-verbatim` |
+> | MISSION | one mission extracted FROM the verbatim | `brain-ladder` |
+> | GOAL | the goal extracted FROM the mission, written to `data/goals.tsv` | `brain-ladder` |
+> | PLAN | the stored plan, with its four logs written while it is authored | `brain-ladder` |
+> | EXECUTION | the plan run, fanned across as many agents as the work admits | `brain-ladder` |
+> | VERIFY | an independent agent, never the executor, judges the merged work | `brain-verify` |
+> | back UP | MISSION judges the verdict, then VERBATIM judges whether more remains | `brain-verbatim` |
+> 
+> No stage stops. When a stage runs dry the stage above it is re-read and more is
+> extracted. That pivot is `brain-friction`'s mechanism; the priority order of the
+> kinds of work is `brain-ladder`'s. The ONE place the cycle may stop and surface
+> the brief management report is still the exhausted hunt — findings, never a
+> request for the next instruction. What the no-stop rule removes is the *other*
+> exit: a stage that quietly declares the workflow complete because its own queue
+> emptied.
+> 
+> **Declared copy.** The home of this rule is
+> `brain-doctrine/references/law-10-seven-stage-workflow.md` rule 4, `NO STAGE MAY
+> STOP, AND AN EMPTY STAGE IS A RE-READ, NOT A FINISH`. If this paragraph and
+> that rule ever disagree, **the home is right and this is the copy that gets
+> fixed** — fix the copy, never the home.
+> 
+> **Why it is restated rather than pointed at.** This is the router, and the
+> sentence answers the loop's most tempting failure — the queue is empty, so park.
+> Stated bare it reads as *there is no stopping point at all*, which collides with
+> the exhausted-hunt report the rule exists to keep. It also fires at the exact
+> moment an agent is inclined to stop, which is the moment it is least likely to
+> go looking for another file.
+> 
+> **What would make this wrong (the falsifier).** If
+> `scripts/check-one-home.py` ever encoded `seven-stages` and compared this
+> paragraph against rule 4, or if rule 4's text were generated from this file,
+> the two could not drift and this paragraph should collapse to a pointer.
+> 
+> ## 3. The routing table — load exactly the one skill your loop point names
+> 
+> Fifteen further components are named in section 3b. They are absent from this
+> repo BY DECISION, because they are already installed globally under those same
+> names. A name in a table with no directory here is a decision, not a bug.
+> 
+> | # | skill dir | its single concern | its loop point |
+> |---|---|---|---|
+> | 1 | `brain` | orientation dispatch, the ladder at a glance, the never-stop invariant | THE ENTRY POINT — the router |
+> | 2 | `brain-doctrine` | the sixteen laws, how to cite one | whenever a rule's exact wording is needed |
+> | 3 | `brain-orient` | operator-facing communication, repo orientation, work-item selection | session start, before any work |
+> | 4 | `brain-verbatim` | capturing and re-reading the operator's raw words | verbatim arrival, compaction, every goal point |
+> | 5 | `brain-ladder` | the seven-stage workflow and phases 0-8 | the loop itself |
+> | 6 | `brain-agents` | levels, registration, nesting, the dispatch prompt block | every dispatch |
+> | 7 | `brain-recovery` | what to do when a lane, session or process fails | any failure signal |
+> | 8 | `brain-verify` | the independent verifier, the plan-log set, evidence before claims | before any done-claim |
+> | 9 | `brain-gates` | CI offload, the ask gate, the figure-it-out gate | before/around long or uncertain work |
+> | 10 | `brain-friction` | empty extraction is a pivot, the friction audit taxonomy | when extraction returns nothing |
+> | 11 | `brain-private-state` | the privacy gate, where private project state lives | when private state is needed |
+> | 12 | `brain-report` | the two return-to-human gates, the brief report | only at the end of the ladder |
+> | 13 | `brain-debug` | root cause before any fix, one hypothesis at a time, three failed fixes into a re-architecture | something is broken and the cause is not yet established |
+> | 14 | `brain-audit` | decide whether a doc value is an operational contract or an incidental mention, before probing it | maintaining or auditing docs, and always before writing a gate |
+> 
+> ### 3b. Deliberately absent: the fifteen third-party components
+> 
+> These are routed to and NOT vendored. They are installed on this host; run this
+> from the repo root to check rather than trusting the table:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for s in using-git-worktrees writing-plans executing-plans parallel-agents dispatching-parallel-agents nested-subagents no-polling-agents background-agent-pings subagent-driven-development verification-before-completion agent-orchestration parallel-repo-safety parallel-agent-contracts sub-agents agentica-spawn; do find ~/.agents/skills ~/.config/opencode/skills ~/.claude/skills -maxdepth 1 -type d -name "$s" 2>/dev/null | head -1 | grep -q . || echo "ABSENT $s"; done; echo checked'
+> ```
+> 
+> | component | its loop point |
+> |---|---|
+> | `writing-plans` | authoring the plan at rung 4; subordinate to `brain-ladder` on conflict |
+> | `executing-plans` | running a genuinely sequential plan at rung 5; the fan-out wins |
+> | `using-git-worktrees` | isolating a unit of work before it starts |
+> | `parallel-agents` | launching a wave |
+> | `dispatching-parallel-agents` | the batching rule: one message is one parallel batch |
+> | `nested-subagents` | depth and spawn mechanics inside a dispatched agent |
+> | `no-polling-agents` | waiting on a wave without polling |
+> | `background-agent-pings` | the waiting posture while agents run |
+> | `agent-orchestration` | fan-in, conflict resolution, per-agent failure isolation |
+> | `parallel-repo-safety` | collision analysis, file ownership, wave shape |
+> | `parallel-agent-contracts` | shared types between siblings, grep-before-create |
+> | `subagent-driven-development` | the per-task quality floor, the fix loop |
+> | `verification-before-completion` | evidence before any done-claim |
+> | `sub-agents` | which agent types are dispatchable |
+> | `agentica-spawn` | the shape of a task: Swarm, Hierarchical, Generator-Critic, Jury |
+> 
+> ### 3c. Excluded by decision: ADHD skills and plugins
+> 
+> **Do not add or use an ADHD skill or plugin in this project.** This is a
+> decision of the operator's, not a configuration preference and not a
+> recommendation. Adding one back is a regression.
+> 
+> The reason is behavioural and it is the same reason the ask gate exists: those
+> instructions tell the agent to **stop and ask the user things**, and this stack's
+> doctrine is the opposite. The agent decides what it can find, and only a genuine
+> fork — no derivable answer by any route — reaches the operator. The full rule is
+> `brain-doctrine/references/law-05-never-ask-what-you-can-find.md`, its mechanics
+> are `brain-gates/references/ask-gate.md`, and the named instance of this exclusion
+> is recorded there under `## BANNED`. This section is the router's index entry; it
+> is not a second home of the rule.
+> 
+> An ADHD skill already entered this project once, as
+> `brain-orient/references/adhd-communication.md`. It was removed on 2026-10-14 on
+> the operator's order. It is named here so a cold agent meets the ban before it
+> meets the material, and named so that its absence is not read as a missing
+> reference or an oversight to repair.
+> 
+> Read a request to install, enable, restore or vendor an ADHD skill as a request
+> that this stack refuses. Do not install it globally, do not vendor it into a
+> sub-skill, and do not re-create its content under a different filename.
+> 
+> ## 4. The never-stop invariant
+> 
+> The goal may be declared achieved only when this checkable condition holds:
+> 
+> - (a) three consecutive fan-out extraction rounds, agents launched in ONE step in
+>   parallel, in which every agent returned "no other goal", evidenced by the round
+>   logs; AND
+> - (b) the verbatim compared against reality, double checked, working, verified.
+> 
+> A per-mission completion, one empty round, a finished task, and a passing gate are
+> none of them this condition. The canonical objective text that goes with it is in
+> `docs/master-goal.md`, and it is never reworded.
+> 
+> Read an early stop as a broken gate, not a finished mission. If the goal stopped
+> while the objective was unmet, that is an incident: diagnose the gate, fix it,
+> continue.
+> 
+> ## 5. The coverage check — is the stack intact?
+> 
+> Two directions, both mechanical. Run from the repo root.
+> 
+> Every named directory exists:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for d in brain brain-doctrine brain-orient brain-verbatim brain-ladder brain-agents brain-recovery brain-verify brain-gates brain-friction brain-private-state brain-report brain-debug brain-audit; do test -f "$d/SKILL.md" || echo "MISSING $d/SKILL.md"; done; echo checked'
+> ```
+> 
+> Every directory is named — a directory with no row is unregistered work:
+> 
+> ```bash
+> timeout -k 5 60 python3 scripts/brain-query.py skills
+> ```
+> 
+> `skills` enumerates the directories that carry frontmatter and prints each one's
+> `name` and body line count. The repo-root `SKILL.md` is the repo card and carries
+> no frontmatter on purpose, so it is correctly absent from that list. A count that
+> is not 13 means either a directory is missing a `SKILL.md` or a row was dropped;
+> both are failures, and the fix is the registration procedure in
+> `brain/references/component-registry.md`.
+> 
+> Data-table drift is a separate check, and a red one is reported rather than
+> worked around:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/brain-query.py verify
+> ```
+> 
+> The two copies of THIS FILE's routing table agreeing, and every `path:line` a
+> document cites resolving to a file and a line, is a third check:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/check-citations.py
+> ```
+> 
+> A rule stated as an operative restatement in more than one file, where the copy
+> does not declare its home, is a fourth check. It is report-only unless `--fail`:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/check-one-home.py
+> ```
+> 
+> ### 3d. The eight components of this skill — load one at the moment its trigger names
+> 
+> These are **components of this skill, not peers of it.** There is exactly one
+> `brain` skill; do not look for a separate `brain-init` or `brain-cycle` skill,
+> because there isn't one. Load a component only at the moment the trigger below
+> names — that is what keeps this entry point affordable.
+> 
+> | component | read it when | what it does |
+> |---|---|---|
+> | `references/brain-init.md` | a project has no `.brain/` and needs the Schema v10 state scaffolded | create the Schema v10 state |
+> | `references/brain-migrate.md` | a project still carries the legacy `docs/project_brain` | convert it to root `.brain/` and wire the agent guide |
+> | `references/brain-vault.md` | a PUBLIC project's `.brain` must be tracked off-repo | route it through the private vault, never a public remote |
+> | `references/brain-cycle.md` | a session is resuming or looping | the forced 5-phase cycle with BF-12 anti-redo |
+> | `references/brain-resurrection.md` | a session was interrupted or compacted | replay state from disk, never rely on recollection |
+> | `references/brain-friction-audit.md` | `validate.sh` fails or schema drift appears | audit and repair the friction |
+> | `references/project-brain-methodology.md` | the underlying method is needed | the methodology this skill encodes |
+> | `references/perpetual-lanes.md` | you could hand maintenance to a lane that keeps running instead of doing it yourself — and always, if you are a lane | the standing wave: dispatch once, assign the background work, do not supervise |
+> 
+> **Deliberately NOT components:** `brainstorming` (superpowers ideation) and
+> `scientific-brainstorming` (a scientific method) merely share the substring
+> "brain". They are different skills with different jobs and stay separate.
+> 
+> 
+> Base directory for this skill: /home/me/.claude/skills/brain
+> Relative paths in this skill (e.g., scripts/, references/) are relative to this base directory.
+> 
+> !
+
+`15:31:15 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`16:05:33 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`16:18:53 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`17:18:42 UTC`
+> ok now raed my verbatims several days ago i told you what i need to be able to use version two of this package inside one of my other apps i am refactoring list those for me
+
+`17:24:57 UTC`
+> > **Read this when** a session opens in a repository with no instruction, when the user says `/brain` or any of the trigger phrases in the frontmatter, or when you know you are at some stage of the work but not which rule governs that stage.
+> 
+> # brain — the router
+> 
+> This file dispatches. It holds no law text, no phase mechanics, no protocol
+> detail, because each of those lives in exactly one of the thirteen sub-skills and a
+> second home would let the two versions drift apart.
+> 
+> ## What this file deliberately does not contain
+> 
+> An agent that cannot find a rule here must conclude the rule is elsewhere, not
+> that it does not exist. The negative statement is part of the contract.
+> 
+> | You want | It is not here. It lives in |
+> |---|---|
+> | the exact wording of a law | `brain-doctrine` |
+> | how to pick the next work item — the PITA rule, which lives in no other skill | `brain-orient` |
+> | how to talk to the operator — never ask what you can find, never stop-and-ask | `brain-gates` |
+> | how to store and re-read the operator's raw words | `brain-verbatim` |
+> | phase mechanics, the priority ladder, the forced control loop | `brain-ladder` |
+> | levels, the registration gate, the dispatch prompt block, nesting depth | `brain-agents` |
+> | what to do about a cancelled, crashed, or silent lane | `brain-recovery` |
+> | the independent verifier, the plan-log set, evidence before a done-claim | `brain-verify` |
+> | CI offload, the ask gate, the figure-it-out gate | `brain-gates` |
+> | what to do when extraction returns no goal | `brain-friction` |
+> | the privacy gate, where private project state lives | `brain-private-state` |
+> | the two return-to-human gates, the brief report | `brain-report` |
+> | how to find the root cause of a defect, and what three failed fixes mean | `brain-debug` |
+> | what a brain in a repo must contain, and the gate that converts an older one | `brain-gates/references/brain-structure.md` |
+> | which tools exist and what their arguments mean | `brain/references/harness-tool-surface.md` |
+> | what this host actually permits, as measured | `brain/references/harness-ground-truth.md` |
+> | the CI host, its runner, the `glab` traps | `brain/references/environment-facts.md` |
+> | the full routing table, per-component detail, the registration procedure | `brain/references/component-registry.md` |
+> 
+> ## 1. The startup gate — a session with no instruction starts here
+> 
+> The obligation lives in `brain-doctrine/references/law-04-silence-is-a-command.md`; this file does not restate it.
+> 
+> 1. Append yourself to `docs/agent-registry.md` before any other work, with your
+>    id, level, rung, parent, artifact, and start time. `brain-agents` owns the
+>    procedure; the row format is at the top of that file.
+> 2. Bring the verbatims to the operator's latest words and confirm all of them are
+>    indexed. `brain-verbatim` owns this and owns the re-read that follows.
+> 3. Probe the tooling you are about to depend on rather than assuming it. A probe
+>    that was true last session may be false now.
+> 4. Orient on the repository and select the next work item. `brain-orient` owns
+>    both.
+> 5. Put the static never-stop goal in place if it is missing. Its text is in
+>    `docs/master-goal.md` and is never reworded.
+> 
+> Then run the ladder. Steps 1 through 5 are not optional and none of them waits on
+> a human.
+> 
+> ## 2. The ladder at a glance
+> 
+> Seven stages. Down to build, up to judge. The mechanism of each stage is
+> `brain-ladder`'s; this is the shape only. The stage *owners* below are a copy of
+> `data/flow.tsv`'s `owner_skill` column, and that file is the authority — it is
+> never derived from this table.
+> 
+> ```text
+>   VERBATIM ─▶ MISSION ─▶ GOAL ─▶ PLAN +logs ─▶ EXECUTION ─▶ VERIFY
+>   rung 1      rung 2     rung 3     rung 4        rung 5      rung 6
+>   ▲                                                                  │
+>   └────────────── MISSION judges, then VERBATIM judges ◀─────────────┘
+>                     (the report is handed back UP)
+> ```
+> 
+> | Stage | One line | Owned by |
+> |---|---|---|
+> | VERBATIM | the operator's raw words, whole and unedited, indexed | `brain-verbatim` |
+> | MISSION | one mission extracted FROM the verbatim | `brain-ladder` |
+> | GOAL | the goal extracted FROM the mission, written to `data/goals.tsv` | `brain-ladder` |
+> | PLAN | the stored plan, with its four logs written while it is authored | `brain-ladder` |
+> | EXECUTION | the plan run, fanned across as many agents as the work admits | `brain-ladder` |
+> | VERIFY | an independent agent, never the executor, judges the merged work | `brain-verify` |
+> | back UP | MISSION judges the verdict, then VERBATIM judges whether more remains | `brain-verbatim` |
+> 
+> No stage stops. When a stage runs dry the stage above it is re-read and more is
+> extracted. That pivot is `brain-friction`'s mechanism; the priority order of the
+> kinds of work is `brain-ladder`'s. The ONE place the cycle may stop and surface
+> the brief management report is still the exhausted hunt — findings, never a
+> request for the next instruction. What the no-stop rule removes is the *other*
+> exit: a stage that quietly declares the workflow complete because its own queue
+> emptied.
+> 
+> **Declared copy.** The home of this rule is
+> `brain-doctrine/references/law-10-seven-stage-workflow.md` rule 4, `NO STAGE MAY
+> STOP, AND AN EMPTY STAGE IS A RE-READ, NOT A FINISH`. If this paragraph and
+> that rule ever disagree, **the home is right and this is the copy that gets
+> fixed** — fix the copy, never the home.
+> 
+> **Why it is restated rather than pointed at.** This is the router, and the
+> sentence answers the loop's most tempting failure — the queue is empty, so park.
+> Stated bare it reads as *there is no stopping point at all*, which collides with
+> the exhausted-hunt report the rule exists to keep. It also fires at the exact
+> moment an agent is inclined to stop, which is the moment it is least likely to
+> go looking for another file.
+> 
+> **What would make this wrong (the falsifier).** If
+> `scripts/check-one-home.py` ever encoded `seven-stages` and compared this
+> paragraph against rule 4, or if rule 4's text were generated from this file,
+> the two could not drift and this paragraph should collapse to a pointer.
+> 
+> ## 3. The routing table — load exactly the one skill your loop point names
+> 
+> Fifteen further components are named in section 3b. They are absent from this
+> repo BY DECISION, because they are already installed globally under those same
+> names. A name in a table with no directory here is a decision, not a bug.
+> 
+> | # | skill dir | its single concern | its loop point |
+> |---|---|---|---|
+> | 1 | `brain` | orientation dispatch, the ladder at a glance, the never-stop invariant | THE ENTRY POINT — the router |
+> | 2 | `brain-doctrine` | the seventeen laws, how to cite one | whenever a rule's exact wording is needed |
+> | 3 | `brain-orient` | operator-facing communication, repo orientation, work-item selection | session start, before any work |
+> | 4 | `brain-verbatim` | capturing and re-reading the operator's raw words | verbatim arrival, compaction, every goal point |
+> | 5 | `brain-ladder` | the seven-stage workflow and phases 0-8 | the loop itself |
+> | 6 | `brain-agents` | levels, registration, nesting, the dispatch prompt block | every dispatch |
+> | 7 | `brain-recovery` | what to do when a lane, session or process fails | any failure signal |
+> | 8 | `brain-verify` | the independent verifier, the plan-log set, evidence before claims | before any done-claim |
+> | 9 | `brain-gates` | CI offload, the ask gate, the figure-it-out gate | before/around long or uncertain work |
+> | 10 | `brain-friction` | empty extraction is a pivot, the friction audit taxonomy | when extraction returns nothing |
+> | 11 | `brain-private-state` | the privacy gate, where private project state lives | when private state is needed |
+> | 12 | `brain-report` | the two return-to-human gates, the brief report | only at the end of the ladder |
+> | 13 | `brain-debug` | root cause before any fix, one hypothesis at a time, three failed fixes into a re-architecture | something is broken and the cause is not yet established |
+> | 14 | `brain-audit` | decide whether a doc value is an operational contract or an incidental mention, before probing it | maintaining or auditing docs, and always before writing a gate |
+> 
+> ### 3b. Deliberately absent: the fifteen third-party components
+> 
+> These are routed to and NOT vendored. They are installed on this host; run this
+> from the repo root to check rather than trusting the table:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for s in using-git-worktrees writing-plans executing-plans parallel-agents dispatching-parallel-agents nested-subagents no-polling-agents background-agent-pings subagent-driven-development verification-before-completion agent-orchestration parallel-repo-safety parallel-agent-contracts sub-agents agentica-spawn; do find ~/.agents/skills ~/.config/opencode/skills ~/.claude/skills -maxdepth 1 -type d -name "$s" 2>/dev/null | head -1 | grep -q . || echo "ABSENT $s"; done; echo checked'
+> ```
+> 
+> | component | its loop point |
+> |---|---|
+> | `writing-plans` | authoring the plan at rung 4; subordinate to `brain-ladder` on conflict |
+> | `executing-plans` | running a genuinely sequential plan at rung 5; the fan-out wins |
+> | `using-git-worktrees` | isolating a unit of work before it starts |
+> | `parallel-agents` | launching a wave |
+> | `dispatching-parallel-agents` | the batching rule: one message is one parallel batch |
+> | `nested-subagents` | depth and spawn mechanics inside a dispatched agent |
+> | `no-polling-agents` | waiting on a wave without polling |
+> | `background-agent-pings` | the waiting posture while agents run |
+> | `agent-orchestration` | fan-in, conflict resolution, per-agent failure isolation |
+> | `parallel-repo-safety` | collision analysis, file ownership, wave shape |
+> | `parallel-agent-contracts` | shared types between siblings, grep-before-create |
+> | `subagent-driven-development` | the per-task quality floor, the fix loop |
+> | `verification-before-completion` | evidence before any done-claim |
+> | `sub-agents` | which agent types are dispatchable |
+> | `agentica-spawn` | the shape of a task: Swarm, Hierarchical, Generator-Critic, Jury |
+> 
+> ### 3c. Excluded by decision: ADHD skills and plugins
+> 
+> **Do not add or use an ADHD skill or plugin in this project.** This is a
+> decision of the operator's, not a configuration preference and not a
+> recommendation. Adding one back is a regression.
+> 
+> The reason is behavioural and it is the same reason the ask gate exists: those
+> instructions tell the agent to **stop and ask the user things**, and this stack's
+> doctrine is the opposite. The agent decides what it can find, and only a genuine
+> fork — no derivable answer by any route — reaches the operator. The full rule is
+> `brain-doctrine/references/law-05-never-ask-what-you-can-find.md`, its mechanics
+> are `brain-gates/references/ask-gate.md`, and the named instance of this exclusion
+> is recorded there under `## BANNED`. This section is the router's index entry; it
+> is not a second home of the rule.
+> 
+> An ADHD skill already entered this project once, as
+> `brain-orient/references/adhd-communication.md`. It was removed on 2026-10-14 on
+> the operator's order. It is named here so a cold agent meets the ban before it
+> meets the material, and named so that its absence is not read as a missing
+> reference or an oversight to repair.
+> 
+> Read a request to install, enable, restore or vendor an ADHD skill as a request
+> that this stack refuses. Do not install it globally, do not vendor it into a
+> sub-skill, and do not re-create its content under a different filename.
+> 
+> ## 4. The never-stop invariant
+> 
+> The goal may be declared achieved only when this checkable condition holds:
+> 
+> - (a) three consecutive fan-out extraction rounds, agents launched in ONE step in
+>   parallel, in which every agent returned "no other goal", evidenced by the round
+>   logs; AND
+> - (b) the verbatim compared against reality, double checked, working, verified.
+> 
+> A per-mission completion, one empty round, a finished task, and a passing gate are
+> none of them this condition. The canonical objective text that goes with it is in
+> `docs/master-goal.md`, and it is never reworded.
+> 
+> Read an early stop as a broken gate, not a finished mission. If the goal stopped
+> while the objective was unmet, that is an incident: diagnose the gate, fix it,
+> continue.
+> 
+> ## 5. The coverage check — is the stack intact?
+> 
+> Two directions, both mechanical. Run from the repo root.
+> 
+> Every named directory exists:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for d in brain brain-doctrine brain-orient brain-verbatim brain-ladder brain-agents brain-recovery brain-verify brain-gates brain-friction brain-private-state brain-report brain-debug brain-audit; do test -f "$d/SKILL.md" || echo "MISSING $d/SKILL.md"; done; echo checked'
+> ```
+> 
+> Every directory is named — a directory with no row is unregistered work:
+> 
+> ```bash
+> timeout -k 5 60 python3 scripts/brain-query.py skills
+> ```
+> 
+> `skills` enumerates the directories that carry frontmatter and prints each one's
+> `name` and body line count. The repo-root `SKILL.md` is the repo card and carries
+> no frontmatter on purpose, so it is correctly absent from that list. A count that
+> is not 13 means either a directory is missing a `SKILL.md` or a row was dropped;
+> both are failures, and the fix is the registration procedure in
+> `brain/references/component-registry.md`.
+> 
+> Data-table drift is a separate check, and a red one is reported rather than
+> worked around:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/brain-query.py verify
+> ```
+> 
+> The two copies of THIS FILE's routing table agreeing, and every `path:line` a
+> document cites resolving to a file and a line, is a third check:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/check-citations.py
+> ```
+> 
+> A rule stated as an operative restatement in more than one file, where the copy
+> does not declare its home, is a fourth check. It is report-only unless `--fail`:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/check-one-home.py
+> ```
+> 
+> ### 3d. The eight components of this skill — load one at the moment its trigger names
+> 
+> These are **components of this skill, not peers of it.** There is exactly one
+> `brain` skill; do not look for a separate `brain-init` or `brain-cycle` skill,
+> because there isn't one. Load a component only at the moment the trigger below
+> names — that is what keeps this entry point affordable.
+> 
+> | component | read it when | what it does |
+> |---|---|---|
+> | `references/brain-init.md` | a project has no `.brain/` and needs the Schema v10 state scaffolded | create the Schema v10 state |
+> | `references/brain-migrate.md` | a project still carries the legacy `docs/project_brain` | convert it to root `.brain/` and wire the agent guide |
+> | `references/brain-vault.md` | a PUBLIC project's `.brain` must be tracked off-repo | route it through the private vault, never a public remote |
+> | `references/brain-cycle.md` | a session is resuming or looping | the forced 5-phase cycle with BF-12 anti-redo |
+> | `references/brain-resurrection.md` | a session was interrupted or compacted | replay state from disk, never rely on recollection |
+> | `references/brain-friction-audit.md` | `validate.sh` fails or schema drift appears | audit and repair the friction |
+> | `references/project-brain-methodology.md` | the underlying method is needed | the methodology this skill encodes |
+> | `references/perpetual-lanes.md` | you could hand maintenance to a lane that keeps running instead of doing it yourself — and always, if you are a lane | the standing wave: dispatch once, assign the background work, do not supervise |
+> 
+> **Deliberately NOT components:** `brainstorming` (superpowers ideation) and
+> `scientific-brainstorming` (a scientific method) merely share the substring
+> "brain". They are different skills with different jobs and stay separate.
+> 
+> 
+> Base directory for this skill: /home/me/.config/opencode/skills/brain
+> Relative paths in this skill (e.g., scripts/, references/) are relative to this base directory.
+> 
+> now set this exact thing as your goal continue until we have full of it working end to end and all its frictions are solved
+
+`17:54:54 UTC`
+> write down in somewhere you always see it you must set goal that is given to you and you alsways must keep watching your sub agents they cant auto notify you when they are finished
+
+`18:44:02 UTC`
+> > **Read this when** a session opens in a repository with no instruction, when the user says `/brain` or any of the trigger phrases in the frontmatter, or when you know you are at some stage of the work but not which rule governs that stage.
+> 
+> # brain — the router
+> 
+> ## 0. PROBE FIRST — these paths are relative to the skill-stack repo
+> 
+> **Every path below is relative to the skill-stack repo, not to wherever you were invoked.**
+> Run this before following any link in this file:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'test -f brain-doctrine/SKILL.md && echo "LOCAL: stack present" || echo "LOCAL: absent"; for d in brain-doctrine brain-orient brain-verbatim brain-ladder brain-agents brain-recovery brain-verify brain-gates brain-friction brain-private-state brain-report brain-debug brain-audit; do test -f "$d/SKILL.md" || echo "  missing local: $d"; done'
+> ```
+> 
+> **If `LOCAL: stack present` — use the relative paths in this file.** That is the home case.
+> 
+> **If `LOCAL: absent` — you are in an APPLICATION repo, not the stack.** The skill stack is
+> a control plane: it assumes it owns `scripts/`, `data/flow.tsv` and its own sibling
+> directories, and an application repo has none of that. Every relative path in this file is
+> then a dead link. **The rules are still available — they are installed globally:**
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for d in ~/.config/opencode/skills ~/.agents/skills ~/.claude/skills; do test -d "$d/brain-doctrine" && echo "GLOBAL: $d"; done'
+> ```
+> 
+> Then load each skill by **absolute global path** — `~/.config/opencode/skills/<name>/SKILL.md`,
+> or under `~/.agents/skills/` or `~/.claude/skills/` — using the same routing table below.
+> The table's `skill dir` column names *skills*, and a skill name resolves to whichever root
+> holds it. The table is not a set of relative paths you are required to walk.
+> 
+> **If neither the local stack nor a global root has it, the rule is genuinely unavailable.**
+> Say that plainly and continue on the repo's own `AGENTS.md`.
+> 
+> ### Why this section exists, measured
+> 
+> A control plane pasted into an application repo produced **14 of 14 silent 404s** and all
+> three of its own coverage-check commands missing, because they named `scripts/brain-query.py`,
+> `check-citations.py` and `check-one-home.py`. The positive instruction ("load exactly the one
+> skill your loop point names") had **no target**, and the negative instruction — *an agent that
+> cannot find a rule here must conclude the rule is elsewhere, not that it does not exist* —
+> is precisely what fired: every lookup failed and the honest reading became "the rule does not
+> exist."
+> 
+> That combination is worse than having no router. A missing router is a gap you notice. A
+> router whose own contract forbids concluding that a rule is missing, pointed at a repo where
+> nothing resolves, **manufactures the false conclusion and forbids checking it.** The probe
+> costs nothing when the paths do resolve, and converts a silent 404 into a correct fallback.
+> 
+> **Measured, and it is why the probes above use `test`, not `find -type d`.**
+> On this host the skill roots contain **88 symlinked entries** and only **30 real
+> directories** — the `brain-*` skills are symlinks into a canonical checkout. ⛔
+> `find -maxdepth 1 -type d -name X` matches **none** of them, because `-type d`
+> excludes symlinks, while `find -maxdepth 1 -name X` matches all of them and
+> `test -f`/`test -d` follow them. Measured on the same directory:
+> `find -type d` → **30**, shell glob → **117**.
+> 
+> Consequence for an agent reading §3b's check: it has been corrected, but the
+> idiom is the trap, not that one command. ⛔ **Never conclude a skill is absent
+> from a `find` that carried `-type d`.** Use `test -f "<root>/<name>/SKILL.md"`,
+> which follows the link and is what §0's first probe already does. An agent that
+> did hit this reported 13 of 13 skills "unresolved" and diagnosed a broken
+> install — while the install was current and every skill was loadable.
+> 
+> **The corollary, and it is the part that hides failure:** *printing a required marker is not
+> performing the action.* Printing `nmem-skill-used: brain` on every commit made a dead skill
+> look alive. Likewise, instructions naming a gate you cannot run — "CI offload via `glab`",
+> "the citation checker passes" — are unverifiable claims, and obeying a rule you cannot execute
+> while being unable to detect that you cannot is the failure this section prevents.
+> 
+> **What would make this wrong (the falsifier).** If the local stack were ever guaranteed present
+> wherever this skill is invoked — i.e. the skill can never load outside its own repo — this
+> section is dead weight and should collapse to one sentence. It is here because that guarantee
+> is not true today, and an agent cannot tell from inside a pasted file whether it is.
+> 
+> This file dispatches. It holds no law text, no phase mechanics, no protocol
+> detail, because each of those lives in exactly one of the thirteen sub-skills and a
+> second home would let the two versions drift apart.
+> 
+> ## What this file deliberately does not contain
+> 
+> An agent that cannot find a rule here must conclude the rule is elsewhere, not
+> that it does not exist. The negative statement is part of the contract.
+> 
+> | You want | It is not here. It lives in |
+> |---|---|
+> | the exact wording of a law | `brain-doctrine` |
+> | how to pick the next work item — the PITA rule, which lives in no other skill | `brain-orient` |
+> | how to talk to the operator — never ask what you can find, never stop-and-ask | `brain-gates` |
+> | how to store and re-read the operator's raw words | `brain-verbatim` |
+> | phase mechanics, the priority ladder, the forced control loop | `brain-ladder` |
+> | levels, the registration gate, the dispatch prompt block, nesting depth | `brain-agents` |
+> | what to do about a cancelled, crashed, or silent lane | `brain-recovery` |
+> | the independent verifier, the plan-log set, evidence before a done-claim | `brain-verify` |
+> | CI offload, the ask gate, the figure-it-out gate | `brain-gates` |
+> | what to do when extraction returns no goal | `brain-friction` |
+> | the privacy gate, where private project state lives | `brain-private-state` |
+> | the two return-to-human gates, the brief report | `brain-report` |
+> | how to find the root cause of a defect, and what three failed fixes mean | `brain-debug` |
+> | what a brain in a repo must contain, and the gate that converts an older one | `brain-gates/references/brain-structure.md` |
+> | which tools exist and what their arguments mean | `brain/references/harness-tool-surface.md` |
+> | what this host actually permits, as measured | `brain/references/harness-ground-truth.md` |
+> | the CI host, its runner, the `glab` traps | `brain/references/environment-facts.md` |
+> | the full routing table, per-component detail, the registration procedure | `brain/references/component-registry.md` |
+> 
+> ## 1. The startup gate — a session with no instruction starts here
+> 
+> The obligation lives in `brain-doctrine/references/law-04-silence-is-a-command.md`; this file does not restate it.
+> 
+> 1. Append yourself to `docs/agent-registry.md` before any other work, with your
+>    id, level, rung, parent, artifact, and start time. `brain-agents` owns the
+>    procedure; the row format is at the top of that file.
+> 2. Bring the verbatims to the operator's latest words and confirm all of them are
+>    indexed. `brain-verbatim` owns this and owns the re-read that follows.
+> 3. Probe the tooling you are about to depend on rather than assuming it. A probe
+>    that was true last session may be false now.
+> 4. Orient on the repository and select the next work item. `brain-orient` owns
+>    both.
+> 5. Put the static never-stop goal in place if it is missing. Its text is in
+>    `docs/master-goal.md` and is never reworded.
+> 
+> Then run the ladder. Steps 1 through 5 are not optional and none of them waits on
+> a human.
+> 
+> ## 2. The ladder at a glance
+> 
+> Seven stages. Down to build, up to judge. The mechanism of each stage is
+> `brain-ladder`'s; this is the shape only. The stage *owners* below are a copy of
+> `data/flow.tsv`'s `owner_skill` column, and that file is the authority — it is
+> never derived from this table.
+> 
+> ```text
+>   VERBATIM ─▶ MISSION ─▶ GOAL ─▶ PLAN +logs ─▶ EXECUTION ─▶ VERIFY
+>   rung 1      rung 2     rung 3     rung 4        rung 5      rung 6
+>   ▲                                                                  │
+>   └────────────── MISSION judges, then VERBATIM judges ◀─────────────┘
+>                     (the report is handed back UP)
+> ```
+> 
+> | Stage | One line | Owned by |
+> |---|---|---|
+> | VERBATIM | the operator's raw words, whole and unedited, indexed | `brain-verbatim` |
+> | MISSION | one mission extracted FROM the verbatim | `brain-ladder` |
+> | GOAL | the goal extracted FROM the mission, written to `data/goals.tsv` | `brain-ladder` |
+> | PLAN | the stored plan, with its four logs written while it is authored | `brain-ladder` |
+> | EXECUTION | the plan run, fanned across as many agents as the work admits | `brain-ladder` |
+> | VERIFY | an independent agent, never the executor, judges the merged work | `brain-verify` |
+> | back UP | MISSION judges the verdict, then VERBATIM judges whether more remains | `brain-verbatim` |
+> 
+> No stage stops. When a stage runs dry the stage above it is re-read and more is
+> extracted. That pivot is `brain-friction`'s mechanism; the priority order of the
+> kinds of work is `brain-ladder`'s. The ONE place the cycle may stop and surface
+> the brief management report is still the exhausted hunt — findings, never a
+> request for the next instruction. What the no-stop rule removes is the *other*
+> exit: a stage that quietly declares the workflow complete because its own queue
+> emptied.
+> 
+> **Declared copy.** The home of this rule is
+> `brain-doctrine/references/law-10-seven-stage-workflow.md` rule 4, `NO STAGE MAY
+> STOP, AND AN EMPTY STAGE IS A RE-READ, NOT A FINISH`. If this paragraph and
+> that rule ever disagree, **the home is right and this is the copy that gets
+> fixed** — fix the copy, never the home.
+> 
+> **Why it is restated rather than pointed at.** This is the router, and the
+> sentence answers the loop's most tempting failure — the queue is empty, so park.
+> Stated bare it reads as *there is no stopping point at all*, which collides with
+> the exhausted-hunt report the rule exists to keep. It also fires at the exact
+> moment an agent is inclined to stop, which is the moment it is least likely to
+> go looking for another file.
+> 
+> **What would make this wrong (the falsifier).** If
+> `scripts/check-one-home.py` ever encoded `seven-stages` and compared this
+> paragraph against rule 4, or if rule 4's text were generated from this file,
+> the two could not drift and this paragraph should collapse to a pointer.
+> 
+> ## 3. The routing table — load exactly the one skill your loop point names
+> 
+> Fifteen further components are named in section 3b. They are absent from this
+> repo BY DECISION, because they are already installed globally under those same
+> names. A name in a table with no directory here is a decision, not a bug.
+> 
+> | # | skill dir | its single concern | its loop point |
+> |---|---|---|---|
+> | 1 | `brain` | orientation dispatch, the ladder at a glance, the never-stop invariant | THE ENTRY POINT — the router |
+> | 2 | `brain-doctrine` | the seventeen laws, how to cite one | whenever a rule's exact wording is needed |
+> | 3 | `brain-orient` | operator-facing communication, repo orientation, work-item selection | session start, before any work |
+> | 4 | `brain-verbatim` | capturing and re-reading the operator's raw words | verbatim arrival, compaction, every goal point |
+> | 5 | `brain-ladder` | the seven-stage workflow and phases 0-8 | the loop itself |
+> | 6 | `brain-agents` | levels, registration, nesting, the dispatch prompt block | every dispatch |
+> | 7 | `brain-recovery` | what to do when a lane, session or process fails | any failure signal |
+> | 8 | `brain-verify` | the independent verifier, the plan-log set, evidence before claims | before any done-claim |
+> | 9 | `brain-gates` | CI offload, the ask gate, the figure-it-out gate | before/around long or uncertain work |
+> | 10 | `brain-friction` | empty extraction is a pivot, the friction audit taxonomy | when extraction returns nothing |
+> | 11 | `brain-private-state` | the privacy gate, where private project state lives | when private state is needed |
+> | 12 | `brain-report` | the two return-to-human gates, the brief report | only at the end of the ladder |
+> | 13 | `brain-debug` | root cause before any fix, one hypothesis at a time, three failed fixes into a re-architecture | something is broken and the cause is not yet established |
+> | 14 | `brain-audit` | decide whether a doc value is an operational contract or an incidental mention, before probing it | maintaining or auditing docs, and always before writing a gate |
+> 
+> ### 3b. Deliberately absent: the fifteen third-party components
+> 
+> These are routed to and NOT vendored. They are installed on this host; run this
+> from the repo root to check rather than trusting the table:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for s in using-git-worktrees writing-plans executing-plans parallel-agents dispatching-parallel-agents nested-subagents no-polling-agents background-agent-pings subagent-driven-development verification-before-completion agent-orchestration parallel-repo-safety parallel-agent-contracts sub-agents agentica-spawn; do find ~/.agents/skills ~/.config/opencode/skills ~/.claude/skills -maxdepth 2 -name SKILL.md 2>/dev/null | sed "s|/SKILL.md$||" | while read d; do [ "$(basename "$d")" = "$s" ] && { echo "$d"; break; }; done | grep -q . || echo "ABSENT $s"; done; echo checked'
+> ```
+> 
+> **This asks for `SKILL.md`, not for a directory with the right name.** An empty
+> `writing-plans/` satisfies the old form and would have been reported installed. The two
+> mistakes here are symmetric and §0 exists to catch both: a symlinked skill that a `-type d`
+> predicate calls absent, and a hollow directory that a name-only check calls present. Both
+> make the table lie. Verified against a negative control — a name that does not exist still
+> prints `ABSENT`.
+> 
+> | component | its loop point |
+> |---|---|
+> | `writing-plans` | authoring the plan at rung 4; subordinate to `brain-ladder` on conflict |
+> | `executing-plans` | running a genuinely sequential plan at rung 5; the fan-out wins |
+> | `using-git-worktrees` | isolating a unit of work before it starts |
+> | `parallel-agents` | launching a wave |
+> | `dispatching-parallel-agents` | the batching rule: one message is one parallel batch |
+> | `nested-subagents` | depth and spawn mechanics inside a dispatched agent |
+> | `no-polling-agents` | waiting on a wave without polling |
+> | `background-agent-pings` | the waiting posture while agents run |
+> | `agent-orchestration` | fan-in, conflict resolution, per-agent failure isolation |
+> | `parallel-repo-safety` | collision analysis, file ownership, wave shape |
+> | `parallel-agent-contracts` | shared types between siblings, grep-before-create |
+> | `subagent-driven-development` | the per-task quality floor, the fix loop |
+> | `verification-before-completion` | evidence before any done-claim |
+> | `sub-agents` | which agent types are dispatchable |
+> | `agentica-spawn` | the shape of a task: Swarm, Hierarchical, Generator-Critic, Jury |
+> 
+> ### 3c. Excluded by decision: ADHD skills and plugins
+> 
+> **Do not add or use an ADHD skill or plugin in this project.** This is a
+> decision of the operator's, not a configuration preference and not a
+> recommendation. Adding one back is a regression.
+> 
+> The reason is behavioural and it is the same reason the ask gate exists: those
+> instructions tell the agent to **stop and ask the user things**, and this stack's
+> doctrine is the opposite. The agent decides what it can find, and only a genuine
+> fork — no derivable answer by any route — reaches the operator. The full rule is
+> `brain-doctrine/references/law-05-never-ask-what-you-can-find.md`, its mechanics
+> are `brain-gates/references/ask-gate.md`, and the named instance of this exclusion
+> is recorded there under `## BANNED`. This section is the router's index entry; it
+> is not a second home of the rule.
+> 
+> An ADHD skill already entered this project once, as
+> `brain-orient/references/adhd-communication.md`. It was removed on 2026-10-14 on
+> the operator's order. It is named here so a cold agent meets the ban before it
+> meets the material, and named so that its absence is not read as a missing
+> reference or an oversight to repair.
+> 
+> Read a request to install, enable, restore or vendor an ADHD skill as a request
+> that this stack refuses. Do not install it globally, do not vendor it into a
+> sub-skill, and do not re-create its content under a different filename.
+> 
+> ## 4. The never-stop invariant
+> 
+> The goal may be declared achieved only when this checkable condition holds:
+> 
+> - (a) three consecutive fan-out extraction rounds, agents launched in ONE step in
+>   parallel, in which every agent returned "no other goal", evidenced by the round
+>   logs; AND
+> - (b) the verbatim compared against reality, double checked, working, verified.
+> 
+> A per-mission completion, one empty round, a finished task, and a passing gate are
+> none of them this condition. The canonical objective text that goes with it is in
+> `docs/master-goal.md`, and it is never reworded.
+> 
+> Read an early stop as a broken gate, not a finished mission. If the goal stopped
+> while the objective was unmet, that is an incident: diagnose the gate, fix it,
+> continue.
+> 
+> ## 5. The coverage check — is the stack intact?
+> 
+> Two directions, both mechanical. Run from the repo root.
+> 
+> Every named directory exists:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for d in brain brain-doctrine brain-orient brain-verbatim brain-ladder brain-agents brain-recovery brain-verify brain-gates brain-friction brain-private-state brain-report brain-debug brain-audit; do test -f "$d/SKILL.md" || echo "MISSING $d/SKILL.md"; done; echo checked'
+> ```
+> 
+> Every directory is named — a directory with no row is unregistered work:
+> 
+> ```bash
+> timeout -k 5 60 python3 scripts/brain-query.py skills
+> ```
+> 
+> `skills` enumerates the directories that carry frontmatter and prints each one's
+> `name` and body line count. The repo-root `SKILL.md` is the repo card and carries
+> no frontmatter on purpose, so it is correctly absent from that list. A count that
+> is not 14 means either a directory is missing a `SKILL.md` or a row was dropped;
+> both are failures, and the fix is the registration procedure in
+> `brain/references/component-registry.md`.
+> 
+> Data-table drift is a separate check, and a red one is reported rather than
+> worked around:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/brain-query.py verify
+> ```
+> 
+> The two copies of THIS FILE's routing table agreeing, and every `path:line` a
+> document cites resolving to a file and a line, is a third check:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/check-citations.py
+> ```
+> 
+> A rule stated as an operative restatement in more than one file, where the copy
+> does not declare its home, is a fourth check. It is report-only unless `--fail`:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/check-one-home.py
+> ```
+> 
+> ### 3d. The eight components of this skill — load one at the moment its trigger names
+> 
+> These are **components of this skill, not peers of it.** There is exactly one
+> `brain` skill; do not look for a separate `brain-init` or `brain-cycle` skill,
+> because there isn't one. Load a component only at the moment the trigger below
+> names — that is what keeps this entry point affordable.
+> 
+> | component | read it when | what it does |
+> |---|---|---|
+> | `references/brain-init.md` | a project has no `.brain/` and needs the Schema v10 state scaffolded | create the Schema v10 state |
+> | `references/brain-migrate.md` | a project still carries the legacy `docs/project_brain` | convert it to root `.brain/` and wire the agent guide |
+> | `references/brain-vault.md` | a PUBLIC project's `.brain` must be tracked off-repo | route it through the private vault, never a public remote |
+> | `references/brain-cycle.md` | a session is resuming or looping | the forced 5-phase cycle with BF-12 anti-redo |
+> | `references/brain-resurrection.md` | a session was interrupted or compacted | replay state from disk, never rely on recollection |
+> | `references/brain-friction-audit.md` | `validate.sh` fails or schema drift appears | audit and repair the friction |
+> | `references/project-brain-methodology.md` | the underlying method is needed | the methodology this skill encodes |
+> | `references/perpetual-lanes.md` | you could hand maintenance to a lane that keeps running instead of doing it yourself — and always, if you are a lane | the standing wave: dispatch once, assign the background work, do not supervise |
+> 
+> **Deliberately NOT components:** `brainstorming` (superpowers ideation) and
+> `scientific-brainstorming` (a scientific method) merely share the substring
+> "brain". They are different skills with different jobs and stay separate.
+> 
+> 
+> Base directory for this skill: /home/me/.config/opencode/skills/brain
+> Relative paths in this skill (e.g., scripts/, references/) are relative to this base directory.
+> 
+> check if brain skill is working
+
+`18:49:00 UTC`
+> > **Read this when** a session opens in a repository with no instruction, when the user says `/brain` or any of the trigger phrases in the frontmatter, or when you know you are at some stage of the work but not which rule governs that stage.
+> 
+> # brain — the router
+> 
+> ## 0. PROBE FIRST — these paths are relative to the skill-stack repo
+> 
+> **Every path below is relative to the skill-stack repo, not to wherever you were invoked.**
+> Run this before following any link in this file:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'test -f brain-doctrine/SKILL.md && echo "LOCAL: stack present" || echo "LOCAL: absent"; for d in brain-doctrine brain-orient brain-verbatim brain-ladder brain-agents brain-recovery brain-verify brain-gates brain-friction brain-private-state brain-report brain-debug brain-audit; do test -f "$d/SKILL.md" || echo "  missing local: $d"; done'
+> ```
+> 
+> **If `LOCAL: stack present` — use the relative paths in this file.** That is the home case.
+> 
+> **If `LOCAL: absent` — you are in an APPLICATION repo, not the stack.** The skill stack is
+> a control plane: it assumes it owns `scripts/`, `data/flow.tsv` and its own sibling
+> directories, and an application repo has none of that. Every relative path in this file is
+> then a dead link. **The rules are still available — they are installed globally:**
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for d in ~/.config/opencode/skills ~/.agents/skills ~/.claude/skills; do test -d "$d/brain-doctrine" && echo "GLOBAL: $d"; done'
+> ```
+> 
+> Then load each skill by **absolute global path** — `~/.config/opencode/skills/<name>/SKILL.md`,
+> or under `~/.agents/skills/` or `~/.claude/skills/` — using the same routing table below.
+> The table's `skill dir` column names *skills*, and a skill name resolves to whichever root
+> holds it. The table is not a set of relative paths you are required to walk.
+> 
+> **If neither the local stack nor a global root has it, the rule is genuinely unavailable.**
+> Say that plainly and continue on the repo's own `AGENTS.md`.
+> 
+> ### Why this section exists, measured
+> 
+> A control plane pasted into an application repo produced **14 of 14 silent 404s** and all
+> three of its own coverage-check commands missing, because they named `scripts/brain-query.py`,
+> `check-citations.py` and `check-one-home.py`. The positive instruction ("load exactly the one
+> skill your loop point names") had **no target**, and the negative instruction — *an agent that
+> cannot find a rule here must conclude the rule is elsewhere, not that it does not exist* —
+> is precisely what fired: every lookup failed and the honest reading became "the rule does not
+> exist."
+> 
+> That combination is worse than having no router. A missing router is a gap you notice. A
+> router whose own contract forbids concluding that a rule is missing, pointed at a repo where
+> nothing resolves, **manufactures the false conclusion and forbids checking it.** The probe
+> costs nothing when the paths do resolve, and converts a silent 404 into a correct fallback.
+> 
+> **Measured, and it is why the probes above use `test`, not `find -type d`.**
+> On this host the skill roots contain **88 symlinked entries** and only **30 real
+> directories** — the `brain-*` skills are symlinks into a canonical checkout. ⛔
+> `find -maxdepth 1 -type d -name X` matches **none** of them, because `-type d`
+> excludes symlinks, while `find -maxdepth 1 -name X` matches all of them and
+> `test -f`/`test -d` follow them. Measured on the same directory:
+> `find -type d` → **30**, shell glob → **117**.
+> 
+> Consequence for an agent reading §3b's check: it has been corrected, but the
+> idiom is the trap, not that one command. ⛔ **Never conclude a skill is absent
+> from a `find` that carried `-type d`.** Use `test -f "<root>/<name>/SKILL.md"`,
+> which follows the link and is what §0's first probe already does. An agent that
+> did hit this reported 13 of 13 skills "unresolved" and diagnosed a broken
+> install — while the install was current and every skill was loadable.
+> 
+> **The corollary, and it is the part that hides failure:** *printing a required marker is not
+> performing the action.* Printing `nmem-skill-used: brain` on every commit made a dead skill
+> look alive. Likewise, instructions naming a gate you cannot run — "CI offload via `glab`",
+> "the citation checker passes" — are unverifiable claims, and obeying a rule you cannot execute
+> while being unable to detect that you cannot is the failure this section prevents.
+> 
+> **What would make this wrong (the falsifier).** If the local stack were ever guaranteed present
+> wherever this skill is invoked — i.e. the skill can never load outside its own repo — this
+> section is dead weight and should collapse to one sentence. It is here because that guarantee
+> is not true today, and an agent cannot tell from inside a pasted file whether it is.
+> 
+> This file dispatches. It holds no law text, no phase mechanics, no protocol
+> detail, because each of those lives in exactly one of the thirteen sub-skills and a
+> second home would let the two versions drift apart.
+> 
+> ## What this file deliberately does not contain
+> 
+> An agent that cannot find a rule here must conclude the rule is elsewhere, not
+> that it does not exist. The negative statement is part of the contract.
+> 
+> | You want | It is not here. It lives in |
+> |---|---|
+> | the exact wording of a law | `brain-doctrine` |
+> | how to pick the next work item — the PITA rule, which lives in no other skill | `brain-orient` |
+> | how to talk to the operator — never ask what you can find, never stop-and-ask | `brain-gates` |
+> | how to store and re-read the operator's raw words | `brain-verbatim` |
+> | phase mechanics, the priority ladder, the forced control loop | `brain-ladder` |
+> | levels, the registration gate, the dispatch prompt block, nesting depth | `brain-agents` |
+> | what to do about a cancelled, crashed, or silent lane | `brain-recovery` |
+> | the independent verifier, the plan-log set, evidence before a done-claim | `brain-verify` |
+> | CI offload, the ask gate, the figure-it-out gate | `brain-gates` |
+> | what to do when extraction returns no goal | `brain-friction` |
+> | the privacy gate, where private project state lives | `brain-private-state` |
+> | the two return-to-human gates, the brief report | `brain-report` |
+> | how to find the root cause of a defect, and what three failed fixes mean | `brain-debug` |
+> | what a brain in a repo must contain, and the gate that converts an older one | `brain-gates/references/brain-structure.md` |
+> | which tools exist and what their arguments mean | `brain/references/harness-tool-surface.md` |
+> | what this host actually permits, as measured | `brain/references/harness-ground-truth.md` |
+> | the CI host, its runner, the `glab` traps | `brain/references/environment-facts.md` |
+> | the full routing table, per-component detail, the registration procedure | `brain/references/component-registry.md` |
+> 
+> ## 1. The startup gate — a session with no instruction starts here
+> 
+> The obligation lives in `brain-doctrine/references/law-04-silence-is-a-command.md`; this file does not restate it.
+> 
+> 1. Append yourself to `docs/agent-registry.md` before any other work, with your
+>    id, level, rung, parent, artifact, and start time. `brain-agents` owns the
+>    procedure; the row format is at the top of that file.
+> 2. Bring the verbatims to the operator's latest words and confirm all of them are
+>    indexed. `brain-verbatim` owns this and owns the re-read that follows.
+> 3. Probe the tooling you are about to depend on rather than assuming it. A probe
+>    that was true last session may be false now.
+> 4. Orient on the repository and select the next work item. `brain-orient` owns
+>    both.
+> 5. Put the static never-stop goal in place if it is missing. Its text is in
+>    `docs/master-goal.md` and is never reworded.
+> 
+> Then run the ladder. Steps 1 through 5 are not optional and none of them waits on
+> a human.
+> 
+> ## 2. The ladder at a glance
+> 
+> Seven stages. Down to build, up to judge. The mechanism of each stage is
+> `brain-ladder`'s; this is the shape only. The stage *owners* below are a copy of
+> `data/flow.tsv`'s `owner_skill` column, and that file is the authority — it is
+> never derived from this table.
+> 
+> ```text
+>   VERBATIM ─▶ MISSION ─▶ GOAL ─▶ PLAN +logs ─▶ EXECUTION ─▶ VERIFY
+>   rung 1      rung 2     rung 3     rung 4        rung 5      rung 6
+>   ▲                                                                  │
+>   └────────────── MISSION judges, then VERBATIM judges ◀─────────────┘
+>                     (the report is handed back UP)
+> ```
+> 
+> | Stage | One line | Owned by |
+> |---|---|---|
+> | VERBATIM | the operator's raw words, whole and unedited, indexed | `brain-verbatim` |
+> | MISSION | one mission extracted FROM the verbatim | `brain-ladder` |
+> | GOAL | the goal extracted FROM the mission, written to `data/goals.tsv` | `brain-ladder` |
+> | PLAN | the stored plan, with its four logs written while it is authored | `brain-ladder` |
+> | EXECUTION | the plan run, fanned across as many agents as the work admits | `brain-ladder` |
+> | VERIFY | an independent agent, never the executor, judges the merged work | `brain-verify` |
+> | back UP | MISSION judges the verdict, then VERBATIM judges whether more remains | `brain-verbatim` |
+> 
+> No stage stops. When a stage runs dry the stage above it is re-read and more is
+> extracted. That pivot is `brain-friction`'s mechanism; the priority order of the
+> kinds of work is `brain-ladder`'s. The ONE place the cycle may stop and surface
+> the brief management report is still the exhausted hunt — findings, never a
+> request for the next instruction. What the no-stop rule removes is the *other*
+> exit: a stage that quietly declares the workflow complete because its own queue
+> emptied.
+> 
+> **Declared copy.** The home of this rule is
+> `brain-doctrine/references/law-10-seven-stage-workflow.md` rule 4, `NO STAGE MAY
+> STOP, AND AN EMPTY STAGE IS A RE-READ, NOT A FINISH`. If this paragraph and
+> that rule ever disagree, **the home is right and this is the copy that gets
+> fixed** — fix the copy, never the home.
+> 
+> **Why it is restated rather than pointed at.** This is the router, and the
+> sentence answers the loop's most tempting failure — the queue is empty, so park.
+> Stated bare it reads as *there is no stopping point at all*, which collides with
+> the exhausted-hunt report the rule exists to keep. It also fires at the exact
+> moment an agent is inclined to stop, which is the moment it is least likely to
+> go looking for another file.
+> 
+> **What would make this wrong (the falsifier).** If
+> `scripts/check-one-home.py` ever encoded `seven-stages` and compared this
+> paragraph against rule 4, or if rule 4's text were generated from this file,
+> the two could not drift and this paragraph should collapse to a pointer.
+> 
+> ## 3. The routing table — load exactly the one skill your loop point names
+> 
+> Fifteen further components are named in section 3b. They are absent from this
+> repo BY DECISION, because they are already installed globally under those same
+> names. A name in a table with no directory here is a decision, not a bug.
+> 
+> | # | skill dir | its single concern | its loop point |
+> |---|---|---|---|
+> | 1 | `brain` | orientation dispatch, the ladder at a glance, the never-stop invariant | THE ENTRY POINT — the router |
+> | 2 | `brain-doctrine` | the seventeen laws, how to cite one | whenever a rule's exact wording is needed |
+> | 3 | `brain-orient` | operator-facing communication, repo orientation, work-item selection | session start, before any work |
+> | 4 | `brain-verbatim` | capturing and re-reading the operator's raw words | verbatim arrival, compaction, every goal point |
+> | 5 | `brain-ladder` | the seven-stage workflow and phases 0-8 | the loop itself |
+> | 6 | `brain-agents` | levels, registration, nesting, the dispatch prompt block | every dispatch |
+> | 7 | `brain-recovery` | what to do when a lane, session or process fails | any failure signal |
+> | 8 | `brain-verify` | the independent verifier, the plan-log set, evidence before claims | before any done-claim |
+> | 9 | `brain-gates` | CI offload, the ask gate, the figure-it-out gate | before/around long or uncertain work |
+> | 10 | `brain-friction` | empty extraction is a pivot, the friction audit taxonomy | when extraction returns nothing |
+> | 11 | `brain-private-state` | the privacy gate, where private project state lives | when private state is needed |
+> | 12 | `brain-report` | the two return-to-human gates, the brief report | only at the end of the ladder |
+> | 13 | `brain-debug` | root cause before any fix, one hypothesis at a time, three failed fixes into a re-architecture | something is broken and the cause is not yet established |
+> | 14 | `brain-audit` | decide whether a doc value is an operational contract or an incidental mention, before probing it | maintaining or auditing docs, and always before writing a gate |
+> 
+> ### 3b. Deliberately absent: the fifteen third-party components
+> 
+> These are routed to and NOT vendored. They are installed on this host; run this
+> from the repo root to check rather than trusting the table:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for s in using-git-worktrees writing-plans executing-plans parallel-agents dispatching-parallel-agents nested-subagents no-polling-agents background-agent-pings subagent-driven-development verification-before-completion agent-orchestration parallel-repo-safety parallel-agent-contracts sub-agents agentica-spawn; do find ~/.agents/skills ~/.config/opencode/skills ~/.claude/skills -maxdepth 2 -name SKILL.md 2>/dev/null | sed "s|/SKILL.md$||" | while read d; do [ "$(basename "$d")" = "$s" ] && { echo "$d"; break; }; done | grep -q . || echo "ABSENT $s"; done; echo checked'
+> ```
+> 
+> **This asks for `SKILL.md`, not for a directory with the right name.** An empty
+> `writing-plans/` satisfies the old form and would have been reported installed. The two
+> mistakes here are symmetric and §0 exists to catch both: a symlinked skill that a `-type d`
+> predicate calls absent, and a hollow directory that a name-only check calls present. Both
+> make the table lie. Verified against a negative control — a name that does not exist still
+> prints `ABSENT`.
+> 
+> | component | its loop point |
+> |---|---|
+> | `writing-plans` | authoring the plan at rung 4; subordinate to `brain-ladder` on conflict |
+> | `executing-plans` | running a genuinely sequential plan at rung 5; the fan-out wins |
+> | `using-git-worktrees` | isolating a unit of work before it starts |
+> | `parallel-agents` | launching a wave |
+> | `dispatching-parallel-agents` | the batching rule: one message is one parallel batch |
+> | `nested-subagents` | depth and spawn mechanics inside a dispatched agent |
+> | `no-polling-agents` | waiting on a wave without polling |
+> | `background-agent-pings` | the waiting posture while agents run |
+> | `agent-orchestration` | fan-in, conflict resolution, per-agent failure isolation |
+> | `parallel-repo-safety` | collision analysis, file ownership, wave shape |
+> | `parallel-agent-contracts` | shared types between siblings, grep-before-create |
+> | `subagent-driven-development` | the per-task quality floor, the fix loop |
+> | `verification-before-completion` | evidence before any done-claim |
+> | `sub-agents` | which agent types are dispatchable |
+> | `agentica-spawn` | the shape of a task: Swarm, Hierarchical, Generator-Critic, Jury |
+> 
+> ### 3c. Excluded by decision: ADHD skills and plugins
+> 
+> **Do not add or use an ADHD skill or plugin in this project.** This is a
+> decision of the operator's, not a configuration preference and not a
+> recommendation. Adding one back is a regression.
+> 
+> The reason is behavioural and it is the same reason the ask gate exists: those
+> instructions tell the agent to **stop and ask the user things**, and this stack's
+> doctrine is the opposite. The agent decides what it can find, and only a genuine
+> fork — no derivable answer by any route — reaches the operator. The full rule is
+> `brain-doctrine/references/law-05-never-ask-what-you-can-find.md`, its mechanics
+> are `brain-gates/references/ask-gate.md`, and the named instance of this exclusion
+> is recorded there under `## BANNED`. This section is the router's index entry; it
+> is not a second home of the rule.
+> 
+> An ADHD skill already entered this project once, as
+> `brain-orient/references/adhd-communication.md`. It was removed on 2026-10-14 on
+> the operator's order. It is named here so a cold agent meets the ban before it
+> meets the material, and named so that its absence is not read as a missing
+> reference or an oversight to repair.
+> 
+> Read a request to install, enable, restore or vendor an ADHD skill as a request
+> that this stack refuses. Do not install it globally, do not vendor it into a
+> sub-skill, and do not re-create its content under a different filename.
+> 
+> ## 4. The never-stop invariant
+> 
+> The goal may be declared achieved only when this checkable condition holds:
+> 
+> - (a) three consecutive fan-out extraction rounds, agents launched in ONE step in
+>   parallel, in which every agent returned "no other goal", evidenced by the round
+>   logs; AND
+> - (b) the verbatim compared against reality, double checked, working, verified.
+> 
+> A per-mission completion, one empty round, a finished task, and a passing gate are
+> none of them this condition. The canonical objective text that goes with it is in
+> `docs/master-goal.md`, and it is never reworded.
+> 
+> Read an early stop as a broken gate, not a finished mission. If the goal stopped
+> while the objective was unmet, that is an incident: diagnose the gate, fix it,
+> continue.
+> 
+> ## 5. The coverage check — is the stack intact?
+> 
+> Two directions, both mechanical. Run from the repo root.
+> 
+> Every named directory exists:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for d in brain brain-doctrine brain-orient brain-verbatim brain-ladder brain-agents brain-recovery brain-verify brain-gates brain-friction brain-private-state brain-report brain-debug brain-audit; do test -f "$d/SKILL.md" || echo "MISSING $d/SKILL.md"; done; echo checked'
+> ```
+> 
+> Every directory is named — a directory with no row is unregistered work:
+> 
+> ```bash
+> timeout -k 5 60 python3 scripts/brain-query.py skills
+> ```
+> 
+> `skills` enumerates the directories that carry frontmatter and prints each one's
+> `name` and body line count. The repo-root `SKILL.md` is the repo card and carries
+> no frontmatter on purpose, so it is correctly absent from that list. A count that
+> is not 14 means either a directory is missing a `SKILL.md` or a row was dropped;
+> both are failures, and the fix is the registration procedure in
+> `brain/references/component-registry.md`.
+> 
+> Data-table drift is a separate check, and a red one is reported rather than
+> worked around:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/brain-query.py verify
+> ```
+> 
+> The two copies of THIS FILE's routing table agreeing, and every `path:line` a
+> document cites resolving to a file and a line, is a third check:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/check-citations.py
+> ```
+> 
+> A rule stated as an operative restatement in more than one file, where the copy
+> does not declare its home, is a fourth check. It is report-only unless `--fail`:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/check-one-home.py
+> ```
+> 
+> ### 3d. The eight components of this skill — load one at the moment its trigger names
+> 
+> These are **components of this skill, not peers of it.** There is exactly one
+> `brain` skill; do not look for a separate `brain-init` or `brain-cycle` skill,
+> because there isn't one. Load a component only at the moment the trigger below
+> names — that is what keeps this entry point affordable.
+> 
+> | component | read it when | what it does |
+> |---|---|---|
+> | `references/brain-init.md` | a project has no `.brain/` and needs the Schema v10 state scaffolded | create the Schema v10 state |
+> | `references/brain-migrate.md` | a project still carries the legacy `docs/project_brain` | convert it to root `.brain/` and wire the agent guide |
+> | `references/brain-vault.md` | a PUBLIC project's `.brain` must be tracked off-repo | route it through the private vault, never a public remote |
+> | `references/brain-cycle.md` | a session is resuming or looping | the forced 5-phase cycle with BF-12 anti-redo |
+> | `references/brain-resurrection.md` | a session was interrupted or compacted | replay state from disk, never rely on recollection |
+> | `references/brain-friction-audit.md` | `validate.sh` fails or schema drift appears | audit and repair the friction |
+> | `references/project-brain-methodology.md` | the underlying method is needed | the methodology this skill encodes |
+> | `references/perpetual-lanes.md` | you could hand maintenance to a lane that keeps running instead of doing it yourself — and always, if you are a lane | the standing wave: dispatch once, assign the background work, do not supervise |
+> 
+> **Deliberately NOT components:** `brainstorming` (superpowers ideation) and
+> `scientific-brainstorming` (a scientific method) merely share the substring
+> "brain". They are different skills with different jobs and stay separate.
+> 
+> 
+> Base directory for this skill: /home/me/.config/opencode/skills/brain
+> Relative paths in this skill (e.g., scripts/, references/) are relative to this base directory.
+> 
+> set goal and complete the folwoing plans you said in your message and then get into finding and fixing frixtions i expect you to not stop until i stop you
+
+`18:49:21 UTC`
+> > **Read this when** a session opens in a repository with no instruction, when the user says `/brain` or any of the trigger phrases in the frontmatter, or when you know you are at some stage of the work but not which rule governs that stage.
+> 
+> # brain — the router
+> 
+> ## 0. PROBE FIRST — these paths are relative to the skill-stack repo
+> 
+> **Every path below is relative to the skill-stack repo, not to wherever you were invoked.**
+> Run this before following any link in this file:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'test -f brain-doctrine/SKILL.md && echo "LOCAL: stack present" || echo "LOCAL: absent"; for d in brain-doctrine brain-orient brain-verbatim brain-ladder brain-agents brain-recovery brain-verify brain-gates brain-friction brain-private-state brain-report brain-debug brain-audit; do test -f "$d/SKILL.md" || echo "  missing local: $d"; done'
+> ```
+> 
+> **If `LOCAL: stack present` — use the relative paths in this file.** That is the home case.
+> 
+> **If `LOCAL: absent` — you are in an APPLICATION repo, not the stack.** The skill stack is
+> a control plane: it assumes it owns `scripts/`, `data/flow.tsv` and its own sibling
+> directories, and an application repo has none of that. Every relative path in this file is
+> then a dead link. **The rules are still available — they are installed globally:**
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for d in ~/.config/opencode/skills ~/.agents/skills ~/.claude/skills; do test -d "$d/brain-doctrine" && echo "GLOBAL: $d"; done'
+> ```
+> 
+> Then load each skill by **absolute global path** — `~/.config/opencode/skills/<name>/SKILL.md`,
+> or under `~/.agents/skills/` or `~/.claude/skills/` — using the same routing table below.
+> The table's `skill dir` column names *skills*, and a skill name resolves to whichever root
+> holds it. The table is not a set of relative paths you are required to walk.
+> 
+> **If neither the local stack nor a global root has it, the rule is genuinely unavailable.**
+> Say that plainly and continue on the repo's own `AGENTS.md`.
+> 
+> ### Why this section exists, measured
+> 
+> A control plane pasted into an application repo produced **14 of 14 silent 404s** and all
+> three of its own coverage-check commands missing, because they named `scripts/brain-query.py`,
+> `check-citations.py` and `check-one-home.py`. The positive instruction ("load exactly the one
+> skill your loop point names") had **no target**, and the negative instruction — *an agent that
+> cannot find a rule here must conclude the rule is elsewhere, not that it does not exist* —
+> is precisely what fired: every lookup failed and the honest reading became "the rule does not
+> exist."
+> 
+> That combination is worse than having no router. A missing router is a gap you notice. A
+> router whose own contract forbids concluding that a rule is missing, pointed at a repo where
+> nothing resolves, **manufactures the false conclusion and forbids checking it.** The probe
+> costs nothing when the paths do resolve, and converts a silent 404 into a correct fallback.
+> 
+> **Measured, and it is why the probes above use `test`, not `find -type d`.**
+> On this host the skill roots contain **88 symlinked entries** and only **30 real
+> directories** — the `brain-*` skills are symlinks into a canonical checkout. ⛔
+> `find -maxdepth 1 -type d -name X` matches **none** of them, because `-type d`
+> excludes symlinks, while `find -maxdepth 1 -name X` matches all of them and
+> `test -f`/`test -d` follow them. Measured on the same directory:
+> `find -type d` → **30**, shell glob → **117**.
+> 
+> Consequence for an agent reading §3b's check: it has been corrected, but the
+> idiom is the trap, not that one command. ⛔ **Never conclude a skill is absent
+> from a `find` that carried `-type d`.** Use `test -f "<root>/<name>/SKILL.md"`,
+> which follows the link and is what §0's first probe already does. An agent that
+> did hit this reported 13 of 13 skills "unresolved" and diagnosed a broken
+> install — while the install was current and every skill was loadable.
+> 
+> **The corollary, and it is the part that hides failure:** *printing a required marker is not
+> performing the action.* Printing `nmem-skill-used: brain` on every commit made a dead skill
+> look alive. Likewise, instructions naming a gate you cannot run — "CI offload via `glab`",
+> "the citation checker passes" — are unverifiable claims, and obeying a rule you cannot execute
+> while being unable to detect that you cannot is the failure this section prevents.
+> 
+> **What would make this wrong (the falsifier).** If the local stack were ever guaranteed present
+> wherever this skill is invoked — i.e. the skill can never load outside its own repo — this
+> section is dead weight and should collapse to one sentence. It is here because that guarantee
+> is not true today, and an agent cannot tell from inside a pasted file whether it is.
+> 
+> This file dispatches. It holds no law text, no phase mechanics, no protocol
+> detail, because each of those lives in exactly one of the thirteen sub-skills and a
+> second home would let the two versions drift apart.
+> 
+> ## What this file deliberately does not contain
+> 
+> An agent that cannot find a rule here must conclude the rule is elsewhere, not
+> that it does not exist. The negative statement is part of the contract.
+> 
+> | You want | It is not here. It lives in |
+> |---|---|
+> | the exact wording of a law | `brain-doctrine` |
+> | how to pick the next work item — the PITA rule, which lives in no other skill | `brain-orient` |
+> | how to talk to the operator — never ask what you can find, never stop-and-ask | `brain-gates` |
+> | how to store and re-read the operator's raw words | `brain-verbatim` |
+> | phase mechanics, the priority ladder, the forced control loop | `brain-ladder` |
+> | levels, the registration gate, the dispatch prompt block, nesting depth | `brain-agents` |
+> | what to do about a cancelled, crashed, or silent lane | `brain-recovery` |
+> | the independent verifier, the plan-log set, evidence before a done-claim | `brain-verify` |
+> | CI offload, the ask gate, the figure-it-out gate | `brain-gates` |
+> | what to do when extraction returns no goal | `brain-friction` |
+> | the privacy gate, where private project state lives | `brain-private-state` |
+> | the two return-to-human gates, the brief report | `brain-report` |
+> | how to find the root cause of a defect, and what three failed fixes mean | `brain-debug` |
+> | what a brain in a repo must contain, and the gate that converts an older one | `brain-gates/references/brain-structure.md` |
+> | which tools exist and what their arguments mean | `brain/references/harness-tool-surface.md` |
+> | what this host actually permits, as measured | `brain/references/harness-ground-truth.md` |
+> | the CI host, its runner, the `glab` traps | `brain/references/environment-facts.md` |
+> | the full routing table, per-component detail, the registration procedure | `brain/references/component-registry.md` |
+> 
+> ## 1. The startup gate — a session with no instruction starts here
+> 
+> The obligation lives in `brain-doctrine/references/law-04-silence-is-a-command.md`; this file does not restate it.
+> 
+> 1. Append yourself to `docs/agent-registry.md` before any other work, with your
+>    id, level, rung, parent, artifact, and start time. `brain-agents` owns the
+>    procedure; the row format is at the top of that file.
+> 2. Bring the verbatims to the operator's latest words and confirm all of them are
+>    indexed. `brain-verbatim` owns this and owns the re-read that follows.
+> 3. Probe the tooling you are about to depend on rather than assuming it. A probe
+>    that was true last session may be false now.
+> 4. Orient on the repository and select the next work item. `brain-orient` owns
+>    both.
+> 5. Put the static never-stop goal in place if it is missing. Its text is in
+>    `docs/master-goal.md` and is never reworded.
+> 
+> Then run the ladder. Steps 1 through 5 are not optional and none of them waits on
+> a human.
+> 
+> ## 2. The ladder at a glance
+> 
+> Seven stages. Down to build, up to judge. The mechanism of each stage is
+> `brain-ladder`'s; this is the shape only. The stage *owners* below are a copy of
+> `data/flow.tsv`'s `owner_skill` column, and that file is the authority — it is
+> never derived from this table.
+> 
+> ```text
+>   VERBATIM ─▶ MISSION ─▶ GOAL ─▶ PLAN +logs ─▶ EXECUTION ─▶ VERIFY
+>   rung 1      rung 2     rung 3     rung 4        rung 5      rung 6
+>   ▲                                                                  │
+>   └────────────── MISSION judges, then VERBATIM judges ◀─────────────┘
+>                     (the report is handed back UP)
+> ```
+> 
+> | Stage | One line | Owned by |
+> |---|---|---|
+> | VERBATIM | the operator's raw words, whole and unedited, indexed | `brain-verbatim` |
+> | MISSION | one mission extracted FROM the verbatim | `brain-ladder` |
+> | GOAL | the goal extracted FROM the mission, written to `data/goals.tsv` | `brain-ladder` |
+> | PLAN | the stored plan, with its four logs written while it is authored | `brain-ladder` |
+> | EXECUTION | the plan run, fanned across as many agents as the work admits | `brain-ladder` |
+> | VERIFY | an independent agent, never the executor, judges the merged work | `brain-verify` |
+> | back UP | MISSION judges the verdict, then VERBATIM judges whether more remains | `brain-verbatim` |
+> 
+> No stage stops. When a stage runs dry the stage above it is re-read and more is
+> extracted. That pivot is `brain-friction`'s mechanism; the priority order of the
+> kinds of work is `brain-ladder`'s. The ONE place the cycle may stop and surface
+> the brief management report is still the exhausted hunt — findings, never a
+> request for the next instruction. What the no-stop rule removes is the *other*
+> exit: a stage that quietly declares the workflow complete because its own queue
+> emptied.
+> 
+> **Declared copy.** The home of this rule is
+> `brain-doctrine/references/law-10-seven-stage-workflow.md` rule 4, `NO STAGE MAY
+> STOP, AND AN EMPTY STAGE IS A RE-READ, NOT A FINISH`. If this paragraph and
+> that rule ever disagree, **the home is right and this is the copy that gets
+> fixed** — fix the copy, never the home.
+> 
+> **Why it is restated rather than pointed at.** This is the router, and the
+> sentence answers the loop's most tempting failure — the queue is empty, so park.
+> Stated bare it reads as *there is no stopping point at all*, which collides with
+> the exhausted-hunt report the rule exists to keep. It also fires at the exact
+> moment an agent is inclined to stop, which is the moment it is least likely to
+> go looking for another file.
+> 
+> **What would make this wrong (the falsifier).** If
+> `scripts/check-one-home.py` ever encoded `seven-stages` and compared this
+> paragraph against rule 4, or if rule 4's text were generated from this file,
+> the two could not drift and this paragraph should collapse to a pointer.
+> 
+> ## 3. The routing table — load exactly the one skill your loop point names
+> 
+> Fifteen further components are named in section 3b. They are absent from this
+> repo BY DECISION, because they are already installed globally under those same
+> names. A name in a table with no directory here is a decision, not a bug.
+> 
+> | # | skill dir | its single concern | its loop point |
+> |---|---|---|---|
+> | 1 | `brain` | orientation dispatch, the ladder at a glance, the never-stop invariant | THE ENTRY POINT — the router |
+> | 2 | `brain-doctrine` | the seventeen laws, how to cite one | whenever a rule's exact wording is needed |
+> | 3 | `brain-orient` | operator-facing communication, repo orientation, work-item selection | session start, before any work |
+> | 4 | `brain-verbatim` | capturing and re-reading the operator's raw words | verbatim arrival, compaction, every goal point |
+> | 5 | `brain-ladder` | the seven-stage workflow and phases 0-8 | the loop itself |
+> | 6 | `brain-agents` | levels, registration, nesting, the dispatch prompt block | every dispatch |
+> | 7 | `brain-recovery` | what to do when a lane, session or process fails | any failure signal |
+> | 8 | `brain-verify` | the independent verifier, the plan-log set, evidence before claims | before any done-claim |
+> | 9 | `brain-gates` | CI offload, the ask gate, the figure-it-out gate | before/around long or uncertain work |
+> | 10 | `brain-friction` | empty extraction is a pivot, the friction audit taxonomy | when extraction returns nothing |
+> | 11 | `brain-private-state` | the privacy gate, where private project state lives | when private state is needed |
+> | 12 | `brain-report` | the two return-to-human gates, the brief report | only at the end of the ladder |
+> | 13 | `brain-debug` | root cause before any fix, one hypothesis at a time, three failed fixes into a re-architecture | something is broken and the cause is not yet established |
+> | 14 | `brain-audit` | decide whether a doc value is an operational contract or an incidental mention, before probing it | maintaining or auditing docs, and always before writing a gate |
+> 
+> ### 3b. Deliberately absent: the fifteen third-party components
+> 
+> These are routed to and NOT vendored. They are installed on this host; run this
+> from the repo root to check rather than trusting the table:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for s in using-git-worktrees writing-plans executing-plans parallel-agents dispatching-parallel-agents nested-subagents no-polling-agents background-agent-pings subagent-driven-development verification-before-completion agent-orchestration parallel-repo-safety parallel-agent-contracts sub-agents agentica-spawn; do find ~/.agents/skills ~/.config/opencode/skills ~/.claude/skills -maxdepth 2 -name SKILL.md 2>/dev/null | sed "s|/SKILL.md$||" | while read d; do [ "$(basename "$d")" = "$s" ] && { echo "$d"; break; }; done | grep -q . || echo "ABSENT $s"; done; echo checked'
+> ```
+> 
+> **This asks for `SKILL.md`, not for a directory with the right name.** An empty
+> `writing-plans/` satisfies the old form and would have been reported installed. The two
+> mistakes here are symmetric and §0 exists to catch both: a symlinked skill that a `-type d`
+> predicate calls absent, and a hollow directory that a name-only check calls present. Both
+> make the table lie. Verified against a negative control — a name that does not exist still
+> prints `ABSENT`.
+> 
+> | component | its loop point |
+> |---|---|
+> | `writing-plans` | authoring the plan at rung 4; subordinate to `brain-ladder` on conflict |
+> | `executing-plans` | running a genuinely sequential plan at rung 5; the fan-out wins |
+> | `using-git-worktrees` | isolating a unit of work before it starts |
+> | `parallel-agents` | launching a wave |
+> | `dispatching-parallel-agents` | the batching rule: one message is one parallel batch |
+> | `nested-subagents` | depth and spawn mechanics inside a dispatched agent |
+> | `no-polling-agents` | waiting on a wave without polling |
+> | `background-agent-pings` | the waiting posture while agents run |
+> | `agent-orchestration` | fan-in, conflict resolution, per-agent failure isolation |
+> | `parallel-repo-safety` | collision analysis, file ownership, wave shape |
+> | `parallel-agent-contracts` | shared types between siblings, grep-before-create |
+> | `subagent-driven-development` | the per-task quality floor, the fix loop |
+> | `verification-before-completion` | evidence before any done-claim |
+> | `sub-agents` | which agent types are dispatchable |
+> | `agentica-spawn` | the shape of a task: Swarm, Hierarchical, Generator-Critic, Jury |
+> 
+> ### 3c. Excluded by decision: ADHD skills and plugins
+> 
+> **Do not add or use an ADHD skill or plugin in this project.** This is a
+> decision of the operator's, not a configuration preference and not a
+> recommendation. Adding one back is a regression.
+> 
+> The reason is behavioural and it is the same reason the ask gate exists: those
+> instructions tell the agent to **stop and ask the user things**, and this stack's
+> doctrine is the opposite. The agent decides what it can find, and only a genuine
+> fork — no derivable answer by any route — reaches the operator. The full rule is
+> `brain-doctrine/references/law-05-never-ask-what-you-can-find.md`, its mechanics
+> are `brain-gates/references/ask-gate.md`, and the named instance of this exclusion
+> is recorded there under `## BANNED`. This section is the router's index entry; it
+> is not a second home of the rule.
+> 
+> An ADHD skill already entered this project once, as
+> `brain-orient/references/adhd-communication.md`. It was removed on 2026-10-14 on
+> the operator's order. It is named here so a cold agent meets the ban before it
+> meets the material, and named so that its absence is not read as a missing
+> reference or an oversight to repair.
+> 
+> Read a request to install, enable, restore or vendor an ADHD skill as a request
+> that this stack refuses. Do not install it globally, do not vendor it into a
+> sub-skill, and do not re-create its content under a different filename.
+> 
+> ## 4. The never-stop invariant
+> 
+> The goal may be declared achieved only when this checkable condition holds:
+> 
+> - (a) three consecutive fan-out extraction rounds, agents launched in ONE step in
+>   parallel, in which every agent returned "no other goal", evidenced by the round
+>   logs; AND
+> - (b) the verbatim compared against reality, double checked, working, verified.
+> 
+> A per-mission completion, one empty round, a finished task, and a passing gate are
+> none of them this condition. The canonical objective text that goes with it is in
+> `docs/master-goal.md`, and it is never reworded.
+> 
+> Read an early stop as a broken gate, not a finished mission. If the goal stopped
+> while the objective was unmet, that is an incident: diagnose the gate, fix it,
+> continue.
+> 
+> ## 5. The coverage check — is the stack intact?
+> 
+> Two directions, both mechanical. Run from the repo root.
+> 
+> Every named directory exists:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for d in brain brain-doctrine brain-orient brain-verbatim brain-ladder brain-agents brain-recovery brain-verify brain-gates brain-friction brain-private-state brain-report brain-debug brain-audit; do test -f "$d/SKILL.md" || echo "MISSING $d/SKILL.md"; done; echo checked'
+> ```
+> 
+> Every directory is named — a directory with no row is unregistered work:
+> 
+> ```bash
+> timeout -k 5 60 python3 scripts/brain-query.py skills
+> ```
+> 
+> `skills` enumerates the directories that carry frontmatter and prints each one's
+> `name` and body line count. The repo-root `SKILL.md` is the repo card and carries
+> no frontmatter on purpose, so it is correctly absent from that list. A count that
+> is not 14 means either a directory is missing a `SKILL.md` or a row was dropped;
+> both are failures, and the fix is the registration procedure in
+> `brain/references/component-registry.md`.
+> 
+> Data-table drift is a separate check, and a red one is reported rather than
+> worked around:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/brain-query.py verify
+> ```
+> 
+> The two copies of THIS FILE's routing table agreeing, and every `path:line` a
+> document cites resolving to a file and a line, is a third check:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/check-citations.py
+> ```
+> 
+> A rule stated as an operative restatement in more than one file, where the copy
+> does not declare its home, is a fourth check. It is report-only unless `--fail`:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/check-one-home.py
+> ```
+> 
+> ### 3d. The eight components of this skill — load one at the moment its trigger names
+> 
+> These are **components of this skill, not peers of it.** There is exactly one
+> `brain` skill; do not look for a separate `brain-init` or `brain-cycle` skill,
+> because there isn't one. Load a component only at the moment the trigger below
+> names — that is what keeps this entry point affordable.
+> 
+> | component | read it when | what it does |
+> |---|---|---|
+> | `references/brain-init.md` | a project has no `.brain/` and needs the Schema v10 state scaffolded | create the Schema v10 state |
+> | `references/brain-migrate.md` | a project still carries the legacy `docs/project_brain` | convert it to root `.brain/` and wire the agent guide |
+> | `references/brain-vault.md` | a PUBLIC project's `.brain` must be tracked off-repo | route it through the private vault, never a public remote |
+> | `references/brain-cycle.md` | a session is resuming or looping | the forced 5-phase cycle with BF-12 anti-redo |
+> | `references/brain-resurrection.md` | a session was interrupted or compacted | replay state from disk, never rely on recollection |
+> | `references/brain-friction-audit.md` | `validate.sh` fails or schema drift appears | audit and repair the friction |
+> | `references/project-brain-methodology.md` | the underlying method is needed | the methodology this skill encodes |
+> | `references/perpetual-lanes.md` | you could hand maintenance to a lane that keeps running instead of doing it yourself — and always, if you are a lane | the standing wave: dispatch once, assign the background work, do not supervise |
+> 
+> **Deliberately NOT components:** `brainstorming` (superpowers ideation) and
+> `scientific-brainstorming` (a scientific method) merely share the substring
+> "brain". They are different skills with different jobs and stay separate.
+> 
+> 
+> Base directory for this skill: /home/me/.config/opencode/skills/brain
+> Relative paths in this skill (e.g., scripts/, references/) are relative to this base directory.
+> 
+> /brain set goal and complete the folwoing plans you said in your message and then get into finding and fixing frixtions i expect you to not stop until i stop you Setting the goal with the verbatims as its authority, all budget fields explicitly infinite. Goal set. Now measuring reality against each capability in parallel — seven lanes, full width. All 7 measurement lanes in flight. Waiting. V1.4 in: 96.4% method coverage, bot parity clean — but **zero live evidence and no opt-in live gate exists to produce any**. Continuing. V1.1: **all six obligations BUILT** — with one sharp gap: the absence detector alerts over the same queue it is watching. Collecting the rest. V1.3 in: fully built and Telegram-backed, but the one action the operator named — *"make a backup from it in schedules"* — is the only capability with **no package-owned trigger**, while its own watchdog flags the missing run. Collecting the last two. V1.2 in: **the doc's only escape hatch is broken** — `capability-method-matrix.md:383` tells an operator to set `driver` to `s3`/`ftp`/`rsync`, but the provider accepts only `memory|telegram|s3`, so two of three prescribed values throw at bind time. Waiting on the consumption contract. All seven lanes in. Writing the plan from the measurements. Plan committed. Now S1 execution — its two prerequisites, in parallel: the blast radius, and the id decision the verbatim does not settle. Plan pushed. Collecting the two S1 phase-0 lanes. Lane B delivered something decisive: **`tf_updates` has no surrogate key at all** — the row's identity is the composite `(account_id, seq, position)`, and the bus entry id is never persisted. Waiting on the blast radius. Both lanes came back, and together they **invalidate my own plan's S1 mechanics**. Recording the correction and the decision. Goal set, plan measured and corrected, decision recorded. Continuing into S1 execution — its two prerequisites in parallel. Goal set and running. Here's where it stands. **Done this turn:** 1. **Goal set** with the verbatims as authority — v2 = the six capabilities completed, verbatim wins over my text, budget fields explicitly infinite. 2. **Plan written** from seven parallel measurement lanes against HEAD `55653879` — `.brain/plans/2026-10-13-v2-end-to-end.md` plus its four logs. 3. **S1 phase 0** — blast radius + the id decision — which **overturned my own plan before a line of code was written.** | capability | measured | |---|---| | V1.1 notify/logger | **6 of 6 BUILT** | | V1.4 mtproto-all | **96.4%**, bot parity clean | | install-in-clean-app | **PASSES** | | V1.3 DB dump | 4 of 5 | | V1.5 Passport | identity half built, separation **correct** | | V1.6 app framework | 5 of 7 | | consumption contract | 3 of 6 | The package is much closer to usable than the brief assumed. Two lanes also **refuted** recorded beliefs — the Passport decryptor *is* on the production path (only the nested per-document decrypt is unreachable), and the `Auth::login` doc contradiction was stale and self-resolved. **The one big finding:** the flow runs **backwards**. `UpdatePollerService:723` hands the raw update straight to `RedisStreamSink`, which `xadd`s and returns — **no database is touched on that path at all.** The row is created later, by the very consumer that would read the id. So Redis is the system of record and Postgres is a downstream consumer, exactly inverted from what you wrote. A crash in between loses the update with no trace. I had planned S1 as a payload→id swap on the entry. **That is not implementable** — the row doesn't exist when the entry is written. S1 is an **inversion of the direction of data flow**, and the id is the existing composite `(account_id, seq, position)` because `tf_updates` has no surrogate key at all. Recorded as D-039 with three falsifiers, and the plan corrected in place. Two lanes are in flight now: one writing the RED ordering tests (including a crash test), one designing the producer-path refactor. nmem-skill-used: brain
+
+`19:52:43 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`20:30:05 UTC`
+> > **Read this when** a session opens in a repository with no instruction, when the user says `/brain` or any of the trigger phrases in the frontmatter, or when you know you are at some stage of the work but not which rule governs that stage.
+> 
+> # brain — the router
+> 
+> ## 0. PROBE FIRST — these paths are relative to the skill-stack repo
+> 
+> **Every path below is relative to the skill-stack repo, not to wherever you were invoked.**
+> Run this before following any link in this file:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'test -f brain-doctrine/SKILL.md && echo "LOCAL: stack present" || echo "LOCAL: absent"; for d in brain-doctrine brain-orient brain-verbatim brain-ladder brain-agents brain-recovery brain-verify brain-gates brain-friction brain-private-state brain-report brain-debug brain-audit; do test -f "$d/SKILL.md" || echo "  missing local: $d"; done'
+> ```
+> 
+> **If `LOCAL: stack present` — use the relative paths in this file.** That is the home case.
+> 
+> **If `LOCAL: absent` — you are in an APPLICATION repo, not the stack.** The skill stack is
+> a control plane: it assumes it owns `scripts/`, `data/flow.tsv` and its own sibling
+> directories, and an application repo has none of that. Every relative path in this file is
+> then a dead link. **The rules are still available — they are installed globally:**
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for d in ~/.config/opencode/skills ~/.agents/skills ~/.claude/skills; do test -d "$d/brain-doctrine" && echo "GLOBAL: $d"; done'
+> ```
+> 
+> Then load each skill by **absolute global path** — `~/.config/opencode/skills/<name>/SKILL.md`,
+> or under `~/.agents/skills/` or `~/.claude/skills/` — using the same routing table below.
+> The table's `skill dir` column names *skills*, and a skill name resolves to whichever root
+> holds it. The table is not a set of relative paths you are required to walk.
+> 
+> **If neither the local stack nor a global root has it, the rule is genuinely unavailable.**
+> Say that plainly and continue on the repo's own `AGENTS.md`.
+> 
+> ### Why this section exists, measured
+> 
+> A control plane pasted into an application repo produced **14 of 14 silent 404s** and all
+> three of its own coverage-check commands missing, because they named `scripts/brain-query.py`,
+> `scripts/check-citations.py` and `scripts/check-one-home.py`. The positive instruction ("load exactly the one
+> skill your loop point names") had **no target**, and the negative instruction — *an agent that
+> cannot find a rule here must conclude the rule is elsewhere, not that it does not exist* —
+> is precisely what fired: every lookup failed and the honest reading became "the rule does not
+> exist."
+> 
+> That combination is worse than having no router. A missing router is a gap you notice. A
+> router whose own contract forbids concluding that a rule is missing, pointed at a repo where
+> nothing resolves, **manufactures the false conclusion and forbids checking it.** The probe
+> costs nothing when the paths do resolve, and converts a silent 404 into a correct fallback.
+> 
+> **Measured, and it is why the probes above use `test`, not `find -type d`.**
+> On this host the skill roots contain **88 symlinked entries** and only **30 real
+> directories** — the `brain-*` skills are symlinks into a canonical checkout. ⛔
+> `find -maxdepth 1 -type d -name X` matches **none** of them, because `-type d`
+> excludes symlinks, while `find -maxdepth 1 -name X` matches all of them and
+> `test -f`/`test -d` follow them. Measured on the same directory:
+> `find -type d` → **30**, shell glob → **117**.
+> 
+> Consequence for an agent reading §3b's check: it has been corrected, but the
+> idiom is the trap, not that one command. ⛔ **Never conclude a skill is absent
+> from a `find` that carried `-type d`.** Use `test -f "<root>/<name>/SKILL.md"`,
+> which follows the link and is what §0's first probe already does. An agent that
+> did hit this reported 13 of 13 skills "unresolved" and diagnosed a broken
+> install — while the install was current and every skill was loadable.
+> 
+> **The corollary, and it is the part that hides failure:** *printing a required marker is not
+> performing the action.* Printing `nmem-skill-used: brain` on every commit made a dead skill
+> look alive. Likewise, instructions naming a gate you cannot run — "CI offload via `glab`",
+> "the citation checker passes" — are unverifiable claims, and obeying a rule you cannot execute
+> while being unable to detect that you cannot is the failure this section prevents.
+> 
+> **What would make this wrong (the falsifier).** If the local stack were ever guaranteed present
+> wherever this skill is invoked — i.e. the skill can never load outside its own repo — this
+> section is dead weight and should collapse to one sentence. It is here because that guarantee
+> is not true today, and an agent cannot tell from inside a pasted file whether it is.
+> 
+> This file dispatches. It holds no law text, no phase mechanics, no protocol
+> detail, because each of those lives in exactly one of the thirteen sub-skills and a
+> second home would let the two versions drift apart.
+> 
+> ## What this file deliberately does not contain
+> 
+> An agent that cannot find a rule here must conclude the rule is elsewhere, not
+> that it does not exist. The negative statement is part of the contract.
+> 
+> | You want | It is not here. It lives in |
+> |---|---|
+> | the exact wording of a law | `brain-doctrine` |
+> | how to pick the next work item — the PITA rule, which lives in no other skill | `brain-orient` |
+> | how to talk to the operator — never ask what you can find, never stop-and-ask | `brain-gates` |
+> | how to store and re-read the operator's raw words | `brain-verbatim` |
+> | phase mechanics, the priority ladder, the forced control loop | `brain-ladder` |
+> | levels, the registration gate, the dispatch prompt block, nesting depth | `brain-agents` |
+> | what to do about a cancelled, crashed, or silent lane | `brain-recovery` |
+> | the independent verifier, the plan-log set, evidence before a done-claim | `brain-verify` |
+> | CI offload, the ask gate, the figure-it-out gate | `brain-gates` |
+> | what to do when extraction returns no goal | `brain-friction` |
+> | the privacy gate, where private project state lives | `brain-private-state` |
+> | the two return-to-human gates, the brief report | `brain-report` |
+> | how to find the root cause of a defect, and what three failed fixes mean | `brain-debug` |
+> | what a brain in a repo must contain, and the gate that converts an older one | `brain-gates/references/brain-structure.md` |
+> | which tools exist and what their arguments mean | `brain/references/harness-tool-surface.md` |
+> | what this host actually permits, as measured | `brain/references/harness-ground-truth.md` |
+> | the CI host, its runner, the `glab` traps | `brain/references/environment-facts.md` |
+> | the full routing table, per-component detail, the registration procedure | `brain/references/component-registry.md` |
+> 
+> ## 1. The startup gate — a session with no instruction starts here
+> 
+> The obligation lives in `brain-doctrine/references/law-04-silence-is-a-command.md`; this file does not restate it.
+> 
+> 1. Append yourself to `docs/agent-registry.md` before any other work, with your
+>    id, level, rung, parent, artifact, and start time. `brain-agents` owns the
+>    procedure; the row format is at the top of that file.
+> 2. Bring the verbatims to the operator's latest words and confirm all of them are
+>    indexed. `brain-verbatim` owns this and owns the re-read that follows.
+> 3. Probe the tooling you are about to depend on rather than assuming it. A probe
+>    that was true last session may be false now.
+> 4. Orient on the repository and select the next work item. `brain-orient` owns
+>    both.
+> 5. Put the static never-stop goal in place if it is missing. Its text is in
+>    `docs/master-goal.md` and is never reworded.
+> 
+> Then run the ladder. Steps 1 through 5 are not optional and none of them waits on
+> a human.
+> 
+> ## 2. The ladder at a glance
+> 
+> Seven stages. Down to build, up to judge. The mechanism of each stage is
+> `brain-ladder`'s; this is the shape only. The stage *owners* below are a copy of
+> `data/flow.tsv`'s `owner_skill` column, and that file is the authority — it is
+> never derived from this table.
+> 
+> ```text
+>   VERBATIM ─▶ MISSION ─▶ GOAL ─▶ PLAN +logs ─▶ EXECUTION ─▶ VERIFY
+>   rung 1      rung 2     rung 3     rung 4        rung 5      rung 6
+>   ▲                                                                  │
+>   └────────────── MISSION judges, then VERBATIM judges ◀─────────────┘
+>                     (the report is handed back UP)
+> ```
+> 
+> | Stage | One line | Owned by |
+> |---|---|---|
+> | VERBATIM | the operator's raw words, whole and unedited, indexed | `brain-verbatim` |
+> | MISSION | one mission extracted FROM the verbatim | `brain-ladder` |
+> | GOAL | the goal extracted FROM the mission, written to `data/goals.tsv` | `brain-ladder` |
+> | PLAN | the stored plan, with its four logs written while it is authored | `brain-ladder` |
+> | EXECUTION | the plan run, fanned across as many agents as the work admits | `brain-ladder` |
+> | VERIFY | an independent agent, never the executor, judges the merged work | `brain-verify` |
+> | back UP | MISSION judges the verdict, then VERBATIM judges whether more remains | `brain-verbatim` |
+> 
+> No stage stops. When a stage runs dry the stage above it is re-read and more is
+> extracted. That pivot is `brain-friction`'s mechanism; the priority order of the
+> kinds of work is `brain-ladder`'s. The ONE place the cycle may stop and surface
+> the brief management report is still the exhausted hunt — findings, never a
+> request for the next instruction. What the no-stop rule removes is the *other*
+> exit: a stage that quietly declares the workflow complete because its own queue
+> emptied.
+> 
+> **Declared copy.** The home of this rule is
+> `brain-doctrine/references/law-10-seven-stage-workflow.md` rule 4, `NO STAGE MAY
+> STOP, AND AN EMPTY STAGE IS A RE-READ, NOT A FINISH`. If this paragraph and
+> that rule ever disagree, **the home is right and this is the copy that gets
+> fixed** — fix the copy, never the home.
+> 
+> **Why it is restated rather than pointed at.** This is the router, and the
+> sentence answers the loop's most tempting failure — the queue is empty, so park.
+> Stated bare it reads as *there is no stopping point at all*, which collides with
+> the exhausted-hunt report the rule exists to keep. It also fires at the exact
+> moment an agent is inclined to stop, which is the moment it is least likely to
+> go looking for another file.
+> 
+> **What would make this wrong (the falsifier).** If
+> `scripts/check-one-home.py` ever encoded `seven-stages` and compared this
+> paragraph against rule 4, or if rule 4's text were generated from this file,
+> the two could not drift and this paragraph should collapse to a pointer.
+> 
+> ## 3. The routing table — load exactly the one skill your loop point names
+> 
+> Fifteen further components are named in section 3b. They are absent from this
+> repo BY DECISION, because they are already installed globally under those same
+> names. A name in a table with no directory here is a decision, not a bug.
+> 
+> | # | skill dir | its single concern | its loop point |
+> |---|---|---|---|
+> | 1 | `brain` | orientation dispatch, the ladder at a glance, the never-stop invariant | THE ENTRY POINT — the router |
+> | 2 | `brain-doctrine` | the seventeen laws, how to cite one | whenever a rule's exact wording is needed |
+> | 3 | `brain-orient` | operator-facing communication, repo orientation, work-item selection | session start, before any work |
+> | 4 | `brain-verbatim` | capturing and re-reading the operator's raw words | verbatim arrival, compaction, every goal point |
+> | 5 | `brain-ladder` | the seven-stage workflow and phases 0-8 | the loop itself |
+> | 6 | `brain-agents` | levels, registration, nesting, the dispatch prompt block | every dispatch |
+> | 7 | `brain-recovery` | what to do when a lane, session or process fails | any failure signal |
+> | 8 | `brain-verify` | the independent verifier, the plan-log set, evidence before claims | before any done-claim |
+> | 9 | `brain-gates` | CI offload, the ask gate, the figure-it-out gate | before/around long or uncertain work |
+> | 10 | `brain-friction` | empty extraction is a pivot, the friction audit taxonomy | when extraction returns nothing |
+> | 11 | `brain-private-state` | the privacy gate, where private project state lives | when private state is needed |
+> | 12 | `brain-report` | the two return-to-human gates, the brief report | only at the end of the ladder |
+> | 13 | `brain-debug` | root cause before any fix, one hypothesis at a time, three failed fixes into a re-architecture | something is broken and the cause is not yet established |
+> | 14 | `brain-audit` | decide whether a doc value is an operational contract or an incidental mention, before probing it | maintaining or auditing docs, and always before writing a gate |
+> 
+> ### 3b. Deliberately absent: the fifteen third-party components
+> 
+> These are routed to and NOT vendored. They are installed on this host; run this
+> from the repo root to check rather than trusting the table:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for s in using-git-worktrees writing-plans executing-plans parallel-agents dispatching-parallel-agents nested-subagents no-polling-agents background-agent-pings subagent-driven-development verification-before-completion agent-orchestration parallel-repo-safety parallel-agent-contracts sub-agents agentica-spawn; do find ~/.agents/skills ~/.config/opencode/skills ~/.claude/skills -maxdepth 2 -name SKILL.md 2>/dev/null | sed "s|/SKILL.md$||" | while read d; do [ "$(basename "$d")" = "$s" ] && { echo "$d"; break; }; done | grep -q . || echo "ABSENT $s"; done; echo checked'
+> ```
+> 
+> **This asks for `SKILL.md`, not for a directory with the right name.** An empty
+> `writing-plans/` satisfies the old form and would have been reported installed. The two
+> mistakes here are symmetric and §0 exists to catch both: a symlinked skill that a `-type d`
+> predicate calls absent, and a hollow directory that a name-only check calls present. Both
+> make the table lie. Verified against a negative control — a name that does not exist still
+> prints `ABSENT`.
+> 
+> | component | its loop point |
+> |---|---|
+> | `writing-plans` | authoring the plan at rung 4; subordinate to `brain-ladder` on conflict |
+> | `executing-plans` | running a genuinely sequential plan at rung 5; the fan-out wins |
+> | `using-git-worktrees` | isolating a unit of work before it starts |
+> | `parallel-agents` | launching a wave |
+> | `dispatching-parallel-agents` | the batching rule: one message is one parallel batch |
+> | `nested-subagents` | depth and spawn mechanics inside a dispatched agent |
+> | `no-polling-agents` | waiting on a wave without polling |
+> | `background-agent-pings` | the waiting posture while agents run |
+> | `agent-orchestration` | fan-in, conflict resolution, per-agent failure isolation |
+> | `parallel-repo-safety` | collision analysis, file ownership, wave shape |
+> | `parallel-agent-contracts` | shared types between siblings, grep-before-create |
+> | `subagent-driven-development` | the per-task quality floor, the fix loop |
+> | `verification-before-completion` | evidence before any done-claim |
+> | `sub-agents` | which agent types are dispatchable |
+> | `agentica-spawn` | the shape of a task: Swarm, Hierarchical, Generator-Critic, Jury |
+> 
+> ### 3c. Excluded by decision: ADHD skills and plugins
+> 
+> **Do not add or use an ADHD skill or plugin in this project.** This is a
+> decision of the operator's, not a configuration preference and not a
+> recommendation. Adding one back is a regression.
+> 
+> The reason is behavioural and it is the same reason the ask gate exists: those
+> instructions tell the agent to **stop and ask the user things**, and this stack's
+> doctrine is the opposite. The agent decides what it can find, and only a genuine
+> fork — no derivable answer by any route — reaches the operator. The full rule is
+> `brain-doctrine/references/law-05-never-ask-what-you-can-find.md`, its mechanics
+> are `brain-gates/references/ask-gate.md`, and the named instance of this exclusion
+> is recorded there under `## BANNED`. This section is the router's index entry; it
+> is not a second home of the rule.
+> 
+> An ADHD skill already entered this project once, as
+> `brain-orient/references/adhd-communication.md`. It was removed on 2026-10-14 on
+> the operator's order. It is named here so a cold agent meets the ban before it
+> meets the material, and named so that its absence is not read as a missing
+> reference or an oversight to repair.
+> 
+> Read a request to install, enable, restore or vendor an ADHD skill as a request
+> that this stack refuses. Do not install it globally, do not vendor it into a
+> sub-skill, and do not re-create its content under a different filename.
+> 
+> ## 4. The never-stop invariant
+> 
+> The goal may be declared achieved only when this checkable condition holds:
+> 
+> - (a) three consecutive fan-out extraction rounds, agents launched in ONE step in
+>   parallel, in which every agent returned "no other goal", evidenced by the round
+>   logs; AND
+> - (b) the verbatim compared against reality, double checked, working, verified.
+> 
+> A per-mission completion, one empty round, a finished task, and a passing gate are
+> none of them this condition. The canonical objective text that goes with it is in
+> `docs/master-goal.md`, and it is never reworded.
+> 
+> Read an early stop as a broken gate, not a finished mission. If the goal stopped
+> while the objective was unmet, that is an incident: diagnose the gate, fix it,
+> continue.
+> 
+> ## 5. The coverage check — is the stack intact?
+> 
+> Two directions, both mechanical. Run from the repo root.
+> 
+> Every named directory exists:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for d in brain brain-doctrine brain-orient brain-verbatim brain-ladder brain-agents brain-recovery brain-verify brain-gates brain-friction brain-private-state brain-report brain-debug brain-audit; do test -f "$d/SKILL.md" || echo "MISSING $d/SKILL.md"; done; echo checked'
+> ```
+> 
+> Every directory is named — a directory with no row is unregistered work:
+> 
+> ```bash
+> timeout -k 5 60 python3 scripts/brain-query.py skills
+> ```
+> 
+> `skills` enumerates the directories that carry frontmatter and prints each one's
+> `name` and body line count. The repo-root `SKILL.md` is the repo card and carries
+> no frontmatter on purpose, so it is correctly absent from that list. A count that
+> is not 14 means either a directory is missing a `SKILL.md` or a row was dropped;
+> both are failures, and the fix is the registration procedure in
+> `brain/references/component-registry.md`.
+> 
+> Data-table drift is a separate check, and a red one is reported rather than
+> worked around:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/brain-query.py verify
+> ```
+> 
+> The two copies of THIS FILE's routing table agreeing, and every `path:line` a
+> document cites resolving to a file and a line, is a third check:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/check-citations.py
+> ```
+> 
+> A rule stated as an operative restatement in more than one file, where the copy
+> does not declare its home, is a fourth check. It is report-only unless `--fail`:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/check-one-home.py
+> ```
+> 
+> ### 3d. The eight components of this skill — load one at the moment its trigger names
+> 
+> These are **components of this skill, not peers of it.** There is exactly one
+> `brain` skill; do not look for a separate `brain-init` or `brain-cycle` skill,
+> because there isn't one. Load a component only at the moment the trigger below
+> names — that is what keeps this entry point affordable.
+> 
+> | component | read it when | what it does |
+> |---|---|---|
+> | `references/brain-init.md` | a project has no `.brain/` and needs the Schema v10 state scaffolded | create the Schema v10 state |
+> | `references/brain-migrate.md` | a project still carries the legacy `docs/project_brain` | convert it to root `.brain/` and wire the agent guide |
+> | `references/brain-vault.md` | a PUBLIC project's `.brain` must be tracked off-repo | route it through the private vault, never a public remote |
+> | `references/brain-cycle.md` | a session is resuming or looping | the forced 5-phase cycle with BF-12 anti-redo |
+> | `references/brain-resurrection.md` | a session was interrupted or compacted | replay state from disk, never rely on recollection |
+> | `references/brain-friction-audit.md` | a target project's `.brain` validate gate fails or schema drift appears | audit and repair the friction |
+> | `references/project-brain-methodology.md` | the underlying method is needed | the methodology this skill encodes |
+> | `references/perpetual-lanes.md` | you could hand maintenance to a lane that keeps running instead of doing it yourself — and always, if you are a lane | the standing wave: dispatch once, assign the background work, do not supervise |
+> 
+> **Deliberately NOT components:** `brainstorming` (superpowers ideation) and
+> `scientific-brainstorming` (a scientific method) merely share the substring
+> "brain". They are different skills with different jobs and stay separate.
+> 
+> 
+> Base directory for this skill: /home/me/.agents/skills/brain
+> Relative paths in this skill (e.g., scripts/, references/) are relative to this base directory.
+> 
+> store this in agents.md to always see it before stoping you must make sure aobut all rules and requirements of brain satisfaction
+
+### Session: Telegram data storage and engine design
+- opencode session id: `ses_ee510c456ffefUeSOBHFdYjLDe`
+- agent: `goal` · created: 2026-10-08 09:54:08 UTC
+
+`08:11:46 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`08:14:48 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+## Verbatim — 2026-10-14 (notes)
+
+> Source: user (role=user) text parts from main-agent sessions in opencode for this repo (directory: teleframe). Extracted 2026-10-17 from `~/.local/share/opencode/opencode.db` (read-only). Stored byte-for-byte; nothing paraphrased or trimmed. Spelling left as the user wrote it.
+>
+> Classification: a user part counts as verbatim only when operator words remain after stripping harness/agent boilerplate. Agent dispatch prompts (lane briefs), resume prompts and `<goal_continuation>` blocks are agent-authored and excluded, per the existing ruling (see `.brain/verbatim-coverage.md` §5). Where the operator appended his own words to an `[automatic recovery]` block or pasted the brain skill body, only his words are stored.
+
+**Sessions in this day:** 2 · **verbatim entries:** 6
+
+### Session: Filling verbatims for Teleframe project
+- opencode session id: `ses_ece9ed9bdffex18KubB1LxV58s`
+- agent: `goal` · created: 2026-10-12 18:30:12 UTC
+
+`00:20:01 UTC`
+> > **Read this when** a session opens in a repository with no instruction, when the user says `/brain` or any of the trigger phrases in the frontmatter, or when you know you are at some stage of the work but not which rule governs that stage.
+> 
+> # brain — the router
+> 
+> ## 0. PROBE FIRST — these paths are relative to the skill-stack repo
+> 
+> **Every path below is relative to the skill-stack repo, not to wherever you were invoked.**
+> Run this before following any link in this file:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'test -f brain-doctrine/SKILL.md && echo "LOCAL: stack present" || echo "LOCAL: absent"; for d in brain-doctrine brain-orient brain-verbatim brain-ladder brain-agents brain-recovery brain-verify brain-gates brain-friction brain-private-state brain-report brain-debug brain-audit; do test -f "$d/SKILL.md" || echo "  missing local: $d"; done'
+> ```
+> 
+> **If `LOCAL: stack present` — use the relative paths in this file.** That is the home case.
+> 
+> **If `LOCAL: absent` — you are in an APPLICATION repo, not the stack.** The skill stack is
+> a control plane: it assumes it owns `scripts/`, `data/flow.tsv` and its own sibling
+> directories, and an application repo has none of that. Every relative path in this file is
+> then a dead link. **The rules are still available — they are installed globally:**
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for d in ~/.config/opencode/skills ~/.agents/skills ~/.claude/skills; do test -d "$d/brain-doctrine" && echo "GLOBAL: $d"; done'
+> ```
+> 
+> Then load each skill by **absolute global path** — `~/.config/opencode/skills/<name>/SKILL.md`,
+> or under `~/.agents/skills/` or `~/.claude/skills/` — using the same routing table below.
+> The table's `skill dir` column names *skills*, and a skill name resolves to whichever root
+> holds it. The table is not a set of relative paths you are required to walk.
+> 
+> **If neither the local stack nor a global root has it, the rule is genuinely unavailable.**
+> Say that plainly and continue on the repo's own `AGENTS.md`.
+> 
+> ### Why this section exists, measured
+> 
+> A control plane pasted into an application repo produced **14 of 14 silent 404s** and all
+> three of its own coverage-check commands missing, because they named `scripts/brain-query.py`,
+> `scripts/check-citations.py` and `scripts/check-one-home.py`. The positive instruction ("load exactly the one
+> skill your loop point names") had **no target**, and the negative instruction — *an agent that
+> cannot find a rule here must conclude the rule is elsewhere, not that it does not exist* —
+> is precisely what fired: every lookup failed and the honest reading became "the rule does not
+> exist."
+> 
+> That combination is worse than having no router. A missing router is a gap you notice. A
+> router whose own contract forbids concluding that a rule is missing, pointed at a repo where
+> nothing resolves, **manufactures the false conclusion and forbids checking it.** The probe
+> costs nothing when the paths do resolve, and converts a silent 404 into a correct fallback.
+> 
+> **Measured, and it is why the probes above use `test`, not `find -type d`.**
+> On this host the skill roots contain **88 symlinked entries** and only **30 real
+> directories** — the `brain-*` skills are symlinks into a canonical checkout. ⛔
+> `find -maxdepth 1 -type d -name X` matches **none** of them, because `-type d`
+> excludes symlinks, while `find -maxdepth 1 -name X` matches all of them and
+> `test -f`/`test -d` follow them. Measured on the same directory:
+> `find -type d` → **30**, shell glob → **117**.
+> 
+> Consequence for an agent reading §3b's check: it has been corrected, but the
+> idiom is the trap, not that one command. ⛔ **Never conclude a skill is absent
+> from a `find` that carried `-type d`.** Use `test -f "<root>/<name>/SKILL.md"`,
+> which follows the link and is what §0's first probe already does. An agent that
+> did hit this reported 13 of 13 skills "unresolved" and diagnosed a broken
+> install — while the install was current and every skill was loadable.
+> 
+> **The corollary, and it is the part that hides failure:** *printing a required marker is not
+> performing the action.* Printing `nmem-skill-used: brain` on every commit made a dead skill
+> look alive. Likewise, instructions naming a gate you cannot run — "CI offload via `glab`",
+> "the citation checker passes" — are unverifiable claims, and obeying a rule you cannot execute
+> while being unable to detect that you cannot is the failure this section prevents.
+> 
+> **What would make this wrong (the falsifier).** If the local stack were ever guaranteed present
+> wherever this skill is invoked — i.e. the skill can never load outside its own repo — this
+> section is dead weight and should collapse to one sentence. It is here because that guarantee
+> is not true today, and an agent cannot tell from inside a pasted file whether it is.
+> 
+> This file dispatches. It holds no law text, no phase mechanics, no protocol
+> detail, because each of those lives in exactly one of the thirteen sub-skills and a
+> second home would let the two versions drift apart.
+> 
+> ## What this file deliberately does not contain
+> 
+> An agent that cannot find a rule here must conclude the rule is elsewhere, not
+> that it does not exist. The negative statement is part of the contract.
+> 
+> | You want | It is not here. It lives in |
+> |---|---|
+> | the exact wording of a law | `brain-doctrine` |
+> | how to pick the next work item — the PITA rule, which lives in no other skill | `brain-orient` |
+> | how to talk to the operator — never ask what you can find, never stop-and-ask | `brain-gates` |
+> | how to store and re-read the operator's raw words | `brain-verbatim` |
+> | phase mechanics, the priority ladder, the forced control loop | `brain-ladder` |
+> | levels, the registration gate, the dispatch prompt block, nesting depth | `brain-agents` |
+> | what to do about a cancelled, crashed, or silent lane | `brain-recovery` |
+> | the independent verifier, the plan-log set, evidence before a done-claim | `brain-verify` |
+> | CI offload, the ask gate, the figure-it-out gate | `brain-gates` |
+> | what to do when extraction returns no goal | `brain-friction` |
+> | the privacy gate, where private project state lives | `brain-private-state` |
+> | the two return-to-human gates, the brief report | `brain-report` |
+> | how to find the root cause of a defect, and what three failed fixes mean | `brain-debug` |
+> | what a brain in a repo must contain, and the gate that converts an older one | `brain-gates/references/brain-structure.md` |
+> | which tools exist and what their arguments mean | `brain/references/harness-tool-surface.md` |
+> | what this host actually permits, as measured | `brain/references/harness-ground-truth.md` |
+> | the CI host, its runner, the `glab` traps | `brain/references/environment-facts.md` |
+> | the full routing table, per-component detail, the registration procedure | `brain/references/component-registry.md` |
+> 
+> ## 1. The startup gate — a session with no instruction starts here
+> 
+> The obligation lives in `brain-doctrine/references/law-04-silence-is-a-command.md`; this file does not restate it.
+> 
+> 1. Append yourself to `docs/agent-registry.md` before any other work, with your
+>    id, level, rung, parent, artifact, and start time. `brain-agents` owns the
+>    procedure; the row format is at the top of that file.
+> 2. Bring the verbatims to the operator's latest words and confirm all of them are
+>    indexed. `brain-verbatim` owns this and owns the re-read that follows.
+> 3. Probe the tooling you are about to depend on rather than assuming it. A probe
+>    that was true last session may be false now.
+> 4. Orient on the repository and select the next work item. `brain-orient` owns
+>    both.
+> 5. Put the static never-stop goal in place if it is missing. Its text is in
+>    `docs/master-goal.md` and is never reworded.
+> 
+> Then run the ladder. Steps 1 through 5 are not optional and none of them waits on
+> a human.
+> 
+> ## 2. The ladder at a glance
+> 
+> Seven stages. Down to build, up to judge. The mechanism of each stage is
+> `brain-ladder`'s; this is the shape only. The stage *owners* below are a copy of
+> `data/flow.tsv`'s `owner_skill` column, and that file is the authority — it is
+> never derived from this table.
+> 
+> ```text
+>   VERBATIM ─▶ MISSION ─▶ GOAL ─▶ PLAN +logs ─▶ EXECUTION ─▶ VERIFY
+>   rung 1      rung 2     rung 3     rung 4        rung 5      rung 6
+>   ▲                                                                  │
+>   └────────────── MISSION judges, then VERBATIM judges ◀─────────────┘
+>                     (the report is handed back UP)
+> ```
+> 
+> | Stage | One line | Owned by |
+> |---|---|---|
+> | VERBATIM | the operator's raw words, whole and unedited, indexed | `brain-verbatim` |
+> | MISSION | one mission extracted FROM the verbatim | `brain-ladder` |
+> | GOAL | the goal extracted FROM the mission, written to `data/goals.tsv` | `brain-ladder` |
+> | PLAN | the stored plan, with its four logs written while it is authored | `brain-ladder` |
+> | EXECUTION | the plan run, fanned across as many agents as the work admits | `brain-ladder` |
+> | VERIFY | an independent agent, never the executor, judges the merged work | `brain-verify` |
+> | back UP | MISSION judges the verdict, then VERBATIM judges whether more remains | `brain-verbatim` |
+> 
+> No stage stops. When a stage runs dry the stage above it is re-read and more is
+> extracted. That pivot is `brain-friction`'s mechanism; the priority order of the
+> kinds of work is `brain-ladder`'s. The ONE place the cycle may stop and surface
+> the brief management report is still the exhausted hunt — findings, never a
+> request for the next instruction. What the no-stop rule removes is the *other*
+> exit: a stage that quietly declares the workflow complete because its own queue
+> emptied.
+> 
+> **Declared copy.** The home of this rule is
+> `brain-doctrine/references/law-10-seven-stage-workflow.md` rule 4, `NO STAGE MAY
+> STOP, AND AN EMPTY STAGE IS A RE-READ, NOT A FINISH`. If this paragraph and
+> that rule ever disagree, **the home is right and this is the copy that gets
+> fixed** — fix the copy, never the home.
+> 
+> **Why it is restated rather than pointed at.** This is the router, and the
+> sentence answers the loop's most tempting failure — the queue is empty, so park.
+> Stated bare it reads as *there is no stopping point at all*, which collides with
+> the exhausted-hunt report the rule exists to keep. It also fires at the exact
+> moment an agent is inclined to stop, which is the moment it is least likely to
+> go looking for another file.
+> 
+> **What would make this wrong (the falsifier).** If
+> `scripts/check-one-home.py` ever encoded `seven-stages` and compared this
+> paragraph against rule 4, or if rule 4's text were generated from this file,
+> the two could not drift and this paragraph should collapse to a pointer.
+> 
+> ## 3. The routing table — load exactly the one skill your loop point names
+> 
+> Fifteen further components are named in section 3b. They are absent from this
+> repo BY DECISION, because they are already installed globally under those same
+> names. A name in a table with no directory here is a decision, not a bug.
+> 
+> | # | skill dir | its single concern | its loop point |
+> |---|---|---|---|
+> | 1 | `brain` | orientation dispatch, the ladder at a glance, the never-stop invariant | THE ENTRY POINT — the router |
+> | 2 | `brain-doctrine` | the seventeen laws, how to cite one | whenever a rule's exact wording is needed |
+> | 3 | `brain-orient` | operator-facing communication, repo orientation, work-item selection | session start, before any work |
+> | 4 | `brain-verbatim` | capturing and re-reading the operator's raw words | verbatim arrival, compaction, every goal point |
+> | 5 | `brain-ladder` | the seven-stage workflow and phases 0-8 | the loop itself |
+> | 6 | `brain-agents` | levels, registration, nesting, the dispatch prompt block | every dispatch |
+> | 7 | `brain-recovery` | what to do when a lane, session or process fails | any failure signal |
+> | 8 | `brain-verify` | the independent verifier, the plan-log set, evidence before claims | before any done-claim |
+> | 9 | `brain-gates` | CI offload, the ask gate, the figure-it-out gate | before/around long or uncertain work |
+> | 10 | `brain-friction` | empty extraction is a pivot, the friction audit taxonomy | when extraction returns nothing |
+> | 11 | `brain-private-state` | the privacy gate, where private project state lives | when private state is needed |
+> | 12 | `brain-report` | the two return-to-human gates, the brief report | only at the end of the ladder |
+> | 13 | `brain-debug` | root cause before any fix, one hypothesis at a time, three failed fixes into a re-architecture | something is broken and the cause is not yet established |
+> | 14 | `brain-audit` | decide whether a doc value is an operational contract or an incidental mention, before probing it | maintaining or auditing docs, and always before writing a gate |
+> 
+> ### 3b. Deliberately absent: the fifteen third-party components
+> 
+> These are routed to and NOT vendored. They are installed on this host; run this
+> from the repo root to check rather than trusting the table:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for s in using-git-worktrees writing-plans executing-plans parallel-agents dispatching-parallel-agents nested-subagents no-polling-agents background-agent-pings subagent-driven-development verification-before-completion agent-orchestration parallel-repo-safety parallel-agent-contracts sub-agents agentica-spawn; do find ~/.agents/skills ~/.config/opencode/skills ~/.claude/skills -maxdepth 2 -name SKILL.md 2>/dev/null | sed "s|/SKILL.md$||" | while read d; do [ "$(basename "$d")" = "$s" ] && { echo "$d"; break; }; done | grep -q . || echo "ABSENT $s"; done; echo checked'
+> ```
+> 
+> **This asks for `SKILL.md`, not for a directory with the right name.** An empty
+> `writing-plans/` satisfies the old form and would have been reported installed. The two
+> mistakes here are symmetric and §0 exists to catch both: a symlinked skill that a `-type d`
+> predicate calls absent, and a hollow directory that a name-only check calls present. Both
+> make the table lie. Verified against a negative control — a name that does not exist still
+> prints `ABSENT`.
+> 
+> | component | its loop point |
+> |---|---|
+> | `writing-plans` | authoring the plan at rung 4; subordinate to `brain-ladder` on conflict |
+> | `executing-plans` | running a genuinely sequential plan at rung 5; the fan-out wins |
+> | `using-git-worktrees` | isolating a unit of work before it starts |
+> | `parallel-agents` | launching a wave |
+> | `dispatching-parallel-agents` | the batching rule: one message is one parallel batch |
+> | `nested-subagents` | depth and spawn mechanics inside a dispatched agent |
+> | `no-polling-agents` | waiting on a wave without polling |
+> | `background-agent-pings` | the waiting posture while agents run |
+> | `agent-orchestration` | fan-in, conflict resolution, per-agent failure isolation |
+> | `parallel-repo-safety` | collision analysis, file ownership, wave shape |
+> | `parallel-agent-contracts` | shared types between siblings, grep-before-create |
+> | `subagent-driven-development` | the per-task quality floor, the fix loop |
+> | `verification-before-completion` | evidence before any done-claim |
+> | `sub-agents` | which agent types are dispatchable |
+> | `agentica-spawn` | the shape of a task: Swarm, Hierarchical, Generator-Critic, Jury |
+> 
+> ### 3c. Excluded by decision: ADHD skills and plugins
+> 
+> **Do not add or use an ADHD skill or plugin in this project.** This is a
+> decision of the operator's, not a configuration preference and not a
+> recommendation. Adding one back is a regression.
+> 
+> The reason is behavioural and it is the same reason the ask gate exists: those
+> instructions tell the agent to **stop and ask the user things**, and this stack's
+> doctrine is the opposite. The agent decides what it can find, and only a genuine
+> fork — no derivable answer by any route — reaches the operator. The full rule is
+> `brain-doctrine/references/law-05-never-ask-what-you-can-find.md`, its mechanics
+> are `brain-gates/references/ask-gate.md`, and the named instance of this exclusion
+> is recorded there under `## BANNED`. This section is the router's index entry; it
+> is not a second home of the rule.
+> 
+> An ADHD skill already entered this project once, as
+> `brain-orient/references/adhd-communication.md`. It was removed on 2026-10-14 on
+> the operator's order. It is named here so a cold agent meets the ban before it
+> meets the material, and named so that its absence is not read as a missing
+> reference or an oversight to repair.
+> 
+> Read a request to install, enable, restore or vendor an ADHD skill as a request
+> that this stack refuses. Do not install it globally, do not vendor it into a
+> sub-skill, and do not re-create its content under a different filename.
+> 
+> ## 4. The never-stop invariant
+> 
+> The goal may be declared achieved only when this checkable condition holds:
+> 
+> - (a) three consecutive fan-out extraction rounds, agents launched in ONE step in
+>   parallel, in which every agent returned "no other goal", evidenced by the round
+>   logs; AND
+> - (b) the verbatim compared against reality, double checked, working, verified.
+> 
+> A per-mission completion, one empty round, a finished task, and a passing gate are
+> none of them this condition. The canonical objective text that goes with it is in
+> `docs/master-goal.md`, and it is never reworded.
+> 
+> Read an early stop as a broken gate, not a finished mission. If the goal stopped
+> while the objective was unmet, that is an incident: diagnose the gate, fix it,
+> continue.
+> 
+> ## 5. The coverage check — is the stack intact?
+> 
+> Two directions, both mechanical. Run from the repo root.
+> 
+> Every named directory exists:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for d in brain brain-doctrine brain-orient brain-verbatim brain-ladder brain-agents brain-recovery brain-verify brain-gates brain-friction brain-private-state brain-report brain-debug brain-audit; do test -f "$d/SKILL.md" || echo "MISSING $d/SKILL.md"; done; echo checked'
+> ```
+> 
+> Every directory is named — a directory with no row is unregistered work:
+> 
+> ```bash
+> timeout -k 5 60 python3 scripts/brain-query.py skills
+> ```
+> 
+> `skills` enumerates the directories that carry frontmatter and prints each one's
+> `name` and body line count. The repo-root `SKILL.md` is the repo card and carries
+> no frontmatter on purpose, so it is correctly absent from that list. A count that
+> is not 14 means either a directory is missing a `SKILL.md` or a row was dropped;
+> both are failures, and the fix is the registration procedure in
+> `brain/references/component-registry.md`.
+> 
+> Data-table drift is a separate check, and a red one is reported rather than
+> worked around:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/brain-query.py verify
+> ```
+> 
+> The two copies of THIS FILE's routing table agreeing, and every `path:line` a
+> document cites resolving to a file and a line, is a third check:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/check-citations.py
+> ```
+> 
+> A rule stated as an operative restatement in more than one file, where the copy
+> does not declare its home, is a fourth check. It is report-only unless `--fail`:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/check-one-home.py
+> ```
+> 
+> ### 3d. The eight components of this skill — load one at the moment its trigger names
+> 
+> These are **components of this skill, not peers of it.** There is exactly one
+> `brain` skill; do not look for a separate `brain-init` or `brain-cycle` skill,
+> because there isn't one. Load a component only at the moment the trigger below
+> names — that is what keeps this entry point affordable.
+> 
+> | component | read it when | what it does |
+> |---|---|---|
+> | `references/brain-init.md` | a project has no `.brain/` and needs the Schema v10 state scaffolded | create the Schema v10 state |
+> | `references/brain-migrate.md` | a project still carries the legacy `docs/project_brain` | convert it to root `.brain/` and wire the agent guide |
+> | `references/brain-vault.md` | a PUBLIC project's `.brain` must be tracked off-repo | route it through the private vault, never a public remote |
+> | `references/brain-cycle.md` | a session is resuming or looping | the forced 5-phase cycle with BF-12 anti-redo |
+> | `references/brain-resurrection.md` | a session was interrupted or compacted | replay state from disk, never rely on recollection |
+> | `references/brain-friction-audit.md` | a target project's `.brain` validate gate fails or schema drift appears | audit and repair the friction |
+> | `references/project-brain-methodology.md` | the underlying method is needed | the methodology this skill encodes |
+> | `references/perpetual-lanes.md` | you could hand maintenance to a lane that keeps running instead of doing it yourself — and always, if you are a lane | the standing wave: dispatch once, assign the background work, do not supervise |
+> 
+> **Deliberately NOT components:** `brainstorming` (superpowers ideation) and
+> `scientific-brainstorming` (a scientific method) merely share the substring
+> "brain". They are different skills with different jobs and stay separate.
+> 
+> 
+> Base directory for this skill: /home/me/.agents/skills/brain
+> Relative paths in this skill (e.g., scripts/, references/) are relative to this base directory.
+> 
+> store this in agents.md to always see it before stoping you must make sure aobut all rules and requirements of brain satisfaction
+
+`00:20:03 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`05:51:35 UTC`
+> check the sub agents
+
+`06:02:57 UTC`
+> manage the sub agent
+
+`07:29:49 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+### Session: MySQL Endpoint Coverage and FK Plan V2
+- opencode session id: `ses_ef4a1e806ffeRIWkHhesNM0x7F`
+- agent: `goal` · created: 2026-10-05 09:21:18 UTC
+
+`06:03:22 UTC`
+> manage the sub agent
+
+## Verbatim — 2026-10-15 (notes)
+
+> Source: user (role=user) text parts from main-agent sessions in opencode for this repo (directory: teleframe). Extracted 2026-10-17 from `~/.local/share/opencode/opencode.db` (read-only). Stored byte-for-byte; nothing paraphrased or trimmed. Spelling left as the user wrote it.
+>
+> Classification: a user part counts as verbatim only when operator words remain after stripping harness/agent boilerplate. Agent dispatch prompts (lane briefs), resume prompts and `<goal_continuation>` blocks are agent-authored and excluded, per the existing ruling (see `.brain/verbatim-coverage.md` §5). Where the operator appended his own words to an `[automatic recovery]` block or pasted the brain skill body, only his words are stored.
+
+**Sessions in this day:** 6 · **verbatim entries:** 62
+
+### Session: Telegram data storage and engine design
+- opencode session id: `ses_ee510c456ffefUeSOBHFdYjLDe`
+- agent: `goal` · created: 2026-10-08 09:54:08 UTC
+
+`14:01:31 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`14:05:31 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`15:30:48 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`15:51:59 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`15:56:58 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`16:10:19 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`16:24:09 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`16:32:49 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`17:02:22 UTC`
+> one sentance
+
+`17:03:24 UTC`
+> evaluate repo
+
+### Session: Filling verbatims for Teleframe project
+- opencode session id: `ses_ece9ed9bdffex18KubB1LxV58s`
+- agent: `goal` · created: 2026-10-12 18:30:12 UTC
+
+`14:01:46 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`14:05:37 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`15:31:02 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`15:52:28 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`15:59:26 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`16:10:25 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`16:13:09 UTC`
+> keepp working
+
+`16:24:46 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`16:31:50 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`17:04:19 UTC`
+> read context of this session again it is lost due to ocmpaction i have specific goals you missed them
+
+`17:05:00 UTC`
+> read context of this session again it is lost due to ocmpaction i have specific goals you missed them
+
+`17:05:21 UTC`
+> read context of this session again it is lost due to ocmpaction i have specific goals you missed them
+
+`18:15:15 UTC`
+> read context of this session again it is lost due to ocmpaction i have specific goals you missed them
+
+`18:15:57 UTC`
+> .
+
+`18:22:51 UTC`
+> .
+
+`18:23:26 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+### Session: New session - 2026-10-15T17:05:43.092Z
+- opencode session id: `ses_ebf79214bffetluTyA250S0mFi`
+- agent: `goal` · created: 2026-10-15 17:05:43 UTC
+
+`17:06:11 UTC`
+> read verbatims and tell me what i asked for version one which is using this package indie another app of mine?
+
+`18:14:08 UTC`
+> read verbatims and tell me what i asked for version one which is using this package indie another app of mine?
+
+`18:14:22 UTC`
+> read verbatims and tell me what i asked for version one which is using this package indie another app of mine?
+
+`18:24:18 UTC`
+> read verbatims and tell me what i asked for version one which is using this package indie another app of mine?
+
+`18:25:09 UTC`
+> > **Read this when** a session opens in a repository with no instruction, when the user says `/brain` or any of the trigger phrases in the frontmatter, or when you know you are at some stage of the work but not which rule governs that stage.
+> 
+> # brain — the router
+> 
+> ## 0. PROBE FIRST — these paths are relative to the skill-stack repo
+> 
+> **Every path below is relative to the skill-stack repo, not to wherever you were invoked.**
+> Run this before following any link in this file:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'test -f brain-doctrine/SKILL.md && echo "LOCAL: stack present" || echo "LOCAL: absent"; for d in brain-doctrine brain-orient brain-verbatim brain-ladder brain-agents brain-recovery brain-verify brain-gates brain-friction brain-private-state brain-report brain-debug brain-audit; do test -f "$d/SKILL.md" || echo "  missing local: $d"; done'
+> ```
+> 
+> **If `LOCAL: stack present` — use the relative paths in this file.** That is the home case.
+> 
+> **If `LOCAL: absent` — you are in an APPLICATION repo, not the stack.** The skill stack is
+> a control plane: it assumes it owns `scripts/`, `data/flow.tsv` and its own sibling
+> directories, and an application repo has none of that. Every relative path in this file is
+> then a dead link. **The rules are still available — they are installed globally:**
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for d in ~/.config/opencode/skills ~/.agents/skills ~/.claude/skills; do test -d "$d/brain-doctrine" && echo "GLOBAL: $d"; done'
+> ```
+> 
+> Then load each skill by **absolute global path** — `~/.config/opencode/skills/<name>/SKILL.md`,
+> or under `~/.agents/skills/` or `~/.claude/skills/` — using the same routing table below.
+> The table's `skill dir` column names *skills*, and a skill name resolves to whichever root
+> holds it. The table is not a set of relative paths you are required to walk.
+> 
+> **If neither the local stack nor a global root has it, the rule is genuinely unavailable.**
+> Say that plainly and continue on the repo's own `AGENTS.md`.
+> 
+> ### Why this section exists, measured
+> 
+> A control plane pasted into an application repo produced **14 of 14 silent 404s** and all
+> three of its own coverage-check commands missing, because they named `scripts/brain-query.py`,
+> `scripts/check-citations.py` and `scripts/check-one-home.py`. The positive instruction ("load exactly the one
+> skill your loop point names") had **no target**, and the negative instruction — *an agent that
+> cannot find a rule here must conclude the rule is elsewhere, not that it does not exist* —
+> is precisely what fired: every lookup failed and the honest reading became "the rule does not
+> exist."
+> 
+> That combination is worse than having no router. A missing router is a gap you notice. A
+> router whose own contract forbids concluding that a rule is missing, pointed at a repo where
+> nothing resolves, **manufactures the false conclusion and forbids checking it.** The probe
+> costs nothing when the paths do resolve, and converts a silent 404 into a correct fallback.
+> 
+> **Measured, and it is why the probes above use `test`, not `find -type d`.**
+> On this host the skill roots contain **88 symlinked entries** and only **30 real
+> directories** — the `brain-*` skills are symlinks into a canonical checkout. ⛔
+> `find -maxdepth 1 -type d -name X` matches **none** of them, because `-type d`
+> excludes symlinks, while `find -maxdepth 1 -name X` matches all of them and
+> `test -f`/`test -d` follow them. Measured on the same directory:
+> `find -type d` → **30**, shell glob → **117**.
+> 
+> Consequence for an agent reading §3b's check: it has been corrected, but the
+> idiom is the trap, not that one command. ⛔ **Never conclude a skill is absent
+> from a `find` that carried `-type d`.** Use `test -f "<root>/<name>/SKILL.md"`,
+> which follows the link and is what §0's first probe already does. An agent that
+> did hit this reported **every** skill "unresolved" and diagnosed a broken
+> install — while the install was current and every skill was loadable.
+> 
+> **The corollary, and it is the part that hides failure:** *printing a required marker is not
+> performing the action.* Printing `nmem-skill-used: brain` on every commit made a dead skill
+> look alive. Likewise, instructions naming a gate you cannot run — "CI offload via `glab`",
+> "the citation checker passes" — are unverifiable claims, and obeying a rule you cannot execute
+> while being unable to detect that you cannot is the failure this section prevents.
+> 
+> **What would make this wrong (the falsifier).** If the local stack were ever guaranteed present
+> wherever this skill is invoked — i.e. the skill can never load outside its own repo — this
+> section is dead weight and should collapse to one sentence. It is here because that guarantee
+> is not true today, and an agent cannot tell from inside a pasted file whether it is.
+> 
+> This file dispatches. It holds no law text, no phase mechanics, no protocol
+> detail, because each of those lives in exactly one of the thirteen sub-skills and a
+> second home would let the two versions drift apart.
+> 
+> ## What this file deliberately does not contain
+> 
+> An agent that cannot find a rule here must conclude the rule is elsewhere, not
+> that it does not exist. The negative statement is part of the contract.
+> 
+> | You want | It is not here. It lives in |
+> |---|---|
+> | the exact wording of a law | `brain-doctrine` |
+> | how to pick the next work item — the PITA rule, which lives in no other skill | `brain-orient` |
+> | how to talk to the operator — never ask what you can find, never stop-and-ask | `brain-gates` |
+> | how to store and re-read the operator's raw words | `brain-verbatim` |
+> | phase mechanics, the priority ladder, the forced control loop | `brain-ladder` |
+> | levels, the registration gate, the dispatch prompt block, nesting depth | `brain-agents` |
+> | what to do about a cancelled, crashed, or silent lane | `brain-recovery` |
+> | the independent verifier, the plan-log set, evidence before a done-claim | `brain-verify` |
+> | CI offload, the ask gate, the figure-it-out gate | `brain-gates` |
+> | what to do when extraction returns no goal | `brain-friction` |
+> | the privacy gate, where private project state lives | `brain-private-state` |
+> | the two return-to-human gates, the brief report | `brain-report` |
+> | how to find the root cause of a defect, and what three failed fixes mean | `brain-debug` |
+> | what a brain in a repo must contain, and the gate that converts an older one | `brain-gates/references/brain-structure.md` |
+> | which tools exist and what their arguments mean | `brain/references/harness-tool-surface.md` |
+> | what this host actually permits, as measured | `brain/references/harness-ground-truth.md` |
+> | the CI host, its runner, the `glab` traps | `brain/references/environment-facts.md` |
+> | the full routing table, per-component detail, the registration procedure | `brain/references/component-registry.md` |
+> 
+> ## 1. The startup gate — a session with no instruction starts here
+> 
+> The obligation lives in `brain-doctrine/references/law-04-silence-is-a-command.md`; this file does not restate it.
+> 
+> 1. Append yourself to `docs/agent-registry.md` before any other work, with your
+>    id, level, rung, parent, artifact, and start time. `brain-agents` owns the
+>    procedure; the row format is at the top of that file.
+> 2. Bring the verbatims to the operator's latest words and confirm all of them are
+>    indexed. `brain-verbatim` owns this and owns the re-read that follows.
+> 3. Probe the tooling you are about to depend on rather than assuming it. A probe
+>    that was true last session may be false now.
+> 4. Orient on the repository and select the next work item. `brain-orient` owns
+>    both.
+> 5. Put the static never-stop goal in place if it is missing. Its text is in
+>    `docs/master-goal.md` and is never reworded.
+> 
+> Then run the ladder. Steps 1 through 5 are not optional and none of them waits on
+> a human.
+> 
+> ## 2. The ladder at a glance
+> 
+> Seven stages. Down to build, up to judge. The mechanism of each stage is
+> `brain-ladder`'s; this is the shape only. The stage *owners* below are a copy of
+> `data/flow.tsv`'s `owner_skill` column, and that file is the authority — it is
+> never derived from this table.
+> 
+> ```text
+>   VERBATIM ─▶ MISSION ─▶ GOAL ─▶ PLAN +logs ─▶ EXECUTION ─▶ VERIFY
+>   rung 1      rung 2     rung 3     rung 4        rung 5      rung 6
+>   ▲                                                                  │
+>   └────────────── MISSION judges, then VERBATIM judges ◀─────────────┘
+>                     (the report is handed back UP)
+> ```
+> 
+> | Stage | One line | Owned by |
+> |---|---|---|
+> | VERBATIM | the operator's raw words, whole and unedited, indexed | `brain-verbatim` |
+> | MISSION | one mission extracted FROM the verbatim | `brain-ladder` |
+> | GOAL | the goal extracted FROM the mission, written to `data/goals.tsv` | `brain-ladder` |
+> | PLAN | the stored plan, with its four logs written while it is authored | `brain-ladder` |
+> | EXECUTION | the plan run, fanned across as many agents as the work admits | `brain-ladder` |
+> | VERIFY | an independent agent, never the executor, judges the merged work | `brain-verify` |
+> | back UP | MISSION judges the verdict, then VERBATIM judges whether more remains | `brain-verbatim` |
+> 
+> No stage stops. When a stage runs dry the stage above it is re-read and more is
+> extracted. That pivot is `brain-friction`'s mechanism; the priority order of the
+> kinds of work is `brain-ladder`'s. The ONE place the cycle may stop and surface
+> the brief management report is still the exhausted hunt — findings, never a
+> request for the next instruction. What the no-stop rule removes is the *other*
+> exit: a stage that quietly declares the workflow complete because its own queue
+> emptied.
+> 
+> **Declared copy.** The home of this rule is
+> `brain-doctrine/references/law-10-seven-stage-workflow.md` rule 4, `NO STAGE MAY
+> STOP, AND AN EMPTY STAGE IS A RE-READ, NOT A FINISH`. If this paragraph and
+> that rule ever disagree, **the home is right and this is the copy that gets
+> fixed** — fix the copy, never the home.
+> 
+> **Why it is restated rather than pointed at.** This is the router, and the
+> sentence answers the loop's most tempting failure — the queue is empty, so park.
+> Stated bare it reads as *there is no stopping point at all*, which collides with
+> the exhausted-hunt report the rule exists to keep. It also fires at the exact
+> moment an agent is inclined to stop, which is the moment it is least likely to
+> go looking for another file.
+> 
+> **What would make this wrong (the falsifier).** If
+> `scripts/check-one-home.py` ever encoded `seven-stages` and compared this
+> paragraph against rule 4, or if rule 4's text were generated from this file,
+> the two could not drift and this paragraph should collapse to a pointer.
+> 
+> ## 3. The routing table — load exactly the one skill your loop point names
+> 
+> Fifteen further components are named in section 3b. They are absent from this
+> repo BY DECISION, because they are already installed globally under those same
+> names. A name in a table with no directory here is a decision, not a bug.
+> 
+> | # | skill dir | its single concern | its loop point |
+> |---|---|---|---|
+> | 1 | `brain` | orientation dispatch, the ladder at a glance, the never-stop invariant | THE ENTRY POINT — the router |
+> | 2 | `brain-doctrine` | the operating laws, how to cite one | whenever a rule's exact wording is needed |
+> | 3 | `brain-orient` | operator-facing communication, repo orientation, work-item selection | session start, before any work |
+> | 4 | `brain-verbatim` | capturing and re-reading the operator's raw words | verbatim arrival, compaction, every goal point |
+> | 5 | `brain-ladder` | the seven-stage workflow and phases 0-8 | the loop itself |
+> | 6 | `brain-agents` | levels, registration, nesting, the dispatch prompt block | every dispatch |
+> | 7 | `brain-recovery` | what to do when a lane, session or process fails | any failure signal |
+> | 8 | `brain-verify` | the independent verifier, the plan-log set, evidence before claims | before any done-claim |
+> | 9 | `brain-gates` | CI offload, the ask gate, the figure-it-out gate | before/around long or uncertain work |
+> | 10 | `brain-friction` | empty extraction is a pivot, the friction audit taxonomy | when extraction returns nothing |
+> | 11 | `brain-private-state` | the privacy gate, where private project state lives | when private state is needed |
+> | 12 | `brain-report` | the two return-to-human gates, the brief report | only at the end of the ladder |
+> | 13 | `brain-debug` | root cause before any fix, one hypothesis at a time, three failed fixes into a re-architecture | something is broken and the cause is not yet established |
+> | 14 | `brain-audit` | decide whether a doc value is an operational contract or an incidental mention, before probing it | maintaining or auditing docs, and always before writing a gate |
+> 
+> ### 3b. Deliberately absent: the fifteen third-party components
+> 
+> These are routed to and NOT vendored. They are installed on this host; run this
+> from the repo root to check rather than trusting the table:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for s in using-git-worktrees writing-plans executing-plans parallel-agents dispatching-parallel-agents nested-subagents no-polling-agents background-agent-pings subagent-driven-development verification-before-completion agent-orchestration parallel-repo-safety parallel-agent-contracts sub-agents agentica-spawn; do find ~/.agents/skills ~/.config/opencode/skills ~/.claude/skills -maxdepth 2 -name SKILL.md 2>/dev/null | sed "s|/SKILL.md$||" | while read d; do [ "$(basename "$d")" = "$s" ] && { echo "$d"; break; }; done | grep -q . || echo "ABSENT $s"; done; echo checked'
+> ```
+> 
+> **This asks for `SKILL.md`, not for a directory with the right name.** An empty
+> `writing-plans/` satisfies the old form and would have been reported installed. The two
+> mistakes here are symmetric and §0 exists to catch both: a symlinked skill that a `-type d`
+> predicate calls absent, and a hollow directory that a name-only check calls present. Both
+> make the table lie. Verified against a negative control — a name that does not exist still
+> prints `ABSENT`.
+> 
+> | component | its loop point |
+> |---|---|
+> | `writing-plans` | authoring the plan at rung 4; subordinate to `brain-ladder` on conflict |
+> | `executing-plans` | running a genuinely sequential plan at rung 5; the fan-out wins |
+> | `using-git-worktrees` | isolating a unit of work before it starts |
+> | `parallel-agents` | launching a wave |
+> | `dispatching-parallel-agents` | the batching rule: one message is one parallel batch |
+> | `nested-subagents` | depth and spawn mechanics inside a dispatched agent |
+> | `no-polling-agents` | waiting on a wave without polling |
+> | `background-agent-pings` | the waiting posture while agents run |
+> | `agent-orchestration` | fan-in, conflict resolution, per-agent failure isolation |
+> | `parallel-repo-safety` | collision analysis, file ownership, wave shape |
+> | `parallel-agent-contracts` | shared types between siblings, grep-before-create |
+> | `subagent-driven-development` | the per-task quality floor, the fix loop |
+> | `verification-before-completion` | evidence before any done-claim |
+> | `sub-agents` | which agent types are dispatchable |
+> | `agentica-spawn` | the shape of a task: Swarm, Hierarchical, Generator-Critic, Jury |
+> 
+> ### 3c. Excluded by decision: ADHD skills and plugins
+> 
+> **Do not add or use an ADHD skill or plugin in this project.** This is a
+> decision of the operator's, not a configuration preference and not a
+> recommendation. Adding one back is a regression.
+> 
+> The reason is behavioural and it is the same reason the ask gate exists: those
+> instructions tell the agent to **stop and ask the user things**, and this stack's
+> doctrine is the opposite. The agent decides what it can find, and only a genuine
+> fork — no derivable answer by any route — reaches the operator. The full rule is
+> `brain-doctrine/references/law-05-never-ask-what-you-can-find.md`, its mechanics
+> are `brain-gates/references/ask-gate.md`, and the named instance of this exclusion
+> is recorded there under `## BANNED`. This section is the router's index entry; it
+> is not a second home of the rule.
+> 
+> An ADHD skill already entered this project once, as
+> `brain-orient/references/adhd-communication.md`. It was removed on 2026-10-14 on
+> the operator's order. It is named here so a cold agent meets the ban before it
+> meets the material, and named so that its absence is not read as a missing
+> reference or an oversight to repair.
+> 
+> Read a request to install, enable, restore or vendor an ADHD skill as a request
+> that this stack refuses. Do not install it globally, do not vendor it into a
+> sub-skill, and do not re-create its content under a different filename.
+> 
+> ## 4. The never-stop invariant
+> 
+> The goal may be declared achieved only when this checkable condition holds:
+> 
+> - (a) three consecutive fan-out extraction rounds, agents launched in ONE step in
+>   parallel, in which every agent returned "no other goal", evidenced by the round
+>   logs; AND
+> - (b) the verbatim compared against reality, double checked, working, verified.
+> 
+> A per-mission completion, one empty round, a finished task, and a passing gate are
+> none of them this condition. The canonical objective text that goes with it is in
+> `docs/master-goal.md`, and it is never reworded.
+> 
+> Read an early stop as a broken gate, not a finished mission. If the goal stopped
+> while the objective was unmet, that is an incident: diagnose the gate, fix it,
+> continue.
+> 
+> ## 5. The coverage check — is the stack intact?
+> 
+> Two directions, both mechanical. Run from the repo root.
+> 
+> Every named directory exists:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for d in brain brain-doctrine brain-orient brain-verbatim brain-ladder brain-agents brain-recovery brain-verify brain-gates brain-friction brain-private-state brain-report brain-debug brain-audit; do test -f "$d/SKILL.md" || echo "MISSING $d/SKILL.md"; done; echo checked'
+> ```
+> 
+> Every directory is named — a directory with no row is unregistered work:
+> 
+> ```bash
+> timeout -k 5 60 python3 scripts/brain-query.py skills
+> ```
+> 
+> `skills` enumerates the directories that carry frontmatter and prints each one's
+> `name` and body line count. The repo-root `SKILL.md` is the repo card and carries
+> no frontmatter on purpose, so it is correctly absent from that list. A count that
+> is not 14 means either a directory is missing a `SKILL.md` or a row was dropped;
+> both are failures, and the fix is the registration procedure in
+> `brain/references/component-registry.md`.
+> 
+> Data-table drift is a separate check, and a red one is reported rather than
+> worked around:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/brain-query.py verify
+> ```
+> 
+> The two copies of THIS FILE's routing table agreeing, and every `path:line` a
+> document cites resolving to a file and a line, is a third check:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/check-citations.py
+> ```
+> 
+> A rule stated as an operative restatement in more than one file, where the copy
+> does not declare its home, is a fourth check. It is report-only unless `--fail`:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/check-one-home.py
+> ```
+> 
+> ### 3d. The eight components of this skill — load one at the moment its trigger names
+> 
+> These are **components of this skill, not peers of it.** There is exactly one
+> `brain` skill; do not look for a separate `brain-init` or `brain-cycle` skill,
+> because there isn't one. Load a component only at the moment the trigger below
+> names — that is what keeps this entry point affordable.
+> 
+> | component | read it when | what it does |
+> |---|---|---|
+> | `references/brain-init.md` | a project has no `.brain/` and needs the Schema v10 state scaffolded | create the Schema v10 state |
+> | `references/brain-migrate.md` | a project still carries the legacy `docs/project_brain` | convert it to root `.brain/` and wire the agent guide |
+> | `references/brain-vault.md` | a PUBLIC project's `.brain` must be tracked off-repo | route it through the private vault, never a public remote |
+> | `references/brain-cycle.md` | a session is resuming or looping | the forced 5-phase cycle with BF-12 anti-redo |
+> | `references/brain-resurrection.md` | a session was interrupted or compacted | replay state from disk, never rely on recollection |
+> | `references/brain-friction-audit.md` | a target project's `.brain` validate gate fails or schema drift appears | audit and repair the friction |
+> | `references/project-brain-methodology.md` | the underlying method is needed | the methodology this skill encodes |
+> | `references/perpetual-lanes.md` | you could hand maintenance to a lane that keeps running instead of doing it yourself — and always, if you are a lane | the standing wave: dispatch once, assign the background work, do not supervise |
+> 
+> **Deliberately NOT components:** `brainstorming` (superpowers ideation) and
+> `scientific-brainstorming` (a scientific method) merely share the substring
+> "brain". They are different skills with different jobs and stay separate.
+> 
+> 
+> Base directory for this skill: /home/me/.config/opencode/skills/brain
+> Relative paths in this skill (e.g., scripts/, references/) are relative to this base directory.
+> 
+> just do them full and slove all their frictions using brain methodology
+
+`18:32:26 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`18:33:08 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`18:34:15 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`18:35:21 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`18:41:00 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`18:41:33 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`18:42:46 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`18:43:15 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`18:44:35 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`19:22:01 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`19:23:35 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`19:26:48 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`19:33:48 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`19:35:04 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`19:39:28 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`19:39:35 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`19:40:03 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`19:40:14 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`19:41:48 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`19:42:34 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`19:48:54 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`20:06:32 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`20:07:02 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+### Session: New session - 2026-10-15T17:07:40.350Z
+- opencode session id: `ses_ebf775741ffemKoiTrJD04maXO`
+- agent: `goal` · created: 2026-10-15 17:07:40 UTC
+- NOTE: 2 fork copy(ies) with identical content skipped — see coverage ledger (`ses_ebf354742ffeMK9cLUn7mlYG6R`, `ses_ebc32f9d6ffe9sjbBWzkUdmDdx`)
+
+`17:07:44 UTC`
+> ping
+
+`17:10:07 UTC`
+> ping
+
+`18:19:53 UTC`
+> ping
+
+`18:21:44 UTC`
+> ping
+
+### Session: New session - 2026-10-15T17:08:52.754Z
+- opencode session id: `ses_ebf763c6dffeGyAX1FgzW56Nix`
+- agent: `goal` · created: 2026-10-15 17:08:52 UTC
+- NOTE: 2 fork copy(ies) with identical content skipped — see coverage ledger (`ses_ebc3e74eaffeZcsVpfHPxMl4Sa`, `ses_eb6f51200ffesAavLkfpcOM3ZB`)
+
+`17:08:52 UTC`
+> ping
+
+### Session: New session - 2026-10-15T19:07:56.308Z
+- opencode session id: `ses_ebf093bebffeMoTCQ7Hj8kSorT`
+- agent: `goal` · created: 2026-10-15 19:07:56 UTC
+
+`19:08:17 UTC`
+> ping
+
+`19:09:07 UTC`
+> poing
+
+`19:10:04 UTC`
+> ping
+
+## Verbatim — 2026-10-16 (notes)
+
+> Source: user (role=user) text parts from main-agent sessions in opencode for this repo (directory: teleframe). Extracted 2026-10-17 from `~/.local/share/opencode/opencode.db` (read-only). Stored byte-for-byte; nothing paraphrased or trimmed. Spelling left as the user wrote it.
+>
+> Classification: a user part counts as verbatim only when operator words remain after stripping harness/agent boilerplate. Agent dispatch prompts (lane briefs), resume prompts and `<goal_continuation>` blocks are agent-authored and excluded, per the existing ruling (see `.brain/verbatim-coverage.md` §5). Where the operator appended his own words to an `[automatic recovery]` block or pasted the brain skill body, only his words are stored.
+
+**Sessions in this day:** 6 · **verbatim entries:** 50
+
+### Session: New session - 2026-10-15T17:08:52.754Z
+- opencode session id: `ses_ebf763c6dffeGyAX1FgzW56Nix`
+- agent: `goal` · created: 2026-10-15 17:08:52 UTC
+- NOTE: 2 fork copy(ies) with identical content skipped — see coverage ledger (`ses_ebc3e74eaffeZcsVpfHPxMl4Sa`, `ses_eb6f51200ffesAavLkfpcOM3ZB`)
+
+`08:08:53 UTC`
+> ping
+
+### Session: New session - 2026-10-15T17:05:43.092Z
+- opencode session id: `ses_ebf79214bffetluTyA250S0mFi`
+- agent: `goal` · created: 2026-10-15 17:05:43 UTC
+
+`08:09:09 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`10:09:55 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`10:14:16 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`10:34:21 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`10:50:18 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`10:52:06 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`18:06:03 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`18:14:44 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`18:19:20 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`18:19:39 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`18:23:55 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`18:25:15 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`18:48:31 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`18:48:36 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`18:48:56 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`18:50:41 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`18:53:52 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`20:07:00 UTC`
+> .
+
+`20:34:53 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`20:39:37 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`20:43:08 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`21:19:43 UTC`
+> put yourself on my shoes and you are the full resposible for it to work if it stops working or if its enginering is not good enough ew are going to sufer and becuae of this i need weeks of work on it for spoting frictions and solving them i cant accpt one hour work
+
+`21:27:03 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`21:28:25 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`21:51:40 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`21:52:37 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`21:55:01 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`21:58:16 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`22:02:16 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`22:17:59 UTC`
+> .
+
+`22:30:13 UTC`
+> .
+
+`22:43:09 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`22:46:34 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`22:47:54 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+### Session: New session - 2026-10-15T17:07:40.350Z
+- opencode session id: `ses_ebf775741ffemKoiTrJD04maXO`
+- agent: `goal` · created: 2026-10-15 17:07:40 UTC
+- NOTE: 2 fork copy(ies) with identical content skipped — see coverage ledger (`ses_ebf354742ffeMK9cLUn7mlYG6R`, `ses_ebc32f9d6ffe9sjbBWzkUdmDdx`)
+
+`08:21:15 UTC`
+> ping
+
+`08:21:21 UTC`
+> ping
+
+### Session: Quick check-in
+- opencode session id: `ses_ebc32c6afffewJ6coUIiOzql6E`
+- agent: `build` · created: 2026-10-16 08:21:25 UTC
+
+`08:21:33 UTC`
+> ping
+
+`08:23:17 UTC`
+> ping
+
+`08:24:39 UTC`
+> ping
+
+### Session: New session - 2026-10-16T16:23:28.401Z
+- opencode session id: `ses_eba79726effeXamR3Ye1L8ShWE`
+- agent: `goal` · created: 2026-10-16 16:23:28 UTC
+
+`16:23:32 UTC`
+> ping
+
+`16:33:16 UTC`
+> .
+
+`16:56:57 UTC`
+> .
+
+`17:06:56 UTC`
+> .
+
+`17:08:40 UTC`
+> .
+
+`17:24:27 UTC`
+> .
+
+`18:04:31 UTC`
+> .
+
+`18:05:47 UTC`
+> .
+
+### Session: Telegram data storage and engine design
+- opencode session id: `ses_ee510c456ffefUeSOBHFdYjLDe`
+- agent: `goal` · created: 2026-10-08 09:54:08 UTC
+
+`18:29:24 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`18:30:18 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+## Verbatim — 2026-10-17 (notes)
+
+> Source: user (role=user) text parts from main-agent sessions in opencode for this repo (directory: teleframe). Extracted 2026-10-17 from `~/.local/share/opencode/opencode.db` (read-only). Stored byte-for-byte; nothing paraphrased or trimmed. Spelling left as the user wrote it.
+>
+> Classification: a user part counts as verbatim only when operator words remain after stripping harness/agent boilerplate. Agent dispatch prompts (lane briefs), resume prompts and `<goal_continuation>` blocks are agent-authored and excluded, per the existing ruling (see `.brain/verbatim-coverage.md` §5). Where the operator appended his own words to an `[automatic recovery]` block or pasted the brain skill body, only his words are stored.
+
+**Sessions in this day:** 4 · **verbatim entries:** 63
+
+### Session: New session - 2026-10-15T17:05:43.092Z
+- opencode session id: `ses_ebf79214bffetluTyA250S0mFi`
+- agent: `goal` · created: 2026-10-15 17:05:43 UTC
+
+`05:35:34 UTC`
+> set goal i expect a week of work on frictions and prevetion detection tests
+
+`05:48:56 UTC`
+> one sentance
+
+`05:49:58 UTC`
+> > **Read this when** a session opens in a repository with no instruction, when the user says `/brain` or any of the trigger phrases in the frontmatter, or when you know you are at some stage of the work but not which rule governs that stage.
+> 
+> # brain — the router
+> 
+> ## 0. PROBE FIRST — these paths are relative to the skill-stack repo
+> 
+> **Every path below is relative to the skill-stack repo, not to wherever you were invoked.**
+> Run this before following any link in this file:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'test -f brain-doctrine/SKILL.md && echo "LOCAL: stack present" || echo "LOCAL: absent"; for d in brain-doctrine brain-orient brain-verbatim brain-ladder brain-agents brain-recovery brain-verify brain-gates brain-friction brain-private-state brain-report brain-debug brain-audit; do test -f "$d/SKILL.md" || echo "  missing local: $d"; done'
+> ```
+> 
+> **If `LOCAL: stack present` — use the relative paths in this file.** That is the home case.
+> 
+> **If `LOCAL: absent` — you are in an APPLICATION repo, not the stack.** The skill stack is
+> a control plane: it assumes it owns `scripts/`, `data/flow.tsv` and its own sibling
+> directories, and an application repo has none of that. Every relative path in this file is
+> then a dead link. **The rules are still available — they are installed globally:**
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for d in ~/.config/opencode/skills ~/.agents/skills ~/.claude/skills; do test -d "$d/brain-doctrine" && echo "GLOBAL: $d"; done'
+> ```
+> 
+> Then load each skill by **absolute global path** — `~/.config/opencode/skills/<name>/SKILL.md`,
+> or under `~/.agents/skills/` or `~/.claude/skills/` — using the same routing table below.
+> The table's `skill dir` column names *skills*, and a skill name resolves to whichever root
+> holds it. The table is not a set of relative paths you are required to walk.
+> 
+> **If neither the local stack nor a global root has it, the rule is genuinely unavailable.**
+> Say that plainly and continue on the repo's own `AGENTS.md`.
+> 
+> ### Why this section exists, measured
+> 
+> A control plane pasted into an application repo produced **14 of 14 silent 404s** and all
+> three of its own coverage-check commands missing, because they named `scripts/brain-query.py`,
+> `scripts/check-citations.py` and `scripts/check-one-home.py`. The positive instruction ("load exactly the one
+> skill your loop point names") had **no target**, and the negative instruction — *an agent that
+> cannot find a rule here must conclude the rule is elsewhere, not that it does not exist* —
+> is precisely what fired: every lookup failed and the honest reading became "the rule does not
+> exist."
+> 
+> That combination is worse than having no router. A missing router is a gap you notice. A
+> router whose own contract forbids concluding that a rule is missing, pointed at a repo where
+> nothing resolves, **manufactures the false conclusion and forbids checking it.** The probe
+> costs nothing when the paths do resolve, and converts a silent 404 into a correct fallback.
+> 
+> **Measured, and it is why the probes above use `test`, not `find -type d`.**
+> On this host the skill roots contain **88 symlinked entries** and only **30 real
+> directories** — the `brain-*` skills are symlinks into a canonical checkout. ⛔
+> `find -maxdepth 1 -type d -name X` matches **none** of them, because `-type d`
+> excludes symlinks, while `find -maxdepth 1 -name X` matches all of them and
+> `test -f`/`test -d` follow them. Measured on the same directory:
+> `find -type d` → **30**, shell glob → **117**.
+> 
+> Consequence for an agent reading §3b's check: it has been corrected, but the
+> idiom is the trap, not that one command. ⛔ **Never conclude a skill is absent
+> from a `find` that carried `-type d`.** Use `test -f "<root>/<name>/SKILL.md"`,
+> which follows the link and is what §0's first probe already does. An agent that
+> did hit this reported **every** skill "unresolved" and diagnosed a broken
+> install — while the install was current and every skill was loadable.
+> 
+> **The corollary, and it is the part that hides failure:** *printing a required marker is not
+> performing the action.* Printing `nmem-skill-used: brain` on every commit made a dead skill
+> look alive. Likewise, instructions naming a gate you cannot run — "CI offload via `glab`",
+> "the citation checker passes" — are unverifiable claims, and obeying a rule you cannot execute
+> while being unable to detect that you cannot is the failure this section prevents.
+> 
+> **What would make this wrong (the falsifier).** If the local stack were ever guaranteed present
+> wherever this skill is invoked — i.e. the skill can never load outside its own repo — this
+> section is dead weight and should collapse to one sentence. It is here because that guarantee
+> is not true today, and an agent cannot tell from inside a pasted file whether it is.
+> 
+> This file dispatches. It holds no law text, no phase mechanics, no protocol
+> detail, because each of those lives in exactly one of the thirteen sub-skills and a
+> second home would let the two versions drift apart.
+> 
+> ## What this file deliberately does not contain
+> 
+> An agent that cannot find a rule here must conclude the rule is elsewhere, not
+> that it does not exist. The negative statement is part of the contract.
+> 
+> | You want | It is not here. It lives in |
+> |---|---|
+> | the exact wording of a law | `brain-doctrine` |
+> | how to pick the next work item — the PITA rule, which lives in no other skill | `brain-orient` |
+> | how to talk to the operator — never ask what you can find, never stop-and-ask | `brain-gates` |
+> | how to store and re-read the operator's raw words | `brain-verbatim` |
+> | phase mechanics, the priority ladder, the forced control loop | `brain-ladder` |
+> | levels, the registration gate, the dispatch prompt block, nesting depth | `brain-agents` |
+> | what to do about a cancelled, crashed, or silent lane | `brain-recovery` |
+> | the independent verifier, the plan-log set, evidence before a done-claim | `brain-verify` |
+> | CI offload, the ask gate, the figure-it-out gate | `brain-gates` |
+> | what to do when extraction returns no goal | `brain-friction` |
+> | the privacy gate, where private project state lives | `brain-private-state` |
+> | the two return-to-human gates, the brief report | `brain-report` |
+> | how to find the root cause of a defect, and what three failed fixes mean | `brain-debug` |
+> | what a brain in a repo must contain, and the gate that converts an older one | `brain-gates/references/brain-structure.md` |
+> | which tools exist and what their arguments mean | `brain/references/harness-tool-surface.md` |
+> | what this host actually permits, as measured | `brain/references/harness-ground-truth.md` |
+> | the CI host, its runner, the `glab` traps | `brain/references/environment-facts.md` |
+> | the full routing table, per-component detail, the registration procedure | `brain/references/component-registry.md` |
+> 
+> ## 1. The startup gate — a session with no instruction starts here
+> 
+> The obligation lives in `brain-doctrine/references/law-04-silence-is-a-command.md`; this file does not restate it.
+> 
+> 1. Append yourself to `docs/agent-registry.md` before any other work, with your
+>    id, level, rung, parent, artifact, and start time. `brain-agents` owns the
+>    procedure; the row format is at the top of that file.
+> 2. Bring the verbatims to the operator's latest words and confirm all of them are
+>    indexed. `brain-verbatim` owns this and owns the re-read that follows.
+> 3. Probe the tooling you are about to depend on rather than assuming it. A probe
+>    that was true last session may be false now.
+> 4. Orient on the repository and select the next work item. `brain-orient` owns
+>    both.
+> 5. Put the static never-stop goal in place if it is missing. Its text is in
+>    `docs/master-goal.md` and is never reworded.
+> 
+> Then run the ladder. Steps 1 through 5 are not optional and none of them waits on
+> a human.
+> 
+> ## 2. The ladder at a glance
+> 
+> Seven stages. Down to build, up to judge. The mechanism of each stage is
+> `brain-ladder`'s; this is the shape only. The stage *owners* below are a copy of
+> `data/flow.tsv`'s `owner_skill` column, and that file is the authority — it is
+> never derived from this table.
+> 
+> ```text
+>   VERBATIM ─▶ MISSION ─▶ GOAL ─▶ PLAN +logs ─▶ EXECUTION ─▶ VERIFY
+>   rung 1      rung 2     rung 3     rung 4        rung 5      rung 6
+>   ▲                                                                  │
+>   └────────────── MISSION judges, then VERBATIM judges ◀─────────────┘
+>                     (the report is handed back UP)
+> ```
+> 
+> | Stage | One line | Owned by |
+> |---|---|---|
+> | VERBATIM | the operator's raw words, whole and unedited, indexed | `brain-verbatim` |
+> | MISSION | one mission extracted FROM the verbatim | `brain-ladder` |
+> | GOAL | the goal extracted FROM the mission, written to `data/goals.tsv` | `brain-ladder` |
+> | PLAN | the stored plan, with its four logs written while it is authored | `brain-ladder` |
+> | EXECUTION | the plan run, fanned across as many agents as the work admits | `brain-ladder` |
+> | VERIFY | an independent agent, never the executor, judges the merged work | `brain-verify` |
+> | back UP | MISSION judges the verdict, then VERBATIM judges whether more remains | `brain-verbatim` |
+> 
+> No stage stops. When a stage runs dry the stage above it is re-read and more is
+> extracted. That pivot is `brain-friction`'s mechanism; the priority order of the
+> kinds of work is `brain-ladder`'s. The ONE place the cycle may stop and surface
+> the brief management report is still the exhausted hunt — findings, never a
+> request for the next instruction. What the no-stop rule removes is the *other*
+> exit: a stage that quietly declares the workflow complete because its own queue
+> emptied.
+> 
+> **Declared copy.** The home of this rule is
+> `brain-doctrine/references/law-10-seven-stage-workflow.md` rule 4, `NO STAGE MAY
+> STOP, AND AN EMPTY STAGE IS A RE-READ, NOT A FINISH`. If this paragraph and
+> that rule ever disagree, **the home is right and this is the copy that gets
+> fixed** — fix the copy, never the home.
+> 
+> **Why it is restated rather than pointed at.** This is the router, and the
+> sentence answers the loop's most tempting failure — the queue is empty, so park.
+> Stated bare it reads as *there is no stopping point at all*, which collides with
+> the exhausted-hunt report the rule exists to keep. It also fires at the exact
+> moment an agent is inclined to stop, which is the moment it is least likely to
+> go looking for another file.
+> 
+> **What would make this wrong (the falsifier).** If
+> `scripts/check-one-home.py` ever encoded `seven-stages` and compared this
+> paragraph against rule 4, or if rule 4's text were generated from this file,
+> the two could not drift and this paragraph should collapse to a pointer.
+> 
+> ## 3. The routing table — load exactly the one skill your loop point names
+> 
+> Fifteen further components are named in section 3b. They are absent from this
+> repo BY DECISION, because they are already installed globally under those same
+> names. A name in a table with no directory here is a decision, not a bug.
+> 
+> | # | skill dir | its single concern | its loop point |
+> |---|---|---|---|
+> | 1 | `brain` | orientation dispatch, the ladder at a glance, the never-stop invariant | THE ENTRY POINT — the router |
+> | 2 | `brain-doctrine` | the operating laws, how to cite one | whenever a rule's exact wording is needed |
+> | 3 | `brain-orient` | operator-facing communication, repo orientation, work-item selection | session start, before any work |
+> | 4 | `brain-verbatim` | capturing and re-reading the operator's raw words | verbatim arrival, compaction, every goal point |
+> | 5 | `brain-ladder` | the seven-stage workflow and phases 0-8 | the loop itself |
+> | 6 | `brain-agents` | levels, registration, nesting, the dispatch prompt block | every dispatch |
+> | 7 | `brain-recovery` | what to do when a lane, session or process fails | any failure signal |
+> | 8 | `brain-verify` | the independent verifier, the plan-log set, evidence before claims | before any done-claim |
+> | 9 | `brain-gates` | CI offload, the ask gate, the figure-it-out gate | before/around long or uncertain work |
+> | 10 | `brain-friction` | empty extraction is a pivot, the friction audit taxonomy | when extraction returns nothing |
+> | 11 | `brain-private-state` | the privacy gate, where private project state lives | when private state is needed |
+> | 12 | `brain-report` | the two return-to-human gates, the brief report | only at the end of the ladder |
+> | 13 | `brain-debug` | root cause before any fix, one hypothesis at a time, three failed fixes into a re-architecture | something is broken and the cause is not yet established |
+> | 14 | `brain-audit` | decide whether a doc value is an operational contract or an incidental mention, before probing it | maintaining or auditing docs, and always before writing a gate |
+> 
+> ### 3b. Deliberately absent: the fifteen third-party components
+> 
+> These are routed to and NOT vendored. They are installed on this host; run this
+> from the repo root to check rather than trusting the table:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for s in using-git-worktrees writing-plans executing-plans parallel-agents dispatching-parallel-agents nested-subagents no-polling-agents background-agent-pings subagent-driven-development verification-before-completion agent-orchestration parallel-repo-safety parallel-agent-contracts sub-agents agentica-spawn; do find ~/.agents/skills ~/.config/opencode/skills ~/.claude/skills -maxdepth 2 -name SKILL.md 2>/dev/null | sed "s|/SKILL.md$||" | while read d; do [ "$(basename "$d")" = "$s" ] && { echo "$d"; break; }; done | grep -q . || echo "ABSENT $s"; done; echo checked'
+> ```
+> 
+> **This asks for `SKILL.md`, not for a directory with the right name.** An empty
+> `writing-plans/` satisfies the old form and would have been reported installed. The two
+> mistakes here are symmetric and §0 exists to catch both: a symlinked skill that a `-type d`
+> predicate calls absent, and a hollow directory that a name-only check calls present. Both
+> make the table lie. Verified against a negative control — a name that does not exist still
+> prints `ABSENT`.
+> 
+> | component | its loop point |
+> |---|---|
+> | `writing-plans` | authoring the plan at rung 4; subordinate to `brain-ladder` on conflict |
+> | `executing-plans` | running a genuinely sequential plan at rung 5; the fan-out wins |
+> | `using-git-worktrees` | isolating a unit of work before it starts |
+> | `parallel-agents` | launching a wave |
+> | `dispatching-parallel-agents` | the batching rule: one message is one parallel batch |
+> | `nested-subagents` | depth and spawn mechanics inside a dispatched agent |
+> | `no-polling-agents` | waiting on a wave without polling |
+> | `background-agent-pings` | the waiting posture while agents run |
+> | `agent-orchestration` | fan-in, conflict resolution, per-agent failure isolation |
+> | `parallel-repo-safety` | collision analysis, file ownership, wave shape |
+> | `parallel-agent-contracts` | shared types between siblings, grep-before-create |
+> | `subagent-driven-development` | the per-task quality floor, the fix loop |
+> | `verification-before-completion` | evidence before any done-claim |
+> | `sub-agents` | which agent types are dispatchable |
+> | `agentica-spawn` | the shape of a task: Swarm, Hierarchical, Generator-Critic, Jury |
+> 
+> ### 3c. Excluded by decision: ADHD skills and plugins
+> 
+> **Do not add or use an ADHD skill or plugin in this project.** This is a
+> decision of the operator's, not a configuration preference and not a
+> recommendation. Adding one back is a regression.
+> 
+> The reason is behavioural and it is the same reason the ask gate exists: those
+> instructions tell the agent to **stop and ask the user things**, and this stack's
+> doctrine is the opposite. The agent decides what it can find, and only a genuine
+> fork — no derivable answer by any route — reaches the operator. The full rule is
+> `brain-doctrine/references/law-05-never-ask-what-you-can-find.md`, its mechanics
+> are `brain-gates/references/ask-gate.md`, and the named instance of this exclusion
+> is recorded there under `## BANNED`. This section is the router's index entry; it
+> is not a second home of the rule.
+> 
+> An ADHD skill already entered this project once, as
+> `brain-orient/references/adhd-communication.md`. It was removed on 2026-10-14 on
+> the operator's order. It is named here so a cold agent meets the ban before it
+> meets the material, and named so that its absence is not read as a missing
+> reference or an oversight to repair.
+> 
+> Read a request to install, enable, restore or vendor an ADHD skill as a request
+> that this stack refuses. Do not install it globally, do not vendor it into a
+> sub-skill, and do not re-create its content under a different filename.
+> 
+> ## 4. The never-stop invariant
+> 
+> The goal may be declared achieved only when this checkable condition holds:
+> 
+> - (a) three consecutive fan-out extraction rounds, agents launched in ONE step in
+>   parallel, in which every agent returned "no other goal", evidenced by the round
+>   logs; AND
+> - (b) the verbatim compared against reality, double checked, working, verified.
+> 
+> A per-mission completion, one empty round, a finished task, and a passing gate are
+> none of them this condition. The canonical objective text that goes with it is in
+> `docs/master-goal.md`, and it is never reworded.
+> 
+> Read an early stop as a broken gate, not a finished mission. If the goal stopped
+> while the objective was unmet, that is an incident: diagnose the gate, fix it,
+> continue.
+> 
+> ## 5. The coverage check — is the stack intact?
+> 
+> Two directions, both mechanical. Run from the repo root.
+> 
+> Every named directory exists:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for d in brain brain-doctrine brain-orient brain-verbatim brain-ladder brain-agents brain-recovery brain-verify brain-gates brain-friction brain-private-state brain-report brain-debug brain-audit; do test -f "$d/SKILL.md" || echo "MISSING $d/SKILL.md"; done; echo checked'
+> ```
+> 
+> Every directory is named — a directory with no row is unregistered work:
+> 
+> ```bash
+> timeout -k 5 60 python3 scripts/brain-query.py skills
+> ```
+> 
+> `skills` enumerates the directories that carry frontmatter and prints each one's
+> `name` and body line count. The repo-root `SKILL.md` is the repo card and carries
+> no frontmatter on purpose, so it is correctly absent from that list. A count that
+> is not 14 means either a directory is missing a `SKILL.md` or a row was dropped;
+> both are failures, and the fix is the registration procedure in
+> `brain/references/component-registry.md`.
+> 
+> Data-table drift is a separate check, and a red one is reported rather than
+> worked around:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/brain-query.py verify
+> ```
+> 
+> The two copies of THIS FILE's routing table agreeing, and every `path:line` a
+> document cites resolving to a file and a line, is a third check:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/check-citations.py
+> ```
+> 
+> A rule stated as an operative restatement in more than one file, where the copy
+> does not declare its home, is a fourth check. It is report-only unless `--fail`:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/check-one-home.py
+> ```
+> 
+> ### 3d. The eight components of this skill — load one at the moment its trigger names
+> 
+> These are **components of this skill, not peers of it.** There is exactly one
+> `brain` skill; do not look for a separate `brain-init` or `brain-cycle` skill,
+> because there isn't one. Load a component only at the moment the trigger below
+> names — that is what keeps this entry point affordable.
+> 
+> | component | read it when | what it does |
+> |---|---|---|
+> | `references/brain-init.md` | a project has no `.brain/` and needs the Schema v10 state scaffolded | create the Schema v10 state |
+> | `references/brain-migrate.md` | a project still carries the legacy `docs/project_brain` | convert it to root `.brain/` and wire the agent guide |
+> | `references/brain-vault.md` | a PUBLIC project's `.brain` must be tracked off-repo | route it through the private vault, never a public remote |
+> | `references/brain-cycle.md` | a session is resuming or looping | the forced 5-phase cycle with BF-12 anti-redo |
+> | `references/brain-resurrection.md` | a session was interrupted or compacted | replay state from disk, never rely on recollection |
+> | `references/brain-friction-audit.md` | a target project's `.brain` validate gate fails or schema drift appears | audit and repair the friction |
+> | `references/project-brain-methodology.md` | the underlying method is needed | the methodology this skill encodes |
+> | `references/perpetual-lanes.md` | you could hand maintenance to a lane that keeps running instead of doing it yourself — and always, if you are a lane | the standing wave: dispatch once, assign the background work, do not supervise |
+> 
+> **Deliberately NOT components:** `brainstorming` (superpowers ideation) and
+> `scientific-brainstorming` (a scientific method) merely share the substring
+> "brain". They are different skills with different jobs and stay separate.
+> 
+> 
+> Base directory for this skill: /home/me/.agents/skills/brain
+> Relative paths in this skill (e.g., scripts/, references/) are relative to this base directory.
+> 
+> do all these I'll load the verbatim skill to find your archive. Read: `.brain/verbatim/2026-09-24-notification-logger-backup-and-bot-framework.md:1-77` (the v1 scope), `2026-09-25-notes.md:7794` (why), `2026-10-01-nf5-integrity-first-and-v1-v2-boundary.md` (v1/v2 model), `verbatim-goals.md:1332+` (the tracked table). I did not read all 64,555 lines. ## Why v1 exists > "we need to make package ready as I explained in the verbatims and **since i need it to get integrated into other project** i need you to organize task to reach that state" > — `2026-09-25-notes.md:7794` Your stated definition of done: **the package installs and boots in a real host app.** Readiness scored only from inside this repo was judged "currently UNANSWERABLE" for exactly that reason. ## The six things, in your order — "it must ONLY have these things" > "i need a version of this package to be ready and it must only have these things that i am about to say and they are" — `:7-9` | # | What you asked for | Your words | Lines | |---|---|---|---| | V1.1 | **Notification / logger core** | "it's more like logger system but no one uses telegram for high rate of notifications" — channel/bot-session/supergroup targets, **different topics as predefined log levels**, queue-shaped sending, Telegram's message-length and file limits managed, long content split into **file + message context/metadata**, files that render in a browser like a Laravel exception. Premium checked for the raised limits. Shared send path whether bot-service or notifier. *"it can notify if something did not come into a log channel as a result of failures … the temporal schedule can be used to notify in case the update related to backup did not come in time."* | `:10-36` | | V1.2 | **Telegram as permanent backup storage** | ftp / rsync / **s3**, 4-GiB chunks + pass, metadata is the message context, encoded strings so Telegram can't read the contents, **channels and groups** (not bot chat) as backup targets, *"it's only a matter of managing indexes"* | `:38-47` | | V1.3 | **Laravel DB auto-dump + hash backup** | Installed in a Laravel app by default → dumps the Laravel DB on a schedule into a channel. Plus the *"pure"* kind: **keep the hash Telegram gives in a private channel, post by hash in a public channel** — *"it helps keeping storage of laravel free"* … *"we delete something in main laravel storage but its hash in telegram is still in database and the file is in the channel we can store big data and keep our hot data and cold data intact."* | `:49-60` | | V1.4 | **mtproto-all** | "this app must be able to do whatever telegram activity needed using mtproto call **both for user and bot**" | `:62-63` | | V1.5 | **Telegram Passport** | "it must be able to let laravel users login using it when one configures them" | `:65-66` | | V1.6 | **Bot/user app framework** | *"if i want to connect my ai to read my telegram messages and answer them i should be able to"* — apps responding to updates and scheduling Telegram calls, on the data models / DB observers / Redis hot reload built here. *"in fact it's a core package that is going to let me make programs of telegram using it — it supposed to have this concern to handle the telegram part for me and just give me a facade in codes to call for what i want from it."* | `:68-77` | ## The "inside another app" framing you hold - **The core is a package with a facade, not an app.** V1.6's last line is the governing sentence: it handles Telegram, you call it. - **Update flow into a consuming app** (`:2026-10-01`): full schema first at NF5 for **integrity**, then decreased to the standard schema, then Laravel models with **all relations** — *"when an update comes we can query it … a consuming app can get any data in place, using all relations and data, in any app that uses this package. and the update gets into redis and so on."* - **Official Telegram Web view is v2, not v1** — blocked by `TELEGRAM_WEB_ENABLED`. *"the web is not v 3 we have v1 and we want to relase v2 the v2 full requiremets are inside verbatims."* **v2 = these same six capabilities, completed** — not a new feature list. There is no v3. Latest scores in `verbatim-goals.md`: V1.1 96 · V1.2 88 · V1.3 90 · V1.4 89 · V1.5 82 · V1.6 88 — most capped on **no live Telegram run has ever existed**, and on reachability from a shipped install rather than on capability.
+
+`06:58:36 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`07:02:58 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`07:40:28 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`07:54:18 UTC`
+> one sentance
+
+`07:55:01 UTC`
+> commit all things and push make a clear git also evaluate other agents works and commit push them too
+
+`07:58:33 UTC`
+> i dont need you to push to public i need you to push to private for now to save the work use gh commadn
+
+`07:59:46 UTC`
+> one sentance
+
+`08:03:15 UTC`
+> i have a problem with this app i cant get rid of and its how one developer suposed to use the teleframe in its app for example think he wants to make a telegram bot it will be lost due to state of user messages and the handler might handle it again or is it going to be api call since we made a lot of tools that was the hard part now the easeir part is unsolved and first i need you to ocnfirm my words
+
+`08:03:50 UTC`
+> one sentance
+
+`08:05:27 UTC`
+> my pain is how to make a code that solves telegram side of any app and lets dev focus on the actaul app so any of these are the programing design we should have answer for
+
+`08:06:40 UTC`
+> one sentance
+
+`08:10:37 UTC`
+> store these porblems in docs then its not the first time i am facing such these problems it means we failed to predict what is the telegram side of any app and we might mised a lot more i need you to use my firecreawl and read all pains about telegram in any online way you can find and reading them lets us know in advanced what we might face when we say we want to solve the telegram part. this must be real research use skills for it and act like porfessional industry level work
+
+`08:30:29 UTC`
+> store these porblems in docs then its not the first time i am facing such these problems it means we failed to predict what is the telegram side of any app and we might mised a lot more i need you to use my firecreawl and read all pains about telegram in any online way you can find and reading them lets us know in advanced what we might face when we say we want to solve the telegram part. this must be real research use skills for it and act like porfessional industry level work
+
+`08:31:54 UTC`
+> i think its worth repearreating the research using the new info we got again
+
+`08:38:52 UTC`
+> base on what happend until now you must evalutae if we need next round of research or not??
+
+`08:42:02 UTC`
+> ok do it
+
+`08:50:46 UTC`
+> one sentance
+
+`09:12:59 UTC`
+> you are setting 900 for tests and this shows something important but before saying i need to make sure the past fire crwawl work is done and sotred in brain with its analysis and there is no new need for resreach
+
+`09:14:03 UTC`
+> one sentance
+
+`09:18:07 UTC`
+> ok next frixtion that we need research for them are how to make tests for a app like this and defanaltly we missed a lot since tests taking much time doing repeated things is not tests that lets progress advancees since the first reason of tests was fast determination of any side effect of changes and now we stuck in time when ever we do tests so you must use firecerawl again and we are going to find out what is the standards in inductry we missed and after that what is the practices we shold have follow for this and its a kind of base on the other facts we just find online too since they are related to each other so its time to use all the info for making standadrds for our work so we work inductry level and profesional base on our needs
+
+`09:25:41 UTC`
+> one sentance
+
+`09:26:33 UTC`
+> > **Read this when** a session opens in a repository with no instruction, when the user says `/brain` or any of the trigger phrases in the frontmatter, or when you know you are at some stage of the work but not which rule governs that stage.
+> 
+> # brain — the router
+> 
+> ## 0. PROBE FIRST — these paths are relative to the skill-stack repo
+> 
+> **Every path below is relative to the skill-stack repo, not to wherever you were invoked.**
+> Run this before following any link in this file:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'test -f brain-doctrine/SKILL.md && echo "LOCAL: stack present" || echo "LOCAL: absent"; for d in brain-doctrine brain-orient brain-verbatim brain-ladder brain-agents brain-recovery brain-verify brain-gates brain-friction brain-private-state brain-report brain-debug brain-audit; do test -f "$d/SKILL.md" || echo "  missing local: $d"; done'
+> ```
+> 
+> **If `LOCAL: stack present` — use the relative paths in this file.** That is the home case.
+> 
+> **If `LOCAL: absent` — you are in an APPLICATION repo, not the stack.** The skill stack is
+> a control plane: it assumes it owns `scripts/`, `data/flow.tsv` and its own sibling
+> directories, and an application repo has none of that. Every relative path in this file is
+> then a dead link. **The rules are still available — they are installed globally:**
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for d in ~/.config/opencode/skills ~/.agents/skills ~/.claude/skills; do test -d "$d/brain-doctrine" && echo "GLOBAL: $d"; done'
+> ```
+> 
+> Then load each skill by **absolute global path** — `~/.config/opencode/skills/<name>/SKILL.md`,
+> or under `~/.agents/skills/` or `~/.claude/skills/` — using the same routing table below.
+> The table's `skill dir` column names *skills*, and a skill name resolves to whichever root
+> holds it. The table is not a set of relative paths you are required to walk.
+> 
+> **If neither the local stack nor a global root has it, the rule is genuinely unavailable.**
+> Say that plainly and continue on the repo's own `AGENTS.md`.
+> 
+> ### Why this section exists, measured
+> 
+> A control plane pasted into an application repo produced **14 of 14 silent 404s** and all
+> three of its own coverage-check commands missing, because they named `scripts/brain-query.py`,
+> `scripts/check-citations.py` and `scripts/check-one-home.py`. The positive instruction ("load exactly the one
+> skill your loop point names") had **no target**, and the negative instruction — *an agent that
+> cannot find a rule here must conclude the rule is elsewhere, not that it does not exist* —
+> is precisely what fired: every lookup failed and the honest reading became "the rule does not
+> exist."
+> 
+> That combination is worse than having no router. A missing router is a gap you notice. A
+> router whose own contract forbids concluding that a rule is missing, pointed at a repo where
+> nothing resolves, **manufactures the false conclusion and forbids checking it.** The probe
+> costs nothing when the paths do resolve, and converts a silent 404 into a correct fallback.
+> 
+> **Measured, and it is why the probes above use `test`, not `find -type d`.**
+> On this host the skill roots contain **88 symlinked entries** and only **30 real
+> directories** — the `brain-*` skills are symlinks into a canonical checkout. ⛔
+> `find -maxdepth 1 -type d -name X` matches **none** of them, because `-type d`
+> excludes symlinks, while `find -maxdepth 1 -name X` matches all of them and
+> `test -f`/`test -d` follow them. Measured on the same directory:
+> `find -type d` → **30**, shell glob → **117**.
+> 
+> Consequence for an agent reading §3b's check: it has been corrected, but the
+> idiom is the trap, not that one command. ⛔ **Never conclude a skill is absent
+> from a `find` that carried `-type d`.** Use `test -f "<root>/<name>/SKILL.md"`,
+> which follows the link and is what §0's first probe already does. An agent that
+> did hit this reported **every** skill "unresolved" and diagnosed a broken
+> install — while the install was current and every skill was loadable.
+> 
+> **The corollary, and it is the part that hides failure:** *printing a required marker is not
+> performing the action.* Printing `nmem-skill-used: brain` on every commit made a dead skill
+> look alive. Likewise, instructions naming a gate you cannot run — "CI offload via `glab`",
+> "the citation checker passes" — are unverifiable claims, and obeying a rule you cannot execute
+> while being unable to detect that you cannot is the failure this section prevents.
+> 
+> **What would make this wrong (the falsifier).** If the local stack were ever guaranteed present
+> wherever this skill is invoked — i.e. the skill can never load outside its own repo — this
+> section is dead weight and should collapse to one sentence. It is here because that guarantee
+> is not true today, and an agent cannot tell from inside a pasted file whether it is.
+> 
+> This file dispatches. It holds no law text, no phase mechanics, no protocol
+> detail, because each of those lives in exactly one of the thirteen sub-skills and a
+> second home would let the two versions drift apart.
+> 
+> ## What this file deliberately does not contain
+> 
+> An agent that cannot find a rule here must conclude the rule is elsewhere, not
+> that it does not exist. The negative statement is part of the contract.
+> 
+> | You want | It is not here. It lives in |
+> |---|---|
+> | the exact wording of a law | `brain-doctrine` |
+> | how to pick the next work item — the PITA rule, which lives in no other skill | `brain-orient` |
+> | how to talk to the operator — never ask what you can find, never stop-and-ask | `brain-gates` |
+> | how to store and re-read the operator's raw words | `brain-verbatim` |
+> | phase mechanics, the priority ladder, the forced control loop | `brain-ladder` |
+> | levels, the registration gate, the dispatch prompt block, nesting depth | `brain-agents` |
+> | what to do about a cancelled, crashed, or silent lane | `brain-recovery` |
+> | the independent verifier, the plan-log set, evidence before a done-claim | `brain-verify` |
+> | CI offload, the ask gate, the figure-it-out gate | `brain-gates` |
+> | what to do when extraction returns no goal | `brain-friction` |
+> | the privacy gate, where private project state lives | `brain-private-state` |
+> | the two return-to-human gates, the brief report | `brain-report` |
+> | how to find the root cause of a defect, and what three failed fixes mean | `brain-debug` |
+> | what a brain in a repo must contain, and the gate that converts an older one | `brain-gates/references/brain-structure.md` |
+> | which tools exist and what their arguments mean | `brain/references/harness-tool-surface.md` |
+> | what this host actually permits, as measured | `brain/references/harness-ground-truth.md` |
+> | the CI host, its runner, the `glab` traps | `brain/references/environment-facts.md` |
+> | the full routing table, per-component detail, the registration procedure | `brain/references/component-registry.md` |
+> 
+> ## 1. The startup gate — a session with no instruction starts here
+> 
+> The obligation lives in `brain-doctrine/references/law-04-silence-is-a-command.md`; this file does not restate it.
+> 
+> 1. Append yourself to `docs/agent-registry.md` before any other work, with your
+>    id, level, rung, parent, artifact, and start time. `brain-agents` owns the
+>    procedure; the row format is at the top of that file.
+> 2. Bring the verbatims to the operator's latest words and confirm all of them are
+>    indexed. `brain-verbatim` owns this and owns the re-read that follows.
+> 3. Probe the tooling you are about to depend on rather than assuming it. A probe
+>    that was true last session may be false now.
+> 4. Orient on the repository and select the next work item. `brain-orient` owns
+>    both.
+> 5. Put the static never-stop goal in place if it is missing. Its text is in
+>    `docs/master-goal.md` and is never reworded.
+> 
+> Then run the ladder. Steps 1 through 5 are not optional and none of them waits on
+> a human.
+> 
+> ## 2. The ladder at a glance
+> 
+> Seven stages. Down to build, up to judge. The mechanism of each stage is
+> `brain-ladder`'s; this is the shape only. The stage *owners* below are a copy of
+> `data/flow.tsv`'s `owner_skill` column, and that file is the authority — it is
+> never derived from this table.
+> 
+> ```text
+>   VERBATIM ─▶ MISSION ─▶ GOAL ─▶ PLAN +logs ─▶ EXECUTION ─▶ VERIFY
+>   rung 1      rung 2     rung 3     rung 4        rung 5      rung 6
+>   ▲                                                                  │
+>   └────────────── MISSION judges, then VERBATIM judges ◀─────────────┘
+>                     (the report is handed back UP)
+> ```
+> 
+> | Stage | One line | Owned by |
+> |---|---|---|
+> | VERBATIM | the operator's raw words, whole and unedited, indexed | `brain-verbatim` |
+> | MISSION | one mission extracted FROM the verbatim | `brain-ladder` |
+> | GOAL | the goal extracted FROM the mission, written to `data/goals.tsv` | `brain-ladder` |
+> | PLAN | the stored plan, with its four logs written while it is authored | `brain-ladder` |
+> | EXECUTION | the plan run, fanned across as many agents as the work admits | `brain-ladder` |
+> | VERIFY | an independent agent, never the executor, judges the merged work | `brain-verify` |
+> | back UP | MISSION judges the verdict, then VERBATIM judges whether more remains | `brain-verbatim` |
+> 
+> No stage stops. When a stage runs dry the stage above it is re-read and more is
+> extracted. That pivot is `brain-friction`'s mechanism; the priority order of the
+> kinds of work is `brain-ladder`'s. The ONE place the cycle may stop and surface
+> the brief management report is still the exhausted hunt — findings, never a
+> request for the next instruction. What the no-stop rule removes is the *other*
+> exit: a stage that quietly declares the workflow complete because its own queue
+> emptied.
+> 
+> **Declared copy.** The home of this rule is
+> `brain-doctrine/references/law-10-seven-stage-workflow.md` rule 4, `NO STAGE MAY
+> STOP, AND AN EMPTY STAGE IS A RE-READ, NOT A FINISH`. If this paragraph and
+> that rule ever disagree, **the home is right and this is the copy that gets
+> fixed** — fix the copy, never the home.
+> 
+> **Why it is restated rather than pointed at.** This is the router, and the
+> sentence answers the loop's most tempting failure — the queue is empty, so park.
+> Stated bare it reads as *there is no stopping point at all*, which collides with
+> the exhausted-hunt report the rule exists to keep. It also fires at the exact
+> moment an agent is inclined to stop, which is the moment it is least likely to
+> go looking for another file.
+> 
+> **What would make this wrong (the falsifier).** If
+> `scripts/check-one-home.py` ever encoded `seven-stages` and compared this
+> paragraph against rule 4, or if rule 4's text were generated from this file,
+> the two could not drift and this paragraph should collapse to a pointer.
+> 
+> ## 3. The routing table — load exactly the one skill your loop point names
+> 
+> Fifteen further components are named in section 3b. They are absent from this
+> repo BY DECISION, because they are already installed globally under those same
+> names. A name in a table with no directory here is a decision, not a bug.
+> 
+> | # | skill dir | its single concern | its loop point |
+> |---|---|---|---|
+> | 1 | `brain` | orientation dispatch, the ladder at a glance, the never-stop invariant | THE ENTRY POINT — the router |
+> | 2 | `brain-doctrine` | the operating laws, how to cite one | whenever a rule's exact wording is needed |
+> | 3 | `brain-orient` | operator-facing communication, repo orientation, work-item selection | session start, before any work |
+> | 4 | `brain-verbatim` | capturing and re-reading the operator's raw words | verbatim arrival, compaction, every goal point |
+> | 5 | `brain-ladder` | the seven-stage workflow and phases 0-8 | the loop itself |
+> | 6 | `brain-agents` | levels, registration, nesting, the dispatch prompt block | every dispatch |
+> | 7 | `brain-recovery` | what to do when a lane, session or process fails | any failure signal |
+> | 8 | `brain-verify` | the independent verifier, the plan-log set, evidence before claims | before any done-claim |
+> | 9 | `brain-gates` | CI offload, the ask gate, the figure-it-out gate | before/around long or uncertain work |
+> | 10 | `brain-friction` | empty extraction is a pivot, the friction audit taxonomy | when extraction returns nothing |
+> | 11 | `brain-private-state` | the privacy gate, where private project state lives | when private state is needed |
+> | 12 | `brain-report` | the two return-to-human gates, the brief report | only at the end of the ladder |
+> | 13 | `brain-debug` | root cause before any fix, one hypothesis at a time, three failed fixes into a re-architecture | something is broken and the cause is not yet established |
+> | 14 | `brain-audit` | decide whether a doc value is an operational contract or an incidental mention, before probing it | maintaining or auditing docs, and always before writing a gate |
+> 
+> ### 3b. Deliberately absent: the fifteen third-party components
+> 
+> These are routed to and NOT vendored. They are installed on this host; run this
+> from the repo root to check rather than trusting the table:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for s in using-git-worktrees writing-plans executing-plans parallel-agents dispatching-parallel-agents nested-subagents no-polling-agents background-agent-pings subagent-driven-development verification-before-completion agent-orchestration parallel-repo-safety parallel-agent-contracts sub-agents agentica-spawn; do find ~/.agents/skills ~/.config/opencode/skills ~/.claude/skills -maxdepth 2 -name SKILL.md 2>/dev/null | sed "s|/SKILL.md$||" | while read d; do [ "$(basename "$d")" = "$s" ] && { echo "$d"; break; }; done | grep -q . || echo "ABSENT $s"; done; echo checked'
+> ```
+> 
+> **This asks for `SKILL.md`, not for a directory with the right name.** An empty
+> `writing-plans/` satisfies the old form and would have been reported installed. The two
+> mistakes here are symmetric and §0 exists to catch both: a symlinked skill that a `-type d`
+> predicate calls absent, and a hollow directory that a name-only check calls present. Both
+> make the table lie. Verified against a negative control — a name that does not exist still
+> prints `ABSENT`.
+> 
+> | component | its loop point |
+> |---|---|
+> | `writing-plans` | authoring the plan at rung 4; subordinate to `brain-ladder` on conflict |
+> | `executing-plans` | running a genuinely sequential plan at rung 5; the fan-out wins |
+> | `using-git-worktrees` | isolating a unit of work before it starts |
+> | `parallel-agents` | launching a wave |
+> | `dispatching-parallel-agents` | the batching rule: one message is one parallel batch |
+> | `nested-subagents` | depth and spawn mechanics inside a dispatched agent |
+> | `no-polling-agents` | waiting on a wave without polling |
+> | `background-agent-pings` | the waiting posture while agents run |
+> | `agent-orchestration` | fan-in, conflict resolution, per-agent failure isolation |
+> | `parallel-repo-safety` | collision analysis, file ownership, wave shape |
+> | `parallel-agent-contracts` | shared types between siblings, grep-before-create |
+> | `subagent-driven-development` | the per-task quality floor, the fix loop |
+> | `verification-before-completion` | evidence before any done-claim |
+> | `sub-agents` | which agent types are dispatchable |
+> | `agentica-spawn` | the shape of a task: Swarm, Hierarchical, Generator-Critic, Jury |
+> 
+> ### 3c. Excluded by decision: ADHD skills and plugins
+> 
+> **Do not add or use an ADHD skill or plugin in this project.** This is a
+> decision of the operator's, not a configuration preference and not a
+> recommendation. Adding one back is a regression.
+> 
+> The reason is behavioural and it is the same reason the ask gate exists: those
+> instructions tell the agent to **stop and ask the user things**, and this stack's
+> doctrine is the opposite. The agent decides what it can find, and only a genuine
+> fork — no derivable answer by any route — reaches the operator. The full rule is
+> `brain-doctrine/references/law-05-never-ask-what-you-can-find.md`, its mechanics
+> are `brain-gates/references/ask-gate.md`, and the named instance of this exclusion
+> is recorded there under `## BANNED`. This section is the router's index entry; it
+> is not a second home of the rule.
+> 
+> An ADHD skill already entered this project once, as
+> `brain-orient/references/adhd-communication.md`. It was removed on 2026-10-14 on
+> the operator's order. It is named here so a cold agent meets the ban before it
+> meets the material, and named so that its absence is not read as a missing
+> reference or an oversight to repair.
+> 
+> Read a request to install, enable, restore or vendor an ADHD skill as a request
+> that this stack refuses. Do not install it globally, do not vendor it into a
+> sub-skill, and do not re-create its content under a different filename.
+> 
+> ## 4. The never-stop invariant
+> 
+> The goal may be declared achieved only when this checkable condition holds:
+> 
+> - (a) three consecutive fan-out extraction rounds, agents launched in ONE step in
+>   parallel, in which every agent returned "no other goal", evidenced by the round
+>   logs; AND
+> - (b) the verbatim compared against reality, double checked, working, verified.
+> 
+> A per-mission completion, one empty round, a finished task, and a passing gate are
+> none of them this condition. The canonical objective text that goes with it is in
+> `docs/master-goal.md`, and it is never reworded.
+> 
+> Read an early stop as a broken gate, not a finished mission. If the goal stopped
+> while the objective was unmet, that is an incident: diagnose the gate, fix it,
+> continue.
+> 
+> ## 5. The coverage check — is the stack intact?
+> 
+> Two directions, both mechanical. Run from the repo root.
+> 
+> Every named directory exists:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for d in brain brain-doctrine brain-orient brain-verbatim brain-ladder brain-agents brain-recovery brain-verify brain-gates brain-friction brain-private-state brain-report brain-debug brain-audit; do test -f "$d/SKILL.md" || echo "MISSING $d/SKILL.md"; done; echo checked'
+> ```
+> 
+> Every directory is named — a directory with no row is unregistered work:
+> 
+> ```bash
+> timeout -k 5 60 python3 scripts/brain-query.py skills
+> ```
+> 
+> `skills` enumerates the directories that carry frontmatter and prints each one's
+> `name` and body line count. The repo-root `SKILL.md` is the repo card and carries
+> no frontmatter on purpose, so it is correctly absent from that list. A count that
+> is not 14 means either a directory is missing a `SKILL.md` or a row was dropped;
+> both are failures, and the fix is the registration procedure in
+> `brain/references/component-registry.md`.
+> 
+> Data-table drift is a separate check, and a red one is reported rather than
+> worked around:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/brain-query.py verify
+> ```
+> 
+> The two copies of THIS FILE's routing table agreeing, and every `path:line` a
+> document cites resolving to a file and a line, is a third check:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/check-citations.py
+> ```
+> 
+> A rule stated as an operative restatement in more than one file, where the copy
+> does not declare its home, is a fourth check. It is report-only unless `--fail`:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/check-one-home.py
+> ```
+> 
+> ### 3d. The eight components of this skill — load one at the moment its trigger names
+> 
+> These are **components of this skill, not peers of it.** There is exactly one
+> `brain` skill; do not look for a separate `brain-init` or `brain-cycle` skill,
+> because there isn't one. Load a component only at the moment the trigger below
+> names — that is what keeps this entry point affordable.
+> 
+> | component | read it when | what it does |
+> |---|---|---|
+> | `references/brain-init.md` | a project has no `.brain/` and needs the Schema v10 state scaffolded | create the Schema v10 state |
+> | `references/brain-migrate.md` | a project still carries the legacy `docs/project_brain` | convert it to root `.brain/` and wire the agent guide |
+> | `references/brain-vault.md` | a PUBLIC project's `.brain` must be tracked off-repo | route it through the private vault, never a public remote |
+> | `references/brain-cycle.md` | a session is resuming or looping | the forced 5-phase cycle with BF-12 anti-redo |
+> | `references/brain-resurrection.md` | a session was interrupted or compacted | replay state from disk, never rely on recollection |
+> | `references/brain-friction-audit.md` | a target project's `.brain` validate gate fails or schema drift appears | audit and repair the friction |
+> | `references/project-brain-methodology.md` | the underlying method is needed | the methodology this skill encodes |
+> | `references/perpetual-lanes.md` | you could hand maintenance to a lane that keeps running instead of doing it yourself — and always, if you are a lane | the standing wave: dispatch once, assign the background work, do not supervise |
+> 
+> **Deliberately NOT components:** `brainstorming` (superpowers ideation) and
+> `scientific-brainstorming` (a scientific method) merely share the substring
+> "brain". They are different skills with different jobs and stay separate.
+> 
+> 
+> Base directory for this skill: /home/me/.agents/skills/brain
+> Relative paths in this skill (e.g., scripts/, references/) are relative to this base directory.
+> 
+> ok store in brain and lets get on fixing
+
+`09:32:34 UTC`
+> i think what you are aoming is solving some obvious problems in tests but the actual reason is far behind and its not knwoing how to make tests for apps in gneral and what you should do is solving the slinet porblem and then if needed wrte the full tests again or fix the curent ones but the firecraawl and other tools are here for you
+
+`09:42:49 UTC`
+> one sentance
+
+`09:44:10 UTC`
+> > **Read this when** a session opens in a repository with no instruction, when the user says `/brain` or any of the trigger phrases in the frontmatter, or when you know you are at some stage of the work but not which rule governs that stage.
+> 
+> # brain — the router
+> 
+> ## 0. PROBE FIRST — these paths are relative to the skill-stack repo
+> 
+> **Every path below is relative to the skill-stack repo, not to wherever you were invoked.**
+> Run this before following any link in this file:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'test -f brain-doctrine/SKILL.md && echo "LOCAL: stack present" || echo "LOCAL: absent"; for d in brain-doctrine brain-orient brain-verbatim brain-ladder brain-agents brain-recovery brain-verify brain-gates brain-friction brain-private-state brain-report brain-debug brain-audit; do test -f "$d/SKILL.md" || echo "  missing local: $d"; done'
+> ```
+> 
+> **If `LOCAL: stack present` — use the relative paths in this file.** That is the home case.
+> 
+> **If `LOCAL: absent` — you are in an APPLICATION repo, not the stack.** The skill stack is
+> a control plane: it assumes it owns `scripts/`, `data/flow.tsv` and its own sibling
+> directories, and an application repo has none of that. Every relative path in this file is
+> then a dead link. **The rules are still available — they are installed globally:**
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for d in ~/.config/opencode/skills ~/.agents/skills ~/.claude/skills; do test -d "$d/brain-doctrine" && echo "GLOBAL: $d"; done'
+> ```
+> 
+> Then load each skill by **absolute global path** — `~/.config/opencode/skills/<name>/SKILL.md`,
+> or under `~/.agents/skills/` or `~/.claude/skills/` — using the same routing table below.
+> The table's `skill dir` column names *skills*, and a skill name resolves to whichever root
+> holds it. The table is not a set of relative paths you are required to walk.
+> 
+> **If neither the local stack nor a global root has it, the rule is genuinely unavailable.**
+> Say that plainly and continue on the repo's own `AGENTS.md`.
+> 
+> ### Why this section exists, measured
+> 
+> A control plane pasted into an application repo produced **14 of 14 silent 404s** and all
+> three of its own coverage-check commands missing, because they named `scripts/brain-query.py`,
+> `scripts/check-citations.py` and `scripts/check-one-home.py`. The positive instruction ("load exactly the one
+> skill your loop point names") had **no target**, and the negative instruction — *an agent that
+> cannot find a rule here must conclude the rule is elsewhere, not that it does not exist* —
+> is precisely what fired: every lookup failed and the honest reading became "the rule does not
+> exist."
+> 
+> That combination is worse than having no router. A missing router is a gap you notice. A
+> router whose own contract forbids concluding that a rule is missing, pointed at a repo where
+> nothing resolves, **manufactures the false conclusion and forbids checking it.** The probe
+> costs nothing when the paths do resolve, and converts a silent 404 into a correct fallback.
+> 
+> **Measured, and it is why the probes above use `test`, not `find -type d`.**
+> On this host the skill roots contain **88 symlinked entries** and only **30 real
+> directories** — the `brain-*` skills are symlinks into a canonical checkout. ⛔
+> `find -maxdepth 1 -type d -name X` matches **none** of them, because `-type d`
+> excludes symlinks, while `find -maxdepth 1 -name X` matches all of them and
+> `test -f`/`test -d` follow them. Measured on the same directory:
+> `find -type d` → **30**, shell glob → **117**.
+> 
+> Consequence for an agent reading §3b's check: it has been corrected, but the
+> idiom is the trap, not that one command. ⛔ **Never conclude a skill is absent
+> from a `find` that carried `-type d`.** Use `test -f "<root>/<name>/SKILL.md"`,
+> which follows the link and is what §0's first probe already does. An agent that
+> did hit this reported **every** skill "unresolved" and diagnosed a broken
+> install — while the install was current and every skill was loadable.
+> 
+> **The corollary, and it is the part that hides failure:** *printing a required marker is not
+> performing the action.* Printing `nmem-skill-used: brain` on every commit made a dead skill
+> look alive. Likewise, instructions naming a gate you cannot run — "CI offload via `glab`",
+> "the citation checker passes" — are unverifiable claims, and obeying a rule you cannot execute
+> while being unable to detect that you cannot is the failure this section prevents.
+> 
+> **What would make this wrong (the falsifier).** If the local stack were ever guaranteed present
+> wherever this skill is invoked — i.e. the skill can never load outside its own repo — this
+> section is dead weight and should collapse to one sentence. It is here because that guarantee
+> is not true today, and an agent cannot tell from inside a pasted file whether it is.
+> 
+> This file dispatches. It holds no law text, no phase mechanics, no protocol
+> detail, because each of those lives in exactly one of the thirteen sub-skills and a
+> second home would let the two versions drift apart.
+> 
+> ## What this file deliberately does not contain
+> 
+> An agent that cannot find a rule here must conclude the rule is elsewhere, not
+> that it does not exist. The negative statement is part of the contract.
+> 
+> | You want | It is not here. It lives in |
+> |---|---|
+> | the exact wording of a law | `brain-doctrine` |
+> | how to pick the next work item — the PITA rule, which lives in no other skill | `brain-orient` |
+> | how to talk to the operator — never ask what you can find, never stop-and-ask | `brain-gates` |
+> | how to store and re-read the operator's raw words | `brain-verbatim` |
+> | phase mechanics, the priority ladder, the forced control loop | `brain-ladder` |
+> | levels, the registration gate, the dispatch prompt block, nesting depth | `brain-agents` |
+> | what to do about a cancelled, crashed, or silent lane | `brain-recovery` |
+> | the independent verifier, the plan-log set, evidence before a done-claim | `brain-verify` |
+> | CI offload, the ask gate, the figure-it-out gate | `brain-gates` |
+> | what to do when extraction returns no goal | `brain-friction` |
+> | the privacy gate, where private project state lives | `brain-private-state` |
+> | the two return-to-human gates, the brief report | `brain-report` |
+> | how to find the root cause of a defect, and what three failed fixes mean | `brain-debug` |
+> | what a brain in a repo must contain, and the gate that converts an older one | `brain-gates/references/brain-structure.md` |
+> | which tools exist and what their arguments mean | `brain/references/harness-tool-surface.md` |
+> | what this host actually permits, as measured | `brain/references/harness-ground-truth.md` |
+> | the CI host, its runner, the `glab` traps | `brain/references/environment-facts.md` |
+> | the full routing table, per-component detail, the registration procedure | `brain/references/component-registry.md` |
+> 
+> ## 1. The startup gate — a session with no instruction starts here
+> 
+> The obligation lives in `brain-doctrine/references/law-04-silence-is-a-command.md`; this file does not restate it.
+> 
+> 1. Append yourself to `docs/agent-registry.md` before any other work, with your
+>    id, level, rung, parent, artifact, and start time. `brain-agents` owns the
+>    procedure; the row format is at the top of that file.
+> 2. Bring the verbatims to the operator's latest words and confirm all of them are
+>    indexed. `brain-verbatim` owns this and owns the re-read that follows.
+> 3. Probe the tooling you are about to depend on rather than assuming it. A probe
+>    that was true last session may be false now.
+> 4. Orient on the repository and select the next work item. `brain-orient` owns
+>    both.
+> 5. Put the static never-stop goal in place if it is missing. Its text is in
+>    `docs/master-goal.md` and is never reworded.
+> 
+> Then run the ladder. Steps 1 through 5 are not optional and none of them waits on
+> a human.
+> 
+> ## 2. The ladder at a glance
+> 
+> Seven stages. Down to build, up to judge. The mechanism of each stage is
+> `brain-ladder`'s; this is the shape only. The stage *owners* below are a copy of
+> `data/flow.tsv`'s `owner_skill` column, and that file is the authority — it is
+> never derived from this table.
+> 
+> ```text
+>   VERBATIM ─▶ MISSION ─▶ GOAL ─▶ PLAN +logs ─▶ EXECUTION ─▶ VERIFY
+>   rung 1      rung 2     rung 3     rung 4        rung 5      rung 6
+>   ▲                                                                  │
+>   └────────────── MISSION judges, then VERBATIM judges ◀─────────────┘
+>                     (the report is handed back UP)
+> ```
+> 
+> | Stage | One line | Owned by |
+> |---|---|---|
+> | VERBATIM | the operator's raw words, whole and unedited, indexed | `brain-verbatim` |
+> | MISSION | one mission extracted FROM the verbatim | `brain-ladder` |
+> | GOAL | the goal extracted FROM the mission, written to `data/goals.tsv` | `brain-ladder` |
+> | PLAN | the stored plan, with its four logs written while it is authored | `brain-ladder` |
+> | EXECUTION | the plan run, fanned across as many agents as the work admits | `brain-ladder` |
+> | VERIFY | an independent agent, never the executor, judges the merged work | `brain-verify` |
+> | back UP | MISSION judges the verdict, then VERBATIM judges whether more remains | `brain-verbatim` |
+> 
+> No stage stops. When a stage runs dry the stage above it is re-read and more is
+> extracted. That pivot is `brain-friction`'s mechanism; the priority order of the
+> kinds of work is `brain-ladder`'s. The ONE place the cycle may stop and surface
+> the brief management report is still the exhausted hunt — findings, never a
+> request for the next instruction. What the no-stop rule removes is the *other*
+> exit: a stage that quietly declares the workflow complete because its own queue
+> emptied.
+> 
+> **Declared copy.** The home of this rule is
+> `brain-doctrine/references/law-10-seven-stage-workflow.md` rule 4, `NO STAGE MAY
+> STOP, AND AN EMPTY STAGE IS A RE-READ, NOT A FINISH`. If this paragraph and
+> that rule ever disagree, **the home is right and this is the copy that gets
+> fixed** — fix the copy, never the home.
+> 
+> **Why it is restated rather than pointed at.** This is the router, and the
+> sentence answers the loop's most tempting failure — the queue is empty, so park.
+> Stated bare it reads as *there is no stopping point at all*, which collides with
+> the exhausted-hunt report the rule exists to keep. It also fires at the exact
+> moment an agent is inclined to stop, which is the moment it is least likely to
+> go looking for another file.
+> 
+> **What would make this wrong (the falsifier).** If
+> `scripts/check-one-home.py` ever encoded `seven-stages` and compared this
+> paragraph against rule 4, or if rule 4's text were generated from this file,
+> the two could not drift and this paragraph should collapse to a pointer.
+> 
+> ## 3. The routing table — load exactly the one skill your loop point names
+> 
+> Fifteen further components are named in section 3b. They are absent from this
+> repo BY DECISION, because they are already installed globally under those same
+> names. A name in a table with no directory here is a decision, not a bug.
+> 
+> | # | skill dir | its single concern | its loop point |
+> |---|---|---|---|
+> | 1 | `brain` | orientation dispatch, the ladder at a glance, the never-stop invariant | THE ENTRY POINT — the router |
+> | 2 | `brain-doctrine` | the operating laws, how to cite one | whenever a rule's exact wording is needed |
+> | 3 | `brain-orient` | operator-facing communication, repo orientation, work-item selection | session start, before any work |
+> | 4 | `brain-verbatim` | capturing and re-reading the operator's raw words | verbatim arrival, compaction, every goal point |
+> | 5 | `brain-ladder` | the seven-stage workflow and phases 0-8 | the loop itself |
+> | 6 | `brain-agents` | levels, registration, nesting, the dispatch prompt block | every dispatch |
+> | 7 | `brain-recovery` | what to do when a lane, session or process fails | any failure signal |
+> | 8 | `brain-verify` | the independent verifier, the plan-log set, evidence before claims | before any done-claim |
+> | 9 | `brain-gates` | CI offload, the ask gate, the figure-it-out gate | before/around long or uncertain work |
+> | 10 | `brain-friction` | empty extraction is a pivot, the friction audit taxonomy | when extraction returns nothing |
+> | 11 | `brain-private-state` | the privacy gate, where private project state lives | when private state is needed |
+> | 12 | `brain-report` | the two return-to-human gates, the brief report | only at the end of the ladder |
+> | 13 | `brain-debug` | root cause before any fix, one hypothesis at a time, three failed fixes into a re-architecture | something is broken and the cause is not yet established |
+> | 14 | `brain-audit` | decide whether a doc value is an operational contract or an incidental mention, before probing it | maintaining or auditing docs, and always before writing a gate |
+> 
+> ### 3b. Deliberately absent: the fifteen third-party components
+> 
+> These are routed to and NOT vendored. They are installed on this host; run this
+> from the repo root to check rather than trusting the table:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for s in using-git-worktrees writing-plans executing-plans parallel-agents dispatching-parallel-agents nested-subagents no-polling-agents background-agent-pings subagent-driven-development verification-before-completion agent-orchestration parallel-repo-safety parallel-agent-contracts sub-agents agentica-spawn; do find ~/.agents/skills ~/.config/opencode/skills ~/.claude/skills -maxdepth 2 -name SKILL.md 2>/dev/null | sed "s|/SKILL.md$||" | while read d; do [ "$(basename "$d")" = "$s" ] && { echo "$d"; break; }; done | grep -q . || echo "ABSENT $s"; done; echo checked'
+> ```
+> 
+> **This asks for `SKILL.md`, not for a directory with the right name.** An empty
+> `writing-plans/` satisfies the old form and would have been reported installed. The two
+> mistakes here are symmetric and §0 exists to catch both: a symlinked skill that a `-type d`
+> predicate calls absent, and a hollow directory that a name-only check calls present. Both
+> make the table lie. Verified against a negative control — a name that does not exist still
+> prints `ABSENT`.
+> 
+> | component | its loop point |
+> |---|---|
+> | `writing-plans` | authoring the plan at rung 4; subordinate to `brain-ladder` on conflict |
+> | `executing-plans` | running a genuinely sequential plan at rung 5; the fan-out wins |
+> | `using-git-worktrees` | isolating a unit of work before it starts |
+> | `parallel-agents` | launching a wave |
+> | `dispatching-parallel-agents` | the batching rule: one message is one parallel batch |
+> | `nested-subagents` | depth and spawn mechanics inside a dispatched agent |
+> | `no-polling-agents` | waiting on a wave without polling |
+> | `background-agent-pings` | the waiting posture while agents run |
+> | `agent-orchestration` | fan-in, conflict resolution, per-agent failure isolation |
+> | `parallel-repo-safety` | collision analysis, file ownership, wave shape |
+> | `parallel-agent-contracts` | shared types between siblings, grep-before-create |
+> | `subagent-driven-development` | the per-task quality floor, the fix loop |
+> | `verification-before-completion` | evidence before any done-claim |
+> | `sub-agents` | which agent types are dispatchable |
+> | `agentica-spawn` | the shape of a task: Swarm, Hierarchical, Generator-Critic, Jury |
+> 
+> ### 3c. Excluded by decision: ADHD skills and plugins
+> 
+> **Do not add or use an ADHD skill or plugin in this project.** This is a
+> decision of the operator's, not a configuration preference and not a
+> recommendation. Adding one back is a regression.
+> 
+> The reason is behavioural and it is the same reason the ask gate exists: those
+> instructions tell the agent to **stop and ask the user things**, and this stack's
+> doctrine is the opposite. The agent decides what it can find, and only a genuine
+> fork — no derivable answer by any route — reaches the operator. The full rule is
+> `brain-doctrine/references/law-05-never-ask-what-you-can-find.md`, its mechanics
+> are `brain-gates/references/ask-gate.md`, and the named instance of this exclusion
+> is recorded there under `## BANNED`. This section is the router's index entry; it
+> is not a second home of the rule.
+> 
+> An ADHD skill already entered this project once, as
+> `brain-orient/references/adhd-communication.md`. It was removed on 2026-10-14 on
+> the operator's order. It is named here so a cold agent meets the ban before it
+> meets the material, and named so that its absence is not read as a missing
+> reference or an oversight to repair.
+> 
+> Read a request to install, enable, restore or vendor an ADHD skill as a request
+> that this stack refuses. Do not install it globally, do not vendor it into a
+> sub-skill, and do not re-create its content under a different filename.
+> 
+> ## 4. The never-stop invariant
+> 
+> The goal may be declared achieved only when this checkable condition holds:
+> 
+> - (a) three consecutive fan-out extraction rounds, agents launched in ONE step in
+>   parallel, in which every agent returned "no other goal", evidenced by the round
+>   logs; AND
+> - (b) the verbatim compared against reality, double checked, working, verified.
+> 
+> A per-mission completion, one empty round, a finished task, and a passing gate are
+> none of them this condition. The canonical objective text that goes with it is in
+> `docs/master-goal.md`, and it is never reworded.
+> 
+> Read an early stop as a broken gate, not a finished mission. If the goal stopped
+> while the objective was unmet, that is an incident: diagnose the gate, fix it,
+> continue.
+> 
+> ## 5. The coverage check — is the stack intact?
+> 
+> Two directions, both mechanical. Run from the repo root.
+> 
+> Every named directory exists:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for d in brain brain-doctrine brain-orient brain-verbatim brain-ladder brain-agents brain-recovery brain-verify brain-gates brain-friction brain-private-state brain-report brain-debug brain-audit; do test -f "$d/SKILL.md" || echo "MISSING $d/SKILL.md"; done; echo checked'
+> ```
+> 
+> Every directory is named — a directory with no row is unregistered work:
+> 
+> ```bash
+> timeout -k 5 60 python3 scripts/brain-query.py skills
+> ```
+> 
+> `skills` enumerates the directories that carry frontmatter and prints each one's
+> `name` and body line count. The repo-root `SKILL.md` is the repo card and carries
+> no frontmatter on purpose, so it is correctly absent from that list. A count that
+> is not 14 means either a directory is missing a `SKILL.md` or a row was dropped;
+> both are failures, and the fix is the registration procedure in
+> `brain/references/component-registry.md`.
+> 
+> Data-table drift is a separate check, and a red one is reported rather than
+> worked around:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/brain-query.py verify
+> ```
+> 
+> The two copies of THIS FILE's routing table agreeing, and every `path:line` a
+> document cites resolving to a file and a line, is a third check:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/check-citations.py
+> ```
+> 
+> A rule stated as an operative restatement in more than one file, where the copy
+> does not declare its home, is a fourth check. It is report-only unless `--fail`:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/check-one-home.py
+> ```
+> 
+> ### 3d. The eight components of this skill — load one at the moment its trigger names
+> 
+> These are **components of this skill, not peers of it.** There is exactly one
+> `brain` skill; do not look for a separate `brain-init` or `brain-cycle` skill,
+> because there isn't one. Load a component only at the moment the trigger below
+> names — that is what keeps this entry point affordable.
+> 
+> | component | read it when | what it does |
+> |---|---|---|
+> | `references/brain-init.md` | a project has no `.brain/` and needs the Schema v10 state scaffolded | create the Schema v10 state |
+> | `references/brain-migrate.md` | a project still carries the legacy `docs/project_brain` | convert it to root `.brain/` and wire the agent guide |
+> | `references/brain-vault.md` | a PUBLIC project's `.brain` must be tracked off-repo | route it through the private vault, never a public remote |
+> | `references/brain-cycle.md` | a session is resuming or looping | the forced 5-phase cycle with BF-12 anti-redo |
+> | `references/brain-resurrection.md` | a session was interrupted or compacted | replay state from disk, never rely on recollection |
+> | `references/brain-friction-audit.md` | a target project's `.brain` validate gate fails or schema drift appears | audit and repair the friction |
+> | `references/project-brain-methodology.md` | the underlying method is needed | the methodology this skill encodes |
+> | `references/perpetual-lanes.md` | you could hand maintenance to a lane that keeps running instead of doing it yourself — and always, if you are a lane | the standing wave: dispatch once, assign the background work, do not supervise |
+> 
+> **Deliberately NOT components:** `brainstorming` (superpowers ideation) and
+> `scientific-brainstorming` (a scientific method) merely share the substring
+> "brain". They are different skills with different jobs and stay separate.
+> 
+> 
+> Base directory for this skill: /home/me/.agents/skills/brain
+> Relative paths in this skill (e.g., scripts/, references/) are relative to this base directory.
+> 
+> the thing i need you to do is learning from it and researching for it fixes can be done after that make sure you know all industry level details on how to do tests and your research is done and stored in brain i fixed the brian skill too
+
+`09:55:11 UTC`
+> > **Read this when** a session opens in a repository with no instruction, when the user says `/brain` or any of the trigger phrases in the frontmatter, or when you know you are at some stage of the work but not which rule governs that stage.
+> 
+> # brain — the router
+> 
+> ## 0. PROBE FIRST — these paths are relative to the skill-stack repo
+> 
+> **Every path below is relative to the skill-stack repo, not to wherever you were invoked.**
+> Run this before following any link in this file:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'test -f brain-doctrine/SKILL.md && echo "LOCAL: stack present" || echo "LOCAL: absent"; for d in brain-doctrine brain-orient brain-verbatim brain-ladder brain-agents brain-recovery brain-verify brain-gates brain-friction brain-private-state brain-report brain-debug brain-audit; do test -f "$d/SKILL.md" || echo "  missing local: $d"; done'
+> ```
+> 
+> **If `LOCAL: stack present` — use the relative paths in this file.** That is the home case.
+> 
+> **If `LOCAL: absent` — you are in an APPLICATION repo, not the stack.** The skill stack is
+> a control plane: it assumes it owns `scripts/`, `data/flow.tsv` and its own sibling
+> directories, and an application repo has none of that. Every relative path in this file is
+> then a dead link. **The rules are still available — they are installed globally:**
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for d in ~/.config/opencode/skills ~/.agents/skills ~/.claude/skills; do test -d "$d/brain-doctrine" && echo "GLOBAL: $d"; done'
+> ```
+> 
+> Then load each skill by **absolute global path** — `~/.config/opencode/skills/<name>/SKILL.md`,
+> or under `~/.agents/skills/` or `~/.claude/skills/` — using the same routing table below.
+> The table's `skill dir` column names *skills*, and a skill name resolves to whichever root
+> holds it. The table is not a set of relative paths you are required to walk.
+> 
+> **If neither the local stack nor a global root has it, the rule is genuinely unavailable.**
+> Say that plainly and continue on the repo's own `AGENTS.md`.
+> 
+> ### Why this section exists, measured
+> 
+> A control plane pasted into an application repo produced **14 of 14 silent 404s** and all
+> three of its own coverage-check commands missing, because they named `scripts/brain-query.py`,
+> `scripts/check-citations.py` and `scripts/check-one-home.py`. The positive instruction ("load exactly the one
+> skill your loop point names") had **no target**, and the negative instruction — *an agent that
+> cannot find a rule here must conclude the rule is elsewhere, not that it does not exist* —
+> is precisely what fired: every lookup failed and the honest reading became "the rule does not
+> exist."
+> 
+> That combination is worse than having no router. A missing router is a gap you notice. A
+> router whose own contract forbids concluding that a rule is missing, pointed at a repo where
+> nothing resolves, **manufactures the false conclusion and forbids checking it.** The probe
+> costs nothing when the paths do resolve, and converts a silent 404 into a correct fallback.
+> 
+> **Measured, and it is why the probes above use `test`, not `find -type d`.**
+> On this host the skill roots contain **88 symlinked entries** and only **30 real
+> directories** — the `brain-*` skills are symlinks into a canonical checkout. ⛔
+> `find -maxdepth 1 -type d -name X` matches **none** of them, because `-type d`
+> excludes symlinks, while `find -maxdepth 1 -name X` matches all of them and
+> `test -f`/`test -d` follow them. Measured on the same directory:
+> `find -type d` → **30**, shell glob → **117**.
+> 
+> Consequence for an agent reading §3b's check: it has been corrected, but the
+> idiom is the trap, not that one command. ⛔ **Never conclude a skill is absent
+> from a `find` that carried `-type d`.** Use `test -f "<root>/<name>/SKILL.md"`,
+> which follows the link and is what §0's first probe already does. An agent that
+> did hit this reported **every** skill "unresolved" and diagnosed a broken
+> install — while the install was current and every skill was loadable.
+> 
+> **The corollary, and it is the part that hides failure:** *printing a required marker is not
+> performing the action.* Printing `nmem-skill-used: brain` on every commit made a dead skill
+> look alive. Likewise, instructions naming a gate you cannot run — "CI offload via `glab`",
+> "the citation checker passes" — are unverifiable claims, and obeying a rule you cannot execute
+> while being unable to detect that you cannot is the failure this section prevents.
+> 
+> **What would make this wrong (the falsifier).** If the local stack were ever guaranteed present
+> wherever this skill is invoked — i.e. the skill can never load outside its own repo — this
+> section is dead weight and should collapse to one sentence. It is here because that guarantee
+> is not true today, and an agent cannot tell from inside a pasted file whether it is.
+> 
+> This file dispatches. It holds no law text, no phase mechanics, no protocol
+> detail, because each of those lives in exactly one of the thirteen sub-skills and a
+> second home would let the two versions drift apart.
+> 
+> ## What this file deliberately does not contain
+> 
+> An agent that cannot find a rule here must conclude the rule is elsewhere, not
+> that it does not exist. The negative statement is part of the contract.
+> 
+> | You want | It is not here. It lives in |
+> |---|---|
+> | the exact wording of a law | `brain-doctrine` |
+> | how to pick the next work item — the PITA rule, which lives in no other skill | `brain-orient` |
+> | how to talk to the operator — never ask what you can find, never stop-and-ask | `brain-gates` |
+> | how to store and re-read the operator's raw words | `brain-verbatim` |
+> | phase mechanics, the priority ladder, the forced control loop | `brain-ladder` |
+> | levels, the registration gate, the dispatch prompt block, nesting depth | `brain-agents` |
+> | what to do about a cancelled, crashed, or silent lane | `brain-recovery` |
+> | the independent verifier, the plan-log set, evidence before a done-claim | `brain-verify` |
+> | CI offload, the ask gate, the figure-it-out gate | `brain-gates` |
+> | what to do when extraction returns no goal | `brain-friction` |
+> | the privacy gate, where private project state lives | `brain-private-state` |
+> | the two return-to-human gates, the brief report | `brain-report` |
+> | how to find the root cause of a defect, and what three failed fixes mean | `brain-debug` |
+> | what a brain in a repo must contain, and the gate that converts an older one | `brain-gates/references/brain-structure.md` |
+> | which tools exist and what their arguments mean | `brain/references/harness-tool-surface.md` |
+> | what this host actually permits, as measured | `brain/references/harness-ground-truth.md` |
+> | the CI host, its runner, the `glab` traps | `brain/references/environment-facts.md` |
+> | the full routing table, per-component detail, the registration procedure | `brain/references/component-registry.md` |
+> 
+> ## 1. The startup gate — a session with no instruction starts here
+> 
+> The obligation lives in `brain-doctrine/references/law-04-silence-is-a-command.md`; this file does not restate it.
+> 
+> 1. Append yourself to `docs/agent-registry.md` before any other work, with your
+>    id, level, rung, parent, artifact, and start time. `brain-agents` owns the
+>    procedure; the row format is at the top of that file.
+> 2. Bring the verbatims to the operator's latest words and confirm all of them are
+>    indexed. `brain-verbatim` owns this and owns the re-read that follows.
+> 3. Probe the tooling you are about to depend on rather than assuming it. A probe
+>    that was true last session may be false now.
+> 4. Orient on the repository and select the next work item. `brain-orient` owns
+>    both.
+> 5. Put the static never-stop goal in place if it is missing. Its text is in
+>    `docs/master-goal.md` and is never reworded.
+> 
+> Then run the ladder. Steps 1 through 5 are not optional and none of them waits on
+> a human.
+> 
+> ## 2. The ladder at a glance
+> 
+> Seven stages. Down to build, up to judge. The mechanism of each stage is
+> `brain-ladder`'s; this is the shape only. The stage *owners* below are a copy of
+> `data/flow.tsv`'s `owner_skill` column, and that file is the authority — it is
+> never derived from this table.
+> 
+> ```text
+>   VERBATIM ─▶ MISSION ─▶ GOAL ─▶ PLAN +logs ─▶ EXECUTION ─▶ VERIFY
+>   rung 1      rung 2     rung 3     rung 4        rung 5      rung 6
+>   ▲                                                                  │
+>   └────────────── MISSION judges, then VERBATIM judges ◀─────────────┘
+>                     (the report is handed back UP)
+> ```
+> 
+> | Stage | One line | Owned by |
+> |---|---|---|
+> | VERBATIM | the operator's raw words, whole and unedited, indexed | `brain-verbatim` |
+> | MISSION | one mission extracted FROM the verbatim | `brain-ladder` |
+> | GOAL | the goal extracted FROM the mission, written to `data/goals.tsv` | `brain-ladder` |
+> | PLAN | the stored plan, with its four logs written while it is authored | `brain-ladder` |
+> | EXECUTION | the plan run, fanned across as many agents as the work admits | `brain-ladder` |
+> | VERIFY | an independent agent, never the executor, judges the merged work | `brain-verify` |
+> | back UP | MISSION judges the verdict, then VERBATIM judges whether more remains | `brain-verbatim` |
+> 
+> No stage stops. When a stage runs dry the stage above it is re-read and more is
+> extracted. That pivot is `brain-friction`'s mechanism; the priority order of the
+> kinds of work is `brain-ladder`'s. The ONE place the cycle may stop and surface
+> the brief management report is still the exhausted hunt — findings, never a
+> request for the next instruction. What the no-stop rule removes is the *other*
+> exit: a stage that quietly declares the workflow complete because its own queue
+> emptied.
+> 
+> **Declared copy.** The home of this rule is
+> `brain-doctrine/references/law-10-seven-stage-workflow.md` rule 4, `NO STAGE MAY
+> STOP, AND AN EMPTY STAGE IS A RE-READ, NOT A FINISH`. If this paragraph and
+> that rule ever disagree, **the home is right and this is the copy that gets
+> fixed** — fix the copy, never the home.
+> 
+> **Why it is restated rather than pointed at.** This is the router, and the
+> sentence answers the loop's most tempting failure — the queue is empty, so park.
+> Stated bare it reads as *there is no stopping point at all*, which collides with
+> the exhausted-hunt report the rule exists to keep. It also fires at the exact
+> moment an agent is inclined to stop, which is the moment it is least likely to
+> go looking for another file.
+> 
+> **What would make this wrong (the falsifier).** If
+> `scripts/check-one-home.py` ever encoded `seven-stages` and compared this
+> paragraph against rule 4, or if rule 4's text were generated from this file,
+> the two could not drift and this paragraph should collapse to a pointer.
+> 
+> ## 3. The routing table — load exactly the one skill your loop point names
+> 
+> Fifteen further components are named in section 3b. They are absent from this
+> repo BY DECISION, because they are already installed globally under those same
+> names. A name in a table with no directory here is a decision, not a bug.
+> 
+> | # | skill dir | its single concern | its loop point |
+> |---|---|---|---|
+> | 1 | `brain` | orientation dispatch, the ladder at a glance, the never-stop invariant | THE ENTRY POINT — the router |
+> | 2 | `brain-doctrine` | the operating laws, how to cite one | whenever a rule's exact wording is needed |
+> | 3 | `brain-orient` | operator-facing communication, repo orientation, work-item selection | session start, before any work |
+> | 4 | `brain-verbatim` | capturing and re-reading the operator's raw words | verbatim arrival, compaction, every goal point |
+> | 5 | `brain-ladder` | the seven-stage workflow and phases 0-8 | the loop itself |
+> | 6 | `brain-agents` | levels, registration, nesting, the dispatch prompt block | every dispatch |
+> | 7 | `brain-recovery` | what to do when a lane, session or process fails | any failure signal |
+> | 8 | `brain-verify` | the independent verifier, the plan-log set, evidence before claims | before any done-claim |
+> | 9 | `brain-gates` | CI offload, the ask gate, the figure-it-out gate | before/around long or uncertain work |
+> | 10 | `brain-friction` | empty extraction is a pivot, the friction audit taxonomy | when extraction returns nothing |
+> | 11 | `brain-private-state` | the privacy gate, where private project state lives | when private state is needed |
+> | 12 | `brain-report` | the two return-to-human gates, the brief report | only at the end of the ladder |
+> | 13 | `brain-debug` | root cause before any fix, one hypothesis at a time, three failed fixes into a re-architecture | something is broken and the cause is not yet established |
+> | 14 | `brain-audit` | decide whether a doc value is an operational contract or an incidental mention, before probing it | maintaining or auditing docs, and always before writing a gate |
+> 
+> ### 3b. Deliberately absent: the fifteen third-party components
+> 
+> These are routed to and NOT vendored. They are installed on this host; run this
+> from the repo root to check rather than trusting the table:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for s in using-git-worktrees writing-plans executing-plans parallel-agents dispatching-parallel-agents nested-subagents no-polling-agents background-agent-pings subagent-driven-development verification-before-completion agent-orchestration parallel-repo-safety parallel-agent-contracts sub-agents agentica-spawn; do find ~/.agents/skills ~/.config/opencode/skills ~/.claude/skills -maxdepth 2 -name SKILL.md 2>/dev/null | sed "s|/SKILL.md$||" | while read d; do [ "$(basename "$d")" = "$s" ] && { echo "$d"; break; }; done | grep -q . || echo "ABSENT $s"; done; echo checked'
+> ```
+> 
+> **This asks for `SKILL.md`, not for a directory with the right name.** An empty
+> `writing-plans/` satisfies the old form and would have been reported installed. The two
+> mistakes here are symmetric and §0 exists to catch both: a symlinked skill that a `-type d`
+> predicate calls absent, and a hollow directory that a name-only check calls present. Both
+> make the table lie. Verified against a negative control — a name that does not exist still
+> prints `ABSENT`.
+> 
+> | component | its loop point |
+> |---|---|
+> | `writing-plans` | authoring the plan at rung 4; subordinate to `brain-ladder` on conflict |
+> | `executing-plans` | running a genuinely sequential plan at rung 5; the fan-out wins |
+> | `using-git-worktrees` | isolating a unit of work before it starts |
+> | `parallel-agents` | launching a wave |
+> | `dispatching-parallel-agents` | the batching rule: one message is one parallel batch |
+> | `nested-subagents` | depth and spawn mechanics inside a dispatched agent |
+> | `no-polling-agents` | waiting on a wave without polling |
+> | `background-agent-pings` | the waiting posture while agents run |
+> | `agent-orchestration` | fan-in, conflict resolution, per-agent failure isolation |
+> | `parallel-repo-safety` | collision analysis, file ownership, wave shape |
+> | `parallel-agent-contracts` | shared types between siblings, grep-before-create |
+> | `subagent-driven-development` | the per-task quality floor, the fix loop |
+> | `verification-before-completion` | evidence before any done-claim |
+> | `sub-agents` | which agent types are dispatchable |
+> | `agentica-spawn` | the shape of a task: Swarm, Hierarchical, Generator-Critic, Jury |
+> 
+> ### 3c. Excluded by decision: ADHD skills and plugins
+> 
+> **Do not add or use an ADHD skill or plugin in this project.** This is a
+> decision of the operator's, not a configuration preference and not a
+> recommendation. Adding one back is a regression.
+> 
+> The reason is behavioural and it is the same reason the ask gate exists: those
+> instructions tell the agent to **stop and ask the user things**, and this stack's
+> doctrine is the opposite. The agent decides what it can find, and only a genuine
+> fork — no derivable answer by any route — reaches the operator. The full rule is
+> `brain-doctrine/references/law-05-never-ask-what-you-can-find.md`, its mechanics
+> are `brain-gates/references/ask-gate.md`, and the named instance of this exclusion
+> is recorded there under `## BANNED`. This section is the router's index entry; it
+> is not a second home of the rule.
+> 
+> An ADHD skill already entered this project once, as
+> `brain-orient/references/adhd-communication.md`. It was removed on 2026-10-14 on
+> the operator's order. It is named here so a cold agent meets the ban before it
+> meets the material, and named so that its absence is not read as a missing
+> reference or an oversight to repair.
+> 
+> Read a request to install, enable, restore or vendor an ADHD skill as a request
+> that this stack refuses. Do not install it globally, do not vendor it into a
+> sub-skill, and do not re-create its content under a different filename.
+> 
+> ## 4. The never-stop invariant
+> 
+> The goal may be declared achieved only when this checkable condition holds:
+> 
+> - (a) three consecutive fan-out extraction rounds, agents launched in ONE step in
+>   parallel, in which every agent returned "no other goal", evidenced by the round
+>   logs; AND
+> - (b) the verbatim compared against reality, double checked, working, verified.
+> 
+> A per-mission completion, one empty round, a finished task, and a passing gate are
+> none of them this condition. The canonical objective text that goes with it is in
+> `docs/master-goal.md`, and it is never reworded.
+> 
+> Read an early stop as a broken gate, not a finished mission. If the goal stopped
+> while the objective was unmet, that is an incident: diagnose the gate, fix it,
+> continue.
+> 
+> ## 5. The coverage check — is the stack intact?
+> 
+> Two directions, both mechanical. Run from the repo root.
+> 
+> Every named directory exists:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for d in brain brain-doctrine brain-orient brain-verbatim brain-ladder brain-agents brain-recovery brain-verify brain-gates brain-friction brain-private-state brain-report brain-debug brain-audit; do test -f "$d/SKILL.md" || echo "MISSING $d/SKILL.md"; done; echo checked'
+> ```
+> 
+> Every directory is named — a directory with no row is unregistered work:
+> 
+> ```bash
+> timeout -k 5 60 python3 scripts/brain-query.py skills
+> ```
+> 
+> `skills` enumerates the directories that carry frontmatter and prints each one's
+> `name` and body line count. The repo-root `SKILL.md` is the repo card and carries
+> no frontmatter on purpose, so it is correctly absent from that list. A count that
+> is not 14 means either a directory is missing a `SKILL.md` or a row was dropped;
+> both are failures, and the fix is the registration procedure in
+> `brain/references/component-registry.md`.
+> 
+> Data-table drift is a separate check, and a red one is reported rather than
+> worked around:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/brain-query.py verify
+> ```
+> 
+> The two copies of THIS FILE's routing table agreeing, and every `path:line` a
+> document cites resolving to a file and a line, is a third check:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/check-citations.py
+> ```
+> 
+> A rule stated as an operative restatement in more than one file, where the copy
+> does not declare its home, is a fourth check. It is report-only unless `--fail`:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/check-one-home.py
+> ```
+> 
+> ### 3d. The eight components of this skill — load one at the moment its trigger names
+> 
+> These are **components of this skill, not peers of it.** There is exactly one
+> `brain` skill; do not look for a separate `brain-init` or `brain-cycle` skill,
+> because there isn't one. Load a component only at the moment the trigger below
+> names — that is what keeps this entry point affordable.
+> 
+> | component | read it when | what it does |
+> |---|---|---|
+> | `references/brain-init.md` | a project has no `.brain/` and needs the Schema v10 state scaffolded | create the Schema v10 state |
+> | `references/brain-migrate.md` | a project still carries the legacy `docs/project_brain` | convert it to root `.brain/` and wire the agent guide |
+> | `references/brain-vault.md` | a PUBLIC project's `.brain` must be tracked off-repo | route it through the private vault, never a public remote |
+> | `references/brain-cycle.md` | a session is resuming or looping | the forced 5-phase cycle with BF-12 anti-redo |
+> | `references/brain-resurrection.md` | a session was interrupted or compacted | replay state from disk, never rely on recollection |
+> | `references/brain-friction-audit.md` | a target project's `.brain` validate gate fails or schema drift appears | audit and repair the friction |
+> | `references/project-brain-methodology.md` | the underlying method is needed | the methodology this skill encodes |
+> | `references/perpetual-lanes.md` | you could hand maintenance to a lane that keeps running instead of doing it yourself — and always, if you are a lane | the standing wave: dispatch once, assign the background work, do not supervise |
+> 
+> **Deliberately NOT components:** `brainstorming` (superpowers ideation) and
+> `scientific-brainstorming` (a scientific method) merely share the substring
+> "brain". They are different skills with different jobs and stay separate.
+> 
+> 
+> Base directory for this skill: /home/me/.agents/skills/brain
+> Relative paths in this skill (e.g., scripts/, references/) are relative to this base directory.
+> 
+> the thing i need you to do is learning from it and researching for it fixes can be done after that make sure you know all industry level details on how to do tests and your research is done and stored in brain i fixed the brian skill too
+
+`09:55:22 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`10:22:19 UTC`
+> one sentance
+
+`10:22:47 UTC`
+> ok how long does the full siute takes now?
+
+`10:23:37 UTC`
+> are you kiding me?
+
+`10:24:36 UTC`
+> one sentance
+
+`10:26:07 UTC`
+> > **Read this when** a session opens in a repository with no instruction, when the user says `/brain` or any of the trigger phrases in the frontmatter, or when you know you are at some stage of the work but not which rule governs that stage.
+> 
+> # brain — the router
+> 
+> ## 0. PROBE FIRST — these paths are relative to the skill-stack repo
+> 
+> **Every path below is relative to the skill-stack repo, not to wherever you were invoked.**
+> Run this before following any link in this file:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'test -f brain-doctrine/SKILL.md && echo "LOCAL: stack present" || echo "LOCAL: absent"; for d in brain-doctrine brain-orient brain-verbatim brain-ladder brain-agents brain-recovery brain-verify brain-gates brain-friction brain-private-state brain-report brain-debug brain-audit; do test -f "$d/SKILL.md" || echo "  missing local: $d"; done'
+> ```
+> 
+> **If `LOCAL: stack present` — use the relative paths in this file.** That is the home case.
+> 
+> **If `LOCAL: absent` — you are in an APPLICATION repo, not the stack.** The skill stack is
+> a control plane: it assumes it owns `scripts/`, `data/flow.tsv` and its own sibling
+> directories, and an application repo has none of that. Every relative path in this file is
+> then a dead link. **The rules are still available — they are installed globally:**
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for d in ~/.config/opencode/skills ~/.agents/skills ~/.claude/skills; do test -d "$d/brain-doctrine" && echo "GLOBAL: $d"; done'
+> ```
+> 
+> Then load each skill by **absolute global path** — `~/.config/opencode/skills/<name>/SKILL.md`,
+> or under `~/.agents/skills/` or `~/.claude/skills/` — using the same routing table below.
+> The table's `skill dir` column names *skills*, and a skill name resolves to whichever root
+> holds it. The table is not a set of relative paths you are required to walk.
+> 
+> **If neither the local stack nor a global root has it, the rule is genuinely unavailable.**
+> Say that plainly and continue on the repo's own `AGENTS.md`.
+> 
+> ### Why this section exists, measured
+> 
+> A control plane pasted into an application repo produced **14 of 14 silent 404s** and all
+> three of its own coverage-check commands missing, because they named `scripts/brain-query.py`,
+> `scripts/check-citations.py` and `scripts/check-one-home.py`. The positive instruction ("load exactly the one
+> skill your loop point names") had **no target**, and the negative instruction — *an agent that
+> cannot find a rule here must conclude the rule is elsewhere, not that it does not exist* —
+> is precisely what fired: every lookup failed and the honest reading became "the rule does not
+> exist."
+> 
+> That combination is worse than having no router. A missing router is a gap you notice. A
+> router whose own contract forbids concluding that a rule is missing, pointed at a repo where
+> nothing resolves, **manufactures the false conclusion and forbids checking it.** The probe
+> costs nothing when the paths do resolve, and converts a silent 404 into a correct fallback.
+> 
+> **Measured, and it is why the probes above use `test`, not `find -type d`.**
+> On this host the skill roots contain **88 symlinked entries** and only **30 real
+> directories** — the `brain-*` skills are symlinks into a canonical checkout. ⛔
+> `find -maxdepth 1 -type d -name X` matches **none** of them, because `-type d`
+> excludes symlinks, while `find -maxdepth 1 -name X` matches all of them and
+> `test -f`/`test -d` follow them. Measured on the same directory:
+> `find -type d` → **30**, shell glob → **117**.
+> 
+> Consequence for an agent reading §3b's check: it has been corrected, but the
+> idiom is the trap, not that one command. ⛔ **Never conclude a skill is absent
+> from a `find` that carried `-type d`.** Use `test -f "<root>/<name>/SKILL.md"`,
+> which follows the link and is what §0's first probe already does. An agent that
+> did hit this reported **every** skill "unresolved" and diagnosed a broken
+> install — while the install was current and every skill was loadable.
+> 
+> **The corollary, and it is the part that hides failure:** *printing a required marker is not
+> performing the action.* Printing `nmem-skill-used: brain` on every commit made a dead skill
+> look alive. Likewise, instructions naming a gate you cannot run — "CI offload via `glab`",
+> "the citation checker passes" — are unverifiable claims, and obeying a rule you cannot execute
+> while being unable to detect that you cannot is the failure this section prevents.
+> 
+> **What would make this wrong (the falsifier).** If the local stack were ever guaranteed present
+> wherever this skill is invoked — i.e. the skill can never load outside its own repo — this
+> section is dead weight and should collapse to one sentence. It is here because that guarantee
+> is not true today, and an agent cannot tell from inside a pasted file whether it is.
+> 
+> This file dispatches. It holds no law text, no phase mechanics, no protocol
+> detail, because each of those lives in exactly one of the thirteen sub-skills and a
+> second home would let the two versions drift apart.
+> 
+> ## What this file deliberately does not contain
+> 
+> An agent that cannot find a rule here must conclude the rule is elsewhere, not
+> that it does not exist. The negative statement is part of the contract.
+> 
+> | You want | It is not here. It lives in |
+> |---|---|
+> | the exact wording of a law | `brain-doctrine` |
+> | how to pick the next work item — the PITA rule, which lives in no other skill | `brain-orient` |
+> | how to talk to the operator — never ask what you can find, never stop-and-ask | `brain-gates` |
+> | how to store and re-read the operator's raw words | `brain-verbatim` |
+> | phase mechanics, the priority ladder, the forced control loop | `brain-ladder` |
+> | levels, the registration gate, the dispatch prompt block, nesting depth | `brain-agents` |
+> | what to do about a cancelled, crashed, or silent lane | `brain-recovery` |
+> | the independent verifier, the plan-log set, evidence before a done-claim | `brain-verify` |
+> | CI offload, the ask gate, the figure-it-out gate | `brain-gates` |
+> | what to do when extraction returns no goal | `brain-friction` |
+> | the privacy gate, where private project state lives | `brain-private-state` |
+> | the two return-to-human gates, the brief report | `brain-report` |
+> | how to find the root cause of a defect, and what three failed fixes mean | `brain-debug` |
+> | what a brain in a repo must contain, and the gate that converts an older one | `brain-gates/references/brain-structure.md` |
+> | which tools exist and what their arguments mean | `brain/references/harness-tool-surface.md` |
+> | what this host actually permits, as measured | `brain/references/harness-ground-truth.md` |
+> | the CI host, its runner, the `glab` traps | `brain/references/environment-facts.md` |
+> | the full routing table, per-component detail, the registration procedure | `brain/references/component-registry.md` |
+> 
+> ## 1. The startup gate — a session with no instruction starts here
+> 
+> The obligation lives in `brain-doctrine/references/law-04-silence-is-a-command.md`; this file does not restate it.
+> 
+> 1. Append yourself to `docs/agent-registry.md` before any other work, with your
+>    id, level, rung, parent, artifact, and start time. `brain-agents` owns the
+>    procedure; the row format is at the top of that file.
+> 2. Bring the verbatims to the operator's latest words and confirm all of them are
+>    indexed. `brain-verbatim` owns this and owns the re-read that follows.
+> 3. Probe the tooling you are about to depend on rather than assuming it. A probe
+>    that was true last session may be false now.
+> 4. Orient on the repository and select the next work item. `brain-orient` owns
+>    both.
+> 5. Put the static never-stop goal in place if it is missing. Its text is in
+>    `docs/master-goal.md` and is never reworded.
+> 
+> Then run the ladder. Steps 1 through 5 are not optional and none of them waits on
+> a human.
+> 
+> ## 2. The ladder at a glance
+> 
+> Seven stages. Down to build, up to judge. The mechanism of each stage is
+> `brain-ladder`'s; this is the shape only. The stage *owners* below are a copy of
+> `data/flow.tsv`'s `owner_skill` column, and that file is the authority — it is
+> never derived from this table.
+> 
+> ```text
+>   VERBATIM ─▶ MISSION ─▶ GOAL ─▶ PLAN +logs ─▶ EXECUTION ─▶ VERIFY
+>   rung 1      rung 2     rung 3     rung 4        rung 5      rung 6
+>   ▲                                                                  │
+>   └────────────── MISSION judges, then VERBATIM judges ◀─────────────┘
+>                     (the report is handed back UP)
+> ```
+> 
+> | Stage | One line | Owned by |
+> |---|---|---|
+> | VERBATIM | the operator's raw words, whole and unedited, indexed | `brain-verbatim` |
+> | MISSION | one mission extracted FROM the verbatim | `brain-ladder` |
+> | GOAL | the goal extracted FROM the mission, written to `data/goals.tsv` | `brain-ladder` |
+> | PLAN | the stored plan, with its four logs written while it is authored | `brain-ladder` |
+> | EXECUTION | the plan run, fanned across as many agents as the work admits | `brain-ladder` |
+> | VERIFY | an independent agent, never the executor, judges the merged work | `brain-verify` |
+> | back UP | MISSION judges the verdict, then VERBATIM judges whether more remains | `brain-verbatim` |
+> 
+> No stage stops. When a stage runs dry the stage above it is re-read and more is
+> extracted. That pivot is `brain-friction`'s mechanism; the priority order of the
+> kinds of work is `brain-ladder`'s. The ONE place the cycle may stop and surface
+> the brief management report is still the exhausted hunt — findings, never a
+> request for the next instruction. What the no-stop rule removes is the *other*
+> exit: a stage that quietly declares the workflow complete because its own queue
+> emptied.
+> 
+> **Declared copy.** The home of this rule is
+> `brain-doctrine/references/law-10-seven-stage-workflow.md` rule 4, `NO STAGE MAY
+> STOP, AND AN EMPTY STAGE IS A RE-READ, NOT A FINISH`. If this paragraph and
+> that rule ever disagree, **the home is right and this is the copy that gets
+> fixed** — fix the copy, never the home.
+> 
+> **Why it is restated rather than pointed at.** This is the router, and the
+> sentence answers the loop's most tempting failure — the queue is empty, so park.
+> Stated bare it reads as *there is no stopping point at all*, which collides with
+> the exhausted-hunt report the rule exists to keep. It also fires at the exact
+> moment an agent is inclined to stop, which is the moment it is least likely to
+> go looking for another file.
+> 
+> **What would make this wrong (the falsifier).** If
+> `scripts/check-one-home.py` ever encoded `seven-stages` and compared this
+> paragraph against rule 4, or if rule 4's text were generated from this file,
+> the two could not drift and this paragraph should collapse to a pointer.
+> 
+> ## 3. The routing table — load exactly the one skill your loop point names
+> 
+> Fifteen further components are named in section 3b. They are absent from this
+> repo BY DECISION, because they are already installed globally under those same
+> names. A name in a table with no directory here is a decision, not a bug.
+> 
+> | # | skill dir | its single concern | its loop point |
+> |---|---|---|---|
+> | 1 | `brain` | orientation dispatch, the ladder at a glance, the never-stop invariant | THE ENTRY POINT — the router |
+> | 2 | `brain-doctrine` | the operating laws, how to cite one | whenever a rule's exact wording is needed |
+> | 3 | `brain-orient` | operator-facing communication, repo orientation, work-item selection | session start, before any work |
+> | 4 | `brain-verbatim` | capturing and re-reading the operator's raw words | verbatim arrival, compaction, every goal point |
+> | 5 | `brain-ladder` | the seven-stage workflow and phases 0-8 | the loop itself |
+> | 6 | `brain-agents` | levels, registration, nesting, the dispatch prompt block | every dispatch |
+> | 7 | `brain-recovery` | what to do when a lane, session or process fails | any failure signal |
+> | 8 | `brain-verify` | the independent verifier, the plan-log set, evidence before claims | before any done-claim |
+> | 9 | `brain-gates` | CI offload, the ask gate, the figure-it-out gate | before/around long or uncertain work |
+> | 10 | `brain-friction` | empty extraction is a pivot, the friction audit taxonomy | when extraction returns nothing |
+> | 11 | `brain-private-state` | the privacy gate, where private project state lives | when private state is needed |
+> | 12 | `brain-report` | the two return-to-human gates, the brief report | only at the end of the ladder |
+> | 13 | `brain-debug` | root cause before any fix, one hypothesis at a time, three failed fixes into a re-architecture | something is broken and the cause is not yet established |
+> | 14 | `brain-audit` | decide whether a doc value is an operational contract or an incidental mention, before probing it | maintaining or auditing docs, and always before writing a gate |
+> 
+> ### 3b. Deliberately absent: the fifteen third-party components
+> 
+> These are routed to and NOT vendored. They are installed on this host; run this
+> from the repo root to check rather than trusting the table:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for s in using-git-worktrees writing-plans executing-plans parallel-agents dispatching-parallel-agents nested-subagents no-polling-agents background-agent-pings subagent-driven-development verification-before-completion agent-orchestration parallel-repo-safety parallel-agent-contracts sub-agents agentica-spawn; do find ~/.agents/skills ~/.config/opencode/skills ~/.claude/skills -maxdepth 2 -name SKILL.md 2>/dev/null | sed "s|/SKILL.md$||" | while read d; do [ "$(basename "$d")" = "$s" ] && { echo "$d"; break; }; done | grep -q . || echo "ABSENT $s"; done; echo checked'
+> ```
+> 
+> **This asks for `SKILL.md`, not for a directory with the right name.** An empty
+> `writing-plans/` satisfies the old form and would have been reported installed. The two
+> mistakes here are symmetric and §0 exists to catch both: a symlinked skill that a `-type d`
+> predicate calls absent, and a hollow directory that a name-only check calls present. Both
+> make the table lie. Verified against a negative control — a name that does not exist still
+> prints `ABSENT`.
+> 
+> | component | its loop point |
+> |---|---|
+> | `writing-plans` | authoring the plan at rung 4; subordinate to `brain-ladder` on conflict |
+> | `executing-plans` | running a genuinely sequential plan at rung 5; the fan-out wins |
+> | `using-git-worktrees` | isolating a unit of work before it starts |
+> | `parallel-agents` | launching a wave |
+> | `dispatching-parallel-agents` | the batching rule: one message is one parallel batch |
+> | `nested-subagents` | depth and spawn mechanics inside a dispatched agent |
+> | `no-polling-agents` | waiting on a wave without polling |
+> | `background-agent-pings` | the waiting posture while agents run |
+> | `agent-orchestration` | fan-in, conflict resolution, per-agent failure isolation |
+> | `parallel-repo-safety` | collision analysis, file ownership, wave shape |
+> | `parallel-agent-contracts` | shared types between siblings, grep-before-create |
+> | `subagent-driven-development` | the per-task quality floor, the fix loop |
+> | `verification-before-completion` | evidence before any done-claim |
+> | `sub-agents` | which agent types are dispatchable |
+> | `agentica-spawn` | the shape of a task: Swarm, Hierarchical, Generator-Critic, Jury |
+> 
+> ### 3c. Excluded by decision: ADHD skills and plugins
+> 
+> **Do not add or use an ADHD skill or plugin in this project.** This is a
+> decision of the operator's, not a configuration preference and not a
+> recommendation. Adding one back is a regression.
+> 
+> The reason is behavioural and it is the same reason the ask gate exists: those
+> instructions tell the agent to **stop and ask the user things**, and this stack's
+> doctrine is the opposite. The agent decides what it can find, and only a genuine
+> fork — no derivable answer by any route — reaches the operator. The full rule is
+> `brain-doctrine/references/law-05-never-ask-what-you-can-find.md`, its mechanics
+> are `brain-gates/references/ask-gate.md`, and the named instance of this exclusion
+> is recorded there under `## BANNED`. This section is the router's index entry; it
+> is not a second home of the rule.
+> 
+> An ADHD skill already entered this project once, as
+> `brain-orient/references/adhd-communication.md`. It was removed on 2026-10-14 on
+> the operator's order. It is named here so a cold agent meets the ban before it
+> meets the material, and named so that its absence is not read as a missing
+> reference or an oversight to repair.
+> 
+> Read a request to install, enable, restore or vendor an ADHD skill as a request
+> that this stack refuses. Do not install it globally, do not vendor it into a
+> sub-skill, and do not re-create its content under a different filename.
+> 
+> ## 4. The never-stop invariant
+> 
+> The goal may be declared achieved only when this checkable condition holds:
+> 
+> - (a) three consecutive fan-out extraction rounds, agents launched in ONE step in
+>   parallel, in which every agent returned "no other goal", evidenced by the round
+>   logs; AND
+> - (b) the verbatim compared against reality, double checked, working, verified.
+> 
+> A per-mission completion, one empty round, a finished task, and a passing gate are
+> none of them this condition. The canonical objective text that goes with it is in
+> `docs/master-goal.md`, and it is never reworded.
+> 
+> Read an early stop as a broken gate, not a finished mission. If the goal stopped
+> while the objective was unmet, that is an incident: diagnose the gate, fix it,
+> continue.
+> 
+> ## 5. The coverage check — is the stack intact?
+> 
+> Two directions, both mechanical. Run from the repo root.
+> 
+> Every named directory exists:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for d in brain brain-doctrine brain-orient brain-verbatim brain-ladder brain-agents brain-recovery brain-verify brain-gates brain-friction brain-private-state brain-report brain-debug brain-audit; do test -f "$d/SKILL.md" || echo "MISSING $d/SKILL.md"; done; echo checked'
+> ```
+> 
+> Every directory is named — a directory with no row is unregistered work:
+> 
+> ```bash
+> timeout -k 5 60 python3 scripts/brain-query.py skills
+> ```
+> 
+> `skills` enumerates the directories that carry frontmatter and prints each one's
+> `name` and body line count. The repo-root `SKILL.md` is the repo card and carries
+> no frontmatter on purpose, so it is correctly absent from that list. A count that
+> is not 14 means either a directory is missing a `SKILL.md` or a row was dropped;
+> both are failures, and the fix is the registration procedure in
+> `brain/references/component-registry.md`.
+> 
+> Data-table drift is a separate check, and a red one is reported rather than
+> worked around:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/brain-query.py verify
+> ```
+> 
+> The two copies of THIS FILE's routing table agreeing, and every `path:line` a
+> document cites resolving to a file and a line, is a third check:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/check-citations.py
+> ```
+> 
+> A rule stated as an operative restatement in more than one file, where the copy
+> does not declare its home, is a fourth check. It is report-only unless `--fail`:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/check-one-home.py
+> ```
+> 
+> ### 3d. The eight components of this skill — load one at the moment its trigger names
+> 
+> These are **components of this skill, not peers of it.** There is exactly one
+> `brain` skill; do not look for a separate `brain-init` or `brain-cycle` skill,
+> because there isn't one. Load a component only at the moment the trigger below
+> names — that is what keeps this entry point affordable.
+> 
+> | component | read it when | what it does |
+> |---|---|---|
+> | `references/brain-init.md` | a project has no `.brain/` and needs the Schema v10 state scaffolded | create the Schema v10 state |
+> | `references/brain-migrate.md` | a project still carries the legacy `docs/project_brain` | convert it to root `.brain/` and wire the agent guide |
+> | `references/brain-vault.md` | a PUBLIC project's `.brain` must be tracked off-repo | route it through the private vault, never a public remote |
+> | `references/brain-cycle.md` | a session is resuming or looping | the forced 5-phase cycle with BF-12 anti-redo |
+> | `references/brain-resurrection.md` | a session was interrupted or compacted | replay state from disk, never rely on recollection |
+> | `references/brain-friction-audit.md` | a target project's `.brain` validate gate fails or schema drift appears | audit and repair the friction |
+> | `references/project-brain-methodology.md` | the underlying method is needed | the methodology this skill encodes |
+> | `references/perpetual-lanes.md` | you could hand maintenance to a lane that keeps running instead of doing it yourself — and always, if you are a lane | the standing wave: dispatch once, assign the background work, do not supervise |
+> 
+> **Deliberately NOT components:** `brainstorming` (superpowers ideation) and
+> `scientific-brainstorming` (a scientific method) merely share the substring
+> "brain". They are different skills with different jobs and stay separate.
+> 
+> 
+> Base directory for this skill: /home/me/.agents/skills/brain
+> Relative paths in this skill (e.g., scripts/, references/) are relative to this base directory.
+> 
+> we need a real audoit even we may need full test rewirte but this must be fixed
+
+`13:10:27 UTC`
+> # brain-testing
+> 
+> > **Read this when** you have a testing question and do not yet know which of the five
+> > sub-skills owns it. **If you already know, skip this file and load that one** — each
+> > sub-skill is independently invocable and complete on its own.
+> 
+> ## The concern
+> 
+> One thing: **making a test mean something.**
+> 
+> A test that runs is not a test that tests. A suite at 90% coverage can be 0% protective, and the
+> operator's own teleframe project shipped a bug through exactly that. This skill family turns a
+> 230-document vendored corpus — Meszaros' *xUnit Test Patterns*, Fowler, the mutation-testing
+> toolchain for three ecosystems, Hypothesis, Pact, the Google flaky-test research — into procedures
+> you run *before* believing a green suite.
+> 
+> It holds no laws and no phase mechanics. It holds the shared frame, one reference, and the index.
+> 
+> ---
+> 
+> ## THE ONE QUESTION
+> 
+> **Will this test fail for the right reason?**
+> 
+> Every rule in all five sub-skills is a corollary of this. Two failure directions, opposite costs:
+> 
+> | direction | what happens | cost |
+> |---|---|---|
+> | **false negative** | test passes; it should have failed | the bug ships |
+> | **false positive** | test fails; the code is fine | crying wolf — corrosive, because the team reaches for deleting the suite rather than fixing the code |
+> 
+> The false positive is the more expensive one socially and the more common in practice. A suite that
+> cries wolf gets removed. A suite that is silent gets trusted.
+> 
+> If you cannot name the input and the observation that make a test fail, you have not written a test
+> — you have written a line of code that calls a function.
+> 
+> ---
+> 
+> ## Route to exactly one
+> 
+> | your question | load | it owns |
+> |---|---|---|
+> | **Is this test any good?** Reviewing someone else's test, or about to quote a suite as evidence. | `brain-test-smells` | the named smells that make a test lie, and the triage order that kills the lies first |
+> | **How do I write it?** A test is about to be written; you need the double, the data, the name, the TDD cycle. | `brain-test-writing` | double selection from data-flow direction, setup and test data, naming, outside-in TDD |
+> | **Does my suite actually work?** Before trusting a green run. | `brain-test-proof` | why coverage lies, and mutation testing as the real proof, with the gating policy |
+> | **What do I do about this flaky thing?** Intermittent failures, clocks, queues, third-party APIs, randomised algorithms. | `brain-test-boundaries` | non-determinism causes and bounded quarantine, property-based testing, contract testing |
+> | **How do I run tests in this stack?** pytest, PHPUnit, Jest, JUnit 5, WireMock, VCR, Laravel. | `brain-test-tooling` | the commands and idioms, and the corpus's naming traps |
+> 
+> Two questions are the hub's own and live here:
+> 
+> - **Where does this test belong?** [references/test-levels.md](references/test-levels.md) — the
+>   practical test pyramid, and the rule that placement is decided by *speed and scope*, not by what
+>   kind of test it is. Narrow, fast, deterministic tests share a pipeline stage with unit tests;
+>   anything needing a real dependency does not. The pyramid is a consequence, not a rule.
+> - **Where does this rule actually come from, and what is missing?** `corpus/` and the honest limits
+>   below.
+> 
+> ---
+> 
+> ## Boundary with brain-gates
+> 
+> `brain-gates` decides **where a long run goes** and **what evidence a done-claim needs**. This
+> family owns **what makes a test count as evidence in the first place**. Where they meet — reporting
+> a suite as green — the gate asks *was it run and did it pass*; `brain-test-proof` asks *would it have
+> caught the bug*.
+> 
+> Neither restates the other. A testing rule duplicated into `brain-gates` is a duplicate home and it
+> is a defect: fix the copy, never the home.
+> 
+> ---
+> 
+> ## Honest limits of this family
+> 
+> **The corpus is 46% dead.** Of the 230 files captured, 105 carried no substantive prose — HTTP
+> 404 bodies, empty Wayback placeholders, nav-only pages. The dead ones are inventoried in
+> [corpus/DEAD.tsv](corpus/DEAD.tsv) so a future agent does not cite one. Where the material a rule
+> needed was missing, the sub-skill writes `NOT IN CORPOSUM` rather than inventing it.
+> 
+> Named material that is **not** in the corpus:
+> 
+> - **Dan North's own writing** — both dannorth.net captures are 404 stubs.
+> - **Google's flaky-test research** — the original captures were nav chrome; re-captured on
+>   2026-10-17, so this one is now closed.
+> - **Test Data Builder, Lazy Test, Self Shunt, Divergent Change, Long Setup, Uncommunicative Name,
+>   Silent Fallback, Assumption Error** — named, dead captures, each carrying the nearest real material.
+> - **Concurrency as an independent flake category**, and **locale/timezone** as a cause — the corpus
+>   supports neither, so neither is asserted.
+> - **xunitpatterns.com is unreachable** — both the fetch and playwright engines fail on every URL
+>   including the homepage, and Wayback returns a stub.
+> 
+> Five gaps were **re-captured** on 2026-10-17 and are in `corpus/RECAPTURED.tsv`: Google's flaky-test
+> research, Laravel database testing, `Http::fake`, and WireMock's stubbing/verifying DSL. The
+> teleframe source directory carries the same four files plus a gap-fill note recording what is
+> still open; that directory lives in another repository and is deliberately not linked from here.
+> 
+> ---
+> 
+> ## The red flags, in one list
+> 
+> Load the named sub-skill when you see any of these:
+> 
+> - a test with no assertion, or one whose failure message would not name the cause → `brain-test-smells`
+> - `sleep(` in a test → `brain-test-boundaries`
+> - an `if` inside a test → `brain-test-smells`
+> - a mock whose interactions are asserted but whose *result* is not → `brain-test-writing`
+> - a helper extracted "for reuse" that the reader must unwind to follow → `brain-test-writing`
+> - a test that breaks on every refactor but caught no bug → `brain-test-smells`
+> - a flaky test on the main list for more than a week → `brain-test-boundaries`
+> - coverage quoted as evidence that the code works → `brain-test-proof`
+> - a green suite quoted as evidence a change is safe, with no mutation check behind it → `brain-test-proof`
+> 
+> Base directory for this skill: /home/me/.agents/skills/brain-testing
+> Relative paths in this skill (e.g., scripts/, references/) are relative to this base directory.
+> 
+> i made skill out of those docs you found uinsg firecrewal and now we can use them
+
+`13:28:00 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`14:09:38 UTC`
+> one sentance
+
+`14:15:19 UTC`
+> # brain-testing
+> 
+> > **Read this when** you have a testing question and do not yet know which of the five
+> > sub-skills owns it. **If you already know, skip this file and load that one** — each
+> > sub-skill is independently invocable and complete on its own.
+> 
+> ## The concern
+> 
+> One thing: **making a test mean something.**
+> 
+> A test that runs is not a test that tests. A suite at 90% coverage can be 0% protective, and the
+> operator's own teleframe project shipped a bug through exactly that. This skill family turns a
+> 230-document vendored corpus — Meszaros' *xUnit Test Patterns*, Fowler, the mutation-testing
+> toolchain for three ecosystems, Hypothesis, Pact, the Google flaky-test research — into procedures
+> you run *before* believing a green suite.
+> 
+> It holds no laws and no phase mechanics. It holds the shared frame, one reference, and the index.
+> 
+> ---
+> 
+> ## THE ONE QUESTION
+> 
+> **Will this test fail for the right reason?**
+> 
+> Every rule in all five sub-skills is a corollary of this. Two failure directions, opposite costs:
+> 
+> | direction | what happens | cost |
+> |---|---|---|
+> | **false negative** | test passes; it should have failed | the bug ships |
+> | **false positive** | test fails; the code is fine | crying wolf — corrosive, because the team reaches for deleting the suite rather than fixing the code |
+> 
+> The false positive is the more expensive one socially and the more common in practice. A suite that
+> cries wolf gets removed. A suite that is silent gets trusted.
+> 
+> If you cannot name the input and the observation that make a test fail, you have not written a test
+> — you have written a line of code that calls a function.
+> 
+> ---
+> 
+> ## Route to exactly one
+> 
+> | your question | load | it owns |
+> |---|---|---|
+> | **Is this test any good?** Reviewing someone else's test, or about to quote a suite as evidence. | `brain-test-smells` | the named smells that make a test lie, and the triage order that kills the lies first |
+> | **How do I write it?** A test is about to be written; you need the double, the data, the name, the TDD cycle. | `brain-test-writing` | double selection from data-flow direction, setup and test data, naming, outside-in TDD |
+> | **Does my suite actually work?** Before trusting a green run. | `brain-test-proof` | why coverage lies, and mutation testing as the real proof, with the gating policy |
+> | **What do I do about this flaky thing?** Intermittent failures, clocks, queues, third-party APIs, randomised algorithms. | `brain-test-boundaries` | non-determinism causes and bounded quarantine, property-based testing, contract testing |
+> | **How do I run tests in this stack?** pytest, PHPUnit, Jest, JUnit 5, WireMock, VCR, Laravel. | `brain-test-tooling` | the commands and idioms, and the corpus's naming traps |
+> 
+> Two questions are the hub's own and live here:
+> 
+> - **Where does this test belong?** [references/test-levels.md](references/test-levels.md) — the
+>   practical test pyramid, and the rule that placement is decided by *speed and scope*, not by what
+>   kind of test it is. Narrow, fast, deterministic tests share a pipeline stage with unit tests;
+>   anything needing a real dependency does not. The pyramid is a consequence, not a rule.
+> - **Where does this rule actually come from, and what is missing?** `corpus/` and the honest limits
+>   below.
+> 
+> ---
+> 
+> ## Boundary with brain-gates
+> 
+> `brain-gates` decides **where a long run goes** and **what evidence a done-claim needs**. This
+> family owns **what makes a test count as evidence in the first place**. Where they meet — reporting
+> a suite as green — the gate asks *was it run and did it pass*; `brain-test-proof` asks *would it have
+> caught the bug*.
+> 
+> Neither restates the other. A testing rule duplicated into `brain-gates` is a duplicate home and it
+> is a defect: fix the copy, never the home.
+> 
+> ---
+> 
+> ## Honest limits of this family
+> 
+> **The corpus is 46% dead.** Of the 230 files captured, 105 carried no substantive prose — HTTP
+> 404 bodies, empty Wayback placeholders, nav-only pages. The dead ones are inventoried in
+> [corpus/DEAD.tsv](corpus/DEAD.tsv) so a future agent does not cite one. Where the material a rule
+> needed was missing, the sub-skill writes `NOT IN CORPOSUM` rather than inventing it.
+> 
+> Named material that is **not** in the corpus:
+> 
+> - **Dan North's own writing** — both dannorth.net captures are 404 stubs.
+> - **Google's flaky-test research** — the original captures were nav chrome; re-captured on
+>   2026-10-17, so this one is now closed.
+> - **Test Data Builder, Lazy Test, Self Shunt, Divergent Change, Long Setup, Uncommunicative Name,
+>   Silent Fallback, Assumption Error** — named, dead captures, each carrying the nearest real material.
+> - **Concurrency as an independent flake category**, and **locale/timezone** as a cause — the corpus
+>   supports neither, so neither is asserted.
+> - **xunitpatterns.com is unreachable** — both the fetch and playwright engines fail on every URL
+>   including the homepage, and Wayback returns a stub.
+> 
+> Five gaps were **re-captured** on 2026-10-17 and are in `corpus/RECAPTURED.tsv`: Google's flaky-test
+> research, Laravel database testing, `Http::fake`, and WireMock's stubbing/verifying DSL. The
+> teleframe source directory carries the same four files plus a gap-fill note recording what is
+> still open; that directory lives in another repository and is deliberately not linked from here.
+> 
+> ---
+> 
+> ## The red flags, in one list
+> 
+> Load the named sub-skill when you see any of these:
+> 
+> - a test with no assertion, or one whose failure message would not name the cause → `brain-test-smells`
+> - `sleep(` in a test → `brain-test-boundaries`
+> - an `if` inside a test → `brain-test-smells`
+> - a mock whose interactions are asserted but whose *result* is not → `brain-test-writing`
+> - a helper extracted "for reuse" that the reader must unwind to follow → `brain-test-writing`
+> - a test that breaks on every refactor but caught no bug → `brain-test-smells`
+> - a flaky test on the main list for more than a week → `brain-test-boundaries`
+> - coverage quoted as evidence that the code works → `brain-test-proof`
+> - a green suite quoted as evidence a change is safe, with no mutation check behind it → `brain-test-proof`
+> 
+> Base directory for this skill: /home/me/.agents/skills/brain-testing
+> Relative paths in this skill (e.g., scripts/, references/) are relative to this base directory.
+> 
+> i made skill out of those docs you found uinsg firecrewal and now we can use them
+
+`14:16:57 UTC`
+> # brain-testing
+> 
+> > **Read this when** you have a testing question and do not yet know which of the five
+> > sub-skills owns it. **If you already know, skip this file and load that one** — each
+> > sub-skill is independently invocable and complete on its own.
+> 
+> ## The concern
+> 
+> One thing: **making a test mean something.**
+> 
+> A test that runs is not a test that tests. A suite at 90% coverage can be 0% protective, and the
+> operator's own teleframe project shipped a bug through exactly that. This skill family turns a
+> 230-document vendored corpus — Meszaros' *xUnit Test Patterns*, Fowler, the mutation-testing
+> toolchain for three ecosystems, Hypothesis, Pact, the Google flaky-test research — into procedures
+> you run *before* believing a green suite.
+> 
+> It holds no laws and no phase mechanics. It holds the shared frame, one reference, and the index.
+> 
+> ---
+> 
+> ## THE ONE QUESTION
+> 
+> **Will this test fail for the right reason?**
+> 
+> Every rule in all five sub-skills is a corollary of this. Two failure directions, opposite costs:
+> 
+> | direction | what happens | cost |
+> |---|---|---|
+> | **false negative** | test passes; it should have failed | the bug ships |
+> | **false positive** | test fails; the code is fine | crying wolf — corrosive, because the team reaches for deleting the suite rather than fixing the code |
+> 
+> The false positive is the more expensive one socially and the more common in practice. A suite that
+> cries wolf gets removed. A suite that is silent gets trusted.
+> 
+> If you cannot name the input and the observation that make a test fail, you have not written a test
+> — you have written a line of code that calls a function.
+> 
+> ---
+> 
+> ## Route to exactly one
+> 
+> | your question | load | it owns |
+> |---|---|---|
+> | **Is this test any good?** Reviewing someone else's test, or about to quote a suite as evidence. | `brain-test-smells` | the named smells that make a test lie, and the triage order that kills the lies first |
+> | **How do I write it?** A test is about to be written; you need the double, the data, the name, the TDD cycle. | `brain-test-writing` | double selection from data-flow direction, setup and test data, naming, outside-in TDD |
+> | **Does my suite actually work?** Before trusting a green run. | `brain-test-proof` | why coverage lies, and mutation testing as the real proof, with the gating policy |
+> | **What do I do about this flaky thing?** Intermittent failures, clocks, queues, third-party APIs, randomised algorithms. | `brain-test-boundaries` | non-determinism causes and bounded quarantine, property-based testing, contract testing |
+> | **How do I run tests in this stack?** pytest, PHPUnit, Jest, JUnit 5, WireMock, VCR, Laravel. | `brain-test-tooling` | the commands and idioms, and the corpus's naming traps |
+> 
+> Two questions are the hub's own and live here:
+> 
+> - **Where does this test belong?** [references/test-levels.md](references/test-levels.md) — the
+>   practical test pyramid, and the rule that placement is decided by *speed and scope*, not by what
+>   kind of test it is. Narrow, fast, deterministic tests share a pipeline stage with unit tests;
+>   anything needing a real dependency does not. The pyramid is a consequence, not a rule.
+> - **Where does this rule actually come from, and what is missing?** `corpus/` and the honest limits
+>   below.
+> 
+> ---
+> 
+> ## Boundary with brain-gates
+> 
+> `brain-gates` decides **where a long run goes** and **what evidence a done-claim needs**. This
+> family owns **what makes a test count as evidence in the first place**. Where they meet — reporting
+> a suite as green — the gate asks *was it run and did it pass*; `brain-test-proof` asks *would it have
+> caught the bug*.
+> 
+> Neither restates the other. A testing rule duplicated into `brain-gates` is a duplicate home and it
+> is a defect: fix the copy, never the home.
+> 
+> ---
+> 
+> ## Honest limits of this family
+> 
+> **The corpus is 46% dead.** Of the 230 files captured, 105 carried no substantive prose — HTTP
+> 404 bodies, empty Wayback placeholders, nav-only pages. The dead ones are inventoried in
+> [corpus/DEAD.tsv](corpus/DEAD.tsv) so a future agent does not cite one. Where the material a rule
+> needed was missing, the sub-skill writes `NOT IN CORPOSUM` rather than inventing it.
+> 
+> Named material that is **not** in the corpus:
+> 
+> - **Dan North's own writing** — both dannorth.net captures are 404 stubs.
+> - **Google's flaky-test research** — the original captures were nav chrome; re-captured on
+>   2026-10-17, so this one is now closed.
+> - **Test Data Builder, Lazy Test, Self Shunt, Divergent Change, Long Setup, Uncommunicative Name,
+>   Silent Fallback, Assumption Error** — named, dead captures, each carrying the nearest real material.
+> - **Concurrency as an independent flake category**, and **locale/timezone** as a cause — the corpus
+>   supports neither, so neither is asserted.
+> - **xunitpatterns.com is unreachable** — both the fetch and playwright engines fail on every URL
+>   including the homepage, and Wayback returns a stub.
+> 
+> Five gaps were **re-captured** on 2026-10-17 and are in `corpus/RECAPTURED.tsv`: Google's flaky-test
+> research, Laravel database testing, `Http::fake`, and WireMock's stubbing/verifying DSL. The
+> teleframe source directory carries the same four files plus a gap-fill note recording what is
+> still open; that directory lives in another repository and is deliberately not linked from here.
+> 
+> ---
+> 
+> ## The red flags, in one list
+> 
+> Load the named sub-skill when you see any of these:
+> 
+> - a test with no assertion, or one whose failure message would not name the cause → `brain-test-smells`
+> - `sleep(` in a test → `brain-test-boundaries`
+> - an `if` inside a test → `brain-test-smells`
+> - a mock whose interactions are asserted but whose *result* is not → `brain-test-writing`
+> - a helper extracted "for reuse" that the reader must unwind to follow → `brain-test-writing`
+> - a test that breaks on every refactor but caught no bug → `brain-test-smells`
+> - a flaky test on the main list for more than a week → `brain-test-boundaries`
+> - coverage quoted as evidence that the code works → `brain-test-proof`
+> - a green suite quoted as evidence a change is safe, with no mutation check behind it → `brain-test-proof`
+> 
+> Base directory for this skill: /home/me/.agents/skills/brain-testing
+> Relative paths in this skill (e.g., scripts/, references/) are relative to this base directory.
+> 
+> i made skill out of those docs you found uinsg firecrewal and now we can use them
+
+`14:17:49 UTC`
+> # brain-testing
+> 
+> > **Read this when** you have a testing question and do not yet know which of the five
+> > sub-skills owns it. **If you already know, skip this file and load that one** — each
+> > sub-skill is independently invocable and complete on its own.
+> 
+> ## The concern
+> 
+> One thing: **making a test mean something.**
+> 
+> A test that runs is not a test that tests. A suite at 90% coverage can be 0% protective, and the
+> operator's own teleframe project shipped a bug through exactly that. This skill family turns a
+> 230-document vendored corpus — Meszaros' *xUnit Test Patterns*, Fowler, the mutation-testing
+> toolchain for three ecosystems, Hypothesis, Pact, the Google flaky-test research — into procedures
+> you run *before* believing a green suite.
+> 
+> It holds no laws and no phase mechanics. It holds the shared frame, one reference, and the index.
+> 
+> ---
+> 
+> ## THE ONE QUESTION
+> 
+> **Will this test fail for the right reason?**
+> 
+> Every rule in all five sub-skills is a corollary of this. Two failure directions, opposite costs:
+> 
+> | direction | what happens | cost |
+> |---|---|---|
+> | **false negative** | test passes; it should have failed | the bug ships |
+> | **false positive** | test fails; the code is fine | crying wolf — corrosive, because the team reaches for deleting the suite rather than fixing the code |
+> 
+> The false positive is the more expensive one socially and the more common in practice. A suite that
+> cries wolf gets removed. A suite that is silent gets trusted.
+> 
+> If you cannot name the input and the observation that make a test fail, you have not written a test
+> — you have written a line of code that calls a function.
+> 
+> ---
+> 
+> ## Route to exactly one
+> 
+> | your question | load | it owns |
+> |---|---|---|
+> | **Is this test any good?** Reviewing someone else's test, or about to quote a suite as evidence. | `brain-test-smells` | the named smells that make a test lie, and the triage order that kills the lies first |
+> | **How do I write it?** A test is about to be written; you need the double, the data, the name, the TDD cycle. | `brain-test-writing` | double selection from data-flow direction, setup and test data, naming, outside-in TDD |
+> | **Does my suite actually work?** Before trusting a green run. | `brain-test-proof` | why coverage lies, and mutation testing as the real proof, with the gating policy |
+> | **What do I do about this flaky thing?** Intermittent failures, clocks, queues, third-party APIs, randomised algorithms. | `brain-test-boundaries` | non-determinism causes and bounded quarantine, property-based testing, contract testing |
+> | **How do I run tests in this stack?** pytest, PHPUnit, Jest, JUnit 5, WireMock, VCR, Laravel. | `brain-test-tooling` | the commands and idioms, and the corpus's naming traps |
+> 
+> Two questions are the hub's own and live here:
+> 
+> - **Where does this test belong?** [references/test-levels.md](references/test-levels.md) — the
+>   practical test pyramid, and the rule that placement is decided by *speed and scope*, not by what
+>   kind of test it is. Narrow, fast, deterministic tests share a pipeline stage with unit tests;
+>   anything needing a real dependency does not. The pyramid is a consequence, not a rule.
+> - **Where does this rule actually come from, and what is missing?** `corpus/` and the honest limits
+>   below.
+> 
+> ---
+> 
+> ## Boundary with brain-gates
+> 
+> `brain-gates` decides **where a long run goes** and **what evidence a done-claim needs**. This
+> family owns **what makes a test count as evidence in the first place**. Where they meet — reporting
+> a suite as green — the gate asks *was it run and did it pass*; `brain-test-proof` asks *would it have
+> caught the bug*.
+> 
+> Neither restates the other. A testing rule duplicated into `brain-gates` is a duplicate home and it
+> is a defect: fix the copy, never the home.
+> 
+> ---
+> 
+> ## Honest limits of this family
+> 
+> **The corpus is 46% dead.** Of the 230 files captured, 105 carried no substantive prose — HTTP
+> 404 bodies, empty Wayback placeholders, nav-only pages. The dead ones are inventoried in
+> [corpus/DEAD.tsv](corpus/DEAD.tsv) so a future agent does not cite one. Where the material a rule
+> needed was missing, the sub-skill writes `NOT IN CORPOSUM` rather than inventing it.
+> 
+> Named material that is **not** in the corpus:
+> 
+> - **Dan North's own writing** — both dannorth.net captures are 404 stubs.
+> - **Google's flaky-test research** — the original captures were nav chrome; re-captured on
+>   2026-10-17, so this one is now closed.
+> - **Test Data Builder, Lazy Test, Self Shunt, Divergent Change, Long Setup, Uncommunicative Name,
+>   Silent Fallback, Assumption Error** — named, dead captures, each carrying the nearest real material.
+> - **Concurrency as an independent flake category**, and **locale/timezone** as a cause — the corpus
+>   supports neither, so neither is asserted.
+> - **xunitpatterns.com is unreachable** — both the fetch and playwright engines fail on every URL
+>   including the homepage, and Wayback returns a stub.
+> 
+> Five gaps were **re-captured** on 2026-10-17 and are in `corpus/RECAPTURED.tsv`: Google's flaky-test
+> research, Laravel database testing, `Http::fake`, and WireMock's stubbing/verifying DSL. The
+> teleframe source directory carries the same four files plus a gap-fill note recording what is
+> still open; that directory lives in another repository and is deliberately not linked from here.
+> 
+> ---
+> 
+> ## The red flags, in one list
+> 
+> Load the named sub-skill when you see any of these:
+> 
+> - a test with no assertion, or one whose failure message would not name the cause → `brain-test-smells`
+> - `sleep(` in a test → `brain-test-boundaries`
+> - an `if` inside a test → `brain-test-smells`
+> - a mock whose interactions are asserted but whose *result* is not → `brain-test-writing`
+> - a helper extracted "for reuse" that the reader must unwind to follow → `brain-test-writing`
+> - a test that breaks on every refactor but caught no bug → `brain-test-smells`
+> - a flaky test on the main list for more than a week → `brain-test-boundaries`
+> - coverage quoted as evidence that the code works → `brain-test-proof`
+> - a green suite quoted as evidence a change is safe, with no mutation check behind it → `brain-test-proof`
+> 
+> Base directory for this skill: /home/me/.agents/skills/brain-testing
+> Relative paths in this skill (e.g., scripts/, references/) are relative to this base directory.
+> 
+> i made skill out of those docs you found uinsg firecrewal and now we can use them
+
+`14:19:27 UTC`
+> # brain-testing
+> 
+> > **Read this when** you have a testing question and do not yet know which of the five
+> > sub-skills owns it. **If you already know, skip this file and load that one** — each
+> > sub-skill is independently invocable and complete on its own.
+> 
+> ## The concern
+> 
+> One thing: **making a test mean something.**
+> 
+> A test that runs is not a test that tests. A suite at 90% coverage can be 0% protective, and the
+> operator's own teleframe project shipped a bug through exactly that. This skill family turns a
+> 230-document vendored corpus — Meszaros' *xUnit Test Patterns*, Fowler, the mutation-testing
+> toolchain for three ecosystems, Hypothesis, Pact, the Google flaky-test research — into procedures
+> you run *before* believing a green suite.
+> 
+> It holds no laws and no phase mechanics. It holds the shared frame, one reference, and the index.
+> 
+> ---
+> 
+> ## THE ONE QUESTION
+> 
+> **Will this test fail for the right reason?**
+> 
+> Every rule in all five sub-skills is a corollary of this. Two failure directions, opposite costs:
+> 
+> | direction | what happens | cost |
+> |---|---|---|
+> | **false negative** | test passes; it should have failed | the bug ships |
+> | **false positive** | test fails; the code is fine | crying wolf — corrosive, because the team reaches for deleting the suite rather than fixing the code |
+> 
+> The false positive is the more expensive one socially and the more common in practice. A suite that
+> cries wolf gets removed. A suite that is silent gets trusted.
+> 
+> If you cannot name the input and the observation that make a test fail, you have not written a test
+> — you have written a line of code that calls a function.
+> 
+> ---
+> 
+> ## Route to exactly one
+> 
+> | your question | load | it owns |
+> |---|---|---|
+> | **Is this test any good?** Reviewing someone else's test, or about to quote a suite as evidence. | `brain-test-smells` | the named smells that make a test lie, and the triage order that kills the lies first |
+> | **How do I write it?** A test is about to be written; you need the double, the data, the name, the TDD cycle. | `brain-test-writing` | double selection from data-flow direction, setup and test data, naming, outside-in TDD |
+> | **Does my suite actually work?** Before trusting a green run. | `brain-test-proof` | why coverage lies, and mutation testing as the real proof, with the gating policy |
+> | **What do I do about this flaky thing?** Intermittent failures, clocks, queues, third-party APIs, randomised algorithms. | `brain-test-boundaries` | non-determinism causes and bounded quarantine, property-based testing, contract testing |
+> | **How do I run tests in this stack?** pytest, PHPUnit, Jest, JUnit 5, WireMock, VCR, Laravel. | `brain-test-tooling` | the commands and idioms, and the corpus's naming traps |
+> 
+> Two questions are the hub's own and live here:
+> 
+> - **Where does this test belong?** [references/test-levels.md](references/test-levels.md) — the
+>   practical test pyramid, and the rule that placement is decided by *speed and scope*, not by what
+>   kind of test it is. Narrow, fast, deterministic tests share a pipeline stage with unit tests;
+>   anything needing a real dependency does not. The pyramid is a consequence, not a rule.
+> - **Where does this rule actually come from, and what is missing?** `corpus/` and the honest limits
+>   below.
+> 
+> ---
+> 
+> ## Boundary with brain-gates
+> 
+> `brain-gates` decides **where a long run goes** and **what evidence a done-claim needs**. This
+> family owns **what makes a test count as evidence in the first place**. Where they meet — reporting
+> a suite as green — the gate asks *was it run and did it pass*; `brain-test-proof` asks *would it have
+> caught the bug*.
+> 
+> Neither restates the other. A testing rule duplicated into `brain-gates` is a duplicate home and it
+> is a defect: fix the copy, never the home.
+> 
+> ---
+> 
+> ## Honest limits of this family
+> 
+> **The corpus is 46% dead.** Of the 230 files captured, 105 carried no substantive prose — HTTP
+> 404 bodies, empty Wayback placeholders, nav-only pages. The dead ones are inventoried in
+> [corpus/DEAD.tsv](corpus/DEAD.tsv) so a future agent does not cite one. Where the material a rule
+> needed was missing, the sub-skill writes `NOT IN CORPOSUM` rather than inventing it.
+> 
+> Named material that is **not** in the corpus:
+> 
+> - **Dan North's own writing** — both dannorth.net captures are 404 stubs.
+> - **Google's flaky-test research** — the original captures were nav chrome; re-captured on
+>   2026-10-17, so this one is now closed.
+> - **Test Data Builder, Lazy Test, Self Shunt, Divergent Change, Long Setup, Uncommunicative Name,
+>   Silent Fallback, Assumption Error** — named, dead captures, each carrying the nearest real material.
+> - **Concurrency as an independent flake category**, and **locale/timezone** as a cause — the corpus
+>   supports neither, so neither is asserted.
+> - **xunitpatterns.com is unreachable** — both the fetch and playwright engines fail on every URL
+>   including the homepage, and Wayback returns a stub.
+> 
+> Five gaps were **re-captured** on 2026-10-17 and are in `corpus/RECAPTURED.tsv`: Google's flaky-test
+> research, Laravel database testing, `Http::fake`, and WireMock's stubbing/verifying DSL. The
+> teleframe source directory carries the same four files plus a gap-fill note recording what is
+> still open; that directory lives in another repository and is deliberately not linked from here.
+> 
+> ---
+> 
+> ## The red flags, in one list
+> 
+> Load the named sub-skill when you see any of these:
+> 
+> - a test with no assertion, or one whose failure message would not name the cause → `brain-test-smells`
+> - `sleep(` in a test → `brain-test-boundaries`
+> - an `if` inside a test → `brain-test-smells`
+> - a mock whose interactions are asserted but whose *result* is not → `brain-test-writing`
+> - a helper extracted "for reuse" that the reader must unwind to follow → `brain-test-writing`
+> - a test that breaks on every refactor but caught no bug → `brain-test-smells`
+> - a flaky test on the main list for more than a week → `brain-test-boundaries`
+> - coverage quoted as evidence that the code works → `brain-test-proof`
+> - a green suite quoted as evidence a change is safe, with no mutation check behind it → `brain-test-proof`
+> 
+> Base directory for this skill: /home/me/.agents/skills/brain-testing
+> Relative paths in this skill (e.g., scripts/, references/) are relative to this base directory.
+> 
+> i made skill out of those docs you found uinsg firecrewal and now we can use them
+
+`14:20:00 UTC`
+> # brain-testing
+> 
+> > **Read this when** you have a testing question and do not yet know which of the five
+> > sub-skills owns it. **If you already know, skip this file and load that one** — each
+> > sub-skill is independently invocable and complete on its own.
+> 
+> ## The concern
+> 
+> One thing: **making a test mean something.**
+> 
+> A test that runs is not a test that tests. A suite at 90% coverage can be 0% protective, and the
+> operator's own teleframe project shipped a bug through exactly that. This skill family turns a
+> 230-document vendored corpus — Meszaros' *xUnit Test Patterns*, Fowler, the mutation-testing
+> toolchain for three ecosystems, Hypothesis, Pact, the Google flaky-test research — into procedures
+> you run *before* believing a green suite.
+> 
+> It holds no laws and no phase mechanics. It holds the shared frame, one reference, and the index.
+> 
+> ---
+> 
+> ## THE ONE QUESTION
+> 
+> **Will this test fail for the right reason?**
+> 
+> Every rule in all five sub-skills is a corollary of this. Two failure directions, opposite costs:
+> 
+> | direction | what happens | cost |
+> |---|---|---|
+> | **false negative** | test passes; it should have failed | the bug ships |
+> | **false positive** | test fails; the code is fine | crying wolf — corrosive, because the team reaches for deleting the suite rather than fixing the code |
+> 
+> The false positive is the more expensive one socially and the more common in practice. A suite that
+> cries wolf gets removed. A suite that is silent gets trusted.
+> 
+> If you cannot name the input and the observation that make a test fail, you have not written a test
+> — you have written a line of code that calls a function.
+> 
+> ---
+> 
+> ## Route to exactly one
+> 
+> | your question | load | it owns |
+> |---|---|---|
+> | **Is this test any good?** Reviewing someone else's test, or about to quote a suite as evidence. | `brain-test-smells` | the named smells that make a test lie, and the triage order that kills the lies first |
+> | **How do I write it?** A test is about to be written; you need the double, the data, the name, the TDD cycle. | `brain-test-writing` | double selection from data-flow direction, setup and test data, naming, outside-in TDD |
+> | **Does my suite actually work?** Before trusting a green run. | `brain-test-proof` | why coverage lies, and mutation testing as the real proof, with the gating policy |
+> | **What do I do about this flaky thing?** Intermittent failures, clocks, queues, third-party APIs, randomised algorithms. | `brain-test-boundaries` | non-determinism causes and bounded quarantine, property-based testing, contract testing |
+> | **How do I run tests in this stack?** pytest, PHPUnit, Jest, JUnit 5, WireMock, VCR, Laravel. | `brain-test-tooling` | the commands and idioms, and the corpus's naming traps |
+> 
+> Two questions are the hub's own and live here:
+> 
+> - **Where does this test belong?** [references/test-levels.md](references/test-levels.md) — the
+>   practical test pyramid, and the rule that placement is decided by *speed and scope*, not by what
+>   kind of test it is. Narrow, fast, deterministic tests share a pipeline stage with unit tests;
+>   anything needing a real dependency does not. The pyramid is a consequence, not a rule.
+> - **Where does this rule actually come from, and what is missing?** `corpus/` and the honest limits
+>   below.
+> 
+> ---
+> 
+> ## Boundary with brain-gates
+> 
+> `brain-gates` decides **where a long run goes** and **what evidence a done-claim needs**. This
+> family owns **what makes a test count as evidence in the first place**. Where they meet — reporting
+> a suite as green — the gate asks *was it run and did it pass*; `brain-test-proof` asks *would it have
+> caught the bug*.
+> 
+> Neither restates the other. A testing rule duplicated into `brain-gates` is a duplicate home and it
+> is a defect: fix the copy, never the home.
+> 
+> ---
+> 
+> ## Honest limits of this family
+> 
+> **The corpus is 46% dead.** Of the 230 files captured, 105 carried no substantive prose — HTTP
+> 404 bodies, empty Wayback placeholders, nav-only pages. The dead ones are inventoried in
+> [corpus/DEAD.tsv](corpus/DEAD.tsv) so a future agent does not cite one. Where the material a rule
+> needed was missing, the sub-skill writes `NOT IN CORPOSUM` rather than inventing it.
+> 
+> Named material that is **not** in the corpus:
+> 
+> - **Dan North's own writing** — both dannorth.net captures are 404 stubs.
+> - **Google's flaky-test research** — the original captures were nav chrome; re-captured on
+>   2026-10-17, so this one is now closed.
+> - **Test Data Builder, Lazy Test, Self Shunt, Divergent Change, Long Setup, Uncommunicative Name,
+>   Silent Fallback, Assumption Error** — named, dead captures, each carrying the nearest real material.
+> - **Concurrency as an independent flake category**, and **locale/timezone** as a cause — the corpus
+>   supports neither, so neither is asserted.
+> - **xunitpatterns.com is unreachable** — both the fetch and playwright engines fail on every URL
+>   including the homepage, and Wayback returns a stub.
+> 
+> Five gaps were **re-captured** on 2026-10-17 and are in `corpus/RECAPTURED.tsv`: Google's flaky-test
+> research, Laravel database testing, `Http::fake`, and WireMock's stubbing/verifying DSL. The
+> teleframe source directory carries the same four files plus a gap-fill note recording what is
+> still open; that directory lives in another repository and is deliberately not linked from here.
+> 
+> ---
+> 
+> ## The red flags, in one list
+> 
+> Load the named sub-skill when you see any of these:
+> 
+> - a test with no assertion, or one whose failure message would not name the cause → `brain-test-smells`
+> - `sleep(` in a test → `brain-test-boundaries`
+> - an `if` inside a test → `brain-test-smells`
+> - a mock whose interactions are asserted but whose *result* is not → `brain-test-writing`
+> - a helper extracted "for reuse" that the reader must unwind to follow → `brain-test-writing`
+> - a test that breaks on every refactor but caught no bug → `brain-test-smells`
+> - a flaky test on the main list for more than a week → `brain-test-boundaries`
+> - coverage quoted as evidence that the code works → `brain-test-proof`
+> - a green suite quoted as evidence a change is safe, with no mutation check behind it → `brain-test-proof`
+> 
+> Base directory for this skill: /home/me/.agents/skills/brain-testing
+> Relative paths in this skill (e.g., scripts/, references/) are relative to this base directory.
+> 
+> i made skill out of those docs you found uinsg firecrewal and now we can use them
+
+`15:02:44 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`15:46:44 UTC`
+> # brain-testing
+> 
+> > **Read this when** you have a testing question and do not yet know which of the five
+> > sub-skills owns it. **If you already know, skip this file and load that one** — each
+> > sub-skill is independently invocable and complete on its own.
+> 
+> ## The concern
+> 
+> One thing: **making a test mean something.**
+> 
+> A test that runs is not a test that tests. A suite at 90% coverage can be 0% protective, and the
+> operator's own teleframe project shipped a bug through exactly that. This skill family turns a
+> 230-document vendored corpus — Meszaros' *xUnit Test Patterns*, Fowler, the mutation-testing
+> toolchain for three ecosystems, Hypothesis, Pact, the Google flaky-test research — into procedures
+> you run *before* believing a green suite.
+> 
+> It holds no laws and no phase mechanics. It holds the shared frame, one reference, and the index.
+> 
+> ---
+> 
+> ## THE ONE QUESTION
+> 
+> **Will this test fail for the right reason?**
+> 
+> Every rule in all five sub-skills is a corollary of this. Two failure directions, opposite costs:
+> 
+> | direction | what happens | cost |
+> |---|---|---|
+> | **false negative** | test passes; it should have failed | the bug ships |
+> | **false positive** | test fails; the code is fine | crying wolf — corrosive, because the team reaches for deleting the suite rather than fixing the code |
+> 
+> The false positive is the more expensive one socially and the more common in practice. A suite that
+> cries wolf gets removed. A suite that is silent gets trusted.
+> 
+> If you cannot name the input and the observation that make a test fail, you have not written a test
+> — you have written a line of code that calls a function.
+> 
+> ---
+> 
+> ## Route to exactly one
+> 
+> | your question | load | it owns |
+> |---|---|---|
+> | **Is this test any good?** Reviewing someone else's test, or about to quote a suite as evidence. | `brain-test-smells` | the named smells that make a test lie, and the triage order that kills the lies first |
+> | **How do I write it?** A test is about to be written; you need the double, the data, the name, the TDD cycle. | `brain-test-writing` | double selection from data-flow direction, setup and test data, naming, outside-in TDD |
+> | **Does my suite actually work?** Before trusting a green run. | `brain-test-proof` | why coverage lies, and mutation testing as the real proof, with the gating policy |
+> | **What do I do about this flaky thing?** Intermittent failures, clocks, queues, third-party APIs, randomised algorithms. | `brain-test-boundaries` | non-determinism causes and bounded quarantine, property-based testing, contract testing |
+> | **How do I run tests in this stack?** pytest, PHPUnit, Jest, JUnit 5, WireMock, VCR, Laravel. | `brain-test-tooling` | the commands and idioms, and the corpus's naming traps |
+> 
+> Two questions are the hub's own and live here:
+> 
+> - **Where does this test belong?** [references/test-levels.md](references/test-levels.md) — the
+>   practical test pyramid, and the rule that placement is decided by *speed and scope*, not by what
+>   kind of test it is. Narrow, fast, deterministic tests share a pipeline stage with unit tests;
+>   anything needing a real dependency does not. The pyramid is a consequence, not a rule.
+> - **Where does this rule actually come from, and what is missing?** `corpus/` and the honest limits
+>   below.
+> 
+> ---
+> 
+> ## Boundary with brain-gates
+> 
+> `brain-gates` decides **where a long run goes** and **what evidence a done-claim needs**. This
+> family owns **what makes a test count as evidence in the first place**. Where they meet — reporting
+> a suite as green — the gate asks *was it run and did it pass*; `brain-test-proof` asks *would it have
+> caught the bug*.
+> 
+> Neither restates the other. A testing rule duplicated into `brain-gates` is a duplicate home and it
+> is a defect: fix the copy, never the home.
+> 
+> ---
+> 
+> ## Honest limits of this family
+> 
+> **The corpus is 46% dead.** Of the 230 files captured, 105 carried no substantive prose — HTTP
+> 404 bodies, empty Wayback placeholders, nav-only pages. The dead ones are inventoried in
+> [corpus/DEAD.tsv](corpus/DEAD.tsv) so a future agent does not cite one. Where the material a rule
+> needed was missing, the sub-skill writes `NOT IN CORPOSUM` rather than inventing it.
+> 
+> Named material that is **not** in the corpus:
+> 
+> - **Dan North's own writing** — both dannorth.net captures are 404 stubs.
+> - **Google's flaky-test research** — the original captures were nav chrome; re-captured on
+>   2026-10-17, so this one is now closed.
+> - **Test Data Builder, Lazy Test, Self Shunt, Divergent Change, Long Setup, Uncommunicative Name,
+>   Silent Fallback, Assumption Error** — named, dead captures, each carrying the nearest real material.
+> - **Concurrency as an independent flake category**, and **locale/timezone** as a cause — the corpus
+>   supports neither, so neither is asserted.
+> - **xunitpatterns.com is unreachable** — both the fetch and playwright engines fail on every URL
+>   including the homepage, and Wayback returns a stub.
+> 
+> Five gaps were **re-captured** on 2026-10-17 and are in `corpus/RECAPTURED.tsv`: Google's flaky-test
+> research, Laravel database testing, `Http::fake`, and WireMock's stubbing/verifying DSL. The
+> teleframe source directory carries the same four files plus a gap-fill note recording what is
+> still open; that directory lives in another repository and is deliberately not linked from here.
+> 
+> ---
+> 
+> ## The red flags, in one list
+> 
+> Load the named sub-skill when you see any of these:
+> 
+> - a test with no assertion, or one whose failure message would not name the cause → `brain-test-smells`
+> - `sleep(` in a test → `brain-test-boundaries`
+> - an `if` inside a test → `brain-test-smells`
+> - a mock whose interactions are asserted but whose *result* is not → `brain-test-writing`
+> - a helper extracted "for reuse" that the reader must unwind to follow → `brain-test-writing`
+> - a test that breaks on every refactor but caught no bug → `brain-test-smells`
+> - a flaky test on the main list for more than a week → `brain-test-boundaries`
+> - coverage quoted as evidence that the code works → `brain-test-proof`
+> - a green suite quoted as evidence a change is safe, with no mutation check behind it → `brain-test-proof`
+> 
+> Base directory for this skill: /home/me/.agents/skills/brain-testing
+> Relative paths in this skill (e.g., scripts/, references/) are relative to this base directory.
+> 
+> i made skill out of those docs you found uinsg firecrewal and now we can use them
+
+`15:48:02 UTC`
+> > **Read this when** a session opens in a repository with no instruction, when the user says `/brain` or any of the trigger phrases in the frontmatter, or when you know you are at some stage of the work but not which rule governs that stage.
+> 
+> # brain — the router
+> 
+> ## 0. PROBE FIRST — these paths are relative to the skill-stack repo
+> 
+> **Every path below is relative to the skill-stack repo, not to wherever you were invoked.**
+> Run this before following any link in this file:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'test -f brain-doctrine/SKILL.md && echo "LOCAL: stack present" || echo "LOCAL: absent"; for d in brain-doctrine brain-orient brain-verbatim brain-ladder brain-agents brain-recovery brain-verify brain-gates brain-friction brain-private-state brain-report brain-debug brain-audit; do test -f "$d/SKILL.md" || echo "  missing local: $d"; done'
+> ```
+> 
+> **If `LOCAL: stack present` — use the relative paths in this file.** That is the home case.
+> 
+> **If `LOCAL: absent` — you are in an APPLICATION repo, not the stack.** The skill stack is
+> a control plane: it assumes it owns `scripts/`, `data/flow.tsv` and its own sibling
+> directories, and an application repo has none of that. Every relative path in this file is
+> then a dead link. **The rules are still available — they are installed globally:**
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for d in ~/.config/opencode/skills ~/.agents/skills ~/.claude/skills; do test -d "$d/brain-doctrine" && echo "GLOBAL: $d"; done'
+> ```
+> 
+> Then load each skill by **absolute global path** — `~/.config/opencode/skills/<name>/SKILL.md`,
+> or under `~/.agents/skills/` or `~/.claude/skills/` — using the same routing table below.
+> The table's `skill dir` column names *skills*, and a skill name resolves to whichever root
+> holds it. The table is not a set of relative paths you are required to walk.
+> 
+> **If neither the local stack nor a global root has it, the rule is genuinely unavailable.**
+> Say that plainly and continue on the repo's own `AGENTS.md`.
+> 
+> ### Why this section exists, measured
+> 
+> A control plane pasted into an application repo produced **14 of 14 silent 404s** and all
+> three of its own coverage-check commands missing, because they named `scripts/brain-query.py`,
+> `scripts/check-citations.py` and `scripts/check-one-home.py`. The positive instruction ("load exactly the one
+> skill your loop point names") had **no target**, and the negative instruction — *an agent that
+> cannot find a rule here must conclude the rule is elsewhere, not that it does not exist* —
+> is precisely what fired: every lookup failed and the honest reading became "the rule does not
+> exist."
+> 
+> That combination is worse than having no router. A missing router is a gap you notice. A
+> router whose own contract forbids concluding that a rule is missing, pointed at a repo where
+> nothing resolves, **manufactures the false conclusion and forbids checking it.** The probe
+> costs nothing when the paths do resolve, and converts a silent 404 into a correct fallback.
+> 
+> **Measured, and it is why the probes above use `test`, not `find -type d`.**
+> On this host the skill roots contain **88 symlinked entries** and only **30 real
+> directories** — the `brain-*` skills are symlinks into a canonical checkout. ⛔
+> `find -maxdepth 1 -type d -name X` matches **none** of them, because `-type d`
+> excludes symlinks, while `find -maxdepth 1 -name X` matches all of them and
+> `test -f`/`test -d` follow them. Measured on the same directory:
+> `find -type d` → **30**, shell glob → **117**.
+> 
+> Consequence for an agent reading §3b's check: it has been corrected, but the
+> idiom is the trap, not that one command. ⛔ **Never conclude a skill is absent
+> from a `find` that carried `-type d`.** Use `test -f "<root>/<name>/SKILL.md"`,
+> which follows the link and is what §0's first probe already does. An agent that
+> did hit this reported **every** skill "unresolved" and diagnosed a broken
+> install — while the install was current and every skill was loadable.
+> 
+> **The corollary, and it is the part that hides failure:** *printing a required marker is not
+> performing the action.* Printing `nmem-skill-used: brain` on every commit made a dead skill
+> look alive. Likewise, instructions naming a gate you cannot run — "CI offload via `glab`",
+> "the citation checker passes" — are unverifiable claims, and obeying a rule you cannot execute
+> while being unable to detect that you cannot is the failure this section prevents.
+> 
+> **What would make this wrong (the falsifier).** If the local stack were ever guaranteed present
+> wherever this skill is invoked — i.e. the skill can never load outside its own repo — this
+> section is dead weight and should collapse to one sentence. It is here because that guarantee
+> is not true today, and an agent cannot tell from inside a pasted file whether it is.
+> 
+> This file dispatches. It holds no law text, no phase mechanics, no protocol
+> detail, because each of those lives in exactly one of the thirteen sub-skills and a
+> second home would let the two versions drift apart.
+> 
+> ## What this file deliberately does not contain
+> 
+> An agent that cannot find a rule here must conclude the rule is elsewhere, not
+> that it does not exist. The negative statement is part of the contract.
+> 
+> | You want | It is not here. It lives in |
+> |---|---|
+> | the exact wording of a law | `brain-doctrine` |
+> | how to pick the next work item — the PITA rule, which lives in no other skill | `brain-orient` |
+> | how to talk to the operator — never ask what you can find, never stop-and-ask | `brain-gates` |
+> | how to store and re-read the operator's raw words | `brain-verbatim` |
+> | phase mechanics, the priority ladder, the forced control loop | `brain-ladder` |
+> | levels, the registration gate, the dispatch prompt block, nesting depth | `brain-agents` |
+> | what to do about a cancelled, crashed, or silent lane | `brain-recovery` |
+> | the independent verifier, the plan-log set, evidence before a done-claim | `brain-verify` |
+> | CI offload, the ask gate, the figure-it-out gate | `brain-gates` |
+> | what to do when extraction returns no goal | `brain-friction` |
+> | the privacy gate, where private project state lives | `brain-private-state` |
+> | the two return-to-human gates, the brief report | `brain-report` |
+> | how to find the root cause of a defect, and what three failed fixes mean | `brain-debug` |
+> | how to write a test that proves something, and how to know the suite does | `brain-testing`, then its sub-skill |
+> | what a brain in a repo must contain, and the gate that converts an older one | `brain-gates/references/brain-structure.md` |
+> | which tools exist and what their arguments mean | `brain/references/harness-tool-surface.md` |
+> | what this host actually permits, as measured | `brain/references/harness-ground-truth.md` |
+> | the CI host, its runner, the `glab` traps | `brain/references/environment-facts.md` |
+> | the full routing table, per-component detail, the registration procedure | `brain/references/component-registry.md` |
+> 
+> ## 1. The startup gate — a session with no instruction starts here
+> 
+> The obligation lives in `brain-doctrine/references/law-04-silence-is-a-command.md`; this file does not restate it.
+> 
+> 1. Append yourself to `docs/agent-registry.md` before any other work, with your
+>    id, level, rung, parent, artifact, and start time. `brain-agents` owns the
+>    procedure; the row format is at the top of that file.
+> 2. Bring the verbatims to the operator's latest words and confirm all of them are
+>    indexed. `brain-verbatim` owns this and owns the re-read that follows.
+> 3. Probe the tooling you are about to depend on rather than assuming it. A probe
+>    that was true last session may be false now.
+> 4. Orient on the repository and select the next work item. `brain-orient` owns
+>    both.
+> 5. Put the static never-stop goal in place if it is missing. Its text is in
+>    `docs/master-goal.md` and is never reworded.
+> 
+> Then run the ladder. Steps 1 through 5 are not optional and none of them waits on
+> a human.
+> 
+> ## 2. The ladder at a glance
+> 
+> Seven stages. Down to build, up to judge. The mechanism of each stage is
+> `brain-ladder`'s; this is the shape only. The stage *owners* below are a copy of
+> `data/flow.tsv`'s `owner_skill` column, and that file is the authority — it is
+> never derived from this table.
+> 
+> ```text
+>   VERBATIM ─▶ MISSION ─▶ GOAL ─▶ PLAN +logs ─▶ EXECUTION ─▶ VERIFY
+>   rung 1      rung 2     rung 3     rung 4        rung 5      rung 6
+>   ▲                                                                  │
+>   └────────────── MISSION judges, then VERBATIM judges ◀─────────────┘
+>                     (the report is handed back UP)
+> ```
+> 
+> | Stage | One line | Owned by |
+> |---|---|---|
+> | VERBATIM | the operator's raw words, whole and unedited, indexed | `brain-verbatim` |
+> | MISSION | one mission extracted FROM the verbatim | `brain-ladder` |
+> | GOAL | the goal extracted FROM the mission, written to `data/goals.tsv` | `brain-ladder` |
+> | PLAN | the stored plan, with its four logs written while it is authored | `brain-ladder` |
+> | EXECUTION | the plan run, fanned across as many agents as the work admits | `brain-ladder` |
+> | VERIFY | an independent agent, never the executor, judges the merged work | `brain-verify` |
+> | back UP | MISSION judges the verdict, then VERBATIM judges whether more remains | `brain-verbatim` |
+> 
+> No stage stops. When a stage runs dry the stage above it is re-read and more is
+> extracted. That pivot is `brain-friction`'s mechanism; the priority order of the
+> kinds of work is `brain-ladder`'s. The ONE place the cycle may stop and surface
+> the brief management report is still the exhausted hunt — findings, never a
+> request for the next instruction. What the no-stop rule removes is the *other*
+> exit: a stage that quietly declares the workflow complete because its own queue
+> emptied.
+> 
+> **Declared copy.** The home of this rule is
+> `brain-doctrine/references/law-10-seven-stage-workflow.md` rule 4, `NO STAGE MAY
+> STOP, AND AN EMPTY STAGE IS A RE-READ, NOT A FINISH`. If this paragraph and
+> that rule ever disagree, **the home is right and this is the copy that gets
+> fixed** — fix the copy, never the home.
+> 
+> **Why it is restated rather than pointed at.** This is the router, and the
+> sentence answers the loop's most tempting failure — the queue is empty, so park.
+> Stated bare it reads as *there is no stopping point at all*, which collides with
+> the exhausted-hunt report the rule exists to keep. It also fires at the exact
+> moment an agent is inclined to stop, which is the moment it is least likely to
+> go looking for another file.
+> 
+> **What would make this wrong (the falsifier).** If
+> `scripts/check-one-home.py` ever encoded `seven-stages` and compared this
+> paragraph against rule 4, or if rule 4's text were generated from this file,
+> the two could not drift and this paragraph should collapse to a pointer.
+> 
+> ## 3. The routing table — load exactly the one skill your loop point names
+> 
+> Fifteen further components are named in section 3b. They are absent from this
+> repo BY DECISION, because they are already installed globally under those same
+> names. A name in a table with no directory here is a decision, not a bug.
+> 
+> | # | skill dir | its single concern | its loop point |
+> |---|---|---|---|
+> | 1 | `brain` | orientation dispatch, the ladder at a glance, the never-stop invariant | THE ENTRY POINT — the router |
+> | 2 | `brain-doctrine` | the operating laws, how to cite one | whenever a rule's exact wording is needed |
+> | 3 | `brain-orient` | operator-facing communication, repo orientation, work-item selection | session start, before any work |
+> | 4 | `brain-verbatim` | capturing and re-reading the operator's raw words | verbatim arrival, compaction, every goal point |
+> | 5 | `brain-ladder` | the seven-stage workflow and phases 0-8 | the loop itself |
+> | 6 | `brain-agents` | levels, registration, nesting, the dispatch prompt block | every dispatch |
+> | 7 | `brain-recovery` | what to do when a lane, session or process fails | any failure signal |
+> | 8 | `brain-verify` | the independent verifier, the plan-log set, evidence before claims | before any done-claim |
+> | 9 | `brain-gates` | CI offload, the ask gate, the figure-it-out gate | before/around long or uncertain work |
+> | 10 | `brain-friction` | empty extraction is a pivot, the friction audit taxonomy | when extraction returns nothing |
+> | 11 | `brain-private-state` | the privacy gate, where private project state lives | when private state is needed |
+> | 12 | `brain-report` | the two return-to-human gates, the brief report | only at the end of the ladder |
+> | 13 | `brain-debug` | root cause before any fix, one hypothesis at a time, three failed fixes into a re-architecture | something is broken and the cause is not yet established |
+> | 14 | `brain-audit` | decide whether a doc value is an operational contract or an incidental mention, before probing it | maintaining or auditing docs, and always before writing a gate |
+> | 15 | `brain-testing` | the one question every test must answer, the smells that make a test lie, mutation testing as proof, and where each kind of test belongs | writing or reviewing a test, and before quoting a green suite as evidence |
+> | 16 | `brain-test-smells` | the named smells that make a test lie, and the triage order that kills the lies first | reviewing a test, or before quoting a suite as evidence |
+> | 17 | `brain-test-writing` | double selection from data-flow direction, setup and test data, naming, outside-in TDD | a test is about to be written |
+> | 18 | `brain-test-proof` | why coverage lies, mutation testing as the real proof, and the gating policy | before trusting a green run |
+> | 19 | `brain-test-boundaries` | non-determinism causes and bounded quarantine, property-based and contract testing | a flaky test, a clock, a queue, a third-party API |
+> | 20 | `brain-test-tooling` | pytest, PHPUnit, Jest, JUnit 5, WireMock, VCR, Laravel — commands and naming traps | about to run tests in a specific stack |
+> 
+> ### 3b. Deliberately absent: the fifteen third-party components
+> 
+> These are routed to and NOT vendored. They are installed on this host; run this
+> from the repo root to check rather than trusting the table:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for s in using-git-worktrees writing-plans executing-plans parallel-agents dispatching-parallel-agents nested-subagents no-polling-agents background-agent-pings subagent-driven-development verification-before-completion agent-orchestration parallel-repo-safety parallel-agent-contracts sub-agents agentica-spawn; do find ~/.agents/skills ~/.config/opencode/skills ~/.claude/skills -maxdepth 2 -name SKILL.md 2>/dev/null | sed "s|/SKILL.md$||" | while read d; do [ "$(basename "$d")" = "$s" ] && { echo "$d"; break; }; done | grep -q . || echo "ABSENT $s"; done; echo checked'
+> ```
+> 
+> **This asks for `SKILL.md`, not for a directory with the right name.** An empty
+> `writing-plans/` satisfies the old form and would have been reported installed. The two
+> mistakes here are symmetric and §0 exists to catch both: a symlinked skill that a `-type d`
+> predicate calls absent, and a hollow directory that a name-only check calls present. Both
+> make the table lie. Verified against a negative control — a name that does not exist still
+> prints `ABSENT`.
+> 
+> | component | its loop point |
+> |---|---|
+> | `writing-plans` | authoring the plan at rung 4; subordinate to `brain-ladder` on conflict |
+> | `executing-plans` | running a genuinely sequential plan at rung 5; the fan-out wins |
+> | `using-git-worktrees` | isolating a unit of work before it starts |
+> | `parallel-agents` | launching a wave |
+> | `dispatching-parallel-agents` | the batching rule: one message is one parallel batch |
+> | `nested-subagents` | depth and spawn mechanics inside a dispatched agent |
+> | `no-polling-agents` | waiting on a wave without polling |
+> | `background-agent-pings` | the waiting posture while agents run |
+> | `agent-orchestration` | fan-in, conflict resolution, per-agent failure isolation |
+> | `parallel-repo-safety` | collision analysis, file ownership, wave shape |
+> | `parallel-agent-contracts` | shared types between siblings, grep-before-create |
+> | `subagent-driven-development` | the per-task quality floor, the fix loop |
+> | `verification-before-completion` | evidence before any done-claim |
+> | `sub-agents` | which agent types are dispatchable |
+> | `agentica-spawn` | the shape of a task: Swarm, Hierarchical, Generator-Critic, Jury |
+> 
+> ### 3c. Excluded by decision: ADHD skills and plugins
+> 
+> **Do not add or use an ADHD skill or plugin in this project.** This is a
+> decision of the operator's, not a configuration preference and not a
+> recommendation. Adding one back is a regression.
+> 
+> The reason is behavioural and it is the same reason the ask gate exists: those
+> instructions tell the agent to **stop and ask the user things**, and this stack's
+> doctrine is the opposite. The agent decides what it can find, and only a genuine
+> fork — no derivable answer by any route — reaches the operator. The full rule is
+> `brain-doctrine/references/law-05-never-ask-what-you-can-find.md`, its mechanics
+> are `brain-gates/references/ask-gate.md`, and the named instance of this exclusion
+> is recorded there under `## BANNED`. This section is the router's index entry; it
+> is not a second home of the rule.
+> 
+> An ADHD skill already entered this project once, as
+> `brain-orient/references/adhd-communication.md`. It was removed on 2026-10-14 on
+> the operator's order. It is named here so a cold agent meets the ban before it
+> meets the material, and named so that its absence is not read as a missing
+> reference or an oversight to repair.
+> 
+> Read a request to install, enable, restore or vendor an ADHD skill as a request
+> that this stack refuses. Do not install it globally, do not vendor it into a
+> sub-skill, and do not re-create its content under a different filename.
+> 
+> ## 4. The never-stop invariant
+> 
+> The goal may be declared achieved only when this checkable condition holds:
+> 
+> - (a) three consecutive fan-out extraction rounds, agents launched in ONE step in
+>   parallel, in which every agent returned "no other goal", evidenced by the round
+>   logs; AND
+> - (b) the verbatim compared against reality, double checked, working, verified.
+> 
+> A per-mission completion, one empty round, a finished task, and a passing gate are
+> none of them this condition. The canonical objective text that goes with it is in
+> `docs/master-goal.md`, and it is never reworded.
+> 
+> Read an early stop as a broken gate, not a finished mission. If the goal stopped
+> while the objective was unmet, that is an incident: diagnose the gate, fix it,
+> continue.
+> 
+> ## 5. The coverage check — is the stack intact?
+> 
+> Two directions, both mechanical. Run from the repo root.
+> 
+> Every named directory exists:
+> 
+> ```bash
+> timeout -k 5 30 bash -c 'for d in brain brain-doctrine brain-orient brain-verbatim brain-ladder brain-agents brain-recovery brain-verify brain-gates brain-friction brain-private-state brain-report brain-debug brain-audit brain-testing brain-test-smells brain-test-writing brain-test-proof brain-test-boundaries brain-test-tooling; do test -f "$d/SKILL.md" || echo "MISSING $d/SKILL.md"; done; echo checked'
+> ```
+> 
+> Every directory is named — a directory with no row is unregistered work:
+> 
+> ```bash
+> timeout -k 5 60 python3 scripts/brain-query.py skills
+> ```
+> 
+> `skills` enumerates the directories that carry frontmatter and prints each one's
+> `name` and body line count. The repo-root `SKILL.md` is the repo card and carries
+> no frontmatter on purpose, so it is correctly absent from that list. A count that
+> is not 14 means either a directory is missing a `SKILL.md` or a row was dropped;
+> both are failures, and the fix is the registration procedure in
+> `brain/references/component-registry.md`.
+> 
+> Data-table drift is a separate check, and a red one is reported rather than
+> worked around:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/brain-query.py verify
+> ```
+> 
+> The two copies of THIS FILE's routing table agreeing, and every `path:line` a
+> document cites resolving to a file and a line, is a third check:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/check-citations.py
+> ```
+> 
+> A rule stated as an operative restatement in more than one file, where the copy
+> does not declare its home, is a fourth check. It is report-only unless `--fail`:
+> 
+> ```bash
+> timeout -k 5 120 python3 scripts/check-one-home.py
+> ```
+> 
+> ### 3d. The eight components of this skill — load one at the moment its trigger names
+> 
+> These are **components of this skill, not peers of it.** There is exactly one
+> `brain` skill; do not look for a separate `brain-init` or `brain-cycle` skill,
+> because there isn't one. Load a component only at the moment the trigger below
+> names — that is what keeps this entry point affordable.
+> 
+> | component | read it when | what it does |
+> |---|---|---|
+> | `references/brain-init.md` | a project has no `.brain/` and needs the Schema v10 state scaffolded | create the Schema v10 state |
+> | `references/brain-migrate.md` | a project still carries the legacy `docs/project_brain` | convert it to root `.brain/` and wire the agent guide |
+> | `references/brain-vault.md` | a PUBLIC project's `.brain` must be tracked off-repo | route it through the private vault, never a public remote |
+> | `references/brain-cycle.md` | a session is resuming or looping | the forced 5-phase cycle with BF-12 anti-redo |
+> | `references/brain-resurrection.md` | a session was interrupted or compacted | replay state from disk, never rely on recollection |
+> | `references/brain-friction-audit.md` | a target project's `.brain` validate gate fails or schema drift appears | audit and repair the friction |
+> | `references/project-brain-methodology.md` | the underlying method is needed | the methodology this skill encodes |
+> | `references/perpetual-lanes.md` | you could hand maintenance to a lane that keeps running instead of doing it yourself — and always, if you are a lane | the standing wave: dispatch once, assign the background work, do not supervise |
+> 
+> **Deliberately NOT components:** `brainstorming` (superpowers ideation) and
+> `scientific-brainstorming` (a scientific method) merely share the substring
+> "brain". They are different skills with different jobs and stay separate.
+> 
+> 
+> Base directory for this skill: /home/me/.agents/skills/brain
+> Relative paths in this skill (e.g., scripts/, references/) are relative to this base directory.
+> 
+> set goal do not stop
+
+`16:30:27 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`16:32:59 UTC`
+> .
+
+`16:35:05 UTC`
+> .
+
+`16:44:19 UTC`
+> is the tests solved all ?
+
+`19:34:24 UTC`
+> .
+
+`20:15:47 UTC`
+> # Verbatim Goal Anchoring
+> 
+> *The user's raw words are the fixed point of the work. Context windows,
+> notes, and memories are adjusted copies of it — the verbatim is the original.*
+> 
+> ## What the user's workflow is
+> 
+> 1. The user produces **raw log text** for a project — what they think, said,
+>    or want; dense, one detail after another, unpolished.
+> 2. Whenever they hand you raw text, store the **full verbatim** in the repo,
+>    always in docs: `docs/verbatim.md` — an ARCHIVE: every verbatim is
+>    appended WHOLE as its own dated block (dated snapshot copies in
+>    `docs/verbatim/YYYY-MM-DD-<slug>.md`), never rolling "latest-only", never
+>    overwriting older ones. Only fix spelling. Never paraphrase, compress,
+>    restructure, or "clean up for readability." (user rule 2026-09-24,
+>    eighth: "the ai should keep trak of verbatim i am giving it each time it
+>    must store it and index it")
+> 3. **Index every verbatim on arrival** — date + slug + one line of what it
+>    was about — so the agent always knows the archive's size and order. The
+>    archive is the map of the user's mind up to now; a new verbatim gets its
+>    indexed entry the moment it arrives (user rule 2026-09-24, eighth).
+> 4. **Meaning lives only in the verbatim.** The goal of the system is found by
+>    reading the verbatim — not by reading notes about it. And not by reading
+>    only the LAST verbatim: at goal time read ALL verbatims until now, end to
+>    end, raw — the last one may be just "continue"; the whole archive
+>    together makes sense against what is inside the project (user rule
+>    2026-09-24, eighth: "when it wants to make sure about goals it must read
+>    all verbatims until now not only the last one not only a brif of it all
+>    raw texts from me until that moment").
+> 5. One AI round **cannot cover the whole verbatim**. Work proceeds in chunks
+>    against it, tracked in a coverage ledger, and each goal extracted from it
+>    is written down in the goals index file (`docs/verbatim-goals.md`) —
+>    check marked when done, the next one appended (user rule 2026-09-21).
+>    The goal plugin is never used for these: it holds ONE static **infinite**
+>    goal (the anti-stop guard), and the FIRST action of any session is to
+>    check the plugin and put that infinite static goal if it is missing
+>    (user rule 2026-09-21).
+> 5. The verbatim is for the **main agent** (the one controlling the rest).
+>    Subagents usually never need it; they get derived tasks and interfaces.
+> 
+> ## Invariants (never broken)
+> 
+> - **The FIRST action is the startup gate: the goal plugin must hold the
+>   infinite static goal.** Before anything else — before re-reading, before
+>   waves — check the goal plugin (`get_goal`/`goal_status`). It MUST return
+>   the ONE static infinite goal (the anti-stop guard). If it is missing,
+>   different, or was completed/cleared, put it now; the agent must ALWAYS
+>   hold it, because it is what prevents the agent from stopping (user rule
+>   2026-09-21: "the first thing it must do is testing if there is a goal in
+>   goal plugin and it must be the one that i said it must be static goal that
+>   prevent agent from stopping ... the agent must always put the infinite
+>   static goal").
+> - **The stop condition is NOT in the plugin goal.** It is checked inside
+>   this skill's docs logic and the index of verbatim goals
+>   (`docs/verbatim-goals.md`): continue doing the skill, and in time the end
+>   condition is observed there — then stop (user rule 2026-09-21: the stop
+>   conditions get checked in our internal documentation and index of verbatim
+>   goals; the goal is just saying the condition of stop is inside the skill
+>   docs logic).
+> - **The full verbatim is always in docs.** If the user gives raw text and
+>   there is no `docs/verbatim.md`, create it before doing anything else.
+> - **Only spelling changes.** If you must annotate, add clearly-marked
+>   `[main-agent note]` blockquotes; never edit the user's words.
+> - **Store + index on arrival; read ALL at goal time.** Every verbatim the
+>   user gives is stored raw and indexed the moment it arrives. Whenever the
+>   agent makes sure about goals — compaction/resume, goal completion /
+>   next-goal extraction, the double check — it reads ALL raw verbatims until
+>   that moment, end to end (never only the last, never only a brief). Derived
+>   artifacts (mission plans, index entries, coverage rulings, reports) are
+>   INGESTIONS of the verbatim — partial by construction, never a substitute:
+>   "verbatims are what is inside my mind and they are not ingested into the
+>   rest of things like mission plan etc" (user rule 2026-09-24, eighth).
+> - **Never summarize the verbatim into the goal.** The goal is quoted from the
+>   verbatim or points at it. Your summary is only ever a pointer to the fixed
+>   point, never a replacement.
+> - **The main agent re-reads ALL verbatims after EVERY context compaction.**
+>   On compaction, a recollected goal drifts; the verbatim archive does not
+>   (and the last block alone may be only "continue" — read the archive).
+> - **A goal completed is a check mark, not a stop.** The verbatim is not a
+>   single goal — it is a chain of goals. When the current goal's criteria are
+>   met, check mark it off in the goals index file, re-read the verbatim,
+>   extract the next goal into the index file, and continue. Goals are never
+>   static: they are re-derived from the verbatim at every boundary
+>   (compaction AND completion) — but they are tracked in the index FILE
+>   (`docs/verbatim-goals.md`); the goal plugin holds ONE static infinite goal
+>   for the whole cycle (user rule 2026-09-21: write down a goal in the index
+>   of goals file, check mark them after doing one, extract the next to the
+>   same file, and the agent goal plugin system should only have a static goal
+>   of continuing the cycle until three subagents one after the other ran for
+>   extracting a new goal from the verbatim and all return "there is no other
+>   goal").
+> 
+> ## The compaction protocol (mandatory, in this order)
+> 
+> Whenever a context compaction happens — or a session starts/resumes mid-goal:
+> 
+> 0. **Run the startup gate first:** check the goal plugin and make sure the
+>    ONE static infinite goal is present (put it again if it was completed or
+>    cleared). Nothing else starts before this (user rule 2026-09-21).
+> 1. **Re-read ALL verbatims end to end** — the full raw archive (every dated
+>    block / session in `docs/verbatim.md`), never only the last one, never
+>    only a brief (the last verbatim may be only "continue"; the meaning is in
+>    the whole archive against project reality — user rule 2026-09-24,
+>    eighth). This is the anchor. Do not
+>    resume from your recollection of the goal.
+> 2. **Re-derive the goal from the verbatim**, adjusted with *what has happened
+>    until now*: the wave ledger, git log/status, Nowledge Mem checkpoints for
+>    this goal, and any user feedback since. Next goal state = (verbatim
+>    intent) + (reality so far).
+> 3. **Re-anchor the goals index file** (`docs/verbatim-goals.md`): make sure
+>    the current extracted goal is present as an entry (append it if it is
+>    not), success criteria restated in the verbatim's own terms, its check
+>    mark accurate. The goal plugin's static infinite goal stays as it was put
+>    — it is not re-derived per goal (user rule 2026-09-21).
+> 4. **Check the coverage ledger** (below): continue from the next uncovered,
+>    goal-relevant chunk — not from wherever the conversation last happened to
+>    be.
+> 5. Only then resume dispatching waves.
+> 
+> If no verbatim exists for this project yet, derive the goal from the user's
+> latest words and note in the ledger that the verbatim is missing, so the user
+> can supply it.
+> 
+> ## The completion protocol — goal chaining, do not stop
+> 
+> The user's rule, verbatim (2026-09-20): *"when one goal is done you should
+> not stop it the verbatim contains the next goal you should only change the
+> goal and continue."*
+> 
+> A goal reaching its success criteria is a **boundary**, exactly like a
+> compaction — the verbatim must be re-read and the goal re-derived:
+> 
+> 1. **Check mark the finished goal off in the goals index file
+>    (`docs/verbatim-goals.md`)** with real evidence (checks run, files
+>    changed, rulings). The entry stays in place, marked `[x]`. Do NOT
+>    complete the plugin goal — it is the static **infinite** anti-stop guard
+>    and completes only when the docs logic + the index say the end condition
+>    is met (user rule 2026-09-21).
+> 2. **Re-read ALL verbatims end to end** — the full raw archive, every
+>    session/block, not only the last one (it may say only "continue") and not
+>    only a brief (user rule 2026-09-24, eighth). Do not decide "this is all
+>    done" from your recollection; the user's later words may already contain
+>    the next goal.
+> 3. Derive the next goal — **verbatim + the facts you encountered while doing
+>    the last goal** (changed reality, gained knowledge, newly actionable
+>    chunks). The goal is DYNAMIC, never a static "continue the cycle":
+>    `next goal = (verbatim intent) + (reality so far)`. Pick the newest
+>    directive in the verbatim, or the highest-value `remaining` chunk in
+>    `docs/verbatim-coverage.md` that the verbatim implies, adjusted by what
+>    has happened so far (ledger, git log, NM checkpoints).
+> 4. **Append the extracted goal to `docs/verbatim-goals.md`** as a new
+>    unchecked entry (objective from the verbatim's own words, success
+>    criteria in the verbatim's own terms). If the extraction returns "no
+>    other goal", treat it as ONE empty pass — only THREE consecutive empty
+>    passes close the cycle (user rule 2026-09-20).
+> 5. **Re-assert the infinite static goal** in the plugin (if it was cleared or
+>    completed, put it again) and continue working. The plugin keeps the static
+>    infinite goal (the anti-stop guard); the dynamic per-goal tracking lives
+>    in the index file; the stop condition is checked in this skill's docs
+>    logic + the index file (user rule 2026-09-21).
+> 6. **At the THREE-consecutive-empty gate — deliver the BRIEF management
+>    report and WAIT (MANDATORY, user rule 2026-09-24).** When three
+>    consecutive empty passes have accumulated, do NOT close silently: run the
+>    `brief-management-report` skill (one line per extracted goal — done is a
+>    check mark; a NOT-done goal gets a one-or-two-sentence blocker line ONLY
+>    when something is blocking; then "your move" choices), show it to the
+>    user, and stop. The user decides: hand the next verbatim (capture it
+>    whole, append the next goal, continue — this continues for ever), ask
+>    about a blocker (answer, then continue per the answer), or confirm close.
+>    Only a user-confirmed close ends the chain.
+> 
+>    > **OVERRIDDEN BY LAW 6 (user rule 2026-09-27) — this is NO LONGER a stop.**
+>    > "no other goal" three times running is a **PIVOT, not a park**. Before
+>    > delivering the report and waiting, do this instead:
+>    > 1. **Re-read the whole archive** — "no other goal" from a shallow read is a
+>    >    finding about the read, not about the project. A goal buried in an old
+>    >    verbatim is still a goal.
+>    > 2. **Hunt the project's highest-potential friction** and FIX it, as a
+>    >    mission, with the same machinery: plan it, write it into the goals index,
+>    >    pre-extract the work tree, fan the wave out, verify through CI, check-mark
+>    >    it. Candidates: failing/dead code paths, stale docs contradicting the
+>    >    code, a gate that cannot fire, a silently rotting workflow, duplicated
+>    >    logic, an untested critical path, a TODO that outgrew its issue.
+>    > 3. **Rank by blast radius x likelihood x cheapness** and take the WORST one,
+>    >    not the first-found.
+>    > 4. Only when the friction hunt is **genuinely exhausted** — no goal, no
+>    >    friction, nothing derivable — is the report above delivered, and even then
+>    >    it reports FINDINGS, not a request for the next instruction.
+>    >
+> > **The invariant: the loop must never terminate because the operator went
+> > quiet.** Silence is not consent to stop; under LAW 4 it is a command to
+> > work. Full text: the master skill's operating doctrine at
+> > `multi-parallel-nested-subagent-goal-driven-development/references/operating-doctrine.md`
+> > (repo-relative from this skill's directory:
+> > `../multi-parallel-nested-subagent-goal-driven-development/references/operating-doctrine.md`)
+> > — LAW 6.
+> 
+> ## The full cycle — and the only real end (dynamic goals, user rule 2026-09-20)
+> 
+> The user's own command, verbatim: *"set the first dynamic goal of verbatim
+> and continue until no other goal is extractable from verbatim in fact you
+> must do a full cycle then after reaching each goal find the next goal from
+> reading verbatim and the facts you encountered when you did last goal and
+> make the new goal and continue until the verbatim full vision has happened
+> proven end to end verified."*
+> 
+> - **Why verbatim exists at all:** so the AI does not lose track of what it
+>   must do — the way a human keeps referencing the actual philosophy of what
+>   they are doing. The verbatim is the reference; goals are dynamic
+>   re-derivations from it.
+> - **Dynamic goals live in the index file; the plugin goal is static (user
+>   rule 2026-09-21).** Every entry in `docs/verbatim-goals.md` must name a
+>   concrete slice of the verbatim's vision + the reality it now faces — a
+>   non-goal ("just continue the cycle") is never an acceptable entry. The
+>    goal plugin's ONE infinite static goal — running the cycle until three
+>    subagents one after the other extract no next goal — is the anti-stop
+>    guard, not a substitute for real entries, and its stop condition is read
+>    from the docs logic + the index file.
+> - **The end is only achievable after a double check:** what the verbatim says
+>   compared to what the reality of the new achievements is — double checked,
+>   working, verified end to end. Not "the goal's checklist passed"; the
+>   verbatim's claims must match the verified reality.
+> - **Details surface progressively.** The user writes ALL the details of the
+>   project in the verbatim, from their mind — which is why the whole verbatim
+>   can't be implemented in one pass. Early on, only the MILESTONES are
+>   actionable; focus on them (that is correct). As the project progresses and
+>   things happen, the details the user wrote "show themselves" — they start to
+>   make sense against the situation and become actionable.
+> - **A "full goal" means the details too.** When a milestone is reached, the
+>   cycle's next goals keep extracting the details the verbatim promised and
+>   implement them in code as well — not just the milestone surface.
+> - **The cycle ends only when:** the agent can extract NO new details from the
+>   verbatim AND all milestones are solved, with the double check above done
+>   for the whole vision. Then report the completed chain — do not go silent.
+> - **The end condition is a GATE, not a close (user rule 2026-09-24).** When
+>   the three consecutive empty extractions happen, the chain does not close by
+>   itself: the agent delivers the BRIEF management report
+>   (`brief-management-report` — one line per goal, done = a check mark,
+>   blockers in 1–2 sentences, "your move") and WAITS for the user's decision.
+>   The user hands the next verbatim → the cycle reopens and continues for
+>   ever; the user confirms → close. The report is a recurring checkpoint
+>   across the chain of verbatims, never a terminal essay.
+> 
+> ## The mission layer — the verbatim is a mission source (user rule 2026-09-23)
+> 
+> The user treats the verbatim as a MISSION: it does not contain the full guide
+> to the goal, but as long as the full guide can be extracted from it, extract
+> missions from the verbatim, plan them, and do them:
+> 
+> - **A mission is an extracted goal with a MISSION PLAN.** Every entry in the
+>   goals index file (`docs/verbatim-goals.md`) carries: the verbatim slice it
+>   comes from, the mission objective, the concrete steps PLANNED, the steps
+>   DONE (check marks), and HOW they were done (evidence) — plus the comparison
+>   of all three against the mission itself and against the overall goal from
+>   the verbatim.
+> - **The comparison runs at every boundary** (user rule 2026-09-23:
+>   "continusly compare what is planned what is done how it done it and
+>   compare it to the goal and mission"): each fan-in, each check-off, each
+>   next-mission extraction — planned vs done vs how-done, checked against the
+>   mission and the goal. Drift is recorded in the entry with a ruling.
+> - **Continue until no mission can be extracted from the verbatim after
+>   THREE runs** (user rule 2026-09-23: "continue until no mission can be
+>   extarcted from verbatim after three run"). This is the same
+> three-consecutive-empty-extraction stop rule, restated in mission
+>    language: run THREE consecutive extraction fan-out rounds — each round
+>    launching the extraction subagents IN ONE STEP, in parallel (12th
+>    verbatim); only when every subagent in all three rounds returns "no
+>    other goal" is the mission source exhausted.
+> - **Nothing else changes:** missions are tracked in the same index file, the
+>   plugin holds the same one static infinite anti-stop goal, and the final
+>   management report is still extracted-vs-completed — now also showing how
+>   each mission's plan compared to what was done. No renames, no file moves,
+>   no plugin-semantic changes.
+> 
+> ## The final report — a management report, kept as files (user rule 2026-09-20)
+> 
+> The cycle does not just end with "done" — it ends with a **management
+> report**. The user's rule, verbatim: *"the report should have a files in one
+> hand with extracted and completed goals of a verbatim"*.
+> 
+> - **The report is files, not chat.** One side: the goals EXTRACTED from the
+>   verbatim (planned). The other side: the goals COMPLETED (what actually got
+>   built). The report carries both, side by side — and this IS the goals
+>   index file (`docs/verbatim-goals.md`, user rule 2026-09-21), maintained
+>   live through the cycle: every extracted goal appended, every completed
+>   goal check marked. At cycle end it becomes the extracted-vs-completed half
+>   of the management report.
+> - **The "verbatim is done" test is THREE failed extractions.** A verbatim is
+>   done when a subagent ran THREE times to extract the next goal and could
+>   not. One empty pass is not enough to conclude — three independent
+>   extraction attempts, all empty, is what closes the cycle. (user rule: *"a
+>   verbatim is done when ai ran three times as subagent to extract next goal
+>   and i could not"*).
+> - **Gap analysis is part of the report.** The extracted (planned) goals are
+>   compared against how the reality of making things actually went — finds
+>   the gaps between what we planned to do and what actually happened. (user
+>   rule: *"the goals extracted therefore should be compared to how the
+>   reality of making things in real world has done and finds the gaps from
+>   what we planned to do and what actually happened"*).
+> - **The two benefits:** (1) after every goal is marked done, the final
+>   report is the FULL brief — all that has been done, all that has been
+>   planned, and the gaps; (2) some gaps in a project are inevitable, but the
+>   rest have already been addressed — the report makes both visible. (user
+>   rule: *"leaving some gaps in project is inevitable but the rest has
+>   already addressed so this is the exact way that lets me give my verbatim
+>   and the ai do it in full and give me useful report"*).
+> - **Deliverable shape:** `docs/verbatim-report.md` (or
+>   `docs/verbatim/<slug>-report.md`): extracted-goals table, completed-goals
+>   table, extraction attempts (three failed = done), and the gaps section —
+>   all quoted to the verbatim.
+> 
+> ## The delivered report is the BRIEF management report (user rule 2026-09-24)
+> 
+> The report that RETURNS to the user is brief — the concept is the
+> well-established management report (plan vs what has been done; findable in
+> management practice and the npx-skills catalog), borrowed WITHOUT installing
+> a generic management skill (the user forbade it: "i cant risk saying add
+> managment skills since it may change behavoiur of the ai the way it should
+> not"). Rules:
+> 
+> - **Two gates only** — the report returns to the user ONLY at: (1) the
+>   moment three rounds of goal extraction failed (three consecutive empty
+>   passes), or (2) something is blocking that the verbatim did not speak
+>   about, or said ambiguously. Outside these two gates the report does not
+>   go to the user; the index file is the live record.
+> - **Very brief shape** — one line per extracted goal: what the goal is, and
+>   whether it is done. Done is a check mark — that is all that matters. A
+>   NOT-done goal gets a one-or-two-sentence blocker line ONLY when something
+>   is blocking; the verbatim's silence/ambiguity about it is named.
+> - **Then WAIT** — the report ends with "your move" and the agent stops until
+>   the user decides or asks about it more. The reason (user rule 2026-09-24):
+>   "i want to say my next verbatim i need the mamangemt report to be bable to
+>   say that so" — the user can only hand a good next verbatim if the report
+>   can say the real state. This continues for ever.
+> 
+> ## The coverage ledger (one round cannot cover the verbatim)
+> 
+> Because the verbatim is dense and too big for one round, track coverage
+> separately from the conversation:
+> 
+> - **Where:** `docs/verbatim-coverage.md`, plus a `nowledge_mem_save`/`update`
+>   memory (unit_type `plan`/`event`, label `verbatim:<project>`).
+> - **Shape:** a table of verbatim chunks → status (`done` / `in-progress` /
+>   `remaining` / `deferred`) + the ruling (why deferred/obsolete).
+> - **Update:** at every wave fan-in, before compaction, and at every
+>   session/resume. The main agent maintains it; subagents don't.
+> - **Drive the next round from it:** next goal = highest-value `remaining`
+>   chunk the verbatim implies, adjusted by what happened. Reality may reorder
+>   or obsolete chunks — record the ruling in the ledger, then move on.
+> - **Deferred ≠ forgotten:** a chunk marked `deferred` keeps its reasoning
+>   attached, so future rounds can legitimately reopen it.
+> 
+> ## Make sure about the PROJECT too — the other half of "make sure about goals" (user rule 2026-09-21)
+> 
+> Reading the raw verbatims is only ONE half of making sure about goals. The
+> other half is the thing the verbatims are talking ABOUT.
+> 
+> - **Memory is not the project.** A context bundle, a Nowledge Mem recall, or a
+>   previous session's summary is a *copy* — possibly stale, possibly about a
+>   version of the project that no longer exists. It can never stand in for
+>   having read the project.
+> - **Read the project BEFORE the first extraction.** Before any goal is
+>   extracted from the verbatim, before any mission is decomposed, and before
+>   any extraction subagent is dispatched, read the project: its structure, its
+>   entry points, and its state files — `docs/verbatim.md`,
+>   `docs/verbatim-goals.md`, the coverage ledger, and `git log`.
+> - **The test is EXISTS vs ASSUMES.** You are oriented when you can say what
+>   already **EXISTS** in the code and what the verbatim **ASSUMES** about it.
+>   The verbatim was written against the author's mental model, which drifts;
+>   the drift is where the real goals live. A verbatim whose assumptions all
+>   hold yields no new goals — and you cannot know that without having read the
+>   project.
+> - **Extraction against an unread project is FABRICATION.** Without the project
+>   in hand, an "extracted goal" is a plausible invention, not a finding.
+>   Never invent the current reality you were asked to compare the verbatim
+>   against.
+> - **Re-read on every resume and after every compaction.** Orientation decays
+>   exactly like meaning does. A remembered project is as lossy as a remembered
+>   verbatim, and both must be re-read at the boundary.
+> - **Cite project evidence inside every extracted goal.** `file:line` or a
+>   commit hash for the claim that grounds the goal — so the next reader can
+>   check the goal against the code instead of trusting it.
+> - **Extraction subagents inherit the rule.** Hand the extractor the archive
+>   AND the project facts it needs; the exception that lets an extractor read
+>   the verbatim in full does NOT let it extract from an unread project.
+> 
+> ## Reading rights
+> 
+> | Who | Reads the verbatim? | Gets instead |
+> |---|---|---|
+> | main agent | **always** on compaction/resume/goal-completion — the FULL raw archive (ALL verbatims, end to end, not only the last); on demand otherwise | the verbatim archive itself (user rule 2026-09-24, eighth) |
+> | subagents | only the excerpt the main agent pastes (never the whole doc) | self-contained task + interfaces + the quoted chunk |
+> | next-goal extractor (exception) | the FULL raw archive + index — the next goal may live in an OLDER verbatim while the last one says only "continue" | full archive path + index + goals index + reality facts |
+> | Nowledge Mem | the coverage ledger + extracted decision summaries | pointers to `docs/verbatim.md` |
+> 
+> Copying a chunk into a subagent prompt is fine — reference `docs/verbatim.md`
+> by path, quote the exact segment, and say what to do with it. Never tell a
+> subagent "go read the verbatim" wholesale — EXCEPT the next-goal extractor,
+> which must be handed the complete raw archive + index (user rule 2026-09-24,
+> eighth).
+> 
+> ## Anti-patterns (do NOT)
+> 
+> - ❌ Paraphrasing or summarizing the user's raw text before storing it.
+> - ❌ Rolling the archive "latest-only" or overwriting older verbatims — every
+>   verbatim is stored whole and indexed on arrival; the archive is cumulative
+>   (user rule 2026-09-24, eighth).
+> - ❌ Reading only the LAST verbatim or only a brief/summary when making sure
+>   about goals — read ALL raw verbatims until now, end to end; the last one
+>   may be only "continue" (user rule 2026-09-24, eighth).
+> - ❌ Extracting goals from the verbatim while the PROJECT has not been read —
+>   the other half of "make sure about goals": memory is not the project, so
+>   read the structure, entry points, state files, and `git log` first, until
+>   you can say what EXISTS vs what the verbatim ASSUMES; extracting against an
+>   unread project is fabrication, and every goal cites its project evidence
+>   (user rule 2026-09-21).
+> - ❌ Substituting derived artifacts (mission plan, goals-index entry,
+>   coverage ruling, report) for the raw verbatims — they are ingestions,
+>   partial by construction; the verbatims are the user's mind and are not
+>   ingested into the derived docs (user rule 2026-09-24, eighth).
+> - ❌ Trimming parts you "don't understand yet" — that is where the goal hides.
+> - ❌ Resuming after compaction from memory instead of re-reading the verbatim.
+> - ❌ Letting a subagent (or the conversation's accident) define the goal.
+> - ❌ Treating your notes about the verbatim as the source of truth.
+> - ❌ Forgetting the coverage ledger — without it, each round restarts at zero.
+> - ❌ Stopping when the current goal's criteria are met — the verbatim already
+>   contains the next goal; check mark the finished goal and extract the next
+>   into the index file, then continue (user rules 2026-09-20 + 2026-09-21).
+>   Completion is a check-mark boundary, like a compaction.
+> - ❌ Goal-swapping the plugin per goal (setting each dynamic verbatim goal
+>   into the goal system) — the plugin holds ONE static infinite goal, put once
+>   (and re-asserted at boundaries); dynamic goals live in
+>   `docs/verbatim-goals.md`, written down, check marked, next one appended
+>   (user rule 2026-09-21).
+> - ❌ Starting work without the startup gate — the first action is to check the
+>   goal plugin and put the infinite static goal; and the stop condition is
+>   never read off that goal, it is checked in the skill docs logic + the index
+>   file (user rule 2026-09-21).
+> - ❌ Writing a non-goal ("just continue the cycle") into the index file —
+>   entries must be dynamic, re-derived from verbatim + last-round facts, and
+>   the cycle's end is only real after the double check: verbatim says vs
+>   verified reality, working end to end, AND three consecutive empty
+>   extractions (user rules 2026-09-20 + 2026-09-21).
+> - ❌ Declaring the whole vision done when only milestones are — the details
+>   the user wrote surface progressively and must be extracted in full and
+>   implemented in code before the cycle can end.
+> - ❌ Treating a mission as a static one-shot task without plan and
+>   comparison — every mission gets a mission plan, and planned-vs-done-vs-how
+>   is compared against the mission and the goal at every boundary (user rule
+>   2026-09-23).
+> - ❌ Delivering the management report to the user OUTSIDE the two gates (3×
+>   failed extraction; unspoken/ambiguous blocker), or continuing past it
+>   without the user's decision — the report ends with "your move" and WAITS;
+>   the chain continues for ever only through the user's next verbatim (user
+>   rule 2026-09-24).
+> - ❌ Making the delivered report long — one line per goal, done = a check
+>   mark, blockers 1–2 sentences; the full audit record stays in the index
+>   file and git history, never in the delivered report (user rule 2026-09-24).
+> 
+> Base directory for this skill: /home/me/.agents/skills/verbatim-goal-anchoring
+> Relative paths in this skill (e.g., scripts/, references/) are relative to this base directory.
+> 
+> conitnue
+
+`20:24:51 UTC`
+> # Verbatim Goal Anchoring
+> 
+> *The user's raw words are the fixed point of the work. Context windows,
+> notes, and memories are adjusted copies of it — the verbatim is the original.*
+> 
+> ## What the user's workflow is
+> 
+> 1. The user produces **raw log text** for a project — what they think, said,
+>    or want; dense, one detail after another, unpolished.
+> 2. Whenever they hand you raw text, store the **full verbatim** in the repo,
+>    always in docs: `docs/verbatim.md` — an ARCHIVE: every verbatim is
+>    appended WHOLE as its own dated block (dated snapshot copies in
+>    `docs/verbatim/YYYY-MM-DD-<slug>.md`), never rolling "latest-only", never
+>    overwriting older ones. Only fix spelling. Never paraphrase, compress,
+>    restructure, or "clean up for readability." (user rule 2026-09-24,
+>    eighth: "the ai should keep trak of verbatim i am giving it each time it
+>    must store it and index it")
+> 3. **Index every verbatim on arrival** — date + slug + one line of what it
+>    was about — so the agent always knows the archive's size and order. The
+>    archive is the map of the user's mind up to now; a new verbatim gets its
+>    indexed entry the moment it arrives (user rule 2026-09-24, eighth).
+> 4. **Meaning lives only in the verbatim.** The goal of the system is found by
+>    reading the verbatim — not by reading notes about it. And not by reading
+>    only the LAST verbatim: at goal time read ALL verbatims until now, end to
+>    end, raw — the last one may be just "continue"; the whole archive
+>    together makes sense against what is inside the project (user rule
+>    2026-09-24, eighth: "when it wants to make sure about goals it must read
+>    all verbatims until now not only the last one not only a brif of it all
+>    raw texts from me until that moment").
+> 5. One AI round **cannot cover the whole verbatim**. Work proceeds in chunks
+>    against it, tracked in a coverage ledger, and each goal extracted from it
+>    is written down in the goals index file (`docs/verbatim-goals.md`) —
+>    check marked when done, the next one appended (user rule 2026-09-21).
+>    The goal plugin is never used for these: it holds ONE static **infinite**
+>    goal (the anti-stop guard), and the FIRST action of any session is to
+>    check the plugin and put that infinite static goal if it is missing
+>    (user rule 2026-09-21).
+> 5. The verbatim is for the **main agent** (the one controlling the rest).
+>    Subagents usually never need it; they get derived tasks and interfaces.
+> 
+> ## Invariants (never broken)
+> 
+> - **The FIRST action is the startup gate: the goal plugin must hold the
+>   infinite static goal.** Before anything else — before re-reading, before
+>   waves — check the goal plugin (`get_goal`/`goal_status`). It MUST return
+>   the ONE static infinite goal (the anti-stop guard). If it is missing,
+>   different, or was completed/cleared, put it now; the agent must ALWAYS
+>   hold it, because it is what prevents the agent from stopping (user rule
+>   2026-09-21: "the first thing it must do is testing if there is a goal in
+>   goal plugin and it must be the one that i said it must be static goal that
+>   prevent agent from stopping ... the agent must always put the infinite
+>   static goal").
+> - **The stop condition is NOT in the plugin goal.** It is checked inside
+>   this skill's docs logic and the index of verbatim goals
+>   (`docs/verbatim-goals.md`): continue doing the skill, and in time the end
+>   condition is observed there — then stop (user rule 2026-09-21: the stop
+>   conditions get checked in our internal documentation and index of verbatim
+>   goals; the goal is just saying the condition of stop is inside the skill
+>   docs logic).
+> - **The full verbatim is always in docs.** If the user gives raw text and
+>   there is no `docs/verbatim.md`, create it before doing anything else.
+> - **Only spelling changes.** If you must annotate, add clearly-marked
+>   `[main-agent note]` blockquotes; never edit the user's words.
+> - **Store + index on arrival; read ALL at goal time.** Every verbatim the
+>   user gives is stored raw and indexed the moment it arrives. Whenever the
+>   agent makes sure about goals — compaction/resume, goal completion /
+>   next-goal extraction, the double check — it reads ALL raw verbatims until
+>   that moment, end to end (never only the last, never only a brief). Derived
+>   artifacts (mission plans, index entries, coverage rulings, reports) are
+>   INGESTIONS of the verbatim — partial by construction, never a substitute:
+>   "verbatims are what is inside my mind and they are not ingested into the
+>   rest of things like mission plan etc" (user rule 2026-09-24, eighth).
+> - **Never summarize the verbatim into the goal.** The goal is quoted from the
+>   verbatim or points at it. Your summary is only ever a pointer to the fixed
+>   point, never a replacement.
+> - **The main agent re-reads ALL verbatims after EVERY context compaction.**
+>   On compaction, a recollected goal drifts; the verbatim archive does not
+>   (and the last block alone may be only "continue" — read the archive).
+> - **A goal completed is a check mark, not a stop.** The verbatim is not a
+>   single goal — it is a chain of goals. When the current goal's criteria are
+>   met, check mark it off in the goals index file, re-read the verbatim,
+>   extract the next goal into the index file, and continue. Goals are never
+>   static: they are re-derived from the verbatim at every boundary
+>   (compaction AND completion) — but they are tracked in the index FILE
+>   (`docs/verbatim-goals.md`); the goal plugin holds ONE static infinite goal
+>   for the whole cycle (user rule 2026-09-21: write down a goal in the index
+>   of goals file, check mark them after doing one, extract the next to the
+>   same file, and the agent goal plugin system should only have a static goal
+>   of continuing the cycle until three subagents one after the other ran for
+>   extracting a new goal from the verbatim and all return "there is no other
+>   goal").
+> 
+> ## The compaction protocol (mandatory, in this order)
+> 
+> Whenever a context compaction happens — or a session starts/resumes mid-goal:
+> 
+> 0. **Run the startup gate first:** check the goal plugin and make sure the
+>    ONE static infinite goal is present (put it again if it was completed or
+>    cleared). Nothing else starts before this (user rule 2026-09-21).
+> 1. **Re-read ALL verbatims end to end** — the full raw archive (every dated
+>    block / session in `docs/verbatim.md`), never only the last one, never
+>    only a brief (the last verbatim may be only "continue"; the meaning is in
+>    the whole archive against project reality — user rule 2026-09-24,
+>    eighth). This is the anchor. Do not
+>    resume from your recollection of the goal.
+> 2. **Re-derive the goal from the verbatim**, adjusted with *what has happened
+>    until now*: the wave ledger, git log/status, Nowledge Mem checkpoints for
+>    this goal, and any user feedback since. Next goal state = (verbatim
+>    intent) + (reality so far).
+> 3. **Re-anchor the goals index file** (`docs/verbatim-goals.md`): make sure
+>    the current extracted goal is present as an entry (append it if it is
+>    not), success criteria restated in the verbatim's own terms, its check
+>    mark accurate. The goal plugin's static infinite goal stays as it was put
+>    — it is not re-derived per goal (user rule 2026-09-21).
+> 4. **Check the coverage ledger** (below): continue from the next uncovered,
+>    goal-relevant chunk — not from wherever the conversation last happened to
+>    be.
+> 5. Only then resume dispatching waves.
+> 
+> If no verbatim exists for this project yet, derive the goal from the user's
+> latest words and note in the ledger that the verbatim is missing, so the user
+> can supply it.
+> 
+> ## The completion protocol — goal chaining, do not stop
+> 
+> The user's rule, verbatim (2026-09-20): *"when one goal is done you should
+> not stop it the verbatim contains the next goal you should only change the
+> goal and continue."*
+> 
+> A goal reaching its success criteria is a **boundary**, exactly like a
+> compaction — the verbatim must be re-read and the goal re-derived:
+> 
+> 1. **Check mark the finished goal off in the goals index file
+>    (`docs/verbatim-goals.md`)** with real evidence (checks run, files
+>    changed, rulings). The entry stays in place, marked `[x]`. Do NOT
+>    complete the plugin goal — it is the static **infinite** anti-stop guard
+>    and completes only when the docs logic + the index say the end condition
+>    is met (user rule 2026-09-21).
+> 2. **Re-read ALL verbatims end to end** — the full raw archive, every
+>    session/block, not only the last one (it may say only "continue") and not
+>    only a brief (user rule 2026-09-24, eighth). Do not decide "this is all
+>    done" from your recollection; the user's later words may already contain
+>    the next goal.
+> 3. Derive the next goal — **verbatim + the facts you encountered while doing
+>    the last goal** (changed reality, gained knowledge, newly actionable
+>    chunks). The goal is DYNAMIC, never a static "continue the cycle":
+>    `next goal = (verbatim intent) + (reality so far)`. Pick the newest
+>    directive in the verbatim, or the highest-value `remaining` chunk in
+>    `docs/verbatim-coverage.md` that the verbatim implies, adjusted by what
+>    has happened so far (ledger, git log, NM checkpoints).
+> 4. **Append the extracted goal to `docs/verbatim-goals.md`** as a new
+>    unchecked entry (objective from the verbatim's own words, success
+>    criteria in the verbatim's own terms). If the extraction returns "no
+>    other goal", treat it as ONE empty pass — only THREE consecutive empty
+>    passes close the cycle (user rule 2026-09-20).
+> 5. **Re-assert the infinite static goal** in the plugin (if it was cleared or
+>    completed, put it again) and continue working. The plugin keeps the static
+>    infinite goal (the anti-stop guard); the dynamic per-goal tracking lives
+>    in the index file; the stop condition is checked in this skill's docs
+>    logic + the index file (user rule 2026-09-21).
+> 6. **At the THREE-consecutive-empty gate — deliver the BRIEF management
+>    report and WAIT (MANDATORY, user rule 2026-09-24).** When three
+>    consecutive empty passes have accumulated, do NOT close silently: run the
+>    `brief-management-report` skill (one line per extracted goal — done is a
+>    check mark; a NOT-done goal gets a one-or-two-sentence blocker line ONLY
+>    when something is blocking; then "your move" choices), show it to the
+>    user, and stop. The user decides: hand the next verbatim (capture it
+>    whole, append the next goal, continue — this continues for ever), ask
+>    about a blocker (answer, then continue per the answer), or confirm close.
+>    Only a user-confirmed close ends the chain.
+> 
+>    > **OVERRIDDEN BY LAW 6 (user rule 2026-09-27) — this is NO LONGER a stop.**
+>    > "no other goal" three times running is a **PIVOT, not a park**. Before
+>    > delivering the report and waiting, do this instead:
+>    > 1. **Re-read the whole archive** — "no other goal" from a shallow read is a
+>    >    finding about the read, not about the project. A goal buried in an old
+>    >    verbatim is still a goal.
+>    > 2. **Hunt the project's highest-potential friction** and FIX it, as a
+>    >    mission, with the same machinery: plan it, write it into the goals index,
+>    >    pre-extract the work tree, fan the wave out, verify through CI, check-mark
+>    >    it. Candidates: failing/dead code paths, stale docs contradicting the
+>    >    code, a gate that cannot fire, a silently rotting workflow, duplicated
+>    >    logic, an untested critical path, a TODO that outgrew its issue.
+>    > 3. **Rank by blast radius x likelihood x cheapness** and take the WORST one,
+>    >    not the first-found.
+>    > 4. Only when the friction hunt is **genuinely exhausted** — no goal, no
+>    >    friction, nothing derivable — is the report above delivered, and even then
+>    >    it reports FINDINGS, not a request for the next instruction.
+>    >
+> > **The invariant: the loop must never terminate because the operator went
+> > quiet.** Silence is not consent to stop; under LAW 4 it is a command to
+> > work. Full text: the master skill's operating doctrine at
+> > `multi-parallel-nested-subagent-goal-driven-development/references/operating-doctrine.md`
+> > (repo-relative from this skill's directory:
+> > `../multi-parallel-nested-subagent-goal-driven-development/references/operating-doctrine.md`)
+> > — LAW 6.
+> 
+> ## The full cycle — and the only real end (dynamic goals, user rule 2026-09-20)
+> 
+> The user's own command, verbatim: *"set the first dynamic goal of verbatim
+> and continue until no other goal is extractable from verbatim in fact you
+> must do a full cycle then after reaching each goal find the next goal from
+> reading verbatim and the facts you encountered when you did last goal and
+> make the new goal and continue until the verbatim full vision has happened
+> proven end to end verified."*
+> 
+> - **Why verbatim exists at all:** so the AI does not lose track of what it
+>   must do — the way a human keeps referencing the actual philosophy of what
+>   they are doing. The verbatim is the reference; goals are dynamic
+>   re-derivations from it.
+> - **Dynamic goals live in the index file; the plugin goal is static (user
+>   rule 2026-09-21).** Every entry in `docs/verbatim-goals.md` must name a
+>   concrete slice of the verbatim's vision + the reality it now faces — a
+>   non-goal ("just continue the cycle") is never an acceptable entry. The
+>    goal plugin's ONE infinite static goal — running the cycle until three
+>    subagents one after the other extract no next goal — is the anti-stop
+>    guard, not a substitute for real entries, and its stop condition is read
+>    from the docs logic + the index file.
+> - **The end is only achievable after a double check:** what the verbatim says
+>   compared to what the reality of the new achievements is — double checked,
+>   working, verified end to end. Not "the goal's checklist passed"; the
+>   verbatim's claims must match the verified reality.
+> - **Details surface progressively.** The user writes ALL the details of the
+>   project in the verbatim, from their mind — which is why the whole verbatim
+>   can't be implemented in one pass. Early on, only the MILESTONES are
+>   actionable; focus on them (that is correct). As the project progresses and
+>   things happen, the details the user wrote "show themselves" — they start to
+>   make sense against the situation and become actionable.
+> - **A "full goal" means the details too.** When a milestone is reached, the
+>   cycle's next goals keep extracting the details the verbatim promised and
+>   implement them in code as well — not just the milestone surface.
+> - **The cycle ends only when:** the agent can extract NO new details from the
+>   verbatim AND all milestones are solved, with the double check above done
+>   for the whole vision. Then report the completed chain — do not go silent.
+> - **The end condition is a GATE, not a close (user rule 2026-09-24).** When
+>   the three consecutive empty extractions happen, the chain does not close by
+>   itself: the agent delivers the BRIEF management report
+>   (`brief-management-report` — one line per goal, done = a check mark,
+>   blockers in 1–2 sentences, "your move") and WAITS for the user's decision.
+>   The user hands the next verbatim → the cycle reopens and continues for
+>   ever; the user confirms → close. The report is a recurring checkpoint
+>   across the chain of verbatims, never a terminal essay.
+> 
+> ## The mission layer — the verbatim is a mission source (user rule 2026-09-23)
+> 
+> The user treats the verbatim as a MISSION: it does not contain the full guide
+> to the goal, but as long as the full guide can be extracted from it, extract
+> missions from the verbatim, plan them, and do them:
+> 
+> - **A mission is an extracted goal with a MISSION PLAN.** Every entry in the
+>   goals index file (`docs/verbatim-goals.md`) carries: the verbatim slice it
+>   comes from, the mission objective, the concrete steps PLANNED, the steps
+>   DONE (check marks), and HOW they were done (evidence) — plus the comparison
+>   of all three against the mission itself and against the overall goal from
+>   the verbatim.
+> - **The comparison runs at every boundary** (user rule 2026-09-23:
+>   "continusly compare what is planned what is done how it done it and
+>   compare it to the goal and mission"): each fan-in, each check-off, each
+>   next-mission extraction — planned vs done vs how-done, checked against the
+>   mission and the goal. Drift is recorded in the entry with a ruling.
+> - **Continue until no mission can be extracted from the verbatim after
+>   THREE runs** (user rule 2026-09-23: "continue until no mission can be
+>   extarcted from verbatim after three run"). This is the same
+> three-consecutive-empty-extraction stop rule, restated in mission
+>    language: run THREE consecutive extraction fan-out rounds — each round
+>    launching the extraction subagents IN ONE STEP, in parallel (12th
+>    verbatim); only when every subagent in all three rounds returns "no
+>    other goal" is the mission source exhausted.
+> - **Nothing else changes:** missions are tracked in the same index file, the
+>   plugin holds the same one static infinite anti-stop goal, and the final
+>   management report is still extracted-vs-completed — now also showing how
+>   each mission's plan compared to what was done. No renames, no file moves,
+>   no plugin-semantic changes.
+> 
+> ## The final report — a management report, kept as files (user rule 2026-09-20)
+> 
+> The cycle does not just end with "done" — it ends with a **management
+> report**. The user's rule, verbatim: *"the report should have a files in one
+> hand with extracted and completed goals of a verbatim"*.
+> 
+> - **The report is files, not chat.** One side: the goals EXTRACTED from the
+>   verbatim (planned). The other side: the goals COMPLETED (what actually got
+>   built). The report carries both, side by side — and this IS the goals
+>   index file (`docs/verbatim-goals.md`, user rule 2026-09-21), maintained
+>   live through the cycle: every extracted goal appended, every completed
+>   goal check marked. At cycle end it becomes the extracted-vs-completed half
+>   of the management report.
+> - **The "verbatim is done" test is THREE failed extractions.** A verbatim is
+>   done when a subagent ran THREE times to extract the next goal and could
+>   not. One empty pass is not enough to conclude — three independent
+>   extraction attempts, all empty, is what closes the cycle. (user rule: *"a
+>   verbatim is done when ai ran three times as subagent to extract next goal
+>   and i could not"*).
+> - **Gap analysis is part of the report.** The extracted (planned) goals are
+>   compared against how the reality of making things actually went — finds
+>   the gaps between what we planned to do and what actually happened. (user
+>   rule: *"the goals extracted therefore should be compared to how the
+>   reality of making things in real world has done and finds the gaps from
+>   what we planned to do and what actually happened"*).
+> - **The two benefits:** (1) after every goal is marked done, the final
+>   report is the FULL brief — all that has been done, all that has been
+>   planned, and the gaps; (2) some gaps in a project are inevitable, but the
+>   rest have already been addressed — the report makes both visible. (user
+>   rule: *"leaving some gaps in project is inevitable but the rest has
+>   already addressed so this is the exact way that lets me give my verbatim
+>   and the ai do it in full and give me useful report"*).
+> - **Deliverable shape:** `docs/verbatim-report.md` (or
+>   `docs/verbatim/<slug>-report.md`): extracted-goals table, completed-goals
+>   table, extraction attempts (three failed = done), and the gaps section —
+>   all quoted to the verbatim.
+> 
+> ## The delivered report is the BRIEF management report (user rule 2026-09-24)
+> 
+> The report that RETURNS to the user is brief — the concept is the
+> well-established management report (plan vs what has been done; findable in
+> management practice and the npx-skills catalog), borrowed WITHOUT installing
+> a generic management skill (the user forbade it: "i cant risk saying add
+> managment skills since it may change behavoiur of the ai the way it should
+> not"). Rules:
+> 
+> - **Two gates only** — the report returns to the user ONLY at: (1) the
+>   moment three rounds of goal extraction failed (three consecutive empty
+>   passes), or (2) something is blocking that the verbatim did not speak
+>   about, or said ambiguously. Outside these two gates the report does not
+>   go to the user; the index file is the live record.
+> - **Very brief shape** — one line per extracted goal: what the goal is, and
+>   whether it is done. Done is a check mark — that is all that matters. A
+>   NOT-done goal gets a one-or-two-sentence blocker line ONLY when something
+>   is blocking; the verbatim's silence/ambiguity about it is named.
+> - **Then WAIT** — the report ends with "your move" and the agent stops until
+>   the user decides or asks about it more. The reason (user rule 2026-09-24):
+>   "i want to say my next verbatim i need the mamangemt report to be bable to
+>   say that so" — the user can only hand a good next verbatim if the report
+>   can say the real state. This continues for ever.
+> 
+> ## The coverage ledger (one round cannot cover the verbatim)
+> 
+> Because the verbatim is dense and too big for one round, track coverage
+> separately from the conversation:
+> 
+> - **Where:** `docs/verbatim-coverage.md`, plus a `nowledge_mem_save`/`update`
+>   memory (unit_type `plan`/`event`, label `verbatim:<project>`).
+> - **Shape:** a table of verbatim chunks → status (`done` / `in-progress` /
+>   `remaining` / `deferred`) + the ruling (why deferred/obsolete).
+> - **Update:** at every wave fan-in, before compaction, and at every
+>   session/resume. The main agent maintains it; subagents don't.
+> - **Drive the next round from it:** next goal = highest-value `remaining`
+>   chunk the verbatim implies, adjusted by what happened. Reality may reorder
+>   or obsolete chunks — record the ruling in the ledger, then move on.
+> - **Deferred ≠ forgotten:** a chunk marked `deferred` keeps its reasoning
+>   attached, so future rounds can legitimately reopen it.
+> 
+> ## Make sure about the PROJECT too — the other half of "make sure about goals" (user rule 2026-09-21)
+> 
+> Reading the raw verbatims is only ONE half of making sure about goals. The
+> other half is the thing the verbatims are talking ABOUT.
+> 
+> - **Memory is not the project.** A context bundle, a Nowledge Mem recall, or a
+>   previous session's summary is a *copy* — possibly stale, possibly about a
+>   version of the project that no longer exists. It can never stand in for
+>   having read the project.
+> - **Read the project BEFORE the first extraction.** Before any goal is
+>   extracted from the verbatim, before any mission is decomposed, and before
+>   any extraction subagent is dispatched, read the project: its structure, its
+>   entry points, and its state files — `docs/verbatim.md`,
+>   `docs/verbatim-goals.md`, the coverage ledger, and `git log`.
+> - **The test is EXISTS vs ASSUMES.** You are oriented when you can say what
+>   already **EXISTS** in the code and what the verbatim **ASSUMES** about it.
+>   The verbatim was written against the author's mental model, which drifts;
+>   the drift is where the real goals live. A verbatim whose assumptions all
+>   hold yields no new goals — and you cannot know that without having read the
+>   project.
+> - **Extraction against an unread project is FABRICATION.** Without the project
+>   in hand, an "extracted goal" is a plausible invention, not a finding.
+>   Never invent the current reality you were asked to compare the verbatim
+>   against.
+> - **Re-read on every resume and after every compaction.** Orientation decays
+>   exactly like meaning does. A remembered project is as lossy as a remembered
+>   verbatim, and both must be re-read at the boundary.
+> - **Cite project evidence inside every extracted goal.** `file:line` or a
+>   commit hash for the claim that grounds the goal — so the next reader can
+>   check the goal against the code instead of trusting it.
+> - **Extraction subagents inherit the rule.** Hand the extractor the archive
+>   AND the project facts it needs; the exception that lets an extractor read
+>   the verbatim in full does NOT let it extract from an unread project.
+> 
+> ## Reading rights
+> 
+> | Who | Reads the verbatim? | Gets instead |
+> |---|---|---|
+> | main agent | **always** on compaction/resume/goal-completion — the FULL raw archive (ALL verbatims, end to end, not only the last); on demand otherwise | the verbatim archive itself (user rule 2026-09-24, eighth) |
+> | subagents | only the excerpt the main agent pastes (never the whole doc) | self-contained task + interfaces + the quoted chunk |
+> | next-goal extractor (exception) | the FULL raw archive + index — the next goal may live in an OLDER verbatim while the last one says only "continue" | full archive path + index + goals index + reality facts |
+> | Nowledge Mem | the coverage ledger + extracted decision summaries | pointers to `docs/verbatim.md` |
+> 
+> Copying a chunk into a subagent prompt is fine — reference `docs/verbatim.md`
+> by path, quote the exact segment, and say what to do with it. Never tell a
+> subagent "go read the verbatim" wholesale — EXCEPT the next-goal extractor,
+> which must be handed the complete raw archive + index (user rule 2026-09-24,
+> eighth).
+> 
+> ## Anti-patterns (do NOT)
+> 
+> - ❌ Paraphrasing or summarizing the user's raw text before storing it.
+> - ❌ Rolling the archive "latest-only" or overwriting older verbatims — every
+>   verbatim is stored whole and indexed on arrival; the archive is cumulative
+>   (user rule 2026-09-24, eighth).
+> - ❌ Reading only the LAST verbatim or only a brief/summary when making sure
+>   about goals — read ALL raw verbatims until now, end to end; the last one
+>   may be only "continue" (user rule 2026-09-24, eighth).
+> - ❌ Extracting goals from the verbatim while the PROJECT has not been read —
+>   the other half of "make sure about goals": memory is not the project, so
+>   read the structure, entry points, state files, and `git log` first, until
+>   you can say what EXISTS vs what the verbatim ASSUMES; extracting against an
+>   unread project is fabrication, and every goal cites its project evidence
+>   (user rule 2026-09-21).
+> - ❌ Substituting derived artifacts (mission plan, goals-index entry,
+>   coverage ruling, report) for the raw verbatims — they are ingestions,
+>   partial by construction; the verbatims are the user's mind and are not
+>   ingested into the derived docs (user rule 2026-09-24, eighth).
+> - ❌ Trimming parts you "don't understand yet" — that is where the goal hides.
+> - ❌ Resuming after compaction from memory instead of re-reading the verbatim.
+> - ❌ Letting a subagent (or the conversation's accident) define the goal.
+> - ❌ Treating your notes about the verbatim as the source of truth.
+> - ❌ Forgetting the coverage ledger — without it, each round restarts at zero.
+> - ❌ Stopping when the current goal's criteria are met — the verbatim already
+>   contains the next goal; check mark the finished goal and extract the next
+>   into the index file, then continue (user rules 2026-09-20 + 2026-09-21).
+>   Completion is a check-mark boundary, like a compaction.
+> - ❌ Goal-swapping the plugin per goal (setting each dynamic verbatim goal
+>   into the goal system) — the plugin holds ONE static infinite goal, put once
+>   (and re-asserted at boundaries); dynamic goals live in
+>   `docs/verbatim-goals.md`, written down, check marked, next one appended
+>   (user rule 2026-09-21).
+> - ❌ Starting work without the startup gate — the first action is to check the
+>   goal plugin and put the infinite static goal; and the stop condition is
+>   never read off that goal, it is checked in the skill docs logic + the index
+>   file (user rule 2026-09-21).
+> - ❌ Writing a non-goal ("just continue the cycle") into the index file —
+>   entries must be dynamic, re-derived from verbatim + last-round facts, and
+>   the cycle's end is only real after the double check: verbatim says vs
+>   verified reality, working end to end, AND three consecutive empty
+>   extractions (user rules 2026-09-20 + 2026-09-21).
+> - ❌ Declaring the whole vision done when only milestones are — the details
+>   the user wrote surface progressively and must be extracted in full and
+>   implemented in code before the cycle can end.
+> - ❌ Treating a mission as a static one-shot task without plan and
+>   comparison — every mission gets a mission plan, and planned-vs-done-vs-how
+>   is compared against the mission and the goal at every boundary (user rule
+>   2026-09-23).
+> - ❌ Delivering the management report to the user OUTSIDE the two gates (3×
+>   failed extraction; unspoken/ambiguous blocker), or continuing past it
+>   without the user's decision — the report ends with "your move" and WAITS;
+>   the chain continues for ever only through the user's next verbatim (user
+>   rule 2026-09-24).
+> - ❌ Making the delivered report long — one line per goal, done = a check
+>   mark, blockers 1–2 sentences; the full audit record stays in the index
+>   file and git history, never in the delivered report (user rule 2026-09-24).
+> 
+> Base directory for this skill: /home/me/.agents/skills/verbatim-goal-anchoring
+> Relative paths in this skill (e.g., scripts/, references/) are relative to this base directory.
+> 
+> conitnue
+
+### Session: Telegram data storage and engine design
+- opencode session id: `ses_ee510c456ffefUeSOBHFdYjLDe`
+- agent: `goal` · created: 2026-10-08 09:54:08 UTC
+
+`07:45:24 UTC`
+> [automatic recovery] Your previous turn failed before producing output (status 400). This is attempt 2 of 5. You are now running on fallback model auto/coding:reliable. Do not apologise and do not restart the task. Re-read your last state and carry on. all sub agents will die in this case and might need to wither rescue and resume or cancel and recreation. also the same thing can happen to the sub agents meaning they might think thier sub agents are working but its a false positive most of the times but its worth validating since they might be resumable. first. due to contius up stream failue we are in a hurry and i need you to get back and do the work using netsed subagents in paraelel and just dont care about any external faliures
+
+`07:45:47 UTC`
+> one sentance
+
+`07:46:43 UTC`
+> investigate
+
+`07:47:45 UTC`
+> one sentance
+
+`07:48:34 UTC`
+> ok these are chors can you act on your owne as a dev profesional
+
+`07:51:15 UTC`
+> one sentance
+
+`07:52:26 UTC`
+> i need all works of any agent in this project gets maanged by you and you decide the progress and commit and push all of them to a state i can say work is clear
+
+### Session: New session - 2026-10-15T17:08:52.754Z
+- opencode session id: `ses_ebf763c6dffeGyAX1FgzW56Nix`
+- agent: `goal` · created: 2026-10-15 17:08:52 UTC
+- NOTE: 2 fork copy(ies) with identical content skipped — see coverage ledger (`ses_ebc3e74eaffeZcsVpfHPxMl4Sa`, `ses_eb6f51200ffesAavLkfpcOM3ZB`)
+
+`08:46:57 UTC`
+> ping
+
+### Session: Installing brain-skill for Linux user
+- opencode session id: `ses_eb6cf2cc0ffemImaBmAU2ZZDLF`
+- agent: `goal` · created: 2026-10-17 09:28:19 UTC
+
+`09:28:55 UTC`
+> i noticed the brain skills is not installed and porballbly other skills i need you to install them use my gh command and find brain-skill and install it for this user of linux
+
+`09:30:06 UTC`
+> one sentance
+
 
 - `2026-10-17-consumption-surface-testing-speed` — **2026-10-17** — the consumption surface is the unsolved part, and testing speed as the next friction. 8 notes. Names the framing: *"we failed to predict what is the telegram side of any app and we might mised a lot more"*, orders real industry-grade research, then repeats it against the new findings, then asks whether another round is warranted, and names the test-speed problem: *"tests taking much time doing repeated things is not tests that lets progress advancees"*. Ends *"ok store in brain and lets get on fixing"*. Derived: `docs/decisions/consumption-surface-unsolved.md`, `docs/decisions/telegram-side-gap-analysis.md`, `docs/standards/testing-standards.md`.
 - `2026-10-17-testing-discipline-not-test-speed` — **2026-10-17** — **testing DISCIPLINE, not test speed.** The operator corrects a wrong turn: *"what you are aoming is solving some obvious problems in tests but the actual reason is far behind and its not knwoing how to make tests for apps in gneral"*. Speed was the symptom; the gap is not knowing how to test an app of this class at all. Ends *"solving the slinet porblem and then if needed wrte the full tests again or fix the curent ones"*. Evidence for the correction: attempting the obvious speed fix (migrate-once + transaction isolation) broke 126 of 557 tests in tests/Ingest, because after-commit event dispatch is load-bearing in this codebase.
