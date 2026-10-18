@@ -35,7 +35,7 @@ final class FilesystemCache implements CacheInterface
     public function __construct(string $directory, ?Filesystem $filesystem = null)
     {
         $this->directory = rtrim($directory, '/');
-        $this->filesystem = $filesystem ?? new Filesystem();
+        $this->filesystem = $filesystem ?? new Filesystem;
 
         if (! $this->filesystem->isDirectory($this->directory)) {
             $this->filesystem->makeDirectory($this->directory, 0755, true);
@@ -201,7 +201,7 @@ final class FilesystemCache implements CacheInterface
 
     private function pathFor(string $key): string
     {
-        return $this->directory . '/' . $key . self::EXTENSION;
+        return $this->directory.'/'.$key.self::EXTENSION;
     }
 
     private function assertKey(string $key): void
@@ -227,12 +227,29 @@ final class FilesystemCache implements CacheInterface
         }
 
         if (is_int($ttl)) {
-            return $ttl > 0 ? $ttl : 0;
+            // A TTL of 0 or less is a deadline at or BEFORE now, i.e. already
+            // expired — NOT "no expiry".
+            //
+            // The previous version returned `0` for both, and `0` is this file
+            // format's sentinel for "expires == never". So the two meanings collided
+            // and `set($k, $v, 0)` stored a PERMANENT entry instead of an
+            // immediately-expired one, while `InMemoryCache` (which stores the
+            // deadline directly and compares `<= time()`) evicted it correctly.
+            //
+            // That is the L5 divergence `tests/Handler/CacheDifferentialTest.php`
+            // found: the same TTL, on the same value, at the same instant, was a miss
+            // in one shipped cache and a hit in the other — and `null` already means
+            // "no expiry", which is exactly why `0` cannot also mean it.
+            //
+            // Returning -1 (rather than 0) is enough: the reader tests
+            // `$expires !== 0 && $expires < time()`, and `now - 1 < now` is true, so
+            // the entry reads as expired on the very next call.
+            return $ttl > 0 ? $ttl : -1;
         }
 
-        $now = new DateTimeImmutable();
+        $now = new DateTimeImmutable;
         $seconds = $now->add($ttl)->getTimestamp() - $now->getTimestamp();
 
-        return $seconds > 0 ? $seconds : 0;
+        return $seconds > 0 ? $seconds : -1;
     }
 }
