@@ -9214,7 +9214,7 @@ minutes and is CI's job.
 
 ---
 
-## [ ] 46.82 — THE MIRROR IS WEDGED. THE BASELINE WINDOW IS OFF BY SIX, AND GITHUB HAS HAD NO RUN SINCE 2026-10-15.
+## [x] 46.82 — THE MIRROR IS WEDGED. THE BASELINE WINDOW IS OFF BY SIX, AND GITHUB HAS HAD NO RUN SINCE 2026-10-15.
 
 ### WHY THIS, AND NOT THE OTHER THREE CANDIDATES
 
@@ -9369,3 +9369,221 @@ timeout -k 5 300 php bin/scan-credentials.php                         # exit 0
 
 **Never** `composer verify`, never bare `vendor/bin/phpunit` — per `AGENTS.md` that stalls
 15+ minutes and is CI's job, and CI is currently the thing being repaired.
+
+### ✅ CHECK-OFF — every step done, evidence pasted, against a pinned commit
+
+Measured on `HEAD = 25e62b73`, working tree clean, both commits pushed to `origin`.
+
+**Step 1 — red first.** `bin/verify-publish-baseline.sh` was written to build three
+fixtures from the LIVE public branch and assert three outcomes, and it was run
+against the shipped `-50` window first:
+
+```
+$ bash /tmp/repro-baseline.sh 400
+candidate #50  no match
+RESOLVED at candidate #56
+  baseline sha    : fb114972c0c3137795f51f118f2ecd5e55d1e344
+  distance from HEAD: 55 commits
+```
+
+**Step 2 — the fix.** `bin/resolve-publish-baseline.sh` takes the sha the public tip
+*declares* as a candidate and accepts it only when the gate's own blob comparison
+passes against it; the search stays as the fallback at 200; the FATAL, the HEAD
+fallback and the content comparison are untouched. `.gitlab-ci.yml` now calls the
+script instead of carrying the logic inline.
+
+**Step 3 — green, and the failure case.**
+
+```
+$ bash bin/verify-publish-baseline.sh --search=80
+CASE GREEN   declared fb114972  source: declared          exit 0
+CASE FORGED  declared: none      source: search(56)        exit 0
+CASE TAMPER  declared fb114972   REJECTED, does not match  exit 1
+PASS — the gate resolves the live branch AND still refuses a moved copy.
+```
+
+TAMPER keeps the original publish message **and its original private sha** on
+purpose, so the gate is handed the exact baseline it would have accepted a moment
+ago and must reject it on content. A case that only failed for want of a declared
+sha would have proved nothing about the comparison.
+
+**Step 4 — the job's own block, run verbatim, before → after.**
+
+```
+ content drift  : 168 published paths the private repository does not produce
+ FATAL — the PUBLIC branch has moved … exit 1
+
+ compared against: fb114972 (docs(ingest): correct a comment…, found by declared)
+ content drift  : 0 published paths the private repository does not produce
+ to be stripped : 1 paths the manifest does not publish
+ mode drift     : 6 paths the exporter does not carry the executable bit to
+ GATE PASSES: drift file empty — publish-public would proceed to build the commit
+```
+
+**Steps 5–6 — recorded, pushed, and gated on the MIRROR FIRST.**
+
+```
+$ GITLAB_HOST=gitlab.pubg-sell.ir glab ci status
+(success) • 01m 31s	publish		publish-public
+https://gitlab.pubg-sell.ir/…/-/pipelines/2351
+SHA: 25e62b7384cd48890adb9a4ceef2a47b3de562fc
+Pipeline state: success
+
+$ git fetch public main
+   421482c8..a3b36be2  main -> public/main
+$ git log -1 --format=%s public/main
+chore(public): publish … from the private repository (25e62b73… on main)
+```
+
+`public/main` advanced as a **fast-forward** to a publish of our commit, and
+GitHub Actions woke up for the first time since 2026-10-15:
+
+```
+completed	success	…	security	main	push	39131149164	54s
+completed	success	…	db-tracks	main	push	39131149201	2m56s
+completed	success	…	fidelity-audit	main	push	39131149183	2m32s
+in_progress	…	verify-php	main	push	39131149213	3m3s
+```
+
+Three gates green at the time of writing; the full suite still running.
+
+**Local gates, before the push:** `tests/Config` OK (76 tests, 1653 assertions),
+`php bin/scan-credentials.php` exit 0 (5894 files, 989 commits, object set
+COMPLETE), `php bin/standalone-smoke.php` exit 0, `vendor/bin/phpstan analyse
+--level=5` `[OK] No errors`. The two new scripts are private — `check-public-surface
+--list` does not carry them and the count is unchanged at 5197.
+
+**RULING — why this one and not the other three.** Lane 4 (archive purity) is
+probably the more intellectually interesting finding of the session and it is
+carried forward as 46.83. It lost on **immediacy and reach**, not on merit: it
+concerns two lost entries out of 2894, while this gate sat between the project and
+*every* verification it has, for three days, and reported nothing anywhere a human
+reads. The doctrine ranks by blast radius × likelihood × cheapness and takes the
+worst. This was the worst.
+
+---
+
+## [ ] 46.83 — THE FIXED POINT HAS ALREADY LOST TWO OF THE OPERATOR'S OWN GOAL TEXTS, AND IT CANNOT BE REPAIRED FROM THIS HOST.
+
+### THE EXTRACTION (round 1, continuing 46.81's, this session's own measurements)
+
+Lane 4 of 46.81's extraction, taken up directly because it is now the worst
+remaining candidate. Its claims were **re-measured rather than inherited**, and one
+of them did not survive.
+
+### ⛔ CLAIM 1, CONFIRMED AND SHARPENED: TWO OPERATOR GOAL TEXTS ARE NOT IN THE ARCHIVE
+
+```
+$ grep -c "faithful COPY of the database" .brain/verbatim/2026-10-07-notes.md   # 0
+$ grep -c "Execute the 2026-10-10 verbatim in its stated order" \
+      .brain/verbatim/2026-10-10-notes.md                                        # 0
+$ grep -c "faithful COPY …|Execute the 2026-10-10 verbatim …" .brain/verbatim.md # 0
+```
+
+They are in exactly one place, and it is a place built for *review*:
+
+```
+$ grep -n "faithful COPY" .brain/verbatim/.agent-text-review.md
+780:- `2026-10-07 07:15:54 UTC` … — goal-plugin-event:pre-lane-rules-scope —
+    `⚠️ Replacing active goal: "Make the teleframe mirror a faithful COPY of the
+     database Telegram itself designed `
+```
+
+**They are the operator setting the goal, in his own words.** The machine that is
+supposed to hold his intent classified his intent as control-plane and dropped it —
+twice, on two different days, each time a goal-plugin event.
+
+### ⛔ AND THE RECOVERY IS TRUNCATED, SO THE TEXT IS UNRECOVERABLE HERE
+
+Every row of `.agent-text-review.md` stores ~95 characters and closes with a bare
+space before the backtick. The two texts are cut mid-word — `…itself designed ` and
+`…prove the code is logicall`. The full text is not in the repo.
+
+And the source cannot be re-read:
+
+```
+$ python3 -c "sqlite3.connect('file:/home/me/.local/share/opencode/opencode.db?mode=ro',uri=True)"
+/home/me/.local/share/opencode/opencode.db FAIL OperationalError unable to open database file
+/home/codeh/.local/share/opencode/opencode.db OK
+```
+
+`/home/me` is another user's home and is **permission-denied to the user this work
+now runs as**. The archive's source of record is unreadable from this machine. So
+**this loss is permanent and must be recorded as permanent**, not scheduled for a
+later pass that can never run.
+
+### ⛔ CLAIM 2, CONFIRMED: THE EXTRACTOR FAILS HERE WITH A MESSAGE THAT HIDES WHY
+
+`bin/build-verbatim-teleframe.py:49-50` default `DB` and `ROOT` to `/home/me/…`, so
+on this host it exits `sqlite3.OperationalError: unable to open database file` —
+a string that reads like a missing file and sends the next reader hunting for a typo
+instead of at a permissions wall. Commit `a59a9813` named this a known defect and
+deliberately left it unpapered. Its own docstring advertises a regen check
+(`VERBATIM_OUT=… && diff -r …`) that **cannot be executed here at all**.
+
+### ⛔ CLAIM 3, **REFUTED BY MEASUREMENT** — AND THAT MATTERS MORE THAN THE CLAIM
+
+The extraction reported *"1327 agent-authored briefs filed as operator speech"* and
+implied a repair driven by the classifier's fingerprints. That repair would have been
+**destructive**, and the measurement says so.
+
+`LANE_SIGNATURES` contains `read-only`, `do not commit`, `do not edit`, `exclusive`,
+`repo at `, `timeout -k 5`, `write one file`. As bare substrings against the
+archive's 2550 stored entries they hit **399**, including text that is unambiguously
+the operator's:
+
+```
+2026-09-13 `10:09:54 UTC`  matched=['repo at ']
+        why my repo at branch chore package is still like a laravle instaltion ??
+2026-09-23 `06:32:01 UTC`  matched=['read-only']
+        ok so commit push what we have for now
+```
+
+So before trusting that, the SHIPPED rule was executed against every stored entry —
+the real constants and the real `exclusion_reason`, exec'd out of the script rather
+than retyped:
+
+```
+scanned 2550 committed entries across every day file
+the SHIPPED rule would DROP 0 of them on the next extraction
+```
+
+**Zero.** `PASTED_DOC_MARKERS` is tested before the signature set, and every one of
+the 20 signature-hitting entries in scope is a pasted skill document the operator
+pasted — which is what that guard is for. **The rule does not eat his words**, and a
+repair built on the fingerprint list would have deleted them. Recorded here so the
+next round does not build it.
+
+### MISSION PLAN — MAKE THE LOSS IMPOSSIBLE TO REPEAT AND IMPOSSIBLE TO MISTAKE FOR COMPLETENESS
+
+The archive **cannot be repaired from this host** (the DB is unreadable), so the
+mission is not repair. It is: stop the bleeding, and make the record say what it is.
+
+- [ ] **1. The extractor must fail with a NAMED reason.** Distinguish *file absent*
+      from *permission denied* from *not a database*, and say which path and which
+      uid. `unable to open database file` is not a diagnosis.
+- [ ] **2. The docstring must stop advertising a gate that cannot fire here.** Mark
+      the regen check's precondition (readable source DB) and name this host as not
+      meeting it, so no future agent reports a check it never ran.
+- [ ] **3. The review file must stop truncating the operator's words.** It is the
+      last place two of his goal texts survive; store dropped parts in full, or at
+      minimum without a mid-word cut, and say so in its header.
+- [ ] **4. The two lost entries must be recorded as lost**, with the recoverable
+      prefix, the date, the session id, and the reason recovery is impossible — in
+      the coverage ledger and here — so no later reader counts the archive as
+      complete. **No re-extraction is promised.**
+- [ ] **5. A gate that measures the archive's purity, so "how much agent text is in
+      here" is a number someone re-measures rather than a paragraph someone repeats.**
+      It must use the shipped rule (`exclusion_reason`), not a retyped copy, or it is
+      a second rule that drifts.
+- [ ] **6. Do NOT run a "purity repair".** Refuted above, and the DB is unreadable
+      besides. A gate that reports is safe; a sweep that deletes the operator's prose
+      is not.
+
+### VERIFY
+
+```bash
+timeout -k 5 60  php bin/build-verbatim-teleframe.py 2>&1 | head -5   # a NAMED reason, not sqlite's
+timeout -k 5 300 bash bin/verify-verbatim-archive.sh                   # counts, from the shipped rule
+timeout -k 5 120 vendor/bin/phpunit tests/Config --colors=never        # OK (76)
+```
