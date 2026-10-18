@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Store\Backup;
 
+use Illuminate\Database\QueryException;
 use InvalidArgumentException;
 use MeRezaRezaei\Teleframe\Notify\NoShowWatchdog;
 use MeRezaRezaei\Teleframe\Store\ObjectManifest;
@@ -138,19 +139,36 @@ final class DatabaseBackupService
         // the real row lands.
         $startedAt = ($this->now ?? static fn (): int => time())();
         $claimName = $target->database.'-claim-'.gmdate('Y-m-d-His', $startedAt);
-        $this->runs->upsertRun([
-            'account_id' => $this->accountId,
-            'bucket' => $this->bucket(),
-            'driver' => $target->driver,
-            'database' => $target->database,
-            'object_name' => $claimName,
-            'bytes' => 0,
-            'chunks' => 0,
-            'sha256' => '',
-            'mode' => ObjectManifest::MODE_SEALED,
-            'status' => 'running',
-            'heartbeat_at_unix' => $startedAt,
-        ]);
+
+        try {
+            $this->runs->upsertRun([
+                'account_id' => $this->accountId,
+                'bucket' => $this->bucket(),
+                'driver' => $target->driver,
+                'database' => $target->database,
+                'object_name' => $claimName,
+                'bytes' => 0,
+                'chunks' => 0,
+                'sha256' => '',
+                'mode' => ObjectManifest::MODE_SEALED,
+                'status' => 'running',
+                'heartbeat_at_unix' => $startedAt,
+            ]);
+        } catch (QueryException $e) {
+            // A RAW DRIVER ERROR IS NOT A HOST-FACING REFUSAL. An unconfigured or
+            // mistyped account is an ordinary operator mistake, and `SQLSTATE[23000]
+            // … FOREIGN KEY constraint failed` is not a sentence anyone can act on.
+            // The dumper resolver already refuses by name for exactly this reason
+            // ("no database driver configured — set …"); the claim refuses the same
+            // way, and the original stays attached as the previous exception so the
+            // driver detail is not lost, only demoted.
+            throw new BackupException(sprintf(
+                'cannot run a backup for account %d: the run ledger has no such account. '
+                .'Register the account (or point the backup at one that exists) before running a backup — '
+                .'nothing was dumped and nothing was uploaded.',
+                $this->accountId,
+            ), 0, $e);
+        }
 
         try {
             // 2. dump → seekable spool file (design §3: tempfile, never a pipe).

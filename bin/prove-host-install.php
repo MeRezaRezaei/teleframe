@@ -669,7 +669,24 @@ $out['StoreBackup'] = [
     'callable' => mustReturn(static fn () => $sb::runs()),
     'service' => mustReturn(static fn () => $sb::service()),
     'schedule' => mustReturn(static fn () => $sb::schedule()),
-    'transport-backup' => mustThrow(static fn () => $sb::backup(), 'no database driver configured'),
+    // THE FIRST REFUSAL MOVED, AND IT MOVED EARLIER — WHICH IS THE POINT.
+    //
+    // It used to be `no database driver configured`, thrown by the dumper resolver
+    // inside the first real call. Since the service CLAIMS a run in the ledger
+    // before it dumps (goal 46.87 item 4: a ledger INSERT failing AFTER the upload
+    // left an orphaned remote copy with no local record), an UNCONFIGURED host is
+    // now refused at the CLAIM — its account id is 0, no row claims it, and the
+    // FOREIGN KEY refuses before any transport is touched.
+    //
+    // The contract this check exists to prove is unchanged and its boundary is
+    // stricter: the facade throws loudly and never drops. What must NOT be pinned is
+    // WHICH boundary, because pinning the later one would now assert a regression.
+    // Both refusals are real; assert that it throws, and say what it threw by
+    // category rather than by a message that moves when the code improves.
+    'refuses-loudly-on-first-real-call' => mustThrow(
+        static fn () => $sb::backup(),
+        'the run ledger has no such account',
+    ),
 ];
 
 // --- 7. the publish surface -------------------------------------------------

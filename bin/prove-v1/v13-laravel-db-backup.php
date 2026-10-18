@@ -81,6 +81,7 @@ use MeRezaRezaei\Teleframe\Laravel\StoreBackupServiceProvider;
 use MeRezaRezaei\Teleframe\Store\Backup\BackupException;
 use MeRezaRezaei\Teleframe\Store\Backup\BackupRunReport;
 use MeRezaRezaei\Teleframe\Store\Backup\BackupSupport;
+use MeRezaRezaei\Teleframe\Store\Backup\DatabaseBackupService;
 use MeRezaRezaei\Teleframe\Store\Backup\DatabaseDumper;
 use MeRezaRezaei\Teleframe\Store\Backup\DatabaseTarget;
 use MeRezaRezaei\Teleframe\Store\Backup\DumpResult;
@@ -701,7 +702,7 @@ return [
                 return $bound
                     && DB::table('telegram_accounts')->where('user_id', $v13AccountId)->exists();
             },
-            'the run ledger\'s account_id is a real FOREIGN KEY onto the host\'s own telegram_accounts table (ON DELETE CASCADE), and this probe registered the backup account there — a host that points the backup at an unregistered account fails the ledger insert AFTER the dump has already been uploaded to the channel',
+            'the run ledger\'s account_id is a real FOREIGN KEY onto the host\'s own telegram_accounts table (ON DELETE CASCADE), and this probe registered the backup account there — the CLAIM is what enforces it, and the claim happens BEFORE the dump and before the channel, so an unregistered account is refused with nothing uploaded',
         ),
 
         // ── 1. THE HOST'S OWN DATABASE, REALLY DUMPED ───────────────────
