@@ -2,7 +2,31 @@
 <phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
          bootstrap="tests/bootstrap.php"
-         colors="true">
+         colors="true"
+         failOnWarning="true"
+         failOnNotice="true"
+         failOnDeprecation="true">
+    <!--
+        failOnWarning / failOnNotice / failOnDeprecation (2026-10-17)
+
+        A GATE THAT FAILS OPEN IS WORSE THAN NO GATE. Proven here, not argued:
+
+        with `EntityParser.php:193`'s bound mutated from `$i + 1 < $len` to
+        `$i + 1 <= $len`, production code reads `$chars[$i + 2]` one past the end
+        and PHP emits "Undefined array key 2". PHPUnit reported it as a WARNING
+        and **exited 0** — the out-of-bounds read was invisible to every gate,
+        and Infection scored the mutant ESCAPED.
+
+        A warning that says "production code just read past the end of an array"
+        is precisely the signal mutation testing exists to catch, and the
+        default configuration discarded it.
+
+        Cost of turning it on, measured before the change rather than assumed:
+        tests/Core, tests/Message, tests/Handler and tests/Bus emit **zero**
+        warnings, so this is a live gate and not a load-bearing exemption. The
+        full-suite sweep is CI's to make; if an area surfaces a pre-existing
+        warning the fix belongs to that area, not to relaxing this back.
+    -->
     <testsuites>
         <testsuite name="Core">
             <directory>tests/Core</directory>
