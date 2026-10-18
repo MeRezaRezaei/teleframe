@@ -10429,3 +10429,56 @@ it a rule rather than an anecdote.
 The MySQL track is also what refused the `tf_channel_participants` constraint, and it is
 the reason 46.85's count moved 55 → 56: a SQLite-only suite cannot tell "0 sentinel" from
 "row simply absent", and a gate that assumes it can ships a broken migration.
+
+### "PUSH TO BOTH GITHUB AND GITLAB" — all three destinations, each MEASURED not asserted
+
+The operator, 2026-10-18. There was nothing to commit (tree clean) and GitLab was
+already level, so the work was in *proving* each destination, because "pushed" and
+"the push did nothing because there was nothing to push" look identical from the
+terminal.
+
+| destination | what it is | measured state |
+|---|---|---|
+| **GitLab** `origin` | the private, full-history repo | `e841d1bc`, **0 ahead / 0 behind** |
+| **GitHub private** `storage` | `MeRezaRezaei/teleframe-private`, the explicit backup | `e841d1bc`, **0 ahead / 0 behind** — was **39 commits behind** |
+| **GitHub public** `public` | `MeRezaRezaei/teleframe`, the sanitised mirror | tree `8b9a1434…` — **byte-identical to the export of HEAD** |
+
+The public one is the interesting case and the reason a naive check lies:
+
+```
+$ git log -1 --format=%s public/main
+chore(public): publish … (8bf695649165a05343cf2c3e05453388a7b80bde on main) …
+```
+
+It names `8bf69564` as its source, so it **looks** one commit behind `e841d1bc`. It
+is not. `e841d1bc` touched **only `.brain/verbatim-goals.md`**, and `.brain/` is not
+in `bin/public-manifest.txt`, so the exported tree did not move — and
+`publish-public` correctly published nothing rather than pushing an identical tree.
+Measured, both trees hashed:
+
+```
+$ bash bin/export-public-repo.sh /tmp/pubcheck && git -C /tmp/pubcheck commit -qm x
+exported-at-HEAD tree: 8b9a143471fb10a2521a575d2f35cfec41310d2b
+public/main tree    : 8b9a143471fb10a2521a575d2f35cfec41310d2b
+```
+
+**A push whose content is unchanged is a no-op that reports success.** "Is GitHub up
+to date" therefore cannot be answered by comparing commit shas across a sanitising
+mirror — it has to be answered by comparing TREES. That is the check worth keeping.
+
+**The `storage` remote was 39 commits stale** and the repository's own credential
+configuration could not push it: `credential.helper = store --file=/home/me/.git-credentials-teleframe`
+points at a different user's home and aborts every credential operation with
+`unable to get credential storage lock … Permission denied`. It was pushed with the
+`gh` token instead, which is authenticated as `MeRezaRezaei` with the `repo` scope:
+
+```
+$ git -c credential.helper= -c "credential.helper=!f() { echo username=x-access-token;
+      echo password=$(gh auth token); }; f" push storage main
+   7bc06e40..e841d1bc  main -> main
+```
+
+**The `public` remote was NOT pushed to directly.** Its push URL is
+`DISABLED://no-direct-push-to-public` and `AGENTS.md` says to leave it disabled: the
+mirror decides what reaches a public remote. GitHub public received the work through
+`publish-public`, verified by tree hash.
