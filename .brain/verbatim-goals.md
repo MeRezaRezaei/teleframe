@@ -9859,3 +9859,166 @@ timeout -k 5 300 php bin/scan-credentials.php
 ```
 
 **Never** `composer verify`, never bare `vendor/bin/phpunit`.
+
+---
+
+## [ ] 46.85 — THE FK GATE IS GREEN OVER 34 UNCONSTRAINED RELATIONS. THE OPERATOR NAMED THOSE RELATIONS AS THE DATA-INTEGRITY REQUIREMENT.
+
+### THE EXTRACTION (round 2, lane 1 — master-goal stop condition, clause (b))
+
+Lane 1 read the whole archive (65 day files, the cumulative 8.3 MB reduced to its
+operator prose and read in full; the 9 683-line goals index; both decision docs;
+every V1 capability audit; `src/`, the workflows, `.gitlab-ci.yml`) and returned ten
+findings. None was "no other goal". **This is the worst of them and it is the
+clause-(b) one: the master goal cannot be honestly declared achieved while the
+integrity requirement the operator named first is unenforced.**
+
+### THE OPERATOR'S SPEC, QUOTED IN THE REPOSITORY'S OWN INVENTORY
+
+`docs/schema/null-fk-inventory.md:24-30`:
+> *"if we have added all telegram history whatever new update has the previous related data and **we dont need null fk**"*
+> *"it cant ingest because of fk instead of null fk"*
+> *"whatever comes to the system cant be a **surprise of relational data** but we have all of them in advance"*
+
+And `.brain/verbatim/2026-10-04-notes.md:198`:
+> *"hey a lot of forign keys are missing from phpmyadmin i can see them forign keys are the only way we can make sure about data integrity you must make me a plan for filling my migrations with full forign keys structure mirror of telegram"*
+
+### ⛔ THE GATE IS GREEN. MEASURED BY ME, JUST NOW, ON THE CLEAN TREE
+
+```
+$ vendor/bin/phpunit tests/Schema/Mirror/EveryFkableRelationHasAConstraintTest.php
+OK (4 tests, 26 assertions)      75.6s
+```
+
+Green over 34 relations that carry **no constraint at all**.
+
+### ⛔ AND THE DOCUMENT THAT MEASURED THEM HAS SAT AS A DOCUMENT FOR 13 DAYS
+
+`docs/schema/null-fk-inventory.md`, 656 lines, its own header:
+
+> *"This is a **measurement and verdict** document. It fixes nothing. … **Artifact:**
+> this file, and nothing else."*
+> *"every occurrence is a lead, and every lead gets a location and a verdict"*
+
+The verdicts are recorded. Nothing executed them. Line 98:
+
+| | Count | what |
+|---|---|---|
+| **DEFECT** | **42** | 34 class-B sentinels (§2.4) + 8 unrecorded soft links (§3.3 rows 7-14) |
+| **BACKLOG** | **8** | 6 `tf_dialog_filters` 3780 refusals + `tl_user_bindings.user_id` / `.account_id` |
+
+### ⛔ THE 34, BY INTENDED PARENT — `docs/schema/null-fk-inventory.md:291-299`
+
+| Intended parent | Count | where |
+|---|---|---|
+| `tf_users` | **11** | `tf_admin_log_events_action.user_id`, `tf_business_chat_links_entities.user_id`, `tf_dialog_filters_{exclude,include,pinned}_peers.user_id`, `tf_dialog_filters_title_entities.user_id`, `tf_messages_entities.user_id`, `tf_messages_media.user_id`, `tf_messages_reply_markup_rows_buttons.user_id`, `tf_messages_service_action.user_id`, `tf_stars_transactions_extended_media.user_id` |
+| `tf_channels` | **8** | `tf_chats_migrated_to.channel_id`, `tf_dialog_filters_{exclude,include,pinned}_peers.channel_id`, `tf_messages_media.channel_id`, `tf_messages_replies.channel_id`, `tf_messages_service_action.channel_id`, `tf_stars_transactions_extended_media.channel_id` |
+| `tf_documents` | **5** | `tf_business_chat_links_entities.document_id`, `tf_channels_emoji_status.document_id`, `tf_dialog_filters_title_entities.document_id`, `tf_messages_entities.document_id`, `tf_users_emoji_status.document_id` |
+| `tf_photos` | **4** | `tf_channels_photo.photo_id`, `tf_chats_photo.photo_id`, `tf_folders_photo.photo_id`, `tf_users_photo.photo_id` |
+| `tf_chats` | **4** | `tf_dialog_filters_{exclude,include,pinned}_peers.chat_id`, `tf_messages_service_action.chat_id` |
+| `tf_todo_items` | **2** | `tf_messages_reply_to.todo_item_id`, `tf_messages_service_reply_to.todo_item_id` |
+| **TOTAL** | **34** | **`0 of 34 carry a constraint`** |
+
+Plus the **8 unrecorded soft links**, §3.3 rows 7-14 — each child's **own primary
+key is exactly the parent key**, column types identical, mechanically FK-able today,
+in **no** `REFUSED` list: `tf_dialogs_draft`, `tf_dialogs_folder`, `tf_dialogs_folder_id`,
+`tf_dialogs_notify_settings`, `tf_dialogs_pts`, `tf_dialogs_ttl_period`,
+`tf_message_actions_users`, `tf_message_medias_ttl_seconds`.
+
+### ⛔ AND THE ENUMERATOR THAT MAKES THE GATE BLIND SAYS SO IN ITS OWN DOCBLOCK
+
+`src/Schema/Mirror/MirrorRelationPlan.php:28-38`:
+> *"`bin/generate-relation-graph.php`'s `relationFor()` returns ONE relation per table
+> and takes the FIRST foreign key it finds — which, after Phase 0, is the tenant FK
+> to `telegram_accounts` on all 265 of them, so the `soft` branch is dead code on
+> this tree and **217 tables' real intra-mirror edges are never examined**."*
+
+Measured on this tree, in that same docblock: `MIRROR nonTenantFK=48 tenantOnlyFK=217 noFK=1`.
+
+**So the green is not a pass.** It is a gate looking through a keyhole.
+
+### THE RULING — one enumerator change before one migration
+
+Ranking is not close. Blast is **maximal** (every ingested message, entity, filter
+and dialog row; 11 of the 34 point at `tf_users`). Likelihood is **certain** — a
+committed document and a committed docblock, both measured. Cheapness is the
+decider: **the first step is one function's signature, not a migration.**
+
+Writing the 34 constraints first would be the wrong order. Until the gate
+enumerates them, adding them proves nothing — the gate would stay green whether or
+not they exist, which is exactly how 34 relations went missing behind a green.
+**Make it red, with the 34 named as its message, then fix what it names.**
+
+### MISSION PLAN
+
+- [ ] **1. RED FIRST, BY CONSTRUCTION.** Extend the relation enumeration to emit one
+      relation per **(child table, column)** rather than one per table, and point
+      `EveryFkableRelationHasAConstraintTest` at it. The gate must go RED naming
+      the 34 sites. A gate that cannot fire is not a gate, and this one has been
+      firing at nothing for 13 days.
+- [ ] **2. Prove the red is the right red.** Every one of the 34 must appear, and
+      **nothing else may** — a red that lists 60 sites means the enumerator is
+      wrong, not the schema.
+- [ ] **3. Add the constraints**, one hand-authored migration (the curated dial is
+      hand-authored by design — `regen-gates.yml`, and `src/Laravel/Migrations/`
+      carries no `@generated` marker). Every one is `(account_id, <column>)` →
+      `(account_id, <id>)`, tenant-scoped, cascade, and must be added to the owning
+      migration's `REFUSED` **only** where MySQL genuinely refuses.
+- [ ] **4. The 8 backlog refusals.** `tf_dialog_filters.id` is `int` and its children's
+      is `bigint`; MySQL 8.4.11 raises **ERROR 3780**. A named
+      `001100_widen_tf_dialog_filters_id_to_bigint` targets exactly this. Decide and
+      record: widen, or refuse with the constraint named in `REFUSED`.
+- [ ] **5. GREEN.** The gate passes with the enumerator still per-column, so it is
+      not green because it stopped looking.
+- [ ] **6. Re-run what the constraints change**: `tests/Schema/Mirror` (targeted), the
+      MySQL track on 8.4 with `php:8.4` + `mysql:8.4`, and the regeneration
+      idempotence gate.
+
+### VERIFY
+
+```bash
+timeout -k 5 400 vendor/bin/phpunit tests/Schema/Mirror/EveryFkableRelationHasAConstraintTest.php  # red, then green
+timeout -k 5 400 vendor/bin/phpunit tests/Schema/Mirror --colors=never
+timeout -k 5 300 php bin/standalone-smoke.php
+timeout -k 5 300 php bin/scan-credentials.php
+```
+
+**Never** `composer verify`, never bare `vendor/bin/phpunit`. `tests/Schema` is slow
+by the AGENTS.md table — run the one file.
+
+### STEP 1 MEASURED — and it is BIGGER than the inventory's 42, which is the finding
+
+`.brain/evidence/2026-10-18-column-relation-probe.md` carries the run. The short form:
+
+```
+tables=261  roles=254  candidates=62  constrained=4  UNCONSTRAINED=58
+```
+
+Against the EXECUTED shipped DDL, through the same `enforcingConnection()` harness
+the real gate uses, with the same driver-reflected constraint predicate.
+
+**58, not 42.** The two numbers are not in conflict; they enumerate different
+populations. `null-fk-inventory.md` counts **sentinel sites** — a column carrying
+`(0,0)` where a relation was *supposed* to be, i.e. "we tried to write it and it is
+null". The probe counts **name-shaped relations** — a column named after a parent row
+with no constraint at all, sentinel or not. The ~16 extra are therefore either real
+relations the sentinel scan structurally cannot see, or columns that merely LOOK
+like references. §4 of the inventory already classified some of that second kind:
+`tf_updates_messages.message_id` is LEGITIMATE and load-bearing;
+`tf_updates_message.message_id` is a DEFECT whose stated excuse is stale.
+
+**4 candidates already carry constraints.** That is the control half: the probe is
+not a detector that reports everything unconstrained because it cannot see anything.
+
+**THE STEP-1 CONCLUSION IS NOT "ADD 58 MIGRATIONS".** It is a **triage**: each of the
+58 gets `DEFECT` (declare it), `LEGITIMATE` (name in the gate why a reference-shaped
+column is not one) or `BACKLOG` (mechanically refused — the six `tf_dialog_filters`
+ERROR 3780 rows). Only then does the gate assert it, with the LEGITIMATE list named
+**inside the gate** so silence is never mistaken for agreement. A gate that asserts
+"no column is named like a parent without a constraint" would be wrong by
+construction — `message_id` is a Telegram message id, not a mirror row id — and
+building it that way is how this gate went blind the first time.
+
+The probe is deleted, deliberately: it asserted nothing, and a passing test that
+proves nothing is the exact failure shape this goal is about. Its measured output
+lives in the evidence file so the numbers are re-checkable without re-adding it.
