@@ -511,6 +511,33 @@ return [
                     // pattern: base_path('...') entries go here.
                 ],
                 'excludes' => [],
+                // premium: read by BackupRunner::premiumFlag() off this very
+                // row, and it selects which per-document cap
+                // assertChunkSize() enforces. Declared NULL-on-purpose:
+                // premiumFlag() returns false for null and for false alike,
+                // so this default lands on the same path it took before the
+                // key was declared here.
+                'premium' => (bool) env('TELEFRAME_BACKUP_SETS_DEFAULT_PREMIUM', false),
+                // peer_type / peer_id: read by the
+                // teleclient.backup.vault-factory bind in
+                // TeleframeServiceProvider (see the telegram branch — the row
+                // teleframe.backup.sets.<setId> is fetched, these two leaves
+                // are pulled off it and handed to TelegramVault::forScope()
+                // as its peerType/peerId). The destination belongs to the SET,
+                // not to the account, which is why one process can back a free
+                // account to a broadcast channel and a premium account to a
+                // group.
+                //
+                // Both declared NULL on purpose, NOT defaulted to a value:
+                // the bind writes `$setRow['peer_type'] ?? PEER_CHANNEL` and
+                // `$setRow['peer_id'] ?? null`, so a null here lands exactly
+                // on TelegramVault's own defaults — PEER_CHANNEL, peerId
+                // null, find-or-create by title — which is the path this line
+                // took before the keys existed. Baking PEER_CHANNEL in would
+                // make that fallback unreachable and turn an unset row into a
+                // hard bind.
+                'peer_type' => null,
+                'peer_id' => null,
             ],
         ],
     ],
