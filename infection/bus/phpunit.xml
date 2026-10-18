@@ -1,0 +1,50 @@
+<?xml version="1.0"?>
+<!--
+    PLACEHOLDER - score docblock filled after measurement.
+-->
+<phpunit bootstrap="/home/codeh/Documents/projects/teleframe/vendor/autoload.php"
+         colors="false"
+         failOnWarning="true"
+         failOnNotice="true"
+         failOnDeprecation="true">
+    <testsuites>
+        <testsuite name="BusScope">
+            <file>/home/codeh/Documents/projects/teleframe/tests/App/AppReachabilityIntakeTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Bus/BusEntryIdentityIsDistinctTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Bus/BusProductionDrainTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Bus/IngestConsumerFleetSafetyTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Bus/IngestConsumerTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Bus/LaravelRedisAdapterStreamVerbsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Bus/LaravelRedisAdapterTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Bus/PassThroughWritersEmitNoOldShapeEntriesTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Bus/ProducerPublishesOnlyAfterRowCommitsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Bus/PsubscribeTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Bus/PublishFailureLeavesTheCommittedRowIntactTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Bus/RedisDoubleDifferentialTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Bus/RedisStreamSinkTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Bus/RouteTableSnapshotCostTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Bus/RouteTableTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Bus/StreamEntryCarriesCommittedKeyTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Bus/StreamSchemaTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Bus/UpdateDedupTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Console/IngestCommandTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Control/AccountLifecycleObserverTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Control/DaemonAutoRegistrationTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Control/DaemonLiveReseatTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/HotReloadLiveTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorAndBackfillAvoidTheUpdateKeyspaceTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorIngesterFactoryRoutingCacheTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorIngesterSeamTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/RoutingSettingsObserverTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/SeqLessFrameKeyedUpdateTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Laravel/Console/SuperviseCommandTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Laravel/DoctorHonestyTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Laravel/Http/Dashboard/OpsRouteTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Laravel/Models/TfAccountTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Laravel/SupervisorServiceProviderTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Laravel/Support/ZeroConfigBootTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Standalone/PlainPhpLoadTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Supervisor/OpsReadModelTest.php</file>
+        </testsuite>
+    </testsuites>
+</phpunit>

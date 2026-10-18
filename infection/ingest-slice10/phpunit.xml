@@ -1,0 +1,22 @@
+<?xml version="1.0"?>
+<!--
+    src/Teleframe/Ingest — SLICE 10 of 10, RE-SLICED BY MEASUREMENT (2026-10-18)
+
+    THE FIRST PASS WAS WRONG, and the measurement is why it is recorded here.
+
+    Per-file timings in the first pass said two files cost ~30s each; re-timing them
+    solo, one of them (`MirrorIngesterSeamTest`) actually costs **99 s** — the first
+    measurement hit a 30 s budget and was silently truncated to the timeout. A summed
+    prediction built on a truncated number is not a measurement, so slices 8/9/10 were
+    rebuilt from real solo costs.
+
+    THIS SLICE: 1 file(s), 99s measured for this file ALONE. It cannot meet the 60s target and no grouping can change that — it is recorded as an accepted over-budget slice rather than hidden.
+-->
+<phpunit bootstrap="/home/codeh/Documents/projects/teleframe/vendor/autoload.php" colors="false"
+         failOnWarning="true" failOnNotice="true" failOnDeprecation="true">
+    <testsuites>
+        <testsuite name="IngestSlice10">
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorIngesterSeamTest.php</file>
+        </testsuite>
+    </testsuites>
+</phpunit>

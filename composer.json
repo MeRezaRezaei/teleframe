@@ -101,7 +101,9 @@
         "friction:full": "@php bin/friction-gate.php --tier=full",
         "claims": "@php bin/check-claim-drift.php --path=docs",
         "invariants": "@php bin/check-identity-invariants.php",
-        "test-budget": "@php bin/check-test-wallclock-budget.php"
+        "test-budget": "@php bin/check-test-wallclock-budget.php",
+        "mutants": "sh bin/run-mutation-gate.sh 0",
+        "mutants:gate": "sh bin/run-mutation-gate.sh 80"
     },
     "archive": {
         "exclude": [
@@ -178,7 +180,8 @@
             "advisories": {
                 "block": false
             }
-        }
+        },
+        "process-timeout": 900
     },
     "minimum-stability": "stable",
     "prefer-stable": true

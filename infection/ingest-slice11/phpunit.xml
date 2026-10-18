@@ -1,0 +1,34 @@
+<?xml version="1.0"?>
+<!--
+    src/Teleframe/Ingest — SLICE 11 of 11, THE GAP THE FIRST SCOPE NEVER HAD.
+
+    The 96-file `infection/ingest/phpunit.xml` that existed before this goal covered only
+    54 of the 66 `tests/Ingest` files in the repo. Twelve were silently absent, so any
+    measurement made with that scope described 82% of the directory's own test suite —
+    and nothing in its output said so.
+
+    Found by the completeness check in 46.71 criterion 3 (union == repo), which is the
+    only reason this is a separate slice rather than an unnoticed gap. Slicing without
+    that check would have reproduced the original omission perfectly.
+
+    12 files, listed explicitly. Kept as its own slice so the omission stays visible.
+-->
+<phpunit bootstrap="/home/codeh/Documents/projects/teleframe/vendor/autoload.php" colors="false"
+         failOnWarning="true" failOnNotice="true" failOnDeprecation="true">
+    <testsuites>
+        <testsuite name="IngestSlice11">
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/EveryCataloguedTableIsReachableTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/EveryEndpointHasAFixtureTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/IngestFkEnforcementIsOnTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MessageMediaReachesTheWriterTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorDerivedKeyPlacesRowTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorFactWriterUnplaceableKeyDegradesTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorFactWriterValueNotStorableDegradesTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorNestedSourcePlacesRowTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorRedeliveryTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/NestedEdgePlacesRealValuesTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/PeerChildCarriesAuthorPeerTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/RichMessageChildPlacesRowTest.php</file>
+        </testsuite>
+    </testsuites>
+</phpunit>
