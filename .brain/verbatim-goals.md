@@ -10066,3 +10066,42 @@ refused — the six `tf_dialog_filters` ERROR 3780 rows). `docs/schema/null-fk-i
 already classifies 50 of them; the ~8 it misses are precisely the ones its sentinel
 scan could not see, because nothing ever wrote a 0 into them. Only then do the
 migrations land and the gate go green. **A red CI is correct until then.**
+
+### THE TRIAGE, AND THE FIRST SIGNAL THAT WAS NOT ONE
+
+The triage needs, per site: `DEFECT` / `LEGITIMATE` / `BACKLOG`, with a reason. The
+first automated attempt at it used the wrong signal and is recorded so it is not
+repeated:
+
+> "does the child's generated model mention this column, and does the model have any
+> `belongsTo`?"
+
+```
+sites from evidence: 58
+with a generated-model relation: 51
+without: 7
+```
+
+**51 is a false signal and the run is discarded.** A model that declares *any*
+relation passes the test for *every* one of its columns, so the question answered was
+"does this model mention this string anywhere while containing a relation somewhere"
+— not "is there a relation on this column". It needed the relation's own local/foreign
+key pair to be a measurement at all.
+
+The seven it did reject are worth keeping, because each is a real question rather
+than an artefact of the crude test, and three of them are the same `tf_updates` row
+the inventory flags separately (`tf_updates.user_id` → `tf_users`,
+`tf_updates.chat_id` → `tf_chats`, `tf_updates.channel_id` → `tf_channels` — an
+update's peer triad, which §4 row 1 classifies as a genuine structural blocker,
+`peer_type` being a discriminator):
+
+| site | question |
+| --- | --- |
+| `tf_updates.{user_id,chat_id,channel_id}` | the peer triad — structural, one FK cannot branch on `peer_type` (§4 row 1) |
+| `tf_dialogs_folder_id.folder_id` → `tf_folders` | is `tf_folders` a mirror row, or a local UI grouping? |
+| `tf_message_actions_users.message_action_id` → `tf_message_actions` | the inventory's row 13 — child's own PK **is** the parent key, mechanically FK-able |
+| `tf_channel_participants.user_id` → `tf_users` | no generated model exists for this table, so nothing declares the relation |
+
+**The correct signal** is the relation's own local/foreign key pair in the generated
+model, matched on BOTH sides. Reading it off the model text is what makes a verdict
+a measurement rather than a guess, which is the whole lesson of this goal.
