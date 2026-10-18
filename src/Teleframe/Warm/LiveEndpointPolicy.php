@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Warm;
 
-use RuntimeException;
-
 /**
  * THE LIVE ENDPOINT POLICY — what may be exercised against a REAL Telegram session.
  *
@@ -48,7 +46,6 @@ use RuntimeException;
  * radius boundary, and it is enforced in code so it cannot be widened by a
  * forgotten comment.
  */
-
 final class LiveEndpointPolicy
 {
     /**
@@ -73,25 +70,23 @@ final class LiveEndpointPolicy
      * working at the end of the run.
      */
     public const LIVE_SAFE = [
-        'users.getUsers' =>
-            'Pure read: fetches a user profile for an id we already hold. No account state.',
+        'users.getUsers' => 'Pure read: fetches a user profile for an id we already hold. No account state.',
 
-        'users.getFullUser' =>
-            'Pure read of an id we already hold. Returns a profile object; writes nothing.',
+        'users.getFullUser' => 'Pure read of an id we already hold. Returns a profile object; writes nothing.',
 
-        'help.getConfig' =>
-            'Pure read of the DC configuration. Cheap, and the canonical check that a session is live.',
+        'help.getConfig' => 'Pure read of the DC configuration. Cheap, and the canonical check that a session is live.',
 
-        'help.getNearestDc' =>
-            'Pure read. Answers which DC this session should talk to; no account state.',
+        'help.getNearestDc' => 'Pure read. Answers which DC this session should talk to; no account state.',
 
-        'auth.getPassword' =>
-            'READ of the two-step state, despite the verb. Returns whether a password is set. '
-            . 'It does not begin the flow and cannot invalidate the session.',
-
-        'account.getPassword' =>
-            'READ of the account two-step state. The write side (auth.resetPassword) is a '
-            . 'different method and is denied by the verb rule.',
+        // The two-step password READ is `account.getPassword` (allowlisted below).
+        // There is NO `auth.getPassword` in the 823-method shipped catalog, and an
+        // entry here for a name that does not exist is dead weight: it can never
+        // fire, it makes `liveSafeMethods()` overstate the live-eligible surface by
+        // one, and it survives review because it reads like a real method name.
+        // Removed 2026-10-18; the two tests that pinned it as a defect were
+        // skipped, not rewritten, so they resumed the moment it went.
+        'account.getPassword' => 'READ of the account two-step state. The write side (auth.resetPassword) is a '
+            .'different method and is denied by the verb rule.',
     ];
 
     /**
@@ -124,8 +119,8 @@ final class LiveEndpointPolicy
             if (str_starts_with($lower, $dangerous)) {
                 return sprintf(
                     'method "%s" is DENIED by verb: "%s" is in the destructive verb list '
-                    . '(DESTRUCTIVE_VERBS). The live surface is allowlist-only, so an '
-                    . 'unlisted method is refused regardless of how harmless its name reads.',
+                    .'(DESTRUCTIVE_VERBS). The live surface is allowlist-only, so an '
+                    .'unlisted method is refused regardless of how harmless its name reads.',
                     $method,
                     $dangerous,
                 );
@@ -134,9 +129,9 @@ final class LiveEndpointPolicy
 
         return sprintf(
             'method "%s" is DENIED: it is not in the live allowlist. The offline PHPUnit suite '
-            . 'already covers this code path without a session; live testing here would spend '
-            . 'account quota to re-test code that never touches the network. Add it to '
-            . 'LiveEndpointPolicy::LIVE_SAFE with a reason ONLY if it is genuinely proven safe.',
+            .'already covers this code path without a session; live testing here would spend '
+            .'account quota to re-test code that never touches the network. Add it to '
+            .'LiveEndpointPolicy::LIVE_SAFE with a reason ONLY if it is genuinely proven safe.',
             $method,
         );
     }

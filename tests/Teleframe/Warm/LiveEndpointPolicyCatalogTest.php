@@ -291,35 +291,43 @@ final class LiveEndpointPolicyCatalogTest extends TestCase
     }
 
     /**
-     * THE DEFECT'S FINGERPRINT, asserted so the skip above cannot be mistaken
-     * for "nothing is wrong".
+     * THE DEFECT IS GONE (2026-10-18) — this test now pins the FIXED state.
      *
-     * `isLiveSafe()` returns true for `auth.getPassword` (it IS an allowlist
-     * key, :88) while no such method exists in the catalog, so any caller that
-     * walks the CATALOG and asks `isLiveSafe()` — which is precisely what
-     * `tests/Live/LiveWarmFenceTest.php:150` does — can never reach it. The
-     * entry is simultaneously permitted and unreachable.
+     * This previously asserted the shape of the defect:
      *
-     * This test passes today. That is its job: it records the exact shape of the
-     * defect so that check 1's skip has a concrete fact behind it, and so a
-     * future reader can tell the difference between "allowlist entry that fires"
-     * and "allowlist entry that is merely a string".
+     *     assertTrue(isLiveSafe(self::DEAD_ENTRY),
+     *         'the dead entry is still an allowlist key, which is why it reads as coverage')
+     *
+     * That was a deliberate fingerprint, not a contract: it recorded that
+     * `auth.getPassword` was simultaneously permitted and unreachable, so that the
+     * skip above could not be mistaken for "nothing is wrong". With the entry
+     * removed, that state no longer exists, so the test that named it has nothing
+     * left to say and is rewritten rather than deleted — deleting it would lose the
+     * check that the dead name is STILL not in the catalog, which is the half of
+     * this test that remains true and worth keeping.
+     *
+     * The invariant now pinned: the name that never existed is neither a catalog
+     * method nor a live-safe key. Both directions matter — a future hand that adds
+     * `auth.getPassword` back to LIVE_SAFE would re-open the original defect, and a
+     * future hand that added it to the CATALOG would create a real method that
+     * nothing has audited for safety.
      */
     #[Test]
-    public function the_allowlist_permits_one_name_the_catalog_cannot_name(): void
+    public function the_dead_entry_is_now_absent_from_both_the_catalog_and_the_allowlist(): void
     {
-        $catalog = self::catalog();
-
-        self::assertArrayNotHasKey(self::DEAD_ENTRY, $catalog, 'the pinned entry is expected to be absent from the catalog; if this now passes in the other direction the defect is FIXED and check 1 no longer skips');
-        self::assertTrue(
+        self::assertArrayNotHasKey(
+            self::DEAD_ENTRY,
+            self::catalog(),
+            'auth.getPassword must stay out of the catalog: the real method is account.getPassword',
+        );
+        self::assertFalse(
             LiveEndpointPolicy::isLiveSafe(self::DEAD_ENTRY),
-            'the dead entry is still an allowlist key, which is why it reads as coverage',
+            'a name no catalog method can produce must not be advertised as live-eligible',
         );
-        self::assertNull(
+        self::assertNotNull(
             LiveEndpointPolicy::refusalReason(self::DEAD_ENTRY),
-            'the policy permits a name no catalog method can produce',
+            'the policy now refuses the dead name instead of permitting it',
         );
-        self::assertNotContains(self::DEAD_ENTRY, array_keys($catalog), 'and the catalog never yields it');
     }
 
     /**
