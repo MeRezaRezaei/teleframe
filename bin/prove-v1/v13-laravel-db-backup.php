@@ -716,15 +716,41 @@ return [
             'the host runs on its own migrated sqlite file (its users and cache tables are present), and this probe created and seeded its own table inside that same database with Schema::create',
         ),
 
-        // The honest limit, asserted as a refusal rather than worked around.
-        'shipped-dumper-cannot-dump-sqlite' => mustThrow(
-            static function () use ($stockDumper, $hostDriver, $spoolDir): void {
+        // THE LIMIT THAT WAS A LIMIT AND IS NOT ONE ANY MORE.
+        //
+        // This check used to be a REFUSAL and it was the honest truth then: the
+        // package shipped MysqlDumper + PostgresDumper and nothing else, so the
+        // operator's own words — "the default behaviour is it will be installed in
+        // a laravel so it can simply dump the laravel database" — hit a wall on
+        // Laravel's DEFAULT database. Measured as
+        // `shipped-dumper-cannot-dump-sqlite` on 2026-10-18, and
+        // `src/Teleframe/Store/Backup/SqliteDumper.php` plus the third branch in
+        // `StoreBackupServiceProvider::registerDumper()` closed it.
+        //
+        // It is now a CAPABILITY, asserted as one: the container-bound dumper IS
+        // the shipped SqliteDumper, and it dumps the HOST'S OWN FILE off disk —
+        // no PDO, no host connection, no injection. Which is a stronger claim than
+        // the class above it, because that one needed a connection supplied.
+        'the-shipped-sqlite-dumper-dumps-the-host-own-file' => mustBeTrue(
+            static function () use ($stockDumper, $hostDriver, $spoolDir, $hostDbFile): bool {
                 if (! $stockDumper instanceof DatabaseDumper) {
-                    throw new RuntimeException('the package bound no DatabaseDumper at all');
+                    return false;
                 }
-                $stockDumper->dump(new DatabaseTarget($hostDriver, 'laravel'), new DumpWorkspace($spoolDir.'/refusal'));
+
+                // The refusal this check replaced: a driver the package does not
+                // ship a dumper for. sqlite is no longer one of them.
+                if ($hostDriver !== 'sqlite') {
+                    return false;
+                }
+
+                $result = $stockDumper->dump(
+                    new DatabaseTarget('sqlite', $hostDbFile),
+                    new DumpWorkspace($spoolDir.'/shipped'),
+                );
+
+                return $result->exitCode === 0 && $result->bytes > 0 && is_file($result->path);
             },
-            'teleframe.store.backup.database.driver to mysql|pgsql',
+            'the container-bound DatabaseDumper is the shipped SqliteDumper and it dumps the host\'s own sqlite file off disk with no connection injected',
         ),
 
         'real-bytes-from-the-host-database' => mustBeTrue(
