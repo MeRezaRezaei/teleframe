@@ -10482,3 +10482,56 @@ $ git -c credential.helper= -c "credential.helper=!f() { echo username=x-access-
 `DISABLED://no-direct-push-to-public` and `AGENTS.md` says to leave it disabled: the
 mirror decides what reaches a public remote. GitHub public received the work through
 `publish-public`, verified by tree hash.
+
+### ⛔ 46.85 CORRECTED: OF THE SIX RELATIONS THE MODELS ASSERT, **ONE** IS LANDABLE
+
+I declared three landable from a code reading plus a SQLite suite. **Two of the
+three were wrong**, and both were refuted by the same kind of evidence — an insert of
+a value whose parent row does not exist.
+
+| site | verdict | the evidence that settled it |
+|---|---|---|
+| `tf_channel_updates.channel_id` → `tf_channels` | **LANDED** | survives SQLite, MySQL 8.4.11 and Postgres |
+| `tf_channel_participants.user_id` → `tf_users` | refused | MySQL 1452 — `TfChannelParticipantsFamilyFkOnMysqlTest` inserts `user_id = 5150` with no `tf_users` row |
+| `tf_admin_log_events.user_id` → `tf_users` | refused | `TenantAccountForeignKeyTest` inserts `user_id = 501558149` with no `tf_users` row — **a LOCAL test, not MySQL** |
+| `tf_updates.{user_id,chat_id,channel_id}` | refused | ten `tests/Ingest` errors: the columns are 0, and a FK refuses 0 |
+
+**THE LESSON IS ONE SENTENCE, AND IT IS THE POINT OF 46.85:** *absence is not a value
+the engine can check.* Whether the missing thing is a **zero** (`tf_updates`) or a
+**row that was never mirrored** (`tf_channel_participants`, `tf_admin_log_events`)
+looks identical to a SQLite suite and is not identical to a database. Both forms of
+absence are the same shape — a column carrying a value that means "I do not know" —
+and a FOREIGN KEY has no way to accept a value that means "I do not know".
+
+So the gate now names **57** sites: **1 constrained, 5 refused with a pasted error
+each**, and every refusal carries the SQLSTATE in its own migration docblock so the
+next reader does not re-derive it.
+
+**AND THE REAL FIX IS NOT A CONSTRAINT.** The operator's own words reject the
+premise these columns are built on: *"we dont need null fk"*,
+*"whatever comes to the system cant be a surprise of relational data but we have all
+of them in advance"*. Five `belongsTo` methods in the generated models assert a
+relation that the schema cannot enforce, so they answer null on exactly the rows that
+make the absence normal. **The models over-promise and the schema is right.** Fixing
+that means changing what the generated models declare — and they are `@generated`,
+so it is a declarator change plus a regeneration, not a hand edit.
+
+### ⛔ AND THE DIAL PINS: THE THIRD OCCURRENCE, AND THE RULE ALREADY IN THE FILE
+
+Adding one migration made the curated dial 62, and **both** pins noticed:
+
+```
+tests/Schema/MySqlDialPortabilityTest.php   CURATED_DIAL_COUNT  61 -> 62   (exact)
+tests/Schema/ShipDialGoldenTest.php         ceiling             62 -> 63
+```
+
+`MySqlDialPortabilityTest.php`'s own docblock already predicted this:
+
+> *"WHAT WOULD MAKE THE 61 WRONG: this is an EXACT `assertCount`, so it is correct only
+> while exactly 61 migration files exist. Any further curated addition or removal …
+> changes the number and must move this constant in the same commit, in whichever
+> direction the dial moved."*
+
+and records that it already happened at **60 → 61**. So this is the **third**
+occurrence, and the rule is already written — it just has to be obeyed every time,
+which is the only property that makes a written rule worth anything.
