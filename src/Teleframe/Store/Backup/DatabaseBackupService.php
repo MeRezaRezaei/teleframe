@@ -117,12 +117,47 @@ final class DatabaseBackupService
         // construction.
         $workspace = new DumpWorkspace($this->spoolDir);
 
+        // 1. CLAIM THE RUN, BEFORE ANYTHING IS UPLOADED.
+        //
+        // WHY THE ORDER MOVED. It used to be dump → put → ledger, which meant a
+        // run pointed at an account the ledger does not know failed its INSERT
+        // *after* the dump had already been uploaded to the channel: an orphaned
+        // remote copy with no local record and no way to find it. MEASURED
+        // 2026-10-18, goal 46.87 item 4, from the host-install gate:
+        //
+        //   ✗ run-ledger-is-bound-to-the-account-registry
+        //
+        // The claim's name carries a marker, NOT the final object name, and that is
+        // the correction to the first attempt at this fix. The ledger's key is
+        // (account_id, object_name) and the dump decides its own object name from
+        // its OWN clock — so a claim written under a guessed name and a final row
+        // written under the dump's name are TWO rows, not one row updated.
+        // MEASURED, by tests/Store/WorkerTickReachabilityTest.php:300 asserting
+        // `actual size 2 matches expected size 1` — a gate that caught the mistake
+        // this comment describes. The claim is therefore retired explicitly once
+        // the real row lands.
+        $startedAt = ($this->now ?? static fn (): int => time())();
+        $claimName = $target->database.'-claim-'.gmdate('Y-m-d-His', $startedAt);
+        $this->runs->upsertRun([
+            'account_id' => $this->accountId,
+            'bucket' => $this->bucket(),
+            'driver' => $target->driver,
+            'database' => $target->database,
+            'object_name' => $claimName,
+            'bytes' => 0,
+            'chunks' => 0,
+            'sha256' => '',
+            'mode' => ObjectManifest::MODE_SEALED,
+            'status' => 'running',
+            'heartbeat_at_unix' => $startedAt,
+        ]);
+
         try {
-            // 1. dump → seekable spool file (design §3: tempfile, never a pipe).
+            // 2. dump → seekable spool file (design §3: tempfile, never a pipe).
             $dumpResult = $this->dumper->dump($target, $workspace);
             $objectName = $dumpResult->objectName();
 
-            // 2. the EXISTING put path — sealed is the ONLY mode in the
+            // 3. the EXISTING put path — sealed is the ONLY mode in the
             //    slice; the ctor passphrase is the secret (null/'' → put()
             //    throws its own loud sealed-empty error).
             $put = $this->store->put(
@@ -135,7 +170,7 @@ final class DatabaseBackupService
                 $queued,
             );
 
-            // 3. the run-ledger row — identity from the dump, object truth
+            // 4. the run-ledger row — identity from the dump, object truth
             //    observed from the put result (empty on queue dispatch).
             $report = BackupRunReport::fromPut($objectName, $put)
                 ->withBucket($this->bucket())
@@ -166,12 +201,19 @@ final class DatabaseBackupService
                 'heartbeat_at_unix' => $report->heartbeatAt,
             ]);
 
-            // 4. spool lifecycle: inline uploads (incl. a requested-queued
+            // 5. RETIRE THE CLAIM. The dump named its own object, so the real row
+            //    has a different key and the claim would otherwise sit beside it
+            //    forever as a phantom run that never completed.
+            if ($report->name !== $claimName) {
+                $this->runs->deleteRun($this->accountId, $claimName);
+            }
+
+            // 6. spool lifecycle: inline uploads (incl. a requested-queued
             //    run the sync queue uploaded inline) unlink; a genuinely
             //    dispatched run is kept for the worker (design §3/§4).
             $workspace->release($report->queued);
 
-            // 5. heartbeat — SUCCESS only (design §4/§5): null watchdog =
+            // 7. heartbeat — SUCCESS only (design §4/§5): null watchdog =
             //    no-op; unconfigured-safe. A failed run never reaches here.
             $this->watchdog?->touch('backup');
 
@@ -180,6 +222,12 @@ final class DatabaseBackupService
             // Never leak the spool: a failed run owns no worker.
             $workspace->release(false);
 
+            // The claim is already on disk, so a run that died after it is
+            // DISCOVERABLE rather than invisible: it stays `running`, which is
+            // exactly what it was when the process stopped. Recording `failed`
+            // here would be a lie about a run that may have completed on a
+            // worker this process never saw; the honest signal is a row that
+            // never reached `ok`, and that is what a host reconciles against.
             $this->logger?->error('store backup: run failed', [
                 'account_id' => $this->accountId,
                 'driver' => $target->driver,

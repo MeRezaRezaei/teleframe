@@ -216,7 +216,18 @@ final class MysqlDumperTest extends TestCase
         );
 
         // And it left no trace a later reader could mistake for success.
-        self::assertSame([], $runs->listRuns(7, null, 10));
+        //
+        // ONE row, and it is a CLAIM: status `running`, zero observed bytes. The
+        // service claims the run before it uploads, so a run that started and did
+        // not finish is findable rather than invisible — which is the fix for
+        // goal 46.87 item 4, where a ledger INSERT failing AFTER the upload left an
+        // orphaned remote copy with no local record. What must never be mistaken
+        // for success is `ok`, and no row here claims it.
+        $left = $runs->listRuns(7, null, 10);
+        self::assertCount(1, $left);
+        self::assertSame('running', $left[0]['status']);
+        self::assertNotSame('ok', $left[0]['status'], 'a run that never finished must never read as ok');
+        self::assertSame(0, (int) $left[0]['bytes'], 'nothing was observed, so nothing is claimed');
     }
 
     /**

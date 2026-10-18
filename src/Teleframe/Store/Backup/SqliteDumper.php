@@ -147,7 +147,7 @@ final class SqliteDumper implements DatabaseDumper
         }
 
         $bytes = fstat($handle);
-        $size = is_array($bytes) ? (int) ($bytes['size'] ?? 0) : 0;
+        $size = is_array($bytes) ? (int) $bytes['size'] : 0;
 
         // EXIT 0 IS NOT SUCCESS, and its sqlite shape is an EMPTY SCHEMA
         // rather than a zero-byte file: this dumper always writes a header,

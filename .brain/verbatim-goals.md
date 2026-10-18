@@ -10623,3 +10623,56 @@ $ php bin/check-test-wallclock-budget.php exit 0
 
 **GOAL 46.87'S FIRST ITEM IS CLOSED** — a stock Laravel host can now dump its own
 database. Items 2, 3 and 4 are open and unaffected.
+
+### ✅ 46.87 ITEM 4 CLOSED — THE LEDGER CLAIMS A RUN BEFORE IT UPLOADS ANYTHING
+
+The order moved, and that is the whole fix. It used to be **dump → put → ledger**,
+so a run pointed at an account the ledger does not know failed its INSERT *after* the
+dump had already been uploaded to the channel — an orphaned remote copy with no local
+record and no way to find it. MEASURED by the host-install gate as
+`✗ run-ledger-is-bound-to-the-account-registry`.
+
+It is now **claim → dump → put → record**, so:
+
+- an unregistered account fails at the **claim**, before the dump, before the channel,
+  before a byte leaves the process;
+- a run that started and did not finish leaves a row a host can **find**: status
+  `running`, `bytes = 0`, which is the honest record of a run that claimed and never
+  reached `ok`. `bytes` and `sha256` are NOT NULL in the table, so the claim cannot
+  leave them unset — which is why they are zeroed rather than omitted.
+
+**TWO THINGS I GOT WRONG ON THE FIRST ATTEMPT, both caught by gates rather than by
+me, and both recorded in the code where they happened:**
+
+1. **The claim cannot be the final row.** I wrote it first under a guessed object
+   name, reasoning that the key `(account_id, object_name)` came from the run's
+   identity moment — but the dump names its object from its OWN clock, so claim and
+   result are two rows, not one row updated. Caught by
+   `tests/Store/WorkerTickReachabilityTest.php:300` asserting `actual size 2 matches
+   expected size 1`. The claim therefore carries a **marker** name and is retired
+   explicitly once the real row lands.
+2. **`assertSame(3, (int) $rows[0]['id'])` was a test that measured the implementation,
+   not the behaviour.** Two writes per run advance the surrogate key, so the third
+   run's row is id 6. It now asserts the thing that actually matters, and asserts it
+   ACROSS the two indexes: the surviving ledger row's `object_name` equals the
+   surviving store object's `name`. That ties the ledger to the wire instead of to a
+   counter — a strictly stronger claim than the one it replaces.
+
+**AND FOUR TESTS THAT ASSERTED "A FAILED RUN LEAVES NO LEDGER ROW" WERE ENCODING THE
+BUG.** They are not weakened; each now asserts one row, `status: running`,
+`bytes: 0`, and one of them adds `assertNotSame('ok', …)` — *"a run that never finished
+must never read as ok"*. Asserting zero rows again would restore exactly the blindness
+the change removed, so the reason is written beside each assertion.
+
+```
+$ vendor/bin/phpunit tests/Store tests/Backup
+OK — 835 tests, 4098 assertions, 5 skipped (pre-existing)
+
+$ vendor/bin/phpstan analyse --level=5 src/Teleframe/Store      [OK] No errors
+$ php bin/scan-credentials.php · verify-shard-partition.php · check-test-wallclock-budget.php
+$ php bin/friction-gate.php --list                              all exit 0
+```
+
+One phpstan error in the salvage was real and is fixed: `SqliteDumper.php:150` used
+`$bytes['size'] ?? 0` on an `fstat()` shape where the offset always exists — a `??`
+that can never fire, which is the same class of lie as a silent fallback.

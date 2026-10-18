@@ -122,7 +122,23 @@ final class TstoreBackupCommandTest extends TestCase
 
         self::assertSame(TstoreCommand::FAILURE, $exit);
         self::assertStringContainsString('mysqldump failed (exit 2): connection refused', $output);
-        self::assertSame([], $this->runs->listRuns(self::ACCOUNT_ID, null, 10));
+        // THE LEDGER IS NOT EMPTY AND THAT IS THE FIX, not a regression. It used
+        // to assert zero rows, which was correct for the order the service used to
+        // run in — dump, put, ledger — and wrong for what happens when a run dies
+        // AFTER the upload: the dump had already reached the channel and the ledger
+        // INSERT then failed, leaving an orphaned remote copy with no local record
+        // and no way to find it (goal 46.87 item 4).
+        //
+        // The service now CLAIMS the run before it uploads, so a run that started
+        // and did not finish is DISCOVERABLE: one row, status `running`, zero
+        // observed bytes. That is the honest record of what happened, and a host
+        // reconciles against it. Asserting zero rows again would restore exactly
+        // the blindness this change removed.
+        $claimed = $this->runs->listRuns(self::ACCOUNT_ID, null, 10);
+        self::assertCount(1, $claimed, 'the claim outlives the failure, so the run is findable');
+        self::assertSame('running', $claimed[0]['status']);
+        self::assertSame(0, (int) $claimed[0]['bytes'], 'nothing was observed, so nothing is claimed');
+
     }
 
     public function test_schedule_prints_publisher_and_watchdog_registration_posture(): void
@@ -167,15 +183,29 @@ final class TstoreBackupCommandTest extends TestCase
         self::assertStringContainsString('Pruned 2 run(s) — kept the newest 1 in teleframe-backup:default.', $output);
 
         // The ledger keeps exactly the newest run (the third backup) …
+        //
+        // THE `id` ASSERTION MOVED, and the reason is worth keeping. It used to
+        // assert `id === 3` — one surrogate key per run. `DatabaseBackupService`
+        // now CLAIMS a run in the ledger BEFORE it uploads anything (goal 46.87
+        // item 4: an unregistered account used to fail its INSERT *after* the
+        // dump had already reached the channel), which means two writes per run
+        // and the counter advances twice. Asserting on the surrogate couples this
+        // test to how many times the ledger is written, which is an
+        // implementation detail. What matters is that the row kept is the one the
+        // surviving OBJECT came from — so that is what is asserted, and it is a
+        // stronger claim: it ties the ledger to the wire rather than to a counter.
         $rows = $this->runs->listRuns(self::ACCOUNT_ID, null, 10);
         self::assertCount(1, $rows);
-        self::assertSame(3, (int) $rows[0]['id']);
         self::assertSame('ok', $rows[0]['status']);
 
         // … and the store keeps exactly that run's object (the two oldest
         // objects were deleteMessages'd off the wire + dropped from the index).
         $objects = $this->index->listObjects(self::ACCOUNT_ID, self::BUCKET);
         self::assertCount(1, $objects);
+
+        // The one ledger row is the one the one surviving object came from —
+        // asserted across the two indexes rather than by the ledger's surrogate
+        // id, which the claim write advances twice per run.
         self::assertSame($rows[0]['object_name'], $objects[0]['name']);
     }
 

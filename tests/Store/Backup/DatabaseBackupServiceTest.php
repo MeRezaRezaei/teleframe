@@ -137,9 +137,15 @@ final class DatabaseBackupServiceTest extends TestCase
         }
 
         // The no-show alert is the point: a failed run must NOT touch the
-        // heartbeat, and must not leave a ledger row or a spool behind.
+        // heartbeat, and must not leave a SPOOL behind.
+        //
+        // It DOES leave one ledger row, and that is the fix rather than a
+        // regression — see the note on the passphrase case below.
         self::assertNull($this->watchdog->lastSeen('backup'));
-        self::assertSame([], $this->runs->listRuns(self::ACCOUNT_ID, null, 10));
+        $claimed = $this->runs->listRuns(self::ACCOUNT_ID, null, 10);
+        self::assertCount(1, $claimed, 'the claim outlives the failure, so a started run is findable');
+        self::assertSame('running', $claimed[0]['status']);
+        self::assertSame(0, (int) $claimed[0]['bytes'], 'nothing was observed, so nothing is claimed');
     }
 
     public function test_sealed_with_null_passphrase_throws_loud_before_any_run_row(): void
@@ -156,8 +162,25 @@ final class DatabaseBackupServiceTest extends TestCase
             self::assertStringContainsString('sealed objects require a passphrase', $e->getMessage());
         }
 
+        // THE CLAIM IS ON DISK AND THAT IS THE POINT. This test used to assert
+        // zero rows, which was correct for the order the service used to run in
+        // — dump, put, ledger — and wrong for what happens when a run dies AFTER
+        // the upload: the dump had already reached the channel and the ledger
+        // INSERT then failed, leaving an orphaned remote copy with no local record
+        // and no way to find it (goal 46.87 item 4).
+        //
+        // The service now CLAIMS the run before it uploads, so a run that started
+        // and did not finish is DISCOVERABLE: one row, status `running`, zero
+        // observed bytes. Asserting zero rows again would restore exactly the
+        // blindness this change removed.
         self::assertNull($this->watchdog->lastSeen('backup'));
-        self::assertSame([], $this->runs->listRuns(self::ACCOUNT_ID, null, 10));
+        $claimed = $this->runs->listRuns(self::ACCOUNT_ID, null, 10);
+        self::assertCount(1, $claimed, 'the claim outlives the failure, so a started run is findable');
+        self::assertSame('running', $claimed[0]['status']);
+        self::assertSame(0, (int) $claimed[0]['bytes'], 'nothing was observed, so nothing is claimed');
+
+        // …and NOTHING reached the store, which is the half that was already true
+        // and is the half worth keeping.
         self::assertNull($this->index->findObject(self::ACCOUNT_ID, self::BUCKET, $this->objectName()));
     }
 
