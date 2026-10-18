@@ -17,14 +17,25 @@ final class MenuTest extends TestCase
 {
     private const SECRET = 'test-hmac-secret';
 
+    /**
+     * The expected id is a LITERAL. `id()` is `sha1()` over the flattened
+     * `[text, route, arg]` triples, so comparing two `id()` calls proved only
+     * that `sha1` is pure — a `canonical()` that ignored `$rows` entirely
+     * satisfied it. The constant is the digest of `[["Ok","menu:ok","yes"]]`,
+     * the exact JSON `canonical()` builds, written out here rather than
+     * recomputed by the method under test.
+     */
     public function test_id_is_deterministic_and_content_scoped(): void
     {
+        $expected = '648ea557a2e16fd69d56be96e999a91922a3e1be';
+
         $a = new Menu([[Menu::button('Ok', 'menu:ok', 'yes')]]);
         $b = new Menu([[Menu::button('Ok', 'menu:ok', 'yes')]]);
         $c = new Menu([[Menu::button('Ok', 'menu:ok', 'no')]]);
 
-        self::assertSame($a->id(), $b->id());
-        self::assertNotSame($a->id(), $c->id());
+        self::assertSame($expected, $a->id());
+        self::assertSame($expected, $b->id(), 'one content hashes the same in every instance');
+        self::assertNotSame($expected, $c->id(), 'the arg is an input to the content hash');
     }
 
     public function test_version_changes_key_id_but_not_content_id(): void
@@ -32,7 +43,15 @@ final class MenuTest extends TestCase
         $v1 = new Menu([[Menu::button('Ok', 'menu:ok')]], version: 1);
         $v2 = new Menu([[Menu::button('Ok', 'menu:ok')]], version: 2);
 
-        self::assertSame($v1->id(), $v2->id());
+        // ONE literal, asserted against both. `$v1->id()` against `$v2->id()`
+        // ran `sha1(canonical())` twice inside a single comparison, so it
+        // could not see the version byte leak into the content hash. The
+        // preimage is `[["Ok","menu:ok",""]]`: a button with no arg
+        // canonicalises its absent `arg` to the empty string.
+        $contentHash = '6c1767e09d6063aabfd0484ec3bb39c85fd027ab';
+
+        self::assertSame($contentHash, $v1->id());
+        self::assertSame($contentHash, $v2->id(), 'the version byte is not an input to id()');
         self::assertNotSame($v1->keyId(), $v2->keyId());
         self::assertSame(1, $v1->version());
         self::assertSame(2, $v2->version());

@@ -94,15 +94,22 @@ final class FakeRunningModeTest extends TestCase
         self::assertSame(['high'], $order); // only the highest-priority match runs
     }
 
+    /**
+     * DI resolution, observed where it actually happens.
+     *
+     * The counter this asserted, `FakeDispatcher::$dispatched`, is appended by
+     * the recorder middleware UPSTREAM of the terminal at
+     * `UpdateDispatcher.php:145` where resolution happens — so it counted a
+     * frame that had not been routed yet. Worse, an anonymous class was bound
+     * under the real `DiHandler::class` key, so the real body never executed
+     * and its only output was discarded by `run()`. What is bound now is a
+     * real `DiHandler` that records what it was handed: nothing but a genuine
+     * container lookup inside `UpdateDispatcher::resolve()` can fill it.
+     */
     public function test_di_resolution_happens_in_real_dispatcher(): void
     {
-        $resolved = new class {
-            public function __invoke(Update $update): string
-            {
-                return 'handled:' . $update->constructor();
-            }
-        };
-        $this->container->set(DiHandler::class, $resolved);
+        $diHandler = new DiHandler;
+        $this->container->set(DiHandler::class, $diHandler);
         $this->registry->on('updateNewMessage', DiHandler::class);
 
         $fake = new FakeDispatcher(
@@ -114,7 +121,11 @@ final class FakeRunningModeTest extends TestCase
 
         $fake->run();
 
-        self::assertCount(1, $fake->dispatched);
+        self::assertSame(
+            [['updateNewMessage', 2]],
+            $diHandler->seen,
+            'the registered class name is resolved through the container and invoked with the frame',
+        );
     }
 
     public function test_explicit_send_is_recorded_through_the_test_surface(): void
@@ -138,8 +149,13 @@ final class FakeRunningModeTest extends TestCase
 
 final class DiHandler
 {
+    /** @var list<array{string, int}> */
+    public array $seen = [];
+
     public function __invoke(Update $update): string
     {
+        $this->seen[] = [$update->constructor(), $update->accountId];
+
         return 'ok';
     }
 }

@@ -230,12 +230,15 @@ final class UpdateDispatcherEventIdentityTest extends TestCase
         $one = $this->standaloneUpdateStatus(7);
         $two = $this->standaloneUpdateStatus(7);
 
-        self::assertSame($one->childKey(), $two->childKey(), 'both standalone updates occupy (7, 0, 0)');
-        self::assertSame(
-            [7, 0, 0],
-            array_values($one->childKey()),
-            'the standalone key carries no per-message component at all',
-        );
+        // LITERAL keys, names and order included. `childKey()` against
+        // `childKey()` compared the same array with itself, so a constant
+        // return satisfied it, and reducing the oracle to `array_values()`
+        // hid the very names that make the row addressable. A constant with
+        // different names now fails, which is why they are spelled out.
+        $slot = ['account_id' => 7, 'seq' => 0, 'position' => 0];
+
+        self::assertSame($slot, $one->childKey(), 'a standalone update occupies (7, 0, 0)');
+        self::assertSame($slot, $two->childKey(), 'and so does every other one for that account');
 
         $container = new TfUpdate;
         $container->setAttribute('account_id', 7);

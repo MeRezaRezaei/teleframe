@@ -19,13 +19,29 @@ final class HandlerRegistryTest extends TestCase
         self::assertSame(2, $handler->priority);
     }
 
+    /**
+     * The expected id is a LITERAL, not a second `id()` call. Two handlers
+     * built from the same two literals could only ever agree, so a
+     * `hashable()` that dropped `$this->handler` passed while the test
+     * claimed to be checking the callable. The constant is the first 16 hex
+     * characters of `sha256("App\\Handler")`: with no tag set `hashable()` IS
+     * the callable, and nothing here recomputes it. The 16-character width
+     * rides on the same comparison.
+     */
     public function test_id_is_deterministic_for_string_callables(): void
     {
+        $expected = '1094354d6c5b838d';
+
         $a = new Handler('updateNewMessage', 'App\\Handler');
         $b = new Handler('updateNewMessage', 'App\\Handler');
 
-        self::assertSame($a->id(), $b->id());
-        self::assertSame(16, strlen($a->id()));
+        self::assertSame($expected, $a->id());
+        self::assertSame($expected, $b->id(), 'one callable hashes the same in every instance');
+        self::assertNotSame(
+            (new Handler('updateNewMessage', 'App\\Other'))->id(),
+            $a->id(),
+            'the callable is an input to the hash, not decoration on it',
+        );
     }
 
     public function test_on_registers_and_returns_self(): void

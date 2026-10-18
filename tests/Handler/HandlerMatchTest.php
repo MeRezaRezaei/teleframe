@@ -54,16 +54,23 @@ final class HandlerMatchTest extends TestCase
         self::assertNull($match->arg());
     }
 
+    /**
+     * The two literals handed to `on()` are the oracle. The arrangement used
+     * to build the expected `Handler` with the same constructor and the same
+     * two literals, and `HandlerRegistry::on()` passes them through
+     * untransformed — so a constructor that dropped or overwrote either
+     * field was invisible: both sides of the comparison carried the identical
+     * defect. Reading the literals straight back is the whole assertion.
+     */
     public function test_carried_handler_is_the_registered_one(): void
     {
-        $handler = new Handler('/start %s', 'App\\StartHandler');
         $registry = new HandlerRegistry;
         $registry->on('/start %s', 'App\\StartHandler');
 
         $match = (new HandlerMatcher($registry))->match('/start 42');
 
         self::assertNotNull($match);
-        self::assertSame($handler->handler, $match->handler->handler);
-        self::assertSame($handler->match, $match->handler->match);
+        self::assertSame('/start %s', $match->handler->match);
+        self::assertSame('App\\StartHandler', $match->handler->handler);
     }
 }

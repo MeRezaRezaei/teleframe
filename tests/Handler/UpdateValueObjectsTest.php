@@ -41,13 +41,27 @@ final class UpdateValueObjectsTest extends TestCase
         self::assertNotSame($u, $owned);
     }
 
+    /**
+     * The oracle is a LITERAL, frozen here on purpose.
+     *
+     * `assertSame($a->updateId(), $b->updateId())` re-ran the very primitive
+     * it was checking, so an `updateId()` that ignored `$ts` or `$accountId`
+     * — the exact shape of the shipped UTF-16 rtrim defect — compared
+     * equal with itself and stayed green. The constant below is the digest of
+     * the preimage `"7\0" . "100\0" . {"_":"updateNewMessage","message":"hi"}`.
+     * Nothing in this test computes it, so the formula (both operands, both
+     * separators, the unescaped-slash/unicode JSON) is pinned, not assumed;
+     * the 40-character width rides on the same comparison.
+     */
     public function test_update_id_is_a_deterministic_content_hash(): void
     {
+        $expected = 'eb647de822dba0ef72dbbab31bb931c19a167da8';
+
         $a = Update::fromBus(['_' => 'updateNewMessage', 'message' => 'hi'], 7, 100);
         $b = Update::fromBus(['_' => 'updateNewMessage', 'message' => 'hi'], 7, 100);
 
-        self::assertSame($a->updateId(), $b->updateId());
-        self::assertSame(40, strlen($a->updateId())); // sha1 hex
+        self::assertSame($expected, $a->updateId());
+        self::assertSame($expected, $b->updateId(), 'one entry hashes the same in every instance');
     }
 
     public function test_update_id_changes_with_payload_account_or_ts(): void
@@ -68,15 +82,31 @@ final class UpdateValueObjectsTest extends TestCase
         );
     }
 
+    /**
+     * The seeded digest is a LITERAL for the same reason: two `updateId()`
+     * calls prove the function is pure, not that `created_at` ever reached
+     * it. `getAttributes()` is pinned here too, so the preimage is a
+     * deliberate, hand-checkable one —
+     * `"9\0" . "500\0" . {"_":"updateUserStatus","random_id":"r1"}` —
+     * instead of whatever a bare mock happens to hand back.
+     */
     public function test_from_mirror_seeds_update_id_from_model_created_at(): void
     {
         $created = \Carbon\Carbon::createFromTimestamp(500);
         $model = $this->createStub(\MeRezaRezaei\Teleframe\Schema\Eloquent\TlAnchorModel::class);
         $model->method('getAttribute')->willReturn($created);
+        $model->method('getAttributes')->willReturn([
+            'constructor' => 'updateUserStatus',
+            'random_id' => 'r1',
+        ]);
 
         $u = Update::fromMirror($model, 9);
 
-        self::assertSame(500, $u->ts);
-        self::assertSame($u->updateId(), Update::fromMirror($model, 9)->updateId());
+        self::assertSame(500, $u->ts, 'created_at seeds ts');
+        self::assertSame(
+            '4cee778f64654cb00025759cc89ef495f85739e8',
+            $u->updateId(),
+            'and ts, the account and the canonical identity row all feed the seeded hash',
+        );
     }
 }
