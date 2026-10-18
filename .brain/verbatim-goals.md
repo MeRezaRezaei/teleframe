@@ -10169,3 +10169,97 @@ decided** (DEFECT — the model already asserts them), the eleven are re-examine
 against the parent each docblock actually names, and the remaining 41 are read
 against `docs/schema/null-fk-inventory.md` §2.4 and §4 row by row. A verdict list
 filled faster than that is a list nobody can check.
+
+---
+
+## [ ] 46.86 — "SET THOSE AS GOAL AND DO THEM." THE SIX VERSION-ONE CAPABILITIES.
+
+### THE OPERATOR'S OWN WORDS, 2026-10-18
+
+Stored whole and indexed at `.brain/verbatim/2026-10-18-version-one-set-as-goal.md`.
+
+> *"what i asked for version one the one thatis going to be used in one of my aps ??"*
+> *"set those as goal and do them"*
+> *"due to contius up stream failue we are in a hurry and i need you to get back and do the work
+> using netsed subagents in paraelel and just dont care about any external faliures"*
+
+The six were read back from `.brain/verbatim/2026-09-24-notification-logger-backup-and-bot-framework.md`
+— the operator's own scope statement, *"I need a version of this package to be ready and it must
+only have these things that I am about to say"*. **V1 is the version installed into the operator's
+other app; this repository is the package.**
+
+| | capability | the operator's line |
+| --- | --- | --- |
+| **V1.1** | notification / logger system | *"different topics as different predefined log levels"*; long content splits into a message context + files; files *"should contain way that lets browser renders them like if it is laravel exception"*; *"enhanced check on what one can send or cannot also if they have premium or not"* |
+| **V1.2** | Telegram as permanent backup storage | *"make files into 4 gig chunks and put a pass"*; *"put a lot of context in message using a coding string so telegram cannot see what is inside the file"* |
+| **V1.3** | scheduled Laravel database dumps | *"the default behaviour is it will be installed in a laravel so it can simply dump the laravel database and make a backup from it in schedules to a channel"* |
+| **V1.4** | mtproto-all, user and bot | *"this app must be able to do whatever telegram activity needed using mtproto call both for user and bot"* |
+| **V1.5** | Telegram Passport | *"it must be able to let laravel users login using it when one configures them"* |
+| **V1.6** | bot + user apps responding to updates | *"if I want to connect my ai to read my telegram messages and answer them I should be able to — saying something in chats triggers our bots"* |
+
+### THE STOP CONDITION IS NOT "THE CODE EXISTS"
+
+`.brain/master-goal.md:22-30` — the only one:
+
+> **(b)** the verbatim **compared against reality**, double-checked, working, verified — *"i.e. each of
+> the six capabilities carries live/host-install evidence, or a named operator-gated blocker."*
+
+### ⛔ AND MEASURED RIGHT NOW: THE PROOF CARRIES TWO OF SIX
+
+```
+$ grep -n "out\['V1\." bin/prove-host-install.php
+719:$out['V1.4 mtproto-all'] = [
+1058:$out['V1.5 passport-login'] = [
+```
+
+**V1.1, V1.2, V1.3 and V1.6 have NO capability section at all.** The gate that is supposed to prove
+the six proves two, and the repo's own audit already named the shape of the problem:
+`.brain/evidence/2026-10-17-host-install-coverage-audit.md:14-26` — *"Every capability section
+stops at its first refusal."*
+
+**That is the whole goal.** Not "add features" — every one of the six is implemented, wired and
+tested (V1.1 Notify 86 tests, V1.2 78, V1.3 78, V1.4 82, V1.5 84, V1.6 81). **The gap is that a
+host install cannot PROVE any of them do the thing**, because each section stops at the first
+refusal — the credential wall, the no-target-chat throw, the transport that refuses. A capability
+proven only up to its refusal is a capability whose body has never been entered from a host.
+
+### THE SHAPE OF THE FIX, AND WHY IT IS A SEAM AND NOT FOUR EDITS
+
+Four of the six sections are missing, and `bin/prove-host-install.php` is 1769 lines with **one
+`$out[...]` per capability inline**. Four agents editing one file is four merge conflicts in a
+file where a mistake is invisible until a pipeline is red — the exact hazard that has cost this
+repository twice today.
+
+So the seam is created FIRST and by hand: `bin/prove-v1/<n>-<slug>.php`, one file per capability,
+each returning `['V1.N <name>' => ['<check>' => mustBeTrue(...), …]]`, and `prove-host-install.php`
+merges them. One file, one owner, one capability — and the gate cannot silently lose one, because
+the merge is asserted rather than assumed.
+
+### MISSION PLAN
+
+- [ ] **1. THE SEAM.** `bin/prove-v1/` + the merge in `prove-host-install.php`, plus a check that
+      the merge found all six and refused otherwise. A capability section that can go missing from
+      the proof is the defect this goal exists to end.
+- [ ] **2. V1.1 Notify.** ENTER the capability: `Level::Error` → topic → `thread_id` resolving from
+      the host against a recording transport double, asserting the mapping rather than the throw.
+      Plus the premium/non-premium limit check and the split-into-files shape.
+- [ ] **3. V1.2 Backup.** ENTER it: a 4 GB chunk plan derived from a real payload, the password,
+      and the coded-context string that keeps Telegram from reading the payload.
+- [ ] **4. V1.3 Laravel DB backup.** ENTER it: the schedule that dumps the host's own database into
+      a channel, against the temp host this gate already builds.
+- [ ] **5. V1.6 bot/user apps.** ENTER it: a registered handler resolving from an inbound update on
+      the recording dispatcher, so *"saying something in chats triggers our bots"* is proven, not
+      merely reachable.
+- [ ] **6. GREEN, then CHECK-MARKED.** `bin/prove-host-install.php` reports six sections, every one
+      of them entered. Red first, green second, both pasted.
+
+### VERIFY
+
+```bash
+timeout -k 5 900 php bin/prove-host-install.php        # six sections, all entered
+timeout -k 5 180 php bin/friction-gate.php --list
+timeout -k 5 180 php bin/check-test-wallclock-budget.php
+timeout -k 5 300 php bin/scan-credentials.php
+```
+
+**Never** `composer verify`, never bare `vendor/bin/phpunit`.

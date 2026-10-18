@@ -1262,6 +1262,65 @@ $out['V1.5 passport-login'] = [
         .' wire='.get_class(app(PassportSupport::WIRE_KEY)),
 ];
 
+// ---- THE SIX VERSION-ONE CAPABILITY SECTIONS, ONE FILE EACH.
+//
+// WHY A DIRECTORY AND NOT MORE $out[...] HERE. This script carried one inline
+// section per capability, so the four that were MISSING could not be added in
+// parallel without four agents editing the same 1769-line file — the hazard that
+// costs a proof script silently, because nothing goes red until a pipeline is
+// red. Each capability is therefore ONE FILE under bin/prove-v1/, and this merges
+// them.
+//
+// WHY THE MERGE ASSERTS INSTEAD OF TRUSTING. A glob that finds nothing, a probe
+// file that fatals, a section named differently from what the operator asked for
+// — all three produce the SAME symptom as "this capability is proven": the
+// report simply does not mention it. A proof that goes quiet on the thing it
+// exists to prove is worse than a proof that fails, because silence reads as
+// agreement. So the six names are asserted here, by hand, from the operator's own
+// scope statement — .brain/verbatim/2026-09-24-notification-logger-backup-and-bot-framework.md:
+// "I need a version of this package to be ready and it must only have these
+// things that I am about to say" — and a missing or renamed section FAILS the run
+// rather than quietly shrinking the report.
+$V1_REQUIRED = [
+    'V1.1 notify-logger',
+    'V1.2 telegram-backup-store',
+    'V1.3 laravel-db-backup',
+    'V1.4 mtproto-all',
+    'V1.5 passport-login',
+    'V1.6 bot-user-apps',
+];
+
+$v1Dir = $root.'/vendor/merezarezaei/teleframe/bin/prove-v1';
+$v1Found = [];
+foreach ((array) (glob($v1Dir.'/*.php') ?: []) as $probeFile) {
+    $sections = require $probeFile;
+    if (! is_array($sections)) {
+        fwrite(STDERR, sprintf('PROBE FILE RETURNED NO SECTIONS: %s%s', $probeFile, PHP_EOL));
+        $v1Found[] = '(unreadable) '.$probeFile;
+        continue;
+    }
+    foreach ($sections as $section => $checks) {
+        $out[$section] = $checks;
+        $v1Found[] = (string) $section;
+    }
+}
+sort($v1Found);
+
+$v1Missing = array_values(array_diff($V1_REQUIRED, $v1Found));
+if ($v1Missing !== []) {
+    $out['V1 completeness — the operator asked for six and named them'] = [
+        'all-six-present' => mustBeTrue(
+            static fn (): bool => $v1Missing === [],
+            'every one of the six Version One capability sections is present and named as asked for',
+        ),
+    ];
+    fwrite(STDERR, sprintf(
+        'V1 CAPABILITY SECTIONS MISSING: %s%s  (found: %s)%s',
+        implode(', ', $v1Missing), PHP_EOL,
+        $v1Found === [] ? '(none)' : implode(', ', $v1Found), PHP_EOL,
+    ));
+}
+
 echo '##PROBE##'.json_encode($out, JSON_UNESCAPED_SLASHES)."\n";
 PHP);
 
@@ -1656,6 +1715,49 @@ $checks['V1.4 mtproto-all is reachable from the host install for BOTH the user a
 // process, because the enabled posture cannot be reached in one that already
 // resolved the singleton with `enabled=false`.
 $checks['V1.5 passport-login is reachable from the host install: with Passport CONFIGURED a Laravel user really logs in (no credential, no socket)'] = $facadeCheck('V1.5 passport-login');
+
+// ---- THE OTHER FOUR, AND WHY THE LIST BELOW IS HAND-WRITTEN ON PURPOSE.
+//
+// The operator scoped V1 in one sentence: "it must only have these things that I am
+// about to say" (.brain/verbatim/2026-09-24-notification-logger-backup-and-bot-framework.md).
+// Six things. So six labels, written out by hand, from that sentence.
+//
+// A loop over "whatever sections happen to exist" is the tempting shape and it is
+// the wrong one: a probe file that fatals, a section renamed by a typo, a glob that
+// matches nothing — every one of them produces the SAME symptom as "this capability
+// is proven", which is a report that simply does not mention it. A gate that goes
+// quiet on the thing it exists to prove is worse than a gate that fails, because
+// silence reads as agreement. Naming each capability here means a missing one FAILS
+// with its own name in the message.
+$V1_CAPABILITIES = [
+    'V1.1 notify-logger' => 'V1.1 the notify/logger system: a level becomes a topic, a topic becomes a thread_id, and a long payload splits into a message context plus files the browser can render',
+    'V1.2 telegram-backup-store' => 'V1.2 Telegram as backup storage: 4 GB chunking, a password, and a coded context string so Telegram cannot read the payload',
+    'V1.3 laravel-db-backup' => 'V1.3 the default behaviour: the host\'s own Laravel database dumped on a schedule into a channel',
+    'V1.4 mtproto-all' => 'V1.4 mtproto-all is reachable from the host install for BOTH the user and the bot scope (nothing dials)',
+    'V1.5 passport-login' => 'V1.5 passport-login is reachable from the host install: with Passport CONFIGURED a Laravel user really logs in (no credential, no socket)',
+    'V1.6 bot-user-apps' => 'V1.6 a bot or user app responds to an update from the host install: a registered handler actually resolves and runs',
+];
+
+foreach ($V1_CAPABILITIES as $section => $label) {
+    if ($section === 'V1.4 mtproto-all' || $section === 'V1.5 passport-login') {
+        continue; // already asserted above, in the shape they were written for
+    }
+
+    $checks[$label] = $facadeCheck($section);
+}
+
+// The six, counted. A capability that is present but reported by nobody is still
+// unproven, and this is the line that says so in one place.
+$checks['V1 the operator asked for six capabilities and this host install proves all six by name'] = static function () use ($V1_CAPABILITIES, $probeJson): bool {
+    foreach (array_keys($V1_CAPABILITIES) as $section) {
+        $block = $probeJson[$section] ?? null;
+        if (! is_array($block)) {
+            return false;
+        }
+    }
+
+    return true;
+};
 
 $failed = false;
 foreach ($checks as $label => $check) {
