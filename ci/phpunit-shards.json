@@ -92,6 +92,7 @@
                 "tests/Schema/Mirror/MessageMirrorTest.php",
                 "tests/Schema/Mirror/RejectedRowCostsOneRowTest.php",
                 "tests/Schema/Mirror/TfMessagesServiceIsNotAChildTest.php",
+                "tests/Schema/Mirror/EveryNameShapedRelationHasAVerdictTest.php",
                 "tests/Schema/PeerResolutionTest.php",
                 "tests/Schema/RegenerationGoldenTest.php",
                 "tests/Standalone"
