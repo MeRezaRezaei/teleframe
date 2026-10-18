@@ -73,3 +73,30 @@ inspection-snapshot/
 
 # Firecrawl research artefacts — raw web captures, never committed
 .firecrawl/
+
+# Infection run artefacts (2026-10-17)
+#
+# `infection.log` and `infection-summary.json` are written by every
+# `composer mutants` / `composer mutants:gate` run — they are the durable report
+# that 46.33 added, and the reason a survivor list can no longer be read one run
+# stale. They are OUTPUT of a run, not source: committing them would put a
+# regenerable artefact in history, and the next run would show it as a spurious
+# modification. The CONFIG (`infection.json5`, `infection/<area>/phpunit.xml`) is
+# tracked, because that is the part a human decides.
+infection.log
+infection-summary.json
+infection-html/
+
+# Per-area Infection run output, same reasoning as above: a run writes
+# `<area>-infection.json`, `<area>-infection.log`, `<area>-infection-summary.json`
+# and `<area>-infection-per-mutator.md` next to its tracked `<area>.json5` config.
+# They are regenerable; committing them makes every later run show as a spurious
+# modification. The `.json5` configs stay tracked — that is the part a human decides.
+infection/*-infection.json
+infection/*-infection.log
+infection/*-infection-summary.json
+infection/*-infection-per-mutator.md
+
+# Working scratch for the mutation slices (46.71/46.72) — per-slice timing lists,
+# html reports and temp plans. Never source, never evidence.
+.scratch/

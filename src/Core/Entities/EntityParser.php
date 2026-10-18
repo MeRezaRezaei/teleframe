@@ -94,6 +94,7 @@ class EntityParser
 
             // 2. Pre-formatted code block (```)
             if ($c === '`' && $i + 2 < $len && $chars[$i + 1] === '`' && $chars[$i + 2] === '`') {
+                $fenceStart = $i;
                 $i += 3;
                 $lang = '';
                 $closePos = null;
@@ -103,37 +104,68 @@ class EntityParser
                         break;
                     }
                 }
-                if ($closePos !== null) {
-                    $blockContent = implode('', array_slice($chars, $i, $closePos - $i));
-                    if (str_contains($blockContent, "\n")) {
-                        $firstLine = strstr($blockContent, "\n", true);
-                        $ok = $firstLine !== false && $firstLine !== '' && strspn($firstLine, 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-') === strlen($firstLine);
-                        if ($ok) {
-                            $lang = $firstLine;
-                            $blockContent = substr($blockContent, strlen($firstLine) + 1);
-                        }
+                if ($closePos === null) {
+                    // An UNCLOSED fence must not consume anything. The scan above
+                    // advanced $i past the three backticks BEFORE proving a closing
+                    // fence exists, so falling through from here silently ate two
+                    // backticks and the first body character: "```abc" came out as
+                    // "`bc". That is neither fidelity (the text is no longer the
+                    // input) nor a rejection — Telegram's server rejects an
+                    // unclosed fence outright, which is not what this parser does
+                    // for any other malformed construct, it keeps the text literal.
+                    //
+                    // The whole RUN of backticks goes back into the text verbatim
+                    // and the scan resumes past the run. Advancing by one instead
+                    // would be wrong: on a run of four or more, the position after
+                    // the first backtick still satisfies the three-character probe,
+                    // so the fence branch would re-enter and emit the run twice —
+                    // "````" became "``````". Resuming past the whole run is what
+                    // guarantees both fidelity and forward progress.
+                    $runEnd = $fenceStart;
+                    while ($runEnd < $len && $chars[$runEnd] === '`') {
+                        $runEnd++;
                     }
-                    $startOffset = $utf16Offset;
-                    $plainText .= $blockContent;
-
-                    // D6 (2026-10-17): the MEASURED length is computed inside
-                    // pushEntity(), which is the only caller of entityLength().
-                    // What this call site owns is the OTHER half of the rule —
-                    // the running offset advances over the UNTRIMMED content,
-                    // because the whitespace stays in the plain text and the
-                    // next entity's offset must include it.
-                    $utf16Offset += self::getUtf16Length($blockContent);
-                    self::pushEntity(
-                        $entities,
-                        'messageEntityPre',
-                        $startOffset,
-                        $blockContent,
-                        $lang !== '' ? ['language' => $lang] : [],
-                    );
-                    $i = $closePos + 3;
+                    $run = implode('', array_slice($chars, $fenceStart, $runEnd - $fenceStart));
+                    $plainText .= $run;
+                    $utf16Offset += self::getUtf16Length($run);
+                    $i = $runEnd;
 
                     continue;
                 }
+
+                // Reached only when $closePos !== null — the unclosed case above
+                // continues past. Kept as a bare block so the branch is
+                // structurally unconditional; reintroducing a null check here
+                // would be dead code PHPStan correctly rejects as always-true.
+                $blockContent = implode('', array_slice($chars, $i, $closePos - $i));
+                if (str_contains($blockContent, "\n")) {
+                    $firstLine = strstr($blockContent, "\n", true);
+                    $ok = $firstLine !== false && $firstLine !== '' && strspn($firstLine, 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-') === strlen($firstLine);
+                    if ($ok) {
+                        $lang = $firstLine;
+                        $blockContent = substr($blockContent, strlen($firstLine) + 1);
+                    }
+                }
+                $startOffset = $utf16Offset;
+                $plainText .= $blockContent;
+
+                // D6 (2026-10-17): the MEASURED length is computed inside
+                // pushEntity(), which is the only caller of entityLength().
+                // What this call site owns is the OTHER half of the rule —
+                // the running offset advances over the UNTRIMMED content,
+                // because the whitespace stays in the plain text and the
+                // next entity's offset must include it.
+                $utf16Offset += self::getUtf16Length($blockContent);
+                self::pushEntity(
+                    $entities,
+                    'messageEntityPre',
+                    $startOffset,
+                    $blockContent,
+                    $lang !== '' ? ['language' => $lang] : [],
+                );
+                $i = $closePos + 3;
+
+                continue;
             }
 
             // 3. Inline fixed-width code (`)
@@ -179,19 +211,51 @@ class EntityParser
                         $url = implode('', array_slice($chars, $closeBracket + 2, $closeParen - ($closeBracket + 2)));
                         if (str_starts_with($url, 'tg://emoji?id=')) {
                             $emojiId = substr($url, 14);
-                            $startOffset = $utf16Offset;
-                            $plainText .= $altText;
-                            $utf16Offset += self::getUtf16Length($altText);
-                            self::pushEntity(
-                                $entities,
-                                'messageEntityCustomEmoji',
-                                $startOffset,
-                                $altText,
-                                ['document_id' => (int) $emojiId],
-                            );
-                            $i = $closeParen + 1;
 
-                            continue;
+                            // `(int)` is NOT validation (2026-10-18).
+                            //
+                            // `(int)"abc"` is 0, and `(int)"9abc"` is 9. Both were
+                            // emitted silently as a `document_id`, which is an int64
+                            // document reference — and this parser runs on
+                            // USER-SUPPLIED text, so
+                            //
+                            //     ![a](tg://emoji?id=abc)
+                            //
+                            // is one keystroke away from any sender. The library
+                            // produced an entity pointing at document 0, or at a
+                            // number the user typed, with no error.
+                            //
+                            // A valid id is a non-negative decimal integer that fits
+                            // in int64. Anything else is not a custom-emoji
+                            // reference, so the construct is left as literal text
+                            // rather than turned into an entity that means nothing.
+                            //
+                            // THE INDEX MUST STILL ADVANCE. A bare `continue` here
+                            // hangs the parser forever: the branch owns the whole
+                            // `![alt](...)` run, so without `$i = $closeParen + 1`
+                            // the scan re-enters this branch on the same `!` for
+                            // ever. Measured: `![a](tg://emoji?id=9223372036854775808)`
+                            // exited 124 (timeout) when this was a bare `continue`.
+                            //
+                            // Falling THROUGH instead is what makes the whole
+                            // construct literal text: the `!` is appended by the
+                            // plain-text branch at the bottom of the loop, and `[`
+                            // is then re-scanned by the link branch.
+                            if (self::isValidEmojiDocumentId($emojiId)) {
+                                $startOffset = $utf16Offset;
+                                $plainText .= $altText;
+                                $utf16Offset += self::getUtf16Length($altText);
+                                self::pushEntity(
+                                    $entities,
+                                    'messageEntityCustomEmoji',
+                                    $startOffset,
+                                    $altText,
+                                    ['document_id' => (int) $emojiId],
+                                );
+                                $i = $closeParen + 1;
+
+                                continue;
+                            }
                         }
                     }
                 }
@@ -399,7 +463,92 @@ class EntityParser
             return;
         }
 
+        // 3. THE ENTITY'S REQUIRED WIRE FIELDS ARE PRESENT. (2026-10-18)
+        //
+        // Two invariants held here by construction before: length excludes trailing
+        // whitespace, and length is never 0. This is the third, and it is the one
+        // that a bare `<a>` slipped through.
+        //
+        // `htmlToEntities('<a>t</a>')` used to emit a `messageEntityTextUrl` with
+        // NO `url` key. That is not a rendering question — the committed TL says
+        //     messageEntityTextUrl#76a6d327 offset:int length:int url:string
+        // and `url:string` carries no `?`, so it is REQUIRED, and the generated
+        // DTO types it `public string $url` with no default. Building that DTO
+        // raises
+        //     TypeError: Argument #3 ($url) must be of type string, null given
+        //
+        // The cause is that the entity TYPE is chosen by tag name at :390 while
+        // the required FIELD is supplied separately by `elementExtras()`, which
+        // correctly returns [] for a missing href. Nothing joined the two.
+        //
+        // Why this check lives HERE rather than at the call site: `pushEntity()`
+        // is the only way an entity leaves this class, so one guard covers every
+        // emitting site. The full required-field map, read off the committed
+        // `src/Schema/schema/sources/api.tl`, is below — five constructors carry a
+        // non-flagged field, and this parser can currently emit three of them.
+        if (! self::hasRequiredWireFields($type, $extras)) {
+            // Dropped, not defaulted. A link with no destination is not a link, and
+            // defaulting url to '' would make a broken anchor silently valid. The
+            // text the anchor wrapped is already in `$plainText`, so the caller
+            // still sends the words — only the entity is withheld.
+            return;
+        }
+
         $entities[] = ['_' => $type, 'offset' => $offset, 'length' => $length] + $extras;
+    }
+
+    /**
+     * Whether `$extras` carries every REQUIRED (non-flagged) wire field of `$type`.
+     *
+     * THE MAP IS READ OFF THE COMMITTED SCHEMA, narrowed to what this parser can
+     * actually emit. From `src/Schema/schema/sources/api.tl`, the MessageEntity
+     * constructors that declare a field without a `?`:
+     *
+     *   messageEntityCustomEmoji   document_id:long   ← emitted, guarded below
+     *   messageEntityDiffReplace   old_text:string    ← no tag maps to it
+     *   messageEntityMentionName   user_id:long       ← no tag maps to it
+     *   messageEntityPre           language:string    ← see the note below
+     *   messageEntityTextUrl       url:string         ← emitted, guarded below
+     *
+     * `messageEntityFormattedDate` also has `date:int` unflagged; no tag maps to it.
+     *
+     * **`language` is DELIBERATELY NOT in the map, and that took a red suite to
+     * establish.** The fence callsite passes `[]` when the language line is absent
+     * (`$lang !== '' ? ['language' => $lang] : []`), so a first attempt at this
+     * guard listed `language` as required and dropped every language-less code
+     * block — 21 failures across `EntityFenceCloseScanTest` and
+     * `EntityDelimiterStackBoundaryTest`.
+     *
+     * Measuring why that was wrong: for "```a```" the block content is non-empty
+     * and `$lang` is `''`, so the entity is built with `[]`... and is then dropped
+     * anyway, because the zero-length rule already refuses it. Measured: a
+     * language-less fence produces NO entity at all. `language` can therefore never
+     * be observed missing on an emitted entity, and guarding it here would change
+     * shipped behaviour on the strength of a schema field that is unreachable.
+     *
+     * `messageEntityBlockquote` is the counter-example that proves the flag matters:
+     * `collapsed:flags.0?true` IS flagged, so a blockquote without it is valid and
+     * must NOT be dropped.
+     *
+     * @param  array<string, mixed>  $extras
+     */
+    private static function hasRequiredWireFields(string $type, array $extras): bool
+    {
+        $required = match ($type) {
+            'messageEntityCustomEmoji' => ['document_id'],
+            'messageEntityTextUrl' => ['url'],
+            'messageEntityDiffReplace' => ['old_text'],
+            'messageEntityMentionName' => ['user_id'],
+            default => [],
+        };
+
+        foreach ($required as $field) {
+            if (! array_key_exists($field, $extras)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -511,6 +660,41 @@ class EntityParser
             'tg-emoji' => 'messageEntityCustomEmoji',
             default => null,
         };
+    }
+
+    /**
+     * Is `$id` a usable `messageEntityCustomEmoji.document_id`?
+     *
+     * The field is `long` (int64) and non-flagged in
+     * `src/Schema/schema/sources/api.tl`, and it is a reference to a document a
+     * real account can see. A valid id is therefore:
+     *
+     *   - non-empty;
+     *   - digits ONLY — `(int)"9abc"` is 9 and `(int)"abc"` is 0, so a cast is
+     *     never a validation;
+     *   - non-negative — a negative document reference is not a thing, and
+     *     `(int)"-5"` is -5;
+     *   - within int64 — the longest value a `long` can hold is 9223372036854775807.
+     *
+     * `ctype_digit()` is used rather than a character-class loop because it is the
+     * one predicate that answers exactly this and needs no regex (this package is
+     * zero-regex by contract).
+     */
+    private static function isValidEmojiDocumentId(string $id): bool
+    {
+        if ($id === '' || ! ctype_digit($id)) {
+            return false;
+        }
+
+        // Compare as strings first: an id longer than 19 digits cannot fit in
+        // int64 regardless of its value, and comparing numerically on a longer
+        // string would be the very cast this method exists to avoid.
+        $max = '9223372036854775807';
+        if (strlen($id) !== strlen($max)) {
+            return strlen($id) < strlen($max);
+        }
+
+        return strcmp($id, $max) <= 0;
     }
 
     /**
