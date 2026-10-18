@@ -10038,22 +10038,31 @@ than a detector reporting that it cannot see anything. The gate also carries a
 **stale-verdict guard**: a `VERDICTS` entry matching no unconstrained candidate
 fails, so the exemption list cannot rot in the other direction either.
 
-**It is not committed, on purpose, and the reason is not caution — it is arithmetic.**
-Two things must happen first and neither is done:
+**It IS committed, with its shard, and CI IS RED BY DESIGN.** That was the call, and
+the reasoning is this whole session: a green build covering less than the suite is
+worse than a red one, because a slow job is obviously slow and a missing one is not.
+Holding the gate back would have reproduced the exact failure this session has been
+undoing — a gate that silently does not run.
 
-1. `VERDICTS` is **empty**, deliberately. Every one of the 58 must become `DEFECT`,
-   `LEGITIMATE` or `BACKLOG`. The inventory already classifies 50 of them; the
-   remaining ~8 are precisely the ones the sentinel scan could not see because
-   nothing ever wrote a 0 into them.
-2. **`tests/Schema/Mirror` is enumerated per FILE, not as a directory.** Adding this
-   test without naming it reproduces the very defect fixed earlier today:
+`tests/Schema/Mirror` is enumerated per FILE, so the file is named on **shard-3**
+beside `TfMessagesServiceIsNotAChildTest.php`. Measured after the assignment:
 
-   ```
-   SHARD PARTITION BROKEN — 2 problem(s). A shard that silently loses tests is
-   worse than a slow job, because a slow job is obviously slow.
-   ```
+```
+$ php bin/verify-shard-partition.php
+SHARD PARTITION OK — every collected test is run by exactly one shard    8 shards
 
-So the tree stays green and the CI stays green, deliberately, and the gate's full
-source is preserved in `.brain/evidence/2026-10-18-column-relation-probe.md` so a
-wipeout costs nothing. **The next action in this goal is the triage, then the shard
-assignment, then commit — in that order, and never a red tree.**
+$ vendor/bin/phpunit tests/Schema/Mirror/EveryNameShapedRelationHasAVerdictTest.php
+FAILURES!  Tests: 2, Assertions: 12, Failures: 1.        # 58 sites, by name
+```
+
+Without the shard assignment the very same file reproduced the defect fixed at
+13:45 today — `SHARD PARTITION BROKEN — 2 problem(s)` — which is the shape of this
+session in miniature: adding a test that nobody runs.
+
+**What is NOT done, and is the next action in this goal.** `VERDICTS` is empty, so
+every one of the 58 must become `DEFECT` (declare the constraint), `LEGITIMATE`
+(named in the gate with the reason it is not a reference) or `BACKLOG` (mechanically
+refused — the six `tf_dialog_filters` ERROR 3780 rows). `docs/schema/null-fk-inventory.md`
+already classifies 50 of them; the ~8 it misses are precisely the ones its sentinel
+scan could not see, because nothing ever wrote a 0 into them. Only then do the
+migrations land and the gate go green. **A red CI is correct until then.**
