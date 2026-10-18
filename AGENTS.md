@@ -242,6 +242,13 @@ repository root.
 - `src/Core/Exceptions/Rpc/RpcErrorCatalog.php` — generated from the committed
   `src/Schema/schema/sources/errors.json` by `php bin/generate-rpc-catalog.php`.
 
+An `@generated` marker names the tool. It does **not** name the *environment* the
+tool was run in, and where the output depends on that environment the marker is
+not enough — see **"The engine that regenerates a committed artefact must be
+named in the artefact"** under Hard rules, which carries the two measured
+instances and the one shipped pattern (`| engine |` in
+`docs/schema/fidelity-audit.md`'s Headline, enforced by `reportedEngine()`).
+
 ## Hard rules
 
 - **The working tree is not the record — history is.** This file had no rule about
@@ -271,6 +278,65 @@ repository root.
     agent in this project gets maanged by you and you decide the progress and commit
     and push all of them to a state i can say work is clear"* — is why this rule is
     a hard rule and not a preference.
+- **The engine that regenerates a committed artefact must be named in the
+  artefact.** This file had no rule about it until 2026-10-18, and the cost was
+  paid **twice** — because a check's correctness depends on an *environment*, and
+  nothing recorded which one. A window is an environment too, so all three
+  instances below are one shape:
+  - **2026-10-18, `bin/audit-fidelity.php`.** The tool is ENGINE-DEPENDENT and
+    says so about itself, inside the `tf_dialog_filters.id` row of the committed
+    report (`docs/schema/fidelity-audit.md`:110): *"SQLite cannot judge this
+    column at all … which is why a SQLite run reports COPYING-GAP=0 and only the
+    MySQL engine surfaces the row."* RE-MEASURED on this tree:
+    `vendor/laravel/framework/src/Illuminate/Database/Schema/Grammars/SQLiteGrammar.php`
+    — `typeInteger()` returns `'integer'` (:776) and `typeBigInteger()` returns
+    the **same word** `'integer'` (:787), the two declared at :774 and :785. So
+    SQLite cannot judge integer width or signedness at all, and a report
+    regenerated there and committed was **not a stale report, it was a different
+    document** — the same findings rendered by an engine that cannot see them.
+    Only CI's `php bin/audit-fidelity.php --engine=mysql --check` refused, which
+    is the only reason it was ever visible.
+  - **2026-10-17, `bin/build-verbatim-teleframe.py`.** Its docblock advertised a
+    regeneration check that **cannot run on the host it shipped on**: the default
+    store `/home/me/.local/share/opencode/opencode.db` (:69) is another user's
+    home, so the run dies on a permissions wall wearing the costume of a typo
+    (`sqlite3.OperationalError: unable to open database file`). **A gate nobody
+    could run was documented as if it ran** — the failure the "a gate never
+    observed failing is not a gate" bullet above warns about, wearing a different
+    hat. Repaired in place: the docblock now reads *"NOT RUNNABLE ON THIS HOST —
+    MEASURED 2026-10-18 … an UNRUN gate, not a passing one. No agent may quote it
+    as evidence"* (:22-36).
+  - **Goal 46.82, the same shape one layer down.** A hardcoded 50-commit
+    publish-baseline window answered an **unbounded** question, expired, and
+    silently darkened every CI gate for three days. Nothing named the window's
+    premise, so nothing noticed it had gone out of scope.
+  - ⛔ Therefore, before committing anything a tool regenerated: **the
+    environment that produced it is inside the artefact**, and a gate proves it is
+    *readable* there. An engine named only in a sibling document, a CI YAML, a
+    commit message, or the memory of whoever ran it is **not named in the
+    artefact** — that is the definition this rule is fixing.
+  - **The one shipped instance, and the pattern to copy.**
+    `docs/schema/fidelity-audit.md` publishes `| engine | mysql |` in its
+    Headline (`bin/audit-fidelity.php`:2252 emits that row), and
+    `tests/Schema/FidelityAuditIsCurrentTest.php`:900-926 (`reportedEngine()`)
+    treats the row's **absence as a hard failure** and re-runs every drift
+    comparison on the engine the artefact names. Both predate the incident:
+    `762cd0b9` (2026-10-06) added the row, `b5a28de7` (2026-10-11) added the
+    gate, and `git merge-base --is-ancestor b5a28de7 f2b795d4` **measures** that
+    the gate landed *before* `f2b795d4` — the 46.87 narrative which claims
+    *"nothing in `docs/schema/fidelity-audit.md` says it was produced by MySQL"*
+    (`.brain/verbatim-goals.md`:10420-10421), a claim false when written, since
+    the row was in the artefact from its first commit. So the rule was
+    **satisfied and unwritten**, which is precisely why the agent that
+    regenerated the report did not think to look for the row. **Both halves are
+    required: write the rule down AND put the name in the artefact.** Either one
+    alone has now failed here.
+  - ⛔ **A hand-edit is not a stamp.** `bin/audit-fidelity.php`:2397 rewrites
+    `docs/schema/fidelity-audit.md` with a whole-file `file_put_contents()` built
+    from an empty string (:2234), and `--check` compares that whole file with a
+    strict `!==` (:2390-2391). MEASURED, so do not infer it: any hand-added line
+    is **wiped by the next regeneration and reddens the gate in the meantime**. A
+    stamp the generator does not emit is a falsehood with a maintenance window.
 - Zero regex in `src/` outside the allow-list: `preg_*()` is banned and phpstan
   enforces it via `disallowedFunctionCalls`; it is allowed only in `src/Laravel/*`,
   `src/Schema/*`, `src/Bot/*`. **`src/Teleframe/Handler/**` and `src/Core/**` are

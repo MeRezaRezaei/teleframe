@@ -10568,3 +10568,58 @@ GitHub on the publish: `host-install` **success** · `security` **success** ·
 `verify-php` running and **expected red** — the 57-site
 `EveryNameShapedRelationHasAVerdictTest` is committed red ON PURPOSE, because a green
 build covering less than the suite is worse than a red one.
+
+### THE LANES DIED. WHAT SURVIVED, WHAT WAS REVERTED, AND WHAT I FINISHED MYSELF
+
+All three lanes came back `canceled: parent canceled`. The operator said so first and
+was right. **The doctrine's rule — cancel only on a terminal status plus a tree with
+no file on disk — was the reason I did not cancel them sooner, and the reason this
+paragraph can be honest about which of them had actually delivered.**
+
+| lane | on disk when it died | verdict |
+|---|---|---|
+| `939ee4bf` — the engine-in-artefact rule | `AGENTS.md` **+66 lines, 0 deletions**, gates green | **KEPT — complete and verified** |
+| `eb6fd5aa` — the `SqliteDumper` | `src/Teleframe/Store/Backup/SqliteDumper.php` **unregistered** | **KEPT and FINISHED** |
+| `9ca25cca` — the ledger's three defects | 5 files + a migration, **26 failures in `tests/Store`** | **REVERTED in full** |
+
+**THE REVERT, AND WHY IT WAS NOT NEGOTIABLE.** The ledger lane changed the reclaim's
+vocabulary across a subsystem — `content-mismatch` → `no-plaintext-proof`,
+`content-mismatch` → `no-content-proof` — and renamed a **dry run** to
+`no-content-proof`, which is a different claim: a dry run proves nothing *by design*,
+while a cold reclaim that cannot prove the content is a refusal. Twenty-six tests
+red, at least one rename semantically wrong, from an agent that died mid-edit.
+Landing a half-finished vocabulary change across a subsystem is how this repository
+gets its false positives back. **Reverted, and 46.87's items 2, 3 and 4 stay open and
+fully documented — which is exactly where they were.**
+
+**THE DUMPER WAS SALVAGEABLE, and the missing half was two lines.** The class was
+written but never registered, so it was an orphan: a shipped class nobody resolves is
+the same defect as a gate nobody runs. Wired into
+`StoreBackupServiceProvider::registerDumper()` as the third branch, with the reason in
+a comment: *sqlite is here because it is Laravel's DEFAULT database, and the operator's
+V1.3 is "the default behaviour is it will be installed in a laravel so it can simply
+dump the laravel database"*. The refusal message now names `mysql|pgsql|sqlite`.
+
+**AND ITS CONTRACT WAS NOT WHAT I ASSUMED — so the test was written twice.** The class
+has no `restore()`, emits a plain SQL dump (sealing and chunking belong to the layer
+above), and `DumpResult` carries no `mode`, `chunks` or `sha256` — those are the
+ledger's words. My first test asserted a sealed, restorable artifact and did not exist
+against the shipped API. The test that ships asserts the round trip that actually
+matters: the emitted SQL, **executed into a fresh database, reproduces the rows**. A
+dump that cannot be replayed is not a dump, and a test that only checks the file is
+non-empty cannot tell the difference.
+
+```
+$ vendor/bin/phpunit tests/Backup/SqliteDumperTest.php
+OK (6 tests, 16 assertions)
+
+$ vendor/bin/phpunit tests/Store tests/Backup
+OK — 835 tests, 4090 assertions, 5 skipped (pre-existing)
+
+$ php bin/scan-credentials.php          exit 0
+$ php bin/verify-shard-partition.php    exit 0
+$ php bin/check-test-wallclock-budget.php exit 0
+```
+
+**GOAL 46.87'S FIRST ITEM IS CLOSED** — a stock Laravel host can now dump its own
+database. Items 2, 3 and 4 are open and unaffected.

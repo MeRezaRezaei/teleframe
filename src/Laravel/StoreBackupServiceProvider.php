@@ -30,6 +30,7 @@ use MeRezaRezaei\Teleframe\Store\Backup\EloquentBackupRunIndex;
 use MeRezaRezaei\Teleframe\Store\Backup\MemoryBackupRunIndex;
 use MeRezaRezaei\Teleframe\Store\Backup\MysqlDumper;
 use MeRezaRezaei\Teleframe\Store\Backup\PostgresDumper;
+use MeRezaRezaei\Teleframe\Store\Backup\SqliteDumper;
 use MeRezaRezaei\Teleframe\Store\Backup\TemporalBackupScheduler;
 use MeRezaRezaei\Teleframe\Store\ChannelRegistry;
 use MeRezaRezaei\Teleframe\Store\Queue\AmqpUploadQueue;
@@ -150,12 +151,22 @@ final class StoreBackupServiceProvider extends ServiceProvider
                 return new PostgresDumper;
             }
 
+            // `sqlite` is here because it is Laravel's DEFAULT database, and the
+            // operator's V1.3 is "the default behaviour is it will be installed in
+            // a laravel so it can simply dump the laravel database". Without this
+            // branch a stock host follows its own framework default and gets the
+            // refusal below — which is what the host-install gate measured as
+            // `shipped-dumper-cannot-dump-sqlite` on 2026-10-18.
+            if ($driver === 'sqlite') {
+                return new SqliteDumper;
+            }
+
             return new class implements DatabaseDumper
             {
                 public function dump(DatabaseTarget $target, DumpWorkspace $workspace): DumpResult
                 {
                     throw new BackupException(
-                        'no database driver configured — set teleframe.store.backup.database.driver to mysql|pgsql '
+                        'no database driver configured — set teleframe.store.backup.database.driver to mysql|pgsql|sqlite '
                         .'(or env TELEFRAME_STORE_BACKUP_DB_DRIVER) before running a backup.',
                     );
                 }
