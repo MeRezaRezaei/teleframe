@@ -10352,3 +10352,33 @@ failing seven ways before it was allowed to be green.
 
 `php bin/scan-credentials.php` exit 0, `php bin/standalone-smoke.php` exit 0, `php -l` clean on all
 four files.
+
+---
+
+## [ ] 46.87 — THE SIX ARE PROVEN, AND PROVING THEM REVEALED SIX THINGS THE PACKAGE CANNOT ACTUALLY DO.
+
+Extraction: not a fan-out — **the proof itself**. Goal 46.86 had to enter each
+capability's body from a real host, and a body you enter for the first time tells you
+what it cannot do. Every item below was found BY ASSERTING THE OPERATOR'S OWN WORDS
+against the shipped code, not by reading a document about it.
+
+Ranked by blast radius × likelihood × cheapness.
+
+| | gap | where it was found |
+|---|---|---|
+| **1** | **The package ships NO sqlite dumper.** `MysqlDumper` + `PostgresDumper` only. A stock Laravel host's default database is **not dumpable as shipped**, and the operator's V1.3 is *"the default behaviour is it will be installed in a laravel so it can simply dump the laravel database"*. A host that follows the default gets a refusal. | V1.3, `shipped-dumper-cannot-dump-sqlite` |
+| **2** | **A backup run writes no `tf_store_media` row.** The operator's "pure" kind: *"we want to use the hash that telegram gives us as media hash"*. A dump's "hash" is only a content sha256 in the run ledger — there is no media reference, so nothing can be re-posted by hash. | V1.3, `no-media-reference-row-is-written-for-a-dump` |
+| **3** | **Freeing Laravel storage works for RAW objects only.** A sealed object is ciphertext in the channel, so the remote's provable hash never equals the local plaintext's, and the reclaim correctly refuses `content-mismatch` and **keeps the file** — the opposite of *"it helps keeping storage of laravel free"*. | V1.3, `sealed-object-is-correctly-not-reclaimable` |
+| **4** | **`tf_store_backup_runs.account_id` is FK-bound to `telegram_accounts.user_id`.** A backup pointed at an unregistered account fails the ledger insert **after the dump has already been uploaded to the channel** — an orphaned remote with no local record, and no way to find it. | V1.3, `run-ledger-is-bound-to-the-account-registry` |
+| **5** | **The shipped default chunk size is 4 MiB, not 4 GiB.** The operator wrote *"it make files into 4 gig chunks"*. The 4 GiB figure belongs to `Store\ChunkPlanner`; the backup module uses one-message-per-chunk. The code is not wrong; the docblock and the operator's sentence are about different modules. | V1.2, `shipped-default-chunk-size-is-4-MiB` |
+| **6** | **The host's PSR-16 cache is `DatabaseStore`, so `ReplayDedup` persists ACROSS PROCESSES.** A repeat run in the same host replay-dropped 11 of 23 V1.6 checks while the first run was green. Found only because the lane re-ran. A deploy that re-runs anything dedup-keyed will silently drop it. | V1.6, `cache-seam` |
+
+**THE FIRST ACTION IS #1**, and it is the worst: it makes V1.3 — the operator's *default
+behaviour on install* — refuse on a stock host. Blast is total for that capability,
+likelihood is 1.0 (measured, not inferred), and the cost is one dumper class behind the
+package's own existing seam.
+
+**THE SHAPE OF THE NEXT WAVE**, the same shape that worked: one file per item, one lane
+per file, the gate asserting the six by name. Items 2, 3 and 4 are all **consequences of
+the backup ledger's design**, so they belong in ONE lane that reads the other three rather
+than three lanes that each rediscover the ledger.
