@@ -563,39 +563,65 @@ publish-public:
       # positive; it does not weaken the true one.
       #
       # Cost: at most 50 `ls-tree` calls over the published paths, all local.
-      # Measured on this checkout: the baseline resolves on the 6th candidate.
+      # Measured on this checkout when this was written: the baseline resolved on
+      # the 6th candidate. THAT NUMBER IS THE TRAP, and 2026-10-18 is why — see
+      # "THE OFF-BY-SIX" below. The search is now a fallback and its window is
+      # raised, but no window of any size is ever the answer again.
       # `HEAD`, not `$CI_COMMIT_BRANCH`: GitLab checks out a DETACHED HEAD, so
       # the local branch ref does not exist and `git log main` dies with
       # "ambiguous argument 'main'". Measured — that typo made the first run of
       # this fix resolve no candidates at all and fall through to the old
       # comparison, which is a silent failure that looks like "no baseline
       # found", so it is called out here rather than left to be rediscovered.
-      PUBLISH_BASELINE=""
-      PUBLISH_BASELINE_SUBJECT="private HEAD (NO BASELINE FOUND — see the FATAL below)"
-      for BASELINE_CANDIDATE in $(git -C "$CI_PROJECT_DIR" log --format=%H -50 HEAD); do
-        git -C "$CI_PROJECT_DIR" ls-tree -r "$BASELINE_CANDIDATE" > /tmp/teleframe-baseline-candidate.txt
-        if awk -F'\t' \
-            -v PRIV=/tmp/teleframe-baseline-candidate.txt \
-            -v LIST=/tmp/teleframe-public-list.txt \
-            -v TREE=/tmp/teleframe-public-tree.txt \
-            '
-            FILENAME == PRIV  { n = split($1, f, " "); priv[$2] = f[3]; next }
-            FILENAME == LIST  { published[$1] = 1; next }
-            {
-              p = $2
-              if (!(p in published)) { next }
-              n = split($1, f, " ")
-              if (!(p in priv) || priv[p] != f[3]) { drift++ }
-            }
-            END { exit (drift > 0) }
-            ' /tmp/teleframe-baseline-candidate.txt /tmp/teleframe-public-list.txt /tmp/teleframe-public-tree.txt
-        then
-          PUBLISH_BASELINE="$BASELINE_CANDIDATE"
-          PUBLISH_BASELINE_SUBJECT="$BASELINE_CANDIDATE ($(git -C "$CI_PROJECT_DIR" log --oneline -1 "$BASELINE_CANDIDATE"))"
-          cp /tmp/teleframe-baseline-candidate.txt /tmp/teleframe-private-tree.txt
-          break
-        fi
-      done
+      # THE OFF-BY-SIX, MEASURED 2026-10-18 — WHY THE SEARCH IS NO LONGER THE
+      # ANSWER, ONLY THE FALLBACK.
+      #
+      # The window above is a cost control, and that is the whole bug: it makes
+      # the answer to an unbounded question ("which private commit produced this
+      # public tree?") EXPIRE. Measured on this repository: the live public tip
+      # is an unedited publish of fb114972, which is 55 commits back — the search
+      # resolves at candidate #56 and the window is 50. No candidate matched, the
+      # fallback below compared the stale public tip against private HEAD, called
+      # 168 unmodified older blobs "content drift", and refused to publish. Result:
+      # NOTHING was pushed, GitHub received no commit, and every CI gate in this
+      # project — the full suite, the DB tracks, the regen gates, the fidelity
+      # audit — went dark for three days with no red anywhere a human reads. The
+      # last GitHub run of any kind was 2026-10-15T15:54:19Z and it FAILED.
+      #
+      # This file had already been bitten by the same defect once, at 40 commits,
+      # and the window was raised from 40 to 50 rather than the defect being
+      # removed. It was bitten again at 55. Raising it again would only move the
+      # cliff, so the answer is now read from where it was always written: the
+      # publish commit's own message names the private commit it was produced
+      # from, and that statement does not expire.
+      #
+      # THE FIX IS NOT "TRUST THE MESSAGE". bin/resolve-publish-baseline.sh takes
+      # the declared sha as a CANDIDATE and accepts it only when the same
+      # blob-for-blob comparison passes against it, so an edited or fabricated
+      # message fails verification and the search runs anyway. The FATAL, the HEAD
+      # fallback and the content comparison below are untouched: an out-of-band
+      # public edit still stops the push, exactly as it did before. What changed
+      # is only that the gate can now tell STALE from TAMPERED without running out
+      # of window first.
+      #
+      # bin/verify-publish-baseline.sh proves all three outcomes against the LIVE
+      # public branch — resolves it, survives a rewritten message, and REFUSES a
+      # single edited published blob even when handed the correct declared sha. Run
+      # it before trusting this job.
+      if bash bin/resolve-publish-baseline.sh \
+          --public-dir="$PUBLISH_DIR" \
+          --list=/tmp/teleframe-public-list.txt \
+          --tree=/tmp/teleframe-public-tree.txt \
+          --repo="$CI_PROJECT_DIR" > /tmp/teleframe-baseline.txt 2>&1; then
+        PUBLISH_BASELINE="$(awk '/^RESOLVED /{print $2}' /tmp/teleframe-baseline.txt)"
+        PUBLISH_BASELINE_SOURCE="$(awk -F': ' '/^source/{print $2; exit}' /tmp/teleframe-baseline.txt)"
+        PUBLISH_BASELINE_SUBJECT="$PUBLISH_BASELINE ($(git -C "$CI_PROJECT_DIR" log --oneline -1 "$PUBLISH_BASELINE"), found by $PUBLISH_BASELINE_SOURCE)"
+        git -C "$CI_PROJECT_DIR" ls-tree -r "$PUBLISH_BASELINE" > /tmp/teleframe-private-tree.txt
+      else
+        PUBLISH_BASELINE=""
+        PUBLISH_BASELINE_SUBJECT="private HEAD (NO BASELINE FOUND — see the FATAL below)"
+      fi
+      sed 's/^/  /' /tmp/teleframe-baseline.txt
 
       # No baseline means the public branch carries a published blob this
       # repository has never produced, which IS the out-of-band edit this gate
