@@ -10535,3 +10535,36 @@ tests/Schema/ShipDialGoldenTest.php         ceiling             62 -> 63
 and records that it already happened at **60 → 61**. So this is the **third**
 occurrence, and the rule is already written — it just has to be obeyed every time,
 which is the only property that makes a written rule worth anything.
+
+### LANES IN FLIGHT AT `ad7b5445` — three, one file each, ALL STILL RUNNING
+
+Goal 46.87's wave. Discovered in ONE step, disjoint file ownership, and every one of
+them is on a file no other lane owns.
+
+| lane | owns | doing |
+|---|---|---|
+| `eb6fd5aa-98ab-4e41-88b3-79648cea1fff` | `src/Teleframe/Backup/` dumper + `bin/prove-v1/v13-laravel-db-backup.php` + `tests/Backup/` | **the missing `SqliteDumper`**, so V1.3's *"default behaviour … installed in a laravel"* stops refusing on a stock host |
+| `9ca25cca-4aa4-4e7e-a83a-18b4ae76b007` | `src/Teleframe/Backup/**`, `src/Teleframe/Store/**`, `tests/Backup/**`, `docs/backup.md` | the ledger's three defects: no `tf_store_media` row for a dump, "storage free" unreachable for sealed objects, and an FK that orphans an already-uploaded remote |
+| `939ee4bf-1a63-4f20-a98c-7d3405763ede` | `AGENTS.md`, the `docs/schema/fidelity-audit.md` header | the rule **the engine that regenerates a committed artefact must be named in it**, beside its two measured instances |
+
+**NONE OF THEM HAD WRITTEN A FILE BY `ad7b5445`** — all three are still reading or
+running a host install (`/tmp/lane-v11`, `/tmp/lane-v12`, `/tmp/lane-v13` exist, so
+they are inside the host gate, which builds a fresh Laravel and takes minutes per
+run). **A quiet lane is not a dead lane:** none is terminal, so none may be
+cancelled. The next action on this goal is to COLLECT all three before anything else
+is dispatched, and to review each lane's files before committing — three agents that
+each ran the 1769-line gate will have opinions about the same file.
+
+### STATE AT `ad7b5445` — pushed to GitLab AND GitHub, mirror green
+
+```
+origin/main   ad7b5445   0 ahead / 0 behind
+storage/main  ad7b5445   0 ahead / 0 behind     (github.com/…/teleframe-private)
+public/main   tree identical to the export of HEAD (measured by tree hash)
+```
+
+GitHub on the publish: `host-install` **success** · `security` **success** ·
+`db-tracks` **success** · `fidelity-audit` **success** · `regen-gates` running ·
+`verify-php` running and **expected red** — the 57-site
+`EveryNameShapedRelationHasAVerdictTest` is committed red ON PURPOSE, because a green
+build covering less than the suite is worse than a red one.
