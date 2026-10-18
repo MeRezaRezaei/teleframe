@@ -46,10 +46,11 @@
     },
     "Bus": {
       "seconds": 364.412,
-      "kind": "measured",
+      "kind": "floor",
       "source": "ci/shard-timings-raw.tsv [exit 1: another lane owned that run; seconds are a floor]",
-      "measured_at": "2026-10-17",
-      "over_target": true
+      "measured_at": null,
+      "over_target": true,
+      "note": "NOT A MEASUREMENT. This run exited non-zero because another lane owned the machine; the seconds are a lower bound on a broken run. Re-measure alone on a clean tree before quoting this number as a duration."
     },
     "Concerns": {
       "seconds": 0.423,
@@ -59,18 +60,19 @@
       "over_target": false
     },
     "Config": {
-      "seconds": 4.848,
+      "seconds": 1.563,
       "kind": "measured",
-      "source": "ci/shard-timings-raw.tsv",
-      "measured_at": "2026-10-17",
+      "source": "ci/shard-timings-raw.tsv \u2014 re-measured 2026-10-18 against pinned commit 07cf79c9 (clean tree), 3 runs, median of 1.47/1.67/1.56, exit 0. The previous 4.848 (2026-10-17) was taken while tests/Config was deterministically RED at HEAD; the two did not describe the same tree.",
+      "measured_at": "2026-10-18",
       "over_target": false
     },
     "Console": {
       "seconds": 689.228,
-      "kind": "measured",
+      "kind": "floor",
       "source": "ci/shard-timings-raw.tsv [exit 2: another lane owned that run; seconds are a floor]",
-      "measured_at": "2026-10-17",
-      "over_target": true
+      "measured_at": null,
+      "over_target": true,
+      "note": "NOT A MEASUREMENT. This run exited non-zero because another lane owned the machine; the seconds are a lower bound on a broken run. Re-measure alone on a clean tree before quoting this number as a duration."
     },
     "Control": {
       "seconds": 1.523,
@@ -109,10 +111,11 @@
     },
     "Handler": {
       "seconds": 336.531,
-      "kind": "measured",
+      "kind": "floor",
       "source": "ci/shard-timings-raw.tsv [exit 2: another lane owned that run; seconds are a floor]",
-      "measured_at": "2026-10-17",
-      "over_target": true
+      "measured_at": null,
+      "over_target": true,
+      "note": "NOT A MEASUREMENT. This run exited non-zero because another lane owned the machine; the seconds are a lower bound on a broken run. Re-measure alone on a clean tree before quoting this number as a duration."
     },
     "Identity": {
       "seconds": 1.526,
@@ -123,17 +126,19 @@
     },
     "Ingest": {
       "seconds": 2201.0,
-      "kind": "measured",
+      "kind": "floor",
       "source": "ci/shard-timings-raw.tsv (re-measured ALONE after the 137; authoritative) [exit 2: another lane owned that run; seconds are a floor]",
-      "measured_at": "2026-10-17",
-      "over_target": true
+      "measured_at": null,
+      "over_target": true,
+      "note": "Self-contradictory as committed: the raw file calls 2201.0 \"authoritative\" while the same run exited 2. A failed run is a floor, not a measurement. 2201.0 is a LOWER BOUND on a broken run and must not be read as how long tests/Ingest takes."
     },
     "Laravel": {
       "seconds": 201.947,
-      "kind": "measured",
+      "kind": "floor",
       "source": "ci/shard-timings-raw.tsv [exit 2: another lane owned that run; seconds are a floor]",
-      "measured_at": "2026-10-17",
-      "over_target": true
+      "measured_at": null,
+      "over_target": true,
+      "note": "NOT A MEASUREMENT. This run exited non-zero because another lane owned the machine; the seconds are a lower bound on a broken run. Re-measure alone on a clean tree before quoting this number as a duration."
     },
     "Live": {
       "seconds": 1.467,
@@ -158,10 +163,11 @@
     },
     "Mirror": {
       "seconds": 440.381,
-      "kind": "measured",
+      "kind": "floor",
       "source": "ci/shard-timings-raw.tsv [exit 2: another lane owned that run; seconds are a floor]",
-      "measured_at": "2026-10-17",
-      "over_target": true
+      "measured_at": null,
+      "over_target": true,
+      "note": "NOT A MEASUREMENT. This run exited non-zero because another lane owned the machine; the seconds are a lower bound on a broken run. Re-measure alone on a clean tree before quoting this number as a duration."
     },
     "MySql": {
       "seconds": null,
@@ -173,10 +179,11 @@
     },
     "New": {
       "seconds": 57.35,
-      "kind": "measured",
+      "kind": "floor",
       "source": "ci/shard-timings-raw.tsv [exit 2: another lane owned that run; seconds are a floor]",
-      "measured_at": "2026-10-17",
-      "over_target": false
+      "measured_at": null,
+      "over_target": false,
+      "note": "NOT A MEASUREMENT. This run exited non-zero because another lane owned the machine; the seconds are a lower bound on a broken run. Re-measure alone on a clean tree before quoting this number as a duration."
     },
     "Notify": {
       "seconds": 2.138,
@@ -194,10 +201,11 @@
     },
     "Pg": {
       "seconds": 12.52,
-      "kind": "measured",
+      "kind": "floor",
       "source": "ci/shard-timings-raw.tsv [exit 2: another lane owned that run; seconds are a floor]",
-      "measured_at": "2026-10-17",
-      "over_target": false
+      "measured_at": null,
+      "over_target": false,
+      "note": "NOT A MEASUREMENT. This run exited non-zero because another lane owned the machine; the seconds are a lower bound on a broken run. Re-measure alone on a clean tree before quoting this number as a duration."
     },
     "Realtime": {
       "seconds": 1.027,
@@ -208,10 +216,11 @@
     },
     "Schema": {
       "seconds": 1758.487,
-      "kind": "measured",
+      "kind": "floor",
       "source": "ci/shard-timings-raw.tsv [exit 2: another lane owned that run; seconds are a floor]",
-      "measured_at": "2026-10-17",
-      "over_target": true
+      "measured_at": null,
+      "over_target": true,
+      "note": "NOT A MEASUREMENT. This run exited non-zero because another lane owned the machine; the seconds are a lower bound on a broken run. Re-measure alone on a clean tree before quoting this number as a duration."
     },
     "Stage": {
       "seconds": 0.936,
@@ -262,5 +271,6 @@
       "measured_at": "2026-10-17",
       "over_target": false
     }
-  }
+  },
+  "_revalidation": "2026-10-18: only Config was re-measured, because AGENTS.md forbids running the full suite on this machine (CI owns it). Every other row still describes the 2026-10-17 run, whose tree was NOT committed. Rows marked kind=floor are corrupted runs, not measurements. Re-measure the rest from a clean pinned commit before quoting any of them as a duration."
 }
