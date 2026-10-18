@@ -9211,3 +9211,161 @@ timeout -k 5 30  grep -n "17 commands\|not currently invoked" AGENTS.md         
 
 **Never** `composer verify`, never bare `vendor/bin/phpunit` — per `AGENTS.md` that stalls 15+
 minutes and is CI's job.
+
+---
+
+## [ ] 46.82 — THE MIRROR IS WEDGED. THE BASELINE WINDOW IS OFF BY SIX, AND GITHUB HAS HAD NO RUN SINCE 2026-10-15.
+
+### WHY THIS, AND NOT THE OTHER THREE CANDIDATES
+
+46.81's round-1 extraction left four lanes and none returned "no other goal". Lane 3
+(the uncommitted wave) is now closed — this session committed and pushed it. The other
+three are lane 1 (V1.1 host-install proof), lane 2 (the two `BotClient` doubles) and lane 4
+(archive purity). The doctrine ranks by blast radius × likelihood × cheapness and takes
+the **worst**, and this finding was measured while finishing 46.81's step 7:
+
+**Finishing 46.81 required pushing `origin main`. Pushing to `origin` IS the mirror
+trigger, so 46.81's step 7 ran the mirror. The mirror FAILED.** That failure is not a
+detail of 46.81 — it is the whole verification apparatus of the project, and it is
+measured, not inferred.
+
+### ⛔ THE FAILURE, PASTED
+
+```
+$ GITLAB_HOST=gitlab.pubg-sell.ir glab ci status
+(failed) • 00m 49s	publish		publish-public
+https://gitlab.pubg-sell.ir/MeRezaRezaei/teleframe/-/pipelines/2350
+SHA: e6682744a5035cde21ade7c1a80230519d972acd
+Pipeline state: failed
+```
+
+From job 12358's own trace:
+
+```
+ compared against: private HEAD (NO BASELINE FOUND — see the FATAL below)
+ content drift  : 168 published paths the private repository does not produce
+ FATAL — the PUBLIC branch has moved: it carries content the private
+        repository does not produce. Nothing was pushed, and nothing will be
+        pushed, because overwriting it is the one thing this job must not do.
+```
+
+### ⛔ THE CAUSE, MEASURED TO THE CANDIDATE — NOT ARGUED
+
+`.gitlab-ci.yml:575` resolves the publish baseline by scanning a **hardcoded 50-commit
+window**, newest-first:
+
+```
+for BASELINE_CANDIDATE in $(git -C "$CI_PROJECT_DIR" log --format=%H -50 HEAD); do
+```
+
+That same awk, run locally with a variable window (`/tmp/repro-baseline.sh`, the gate's
+own `--list`, the real `public/main`, real private history):
+
+```
+$ bash /tmp/repro-baseline.sh 400
+public surface : 5197 paths
+public tip     : 421482c88396de34d134b69b43263ffe2d55fca2
+private HEAD   : e6682744a5035cde21ade7c1a80230519d972acd
+candidate #50  no match
+RESOLVED at candidate #56
+  baseline sha    : fb114972c0c3137795f51f118f2ecd5e55d1e344
+  baseline subject: fb114972 docs(ingest): correct a comment that claimed the tri-state was unbuildable
+  distance from HEAD: 55 commits
+```
+
+**It resolves at #56. The window is 50. The gate is off by six, and the gate's own
+comment says the window is a cost control — "at most 50 `ls-tree` calls" — not a
+correctness bound.** A correctness question ("which private commit produced this public
+tree?") is being answered by a bounded search, so the answer **expires**. Every publish
+after the 50th intervening private commit can never resolve, and from then on the
+fallback at `.gitlab-ci.yml:604` compares the public tip against private HEAD — which is
+red on any repository that changes a published file between publishes, i.e. every
+repository. **The mirror can publish once and then never again.**
+
+This is not a hypothesis about the past. It is the current state: 55 commits back is
+exactly the distance that wedged it, and the file's own header records the same failure
+mode at a smaller scale — *"pipelines 2090/2091/2092 all failed this way, and the public
+branch sat 40 commits behind with no GitHub run, which reads exactly like 'nothing to
+do'."* It happened at 40, the window was raised to 50, and it happened again at 55.
+
+### ⛔ AND WHAT IT COSTS: THE PROJECT'S ONLY FULL-SUITE GATE IS DARK
+
+```
+$ gh run list --repo MeRezaRezaei/teleframe --limit 8
+completed	failure	chore(public): publish the public surface of teleframe…	verify-php	main	push	38764410834	33m2s	2026-10-15T15:54:19Z
+```
+
+The newest GitHub run of any kind is **2026-10-15T15:54:19Z**, and the full suite
+**failed** in it after 33 minutes. Since then: nothing. Three days. Every "CI will catch
+it" in `AGENTS.md` has been false for all of them, and — per `AGENTS.md`'s own rule —
+**the absence of a GitHub run is not a pass.**
+
+### ⛔ AND THE ANSWER IS ALREADY WRITTEN ON THE PUBLIC BRANCH, UNREAD
+
+The publish commit's message names the private commit it was produced from
+(`.gitlab-ci.yml:805`). Read it:
+
+```
+$ git log -1 --format=%s public/main
+chore(public): publish the public surface of teleframe. Produced by
+bin/export-public-repo.sh from the private repository
+(fb114972c0c3137795f51f118f2ecd5e55d1e344 on main), …
+```
+
+**That sha is `fb114972…` — exactly the baseline the 56-candidate search found.** The
+gate searches 50 commits to learn something the public branch states in its own commit
+message, and the search's answer expires while the message's does not.
+
+### THE FIX: DECLARED-FIRST, THEN VERIFIED, THEN SEARCHED — NEVER A WINDOW
+
+Reading the declared sha is not enough on its own, and the fix must not weaken the gate:
+a message is text and text can be edited. So the baseline becomes a **candidate**, and
+the candidate is accepted **only when the same blob comparison the gate already performs
+passes against it**. A forged or stale message fails verification, and the gate then
+falls back to the search, and then fails as it does today.
+
+1. **Declared candidate** — parse the 40-hex sha from the public tip's commit message.
+2. **Verify** — run the gate's existing awk against `git ls-tree -r <declared>`. Accept
+   only on zero drift, and print the gate's own existing verdict line ("an UNEDITED
+   publish of that commit — stale, not tampered").
+3. **Search fallback** — the existing newest-first search, window raised from 50 to 200
+   only so the fallback is not the first thing that breaks; it is a fallback, not the
+   answer.
+4. **Nothing changes if verification fails** — HEAD fallback and FATAL stand.
+
+Blast radius is total (every CI gate lives behind this job), likelihood is 1.0
+(measured, job 12358), and the cost is one awk block plus one constant.
+
+### MISSION PLAN
+
+- [ ] **1. Red first.** Commit a repo-owned verifier that reproduces the gate's own
+      resolution and reports it as FAILING at the shipped `-50` against the live public
+      branch. Paste the red.
+- [ ] **2. Fix `.gitlab-ci.yml`** — declared-sha candidate first, content-verified,
+      search as fallback. Do not remove the FATAL, the HEAD fallback, or the content
+      comparison. A fix that makes the gate pass by making it weaker is a regression.
+- [ ] **3. Green.** The same verifier must now RESOLVE at `fb114972…` from the declared
+      message with zero drift, and must still FAIL loudly when the declared sha is
+      absent or wrong. Paste the green AND the failure case.
+- [ ] **4. Break-the-gate proof.** Point the verifier at a fabricated public tree with
+      one edited blob and show it refuses. *A gate never observed failing is not a gate.*
+- [ ] **5. Record the wedge** where a later reader will meet it: `AGENTS.md`'s CI section
+      (three days dark, the off-by-six, and that the answer is in the commit message) and
+      the coverage ledger. No committed number may describe a tree that was never
+      committed, and no committed prose may claim a mirror is running when it is wedged.
+- [ ] **6. Commit, push `origin main`, then gate on the MIRROR first** — `glab ci status`
+      until `publish-public` succeeds, and only then `gh run list`. A green mirror is the
+      precondition for reading GitHub CI; GitHub CI red before the mirror is meaningless.
+
+### VERIFY
+
+```bash
+timeout -k 5 180 bash bin/verify-publish-baseline.sh          # RESOLVED fb114972, drift 0
+timeout -k 5 180 bash bin/verify-publish-baseline.sh --tamper # refuses, exit non-zero
+timeout -k 5 60  grep -n 'log --format=%H -50 HEAD' .gitlab-ci.yml   # no output
+timeout -k 5 120 vendor/bin/phpunit tests/Config --colors=never      # OK (76)
+timeout -k 5 300 php bin/scan-credentials.php                         # exit 0
+```
+
+**Never** `composer verify`, never bare `vendor/bin/phpunit` — per `AGENTS.md` that stalls
+15+ minutes and is CI's job, and CI is currently the thing being repaired.
