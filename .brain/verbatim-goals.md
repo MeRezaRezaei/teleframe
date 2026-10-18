@@ -10172,7 +10172,7 @@ filled faster than that is a list nobody can check.
 
 ---
 
-## [ ] 46.86 — "SET THOSE AS GOAL AND DO THEM." THE SIX VERSION-ONE CAPABILITIES.
+## [x] 46.86 — "SET THOSE AS GOAL AND DO THEM." THE SIX VERSION-ONE CAPABILITIES.
 
 ### THE OPERATOR'S OWN WORDS, 2026-10-18
 
@@ -10263,3 +10263,92 @@ timeout -k 5 300 php bin/scan-credentials.php
 ```
 
 **Never** `composer verify`, never bare `vendor/bin/phpunit`.
+
+### ✅ ALL SIX PROVEN — measured on a pinned commit, by the orchestrator, not by the lanes
+
+```
+$ TMPDIR=/tmp/main-v1 COMPOSER_HOME=/tmp/main-v1/composer-home php bin/prove-host-install.php
+  ✓ V1.4 mtproto-all is reachable from the host install for BOTH the user and the bot scope (nothing dials)
+  ✓ V1.5 passport-login is reachable from the host install: with Passport CONFIGURED a Laravel user really logs in (no credential, no socket)
+  ✓ V1.1 the notify/logger system: a level becomes a topic, a topic becomes a thread_id, and a long payload splits into a message context plus files the browser can render
+  ✓ V1.2 Telegram as backup storage: 4 GB chunking, a password, and a coded context string so Telegram cannot read the payload
+  ✓ V1.3 the default behaviour: the host's own Laravel database dumped on a schedule into a channel
+  ✓ V1.6 a bot or user app responds to an update from the host install: a registered handler actually resolves and runs
+  ✓ V1 the operator asked for six capabilities and this host install proves all six by name
+RESULT: PASS — the package installs and boots in a fresh Laravel host.
+```
+
+**3345 lines, four files, one per capability**, each written by its own lane with its own file —
+so the parallelism cost nothing in merge risk and the merge asserts the six by name rather than
+trusting a glob. Each lane's sub-checks: V1.1 **8**, V1.2 **21**, V1.3 **17**, V1.6 **23**.
+
+### WHAT EACH LANE PROVED, AND WHAT IT COULD NOT — the honest half
+
+**V1.1 — notify/logger.** 8 PSR-3 levels → 8 DISTINCT forum `thread_id`s through the HOST's own
+config rows, replacing the shipped 1..8 so nothing can be reading a default. A 6.7 KB payload over
+the 4096 message row becomes a `sendDocument`: the wire message keeps the opening under the 1024
+caption cap and the file carries the whole remainder **including a marker planted at the end**.
+Premium: the same payload refused without it and allowed with it — shipped mtproto file row
+2 GiB → 4 GiB, host-merged caption row 1024 → 2048, both read off the capability table — and the
+BEHAVIOURAL half, at a pinned clock with budgets enforced: the second send in one second is
+**refused** on the 1 msg/s row without premium and both go out with it. A real `Throwable` through
+the shipped `ExceptionReporter` lands as `text/html` whose bytes are a complete `<!DOCTYPE html>…
+</html>` document with the message **escaped** and no external reference.
+
+**V1.2 — Telegram as backup store.** Five real `teleframe:backup run` invocations. Chunk size
+**derived from a byte size**, peak-memory delta < 8 MiB proving no 4 GiB payload was fabricated.
+Everything Telegram can read is proven to carry no payload marker, no path, no set id, no salt and
+no plaintext chunk address; the caption's coded fragment (`TBC1:` + base64) opens with the
+package's own `VaultCrypto`. A bot chat is **refused by name**; a group and a channel both work;
+a legacy basic group dials `inputPeerChat` while a supergroup dials `inputPeerChannel`. The index
+reads back complete **in both directions** and restores byte for byte.
+
+**V1.3 — scheduled Laravel DB dump.** Real bytes out of the HOST's live PDO, proven by content (it
+contains the host's own `users` DDL plus the probe's seeded row). Registered on the host's
+scheduler and visible to a **second real host process**. Every send is `inputPeerChannel`, never a
+bot chat. The "pure" idea: a `MediaReference` hash is returned, republishing by it uploads
+**nothing**, and the local spool file is **freed** while the bytes stay readable from the channel.
+
+**V1.6 — bot and user apps.** A closure handler and a **class-name handler resolved from the
+container** both ran on real inbound updates; the matcher ran ONLY the matching handler in three
+discriminating cases; a user app fired on the real constructor and a bot app outranked a plain
+handler on the same one; `messages.getHistory` carries the message's own peer array and the reply
+`messages.sendMessage` carries `message === 'you said: ping'`. Scheduled calls previewed onto the
+seam and run through the bot transport.
+
+### ⛔ FIVE THINGS THIS RUN FOUND, STATED RATHER THAN ROUNDED AWAY
+
+1. **The package ships NO sqlite dumper.** `MysqlDumper` + `PostgresDumper` only — so a stock
+   Laravel host's own default database is **not dumpable as shipped**. Real bytes came from a
+   host-supplied `DatabaseDumper` on the package's own seam. That is a gap in V1.3, not a probe
+   limitation.
+2. **A backup run writes no `tf_store_media` row.** A dump's "hash" is only the content sha256 in
+   the run ledger. That is exactly what a "pure" dump would have to close, and it is not closed.
+3. **"Keep Laravel storage free" is reachable for RAW objects only.** A sealed object is ciphertext
+   in the channel, so the remote's provable hash never equals the local plaintext's and the reclaim
+   correctly refuses `content-mismatch` and keeps the file.
+4. **`tf_store_backup_runs.account_id` is FK-bound to `telegram_accounts.user_id`.** A backup
+   pointed at an unregistered account fails the ledger insert **after the dump has already been
+   uploaded to the channel** — an orphaned remote with no local record.
+5. **The shipped default chunk size is 4 MiB, not 4 GiB.** The operator's 4 GiB figure belongs to
+   `Store\ChunkPlanner`; the backup module uses one-message-per-chunk. The probe asserts the shipped
+   value AND exercises 4 GiB for real on a premium set, rather than quietly agreeing with the
+   docblock.
+
+Plus, from V1.6: **the host's PSR-16 cache is `DatabaseStore`, so `ReplayDedup` persists across
+processes** — a repeat run replay-dropped 11 of 23 checks while the first was green. Fixed with a
+per-run nonce, **not** by masking the host's cache. And `MessageCompiler` caches the compiled PLAN,
+not the template, so a broken template stayed green on a repeat; fixed with the shipped
+`MessageCompiler::forget()`.
+
+### RED WAS OBSERVED, NOT ASSUMED
+
+V1.6's lane broke seven things and pasted the red each time: the reply template stops carrying the
+inbound text; the bot app's `AppCall` renamed off `sendMessage`; the user app stops calling
+`read()`; a hot app's trigger names a constructor nothing delivers; the "bot" app declared with
+`AppMode::User`; the handler's container bindings removed; a typing handler turned into a
+higher-priority `*` catch-all. **A gate never seen failing is not a gate**, and this one was seen
+failing seven ways before it was allowed to be green.
+
+`php bin/scan-credentials.php` exit 0, `php bin/standalone-smoke.php` exit 0, `php -l` clean on all
+four files.
