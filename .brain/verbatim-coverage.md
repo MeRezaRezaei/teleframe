@@ -439,3 +439,75 @@ re-extraction pass, not to this one.
 - **43 indexed dates**, 2026-09-03 → 2026-10-17.
 - `.brain/verbatim.md` cumulative aggregate: **22 day sections, 1827 entries**
   (1825 generated + the 2 entries of the curated 2026-10-15 section).
+
+---
+
+## 12. Two of the operator's own goal texts are NOT in the archive, and cannot be recovered from this host
+
+Recorded 2026-10-18, goal 46.83. **This is a permanent, unrecoverable loss, not a
+task with an owner.** It is written here so that every later reader who counts
+entries knows what the count excludes.
+
+### What is missing
+
+Two `role=user` parts, both of them the operator setting a goal in his own words
+through the goal plugin:
+
+| when | session | recoverable prefix |
+|---|---|---|
+| 2026-10-07 07:15:54 UTC | `ses_ef4a1e806ffeRIWkHhesNM0x7F` | `⚠️ Replacing active goal: "Make the teleframe mirror a faithful COPY of the database Telegram itself designed ` |
+| 2026-10-10 19:51:33 UTC | `ses_ef4a1e806ffeRIWkHhesNM0x7F` | `⚠️ Replacing active goal: "Execute the 2026-10-10 verbatim in its stated order: (1) prove the code is logicall` |
+
+Both prefixes are cut mid-word: `…itself designed ` and `…prove the code is logicall`.
+Neither is in `2026-10-07-notes.md`, nor in `2026-10-10-notes.md`, nor in the
+cumulative `.brain/verbatim.md` — measured, `grep -c` returns 0 in all three.
+
+### Why they were dropped
+
+`exclusion_reason()` classifies a goal-plugin event as control-plane and excludes
+it. That is the right default — a `⚠️ Replacing active goal:` line emitted by the
+harness is machine text — but these two events are the operator's *words inside* the
+harness's framing, and the classification does not look inside the quoted text. The
+script's own review-file header states the rule this breaks: *"The human's raw words
+must never be dropped silently."*
+
+### Why they cannot be recovered here
+
+The only surviving copy is `.brain/verbatim/.agent-text-review.md`, which stores
+~95 characters per dropped part (lines 780 and 882). The source of record is
+unreadable:
+
+```
+$ python3 -c "sqlite3.connect('file:/home/me/.local/share/opencode/opencode.db?mode=ro',uri=True)"
+/home/me/.local/share/opencode/opencode.db FAIL OperationalError unable to open database file
+/home/codeh/.local/share/opencode/opencode.db OK
+```
+
+`/home/me` is a different user's home; the process running this work is `codeh` and
+gets **permission denied**. So the full text of both entries exists nowhere
+reachable from this machine.
+
+### The consequence, stated so it cannot be quietly inherited
+
+Any goal whose only statement was inside one of those two strings is not derivable
+from the archive. §11's sibling-purity task is in the same position and for the
+same reason — it requires re-extracting days whose only source is this DB. **Both
+are closed as unrecoverable-on-this-host, not deferred.** A future pass that claims
+to run them is either running on the machine that owns `/home/me`, or is inventing
+text.
+
+### A hypothesis this ledger records because it was REFUTED
+
+§11's open items invite a "purity repair" driven by `LANE_SIGNATURES`. Do not build
+it. Those signatures include `read-only`, `do not commit`, `do not edit`, `exclusive`,
+`repo at ` and `timeout -k 5`; as bare substrings they hit **399** of the 2550 stored
+entries, among them text that is plainly the operator's — *"why my repo at branch
+chore package is still like a laravle instaltion"*, *"ok so commit push what we have
+for now"*.
+
+Executed against the archive, the SHIPPED rule drops **0** of 2550, because
+`PASTED_DOC_MARKERS` is tested before the signature set and every in-scope signature
+hit is a pasted skill document. The rule is correct. A sweep built on the
+fingerprint list would have deleted his words, and it would have looked like a
+cleanup. `bin/verify-verbatim-archive.sh` now reports both numbers side by side so
+the two can never be confused again.

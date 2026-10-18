@@ -857,6 +857,40 @@ function frictionCatalogue(): array
             'covers' => ['bin/test-e2e.php'],
             'incomplete' => [],
         ],
+        // ---- THE PUBLISH BASELINE, AND WHY IT IS CLAIMED AT ALL.
+        // Discovered from .gitlab-ci.yml:publish-public. The job that resolves
+        // "which private commit produced this public tree" was answering an
+        // unbounded question with a 50-commit search, so its answer EXPIRED; the
+        // repository crossed 55 commits, nothing matched, and the mirror refused
+        // to publish — which silently darkened every CI gate routed through it
+        // (measured 2026-10-18, goal 46.82). A gate that stops answering is not
+        // a gate, so the resolution is claimed here and run locally against the
+        // LIVE public branch, including the case that must refuse.
+        [
+            'name' => 'publish-baseline',
+            'tier' => 'fast',
+            'why' => 'the publish-baseline resolution can no longer tell a stale public copy from a moved one, so the mirror refuses to publish and every CI gate behind it goes dark with no red',
+            'command' => 'bash bin/verify-publish-baseline.sh',
+            'timeout' => 600,
+            'covers' => ['bin/resolve-publish-baseline.sh'],
+            // 2 = usage error, or the public ref is not fetched. Neither is a
+            // green tree; a silent skip here is exactly how the 2026-10-18
+            // blackout lasted three days unnoticed.
+            'incomplete' => [2],
+        ],
+        [
+            'name' => 'mutation-gate',
+            'tier' => 'ci',
+            'why' => 'a test that cannot fail is not a test, and only a mutant knows which of ours cannot (composer scripts `mutants` / `mutants:gate`; heavy, opt-in by policy)',
+            'command' => '',
+            'timeout' => 0,
+            'covers' => [
+                'bin/run-mutation-gate.sh',
+                'bin/infection-preflight.php',
+                'bin/infection-result-assert.php',
+            ],
+            'incomplete' => [],
+        ],
     ];
 }
 

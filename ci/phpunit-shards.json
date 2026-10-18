@@ -185,7 +185,8 @@
                 "tests/Schema/SchemaArtifactsTest.php",
                 "tests/Schema/SchemaRegeneratorTest.php",
                 "tests/Ingest/MirrorAndBackfillAvoidTheUpdateKeyspaceTest.php",
-                "tests/Ingest/UpdateStoredDefersListenersUntilCommitTest.php"
+                "tests/Ingest/UpdateStoredDefersListenersUntilCommitTest.php",
+                "tests/Support/FakeUserScopeDifferentialTest.php"
             ]
         },
         {
