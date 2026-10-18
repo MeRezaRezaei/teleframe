@@ -10105,3 +10105,67 @@ update's peer triad, which §4 row 1 classifies as a genuine structural blocker,
 **The correct signal** is the relation's own local/foreign key pair in the generated
 model, matched on BOTH sides. Reading it off the model text is what makes a verdict
 a measurement rather than a guess, which is the whole lesson of this goal.
+
+### THE TRIAGE, MEASURED — and it produced a class WORSE than the one the goal opened on
+
+The correct signal, as recorded above: the relation's own local/foreign key pair in
+the generated model, matched on BOTH sides. Run against all 58 sites, reading
+`src/Schema/Generated/Models/*.php` and their own `protected $table`:
+
+```
+sites: 58
+DECLARED as a relation, yet unconstrained:   6
+"EXPLAINED" by a model docblock:             11   (all 11 are FALSE matches, below)
+SILENT — no relation, no docblock, nothing:  41
+```
+
+**41 are silent.** The model exists, and the column appears in no relation and no
+docblock anywhere. Nothing in the codebase declares, explains, or even notices them.
+
+**The 11 "explained" are false matches and are reclassified.** The docblock that
+mentions the column explains a DIFFERENT relation: `tf_channel_participants_peer.channel_id`
+is explained by a `belongsTo(TlChannelParticipant::class, 'channel_id', …)` — the
+parent is `tf_channel_participants`, not the `tf_channels` the site names. So the
+code offers no explanation against the parent any of these 58 name.
+
+### ⛔ AND THE 6 ARE WORSE THAN THE 34 THIS GOAL OPENED ON
+
+```
+tf_admin_log_events.user_id       -> tf_users       model: belongsTo(TlUser::class, 'user_id', 'id')   NO foreign key
+tf_channel_participants.user_id   -> tf_users       model: belongsTo(TlUser::class, 'user_id', 'id')   NO foreign key
+tf_channel_updates.channel_id     -> tf_channels    model: belongsTo(TlChannel::class, 'channel_id', 'id') NO foreign key
+tf_updates.channel_id             -> tf_channels    model: belongsTo(TlChannel::class, 'channel_id', 'id') NO foreign key
+tf_updates.chat_id                -> tf_chats       model: belongsTo(TlChat::class, 'chat_id', 'id')     NO foreign key
+tf_updates.user_id                -> tf_users       model: belongsTo(TlUser::class, 'user_id', 'id')     NO foreign key
+```
+
+**The generated model asserts a relation the database does not enforce.** That is
+strictly worse than an undeclared column, because a reader of `TfUpdates.php` sees a
+`belongsTo` and believes the constraint is there. Eloquent's `belongsTo` issues a
+`SELECT`, so it yields a null or a wrong row rather than an error — which is the
+failure the OTHER gate's own docblock names: *"A soft link is invisible until a query
+fails, and the failure is a wrong answer rather than an error."* These six are the
+live instance of that sentence.
+
+Three of them are `tf_updates`' own peer triad (`user_id`, `chat_id`, `channel_id`).
+`docs/schema/null-fk-inventory.md` §4 row 1 excuses the triad on the tables that use a
+**`{base}_type` discriminator**, where one FK genuinely cannot branch. **`tf_updates`
+does not use a discriminator** — it carries three separate columns — so that excuse
+does not reach these three. They are mechanically FK-able today.
+
+**WHAT THIS CHANGES IN THE MISSION.** The goal opened on "34 documented sentinels
+plus 8 soft links". The measured population is **58**, of which **41 have no excuse
+anywhere** and **6 carry a model that lies about them**. The migration work is
+therefore larger than the inventory says, and the FIRST migration is not a choice
+between 34 candidates — it is the six where code already promises the constraint and
+the database does not deliver it. **Those six first**, because they are the ones a
+reader is actively misled by today.
+
+### THE VERDICT LIST IS NOT BEING FILLED WITH NAMES YET, ON PURPOSE
+
+Every entry must carry a reason, and 58 reasons written from a string match is what
+produced the discarded 51. The correct order is the reverse of that: **the six are
+decided** (DEFECT — the model already asserts them), the eleven are re-examined
+against the parent each docblock actually names, and the remaining 41 are read
+against `docs/schema/null-fk-inventory.md` §2.4 and §4 row by row. A verdict list
+filled faster than that is a list nobody can check.
