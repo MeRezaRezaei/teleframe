@@ -210,7 +210,7 @@ under `MeRezaRezaei\Teleframe\*`).
 | Consumer modules | `src/Teleframe/{AccountLifecycle,Ingest,Bus,Daemon,Backfill,Backup,Control}/` | Tenant-scoped Ingest (Postgres truth, `UpdateStored` event), Redis stream Bus (`tg:stream:updates`, consumer group `teleclient`, route table `tg:bus:routes`, DL `tg:stream:dead-letter`), multi-account `Daemon`, quota-aware `BackfillWorker`, encrypted `Backup` vault, `AccountLifecycle` (TfAccount's Eloquent observer → `AccountAdded`/`AccountRemoved`/`BotAdded` lifecycle events + best-effort reload signal on the bus reload channel for daemons). `Control` = relay seam ("sit in the middle"): `RelayMessage`/`RelayFilter`/`RelayPipeline` onion + lazy `AccountRelay` (built by `RelayFactory`/`RelaySessionResolver` in `src/Laravel/Services/`; vault scope, never dials at construction), `AccountUpdateStream` (bus → INBOUND relay message), PSR-16 `RelaySessionRegistry`, transport terminal `RelayTerminal` (OUTBOUND → bound client `call()`, reply → INBOUND) wired by `RelayFactory::terminalFor`, client-in frame-dial seam `RelayFrameDialBridge` (managed vault `SessionData` → lazily-dialed `EncryptedConnection`, `withFramePump()`, `swapScopeResolver()` = multi-account switch; `lazy()`/`RelayFactory::bridgeFor()` derive the connection from a live scope's `getSession()` on first use — both plain-PHP-constructible), obfuscated2 transport terminal `RelayServer`/`Obfuscated2Codec` in `src/Core/MTProto/Transport/`, presence API + feed + switch (`GET/POST accounts/{id}/presence`, `POST accounts/{id}/switch` → `RelayPresenceController`/`RelaySwitchController` in `src/Laravel/Http/Controllers/Dashboard/`, routes in `DashboardRoutes.php:71-77`; feed via `PresenceFeed` in `src/Teleframe/Realtime/` → `account:{id}:updates` through `CentrifugoBridge`, `Control\RelayAccountsCatalog` switch menu; `Laravel\Services\RelayActiveAccount` persists the ACTIVE context in PSR-16, never a session string), `tgweb-patches/` client getDC hook. |
 | More Teleframe | `src/Teleframe/{BotMap,Identity,Message,Mirror,Realtime,Repositories,Stage,Store,Testing,Vault}/` | `BotMap` (bot entry/transport/token vault), `Identity` (bindings, `TgUser`/`TlUserBinding`), `Message` (`MessageFactory`/`MessageCompiler`/`EntityParser`), `Mirror` (mirror models), `Realtime` (`PresenceFeed` + `CentrifugoBridge`/`ChannelNames`/`HttpCentrifugoBridge`), `Repositories` (`MessagesUnion`), `Stage` (stage-state registry + middleware), `Store` (S3/media store service), `Testing` (plain-PHP `FakeDispatcher`), `Vault` (credential vault models + `Vault` service). |
 | Handlers | `src/Teleframe/Handler/` (+ `Middleware/`, `Subscriptions/`) | Handler-as-data `HandlerRegistry` (`on`/`onMessage`), zero-regex `HandlerMatcher` (exact / `prefix*` / `*`, first-match + priority), `Update` uprate (`fromBus`/`fromMirror`), 26-line `Pipeline` onion, `UpdateDispatcher` (DI-flavored invoke, lazy model hydration), `EchoEliminator` (Q2d send-time PSR-16 registry, `onOwn` escape hatch), `HandlerSink`/`UpdateStoredHandler` (both intake rows → one pipeline), faked-transport dispatcher in `Teleframe/Testing/` (`FakeDispatcher`). |
-| Console | `src/Laravel/Console/` | `teleframe:login`, `teleframe:poll`, `teleframe:doctor`, `teleframe:schema-audit`, `teleframe:schema-update`, `teleframe:regenerate`, `teleframe:ingest`, `teleframe:ingest:gate`, `teleframe:backfill`, `teleframe:backup`, `teleframe:relay`, `teleframe:daemon`, `teleframe:tstore`, `teleframe:vault-add-account`, `teleframe:vault-add-app`, `teleframe:vault-list`, `teleframe:vault-use-default` (17 commands; one class per file under `src/Laravel/Console/`). |
+| Console | `src/Laravel/Console/` | `teleframe:login`, `teleframe:poll`, `teleframe:doctor`, `teleframe:schema-audit`, `teleframe:schema-update`, `teleframe:regenerate`, `teleframe:ingest`, `teleframe:ingest:gate`, `teleframe:backfill`, `teleframe:backup`, `teleframe:relay`, `teleframe:daemon`, `teleframe:tstore`, `teleframe:vault-add-account`, `teleframe:vault-add-app`, `teleframe:vault-list`, `teleframe:vault-use-default`, `teleframe:app`, `teleframe:clues`, `teleframe:passport`, `teleframe:reindex-search`, `teleframe:routing`, `teleframe:supervise` (23 commands; one class per file under `src/Laravel/Console/`). |
 | Faces | `src/Teleframe/Teleframe.php`, `src/Teleframe/Teleclient.php` | `Teleframe` = one-class compose-not-own facade (also `docs/handlers.md`); `Teleclient` = ingest-only face, byte-stable. |
 | Laravel glue | `src/Laravel/` | `TeleframeServiceProvider` (delegate-container wiring only), `Route::telegramWebhook` macro, `tg.miniapp` middleware, `TF`/`Teleframe` facades, config key `teleframe` (env `TELEFRAME_*`). |
 | More Laravel | `src/Laravel/{Events,Http,Media,Models,Realtime,Store,Stubs}/` + `src/Laravel/{config,resources}/` | `Events` (`TelegramUpdateReceived`/`TelegramResynced`/`TelegramGapDetected`), `Http` (`Controllers/Dashboard/` incl. `DashboardRoutes.php` + relay/presence controllers; `Middleware/` `tg.miniapp`), `Media` (`StorageMedia`), `Models` (routing rules), `Realtime` (bus listeners, e.g. `UpdateStoredCentrifugoListener` — distinct from `Teleframe\Realtime`), `Store` (S3 gateway + hot cache), `Stubs` (`miniapp` stub), `config/` (published `teleframe.php`), `resources/` (views). |
@@ -239,6 +239,33 @@ repository root.
 
 ## Hard rules
 
+- **The working tree is not the record — history is.** This file had no rule about
+  repository state at all until 2026-10-18, and the cost was measured: goals
+  46.73–46.80 were check-marked done in `.brain/verbatim-goals.md` while **eight of
+  them produced no commit**, so all seven defect fixes existed only in the working
+  tree, and `HEAD` was provably red (`tests/Config` — the config declared one
+  `sets.default` key while `ConfigKeyRegistry` classified five) while two committed
+  CI budget files asserted it green. Two agent-wipeout events are on record in
+  `.brain/verbatim/2026-09-29-session-crashes.md:38-42`, where the operator's ruling
+  — *"The working tree is the only trustworthy record"* — is **backwards for this
+  project**. Therefore, binding:
+  - A goal is **not complete** until `git status --porcelain` is empty for the
+    files it touched, and its evidence has been re-measured **against a pinned
+    commit** (`git rev-parse HEAD`), not against a dirty tree.
+  - **No committed number may describe a tree that was never committed.** Timings,
+    budgets and pass counts in `ci/shard-timings-raw.tsv`, `ci/shard-budgets.json`
+    and `.brain/evidence/` are statements about a commit. Re-measure them after the
+    tree is clean, or they are a falsehood every later reader inherits.
+  - **A gate never observed failing is not a gate.** Re-break it, paste the red,
+    restore, paste the green — and paste *both*. A hand-fixed instance proves the
+    sweep was incomplete, never that it was thorough.
+  - `git add` **explicit paths**, never `-A`: an unstaged change surviving *inside* a
+    commit is recorded at `.brain/verbatim/2026-09-29-session-crashes.md:42`.
+  - The operator's standing instruction
+    (`.brain/verbatim/2026-10-17-notes.md`, 07:52:26 UTC) — *"i need all works of any
+    agent in this project gets maanged by you and you decide the progress and commit
+    and push all of them to a state i can say work is clear"* — is why this rule is
+    a hard rule and not a preference.
 - Zero regex in `src/` outside the allow-list: `preg_*()` is banned and phpstan
   enforces it via `disallowedFunctionCalls`; it is allowed only in `src/Laravel/*`,
   `src/Schema/*`, `src/Bot/*`. **`src/Teleframe/Handler/**` and `src/Core/**` are
@@ -311,8 +338,10 @@ standalone smoke and the sharded PHPUnit suite on PHP 8.3 and 8.4, and runs
 `vendor/bin/phpunit tests/Pg` and `vendor/bin/phpunit tests/MySql` on PHP 8.4
 with `postgres:17` and `mysql:8.4` service containers. `composer verify` is the
 local shorthand for credential guard + suite + phpstan + smoke; CI invokes
-those parts as separate steps. The regeneration idempotence gate below is not
-currently invoked by any workflow — run it locally.
+those parts as separate steps. The regeneration idempotence gate below **is**
+invoked by CI — `.github/workflows/regen-gates.yml` declares the
+`regen-idempotence` job and `.gitlab-ci.yml` runs it in the `regen` stage — so it
+is a backstop you can run locally, not a step only you can run.
 
 ```bash
 composer verify                                 # credential guard + phpunit + phpstan (level 5, src only) + standalone smoke
