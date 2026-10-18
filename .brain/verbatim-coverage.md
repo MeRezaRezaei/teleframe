@@ -500,10 +500,15 @@ text.
 
 §11's open items invite a "purity repair" driven by `LANE_SIGNATURES`. Do not build
 it. Those signatures include `read-only`, `do not commit`, `do not edit`, `exclusive`,
-`repo at ` and `timeout -k 5`; as bare substrings they hit **399** of the 2550 stored
-entries, among them text that is plainly the operator's — *"why my repo at branch
-chore package is still like a laravle instaltion"*, *"ok so commit push what we have
-for now"*.
+`repo at ` and `timeout -k 5`; as bare substrings they hit far more of the 2550
+stored entries than the shipped rule ever would. **Measured 2026-10-18 by
+`bin/verify-verbatim-archive.sh`:** the shipped `exclusion_reason` drops **0**, the
+same filter over all 43 `LANE_SIGNATURES` hits **1129**, and over the seven recorded
+names hits **383**. An earlier hand-written probe recorded **399**, and that figure
+does **not** reproduce on this tree — no subset of up to four signatures unions to
+it, the curated files' quoted blocks add nothing, and case-sensitive matching gives
+324. It is kept here only so a later reader knows it was checked and not found. If a
+run of the gate ever does report 399, the archive changed, not the reading.
 
 Executed against the archive, the SHIPPED rule drops **0** of 2550, because
 `PASTED_DOC_MARKERS` is tested before the signature set and every in-scope signature

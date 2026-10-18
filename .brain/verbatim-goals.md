@@ -9529,8 +9529,14 @@ implied a repair driven by the classifier's fingerprints. That repair would have
 
 `LANE_SIGNATURES` contains `read-only`, `do not commit`, `do not edit`, `exclusive`,
 `repo at `, `timeout -k 5`, `write one file`. As bare substrings against the
-archive's 2550 stored entries they hit **399**, including text that is unambiguously
-the operator's:
+archive's 2550 stored entries they hit far more often than the shipped rule ever
+would. **Measured 2026-10-18 by `bin/verify-verbatim-archive.sh`:** all 43
+signatures hit **1129**, the seven recorded names hit **383**, and the shipped
+`exclusion_reason` drops **0**. An earlier hand probe of mine recorded 399; that
+figure does not reproduce and is corrected here rather than carried forward —
+no subset of ≤4 signatures unions to it, and case-sensitive matching gives 324.
+Both are printed side by side so they can never be confused again, including the
+operator's own sentences the naive filter would delete:
 
 ```
 2026-09-13 `10:09:54 UTC`  matched=['repo at ']

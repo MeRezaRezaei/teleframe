@@ -20,6 +20,23 @@ and the cumulative aggregate untouched — the aggregate is appended by hand in
 that mode, see LANE_RULES_FROM for why the older days are not re-extracted):
   VERBATIM_DAYS=2026-10-13..2026-10-17 python3 bin/build-verbatim-teleframe.py
 Regen check (idempotence; generated files must be byte-identical):
+  NOT RUNNABLE ON THIS HOST — MEASURED 2026-10-18. Two preconditions, and
+  this machine meets NEITHER, so the recipe below is an UNRUN gate, not a
+  passing one. No agent may quote it as evidence until it has been run and
+  pasted.
+
+  1. The source store must be READABLE. The default below, /home/me/..., is
+     another user's home: `stat /home/me/.local/share/opencode/opencode.db`
+     returns EACCES for uid 1013(codeh) (measured), and the script now exits 2
+     with a named classification instead of writing anything.
+  2. It must be the SAME store the committed files came from. The chat store
+     is per-user and per-project, so regenerating against a different one and
+     diffing it against .brain/verbatim measures the difference between two
+     databases, not idempotence. A green diff from the wrong store is worse
+     than no diff.
+
+  Where BOTH hold, the recipe is:
+  export VERBATIM_DB=/path/to/the/same/store/opencode.db
   rm -rf /tmp/vregen && mkdir -p /tmp/vregen
   VERBATIM_OUT=/tmp/vregen/verbatim VERBATIM_MD_OUT=/tmp/vregen/verbatim.md \
     python3 bin/build-verbatim-teleframe.py
@@ -31,8 +48,10 @@ Regen check (idempotence; generated files must be byte-identical):
 
 Security: every extracted text is passed through redact() before it reaches
 disk (same base64-shaped-run rule as bin/scan-credentials.php), so a
-regeneration can never re-commit a Telegram session string. Only a sha256
-prefix is ever printed. Set VERBATIM_MIN_RUN to change the threshold (200).
+regeneration can never re-commit a Telegram session string. That covers the
+review file too, which now stores each dropped part's FULL text rather than a
+stub, so it has more surface to guard, not less. Only a sha256 prefix is ever
+printed. Set VERBATIM_MIN_RUN to change the threshold (200).
 
 The coverage ledger (.brain/verbatim-coverage.md) is curated — not regenerated.
 """
@@ -40,14 +59,17 @@ The coverage ledger (.brain/verbatim-coverage.md) is curated — not regenerated
 import hashlib
 import json
 import collections
+import errno
 import os
 import re
 import sqlite3
 import sys
 from datetime import datetime, timezone
 
-DB = os.environ.get("VERBATIM_DB", "/home/me/.local/share/opencode/opencode.db")
-ROOT = os.environ.get("VERBATIM_ROOT", "/home/me/Documents/projects/teleframe")
+DB_DEFAULT = "/home/me/.local/share/opencode/opencode.db"
+ROOT_DEFAULT = "/home/me/Documents/projects/teleframe"
+DB = os.environ.get("VERBATIM_DB", DB_DEFAULT)
+ROOT = os.environ.get("VERBATIM_ROOT", ROOT_DEFAULT)
 VDIR = os.environ.get("VERBATIM_OUT", f"{ROOT}/.brain/verbatim")
 
 # The 4 committed teleframe dirs + the teleframe-origin sessions recorded in
@@ -104,9 +126,10 @@ MAIN_AGENTS = (
 #
 # Content markers are a maintenance surface, so they are never silent: EVERY
 # dropped part is recorded in .brain/verbatim/.agent-text-review.md with its
-# session id, timestamp and first line, and the run prints the count. Nothing
+# session id, timestamp and FULL text, and the run prints the count. Nothing
 # the user said can disappear quietly — a false positive is visible in that
-# review file on the very next run.
+# review file on the very next run, and now visible in full rather than as a
+# cut-off first line.
 #
 # Anchored prefix matching is safe here because the human's register never
 # opens with these markers: his messages are lowercase and conversational
@@ -378,7 +401,198 @@ def exclusion_reason(txt, is_dispatch_session=False, day=None):
     return None
 
 
-con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+# ---------------------------------------------------------------------------
+# Source-database preflight.
+#
+# WHY IT EXISTS. The archive is the project's fixed point, and this script is
+# the only thing that can regenerate it — so when it cannot run, the reason has
+# to be NAMED. Measured 2026-10-18 on this host: the repo moved home, so the
+# default store above still points at /home/me, which belongs to another user.
+# `/home/me` and `/home/me/.local` are both drwxr-xr-x (measured), but
+# `stat /home/me/.local/share/opencode/opencode.db` returns EACCES for uid
+# 1013(codeh), and sqlite3 reports that as exactly one line:
+#
+#     sqlite3.OperationalError: unable to open database file
+#
+# That string reads like a missing file and sends the next reader hunting for
+# a typo instead of at a permissions wall. Measured: it also hides a THIRD
+# distinct blocker, because sqlite3.connect() on a readable non-SQLite file
+# SUCCEEDS — the header check is deferred to the first query, which then raises
+# DatabaseError / SQLITE_NOTADB (26). So "unable to open", "not a database" and
+# "no such table" were three different walls behind one indistinguishable line.
+#
+# Every arm below is decided by os.stat, by os.access, by the file's own 16-byte
+# header, by the tables sqlite_master actually reports, or by the TYPE and
+# error code of an inspected exception. None of them compares an error message
+# against a fixed expected string — that string comparison is precisely the
+# trap that produced the one unhelpful line above.
+# ---------------------------------------------------------------------------
+# Tables the two queries below cannot run without. Named, because "this opened
+# fine but it is not the chat store" is a different blocker with a different
+# fix from "this is not a database".
+EXPECTED_TABLES = ("session", "message", "part")
+SQLITE_MAGIC = b"SQLite format 3\x00"
+
+
+def _db_failure(reason):
+    """Print a classified, actionable reason and return the exit status.
+
+    Returns 2 rather than raising, so every call site reads
+    `raise SystemExit(_db_failure(...))`: that makes each failure arm terminal
+    in the obvious way, which also keeps the values computed just above it — the
+    stat result, the header bytes, the table list — from looking unbound to a
+    reader or to a checker.
+
+    Exit 2, never 0: an unusable source store is not a soft failure. There is no
+    fallback store to degrade to, so the archive simply cannot be produced, and
+    a script that exited 0 there would report a regeneration that never
+    happened — the exact failure the working-tree-is-not-the-record rule in
+    AGENTS.md exists to stop.
+    """
+    print(f"verbatim: source database unusable — {reason}", file=sys.stderr)
+    return 2
+
+
+def _errno_name(exc):
+    """`EACCES`, `ENOENT`, … for an OSError; the report must never raise here."""
+    code = getattr(exc, "errno", None)
+    return "unset" if code is None else errno.errorcode.get(code, str(code))
+
+
+def open_source_db(path):
+    """Classify `path`, then open it read-only. Raises SystemExit(2) if unusable.
+
+    The connection stays read-only via URI so a concurrent opencode process can
+    never be locked out or corrupted by this script.
+    """
+    # Named as a suggestion only, and never opened: the sibling store of the
+    # user running the script. Listing it as a HINT (not as a path tried) keeps
+    # the report honest about what was actually probed.
+    home_store = os.path.join(
+        os.path.expanduser("~"), ".local", "share", "opencode", "opencode.db"
+    )
+    try:
+        st = os.stat(path)
+    except FileNotFoundError as e:
+        raise SystemExit(
+            _db_failure(
+                f"the file does not exist. Path tried: {path}. VERBATIM_DB "
+                f"overrides the built-in default ({DB_DEFAULT}), and "
+                f"VERBATIM_ROOT likewise overrides {ROOT_DEFAULT}. The store "
+                f"this script reads is opencode's chat database. Not tried by "
+                f"this run: {home_store} (hint only). errno={_errno_name(e)}"
+            )
+        )
+    except PermissionError as e:
+        raise SystemExit(
+            _db_failure(
+                f"permission denied while stat()ing the path, so no component of "
+                f"it is reachable by this user. Path tried: {path}. "
+                f"uid={os.getuid()} ({_uid_name(os.getuid())}). "
+                f"errno={_errno_name(e)}. If the path lives under another user's "
+                f"home, nothing on this side can fix it — point VERBATIM_DB at a "
+                f"store this user can read."
+            )
+        )
+    except OSError as e:
+        raise SystemExit(
+            _db_failure(
+                f"the path could not be stat()ed. Path tried: {path}. "
+                f"{type(e).__name__} errno={_errno_name(e)}"
+            )
+        )
+    if not os.path.isfile(path):
+        raise SystemExit(
+            _db_failure(
+                f"the path exists (stat ok) but is not a regular file. "
+                f"Path tried: {path}."
+            )
+        )
+    if not os.access(path, os.R_OK):
+        raise SystemExit(
+            _db_failure(
+                f"the file exists and IS this user's to stat, but it is NOT "
+                f"readable by this user. Path tried: {path}. "
+                f"uid={os.getuid()} ({_uid_name(os.getuid())}), file owner "
+                f"uid={st.st_uid} ({_uid_name(st.st_uid)}), "
+                f"mode={oct(st.st_mode & 0o777)}. This is a permissions wall, "
+                f"not a missing file — chmod/chown it, or point VERBATIM_DB at "
+                f"a store this user can read."
+            )
+        )
+    # Readable. Check the SQLite header MYSELF before connecting: measured,
+    # sqlite3.connect() happily returns a handle on a readable non-database and
+    # only fails on first use (DatabaseError / SQLITE_NOTADB = 26), which would
+    # put "wrong file" behind the same one uninformative line as everything else.
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(len(SQLITE_MAGIC))
+    except OSError as e:
+        raise SystemExit(
+            _db_failure(
+                f"the file exists and os.access said it is readable, but opening "
+                f"it for reading still failed. Path tried: {path}. "
+                f"{type(e).__name__} errno={_errno_name(e)}"
+            )
+        )
+    if head != SQLITE_MAGIC:
+        raise SystemExit(
+            _db_failure(
+                f"the file exists, is readable, and is NOT a SQLite database "
+                f"(first bytes {head!r}, expected {SQLITE_MAGIC!r}). Path tried: "
+                f"{path}. This is the wrong file, not an unreadable one."
+            )
+        )
+    try:
+        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    except sqlite3.Error as e:
+        raise SystemExit(
+            _db_failure(
+                f"the file passed the header check but sqlite3 refused to open "
+                f"it. Path tried: {path}. {type(e).__name__} "
+                f"sqlite_errname={getattr(e, 'sqlite_errname', None)} "
+                f"sqlite_errorcode={getattr(e, 'sqlite_errorcode', None)}"
+            )
+        )
+    try:
+        tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master")}
+    except sqlite3.Error as e:
+        con.close()
+        raise SystemExit(
+            _db_failure(
+                f"the file passed the header check and opened, but sqlite3 "
+                f"refused to read its catalogue. Path tried: {path}. "
+                f"{type(e).__name__} "
+                f"sqlite_errname={getattr(e, 'sqlite_errname', None)} "
+                f"sqlite_errorcode={getattr(e, 'sqlite_errorcode', None)}"
+            )
+        )
+    missing = [t for t in EXPECTED_TABLES if t not in tables]
+    if missing:
+        con.close()
+        raise SystemExit(
+            _db_failure(
+                f"the file opened as a valid SQLite database but is not the "
+                f"opencode chat store: missing table(s) {', '.join(missing)} (of "
+                f"{', '.join(EXPECTED_TABLES)}). Path tried: {path}. Tables "
+                f"found: {', '.join(sorted(tables)) or '(none)'}. Point "
+                f"VERBATIM_DB at the chat store, not at some other .db."
+            )
+        )
+    return con
+
+
+def _uid_name(uid):
+    """Best-effort account name for a uid; the report must never raise here."""
+    try:
+        import pwd
+
+        return pwd.getpwuid(uid).pw_name
+    except Exception:
+        return "unknown"
+
+
+con = open_source_db(DB)
 dir_placeholders = ",".join("?" * len(DIRS))
 agent_placeholders = ",".join("?" * len(MAIN_AGENTS))
 rows = []
@@ -443,7 +657,7 @@ for sid, agent, title, screated, mt, data in con.execute(
                 sid=sid,
                 mt=int(mt),
                 reason="goal-plugin-event:pre-lane-rules-scope",
-                first=txt.strip().split("\n")[0][:110],
+                text=redact(txt, sid),
             )
         )
         continue
@@ -456,7 +670,7 @@ for sid, agent, title, screated, mt, data in con.execute(
                 sid=sid,
                 mt=int(mt),
                 reason=reason,
-                first=txt.strip().split("\n")[0][:110],
+                text=redact(txt, sid),
             )
         )
         continue
@@ -474,7 +688,33 @@ con.close()
 
 
 # Every dropped part is recorded, never silently discarded — see the block
-# comment above AGENT_PROMPT_MARKERS. A false positive is a visible line here.
+# comment above AGENT_PROMPT_MARKERS. A false positive is a visible entry here.
+#
+# FULL TEXT, not a stub. MEASURED 2026-10-18 on the committed review file: 1462
+# dropped parts, every one of them stored as its first line cut at 110
+# characters (1046 of them hit the cap exactly). For the two
+# `goal-plugin-event:pre-lane-rules-scope` parts that cut the operator's OWN
+# goal texts mid-word — "…a faithful COPY of the database Telegram itself
+# designed " and "…prove the code is logicall" — and the day files deliberately
+# drop those events, so that review file is the LAST place either text exists.
+# A stub there loses his words a second time, in the very file whose header
+# promises they are never dropped silently. So the whole part is stored, and
+# the header says so.
+def _fence(text):
+    """A backtick fence the text cannot terminate, whatever it contains.
+
+    Agent briefs routinely carry their own ``` fences and 4-space-indented
+    blocks. Indenting the text to nest it in a list, or using a fixed ``` of 3,
+    both let the content break out of the block and continue as live markdown.
+    So the text is emitted at column 0 inside a fence strictly longer than the
+    longest backtick run it contains: under CommonMark no line of it can then
+    close the block early, and the fence body is the text verbatim.
+    """
+    runs = re.findall(r"`+", text)
+    longest = max((len(r) for r in runs), default=0)
+    return "`" * max(3, longest + 1)
+
+
 def write_agent_review(dropped):
     by_reason = collections.Counter(d["reason"] for d in dropped)
     L = [
@@ -485,18 +725,48 @@ def write_agent_review(dropped):
         "> authored rather than human. The human's raw words must never be dropped",
         "> silently — if a real message of his ever shows up here, add a narrower",
         "> marker to the script instead of widening an existing one.",
+        ">",
+        "> **The text under each heading is the part's FULL content** — not a",
+        "> preview, not the first line, nothing cut off at a character budget. It",
+        "> was a 110-character first-line stub until 2026-10-18, which truncated",
+        "> the operator's own goal texts mid-word in the only file they survive in.",
+        "> Each heading also carries the part's line and character counts, so a",
+        "> reader can check completeness without re-counting the block below.",
+        ">",
+        "> One transformation is applied before anything reaches this file:",
+        "> `redact()` replaces every credential-shaped base64 run of >=",
+        "> VERBATIM_MIN_RUN (200) characters with a sha256-prefixed marker, so a",
+        "> regeneration can never re-commit a Telegram session string. So",
+        '> "full text" means full EXCEPT for that guard — a marker here is a',
+        "> redaction, never a truncation.",
         "",
         "| Reason | Parts |",
         "|---|---|",
     ]
     for reason, n in sorted(by_reason.items(), key=lambda kv: -kv[1]):
         L.append(f"| `{reason}` | {n} |")
-    L += ["", f"Total dropped: **{len(dropped)}** parts.", "", "## Dropped parts", ""]
-    for d in sorted(dropped, key=lambda d: d["mt"]):
+    L += [
+        "",
+        f"Total dropped: **{len(dropped)}** parts.",
+        "",
+        "## Dropped parts — full text",
+        "",
+    ]
+    for i, d in enumerate(sorted(dropped, key=lambda d: d["mt"]), 1):
         when = datetime.fromtimestamp(d["mt"] / 1000, timezone.utc).strftime(
             "%Y-%m-%d %H:%M:%S UTC"
         )
-        L.append(f"- `{when}` `{d['sid']}` — {d['reason']} — `{d['first']}`")
+        text = d["text"]
+        L.append(
+            f"### {i}. `{when}` · `{d['sid']}` · {d['reason']} "
+            f"({len(text.splitlines())} lines, {len(text)} chars)"
+        )
+        L.append("")
+        fence = _fence(text)
+        L.append(fence)
+        L.extend(text.split("\n"))
+        L.append(fence)
+        L.append("")
     os.makedirs(os.path.dirname(AGENT_REVIEW_PATH), exist_ok=True)
     with open(AGENT_REVIEW_PATH, "w") as f:
         f.write("\n".join(L).rstrip("\n") + "\n")

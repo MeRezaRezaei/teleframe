@@ -34,6 +34,15 @@ reason recovery is impossible, so it is a fact rather than an omission.
 
 ## A hypothesis this session formed and the measurement refuted
 *"LANE_SIGNATURES will delete the operator's prose."* The measurement said **0 drops
-out of 2550 entries**. If that measurement had not been run, the next round would
+out of 2550 entries**, against **1129** naive-substring hits (383 for the seven
+recorded names). If that measurement had not been run, the next round would
 plausibly have built a destructive sweep on it. Recorded in 46.83 step 6 so the
-sweep is never built.
+sweep is never built, and now measured by a gate rather than by hand.
+
+## And a number of mine that did not reproduce
+The first hand-written probe reported **399** naive hits. The gate measures **383**
+for the same seven names and **1129** for all 43, and no subset of up to four
+signatures unions to 399. The figure was checked, found unreproducible, and
+**corrected in place** rather than carried forward — which is the whole point of the
+rule this repository wrote about committed numbers describing trees that were never
+committed. A hand probe is exactly the kind of measurement that drifts.
