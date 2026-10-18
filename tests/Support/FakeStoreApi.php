@@ -393,7 +393,16 @@ final class FakeStoreApi
             'name' => $message['name'],
             'fetch' => fn (): string => is_string($message['bytes']) ? $message['bytes'] : (string) $message['text'],
         ];
-        if ($message['doc_id'] !== null) {
+        // FOUND BY THE STRICT GATE (failOnWarning), 2026-10-18.
+        //
+        // This read was unguarded: any seeded message without a `doc_id` key raised
+        // "Undefined array key" — and with `failOnWarning` that is a FAILING build. It
+        // was invisible before this cycle because the suite printed the warning and
+        // exited 0, which is defect #2's whole shape.
+        //
+        // `?? null` is the correct guard: an absent key and an explicit null mean the
+        // same thing here — this message has no document.
+        if (($message['doc_id'] ?? null) !== null) {
             $entry['media'] = [
                 '_' => 'messageMediaDocument',
                 'document' => [
