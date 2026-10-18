@@ -17,6 +17,33 @@ use Throwable;
  * list (a page array to return, or a Throwable to throw) and otherwise
  * mirrors the live scope's contract. Running past the script stalls on
  * differenceEmpty so a missing stop would hang the test visibly.
+ *
+ * ## THE OFFLINE ENVELOPE IS NOW THE REAL ONE (2026-10-18)
+ *
+ * This double used to answer every non-`updates.getDifference` call with
+ *
+ *     ['_' => 'rpc_result', 'method' => $method, 'params' => $params]
+ *
+ * ⛔ **WHICH WAS AN INCOMPLETE COPY, NOT AN INVENTION — and getting that wrong is the
+ * lesson.** The real `Client::call()` in offline mode (`Client.php:335-342`) returns
+ *
+ *     ['_' => 'rpc_result', '_offline' => true, 'method' => …, 'params' => …, 'dc_id' => …]
+ *
+ * so `rpc_result` itself is genuine. A first pass at this lane asserted the whole wrapper
+ * was a fabricated shape and would have "fixed" 25 working test files' worth of correct
+ * assertions. What was actually missing was the two keys this copy dropped.
+ *
+ * ⛔ **`_offline` IS THE ONE THAT MATTERS.** It is the marker saying *"this answer was
+ * fabricated locally; nothing was sent to Telegram"*. `ClientOfflineContractTest.php:52`
+ * already guards the live counterpart — a real answer must NOT carry it — so without it
+ * here, a test through this double cannot assert the property the offline contract exists
+ * to express: that a fabricated result is labelled as fabricated.
+ *
+ * **Tests that WANT a specific value for a method should script it**; this class is for
+ * methods whose answer is irrelevant, and saying so is more useful than returning a shape
+ * that looks like a real answer.
+ *
+ * @see tests/Support/FakeUserScopeDifferentialTest.php
  */
 class FakeUserScope extends UserAccountScope
 {
@@ -44,7 +71,16 @@ class FakeUserScope extends UserAccountScope
         $this->calls[] = ['method' => $method, 'params' => $params];
 
         if ($method !== 'updates.getDifference') {
-            return ['_' => 'rpc_result', 'method' => $method, 'params' => $params];
+            // The REAL offline envelope, key for key (Client.php:335-342). `_offline`
+            // is the marker that this was fabricated locally; `dc_id` names the DC it
+            // is claimed to have come from.
+            return [
+                '_' => 'rpc_result',
+                '_offline' => true,
+                'method' => $method,
+                'params' => $params,
+                'dc_id' => 2,
+            ];
         }
 
         $step = $this->steps[$this->cursor] ?? null;
