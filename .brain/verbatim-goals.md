@@ -10382,3 +10382,50 @@ package's own existing seam.
 per file, the gate asserting the six by name. Items 2, 3 and 4 are all **consequences of
 the backup ledger's design**, so they belong in ONE lane that reads the other three rather
 than three lanes that each rediscover the ledger.
+
+### ⛔ AND REPAIRING 46.85's MIGRATION FOUND A GATE-SHAPE NOBODY HAS A RULE FOR
+
+`fidelity-audit` went red on the migration, and stayed red after the real fix, for a
+reason worth recording — it is the **publish-baseline window again, in a different place**.
+
+`bin/audit-fidelity.php` is **ENGINE-DEPENDENT**. SQLite's grammar maps both
+`typeInteger()` and `typeBigInteger()` to `integer`
+(`SQLiteGrammar.php:774,785`), so a SQLite run cannot see rows only MySQL surfaces.
+The audit says so about itself, inside the `tf_dialog_filters.id` declaration:
+
+> *"SQLite cannot judge this column at all … which is why a SQLite run reports
+> COPYING-GAP=0 and only the MySQL engine surfaces the row."*
+
+I regenerated `docs/schema/fidelity-audit.md` **locally, on SQLite**, and committed it.
+So the committed report was not merely stale — it was a **different document**: the same
+findings rendered by an engine that cannot see a third of them. CI runs
+`--engine=mysql --check` and refused, which is the property that made it visible at all.
+
+There was no MySQL here (docker's daemon is down), so one was booted for the purpose —
+`mysqld 8.4.11`, datadir in `/tmp`, and `--default-time-zone=+00:00` because the system
+default `Europe/Berlin` is unknown to this install and aborts init — and the report
+regenerated exactly the way the job regenerates it:
+
+```
+$ TELEFRAME_MYSQL_HOST=127.0.0.1 TELEFRAME_MYSQL_PORT=3399 … \
+    php bin/audit-fidelity.php --engine=mysql
+  verdicts  comparisons=38  COPYING-GAP=0  STORAGE-TRANSLATION=27
+            DELIBERATE=11  UNEXPLAINED=0
+$ … php bin/audit-fidelity.php --engine=mysql --check
+  docs/schema/fidelity-audit.md is current          exit 0
+```
+
+**THE RULE THIS SUGGESTS, AND IT IS NOT YET WRITTEN ANYWHERE ELSE:** *the engine that
+regenerates a committed artefact must be named in the artefact.* Right now nothing in
+`docs/schema/fidelity-audit.md` says it was produced by MySQL, so the next agent who
+regenerates it on SQLite produces a green report that is quietly wrong, and only CI finds
+out. That is the same failure as goal 46.82 — a check whose correctness depends on an
+environment nobody recorded — and it is now the **second** instance, which is what makes
+it a rule rather than an anecdote.
+
+**CI, on `8bf69564`:** `db-tracks` **success** · `fidelity-audit` **success** ·
+`host-install` **success** · `security` **success** · `regen-gates` and `verify-php` running.
+
+The MySQL track is also what refused the `tf_channel_participants` constraint, and it is
+the reason 46.85's count moved 55 → 56: a SQLite-only suite cannot tell "0 sentinel" from
+"row simply absent", and a gate that assumes it can ships a broken migration.
