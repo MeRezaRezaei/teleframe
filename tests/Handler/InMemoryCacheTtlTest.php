@@ -131,14 +131,49 @@ final class InMemoryCacheTtlTest extends TestCase
         self::assertFalse($this->cache->has('b'));
     }
 
+    /**
+     * Four keys, three states, and the states are ASSERTED rather than
+     * assumed — which is the whole difference from the version this replaces.
+     *
+     * That version wrote both keys and called `clear()` in the same instant,
+     * so `a` was still LIVE: every assertion was satisfied by one and the same
+     * code path (`clear()` empties the store), the TTL dimension played no
+     * part at all, and a cache that ignored TTLs outright sailed through it.
+     *
+     * Expiry is LAZY, so reading an expired key to prove the premise IS the
+     * eviction — `expired` would be gone before `clear()` was ever called.
+     * The premise is therefore carried by two witnesses that are read, and
+     * which between them state what `expired` is without touching it:
+     *
+     *   - `probe`    — read, and a MISS, or a TTL is not being honoured at all
+     *   - `expired`  — never read: lapsed, so still physically present
+     *   - `lapsing`  — LIVE and TTL-bearing (read, and a HIT)
+     *   - `immortal` — LIVE and TTL-less
+     *
+     * KNOWN LIMIT: no read can tell "`clear()` removed the lapsed `expired`"
+     * from "the lazy lapse removed it anyway", so that one direction is not
+     * observable through a PSR-16 store with lazy expiry and is not claimed.
+     * The live half of the name is fully falsifiable — a `clear()` that
+     * spared either live key fails — and the TTL dimension is now asserted
+     * rather than absent, which is what the old test had none of.
+     */
     public function test_clear_drops_expired_and_live_entries_alike(): void
     {
-        $this->cache->set('a', 1, 1);
-        $this->cache->set('b', 2);
+        $this->cache->set('expired', 1, 1);
+        $this->cache->set('probe', 9, 1);
+        $this->cache->set('lapsing', 2, self::IMMORTAL_SECONDS);
+        $this->cache->set('immortal', 3);
+
+        sleep(2);
+
+        self::assertFalse($this->cache->has('probe'), 'the premise: a 1-second TTL has lapsed');
+        self::assertTrue($this->cache->has('lapsing'), 'the premise: a 60-second TTL has not');
 
         self::assertTrue($this->cache->clear());
-        self::assertFalse($this->cache->has('a'));
-        self::assertFalse($this->cache->has('b'));
+
+        self::assertFalse($this->cache->has('expired'), 'a lapsed, never-read entry must not come back');
+        self::assertFalse($this->cache->has('lapsing'), 'a live entry must be dropped, TTL or not');
+        self::assertFalse($this->cache->has('immortal'), 'a TTL-less live entry must be dropped too');
     }
 
     public function test_get_multiple_reports_an_expired_key_as_missing(): void
