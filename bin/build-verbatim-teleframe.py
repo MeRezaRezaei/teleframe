@@ -15,6 +15,10 @@ the opencode chat store, per the ruling in .brain/verbatim-coverage.md:
     blocks, and the 2 known agent-authored dispatch-prompt fingerprints.
 
 Run:  python3 bin/build-verbatim-teleframe.py            # -> .brain/verbatim
+Gap-closing pass (write ONLY the day files in a range, leave every other day
+and the cumulative aggregate untouched — the aggregate is appended by hand in
+that mode, see LANE_RULES_FROM for why the older days are not re-extracted):
+  VERBATIM_DAYS=2026-10-13..2026-10-17 python3 bin/build-verbatim-teleframe.py
 Regen check (idempotence; generated files must be byte-identical):
   rm -rf /tmp/vregen && mkdir -p /tmp/vregen
   VERBATIM_OUT=/tmp/vregen/verbatim VERBATIM_MD_OUT=/tmp/vregen/verbatim.md \
@@ -49,11 +53,21 @@ VDIR = os.environ.get("VERBATIM_OUT", f"{ROOT}/.brain/verbatim")
 # The 4 committed teleframe dirs + the teleframe-origin sessions recorded in
 # the coverage ledger §1 (origin sessions live under projects/tele and /home/me;
 # those dirs are NOT included wholesale — only these explicit session ids).
+#
+# The repo moved home: `/home/codeh/Documents/projects/teleframe` is the current
+# working copy and holds the operator's own sessions from 2026-10-16 onward, so
+# leaving it out silently truncates the archive at the day the move happened.
+# Two further paths match `LIKE '%teleframe%'` — a literal
+# `/home/me/Documents/projects/teleframe</workingdir>` and `/tmp/teleframe` — and
+# are deliberately NOT here: all 7 of their user parts were measured (2026-10-17)
+# and every one is an agent-authored lane brief, so including them would add
+# noise and no operator words. See coverage ledger §11.
 DIRS = (
     "/home/me/Documents/projects/teleframe",
     "/home/me/Documents/projects/teleframe-psr3",
     "/home/me/Documents/projects/teleframe-automation-6-run-47",
     "/home/me/Documents/projects/teleframe-automation-7-run-48",
+    "/home/codeh/Documents/projects/teleframe",
 )
 ORIGIN_SESSIONS = (
     "ses_f9ab17d2dffeE25uU23KgOsezU",  # 2026-09-03 teleframe origin (/home/me)
@@ -151,6 +165,113 @@ AGENT_SKILL_DOC_HEADERS = (
 AGENT_REVIEW_PATH = f"{ROOT}/.brain/verbatim/.agent-text-review.md"
 
 # ---------------------------------------------------------------------------
+# Lane-brief classifier — the ruling that coverage ledger §10 records as the
+# one actually used on 2026-10-11/12, extended by the 2026-10-17 pass that
+# closed 2026-10-13..17.
+#
+# WHY IT EXISTS. From 2026-10-10 the goal plugin fans out so hard that the
+# OVERWHELMING MAJORITY of `role=user` parts are briefs this agent wrote, not
+# speech from the operator: 2026-10-13 measured 124 user parts for 30 entries,
+# 2026-10-15 measured 197 for 62. Storing raw `role=user` would fill the
+# archive with dispatch prompts. A brief has NO fixed opening — one live brief
+# on 2026-10-12 began "Closing the LAST TWO PRODUCTION PATHS…" and would have
+# survived any prefix rule — so the signature set below is matched ANYWHERE in
+# the body, case-insensitively. The first six entries are the ones §10 names
+# verbatim; the rest are the rest of the set as measured on 2026-10-13..17.
+# It is applied in this order, and every drop is written to
+# .agent-text-review.md, so a false positive is a visible line, not a hole.
+#
+# SCOPED FORWARD, ON PURPOSE. Days before LANE_RULES_FROM still carry briefs
+# (the pre-existing purity defect ledger §10 measured and deliberately left
+# alone: their briefs interleave with real operator text, so a correct repair
+# is a re-extraction, not a line deletion). Applying the signature set to them
+# here would silently do that sibling task inside a gap-closing change.
+# ---------------------------------------------------------------------------
+LANE_RULES_FROM = "2026-10-11"
+LANE_SIGNATURES = tuple(
+    s.lower()
+    for s in (
+        # — the six §10 names —
+        "⚠️ SHARED TREE",
+        "YOU OWN",
+        "Do NOT commit",
+        "HARD RULES",
+        "=== YOUR TASK ===",
+        "delegate_to_agent",
+        # — the rest of the set, as measured on 2026-10-13..17 —
+        "Do not edit",
+        "do not edit",
+        "Do NOT edit",
+        "do not commit",
+        "read-only",
+        "Touch NOTHING",
+        "Touch ONLY",
+        "touch NO source",
+        "change NO source",
+        "exclusive",
+        "Own ONLY",
+        "own ONLY",
+        "own ONE",
+        "own one turn",
+        "lane node",
+        "=== YOUR LANE",
+        "Your full lane spec",
+        "You are one lane",
+        "You are lane",
+        "Repo:",
+        "repo at ",
+        "Every command bounded",
+        "timeout -k 5",
+        "write ONE file",
+        "Write ONE file",
+        "write one file",
+        "and stop. Keep it",
+        "Write the file and stop",
+        "write the deliverable, stop",
+        "Do not re-scrape",
+        "DO NOT SCRAPE",
+        "finish and stop",
+        "write the deliverable",
+        "MEASUREMENT + DOCUMENTATION",
+        "MEASUREMENT lane",
+        "This is a MEASUREMENT",
+        "Lane `",
+    )
+)
+# The harness's own nudge, stored as a `role=user` part with nothing of the
+# operator's in it. Exact match only — the operator has written short lines
+# that begin the same way, and those are his.
+HARNESS_NUDGE = (
+    "Continue if you have next steps, or stop and ask for clarification "
+    "if you are unsure how to proceed."
+)
+# `[automatic recovery]` parts: keep the wrapper inline (the archive has stored
+# it that way since 2026-10-03) ONLY when the operator appended words of his
+# own after the boilerplate; drop it when nothing of his remains.
+RECOVERY_PREFIX = "[automatic recovery]"
+RECOVERY_TAIL = (
+    "Re-read your last state and carry on.",
+    "Do not apologise and do not restart the task.",
+)
+# A pasted skill/document body arriving in a LIVE conversation is the operator
+# pasting it (ruling §5, and the incident in §9 where this extractor was about
+# to drop the very message that said "doing the verbatims"). The same markers
+# inside a one-part session are the agent pasting into its own lane, and the
+# structural tie-breaker in exclusion_reason() decides it.
+PASTED_DOC_MARKERS = (
+    "# The Brain — Master Autonomous Companion",
+    "# brain-testing",
+    "# Verbatim Goal Anchoring",
+    "> **Read this when**",
+    "Base directory for this skill:",
+    "<!-- nmem:skill-outcome-footer v1 -->",
+)
+# Goal-plugin `⚠️ Replacing active goal:` events: both operator goal texts are
+# his and are kept; the machine footer the plugin appends is not.
+GOAL_PLUGIN_HEAD = "⚠️ Replacing active goal:"
+GOAL_PLUGIN_FOOTER = "Start working toward this goal now"
+
+# ---------------------------------------------------------------------------
 # Credential guard (mirrors bin/scan-credentials.php rule 1).
 #
 # The 2026-09-14 archive carried a real Telegram session string inside a pasted
@@ -182,7 +303,21 @@ def redact(txt, sid=""):
     return out
 
 
-def exclusion_reason(txt, is_dispatch_session=False):
+def goal_plugin_trim(txt):
+    """Keep both operator goal texts of a goal-plugin event; drop its footer.
+
+    The plugin wraps a goal change in machine text: the operator's old goal,
+    a hint line, the operator's new goal, then "Start working toward this goal
+    now…" and a run-on instruction block that is not his. Both goal texts stay
+    byte-for-byte; only the trailing machine footer is cut.
+    """
+    if not txt.lstrip().startswith(GOAL_PLUGIN_HEAD):
+        return txt
+    i = txt.find(GOAL_PLUGIN_FOOTER)
+    return txt if i < 0 else txt[:i].rstrip()
+
+
+def exclusion_reason(txt, is_dispatch_session=False, day=None):
     """Why this role=user part is machine/agent text, or None to keep it.
 
     Order matters: control-plane blocks are exact, then the anchored agent
@@ -199,6 +334,9 @@ def exclusion_reason(txt, is_dispatch_session=False):
     document the user actually pasted loses his words, and keeping a dispatch
     prompt files the agent's prose in the user's mouth. Over-inclusion of one
     pasted document is recoverable and visible; losing a user message is not.
+
+    `day` enables the lane-brief layers, which are scoped forward from
+    LANE_RULES_FROM (see the comment on that constant).
     """
     head = txt.lstrip()
     for pfx in CONTROL_PREFIXES:
@@ -214,6 +352,29 @@ def exclusion_reason(txt, is_dispatch_session=False):
         for hd in AGENT_SKILL_DOC_HEADERS:
             if head.startswith(hd):
                 return f"agent-skill-doc:{hd!r}"
+    if day is None or day < LANE_RULES_FROM:
+        return None
+    # -- lane-brief layers (2026-10-11 onward; see LANE_SIGNATURES) ----------
+    if head.strip() == HARNESS_NUDGE:
+        return "harness-nudge:exact"
+    if head.startswith(RECOVERY_PREFIX):
+        cut = -1
+        for tail in RECOVERY_TAIL:
+            i = head.find(tail)
+            if i >= 0:
+                cut = max(cut, i + len(tail))
+        if not head[cut:].strip():
+            return "recovery-boilerplate-only"
+        return None  # the operator appended words of his own — keep it inline
+    # A pasted document in a live conversation is his paste, whatever markers
+    # it carries inside. Checked BEFORE the signature set, because a pasted
+    # brain-skill body contains `delegate_to_agent` and `HARD RULES` itself.
+    if not is_dispatch_session and any(m in txt for m in PASTED_DOC_MARKERS):
+        return None
+    low = txt.lower()
+    for sig in LANE_SIGNATURES:
+        if sig in low:
+            return f"lane-brief:{sig!r}"
     return None
 
 
@@ -241,9 +402,9 @@ parts_per_session = collections.Counter(
         (*DIRS, *ORIGIN_SESSIONS),
     )
 )
-for sid, agent, title, mt, data in con.execute(
+for sid, agent, title, screated, mt, data in con.execute(
     f"""
-    SELECT s.id, s.agent, s.title, p.time_created, p.data
+    SELECT s.id, s.agent, s.title, s.time_created, p.time_created, p.data
     FROM part p
     JOIN message m ON m.id = p.message_id
     JOIN session s ON s.id = m.session_id
@@ -251,12 +412,13 @@ for sid, agent, title, mt, data in con.execute(
             OR s.id IN ({",".join("?" * len(ORIGIN_SESSIONS))}) )
       AND json_extract(p.data,'$.type') = 'text'
       AND json_extract(m.data,'$.role') = 'user'
-      AND COALESCE(json_extract(p.data,'$.synthetic'),0) != 1
+      AND ( COALESCE(json_extract(p.data,'$.synthetic'),0) != 1
+            OR json_extract(p.data,'$.text') LIKE ? )
       AND s.parent_id IS NULL
       AND s.agent IN ({agent_placeholders})
     ORDER BY p.time_created
     """,
-    (*DIRS, *ORIGIN_SESSIONS, *MAIN_AGENTS),
+    (*DIRS, *ORIGIN_SESSIONS, GOAL_PLUGIN_HEAD + "%", *MAIN_AGENTS),
 ):
     txt = ""
     try:
@@ -265,7 +427,29 @@ for sid, agent, title, mt, data in con.execute(
         continue
     if not txt or not txt.strip():
         continue
-    reason = exclusion_reason(txt, is_dispatch_session=parts_per_session.get(sid, 0) <= 1)
+    day = datetime.fromtimestamp(int(mt) / 1000, timezone.utc).strftime("%Y-%m-%d")
+    # Both operator goal texts of a goal-plugin event are his; the machine
+    # footer the plugin appends to them is not. The event itself arrives
+    # synthetic=1, so the SQL above exempts exactly this shape; days before
+    # LANE_RULES_FROM keep dropping it, because their day files were extracted
+    # without this rule and must stay byte-identical.
+    is_goal_event = txt.lstrip().startswith(GOAL_PLUGIN_HEAD)
+    txt = goal_plugin_trim(txt)
+    if not txt.strip():
+        continue
+    if is_goal_event and day < LANE_RULES_FROM:
+        dropped.append(
+            dict(
+                sid=sid,
+                mt=int(mt),
+                reason="goal-plugin-event:pre-lane-rules-scope",
+                first=txt.strip().split("\n")[0][:110],
+            )
+        )
+        continue
+    reason = exclusion_reason(
+        txt, is_dispatch_session=parts_per_session.get(sid, 0) <= 1, day=day
+    )
     if reason:
         dropped.append(
             dict(
@@ -277,7 +461,14 @@ for sid, agent, title, mt, data in con.execute(
         )
         continue
     rows.append(
-        dict(sid=sid, agent=agent, title=title, mt=int(mt), txt=redact(txt, sid))
+        dict(
+            sid=sid,
+            agent=agent,
+            title=title,
+            screated=int(screated),
+            mt=int(mt),
+            txt=redact(txt, sid),
+        )
     )
 con.close()
 
@@ -323,7 +514,13 @@ for r in rows:
         session_meta[r["sid"]] = dict(
             agent=r["agent"],
             title=r["title"],
-            created=datetime.fromtimestamp(r["mt"] / 1000, timezone.utc),
+            # Two stamps: `created` is the session's own creation time and is
+            # what the §10-format files carry; `created_first` is the first
+            # surviving entry's time, which is what the earlier day files were
+            # rendered with. Both are kept so one change cannot silently
+            # re-render a day file that was audited under the other rule.
+            created=datetime.fromtimestamp(r["screated"] / 1000, timezone.utc),
+            created_first=datetime.fromtimestamp(r["mt"] / 1000, timezone.utc),
         )
 
 
@@ -335,7 +532,9 @@ def sig(sid):
 seen = {}
 forks = collections.defaultdict(list)
 canonical = set()
-for sid in sorted(sess_rows, key=lambda s: session_meta[s]["created"]):
+# Ordered by first surviving entry, NOT by session creation time: which copy of
+# a fork is canonical must not move when only the rendered header stamp changed.
+for sid in sorted(sess_rows, key=lambda s: session_meta[s]["created_first"]):
     s = sig(sid)
     if s in seen:
         forks[seen[s]].append(sid)
@@ -390,7 +589,26 @@ desc = {
 
 os.makedirs(VDIR, exist_ok=True)
 day_files = []
+# VERBATIM_DAYS=2026-10-13..2026-10-17 restricts WHICH day files this run
+# writes, so a pass that closes a date gap cannot silently rewrite the older
+# day files it did not audit. With it set, the cumulative aggregate is NOT
+# rebuilt: a partial day set would drop every other day from .brain/verbatim.md,
+# which is exactly the "rolling latest-only" failure the aggregate exists to
+# prevent. Append those sections by hand (or re-run without VERBATIM_DAYS).
+DAYS_ENV = os.environ.get("VERBATIM_DAYS", "").strip()
+# The date the header claims for a §10-style day file. VERBATIM_EXTRACTED_ON
+# overrides it; it is the honest knob to turn when a later pass re-extracts.
+EXTRACTED_ON = os.environ.get(
+    "VERBATIM_EXTRACTED_ON", datetime.now(timezone.utc).strftime("%Y-%m-%d")
+)
+selected = None
+if DAYS_ENV:
+    lo, _, hi = DAYS_ENV.partition("..")
+    selected = (lo.strip(), (hi.strip() or lo.strip()))
+    print("day filter:", selected[0], "..", selected[1], "(aggregate not rebuilt)")
 for d, rs in sorted(by_date.items()):
+    if selected and not (selected[0] <= d <= selected[1]):
+        continue
     slug = desc.get(d, "notes")
     fn = f"{VDIR}/{d}-{slug}.md"
     # session groups ordered by first entry time (globally chronological);
@@ -402,13 +620,31 @@ for d, rs in sorted(by_date.items()):
     L = []
     L.append(f"# Verbatim — {d} ({slug.replace('-', ' ')})")
     L.append("")
-    L.append(
-        "> Source: user (role=user) text parts from main-agent sessions (build/goal/codeg) in opencode for this repo "
-        "(directories: teleframe, teleframe-psr3, teleframe-automation-6-run-47, teleframe-automation-7-run-48, "
-        "plus the teleframe-origin sessions under projects/tele and /home/me). Extracted 2026-09-20 from "
-        "`~/.local/share/opencode/opencode.db` (read-only). Stored byte-for-byte; nothing paraphrased or trimmed. "
-        "Spelling left as the user wrote it."
-    )
+    if d >= LANE_RULES_FROM:
+        # The day-file header written by the §10 pass, kept verbatim so the
+        # files it produced and the files this pass produces read the same.
+        L.append(
+            f"> Source: user (role=user) text parts from main-agent sessions in opencode for this repo "
+            f"(directory: teleframe). Extracted {EXTRACTED_ON} from "
+            f"`~/.local/share/opencode/opencode.db` (read-only). Stored byte-for-byte; nothing paraphrased "
+            f"or trimmed. Spelling left as the user wrote it."
+        )
+        L.append(">")
+        L.append(
+            "> Classification: a user part counts as verbatim only when operator words remain after "
+            "stripping harness/agent boilerplate. Agent dispatch prompts (lane briefs), resume prompts "
+            "and `<goal_continuation>` blocks are agent-authored and excluded, per the existing ruling "
+            "(see `.brain/verbatim-coverage.md` §5). Where the operator appended his own words to an "
+            "`[automatic recovery]` block or pasted the brain skill body, only his words are stored."
+        )
+    else:
+        L.append(
+            "> Source: user (role=user) text parts from main-agent sessions (build/goal/codeg) in opencode for this repo "
+            "(directories: teleframe, teleframe-psr3, teleframe-automation-6-run-47, teleframe-automation-7-run-48, "
+            "plus the teleframe-origin sessions under projects/tele and /home/me). Extracted 2026-09-20 from "
+            "`~/.local/share/opencode/opencode.db` (read-only). Stored byte-for-byte; nothing paraphrased or trimmed. "
+            "Spelling left as the user wrote it."
+        )
     L.append("")
     L.append(
         f"**Sessions in this day:** {len(sess_order)} · **verbatim entries:** {len(rs)}"
@@ -416,10 +652,11 @@ for d, rs in sorted(by_date.items()):
     L.append("")
     for sid in sess_order:
         meta = session_meta[sid]
+        created = meta["created"] if d >= LANE_RULES_FROM else meta["created_first"]
         L.append(f"## Session: {meta['title']}")
         L.append(f"- opencode session id: `{sid}`")
         L.append(
-            f"- agent: `{meta['agent']}` · created: {meta['created'].strftime('%Y-%m-%d %H:%M:%S')} UTC"
+            f"- agent: `{meta['agent']}` · created: {created.strftime('%Y-%m-%d %H:%M:%S')} UTC"
         )
         if sid in forks and forks[sid]:
             fl = ", ".join(f"`{x}`" for x in forks[sid])
@@ -432,12 +669,20 @@ for d, rs in sorted(by_date.items()):
                 "%H:%M:%S UTC"
             )
             L.append(f"`{t}`")
-            # The "> " prefix is our formatting, not the user's bytes, so a
-            # blank line inside the quote renders as a bare ">" (same
-            # blockquote, no trailing whitespace for `git diff --check`).
-            L.append(
-                "\n".join(("> " + ln) if ln else ">" for ln in r["txt"].split("\n"))
-            )
+            if d >= LANE_RULES_FROM:
+                # §10 format: the quote prefix is applied to every line, so a
+                # blank line inside the quote renders as "> " — the same shape
+                # the 2026-10-11/12 files already carry. `.gitattributes` marks
+                # this archive `-whitespace`, so that trailing space is kept and
+                # `git diff --check` stays clean.
+                L.append("\n".join("> " + ln for ln in r["txt"].split("\n")))
+            else:
+                # The "> " prefix is our formatting, not the user's bytes, so a
+                # blank line inside the quote renders as a bare ">" (same
+                # blockquote, no trailing whitespace for `git diff --check`).
+                L.append(
+                    "\n".join(("> " + ln) if ln else ">" for ln in r["txt"].split("\n"))
+                )
             L.append("")
     while L and L[-1] == "":
         L.pop()
@@ -445,6 +690,15 @@ for d, rs in sorted(by_date.items()):
         f.write("\n".join(L) + "\n")
     day_files.append((d, fn))
     print("day:", d, os.path.basename(fn), len(rs), "entries")
+
+if selected:
+    # Partial pass: day files only. See the VERBATIM_DAYS note above.
+    print(
+        "day files written:",
+        len(day_files),
+        "| aggregate .brain/verbatim.md NOT rebuilt (partial day set)",
+    )
+    raise SystemExit(0)
 
 # .brain/verbatim.md — the cumulative aggregate (see the H[] block near the end)
 latest_d = max(by_date)
