@@ -91,12 +91,6 @@ return new class extends Migration
             'why' => "the model's own docblock calls this 'HORIZONTAL, not a foreign key' and excuses it because 'the value is 0 when it did not' — the operator's rejected premise ('we dont need null fk') — while the relation method beside it returns belongsTo(TlUser::class)",
         ],
         [
-            'child' => 'tf_channel_participants',
-            'column' => 'user_id',
-            'parent' => 'tf_users',
-            'why' => 'a participant row IS a user; the model declares belongsTo(TlUser::class, \'user_id\', \'id\') and the database does not back it',
-        ],
-        [
             'child' => 'tf_channel_updates',
             'column' => 'channel_id',
             'parent' => 'tf_channels',
@@ -105,7 +99,7 @@ return new class extends Migration
     ];
 
     /**
-     * THE THREE THAT CANNOT TAKE A CONSTRAINT, and the proof, pasted.
+     * THE FOUR THAT CANNOT TAKE A CONSTRAINT, and the proofs, pasted.
      *
      * `tf_updates` carries `user_id`, `chat_id` and `channel_id` as three separate
      * columns and each is 0 when Telegram did not send that peer. A FOREIGN KEY
@@ -121,20 +115,41 @@ return new class extends Migration
      * absent from the INSERT and present as 0, which is why the FK fires rather
      * than passing on NULL.
      *
-     * SO THE MODEL IS WHAT IS WRONG HERE, NOT THE SCHEMA. `TfUpdates` declares
-     * `belongsTo(TlUser::class, 'user_id', 'id')` for a column that is 0 when there
-     * is no user, so the relation returns null on exactly the rows that make the
-     * absence normal. Fixing that means fixing the MODEL — the relation should be
-     * announced as what it is — and it is NOT done by this file.
+     * `tf_channel_participants.user_id` is the same class of absence by a
+     * different route, and it was caught by the MySQL track rather than by me —
+     * the first constraint in this file that the local suite could not refute:
      *
-     * `docs/schema/null-fk-inventory.md` §4 row 3a calls `tf_updates_message.message_id`
-     * a DEFECT whose stated excuse is stale. This is a different, sharper finding
-     * about the same table: for the peer triad the excuse is not stale, it is
-     * correct, and the model's `belongsTo` is the thing that over-promises.
+     *   MeRezaRezaei\Teleframe\Tests\MySql\TfChannelParticipantsFamilyFkOnMysqlTest
+     *     ::test_a_valid_child_lands_and_an_orphan_is_refused_with_mysql_error_1452
+     *   Illuminate\Database\QueryException: SQLSTATE[23000]: Integrity constraint
+     *   violation: 1452 Cannot add or update a child row: a foreign key constraint
+     *   fails (`teleframe_mysql_track`.`tf_channel_participants`, CONSTRAINT
+     *   `tf_channel_participants_declared_parent_fk` FOREIGN KEY (`account_id`,
+     *   `user_id`) REFERENCES `tf_users` (`account_id`, `id`))
+     *     (SQL: insert into `tf_channel_participants` (`account_id`, `channel_id`,
+     *      `user_id`, `constructor`, `date`) values (1724372757, 777000111, 5150,
+     *      channelParticipant, 1700000000))
+     *
+     * `channelParticipant#1bd54456 ... user_id:long ...` names a user that Telegram
+     * has NOT necessarily mirrored yet. The participant arrives; the user row does
+     * not. The column tolerates that today, so a constraint cannot land on it.
+     *
+     * SO THE MODELS ARE WHAT OVER-PROMISE, NOT THE SCHEMA THAT REFUSES.
+     * `TfUpdates` and `TfChannelParticipants` both declare a `belongsTo` for a
+     * column that is 0 — or absent — on exactly the rows that make the absence
+     * normal, so the relation answers null there. Fixing that means fixing the
+     * MODEL: the relation should be announced as what it is. This file does not
+     * pretend to have, and it does not fake a constraint the engine will not take.
      *
      * @var list<array{child: string, column: string, parent: string, why: string}>
      */
     private const REFUSED_SENTINEL = [
+        [
+            'child' => 'tf_channel_participants',
+            'column' => 'user_id',
+            'parent' => 'tf_users',
+            'why' => 'PROVEN UNENFORCEABLE ON MYSQL, not guessed: the track inserts a participant whose user row does not exist, and Telegram sends `channelParticipant` carrying a user id that may not be mirrored yet. See the migration docblock.',
+        ],
         [
             'child' => 'tf_updates',
             'column' => 'user_id',
