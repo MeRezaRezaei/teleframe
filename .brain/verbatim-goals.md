@@ -10022,3 +10022,38 @@ building it that way is how this gate went blind the first time.
 The probe is deleted, deliberately: it asserted nothing, and a passing test that
 proves nothing is the exact failure shape this goal is about. Its measured output
 lives in the evidence file so the numbers are re-checkable without re-adding it.
+
+### THE GATE IS WRITTEN AND IT IS RED BY CONSTRUCTION — AND DELIBERATELY NOT COMMITTED
+
+`tests/Schema/Mirror/EveryNameShapedRelationHasAVerdictTest.php`. Measured run:
+
+```
+Tests: 2, Assertions: 12, Failures: 1.
+   … tf_messages_replies.channel_id -> tf_channels (named `channel_id`)   …   (58 sites)
+```
+
+The **control half passes in the same run** — `test_the_predicate_can_see_a_constraint_that_exists`
+finds a candidate that carries a real constraint, so the 58 is a measurement rather
+than a detector reporting that it cannot see anything. The gate also carries a
+**stale-verdict guard**: a `VERDICTS` entry matching no unconstrained candidate
+fails, so the exemption list cannot rot in the other direction either.
+
+**It is not committed, on purpose, and the reason is not caution — it is arithmetic.**
+Two things must happen first and neither is done:
+
+1. `VERDICTS` is **empty**, deliberately. Every one of the 58 must become `DEFECT`,
+   `LEGITIMATE` or `BACKLOG`. The inventory already classifies 50 of them; the
+   remaining ~8 are precisely the ones the sentinel scan could not see because
+   nothing ever wrote a 0 into them.
+2. **`tests/Schema/Mirror` is enumerated per FILE, not as a directory.** Adding this
+   test without naming it reproduces the very defect fixed earlier today:
+
+   ```
+   SHARD PARTITION BROKEN — 2 problem(s). A shard that silently loses tests is
+   worse than a slow job, because a slow job is obviously slow.
+   ```
+
+So the tree stays green and the CI stays green, deliberately, and the gate's full
+source is preserved in `.brain/evidence/2026-10-18-column-relation-probe.md` so a
+wipeout costs nothing. **The next action in this goal is the triage, then the shard
+assignment, then commit — in that order, and never a red tree.**
