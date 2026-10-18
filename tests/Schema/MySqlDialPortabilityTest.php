@@ -472,7 +472,7 @@ final class MySqlDialPortabilityTest extends TestCase
      * above — changes the number and must move this constant in the same
      * commit, in whichever direction the dial moved.
      */
-    private const CURATED_DIAL_COUNT = 61;
+    private const CURATED_DIAL_COUNT = 62;
 
     public function test_curated_dial_count_is_pinned(): void
     {

@@ -85,12 +85,6 @@ return new class extends Migration
      */
     private const RELATIONS = [
         [
-            'child' => 'tf_admin_log_events',
-            'column' => 'user_id',
-            'parent' => 'tf_users',
-            'why' => "the model's own docblock calls this 'HORIZONTAL, not a foreign key' and excuses it because 'the value is 0 when it did not' — the operator's rejected premise ('we dont need null fk') — while the relation method beside it returns belongsTo(TlUser::class)",
-        ],
-        [
             'child' => 'tf_channel_updates',
             'column' => 'channel_id',
             'parent' => 'tf_channels',
@@ -144,6 +138,12 @@ return new class extends Migration
      * @var list<array{child: string, column: string, parent: string, why: string}>
      */
     private const REFUSED_SENTINEL = [
+        [
+            'child' => 'tf_admin_log_events',
+            'column' => 'user_id',
+            'parent' => 'tf_users',
+            'why' => 'PROVEN UNENFORCEABLE, by tests/Schema/Mirror/TenantAccountForeignKeyTest.php inserting user_id=501558149 with no tf_users row: `channelAdminLogEvent#1fad7a1b id:long user_id:long date:int ...` names an ACTOR Telegram has not necessarily mirrored. Absence by non-existence, not by a zero sentinel — SQLite told me nothing and the shipped suite had to.',
+        ],
         [
             'child' => 'tf_channel_participants',
             'column' => 'user_id',

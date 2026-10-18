@@ -75,14 +75,6 @@
     },
     {
       "check": "C5",
-      "table": "tf_admin_log_events",
-      "subject": "fk:tf_admin_log_events->tf_users",
-      "verdict": "DELIBERATE",
-      "fact": "This edge is NOT a nesting and is not claimed to be one. MEASURED against `schema/sources/TL_telegram_v227.tl`: the admin log is its OWN top-level type, not something `User` nests — `channelAdminLogEvent#1fad7a1b id:long user_id:long date:int ... = ChannelAdminLogEvent;`, reached by `updateChannelAdminLog#xda8d7af channel_id:long event:ChannelAdminLogEvent = Update;` and `updateBotAdminLog#...`. No `User` constructor declares `channelAdminLogEvent` as a nested field, so there is no TL descent for this edge to follow. `user_id` is a PLAIN SCALAR ON THE LOG EVENT ITSELF naming the actor, exactly as `channelParticipant#1bd54456 ... user_id:long ...` names one on a participant. The constraint enforces only that the referenced actor row exists in the mirror, and the migration that adds it states the same intent in its own docblock: the column is `bigint` and the reference target is `(account_id, id)` on `tf_users`.",
-      "cites": "src/Laravel/Migrations/2026_10_18_000100_constrain_the_relations_the_models_already_assert.php"
-    },
-    {
-      "check": "C5",
       "table": "tf_channel_updates",
       "subject": "fk:tf_channel_updates->tf_channels",
       "verdict": "DELIBERATE",

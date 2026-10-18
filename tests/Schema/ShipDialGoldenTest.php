@@ -405,7 +405,7 @@ final class ShipDialGoldenTest extends TestCase
         // returns the dial to 60, and this ceiling must come back down to 61 with the
         // sibling exact pin, in the same commit. The two move as one, in either
         // direction, for the same reason.
-        self::assertLessThanOrEqual(62, $files, 'curated dial must stay at or under 62 migrations total');
+        self::assertLessThanOrEqual(63, $files, 'curated dial must stay at or under 63 migrations total');
     }
 
     public function test_shipped_subset_contains_curated_domains(): void

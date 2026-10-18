@@ -30,16 +30,16 @@ with the catalog, the catalog wins and the heuristic is the defect.
 | tables | 261 |
 | mirror_tables | 257 |
 | columns | 2060 |
-| foreign_keys | 462 |
+| foreign_keys | 461 |
 | catalog_entries | 40 |
 | resolver_tables | 468 |
 | attributed_columns | 1402 |
 | unattributed_columns | 385 |
 | tables_with_primary_key | 260 |
-| comparisons | 38 |
+| comparisons | 37 |
 | COPYING-GAP | 0 |
 | STORAGE-TRANSLATION | 27 |
-| DELIBERATE | 11 |
+| DELIBERATE | 10 |
 | UNEXPLAINED | 0 |
 | faithful | 0 |
 
@@ -103,12 +103,11 @@ _none measured_
 | C7 | `tf_users_restriction_reason` | `key:account_id+id+position` | the wire field is a `Vector<...>`, and a list has no array type in a relational store, so the element index becomes the column `position` | the executed key is [account_id, id, position] — the identity [id] plus that ordinal, tenant-scoped | A relational store has no array type, so a `Vector<X>` must become a child table, and the element index — which is part of the wire value — must become a column that is part of the key, or the list cannot be represented at all. |
 | C7 | `tf_users_usernames` | `key:account_id+id+position` | the wire field is a `Vector<...>`, and a list has no array type in a relational store, so the element index becomes the column `position` | the executed key is [account_id, id, position] — the identity [id] plus that ordinal, tenant-scoped | A relational store has no array type, so a `Vector<X>` must become a child table, and the element index — which is part of the wire value — must become a column that is part of the key, or the list cannot be represented at all. |
 
-## DELIBERATE (11) — the reason is recorded in the file that does it
+## DELIBERATE (10) — the reason is recorded in the file that does it
 
 | check | table | column / relation | what Telegram declares | what we do | the recorded reason |
 | --- | --- | --- | --- | --- | --- |
 | C3 | `tf_dialog_filters` | `column:id` | TL `int` — a signed 32-bit value | bigint (64) | The divergence is in the SAFE direction, so it is headroom and not infidelity. `dialogFilter` declares `id:int` in the TL — a signed 32-bit wire value — while the shipped column is BIGINT, so the column is WIDER than the wire, never narrower. The C3 rule as written fires on a width mismatch in either direction and its remedy text ('a 32-bit column is a truncation, not a translation') describes the NARROW direction only. A 64-bit column cannot truncate a 32-bit value, so no Telegram id is altered by this divergence. Widening was deliberate and is required: `id` is the second column of the composite PRIMARY KEY (account_id, id) and is the PARENT leg of six declared constraints, because the child tables in this family declare `$table->bigInteger('id')`. MEASURED on MySQL 8.4.11 by direct probe against the shipped dial: `ALTER TABLE tf_dialog_filters MODIFY id INT NOT NULL` raises errno 3780, SQLSTATE HY000, 'Referencing column id and referenced column id in foreign key constraint tf_dialog_filters_color_df_widen_fk are incompatible' — and `SET SESSION foreign_key_checks = 0` does NOT bypass it (same 3780, measured). Every table in the eight-table family is simultaneously a child and, except the leaf, a parent, so no ordering avoids dropping the seven constraints first. Narrowing is therefore not merely undesirable, it is unreachable without tearing the family's constraints down and rebuilding them. SQLite cannot judge this column at all: its grammar maps both typeInteger() and typeBigInteger() to 'integer' (SQLiteGrammar.php:774,785), which is why a SQLite run reports COPYING-GAP=0 and only the MySQL engine surfaces the row. This declaration does not excuse a truncation anywhere else — it covers exactly one subject, `column:id` on one table. (declared, citing tests/Schema/Mirror/TfDialogFiltersIdWidenTest.php) |
-| C5 | `tf_admin_log_events` | `fk:tf_admin_log_events->tf_users` | neither authority states this descent: the TL of `tf_users` (`User`) declares no nested constructor at ``, and `tf_users` declares no `FK→` marker for it in its own column spec | a live foreign key on [account_id,user_id] | This edge is NOT a nesting and is not claimed to be one. MEASURED against `schema/sources/TL_telegram_v227.tl`: the admin log is its OWN top-level type, not something `User` nests — `channelAdminLogEvent#1fad7a1b id:long user_id:long date:int ... = ChannelAdminLogEvent;`, reached by `updateChannelAdminLog#xda8d7af channel_id:long event:ChannelAdminLogEvent = Update;` and `updateBotAdminLog#...`. No `User` constructor declares `channelAdminLogEvent` as a nested field, so there is no TL descent for this edge to follow. `user_id` is a PLAIN SCALAR ON THE LOG EVENT ITSELF naming the actor, exactly as `channelParticipant#1bd54456 ... user_id:long ...` names one on a participant. The constraint enforces only that the referenced actor row exists in the mirror, and the migration that adds it states the same intent in its own docblock: the column is `bigint` and the reference target is `(account_id, id)` on `tf_users`. (declared, citing src/Laravel/Migrations/2026_10_18_000100_constrain_the_relations_the_models_already_assert.php) |
 | C5 | `tf_channel_participants` | `fk:tf_channel_participants->tf_channels` | neither authority states this descent: the TL of `tf_channels` (`Chat`) declares no nested constructor at ``, and `tf_channels` declares no `FK→` marker for it in its own column spec | a live foreign key on [account_id,channel_id] | This edge is NOT a nesting and is not claimed to be one. MEASURED: no `channelParticipant*` constructor declares `channel_id` - `schema/sources/TL_telegram_v227.tl`:766-771 are `channelParticipant#1bd54456 flags:# user_id:long date:int subscription_until_date:flags.0?int rank:flags.2?string = ChannelParticipant;`, `channelParticipantSelf#a9478a1a ...`, `channelParticipantCreator#2fe601d3 ...`, `channelParticipantAdmin#34c3bb53 ...`, `channelParticipantBanned#d5f0ad91 ...`, and `channelParticipantLeft#1b03f006 peer:Peer = ChannelParticipant;` (:771) - and the channel arrives from the ENCLOSING update instead: `updateChannelParticipant#985d3abb flags:# via_chatlist:flags.3?true channel_id:long date:int actor_id:long user_id:long prev_participant:flags.0?ChannelParticipant new_participant:flags.1?ChannelParticipant invite:flags.2?ExportedChatInvite qts:int = Update;` (:403). The catalog already models exactly that: `tf_channel_participants.sources` in `src/Schema/schema/mirror-catalog.json` declares `{"ctor":"updateChannelParticipant","field":"new_participant","context":["channel_id"]}` and the same for `prev_participant`, and `MeRezaRezaei\Teleframe\Schema\Mirror\MirrorCatalog::assertDerivable()` (`src/Schema/Mirror/MirrorCatalog.php`:157) admits a param supplied by a declared `sources` context overlay - its third derivable shape, documented in the body as the arm that lets a nested fact's key come from the ENCLOSING object rather than from the entry's own TL type. `channel_id` is therefore a canonical peer reference the update supplies, and the constraint enforces only that the referenced channel row exists. The migration states the intent verbatim: "tf_channel_participants (account_id, channel_id) -> tf_channels (account_id, id) RESTRICT - the participant's channel is a canonical peer ref; RESTRICT (not cascade) keeps a participant channel from being vanished out from under its rows" (`src/Laravel/Migrations/2026_09_14_299999_create_tf_foreign_keys.php`:41-44), with the constraint itself at :118. The audit reports an empty field name here because `childFieldName()` in `bin/audit-fidelity.php` is a pure string-prefix test - it requires the child table to be name-shaped as `<parent>_` plus a field, and `tf_channel_participants` is not shaped that way relative to `tf_channels_`. The empty name is the tool's blindness to a peer-ref edge, not a statement that the constraint is unfounded. (declared, citing src/Laravel/Migrations/2026_09_14_299999_create_tf_foreign_keys.php) |
 | C5 | `tf_channel_updates` | `fk:tf_channel_updates->tf_channels` | neither authority states this descent: the TL of `tf_channels` (`Chat`) declares no nested constructor at ``, and `tf_channels` declares no `FK→` marker for it in its own column spec | a live foreign key on [account_id,channel_id] | This edge is NOT a nesting and is not claimed to be one. MEASURED: `updateChannel#1b6f91df channel_id:long = Update;` (`schema/sources/TL_telegram_v227.tl`) carries `channel_id` as a PLAIN SCALAR on the update, and no `Chat` constructor nests an `Update`. The catalogue entry for this table already names its constructor; what is new here is that the CONSTRAINT now enforces the same reference the model's `belongsTo(TlChannel::class, 'channel_id', 'id')` already asserted. It is the same class of edge as the two above: a peer id as a scalar on the TL constructor that carries it, not a descent through the referenced type. This declaration covers exactly the `channel_id` edge and no other. (declared, citing src/Laravel/Migrations/2026_10_18_000100_constrain_the_relations_the_models_already_assert.php) |
 | C5 | `tf_store_media` | `fk:tf_store_media->tf_store_buckets` | this audit holds NO TL type for `tf_store_buckets`, so it cannot read what Telegram nests there — that is an absence of evidence in the AUDIT, not a statement that Telegram nests nothing | a live foreign key on [account_id,bucket] | These three tables are Teleframe's OWN local storage vault, not a Telegram mirror, so there is no TL type for the audit to read. `tf_store_buckets` declares `bucket` VARCHAR(255), `kind` VARCHAR(16) (the literal comment `// store\|data\|backup` is the enum), `channel_id` BIGINT, `access_hash` BIGINT and `created_at_unix` INT (migration `src/Laravel/Migrations/2026_09_20_000100_create_tf_store_tables.php`:23-31). MEASURED negative: `grep -niE 'bucket\|vault\|backup'` returns ZERO hits across all seven TL sources (`schema/sources/TL_telegram_v227.tl`, `schema/sources/TL_mtproto_v1.tl`, `schema/sources/TL_secret.tl`, `src/Schema/schema/sources/api.tl`, `src/Schema/schema/sources/mtproto.tl`, `src/Schema/schema/sources/api_full.tl`, `src/Schema/schema/sources/mtproto_full.tl`) - exit status 1, measured. The only `storage` hits are the leaf media-format enum `storage.FileType` (`src/Schema/schema/sources/api_full.tl`:77-86), a value type with no fields of its own, referenced only as a format tag by `upload.file#96a18d5` (:495) and `upload.webFile#21e753bc` (:1005); `inputFileLocation#dfdaabe1` (:62) carries `volume_id`/`local_id`/`secret` and no `channel_id`/`access_hash`; and `grep -nE '\bkind:'` returns ZERO hits across all seven sources, so the `store\|data\|backup` enum has no wire counterpart at all. A bucket is a named Telegram channel this project created or joined - `docs/store.md` states it verbatim ('**Bucket = channel.** A bucket is a named Telegram channel this account created or joined') - so the resource is created BY this engine and there is no upstream Telegram object the fidelity audit could read it from. The bucket concept is out of scope for TL fidelity BY DESIGN, so no catalog entry is owed and none exists. This declaration covers exactly the one edge named by its `subject` and does not excuse any other store table. (declared, citing src/Teleframe/Store/Index/EloquentStoreIndex.php) |
@@ -191,10 +190,10 @@ one of the storage translations that is listed rather than enumerated.
 ```json fidelity-audit
 {
     "counts": {
-        "comparisons": 38,
+        "comparisons": 37,
         "COPYING-GAP": 0,
         "STORAGE-TRANSLATION": 27,
-        "DELIBERATE": 11,
+        "DELIBERATE": 10,
         "UNEXPLAINED": 0,
         "faithful": 0
     },
@@ -202,13 +201,13 @@ one of the storage translations that is listed rather than enumerated.
         "tables": 261,
         "mirror_tables": 257,
         "columns": 2060,
-        "foreign_keys": 462,
+        "foreign_keys": 461,
         "catalog_entries": 40,
         "resolver_tables": 468,
         "attributed_columns": 1402,
         "unattributed_columns": 385,
         "tables_with_primary_key": 260
     },
-    "digest": "5e8d186306a87074cae62d369e13fc9d480205c9"
+    "digest": "a012673646175fbd6e404db6be0a9ae04b8976e4"
 }
 ```
