@@ -9463,7 +9463,7 @@ worst. This was the worst.
 
 ---
 
-## [ ] 46.83 — THE FIXED POINT HAS ALREADY LOST TWO OF THE OPERATOR'S OWN GOAL TEXTS, AND IT CANNOT BE REPAIRED FROM THIS HOST.
+## [x] 46.83 — THE FIXED POINT HAS ALREADY LOST TWO OF THE OPERATOR'S OWN GOAL TEXTS, AND IT CANNOT BE REPAIRED FROM THIS HOST.
 
 ### THE EXTRACTION (round 1, continuing 46.81's, this session's own measurements)
 
@@ -9593,3 +9593,91 @@ timeout -k 5 60  php bin/build-verbatim-teleframe.py 2>&1 | head -5   # a NAMED 
 timeout -k 5 300 bash bin/verify-verbatim-archive.sh                   # counts, from the shipped rule
 timeout -k 5 120 vendor/bin/phpunit tests/Config --colors=never        # OK (76)
 ```
+
+### ✅ CHECK-OFF — every step done, against pinned commits, with one number corrected
+
+**Step 1 — the failure is named.** `open_source_db()` classifies the blocker with
+structural probes, never by matching an error string:
+
+```
+$ python3 bin/build-verbatim-teleframe.py
+verbatim: source database unusable — permission denied while stat()ing the path,
+so no component of it is reachable by this user. Path tried:
+/home/me/.local/share/opencode/opencode.db. uid=1013 (codeh). errno=EACCES. If the
+path lives under another user's home, nothing on this side can fix it — point
+VERBATIM_DB at a store this user can read.
+EXTRACT_EXIT=2
+```
+
+Every arm observed red, not assumed: ENOENT, EACCES, a readable non-database
+(`sqlite3.connect()` *succeeds* on `/etc/hostname` and defers to `SQLITE_NOTADB`),
+a valid database with the wrong tables, a directory, and a `chmod 000` file. On a
+readable store the script proceeds and exits 0.
+
+**Step 2 — the docstring no longer advertises a gate that cannot fire.** The regen
+recipe now states both preconditions, measured: the store must be readable, **and**
+it must be the store the committed files came from — a diff against a different
+per-user store measures two databases, not idempotence.
+
+**Step 3 — the review file keeps his words whole.** Full text per dropped part,
+fenced at a width strictly longer than the longest backtick run inside it,
+`redact()` applied to dropped text too. Measured: 1462 parts, **1046 of them were
+hitting the old 110-char cap**. Verified against an adversarial synthetic store
+(nested fences, 4-space indent, a 4-backtick run, CRLF, a 250-char credential run);
+`scan-credentials` exit 0.
+
+**Step 4 — the loss is recorded as permanent**, `.brain/verbatim-coverage.md` §12,
+with both recoverable prefixes, both session ids, the truncation point, and the
+EACCES wall. No re-extraction is promised.
+
+**Step 5 — purity is a number now.**
+
+```
+$ bash bin/verify-verbatim-archive.sh
+RESULT: 2550 entries scanned, 0 the shipped rule would drop, 1129 naive false positives.
+REPORTING ONLY — this gate wrote nothing and deleted nothing.
+GATE_EXIT=0
+```
+
+The gate **observed itself failing twice** before passing: once with
+`exclusion_reason` removed from the script (exit 2 — *"the rule this gate measures
+no longer exists"*) and once with one self-check assertion inverted (exit 1).
+
+**Step 6 — honoured by not doing it.** No purity repair was run. It is refuted
+(step 5's 1129 vs 0) and impossible here (EACCES) besides.
+
+**And one number of mine was corrected rather than carried.** My first hand probe
+reported **399** naive hits. The gate measures **383** for the same seven recorded
+signatures and **1129** for all 43; no subset of ≤4 signatures unions to 399, and
+case-sensitive matching gives 324. Corrected in the ledger, this index and the plan
+log — a committed number that does not describe a measured tree is a falsehood every
+later reader inherits, and this session wrote the rule saying so.
+
+### THE PARTITION AND FRICTION GATES, FIXED ON THE WAY
+
+Un-wedging the mirror was not cosmetic. The first GitHub run in three days came back
+red about the work that had been sitting unverified since 2026-10-15 — which is what
+"CI will catch it" had been promising and could not deliver.
+
+- **shard partition** — `14 problem(s) DROPPED`, all
+  `tests/Support/FakeUserScopeDifferentialTest.php`, added by the L5 wave and named
+  by no shard, so the partition was no longer a partition → that file is now named on
+  shard-6 beside `tests/Auth` (the envelope keys it pins are the auth keys) →
+  `SHARD PARTITION OK — every collected test is run by exactly one shard`, 5356 tests
+  across 8 shards, exit 0.
+- **friction gate** — `uncovered : 4  <-- FAILS THE RUN` (three mutation-gate scripts
+  never claimed, plus the new resolver) → two catalogue entries →
+  `uncovered : 0  orphaned : 0`, exit 0. `publish-baseline` is tier `fast` and runs
+  locally; its `incomplete` list carries 2 so an unfetched public ref is reported
+  INCOMPLETE rather than passing, which is how three days of blackout passed unnoticed.
+
+**Gates at the end:** `tests/Config` OK (76 tests, 1653 assertions),
+`scan-credentials` exit 0 (5899 files, 994 commits, object set COMPLETE),
+`standalone-smoke` exit 0, phpstan level 5 `[OK] No errors`,
+`verify-shard-partition.php` exit 0, `friction-gate.php --list` exit 0,
+`verify-verbatim-archive.sh` exit 0 with both reds observed,
+`verify-publish-baseline.sh` exit 0 with TAMPER refusing.
+
+**Mirror first, then GitHub, as `AGENTS.md` requires:** pipeline 2355
+`publish-public` **success** on `08d3a36e`; GitHub Actions running the full set on
+the resulting publish, `security` **success**, `verify-php` `pending`.
