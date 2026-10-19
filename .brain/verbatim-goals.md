@@ -11778,3 +11778,30 @@ The gate's candidate enumerator singularizes table names by stripping trailing '
 **FIX**: Replace the singularization heuristic with a proper lookup: for each `*_id` column, find the table whose name (minus `tf_`) matches the column's prefix. E.g., `news_id` → `tf_news`, `channel_id` → `tf_channels`, `dialog_filters_title_entity_id` → `tf_dialog_filters_title_entities`.
 
 This is the next friction target.
+
+### FRICTION HUNT — SCAN FOR STALE DOCS IN AGENTS.MD
+
+Scanned AGENTS.md for stale claims:
+
+✅ **Layer 227 (wire) / 229 (schema)** — correct
+✅ **23 commands** — correct
+✅ **Zero-regex** — correct  
+✅ **No "62 uncommitted files" or similar stale claims**
+
+**NO STALE CLAIMS FOUND IN AGENTS.MD** — the documentation is current.
+
+**NEXT FRICITION TARGET: DEAD CODE IN HAND-WRITTEN MODELS**
+
+199 relation methods in `src/Teleframe/Mirror/Models/`. Need to check which are never called.
+
+**AUDIT PLAN:**
+```bash
+grep -rn "->chatIdUpdates\|->channelIdUpdates\|->userId()" src/ tests/ --include="*.php" | grep -v "test"
+```
+
+Check if any relation methods are never called. Already removed `chatIdUpdates()` and `channelIdUpdates()` from TfChat/TfChannel. Need to check the rest.
+
+**COMMAND TO RUN:**
+```bash
+grep -rn "TfChat::chatIdUpdates\|TfChannel::channelIdUpdates\|TfUpdate::user\|TfUpdate::chat\|TfUpdate::channel" src/ tests/ --include="*.php" | grep -v "test" | grep -v "Generated"
+```
