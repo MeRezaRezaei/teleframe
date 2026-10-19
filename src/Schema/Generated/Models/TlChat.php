@@ -22,7 +22,7 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TlAnchorModel;
  * pair or from a catalog-declared scalar entity column, which no constraint can
  * express. See HorizontalEntityRelations for why those are not FKs.
  *
- * Relations declared on this table: 78.
+ * Relations declared on this table: 77.
  */
 final class TlChat extends TlAnchorModel
 {
@@ -73,12 +73,6 @@ final class TlChat extends TlAnchorModel
     {
         return $this->hasMany(TfMessagesServiceAction::class, 'boost_peer_id', 'id')
             ->where('tf_messages_service_action.boost_peer_type', 2);
-    }
-
-    /** HORIZONTAL, not a foreign key: every `tf_updates` row naming this `tf_chats` in `chat_id`. No FK is declared on it — see the forward side for why. */
-    public function chatIdUpdates(): HasMany
-    {
-        return $this->hasMany(TlUpdate::class, 'chat_id', 'id');
     }
 
     /** Declared foreign key (1:N): `tf_chats_access_hash`(account_id, id) -> `tf_chats`(account_id, id), ON DELETE CASCADE. Keyed on `id` = `id`; the `account_id` leg is enforced by AccountScope and the full constraint by the database. */

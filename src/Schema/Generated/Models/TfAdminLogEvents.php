@@ -6,7 +6,6 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Schema\Generated\Models;
 
-use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use MeRezaRezaei\Teleframe\Schema\Eloquent\AccountScoped;
 use MeRezaRezaei\Teleframe\Schema\Eloquent\TfMirrorModel;
@@ -23,7 +22,7 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TfMirrorModel;
  * pair or from a catalog-declared scalar entity column, which no constraint can
  * express. See HorizontalEntityRelations for why those are not FKs.
  *
- * Relations declared on this table: 2.
+ * Relations declared on this table: 1.
  */
 final class TfAdminLogEvents extends TfMirrorModel
 {
@@ -64,11 +63,5 @@ final class TfAdminLogEvents extends TfMirrorModel
     public function adminLogEventsAction(): HasMany
     {
         return $this->hasMany(TfAdminLogEventsAction::class, 'id', 'id');
-    }
-
-    /** HORIZONTAL, not a foreign key. `tf_admin_log_events`.`user_id` is a bare `long` in the `Tf` union that `MirrorCatalog` declares on this table, so it names `tf_users`.`id` directly and carries no discriminator. No FK is declared on it because the column exists on every row of the table whether or not that ctor sent one — the value is 0 when it did not. */
-    public function userId(): BelongsTo
-    {
-        return $this->belongsTo(TlUser::class, 'user_id', 'id');
     }
 }

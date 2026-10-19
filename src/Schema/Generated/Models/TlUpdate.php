@@ -6,7 +6,6 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Schema\Generated\Models;
 
-use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use MeRezaRezaei\Teleframe\Schema\Eloquent\AccountScoped;
 use MeRezaRezaei\Teleframe\Schema\Eloquent\TlAnchorModel;
@@ -23,7 +22,7 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TlAnchorModel;
  * pair or from a catalog-declared scalar entity column, which no constraint can
  * express. See HorizontalEntityRelations for why those are not FKs.
  *
- * Relations declared on this table: 17.
+ * Relations declared on this table: 14.
  */
 final class TlUpdate extends TlAnchorModel
 {
@@ -62,18 +61,6 @@ final class TlUpdate extends TlAnchorModel
         'chat_id' => 'int',
         'user_id' => 'int',
     ];
-
-    /** HORIZONTAL, not a foreign key. `tf_updates`.`channel_id` is a bare `long` in the `Tf` union that `MirrorCatalog` declares on this table, so it names `tf_channels`.`id` directly and carries no discriminator. No FK is declared on it because the column exists on every row of the table whether or not that ctor sent one — the value is 0 when it did not. */
-    public function channelId(): BelongsTo
-    {
-        return $this->belongsTo(TlChannel::class, 'channel_id', 'id');
-    }
-
-    /** HORIZONTAL, not a foreign key. `tf_updates`.`chat_id` is a bare `long` in the `Tf` union that `MirrorCatalog` declares on this table, so it names `tf_chats`.`id` directly and carries no discriminator. No FK is declared on it because the column exists on every row of the table whether or not that ctor sent one — the value is 0 when it did not. */
-    public function chatId(): BelongsTo
-    {
-        return $this->belongsTo(TlChat::class, 'chat_id', 'id');
-    }
 
     /** Declared foreign key (1:N): `tf_updates_action`(account_id, seq, position) -> `tf_updates`(account_id, seq, position), ON DELETE CASCADE. Keyed on `position` = `position`; the `account_id` leg is enforced by AccountScope and the full constraint by the database. */
     public function updatesAction(): HasMany
@@ -157,11 +144,5 @@ final class TlUpdate extends TlAnchorModel
     public function updatesTopMsgId(): HasMany
     {
         return $this->hasMany(TfUpdatesTopMsgId::class, 'position', 'position');
-    }
-
-    /** HORIZONTAL, not a foreign key. `tf_updates`.`user_id` is a bare `long` in the `Tf` union that `MirrorCatalog` declares on this table, so it names `tf_users`.`id` directly and carries no discriminator. No FK is declared on it because the column exists on every row of the table whether or not that ctor sent one — the value is 0 when it did not. */
-    public function userId(): BelongsTo
-    {
-        return $this->belongsTo(TlUser::class, 'user_id', 'id');
     }
 }

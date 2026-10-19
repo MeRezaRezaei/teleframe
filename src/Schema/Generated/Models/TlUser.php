@@ -22,7 +22,7 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TlAnchorModel;
  * pair or from a catalog-declared scalar entity column, which no constraint can
  * express. See HorizontalEntityRelations for why those are not FKs.
  *
- * Relations declared on this table: 109.
+ * Relations declared on this table: 106.
  */
 final class TlUser extends TlAnchorModel
 {
@@ -695,24 +695,6 @@ final class TlUser extends TlAnchorModel
     {
         return $this->hasMany(TfMessagesServiceAction::class, 'to_id_id', 'id')
             ->where('tf_messages_service_action.to_id_type', 1);
-    }
-
-    /** HORIZONTAL, not a foreign key: every `tf_admin_log_events` row naming this `tf_users` in `user_id`. No FK is declared on it — see the forward side for why. */
-    public function userIdAdminLogEvents(): HasMany
-    {
-        return $this->hasMany(TfAdminLogEvents::class, 'user_id', 'id');
-    }
-
-    /** HORIZONTAL, not a foreign key: every `tf_channel_participants` row naming this `tf_users` in `user_id`. No FK is declared on it — see the forward side for why. */
-    public function userIdChannelParticipants(): HasMany
-    {
-        return $this->hasMany(TlChannelParticipant::class, 'user_id', 'id');
-    }
-
-    /** HORIZONTAL, not a foreign key: every `tf_updates` row naming this `tf_users` in `user_id`. No FK is declared on it — see the forward side for why. */
-    public function userIdUpdates(): HasMany
-    {
-        return $this->hasMany(TlUpdate::class, 'user_id', 'id');
     }
 
     /** Declared foreign key (1:N): `tf_users_access_hash`(account_id, id) -> `tf_users`(account_id, id), ON DELETE CASCADE. Keyed on `id` = `id`; the `account_id` leg is enforced by AccountScope and the full constraint by the database. */

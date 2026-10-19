@@ -101,7 +101,7 @@ final class ReplayDedupTest extends TestCase
             $ran++;
         });
 
-        $dispatcher = new UpdateDispatcher($registry, new Pipeline, new ArrayContainer, $cache, dedupTtl: 5);
+        $dispatcher = new UpdateDispatcher($registry, new Pipeline, new ArrayContainer, $cache, dedupTtl: 5, dedupCache: $cache);
         $update = Update::fromBus(['_' => 'updateNewMessage', 'message' => 'same'], 7, 1000);
 
         $dispatcher->dispatch($update);

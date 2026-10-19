@@ -101,11 +101,12 @@ final class UpdateDispatcher
         int $dedupTtl = 60,
         ?LoggerInterface $logger = null,
         ?callable $deadLetter = null,
+        ?CacheInterface $dedupCache = null,
     ) {
         $this->logger = $logger ?? new NullLogger;
         $this->deadLetter = $deadLetter === null ? null : $deadLetter(...);
         $eliminator = new EchoEliminator($sends, new HandlerMatcher($registry));
-        $dedup = new ReplayDedup($sends, $dedupTtl, function (): void {
+        $dedup = new ReplayDedup($dedupCache ?? new InMemoryCache(), $dedupTtl, function (): void {
             $this->seenReplays++;
         });
         $this->middleware = [$eliminator, $dedup, ...$middleware];
