@@ -11595,3 +11595,33 @@ relation is not enforceable; the code says it is; the gate says nothing.
 The gate fix is the next goal. It is the highest-value friction the hunt has found
 so far: it is a gate that cannot fire on the exact class of relation it was written to
 guard against.
+
+### FRICTION HUNT — FOURTH TARGET: THE GENERATOR EMITS A STALE DOCBLOCK FOR EVERY HORIZONTAL RELATION
+
+`HorizontalEntityRelations.php:417-425` emits the same docblock for every horizontal
+entity relation:
+
+> HORIZONTAL, not a foreign key. … No FK is declared on it because the column exists on
+> every row of the table whether or not that ctor sent one — the value is 0 when it did
+> not.
+
+This was true when the docblock was written. It is no longer true for
+`tf_channel_updates.channel_id`, because the migration
+`2026_10_18_000100_constrain_the_relations_the_models_already_assert.php` DECLARED a
+FK on exactly that column. The generator does not check whether a FK was later
+declared — it emits the same "No FK is declared" text unconditionally.
+
+**This is a stale-docs-contradicting-code finding, and it is the most dangerous kind:
+a generated docblock that says the opposite of what the database does.** A reader
+who trusts the docblock will conclude the relation is unenforced; a reader who
+trusts the gate will conclude nothing, because the gate correctly does not name
+a constrained column.
+
+**THE FIX**: the generator must check whether the column has a declared FK constraint
+(`$this->isConstrainedColumn($child, $column)`) and emit a DIFFERENT docblock when
+it does — one that names the FK and the migration that declared it. The "No FK is
+declared" text must be reserved for columns that are actually unconstrained.
+
+This is the next goal. It is the highest-value friction the hunt has found so far:
+a generated docblock that lies about the database, on a file that is regenerated
+every time the schema changes.
