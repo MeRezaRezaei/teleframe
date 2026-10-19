@@ -11729,3 +11729,29 @@ This is the next friction target.
 2. Regenerate all models to get correct docblocks (once generator FK detection is fixed).
 3. Scan hand-written models for over-promised relations.
 4. Scan AGENTS.md and docs/ for stale claims.
+
+### FRICTION HUNT — NEXT ITERATION: GATE ENUMERATOR AUDIT
+
+**TARGET:** The gate's candidate enumerator singularizes table names (strips trailing 's' unless 'ss'). This breaks for tables that:
+- End in 's' but are not plural (e.g., `tf_business`, `tf_news`, `tf_series`, `tf_canvas`, `tf_lens`)
+- Have columns named after the non-singularized form (e.g., `tf_business` has `business_id`, not `busines_id`)
+
+**AUDIT PLAN:**
+1. List all `tf_*` tables ending in 's' but not 'ss'
+2. Check if they have columns matching the non-singularized form
+3. Verify if the gate enumerates those columns correctly
+
+**COMMAND TO RUN:**
+```bash
+php -r '
+$tables = [...]; // list all tf_* tables
+foreach ($tables as $t) {
+  if (str_ends_with($t, "s") && !str_ends_with($t, "ss")) {
+    $singular = substr($t, 3, -1);
+    $expected = $singular . "_id";
+    // check if table has $expected column
+  }
+}
+```
+
+This is the next friction target.
