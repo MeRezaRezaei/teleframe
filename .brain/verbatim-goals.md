@@ -10928,3 +10928,63 @@ with a different fix, and the print distinguishes them without guessing:
 **I HAVE NOT CHOSEN BETWEEN THEM, and the choice changes the file that gets edited.**
 Recording that is cheaper than a plausible wrong fix, which is the lesson the previous
 lane's revert already paid for once today.
+
+### ⛔ THE DIAGNOSTIC RAN, AND IT CHOSE CANDIDATE 1 — BUT MY FIX OF IT DID NOT WORK, AND THAT IS THE HONEST END OF THIS PASS
+
+The probe went inside the failing assertion, on every connection, at the moment it
+reads the ledger:
+
+```
+===PROBE conn=ingest db=:memory: rows=0 hasFk=NO===
+===ENDPROBE===
+```
+
+**One connection. Zero rows. `create_tf_foreign_keys` absent.** So it is **candidate
+1 — the ledger is emptied** — not a short ledger, and not a connection-identity bug.
+And it is emptied by `truncateTablesForAllConnections()`, which is exactly what
+`RunsMigrations` optimises into the per-method fast path: *"migrate ONCE per process,
+TRUNCATE between tests"* (its own header, `:29`).
+
+**THE FIX, TWICE, AND NEITHER IS BEING SHIPPED.**
+
+* **First attempt** — capture the ledger rows before the truncate and `insert()` them
+  back after, as one multi-row statement. **21 errors**:
+  `UNIQUE constraint failed: migrations.id` — the table already held ids 1..62 at the
+  moment of the insert, which does not square with the probe's `rows=0`, and the
+  collision is the evidence that my model of the truncate path is still wrong.
+
+* **Second attempt** — same capture, but drop `id` on the way back in so the counter
+  cannot collide. The 21 errors are gone. **The assertion still fails.** So the
+  restore runs and the ledger is still empty when the test reads it.
+
+**BOTH REVERTED.** A change that does not fix the thing it claims to fix does not go
+in, however plausible it looks — that is the rule the dead lane's half-landing broke
+today and the one this session has now applied twice.
+
+**WHAT IS PROVEN, IN ORDER, AND IT IS MOST OF THE WAY THERE:**
+
+| | measured |
+|---|---|
+| shard-3 reproduces CI exactly | `Tests: 1288, Failures: 2` |
+| the failure needs a LiveUpdates method past the first | methods 2, 3, 4 each reproduce; method 1 does not |
+| the leaked pragma is a real leak and is NOT this | restoring it in `tearDown` changed nothing |
+| there is one connection and its ledger reads empty | `conn=ingest db=:memory: rows=0 hasFk=NO` |
+| capturing and restoring the ledger around the truncate is NOT enough | second attempt, no errors, still failing |
+
+**THE NEXT DIAGNOSTIC, AND IT IS CHEAP.** Print `rows=` **immediately after
+`truncateTablesForAllConnections()` returns**, inside `truncateDatabaseTables()`, once
+in a run that reproduces. That single number separates the two worlds that are still
+consistent with everything above:
+
+- **0** — the truncate empties it, and the problem is that something between that
+  point and the test empties it AGAIN, or the restore writes to a different PDO than
+  the one the test reads (both connections are `:memory:`, so they are different
+  databases with the same name, and `restoreMigratedIngestDatabase()` calls
+  `setPdo($cached['pdo'])` — a connection swap is the thing to check, and it is
+  invisible to every check so far because both names print `:memory:`);
+- **62** — the truncate does NOT empty it, the probe's `rows=0` came from a different
+  PDO, and the whole defect is that the test reads a different in-memory database
+  than the harness populated. Same conclusion, same next probe.
+
+Either way the print lands in `truncateDatabaseTables()` and the two outcomes point at
+the same place. **This is the next action; I did not reach it in this pass.**
