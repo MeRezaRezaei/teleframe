@@ -10880,3 +10880,51 @@ every test after it means — and the assertion it then breaks is the one that n
 world moved",** after the `StoreBackup` check whose boundary moved earlier. Both were
 reported as failures of a check that was in fact the only thing in the repository
 still telling the truth.
+
+### ⛔ CORRECTION — THE PRAGMA WAS A CORRELATION, NOT THE MECHANISM
+
+I applied the fix the previous entry proposed — record the inherited pragma in
+`setUp`, restore it in `tearDown` — **and it did not change the outcome.** The pair
+that failed still fails:
+
+```
+$ vendor/bin/phpunit tests/Ingest/LiveUpdatesLandWithoutFkLossTest.php \
+        tests/Mirror/RelationIntegrityTest.php
+Tests: 22, Assertions: 359, Failures: 1.
+```
+
+**So the leaked pragma is a REAL leak and still worth fixing** — a test that mutates
+process-global state and never puts it back is wrong whatever else is true — **but it
+is not what breaks this assertion.** The fix was reverted rather than left in as a
+change that claims to solve something it does not.
+
+**WHAT IS PROVEN, by narrowing further:**
+
+```
+LiveUpdates[1st method] + ledger test            → OK (2 tests, 5 assertions)
+LiveUpdates[2nd method] + ledger test            → Tests: 2, Failures: 1
+LiveUpdates[3rd method] + ledger test            → Tests: 2, Failures: 1
+LiveUpdates[4th method] + ledger test            → Tests: 2, Failures: 1
+```
+
+**It takes any LiveUpdates method PAST the first.** The first one only probes the
+pragma and asserts it; the rest actually land rows. So the state that leaks is
+**not a connection flag — it is the DATABASE**, and what the failing assertion reads
+is the migration ledger inside it.
+
+**THE NEXT DIAGNOSTIC IS NAMED, NOT GUESSED.** Print `migrations` — count and names —
+immediately after the LiveUpdates file's last method and before
+`RelationIntegrityTest::setUp()`, in one process. Three candidate mechanisms, each
+with a different fix, and the print distinguishes them without guessing:
+
+1. the ledger is **truncated** by the per-method truncate hook (because FK was live
+   when it emptied parents) — fix belongs in the truncate hook, not in this file;
+2. the ledger is **intact but short** — a migration failed silently and was never
+   recorded, which is the far worse answer and would explain other surprises too;
+3. the ledger is **fine** and the failing assertion's connection is a different one
+   than the one populated — which would make this a connection-identity bug in
+   `RunsMigrations`' cache, and would be the most interesting of the three.
+
+**I HAVE NOT CHOSEN BETWEEN THEM, and the choice changes the file that gets edited.**
+Recording that is cheaper than a plausible wrong fix, which is the lesson the previous
+lane's revert already paid for once today.
