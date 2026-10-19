@@ -11202,3 +11202,47 @@ timeout -k 5 300 php bin/scan-credentials.php
 
 **Never** `composer verify`, never bare `vendor/bin/phpunit`. `tests/Schema` is slow —
 run the one file.
+
+### ⛔ BUCKET 2 WAS MIS-MEASURED, AND THE CROSS-REFERENCE TOO — BOTH CORRECTED, NEITHER RECORDED AS A FINDING
+
+**The bucket split I published one entry ago was wrong.** I reported
+`EXPLAINED_OTHER_PARENT: 21` — "a docblock says *not a foreign key* but about a
+DIFFERENT relation". Re-reading the 21 site by site, **none of them has a per-column
+docblock at all.** My classifier matched the phrase *anywhere* in the model file, so it
+credited each of them with an explanation that does not exist. They are the same class
+as the 31 "silent" ones.
+
+**The real distribution of the 52 remaining is therefore:**
+
+| | n |
+|---|---|
+| has a per-column explanation naming THIS parent | **0** |
+| has no per-column explanation | **52** |
+
+**And the cross-reference script I wrote to tie them back to
+`docs/schema/null-fk-inventory.md` printed `named by the inventory: 0` of 52** — which
+is **demonstrably false** and is not recorded as a finding. The inventory's own table
+at `null-fk-inventory.md:293-294` names, in backticks,
+`tf_messages_media.user_id`, `tf_dialog_filters_exclude_peers.channel_id`,
+`tf_messages_replies.channel_id` and the rest of the 34 class-B sites — sites that are
+in my list. A regex that returns zero for text that demonstrably contains the string is
+a broken regex, not an empty intersection.
+
+**BOTH NUMBERS ARE DISCARDED AND NEITHER IS WRITTEN INTO A VERDICT.** The rule this
+session has now applied three times — to the pragma hypothesis, to the two
+capture-and-restore attempts, and to these two probes — is the one that matters: **a
+measurement that contradicts something you can read with your own eyes is a broken
+measurement, and the correct response is to discard it, not to explain it away.**
+
+**WHAT IS ACTUALLY KNOWN, AND IS ENOUGH TO START THE NEXT PASS:**
+
+- **5** of the 57 carry a `belongsTo` the database does not enforce — **done**, each
+  with its pasted SQLSTATE (57 → 52).
+- **52** carry no per-column explanation in the model, and the inventory names the
+  intended parent for a large share of them — **not yet cross-referenced correctly**.
+  The cross-reference is the whole next step and it is a *reading* job, not a
+  measurement job: parse the inventory's §2.4 table, join on `table.column`, and print
+  the two sets. Three lines of correct parsing, and every remaining verdict follows from
+  it.
+- **31 + 21 were never two buckets.** They were one bucket of 52, split by a phrase
+  match that did not mean what the label said.
