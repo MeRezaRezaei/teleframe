@@ -11495,3 +11495,31 @@ next schema regeneration touches this file. Cheapness: one `GOALEOF` block, no b
 
 The indentation fix is first because it is cheapest and the file is already open. The
 hunt then continues through the list.
+
+### FRICTION HUNT — SECOND TARGET: THE SAME OVER-PROMISED RELATIONS, FIXED IN ONE PLACE AND NOT THE OTHER
+
+The declarator fix removed `belongsTo(TlUser/TlChat/TlChannel, …)` from the GENERATED
+models (`src/Schema/Generated/Models/TlUpdate.php`, `TfAdminLogEvents.php`,
+`TlChannelParticipant.php`). But the hand-written mirror models in
+`src/Teleframe/Mirror/Models/` still carry the same relations:
+
+- `TfUpdate::belongsTo(TfUser::class, 'user_id', 'id')` — still there
+- `TfUpdate::belongsTo(TfChat::class, 'chat_id', 'id')` — still there
+- `TfUpdate::belongsTo(TfChannel::class, 'channel_id', 'id')` — still there
+- `TfChat::chatIdUpdates()` → `hasMany(TfUpdate::class, 'chat_id', 'id')` — still there, never called
+- `TfChannel::channelIdUpdates()` → `hasMany(TfUpdate::class, 'channel_id', 'id')` — still there, never called
+
+This is the **duplicated logic** class of friction: two sets of models describing the
+same tables, fixed in one place and not the other. The generated side now refuses to
+emit a relation the database cannot enforce; the hand-written side still emits it. A
+reader who looks at `TfUpdate` sees the same over-promised `belongsTo` that the
+verdicts just spent a whole goal proving is wrong.
+
+The reverse `HasMany` methods (`chatIdUpdates`, `channelIdUpdates`) are also dead code
+on the hand-written side — nothing calls them, and the forward side they reference
+(`TfUpdate::belongsTo`) is itself the over-promised relation.
+
+**THE FIX**: remove the three `belongsTo` from `TfUpdate` and the two dead reverse
+`HasMany` from `TfChat`/`TfChannel`. This is the same fix the declarator already
+applied to the generated side, applied to the hand-written side that the declarator
+does not own.
