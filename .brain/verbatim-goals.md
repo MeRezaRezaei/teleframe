@@ -10988,3 +10988,71 @@ consistent with everything above:
 
 Either way the print lands in `truncateDatabaseTables()` and the two outcomes point at
 the same place. **This is the next action; I did not reach it in this pass.**
+
+### ✅ THE ROOT CAUSE, AND THE FIX — a `migrations` TABLE is not a migrated database
+
+The diagnostic the previous entry named ran, and it answered the question I could not
+settle from the outside:
+
+```
+BEFORE-truncate pre rows=0
+AFTER-truncate  rows=0  pdo=1735
+```
+
+**The ledger is empty BEFORE the truncate runs.** So the truncate is not the cause, and
+neither attempt at capturing-and-restoring it could have worked — both were treating
+the symptom of a reuse guard that was already returning a database with no migrations
+in it.
+
+**THE GUARD, `tests/Ingest/Concerns/RunsMigrations.php::restoreMigratedIngestDatabase()`:**
+
+```php
+DB::connection('ingest')->setPdo($cached['pdo']);
+$migrated = DB::connection('ingest')->getSchemaBuilder()->hasTable('migrations');
+if ($migrated) { return true; }
+```
+
+**It asks whether the `migrations` TABLE exists, when the question it means is whether
+the ledger carries ROWS.** A cached PDO whose ledger is empty satisfies `hasTable()`,
+so the method hands back a database that records no migrations at all — and the reuse
+is precisely what let the emptiness survive instead of forcing a re-migrate. That is
+also why it was order-dependent: whatever populated the ledger is gone by the time a
+second class reuses the cached PDO, and the reuse is what hid it.
+
+**THE FIX:** `hasTable('migrations') && table('migrations')->count() > 0`. If the
+ledger has no rows the cache is dropped and the caller's else-branch re-migrates for
+real. Three lines, and the comment beside them carries the probe output so the next
+reader can check the diagnosis instead of taking it.
+
+**THE EVIDENCE, RED AND GREEN, ON THE TWO-CLASS REPRODUCER:**
+
+```
+before:  $ vendor/bin/phpunit tests/Ingest/LiveUpdatesLandWithoutFkLossTest.php \
+                          tests/Mirror/RelationIntegrityTest.php
+         Tests: 22, Assertions: 359, Failures: 1
+
+after:   OK (22 tests, 359 assertions)
+```
+
+**AND ON THE SHARD THAT ORIGINALLY FAILED, WHICH IS THE ONE THAT MATTERS:**
+
+```
+$ php bin/run-phpunit-shard.php shard-3
+before   Tests: 1288, Assertions: 30124, Failures: 2
+after    Tests: 1288, Assertions: 30124, Failures: 1
+         1) …\Schema\Mirror\EveryNameShapedRelationHasAVerdictTest::test_every_name_shaped_relation_is_constrained_or_named
+```
+
+**The one failure left is the deliberate one** — the 57-site FK gate goal 46.85
+committed red ON PURPOSE. `RelationIntegrityTest::test_migration_is_in_the_curated_ship_dial`
+now passes in shard order, which is where it started failing.
+
+`verify-shard-partition.php` exit 0 · `scan-credentials.php` exit 0.
+
+**WHAT THIS COST, STATED PLAINLY.** Four passes: the pragma hypothesis (real leak, wrong
+mechanism), capture-and-restore attempt one (21 errors), attempt two (no errors, still
+red), and then the diagnostic that answered it in one line. **Every one of the first
+three would have been a plausible commit**, and each would have been a change that did
+not fix what it claimed to. The thing that actually resolved it was one printed number
+at the right point in the code — which is the whole argument for probes over theories,
+and the reason this entry is worth more than the fix.

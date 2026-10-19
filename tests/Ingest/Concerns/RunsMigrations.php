@@ -99,8 +99,32 @@ trait RunsMigrations
 
         DB::connection('ingest')->setPdo($cached['pdo']);
 
+        // A `migrations` TABLE is not a migrated database. The question has always
+        // been the wrong one, and the probe proves the gap: at the moment this
+        // guard runs, `ingest.migrations` exists and holds ZERO rows —
+        //
+        //     BEFORE-truncate pre rows=0
+        //     AFTER-truncate  rows=0  pdo=1735
+        //
+        // so `hasTable()` answered true and this method handed back a database
+        // that records no migrations at all. A later test that reads the ledger
+        // then reports the truth about a database that was never populated —
+        // MEASURED 2026-10-18 (goal 46.87), where
+        // `RelationIntegrityTest::test_migration_is_in_the_curated_ship_dial`
+        // failed on CI shard-3 and passed alone:
+        //
+        //     ===PROBE conn=ingest db=:memory: rows=0 hasFk=NO===
+        //
+        // The empty ledger is why it was order-dependent: whatever populated it
+        // is gone by the time a second class reuses the cached PDO, and the reuse
+        // is exactly what let the emptiness survive instead of forcing a
+        // re-migrate.
+        //
+        // So the guard asks the question it means: does the ledger carry ROWS.
         try {
-            $migrated = DB::connection('ingest')->getSchemaBuilder()->hasTable('migrations');
+            $connection = DB::connection('ingest');
+            $migrated = $connection->getSchemaBuilder()->hasTable('migrations')
+                && $connection->table('migrations')->count() > 0;
         } catch (\Throwable) {
             $migrated = false;
         }
@@ -109,6 +133,8 @@ trait RunsMigrations
             return true;
         }
 
+        // Nothing usable to hand back: drop the cache so the caller's else-branch
+        // re-migrates for real, rather than re-using this same empty ledger.
         self::$migratedIngestDatabase = null;
 
         return false;
@@ -296,14 +322,14 @@ trait RunsMigrations
         if (! DB::table($entity)->where('account_id', $accountId)->where('id', $id)->exists()) {
             DB::table($entity)->insert([
                 'account_id' => $accountId,
-                'id'         => $id,
+                'id' => $id,
                 'constructor' => $kind,
             ]);
         }
 
         DB::table($hashes)->insert([
-            'account_id'  => $accountId,
-            'id'          => $id,
+            'account_id' => $accountId,
+            'id' => $id,
             'access_hash' => $accessHash,
         ]);
     }
