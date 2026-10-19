@@ -11692,3 +11692,15 @@ All local gates green. Pushed to both remotes.
 2. Audit gate enumerator for singularization bugs.
 3. Scan hand-written models for over-promised relations.
 4. Scan AGENTS.md and docs/ for stale claims.
+
+### GENERATOR FIX NOT WORKING — FK NOT DETECTED BY SHAPE
+
+The generator fix (`d9268e96`) checks `isConstrainedColumn($child, $column)` to emit the correct docblock. But the regenerated `TfChannelUpdates.php` still has the old "No FK is declared" docblock. This means `isConstrainedColumn('tf_channel_updates', 'channel_id')` returns `false`.
+
+**Root cause**: `isConstrainedColumn()` queries `$this->shape->foreignKeys($table)`, which reads foreign keys from the database. The FK for `tf_channel_updates.channel_id` was added by migration `2026_10_18_000100_constrain_the_relations_the_models_already_assert.php`, but the shape's database might not have that migration applied when the generator runs.
+
+**Implication**: The generator fix is correct in principle, but the FK detection depends on the database state. The shape must be built against a database with all migrations applied.
+
+**Fix needed**: Ensure the regenerate command runs against a database with all migrations applied, or fix the FK detection to read from migrations instead of database.
+
+This is the next friction target.
