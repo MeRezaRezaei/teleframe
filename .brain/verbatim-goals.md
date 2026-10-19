@@ -11453,3 +11453,45 @@ emits plus a regeneration — never a hand edit. The verdicts name the fix; the 
 does not exist. That is the next goal, and it is the last detail the verbatim's
 V1 promise — *"whatever comes to the system cant be a surprise of relational
 data but we have all of them in advance"* — asks for.
+
+### THE V1 DECLARATOR FIX IS COMMITTED — AND THE FRICTION HUNT FINDS ITS FIRST TARGET
+
+`3994022e` pushed to both remotes. `HorizontalEntityRelations::UNENFORCEABLE_ENTITY_REFS`
+now suppresses the five `belongsTo` relations the database cannot enforce; the generated
+models no longer over-promise; `model_relations` drops 660 → 650; the gate stays green.
+
+**LOCAL GATES ALL GREEN** on the pinned commit:
+
+```
+EveryNameShapedRelationHasAVerdictTest   OK (2 tests, 12 assertions)
+scan-credentials                          exit 0
+verify-shard-partition                    exit 0
+check-test-wallclock-budget               exit 0
+```
+
+### FRICTION HUNT — FIRST TARGET: THE EDIT'S OWN INDENTATION
+
+The diff that landed the fix carries an inconsistency: the new `UNENFORCEABLE_ENTITY_REFS`
+constant and the modified loop body inside `HorizontalEntityRelations.php` use a DIFFERENT
+indent from the rest of the file. The file's existing constants use 8 spaces (two levels);
+the new block uses 4. PHP does not care; phpstan does not care; the next reader does,
+because a file whose indentation changes mid-function is a file whose diff is hard to
+read — and this repository has already paid that cost once (the 62-file wave that had to
+be re-read line by line to be trusted).
+
+**This is exactly the class of friction the hunt exists to find before CI does**: not a
+broken gate, but a silent one — a change that makes the next change harder to review and
+easier to get wrong. Blast radius: every future edit to this generator. Likelihood: the
+next schema regeneration touches this file. Cheapness: one `GOALEOF` block, no behaviour.
+
+### WHAT THE HUNT IS LOOKING FOR, IN PRIORITY ORDER
+
+1. **A gate that cannot fire** — a check whose failure mode is silence.
+2. **Stale docs contradicting code** — a claim in `AGENTS.md` or `docs/` that the tree no
+   longer satisfies.
+3. **Duplicated logic** — two places that must be kept in sync by hand.
+4. **Dead code** — a path nothing reaches.
+5. **An untested critical path** — something load-bearing with no test.
+
+The indentation fix is first because it is cheapest and the file is already open. The
+hunt then continues through the list.
