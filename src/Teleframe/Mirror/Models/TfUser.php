@@ -227,10 +227,4 @@ final class TfUser extends TfMirrorModel
 
         return $relation;
     }
-
-    /** Every `tf_updates` row naming this user in `user_id`. */
-    public function userIdUpdates(): HasMany
-    {
-        return $this->hasMany(TfUpdate::class, 'user_id', 'id');
-    }
 }
