@@ -254,17 +254,38 @@ final class EveryNameShapedRelationHasAVerdictTest extends RelationConstraintTes
             $tables[] = (string) ($row->name ?? $row['name']);
         }
 
-        // tf_users -> user_id, tf_todo_items -> todo_item_id, tf_chats -> chat_id.
-        $roleColumn = [];
+        // Build a role-to-table map: table role (without tf_) maps to table name.
+        // We also build plural/singular variants for matching.
+        $roleToTable = [];
+        $tableRoles = [];
         foreach ($tables as $table) {
             if (! str_starts_with($table, 'tf_')) {
                 continue;
             }
             $role = substr($table, 3);
+            $roleToTable[$role] = $table;
+            $tableRoles[] = $role;
+        }
+
+        // Build a set of all possible column prefixes that map to tables.
+        // For each role, add the role itself, its plural (role + 's' if not ending in s),
+        // and its singular (role without trailing 's' if not ending in 'ss').
+        $prefixToTable = [];
+        foreach ($tableRoles as $role) {
+            $table = $roleToTable[$role];
+            // The role itself (e.g., "channels" -> "channels_id")
+            $prefixToTable[$role.'_id'] = $roleToTable[$role];
+            // Singular form (e.g., "channels" -> "channel_id")
             if (str_ends_with($role, 's') && ! str_ends_with($role, 'ss')) {
-                $role = substr($role, 0, -1);
+                $singular = substr($role, 0, -1);
+                $prefixToTable[$singular.'_id'] = $roleToTable[$role];
             }
-            $roleColumn[$role.'_id'] = $table;
+            // Plural form for roles that don't end in s (e.g., "news" -> "news_id" already added,
+            // but also add "news_id" explicitly for clarity)
+            if (! str_ends_with($role, 's')) {
+                $plural = $role.'s';
+                $prefixToTable[$plural.'_id'] = $roleToTable[$role];
+            }
         }
 
         $candidates = [];
@@ -280,13 +301,20 @@ final class EveryNameShapedRelationHasAVerdictTest extends RelationConstraintTes
                 if ($column === 'account_id' || $column === 'id') {
                     continue;
                 }
-                if (! isset($roleColumn[$column]) || $roleColumn[$column] === $child) {
+                if (! str_ends_with($column, '_id')) {
+                    continue;
+                }
+                if (! isset($prefixToTable[$column])) {
+                    continue;
+                }
+                $parent = $prefixToTable[$column];
+                if ($parent === $child) {
                     continue;
                 }
                 $candidates[] = [
                     'child' => $child,
                     'column' => $column,
-                    'parent' => $roleColumn[$column],
+                    'parent' => $parent,
                     'reason' => 'named `'.$column.'`',
                 ];
             }
