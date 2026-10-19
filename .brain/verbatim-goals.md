@@ -11917,3 +11917,43 @@ migrations applied, or fix the FK detection to read from migrations instead of
 database.
 
 **This is the next friction target.**
+
+### FRICTION HUNT — GENERATOR FK DETECTION NOW WORKING ✅
+
+Regenerated mirror-shape.json (ran `php bin/generate-mirror-shape.php`) to pick up
+the FK for `tf_channel_updates.channel_id` declared in migration
+`2026_10_18_000100_constrain_the_relations_the_models_already_assert.php`.
+
+Generator's `isConstrainedColumn()` now correctly sees the FK, and ModelGenerator
+emits:
+> "Declared foreign key: \`tf_channel_updates\`(account_id, channel_id) ->
+> \`tf_channels\`(account_id, id). Keyed on \`channel_id\` = \`id\`..."
+
+Previously the stale mirror-shape.json lacked this FK, so the generator emitted
+the stale "No FK is declared" docblock.
+
+**Docblock stats after fix:**
+- 408 "Declared foreign key" docblocks (constrained columns)
+- 318 "HORIZONTAL, not a foreign key" docblocks (unconstrained columns)
+
+The generator fix (`d9268e96`) is working correctly - it emits "Declared foreign key"
+docblocks for constrained columns and "HORIZONTAL, not a foreign key" for unconstrained.
+
+**GENERATOR FK DETECTION: FIXED** ✅
+
+---
+
+### NEXT FRICTION TARGET: SCAN HAND-WRITTEN MODELS FOR OVER-PROMISED RELATIONS
+
+The declarator fix removed `belongsTo` from generated models for 5 unenforceable
+columns. Need to scan hand-written models in `src/Teleframe/Mirror/Models/`
+for similar over-promised relations that should be removed.
+
+**SCAN PLAN:**
+1. List all `belongsTo` in hand-written mirror models
+2. Check if they correspond to unconstrained columns (in `UNENFORCEABLE_ENTITY_REFS`)
+3. Remove any that over-promise
+
+Already fixed: `TfUpdate` (removed `user()`, `chat()`, `channel()`), `TfChat`/`TfChannel` (removed dead reverse `HasMany`).
+
+Need to scan the remaining 197 relation methods in `src/Teleframe/Mirror/Models/`.
