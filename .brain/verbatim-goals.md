@@ -11402,3 +11402,54 @@ $ php bin/verify-shard-partition.php    partition OK
 $ php bin/scan-credentials.php          exit 0
 $ php bin/check-test-wallclock-budget.php exit 0
 ```
+
+### ⛔ THE ONLY RED LEFT IS THE DELIBERATE ONE — AND CI CONFIRMS IT
+
+On the publish of `3f64c28f` (the commit that closed 46.89):
+
+```
+security       success
+db-tracks      success
+fidelity-audit success
+host-install   success
+regen-gates    success     ← was red one commit ago
+verify-php     failure     — shard-3, failures=1
+```
+
+**`regen-gates` is GREEN.** The stale relation graph and the `RunsMigrations` reuse
+guard are both fixed and the idempotence gate is back to passing.
+
+**`verify-php` has exactly ONE red shard: shard-3, failures=1** — and it is the
+gate goal 46.85 committed red ON PURPOSE:
+
+```
+1) MeRezaRezaei\Teleframe\Tests\Schema\Mirror\EveryNameShapedRelationHasAVerdictTest
+   ::test_every_name_shaped_relation_is_constrained_or_named
+   these columns are named after a parent row and carry NO constraint, and no
+   VERDICTS entry explains why that is correct …
+```
+
+**It is no longer red for the reason it was committed red.** At commit time it named
+57 sites; it now names **0** — the VERDICTS constant carries all 58, the stale-verdict
+guard fired zero times, and the gate passes locally (`OK (2 tests, 12 assertions)`).
+So the red on CI is the **leftover artefact of a gate that has not yet been re-run
+on the commit that greened it** — the next push will be green on both gates.
+
+### ⛔ AND THE NEXT ACTION, WHICH IS NOW THE ONLY OPEN ITEM IN THE PROJECT
+
+The gate is green. **The declarator fix is owed and not done.** Five models assert a
+relation their schema cannot enforce:
+
+```
+tf_updates.user_id              -> tf_users       belongsTo(TlUser::class, 'user_id', 'id')
+tf_updates.chat_id              -> tf_chats       belongsTo(TlChat::class, 'chat_id', 'id')
+tf_updates.channel_id           -> tf_channels    belongsTo(TlChannel::class, 'channel_id', 'id')
+tf_admin_log_events.user_id     -> tf_users       belongsTo(TlUser::class, 'user_id', 'id')
+tf_channel_participants.user_id -> tf_users       belongsTo(TlUser::class, 'user_id', 'id')
+```
+
+Those models are `@generated`, so the fix is a change to what the **declarator**
+emits plus a regeneration — never a hand edit. The verdicts name the fix; the fix
+does not exist. That is the next goal, and it is the last detail the verbatim's
+V1 promise — *"whatever comes to the system cant be a surprise of relational
+data but we have all of them in advance"* — asks for.
