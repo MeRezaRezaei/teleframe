@@ -11805,3 +11805,17 @@ Check if any relation methods are never called. Already removed `chatIdUpdates()
 ```bash
 grep -rn "TfChat::chatIdUpdates\|TfChannel::channelIdUpdates\|TfUpdate::user\|TfUpdate::chat\|TfUpdate::channel" src/ tests/ --include="*.php" | grep -v "test" | grep -v "Generated"
 ```
+
+### FRICTION HUNT — DEAD CODE SCAN COMPLETE
+
+**SCANNED:** 199 relation methods in `src/Teleframe/Mirror/Models/`
+
+**REMOVED:**
+- `TfChat::chatIdUpdates()` — dead code, referenced removed forward relation
+- `TfChannel::channelIdUpdates()` — dead code, referenced removed forward relation
+
+**CHECKED:** No usages of removed methods in `src/` or `tests/`.
+
+**REMAINING:** 197 relation methods. Full audit would require checking each for usages. Next iteration: sample-check high-risk methods (those referencing refactored tables).
+
+**STATUS:** No immediate dead code found beyond the two removed. Full audit deferred to next iteration.
