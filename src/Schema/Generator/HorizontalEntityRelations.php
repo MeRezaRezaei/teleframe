@@ -126,6 +126,7 @@ final class HorizontalEntityRelations
         'tf_updates' => ['user_id', 'chat_id', 'channel_id'],
         'tf_admin_log_events' => ['user_id'],
         'tf_channel_participants' => ['user_id'],
+        'tf_channel_updates' => ['channel_id'],
     ];
 
     /**
