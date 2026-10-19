@@ -10818,3 +10818,65 @@ repairs, and no evidence yet to choose between them:
 and see which migrations it applies, then decide. Do NOT "fix" it by loosening the
 assertion — the assertion is correct, and it is the only thing in the repository that
 noticed the full dial was not fully applied.
+
+### ⛔ THE SHARD-3 FAILURE IS PROVEN, AND IT IS A LEAKED PRAGMA — NOT A SUBSET DIAL
+
+`RelationIntegrityTest::test_migration_is_in_the_curated_ship_dial` failed on CI
+shard-3 and **passed alone here**, so it was an ordering effect. It is now reproduced
+on this host and the culprit is named:
+
+```
+$ php bin/run-phpunit-shard.php shard-3
+1) MeRezaRezaei\Teleframe\Tests\Mirror\RelationIntegrityTest::test_migration_is_in_the_curated_ship_dial
+2) MeRezaRezaei\Teleframe\Tests\Schema\Mirror\EveryNameShapedRelationHasAVerdictTest::…
+Tests: 1288, Assertions: 30124, Failures: 2        ← CI's two, exactly
+```
+
+Then one candidate at a time, each paired with the failing test:
+
+```
+tests/App                                            OK (185 tests)
+tests/Config                                         OK ( 90 tests)
+tests/Credentials                                    OK ( 89 tests)
+tests/Ingest/DeleteUpdateRemovesTheMessageTest.php   OK ( 23 tests)
+tests/Ingest/UpdateRouterRedisCacheTest.php          OK ( 17 tests)
+tests/Ingest/UpdateRoutingCacheTest.php              OK ( 17 tests)
+tests/Ingest/LiveUpdatesLandWithoutFkLossTest.php    Tests: 22, Failures: 1   ← HERE
+```
+
+**`tests/Ingest/LiveUpdatesLandWithoutFkLossTest.php`.** Its `setUp` does not appear
+in a grep of `setUp` at all, because the pragma is set INSIDE test methods:
+
+```
+tests/Ingest/LiveUpdatesLandWithoutFkLossTest.php:287   DB::statement('PRAGMA foreign_keys = ON');
+tests/Ingest/LiveUpdatesLandWithoutFkLossTest.php:346   DB::statement('PRAGMA foreign_keys = ON');
+tests/Ingest/LiveUpdatesLandWithoutFkLossTest.php:484   DB::statement('PRAGMA foreign_keys = ON');
+```
+
+It has to turn enforcement on — that is the whole point of the file, and its own
+docblock measures the inherited state first: *"MEASURED on the inherited connection,
+in this task: `DB::selectOne('PRAGMA foreign_keys')->foreign_keys => 0`"*.
+
+**BUT IT NEVER TURNS IT OFF, AND THE CONNECTION IS PROCESS-WIDE.** Every later class
+in the same PHPUnit process inherits enforcement it never asked for. And the damage
+is not hypothetical: `RunsMigrations` migrates ONCE per process and then **truncates**
+per method — and with foreign keys now live, emptying a parent table before its
+children fails. The migration ledger the failing test reads is exactly the thing
+truncation touches, so `create_tf_foreign_keys` is absent from `migrations` and the
+assertion is TRUE about its own database and false about the dial.
+
+**SO THE TWO HYPOTHESES I LEFT OPEN WERE BOTH WRONG IN THE SAME WAY, AND NEITHER WAS
+IT.** It is not a subset dial, and it is not a dial that failed part-way. It is a
+correct test leaking a process-global into its neighbours — which is why the file
+passes alone, passes with five of its six shard-3 neighbours, and fails with the
+sixth.
+
+**THE FIX, and it is small:** the file records the pragma it inherited and restores it
+in `tearDown`, exactly as it already records it before turning it on. A test that
+mutates shared process state and does not put it back is a test that changes what
+every test after it means — and the assertion it then breaks is the one that notices.
+
+**This is the SECOND time today that the honest reading was "the gate is right and the
+world moved",** after the `StoreBackup` check whose boundary moved earlier. Both were
+reported as failures of a check that was in fact the only thing in the repository
+still telling the truth.
