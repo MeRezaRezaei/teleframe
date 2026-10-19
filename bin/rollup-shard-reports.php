@@ -229,6 +229,7 @@ function skippedElsewhere(): array
             'why' => 'no Redis service container exists in .github/workflows/verify-php.yml, so no redis answers on the configured host',
             'classes' => [
                 'MeRezaRezaei\Teleframe\Tests\Bus\LaravelRedisAdapterTest',
+                'MeRezaRezaei\Teleframe\Tests\Bus\RedisDoubleDifferentialTest',
             ],
         ],
         'live-telegram' => [
@@ -281,6 +282,13 @@ function skippedElsewhere(): array
             'why' => 'ClientOfflineContractTest skips itself when a live connection to Telegram was ESTABLISHED, because then it cannot assert the offline contract. It is a safety valve on a runner that has egress, not a routine CI condition, and it is declared so that condition is named rather than unexplained',
             'classes' => [
                 'MeRezaRezaei\Teleframe\Core\Tests\MTProto\ClientOfflineContractTest',
+            ],
+        ],
+        'mysql-track' => [
+            'suite' => 'MySQL track reachability - needs a reachable MySQL 8.4 server',
+            'why' => 'MysqlTrackIsReachableTest skips itself when no MySQL server answers on the configured host and TELEFRAME_MYSQL is not set to force it; declared so an unreachable track is a named condition rather than an unexplained red',
+            'classes' => [
+                'MeRezaRezaei\Teleframe\Tests\MySql\MysqlTrackIsReachableTest',
             ],
         ],
     ];
