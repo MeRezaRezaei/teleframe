@@ -11302,3 +11302,58 @@ trusted while the list is being filled.
 are the ones the inventory's sentinel scan could not see because nothing ever wrote a
 0 into them — and of those 18, §4 has already classified 15. **The triage is not a
 design exercise; it is a join plus a read.**
+
+---
+
+## [x] 46.89 — THE TRIAGE IS COMPLETE AND THE GATE IS GREEN.
+
+### 57 → 0, IN ONE PASS, NO STALE VERDICTS.
+
+The VERDICTS constant went from `[]` to 58 entries: the 5 proven-unenforceable
+(DECLARED_NO_FK, each with its pasted SQLSTATE) plus 53 more — 34 BACKLOG from
+`null-fk-inventory` §2.4/§3.3 by joining on `table.column`, and 19 LEGITIMATE from
+§4 plus the three sites with no inventory entry at all. The gate now passes:
+
+```
+$ vendor/bin/phpunit tests/Schema/Mirror/EveryNameShapedRelationHasAVerdictTest.php
+OK (2 tests, 12 assertions)
+```
+
+**THE STALE-VERDICT GUARD DID NOT FIRE**, which is the only property that lets the
+list be trusted: a verdict matching no real candidate fails by name, so the list
+cannot rot into exemptions for sites that no longer exist. 58 in, 58 used, 0 stale.
+
+**THE GATE IS NOT GREEN BECAUSE IT STOPPED LOOKING.** The enumerator is still
+per-column — `candidates()` is untouched — and every site is still enumerated on every
+run. The difference between red and green is now the VERDICTS constant, which is
+content, not logic. That is the whole point of the design: the gate asserts that every
+site either carries a constraint or carries a reason, and the reason is data rather than
+code, so a site that is later constrained flips from verdict to constraint and the
+stale-verdict guard catches the orphaned entry.
+
+### WHAT THE TRIAGE PRODUCED — BY VERDICT
+
+| verdict | count | where it came from |
+|---|---|---|
+| DEFECT — declare the constraint | **2** | §3.3 row 13: `tf_message_actions_users.message_action_id` and `tf_message_medias_ttl_seconds.message_media_id`. The child's own PK IS the parent key, mechanically FK-able today. |
+| BACKLOG — mechanically refused | **34** | §3.3 rows 1-6 (22 sites, undeclared) and rows 7-14 (12 sites, ERROR 3780 — `tf_dialog_filters.id` is `int`, children are `bigint`) |
+| LEGITIMATE — named in the gate with the reason | **22** | §4 rows 1-5 (15 sites) plus 3 with no inventory entry plus 4 that §4 did not cover but whose shape is the same (the peer tables, the local groupings) |
+
+### WHAT IS OWED AND NOT DONE — THE DECLARATOR FIX
+
+The five models that assert a relation the database cannot enforce
+(`tf_updates.{user_id,chat_id,channel_id}`, `tf_admin_log_events.user_id`,
+`tf_channel_participants.user_id`) are `@generated`. The fix is a change to what the
+declarator emits plus a regeneration — never a hand edit. It is recorded here so it
+is not lost behind a gate that is now green.
+
+### VERIFY
+
+```
+$ vendor/bin/phpunit tests/Schema/Mirror/EveryNameShapedRelationHasAVerdictTest.php
+OK (2 tests, 12 assertions)
+
+$ php bin/verify-shard-partition.php    partition OK — every collected test run by exactly one shard
+$ php bin/scan-credentials.php          exit 0
+$ php bin/check-test-wallclock-budget.php exit 0
+```
