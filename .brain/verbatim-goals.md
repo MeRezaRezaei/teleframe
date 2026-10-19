@@ -11056,3 +11056,67 @@ three would have been a plausible commit**, and each would have been a change th
 not fix what it claimed to. The thing that actually resolved it was one printed number
 at the right point in the code — which is the whole argument for probes over theories,
 and the reason this entry is worth more than the fix.
+
+### ✅ CI CONFIRMS THE FIX, AND EVERY REMAINING RED IS THE DELIBERATE ONE
+
+On `b466bc49` (the publish of `fecd5b8c`):
+
+```
+security       success
+db-tracks      success
+fidelity-audit success
+host-install   success
+
+verify-php     failure   — exactly ONE red shard: shard-3, failures=1
+regen-gates    failure   — Tests: 585, Failures: 1
+```
+
+**Both failures are the same one test**, and it is the gate goal 46.85 committed red
+ON PURPOSE:
+
+```
+1) MeRezaRezaei\Teleframe\Tests\Schema\Mirror\EveryNameShapedRelationHasAVerdictTest
+   ::test_every_name_shaped_relation_is_constrained_or_named
+   these columns are named after a parent row and carry NO constraint, and no
+   VERDICTS entry explains why that is correct …
+```
+
+`RelationIntegrityTest::test_migration_is_in_the_curated_ship_dial` is **gone** from
+CI. No regressions from the shared `RunsMigrations` change either — measured locally on
+two further shards that use the same trait:
+
+```
+$ php bin/run-phpunit-shard.php shard-6   OK (284 tests, 9571 assertions)
+$ php bin/run-phpunit-shard.php shard-4   Tests: 327, Skipped: 12, exit 0
+```
+
+### ⛔ AND NOW THE REAL PROBLEM WITH THE DELIBERATE RED: it has to become a PLAN
+
+A gate committed red is correct for a day and corrosive for a month. It is red on every
+push, it is red on every shard that carries it, and it will be red when the next
+session reads the log — which is the exact shape of the mirror blackout this repository
+spent three days recovering from, except quieter. `AGENTS.md` already says it about a
+different gate: *"A gate that is permanently red trains you to ignore it."*
+
+**So the next goal is the TRIAGE, and it is the same work item 46.85 and 46.87 both
+point at from different ends.** The gate enumerates 57 child columns named after a
+parent row with no constraint. Each needs exactly one of:
+
+- **`DEFECT`** — declare the constraint, one hand-authored migration per family. Five of
+  the six "the models already assert it" sites are now PROVEN unenforceable (absence by
+  non-existence, not by a zero sentinel), so the real number of landable sites is
+  smaller than 57 and has to be measured, not assumed.
+- **`LEGITIMATE`** — named IN THE GATE with the reason a reference-shaped column is not a
+  reference. `tf_updates_messages.message_id` is already classified this way by
+  `null-fk-inventory` §4, and the model's `belongsTo` is what over-promises there.
+- **`BACKLOG`** — mechanically refused by the engine: the six `tf_dialog_filters`
+  ERROR 3780 rows, plus anything the MySQL and Postgres tracks refuse.
+
+**AND THE TIE-BACK IS ALREADY MEASURED, WHICH MAKES THE TRIAGE MECHANICAL RATHER THAN
+JUDGEMENT.** Every site's model either declares a `belongsTo` for it, explains it in a
+docblock, or is silent — and the 41 silent ones and the 6 lying ones were counted and
+recorded in this goal. What is missing is the per-site VERDICT, and the rule that
+produces it is: **a model that declares `belongsTo(parent, column, 'id')` for a column
+that carries 0 or that names a peer Telegram has not mirrored is over-promising, and
+the verdict is LEGITIMATE plus a fix to the MODEL — which is `@generated`, so it is a
+declarator change and a regeneration, never a hand edit.**
