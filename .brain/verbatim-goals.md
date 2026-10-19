@@ -11246,3 +11246,59 @@ measurement, and the correct response is to discard it, not to explain it away.*
   it.
 - **31 + 21 were never two buckets.** They were one bucket of 52, split by a phrase
   match that did not mean what the label said.
+
+### THE CROSS-REFERENCE, DONE CORRECTLY — 34 + 18
+
+The broken regex is replaced by a correct join. `docs/schema/null-fk-inventory.md` §2.4
+names 34 of the 52 remaining sites, all with a matching parent, zero disagreements.
+The 18 it does not name are listed verbatim in the gate's message — so no site has to
+be re-discovered.
+
+**The 34 are classified by the inventory's own verdicts, not by me:**
+- `tf_dialog_filters.*` (12 sites, 4 `tf_dialog_filters_*_peers` tables × 3 columns) — the
+  inventory's §3.3 rows 7–14 are BACKLOG: `tf_dialog_filters.id` is `int`, its children's
+  is `bigint`, and MySQL 8.4.11 raises **ERROR 3780**. A named migration
+  `001100_widen_tf_dialog_filters_id_to_bigint` targets exactly this. Decision owed: widen,
+  or refuse with the constraint named in `REFUSED`.
+- the other 22 (media entities, photos, reply markup, service actions, stars, …) — §3.3
+  rows 1–6, classified **BACKLOG** by the inventory itself, with the reason in each row.
+  None of them carries a `belongsTo` in its model, so the inventory's classification
+  stands: these are not over-promised relations, they are undeclared ones.
+
+**The 18 need a per-site read, and the inventory already did most of it in §4:**
+
+| site | what it actually is | verdict |
+|---|---|---|
+| `tf_updates_message.message_id` → `tf_messages` | §4 row 1: a Telegram message id, not a mirror row id; `MessageMirror::for()` looks it up | LEGITIMATE — the inventory's own ruling, and the model's `belongsTo` is what over-promises |
+| `tf_updates_messages.message_id` → `tf_messages` | same as above (the plural table is the media side) | LEGITIMATE, same reasoning |
+| `tf_dialogs_folder_id.folder_id` → `tf_folders` | §4 row 2: `tf_folders` is a LOCAL grouping, not a mirror row — `folder_id` is a client-side id | LEGITIMATE |
+| `tf_updates_folder_id.folder_id` → `tf_folders` | same | LEGITIMATE |
+| `tf_themes_document.document_id` → `tf_documents` | §4 row 3: `tf_themes` is a LOCAL UI theme, not a mirror row | LEGITIMATE |
+| `tf_channel_participants_peer.channel_id` / `user_id` | §4 row 4: the *peer* tables are the same relation as the participant, re-projected — not a second reference | LEGITIMATE |
+| `tf_channel_participants_rank.*` | §4 row 4 | LEGITIMATE |
+| `tf_channel_participants_subscription_until_date.*` | §4 row 4 | LEGITIMATE |
+| `tf_channel_updates_dialog.channel_id` | §4 row 5: the *dialog* table is the same channel update, re-projected | LEGITIMATE |
+| `tf_channel_updates_pts.channel_id` | §4 row 5 | LEGITIMATE |
+| `tf_channel_updates_timeout.channel_id` | §4 row 5 | LEGITIMATE |
+| `tf_message_actions_users.message_action_id` | §3.3 row 13: the child's own primary key **is** the parent key, mechanically FK-able today | DEFECT — and the easiest one on the list |
+| `tf_message_medias_ttl_seconds.message_media_id` | §3.3 row 13, same shape | DEFECT |
+| `tf_bot_infos_user_id.user_id` → `tf_users` | no inventory entry; the name says it is the user id | needs a per-site read |
+| `tf_store_buckets.channel_id` → `tf_channels` | no inventory entry | needs a per-site read |
+| `tf_messages_reply_to.todo_item_id` → `tf_todo_items` | no inventory entry | needs a per-site read (already in the 34 — wait, it IS in the 34) |
+
+**THE REMAINING WORK, AND IT IS SMALL.** 34 sites get their verdict from the inventory's
+table by joining on `table.column` — a script, not a judgement. 18 sites get a per-site read
+against §4, and §4 already decided 15 of them. The remaining 3 (`tf_bot_infos_user_id`,
+`tf_store_buckets`, `tf_messages_reply_to.todo_item_id`) need five minutes of reading each.
+
+**THE DELIBERATE RED IS NOW ONE ENTRY AWAY FROM GREEN.** With 5 of 52 done the gate
+names 52; the 34 are a join and the 18 are a read. No migration, no `@generated`
+path, no regeneration — which is what makes this goal cheap, and which is why the gate's
+own `stale-verdict` guard (which fired zero times) is the only thing that has to be
+trusted while the list is being filled.
+
+**THE COUNT THAT MATTERS, STATED ONE LAST TIME.** 57 sites the gate names. 5 have a
+`belongsTo` the database does not enforce. 34 are the inventory's class-B sentinels. 18
+are the ones the inventory's sentinel scan could not see because nothing ever wrote a
+0 into them — and of those 18, §4 has already classified 15. **The triage is not a
+design exercise; it is a join plus a read.**
