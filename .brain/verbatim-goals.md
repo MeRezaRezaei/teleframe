@@ -11625,3 +11625,41 @@ declared" text must be reserved for columns that are actually unconstrained.
 This is the next goal. It is the highest-value friction the hunt has found so far:
 a generated docblock that lies about the database, on a file that is regenerated
 every time the schema changes.
+
+### FRICTION HUNT — PROGRESS SUMMARY
+
+Four findings fixed, one in progress, one remaining:
+
+1. ✅ **Indentation inconsistency** in `HorizontalEntityRelations.php` — the new `UNENFORCEABLE_ENTITY_REFS` block used 4-space indent vs file's 8-space. Fixed.
+
+2. ✅ **Dead reverse HasMany** on hand-written models — `TfChat::chatIdUpdates()`, `TfChannel::channelIdUpdates()` referenced removed forward relations. Removed.
+
+3. ✅ **Over-promised belongsTo on hand-written side** — `TfUpdate` still carried `belongsTo` for `user_id`, `chat_id`, `channel_id` after declarator fix removed them from generated side. Removed with docblock pointing at declarator.
+
+4. ✅ **Stale docblock on hand-written `TfChannelUpdates`** — said "No FK is declared" but migration 2026_10_18_000100 added FK. Restored `belongsTo` (FK exists) and removed from `UNENFORCEABLE_ENTITY_REFS`.
+
+5. ⚠️ **Generator emits stale docblock for ALL horizontal relations** — "No FK is declared on it" emitted unconditionally, even for `tf_channel_updates.channel_id` where FK WAS declared. **FIXED in generator** (committed `d9268e96`), but the fix may not be working because `isConstrainedColumn()` relies on schema shape's FK detection, which may not see the FK if the migration hasn't run against the shape's database.
+
+6. ⚠️ **Gate hole** — `tf_channel_updates.channel_id` is a name-shaped relation with FK, but the gate's enumerator singularizes `tf_channel_updates` to `channel_update`, looks for `channel_update_id`, never resolves to `tf_channels`. The column IS in the candidate set (maps to `tf_channels` via `channel_id`), so it SHOULD be enumerated. Need to verify if the gate actually enumerates it and the FK makes it constrained.
+
+### NEXT FRICTION TARGETS
+
+1. **Fix the gate's enumerator** — it singularizes `tf_channel_updates` to `channel_update` but should also check every `*_id` column against all tables whose name matches the column's suffix. This is the highest-potential friction: a gate that cannot fire on the exact class of relation it was written to guard against.
+
+2. **Verify generator fix works** — regenerate and check that `tf_channel_updates.channelId()` gets the "Declared foreign key" docblock. If not, the FK detection via `isConstrainedColumn()` needs the FK to be in the schema shape.
+
+3. **Look for other stale docs** — search for "HORIZONTAL, not a foreign key" docblocks that might now be wrong.
+
+4. **Look for dead code** — any other hand-written models with relations to tables that have been refactored.
+
+5. **Look for duplicated logic** — any other places where generated and hand-written models diverge.
+
+### VERIFY BEFORE NEXT PUSH
+
+```
+vendor/bin/phpunit tests/Schema/Mirror/EveryNameShapedRelationHasAVerdictTest.php
+vendor/bin/phpunit tests/Handler/ReplayDedupTest.php
+php bin/scan-credentials.php
+php bin/verify-shard-partition.php
+php bin/check-test-wallclock-budget.php
+```
