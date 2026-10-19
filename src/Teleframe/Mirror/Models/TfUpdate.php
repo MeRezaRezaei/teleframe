@@ -130,23 +130,10 @@ final class TfUpdate extends TfMirrorModel
     // stands for "this update says nothing about that peer".
     // -----------------------------------------------------------------------
 
-    /** The user this update names, via `tf_updates`.`user_id`. 0 when the ctor carries none. */
-    public function user(): BelongsTo
-    {
-        return $this->belongsTo(TfUser::class, 'user_id', 'id');
-    }
-
-    /** The chat this update names, via `tf_updates`.`chat_id`. 0 when the ctor carries none. */
-    public function chat(): BelongsTo
-    {
-        return $this->belongsTo(TfChat::class, 'chat_id', 'id');
-    }
-
-    /** The channel this update names, via `tf_updates`.`channel_id`. 0 when the ctor carries none. */
-    public function channel(): BelongsTo
-    {
-        return $this->belongsTo(TfChannel::class, 'channel_id', 'id');
-    }
+    // `user_id` / `chat_id` / `channel_id` are COLUMNS on this table, not
+    // enforceable relations. Each carries 0 when the ctor names no such peer,
+    // and a FOREIGN KEY cannot accept "I do not know" — so no `belongsTo` is
+    // declared here. See `HorizontalEntityRelations::UNENFORCEABLE_ENTITY_REFS`.
 
     /**
      * The full composite key of this row, for writing a child fact:

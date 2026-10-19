@@ -111,10 +111,4 @@ final class TfChat extends TfMirrorModel
 
         return $relation;
     }
-
-    /** Every `tf_updates` row naming this chat in `chat_id`. */
-    public function chatIdUpdates(): HasMany
-    {
-        return $this->hasMany(TfUpdate::class, 'chat_id', 'id');
-    }
 }

@@ -227,10 +227,4 @@ final class TfChannel extends TfMirrorModel
 
         return $relation;
     }
-
-    /** Every `tf_updates` row naming this channel in `channel_id`. */
-    public function channelIdUpdates(): HasMany
-    {
-        return $this->hasMany(TfUpdate::class, 'channel_id', 'id');
-    }
 }

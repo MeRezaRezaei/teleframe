@@ -103,30 +103,30 @@ final class HorizontalEntityRelations
      * ask the catalog about the ones it recognises and stay silent about the
      * rest.
      */
-     private const ENTITY_COLUMNS = [
-         'user_id' => 'users',
-         'chat_id' => 'chats',
-         'channel_id' => 'channels',
-     ];
+    private const ENTITY_COLUMNS = [
+        'user_id' => 'users',
+        'chat_id' => 'chats',
+        'channel_id' => 'channels',
+    ];
 
-     /**
-      * Name-shaped references the database CANNOT enforce, even though the
-      * column is named after a parent row.
-      *
-      * Each of these carries 0 — or names a peer Telegram has not mirrored —
-      * when there is no parent to point at, so a FOREIGN KEY (which has no way
-      * to accept "I do not know") would reject the legitimate rows. The
-      * generated model therefore MUST NOT promise a `belongsTo` for them; the
-      * gate `EveryNameShapedRelationHasAVerdictTest` names all five and the
-      * reasons are recorded there.
-      *
-      * @var array<string, list<string>>
-      */
-     private const UNENFORCEABLE_ENTITY_REFS = [
-         'tf_updates' => ['user_id', 'chat_id', 'channel_id'],
-         'tf_admin_log_events' => ['user_id'],
-         'tf_channel_participants' => ['user_id'],
-     ];
+    /**
+     * Name-shaped references the database CANNOT enforce, even though the
+     * column is named after a parent row.
+     *
+     * Each of these carries 0 — or names a peer Telegram has not mirrored —
+     * when there is no parent to point at, so a FOREIGN KEY (which has no way
+     * to accept "I do not know") would reject the legitimate rows. The
+     * generated model therefore MUST NOT promise a `belongsTo` for them; the
+     * gate `EveryNameShapedRelationHasAVerdictTest` names all five and the
+     * reasons are recorded there.
+     *
+     * @var array<string, list<string>>
+     */
+    private const UNENFORCEABLE_ENTITY_REFS = [
+        'tf_updates' => ['user_id', 'chat_id', 'channel_id'],
+        'tf_admin_log_events' => ['user_id'],
+        'tf_channel_participants' => ['user_id'],
+    ];
 
     /**
      * Peer bases that NAME ONE entity, and which one.
@@ -292,15 +292,15 @@ final class HorizontalEntityRelations
             $columns = $this->shape->columnNames($table);
             $entry = $this->catalog->table($table);
 
-             foreach (self::ENTITY_COLUMNS as $column => $domain) {
-                 if (! in_array($column, $columns, true)) {
-                     continue;
-                 }
-                 if (isset(self::UNENFORCEABLE_ENTITY_REFS[$table])
-                     && in_array($column, self::UNENFORCEABLE_ENTITY_REFS[$table], true)) {
-                     continue;
-                 }
-                 if (! $this->catalogDeclares($entry, $column)) {
+            foreach (self::ENTITY_COLUMNS as $column => $domain) {
+                if (! in_array($column, $columns, true)) {
+                    continue;
+                }
+                if (isset(self::UNENFORCEABLE_ENTITY_REFS[$table])
+                    && in_array($column, self::UNENFORCEABLE_ENTITY_REFS[$table], true)) {
+                    continue;
+                }
+                if (! $this->catalogDeclares($entry, $column)) {
                     continue;
                 }
                 if (! $this->isInteger($table, $column)) {
