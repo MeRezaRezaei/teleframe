@@ -10765,3 +10765,56 @@ job does — by FILE, inside the CI timeout budget — and name the four. Then c
 them as pin-moved or behaviour-changed **before** touching anything, because those
 two need opposite responses and a pin answered with a code change is how a red gate
 becomes a green lie.
+
+### ⛔ THE FOUR WERE ONE STALE ARTEFACT — AND ONE REAL FAILURE REMAINS, WHICH IS ENVIRONMENT-SHAPED
+
+`regen-gates` went **4 failures → 1**, and `tests/DataCore` plus the first 24 Schema
+test files are green, so the bisect was by file rather than by directory. The one
+remaining `regen-gates` failure is the **deliberate** one:
+
+```
+1) MeRezaRezaei\Teleframe\Tests\Schema\Mirror\EveryNameShapedRelationHasAVerdictTest
+   ::test_every_name_shaped_relation_is_constrained_or_named
+   these columns are named after a parent row and carry NO constraint, and no
+   VERDICTS entry explains why that is correct …
+```
+
+That is the 57-site gate goal 46.85 committed red ON PURPOSE. **Not a defect.**
+
+`verify-php` shard-3 has TWO failures: that same gate, and one that is real:
+
+```
+1) MeRezaRezaei\Teleframe\Tests\Mirror\RelationIntegrityTest::test_migration_is_in_the_curated_ship_dial
+   Failed asserting that a traversable contains true.
+   'the FK migration must be applied by the full dial'
+```
+
+**AND IT PASSES HERE.** `vendor/bin/phpunit tests/Mirror/RelationIntegrityTest.php` →
+`OK (14 tests, 140 assertions)`. So this is an ENVIRONMENT difference, not a code
+regression, and the assertion says exactly what it reads:
+
+```php
+$applied = DB::table('migrations')->pluck('migration')->map(
+    static fn (string $row): bool => str_contains($row, 'create_tf_foreign_keys'),
+);
+```
+
+It reads the **`migrations` table of whatever database the test harness gave it** —
+so the question is not "does the file exist" (the assertion before it passes) but
+"did the harness apply the full dial here". On the CI runner it evidently did not,
+or applied a different subset.
+
+**NOT DIAGNOSED, AND THAT IS THE HONEST STATE.** Two live hypotheses, opposite
+repairs, and no evidence yet to choose between them:
+
+1. the shard-3 harness applies a **subset** of the dial (a per-shard migration set),
+   in which case the test is asking the wrong question on a shard and belongs to the
+   full-dial suite;
+2. the dial genuinely **failed part-way** on the runner — which would make this a
+   silent-skipped-migration bug, far worse, and would explain a family of other
+   surprises.
+
+**Next action, specific:** read the shard-3 setup in `.github/workflows/verify-php.yml`
+and see which migrations it applies, then decide. Do NOT "fix" it by loosening the
+assertion — the assertion is correct, and it is the only thing in the repository that
+noticed the full dial was not fully applied.
