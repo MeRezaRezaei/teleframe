@@ -11120,3 +11120,85 @@ produces it is: **a model that declares `belongsTo(parent, column, 'id')` for a 
 that carries 0 or that names a peer Telegram has not mirrored is over-promising, and
 the verdict is LEGITIMATE plus a fix to the MODEL — which is `@generated`, so it is a
 declarator change and a regeneration, never a hand edit.**
+
+---
+
+## [ ] 46.88 — THE TRIAGE. 57 SITES, EACH GETS A VERDICT, AND THE GATE GOES GREEN.
+
+Extracted after 46.87's CI confirmed the fix: the deliberate red is now the only
+red in the project, and a gate that is red on every push trains ignoring — which is
+the same shape as the mirror blackout this repository spent three days recovering from,
+except quieter. `AGENTS.md` already says the rule; this goal applies it.
+
+### THE TRIAGE IS MEASURED AND MECHANICAL, NOT JUDGEMENT — 57 SITES IN FIVE BUCKETS
+
+Read off the gate's own message and the generated models, on `f5e7d52d`:
+
+| bucket | n | what it means |
+|---|---|---|
+| **DECLARED_NO_FK** | **5** | the model asserts `belongsTo(parent, column, 'id')` and the database enforces nothing |
+| **EXPLAINED_OTHER_PARENT** | 21 | the model's docblock says "not a foreign key" — but about a DIFFERENT relation |
+| **SILENT** | 31 | nothing anywhere declares it or explains it |
+| SENTINEL_ZERO | 0 | — |
+| NO_MODEL | 0 | — |
+
+### ✅ BUCKET 1 DONE — 57 → 52, each with its PASTED error
+
+All five `DECLARED_NO_FK` sites are now `VERDICTS` entries, each carrying the SQLSTATE
+that proves it, and each stating what the real fix is (the **model** over-promises, and
+it is `@generated`, so the fix is a declarator change plus a regeneration — never a hand
+edit):
+
+| site | refused by | evidence |
+|---|---|---|
+| `tf_updates.user_id` | tests/Ingest | `23000 … 19 FOREIGN KEY constraint failed` on `insert into "tf_updates" (account_id,seq,position,constructor)` — the column is absent from the INSERT and present as **0** |
+| `tf_updates.chat_id` | tests/Ingest | same |
+| `tf_updates.channel_id` | tests/Ingest | same |
+| `tf_admin_log_events.user_id` | **a LOCAL test** | `TenantAccountForeignKeyTest` … `23000 … 19` on `insert into "tf_admin_log_events" … values (…, 501558149)` |
+| `tf_channel_participants.user_id` | **MySQL 8.4** | `TfChannelParticipantsFamilyFkOnMysqlTest` … `1452 Cannot add or update a child row` |
+
+**A CORRECTION CARRIED IN THAT TABLE, because it changes a claim this goal index has
+made twice.** `tf_admin_log_events.user_id` was refused by a **SQLite** test. So the
+belief that this class of absence *needs* MySQL is wrong for at least one site — it is
+visible locally wherever a test happens to insert a child whose parent is absent. MySQL
+was needed only because `tests/MySql` happened to cover `tf_channel_participants`.
+**"Absence is not a value the engine can check" is an engine-independent fact**; which
+engine *surfaces* it is a question of which tests exist.
+
+**THE STALE-VERDICT GUARD DID NOT FIRE, and that is the point of having it.** A
+`VERDICTS` entry matching no real candidate would fail by name — so the list cannot rot
+into a set of exemptions for sites that no longer exist. Five entries in, five used,
+zero stale.
+
+### MISSION PLAN — THE REMAINING 52, IN THIS ORDER
+
+- [ ] **2. `EXPLAINED_OTHER_PARENT` (21).** Each needs a per-site read: the docblock
+      exists but explains a different parent. Split into "the docblock is right about a
+      different edge" (LEGITIMATE, reason copied) and "the docblock is about THIS edge
+      after all and the verdict is BACKLOG" — the six `tf_dialog_filters` ERROR 3780
+      rows are in here.
+- [ ] **3. `SILENT` (31).** The hard half, and the only one with no existing prose to
+      cite. Each is either a real relation the schema dropped (DEFECT — declare it) or
+      a column named like a reference that is not one (`message_id`, `folder_id`,
+      `update_id` — LEGITIMATE with the reason written). **No bulk sweep**, because a
+      sweep is what would delete the operator's own words elsewhere in this repository's
+      history and is the one shape this goal has already refused twice.
+- [ ] **4. THE DECLARATOR FIX OWED AND NOT DONE.** Five models assert a relation their
+      own schema cannot enforce. That is `@generated`, so it is a change to what the
+      declarator emits plus `php bin/regenerate`, and it is a separate goal — recorded
+      here so it is not lost behind a green gate.
+- [ ] **5. GREEN.** The gate passes with the enumerator still per-column, so it is not
+      green because it stopped looking. `php bin/regenerate` is NOT required for steps
+      2–3 (no `@generated` path changes), which is what makes this goal cheap.
+
+### VERIFY
+
+```bash
+timeout -k 5 500 vendor/bin/phpunit tests/Schema/Mirror/EveryNameShapedRelationHasAVerdictTest.php
+timeout -k 5 900 vendor/bin/phpunit tests/Schema/RelationGraphIsCurrentTest.php
+timeout -k 5 400 php bin/verify-shard-partition.php
+timeout -k 5 300 php bin/scan-credentials.php
+```
+
+**Never** `composer verify`, never bare `vendor/bin/phpunit`. `tests/Schema` is slow —
+run the one file.

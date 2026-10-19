@@ -73,7 +73,39 @@ final class EveryNameShapedRelationHasAVerdictTest extends RelationConstraintTes
      *
      * @var array<string, string>
      */
-    private const VERDICTS = [];
+    private const VERDICTS = [
+        // ── THE FIVE PROVEN UNENFORCEABLE ─────────────────────────────────────
+        //
+        // Each of these five carries a `belongsTo` in its generated model and NO
+        // constraint in the database — so a reader of the model believes the
+        // relation is enforced, and Eloquent's SELECT yields a null or a wrong row
+        // rather than an error. They are listed here NOT because that is
+        // acceptable, but because it is not a constraint that can be added, and
+        // every one carries the error that proves it.
+        //
+        // The shared cause: the column carries 0 — or names a peer Telegram has
+        // not mirrored — when there is no parent to point at. A FOREIGN KEY has
+        // no way to accept a value that means "I do not know". Absence is not a
+        // value the engine can check, and absence by NON-EXISTENCE looks exactly
+        // like absence by a zero sentinel to a SQLite suite while behaving nothing
+        // like it to MySQL 8.4.
+        //
+        // WHAT THE CORRECT FIX IS, and it is not in this file: the MODEL
+        // over-promises. `TfUpdates` and friends declare a relation for a column
+        // that is 0 on exactly the rows that make the absence normal. Those models
+        // are `@generated`, so the fix is a declarator change plus a regeneration —
+        // never a hand edit — and it is owed, not done.
+
+        'tf_updates.user_id' => 'LEGITIMATE for a constraint, WRONG in the model. `updateChannel#1b6f91df` / `updateNewMessage` and every other update carry no user when the update is not about a user, and the column is 0 then. The model returns `belongsTo(TlUser::class, \'user_id\', \'id\')`, which answers null on exactly the rows that make the absence normal — so the relation is over-promised, not the constraint missing. REFUSED with evidence: tests/Ingest errored with `SQLSTATE[23000]: Integrity constraint violation: 19 FOREIGN KEY constraint failed` on `insert into "tf_updates" ("account_id","seq","position","constructor")` — the column is absent from the INSERT and present as 0. Fix owed: the declarator, then regenerate.',
+
+        'tf_updates.chat_id' => 'LEGITIMATE for a constraint, WRONG in the model. As `user_id`: 0 when Telegram did not send that peer. `belongsTo(TlChat::class, \'chat_id\', \'id\')` over-promises for the same reason. Refused with the same pasted SQLSTATE.',
+
+        'tf_updates.channel_id' => 'LEGITIMATE for a constraint, WRONG in the model. As `user_id`: `updateChannel#1b6f91df channel_id:long` is 0 when the update is about no channel. `belongsTo(TlChannel::class, \'channel_id\', \'id\')` over-promises. Refused with the same pasted SQLSTATE. NOTE this is the ONE site whose excuse `null-fk-inventory` §4 row 1 reaches — and it does not, because `tf_updates` carries three separate columns and NO `{base}_type` discriminator, so the "one FK cannot branch on a type" reasoning does not apply to it.',
+
+        'tf_admin_log_events.user_id' => 'LEGITIMATE for a constraint, WRONG in the model. `channelAdminLogEvent#1fad7a1b id:long user_id:long date:int ...` names the ACTOR, and Telegram has not necessarily mirrored that actor. Refused with evidence: tests/Schema/Mirror/TenantAccountForeignKeyTest.php errored with `SQLSTATE[23000]: Integrity constraint violation: 19 FOREIGN KEY constraint failed` on `insert into "tf_admin_log_events" ("account_id","id","date","user_id") values (1724372757, 1, 1700000000, 501558149)`. That is a LOCAL test, not MySQL — so this class of absence is visible without a second engine, and the earlier belief that it needed MySQL was wrong for this site.',
+
+        'tf_channel_participants.user_id' => 'LEGITIMATE for a constraint, WRONG in the model. `channelParticipant#1bd54456 flags:# user_id:long date:int ...` names a user Telegram has not necessarily mirrored; the participant arrives and the user row does not. Refused with evidence, and the only site this session needed MySQL to catch: `tests/MySql/TfChannelParticipantsFamilyFkOnMysqlTest` on mysql:8.4 raised `SQLSTATE[23000]: Integrity constraint violation: 1452 Cannot add or update a child row: a foreign key constraint fails ... FOREIGN KEY (`account_id`,`user_id`) REFERENCES `tf_users` (`account_id`,`id`)` on `insert into tf_channel_participants ... values (1724372757, 777000111, 5150, channelParticipant, 1700000000)`.',
+    ];
 
     public function test_every_name_shaped_relation_is_constrained_or_named(): void
     {
