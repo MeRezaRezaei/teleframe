@@ -10724,3 +10724,44 @@ stranger's row must never be able to authorise deleting a local file, and its ow
 docblock forbids "fixing the null" by hashing the stranger's bytes. The null that
 needs fixing is the **host's own put**, which is a different writer with different
 provenance, and conflating the two would destroy the property the null was added for.
+
+### ⛔ `regen-gates` IS RED AND I DID NOT GET TO THE BOTTOM OF IT — recorded, not guessed
+
+On `79e65df8`, GitHub: `host-install` **success** · `security` **success** ·
+`fidelity-audit` **success** · `db-tracks` **success** · **`regen-gates` FAILURE** ·
+`verify-php` FAILURE (expected — the 57-site FK gate is committed red on purpose).
+
+`regen-gates` fails inside the Schema + DataCore suites, not in the drift step:
+
+```
+Tests: 585, Assertions: 26852, Failures: 4, Skipped: 1
+Failed asserting that two arrays are identical.
+Failed asserting that 1 is identical to 0.
+Failed asserting that two strings are identical.
+Failed asserting that 459 is identical to 460.
+##[error]Process completed with exit code 1.
+```
+
+**I DID NOT IDENTIFY WHICH FOUR TESTS, and this entry says so rather than guessing.**
+The per-test names are in the job log but the artifact I pulled truncates them, and
+the local reproduction is blocked by the rule `AGENTS.md` already states: `tests/Schema`
+is **not fast** and a whole-directory run here exceeded `timeout -k 5 900` at roughly
+half of 545 tests. The two things I DID rule out, by running them:
+`tests/Schema/MirrorCatalogShipsInMigrationsTest.php` (holds the only three-digit count
+constant in `tests/Schema`, `DEEP_UNSHIPPED_CHILD_COUNT = 238`) — **OK, 4 tests**;
+and the only 459/460-adjacent pins in `tests/Schema/MySqlDialPortabilityTest.php` and
+`tests/Schema/ShipDialGoldenTest.php`, already moved together earlier today.
+
+**THE SHAPE, though, is familiar and worth saying.** `1 is identical to 0` and
+`two arrays are identical` next to a three-digit count read like the same family as
+this morning's `curated dial count drifted from 61 files` — an exact pin that a
+committed addition makes wrong, where the fix is to move the pin in the SAME commit
+and the discipline is to move it in whichever direction the dial went. **This one is
+NOT yet confirmed to be that**, and the difference matters: a pin is a number to move,
+and anything else is a behaviour that changed.
+
+**NEXT ACTION, and it is specific:** run `tests/DataCore` and `tests/Schema` as the
+job does — by FILE, inside the CI timeout budget — and name the four. Then classify
+them as pin-moved or behaviour-changed **before** touching anything, because those
+two need opposite responses and a pin answered with a code change is how a red gate
+becomes a green lie.
