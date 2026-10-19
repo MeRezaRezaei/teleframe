@@ -11555,3 +11555,43 @@ too.
 `UNENFORCEABLE_ENTITY_REFS`, regenerate, and the gate will name the site on the next
 run — at which point the stale-verdict guard catches the orphaned entry if the
 verdict was wrong.
+
+### THE GATE HOLE IS CONFIRMED — AND IT IS THE FRICTION HUNT'S MOST IMPORTANT FINDING
+
+Added `tf_channel_updates => ['channel_id']` to `UNENFORCEABLE_ENTITY_REFS`, regenerated,
+and the gate **still passes** (`OK (2 tests, 12 assertions)`). This confirms the hole:
+`tf_channel_updates.channel_id` is a name-shaped relation with NO foreign key constraint,
+but the gate's enumerator never names it.
+
+The reason is in the candidate logic:
+
+```php
+$role = substr($table, 3);              // tf_channel_updates → channel_updates
+if (str_ends_with($role, 's') && ! str_ends_with($role, 'ss')) {
+    $role = substr($role, 0, -1);        // → channel_update
+}
+$roleColumn[$role.'_id'] = $table;      // channel_update_id → tf_channel_updates
+```
+
+The enumerator singularises `tf_channel_updates` to `channel_update`, so it looks for a
+column named `channel_update_id`. The actual column is `channel_id`, which maps to
+`tf_channels` — but the gate never checks whether `tf_channel_updates` HAS a `channel_id`
+column that maps to a different table. It only checks whether the singularised role
+column exists.
+
+**This is the most dangerous class of friction the hunt exists to find: a gate that
+passes while the thing it guards against is still present.** The docblock says the
+relation is not enforceable; the code says it is; the gate says nothing.
+
+**THE FIX IS TWO PARTS**:
+
+1. **The model**: the regenerated `TfChannelUpdates.php` now correctly drops the
+   `belongsTo` for `channel_id`. This is already applied.
+2. **The gate**: the enumerator needs to check every `*_id` column against every
+   table whose name matches the column's suffix — not just the singularised form.
+   `tf_channel_updates.channel_id` should resolve to `tf_channels` because
+   `tf_channels` is a table and `channel_id` is its role column.
+
+The gate fix is the next goal. It is the highest-value friction the hunt has found
+so far: it is a gate that cannot fire on the exact class of relation it was written to
+guard against.
