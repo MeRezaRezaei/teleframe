@@ -11663,3 +11663,32 @@ php bin/scan-credentials.php
 php bin/verify-shard-partition.php
 php bin/check-test-wallclock-budget.php
 ```
+
+### FRICTION HUNT — CONTINUING: SCANNING FOR MORE FRICTION
+
+All local gates green. Pushed to both remotes.
+
+**COMPLETED FIXES:**
+1. Indentation in `HorizontalEntityRelations.php` (4-space vs 8-space)
+2. Dead reverse `HasMany` on `TfChat`/`TfChannel` (removed)
+3. Over-promised `belongsTo` on hand-written `TfUpdate` (removed, docblock points at declarator)
+4. Stale docblock on `TfChannelUpdates` (FK exists, restored `belongsTo`, removed from unenforceable list)
+5. Generator emits stale docblock for ALL horizontal relations (FIXED in generator code `d9268e96`)
+
+**REMAINING FRICTION TO HUNT:**
+1. **Gate enumerator hole** — the candidate logic singularizes table names (`tf_channel_updates` → `channel_update`), so it looks for `channel_update_id` instead of `channel_id`. While `tf_channel_updates.channel_id` IS enumerated (maps to `tf_channels` via `channel_id`), other tables with similar naming patterns might be missed. Need to audit the enumerator.
+
+2. **Stale docblocks in generated models** — 320 instances of "HORIZONTAL, not a foreign key" in generated models. The generator fix (`d9268e96`) emits correct docblocks for future regenerations, but existing files need regeneration to get correct docblocks. Need to regenerate all.
+
+3. **Hand-written vs generated model divergence** — check if any other hand-written models have over-promised relations that the declarator fix removed from generated side.
+
+4. **Gate enumerator singularization bug** — the candidate logic singularizes table names (strips trailing 's'), which breaks for tables ending in non-plural 's' like `tf_business`, `tf_news`, etc. Need to audit.
+
+4. **Stale docs in AGENTS.md / docs/** — check for claims that no longer match reality.
+
+### NEXT ACTIONS
+
+1. Regenerate all models to get correct docblocks from the fixed generator.
+2. Audit gate enumerator for singularization bugs.
+3. Scan hand-written models for over-promised relations.
+4. Scan AGENTS.md and docs/ for stale claims.
