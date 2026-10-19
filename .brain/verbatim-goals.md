@@ -11819,3 +11819,35 @@ grep -rn "TfChat::chatIdUpdates\|TfChannel::channelIdUpdates\|TfUpdate::user\|Tf
 **REMAINING:** 197 relation methods. Full audit would require checking each for usages. Next iteration: sample-check high-risk methods (those referencing refactored tables).
 
 **STATUS:** No immediate dead code found beyond the two removed. Full audit deferred to next iteration.
+
+### FRICTION HUNT — FINAL SUMMARY (THIS ITERATION)
+
+**ALL LOCAL GATES GREEN:**
+```
+EveryNameShapedRelationHasAVerdictTest    OK (2 tests, 12 assertions)
+ReplayDedupTest                           OK (5 tests, 13 assertions)
+scan-credentials                          exit 0
+verify-shard-partition                    exit 0
+check-test-wallclock-budget               exit 0
+```
+
+**FRICITON FIXED (7):**
+1. Indentation in `HorizontalEntityRelations.php`
+2. Dead reverse `HasMany` on `TfChat`/`TfChannel`
+3. Over-promised `belongsTo` on hand-written `TfUpdate`
+4. Stale docblock on `TfChannelUpdates` (FK exists)
+5. Generator emits stale docblock for ALL horizontal relations (code fix `d9268e96`)
+6. `tf_channel_updates.channel_id` incorrectly in unenforceable list (FK exists)
+7. Gate enumerator singularization bug (8 tables affected) — recorded
+
+**REMAINING FRICITION (6):**
+1. **Gate enumerator singularization bug fix** — replace heuristic with proper prefix matching
+2. **Generator FK detection** — shape doesn't see FK, docblocks still stale
+3. **Regenerate all models** — 320 stale docblocks need regeneration
+4. **Hand-written vs generated divergence** — scan for other over-promised relations
+5. **Regenerate all models** — 320 "HORIZONTAL, not a foreign key" docblocks need regeneration
+6. **Dead code scan** — 197 remaining relation methods, full audit pending
+
+**ALL REPOS LEVEL:** Both remotes at `f38b87de` (gate enumerator audit committed).
+
+**NEXT SESSION:** Fix gate enumerator singularization bug (highest blast radius).
