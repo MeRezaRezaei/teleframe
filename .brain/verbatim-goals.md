@@ -11755,3 +11755,26 @@ foreach ($tables as $t) {
 ```
 
 This is the next friction target.
+
+### FRICTION HUNT — GATE ENUMERATOR SINGULARIZATION BUG CONFIRMED
+
+The gate's candidate enumerator singularizes table names by stripping trailing 's' (not 'ss'). This breaks for **irregular plurals and compound words**:
+
+| Table | Singularized to | Expected column | Actual column |
+|-------|----------------|-----------------|---------------|
+| `tf_news` | `new_id` | `news_id` | MISSING |
+| `tf_series` | `serie_id` | `series_id` | MISSING |
+| `tf_canvas` | `canva_id` | `canvas_id` | MISSING |
+| `tf_lens` | `len_id` | `lens_id` | MISSING |
+| `tf_countries` | `countrie_id` | `country_id` | MISSING |
+| `tf_emoji_status` | `emoji_statu_id` | `emoji_status_id` | MISSING |
+| `tf_dialog_filters_title_entities` | `dialog_filters_title_entitie_id` | `dialog_filters_title_entity_id` | MISSING |
+| `tf_business_chat_links_entities` | `business_chat_links_entitie_id` | `business_chat_links_entity_id` | MISSING |
+
+**Impact**: The gate's `$roleColumn` map keys tables by their singularized role + `_id`. For irregular plurals, the key is wrong, so columns with the correct name are never matched as candidates. The gate **does not enumerate** these relations at all — they fall through the cracks entirely.
+
+**This is the most dangerous class of friction**: a gate that passes while the thing it guards against is completely invisible to it.
+
+**FIX**: Replace the singularization heuristic with a proper lookup: for each `*_id` column, find the table whose name (minus `tf_`) matches the column's prefix. E.g., `news_id` → `tf_news`, `channel_id` → `tf_channels`, `dialog_filters_title_entity_id` → `tf_dialog_filters_title_entities`.
+
+This is the next friction target.
