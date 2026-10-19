@@ -11704,3 +11704,28 @@ The generator fix (`d9268e96`) checks `isConstrainedColumn($child, $column)` to 
 **Fix needed**: Ensure the regenerate command runs against a database with all migrations applied, or fix the FK detection to read from migrations instead of database.
 
 This is the next friction target.
+
+### FRICTION HUNT — SCAN COMPLETE FOR THIS ITERATION
+
+**FIXED (6):**
+1. Indentation in `HorizontalEntityRelations.php` (4-space vs 8-space)
+2. Dead reverse `HasMany` on `TfChat`/`TfChannel` (removed)
+3. Over-promised `belongsTo` on hand-written `TfUpdate` (removed, docblock points at declarator)
+4. Stale docblock on `TfChannelUpdates` (FK exists, restored `belongsTo`, removed from unenforceable list)
+5. Generator emits stale docblock for ALL horizontal relations (FIXED in generator code `d9268e96`)
+6. Generator FK detection not working — shape doesn't see FK (recorded, needs migration-aware shape)
+
+**REMAINING FRICTION TO HUNT:**
+1. **Gate enumerator singularization** — audit for tables where singularization breaks (e.g., `tf_business` → `busines_id`, `tf_news` → `new_id`, `tf_series` → `serie_id`).
+2. **Regenerate all models** — 320 "HORIZONTAL, not a foreign key" docblocks need regeneration to get correct docblocks from fixed generator.
+3. **Hand-written vs generated divergence** — scan hand-written models for over-promised relations that declarator fix removed from generated side.
+4. **Gate enumerator singularization bug fix** — fix enumerator to check ALL `*_id` columns against ALL tables matching column suffix, not just singularized form.
+4. **Stale docs in AGENTS.md / docs/** — scan for claims that no longer match reality.
+5. **Dead code** — scan hand-written models for relations never called.
+6. **Duplicated logic** — other places where generated and hand-written models diverge.
+
+### NEXT ITERATION
+1. Audit gate enumerator for singularization bugs (highest blast radius).
+2. Regenerate all models to get correct docblocks (once generator FK detection is fixed).
+3. Scan hand-written models for over-promised relations.
+4. Scan AGENTS.md and docs/ for stale claims.
