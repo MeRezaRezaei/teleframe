@@ -407,13 +407,20 @@ final class HorizontalEntityRelations
             return;
         }
 
-        $relations[$child][] = [
-            'method' => lcfirst(self::camel($column)),
-            'signature' => 'BelongsTo',
-            'nullable' => false,
-            'usesPeerTrait' => false,
-            'body' => sprintf("return \$this->belongsTo(%s::class, '%s', 'id');", $classFor[$entity], $column),
-            'doc' => sprintf(
+        $hasFk = $this->isConstrainedColumn($child, $column);
+
+        $forwardDoc = $hasFk
+            ? sprintf(
+                'Declared foreign key. `%s`.`%s` is a bare `long` in the `%s` union that '
+                .'`MirrorCatalog` declares on this table, so it names `%s`.`id` directly and carries '
+                .'no discriminator. FK declared to `%s` by migration 2026_10_18_000100_constrain_the_relations_the_models_already_assert.',
+                $child,
+                $column,
+                ucfirst(explode('_', $child)[0]),
+                $entity,
+                $entity,
+            )
+            : sprintf(
                 'HORIZONTAL, not a foreign key. `%s`.`%s` is a bare `long` in the `%s` union that '
                 .'`MirrorCatalog` declares on this table, so it names `%s`.`id` directly and carries '
                 .'no discriminator. No FK is declared on it because the column exists on every row of '
@@ -422,7 +429,31 @@ final class HorizontalEntityRelations
                 $column,
                 ucfirst(explode('_', $child)[0]),
                 $entity,
-            ),
+            );
+
+        $reverseDoc = $hasFk
+            ? sprintf(
+                'Declared foreign key: every `%s` row naming this `%s` in `%s`. FK declared to `%s` by migration 2026_10_18_000100_constrain_the_relations_the_models_already_assert.',
+                $child,
+                $entity,
+                $column,
+                $entity,
+            )
+            : sprintf(
+                'HORIZONTAL, not a foreign key: every `%s` row naming this `%s` in `%s`.'
+                .' No FK is declared on it — see the forward side for why.',
+                $child,
+                $entity,
+                $column,
+            );
+
+        $relations[$child][] = [
+            'method' => lcfirst(self::camel($column)),
+            'signature' => 'BelongsTo',
+            'nullable' => false,
+            'usesPeerTrait' => false,
+            'body' => sprintf("return \$this->belongsTo(%s::class, '%s', 'id');", $classFor[$entity], $column),
+            'doc' => $forwardDoc,
         ];
 
         $relations[$entity][] = [
@@ -431,13 +462,7 @@ final class HorizontalEntityRelations
             'nullable' => false,
             'usesPeerTrait' => false,
             'body' => sprintf("return \$this->hasMany(%s::class, '%s', 'id');", $classFor[$child], $column),
-            'doc' => sprintf(
-                'HORIZONTAL, not a foreign key: every `%s` row naming this `%s` in `%s`.'
-                .' No FK is declared on it — see the forward side for why.',
-                $child,
-                $entity,
-                $column,
-            ),
+            'doc' => $reverseDoc,
         ];
     }
 
