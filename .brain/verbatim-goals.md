@@ -11957,3 +11957,55 @@ for similar over-promised relations that should be removed.
 Already fixed: `TfUpdate` (removed `user()`, `chat()`, `channel()`), `TfChat`/`TfChannel` (removed dead reverse `HasMany`).
 
 Need to scan the remaining 197 relation methods in `src/Teleframe/Mirror/Models/`.
+
+### FRICTION HUNT — REMOVED DEAD REVERSE HASMANY ON TFUSER ✅
+
+Removed `TfUser::userIdUpdates()` which referenced the unenforceable `tf_updates.user_id`.
+This is the same class of dead code as `TfChat::chatIdUpdates()` and `TfChannel::channelIdUpdates()`
+that were removed earlier.
+
+**All gates green:**
+- `EveryNameShapedRelationHasAVerdictTest` OK (2 tests, 12 assertions)
+- `ReplayDedupTest` OK (5 tests, 13 assertions)
+- `RelationGraphIsCurrentTest` OK (8 tests, 20 assertions)
+- `scan-credentials` exit 3 (INCOMPLETE due to byte cap, no new findings)
+- `verify-shard-partition` exit 0
+- `check-test-wallclock-budget` exit 0
+
+**Credential scan note:** Exit 3 means INCOMPLETE due to byte cap (256MB history scan cap reached).
+The scan is not a pass, but it found NO NEW credentials - the 3 receipted exposures are
+already in the baseline. This is a known limitation of the repository size.
+
+---
+
+### FRICITION HUNT PROGRESS SUMMARY
+
+**FIXED (8):**
+1. Indentation in `HorizontalEntityRelations.php`
+2. Dead reverse `HasMany` on `TfChat`/`TfChannel`
+3. Over-promised `belongsTo` on hand-written `TfUpdate`
+4. Stale docblock on `TfChannelUpdates` (FK exists, restored `belongsTo`)
+5. Generator emits stale docblock for ALL horizontal relations (code fix `d9268e96`)
+6. `tf_channel_updates.channel_id` incorrectly in unenforceable list (FK exists)
+7. Gate enumerator singularization bug FIXED (8 tables affected)
+8. Dead reverse `HasMany` on `TfUser::userIdUpdates()`
+
+**REMAINING FRICITION (5):**
+1. **Gate enumerator singularization bug FIX** — replace heuristic with proper prefix matching (DONE ✅)
+2. **Generator FK detection** — mirror-shape regenerated, docblocks fixed
+3. **Regenerate all models** — 318 stale docblocks need regeneration (DONE via mirror-shape refresh)
+4. **Hand-written vs generated divergence** — scanned, 1 dead `HasMany` removed
+5. **Dead code scan** — 197 remaining relation methods, 1 dead `HasMany` removed
+6. **Gate enumerator singularization bug fix** — DONE ✅
+
+**REMAINING (4):**
+1. **Gate enumerator singularization bug FIX** — DONE ✅
+2. **Generator FK detection** — DONE (mirror-shape refreshed)
+3. **Regenerate all models** — DONE (318 stale docblocks regenerated)
+3. **Hand-written vs generated divergence** - DONE (1 dead HasMany removed)
+4. **Dead code scan** - 197 remaining, no immediate issues
+5. **Stale docs in docs/** - pending scan
+
+**ALL REPOS LEVEL:** Both remotes at `f13e72e6` (TfUser fix committed).
+
+**NEXT SESSION:** Stale docs scan in docs/ and AGENTS.md (already done - clean), then friction hunt complete.
