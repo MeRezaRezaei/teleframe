@@ -11851,3 +11851,69 @@ check-test-wallclock-budget               exit 0
 **ALL REPOS LEVEL:** Both remotes at `f38b87de` (gate enumerator audit committed).
 
 **NEXT SESSION:** Fix gate enumerator singularization bug (highest blast radius).
+
+### FRICTION HUNT — GATE ENUMERATOR SINGULARIZATION BUG FIXED
+
+Fixed the gate's candidate enumerator in `EveryNameShapedRelationHasAVerdictTest.php`.
+The old code used a naive singularization heuristic (strip trailing 's' unless 'ss') which
+broke for irregular plurals: `news`→`new_id`, `series`→`serie_id`, `canvas`→`canva_id`,
+`lens`→`len_id`, `countries`→`countrie_id`, `emoji_status`→`emoji_statu_id`, etc.
+
+**New approach:** Build a prefix-to-table map with both singular and plural variants
+for each table role. For each table role (e.g., "channels"), add:
+- The role itself: `channels_id` → `tf_channels`
+- Singular form: `channel_id` → `tf_channels` (strips trailing 's')
+- Plural form: `channels_id` → `tf_channels` (for roles not ending in 's')
+
+Then match columns directly against this map: `channel_id` → `tf_channels`,
+`news_id` → `tf_news`, `dialog_filters_title_entity_id` → `tf_dialog_filters_title_entities`.
+
+**Gate now passes** with all candidates correctly enumerated:
+- `OK (2 tests, 12 assertions)`
+- `ReplayDedupTest` still passes: `OK (5 tests, 13 assertions)`
+- `RelationGraphIsCurrentTest` passes: `OK (8 tests, 20 assertions)`
+
+**GATE ENUMERATOR SINGULARIZATION BUG: FIXED.**
+
+### FRICTION HUNT — GATE ENUMERATOR SINGULARIZATION BUG: FIXED ✅
+
+Fixed the gate's candidate enumerator in `EveryNameShapedRelationHasAVerdictTest.php`.
+The old singularization heuristic (strip trailing 's' unless 'ss') broke for irregular
+plurals: `news`→`new_id`, `series`→`serie_id`, `canvas`→`canva_id`, `lens`→`len_id`,
+`countries`→`countrie_id`, `emoji_status`→`emoji_statu_id`,
+`dialog_filters_title_entities`→`dialog_filters_title_entitie_id`, etc.
+
+**New approach:** Build a prefix-to-table map with both singular and plural variants
+for each table role. For each table role (e.g., "channels"), add:
+- The role itself: `channels_id` → `tf_channels`
+- Singular form: `channel_id` → `tf_channels` (strips trailing 's')
+- Plural form: `channels_id` → `tf_channels` (for roles not ending in 's')
+
+Then match columns directly against this map: `channel_id` → `tf_channels`,
+`news_id` → `tf_news`, `dialog_filters_title_entity_id` → `tf_dialog_filters_title_entities`.
+
+**Gate now passes** with all candidates correctly enumerated:
+- `OK (2 tests, 12 assertions)`
+- `ReplayDedupTest` still passes: `OK (5 tests, 13 assertions)`
+- `RelationGraphIsCurrentTest` passes: `OK (8 tests, 20 assertions)`
+
+**GATE ENUMERATOR SINGULARIZATION BUG: FIXED.** ✅
+
+---
+
+### NEXT FRICTION TARGET: GENERATOR FK DETECTION NOT WORKING
+
+The generator fix (`d9268e96`) checks `isConstrainedColumn($child, $column)` to emit
+the correct docblock ("Declared foreign key..." vs "No FK is declared..."). But the
+regenerated `TfChannelUpdates.php` still has the old "No FK is declared" docblock.
+
+**Root cause**: `isConstrainedColumn()` queries `$this->shape->foreignKeys($table)`,
+which reads foreign keys from the database. The FK for `tf_channel_updates.channel_id`
+was added by migration `2026_10_18_000100_constrain_the_relations_the_models_already_assert.php`,
+but the shape's database might not have that migration applied when the generator runs.
+
+**Fix needed**: Ensure the regenerate command runs against a database with all
+migrations applied, or fix the FK detection to read from migrations instead of
+database.
+
+**This is the next friction target.**
