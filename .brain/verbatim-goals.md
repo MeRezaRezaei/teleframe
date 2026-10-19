@@ -11523,3 +11523,35 @@ on the hand-written side — nothing calls them, and the forward side they refer
 `HasMany` from `TfChat`/`TfChannel`. This is the same fix the declarator already
 applied to the generated side, applied to the hand-written side that the declarator
 does not own.
+
+### FRICTION HUNT — THIRD TARGET: THE GATE HAS A HOLE, AND THE MODEL CONTRADICTS ITS OWN DOCBLOCK
+
+`src/Schema/Generated/Models/TfChannelUpdates.php:64-67` carries a docblock that says
+"HORIZONTAL, not a foreign key … No FK is declared on it because the column exists on
+every row of the table whether or not that ctor sent one — the value is 0 when it did
+not" — and then **emits the `belongsTo` anyway**:
+
+```php
+/** HORIZONTAL, not a foreign key. … No FK is declared on it … */
+public function channelId(): BelongsTo
+{
+    return $this->belongsTo(TlChannel::class, 'channel_id', 'id');
+}
+```
+
+The docblock describes exactly the rule `UNENFORCEABLE_ENTITY_REFS` was written to
+enforce, on a table that is **not in that list**. The gate does not name
+`tf_channel_updates.channel_id`, because the enumerator's role-column map keys
+`tf_channel_updates` as `channel_update_id` (singularised), so the `channel_id` column
+never resolves to `tf_channels` as a candidate.
+
+**This is the most dangerous class of friction the hunt exists to find: a gate that
+passes while the thing it guards against is still present.** The docblock says the
+relation is not enforceable; the code says it is; the gate says nothing. A reader
+who trusts the docblock will be wrong, and a reader who trusts the gate will be wrong
+too.
+
+**THE FIX**: add `tf_channel_updates => ['channel_id']` to
+`UNENFORCEABLE_ENTITY_REFS`, regenerate, and the gate will name the site on the next
+run — at which point the stale-verdict guard catches the orphaned entry if the
+verdict was wrong.
