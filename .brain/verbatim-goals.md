@@ -10676,3 +10676,51 @@ $ php bin/friction-gate.php --list                              all exit 0
 One phpstan error in the salvage was real and is fixed: `SqliteDumper.php:150` used
 `$bytes['size'] ?? 0` on an `fstat()` shape where the offset always exists — a `??`
 that can never fire, which is the same class of lie as a silent fallback.
+
+### ⛔ 46.87 ITEM 3 — THE MECHANISM IS NOW PINNED TO TWO LINES THAT CANNOT AGREE
+
+The finding said *"a sealed object is ciphertext in the channel, so the remote's
+provable hash never equals the local plaintext's; the reclaim refuses
+`content-mismatch` and keeps the file."* That was measured. **The code confirms it
+structurally**, and the defect is narrower and more fixable than it looked:
+
+```
+src/Teleframe/Store/StoreService.php:819   $contentHash = $live['content_sha256'];
+                                            // the REMOTE's hash, i.e. CIPHERTEXT
+src/Teleframe/Store/StoreService.php:876   $actual = self::hashLocalFile($path);
+                                            // the LOCAL file, i.e. PLAINTEXT
+src/Teleframe/Store/StoreService.php:885   if (! hash_equals($expected, $actual)) → CONTENT_MISMATCH
+```
+
+**`hash_equals(ciphertext, plaintext)` is never true.** So for every SEALED object the
+reclaim is not making a judgement — it is arithmetic that cannot succeed. "Keeping
+Laravel storage free" is therefore unreachable for the entire sealed tier, which is
+the whole of V1.3's objects, not an edge case.
+
+**AND THE MACHINERY TO FIX IT ALREADY EXISTS IN THIS CLASS.** Its own docblock at
+`:230-238` says the sealed mode *"verifies the wire (ciphertext) sha256, decrypts
+part-by-part, and verifies the plaintext sha256 too"*. So the class can prove a
+sealed object's plaintext by decrypting it. `reclaimLocal()` simply is not calling
+that path — it takes the remote's single hash and compares it to a local file it
+never decrypts.
+
+**THE FIX, AND WHY IT IS NOT BEING APPLIED IN THE SAME HOUR.** The sound version is:
+**the host records the PLAINTEXT sha256 it already computes at seal time**, into
+`tf_store_media.content_sha256` (which `put()` currently writes `null` at `:455`),
+and the reclaim verifies the remote by decrypting and checking that plaintext hash
+against the local file. Two halves — the recorded hash and the decrypting
+verification in the reclaim — and **the second half cannot be exercised from this
+host**: there is no channel, so the decrypt path would ship unrun.
+
+That is exactly the shape I reverted a dead lane for six hours ago — a subsystem-wide
+change with a half of it unverifiable. So the finding is recorded here at its real
+depth instead, with the two lines that cannot agree, and the next attempt starts from
+them rather than from *"sealed objects are not reclaimable"*, which reads like a
+design decision and is not one.
+
+**Note what `:455` is NOT.** `archiveMessageMedia()`'s `content_sha256 = null` at
+`:992` is **load-bearing and must not change**: a message is attacker-writable, so a
+stranger's row must never be able to authorise deleting a local file, and its own
+docblock forbids "fixing the null" by hashing the stranger's bytes. The null that
+needs fixing is the **host's own put**, which is a different writer with different
+provenance, and conflating the two would destroy the property the null was added for.
