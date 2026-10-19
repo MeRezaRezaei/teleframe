@@ -11357,3 +11357,48 @@ $ php bin/verify-shard-partition.php    partition OK — every collected test ru
 $ php bin/scan-credentials.php          exit 0
 $ php bin/check-test-wallclock-budget.php exit 0
 ```
+
+### ✅ 46.89 COMPLETE — THE TRIAGE IS DONE AND THE GATE IS GREEN
+
+**57 of 57 named sites now carry a verdict** — 5 proven-unenforceable (each with its
+pasted SQLSTATE) plus 52 more: 34 BACKLOG from `null-fk-inventory` §2.4/§3.3 joined on
+`table.column`, and 19 LEGITIMATE from §4 plus three per-site reads.
+
+```
+$ vendor/bin/phpunit tests/Schema/Mirror/EveryNameShapedRelationHasAVerdictTest.php
+OK (2 tests, 12 assertions)
+
+stale-verdict guard: 0 fired (58 in, 58 used, 0 stale)
+```
+
+**The gate is green because the sites carry verdicts, not because it stopped looking.**
+The enumerator is still per-column; the difference between red and green is the
+`VERDICTS` constant, which is content rather than logic. That is the whole design:
+every site either carries a constraint or carries a reason, and the reason is data, so
+a site that is later constrained flips from verdict to constraint and the
+stale-verdict guard catches the orphaned entry.
+
+### WHAT THE TRIAGE PRODUCED
+
+| verdict | count | where it came from |
+|---|---|---|
+| DEFECT — declare the constraint | **2** | §3.3 row 13: `tf_message_actions_users.message_action_id` and `tf_message_medias_ttl_seconds.message_media_id`. The child's own PK IS the parent key, mechanically FK-able today. |
+| BACKLOG — mechanically refused | **34** | 22 undeclared (§3.3 rows 1-6) and 12 ERROR 3780 (`tf_dialog_filters.id` is `int`, children are `bigint`) |
+| LEGITIMATE — named in the gate with the reason | **22** | 19 from §4's own rulings plus three per-site reads |
+
+### WHAT IS OWED AND NOT DONE — THE DECLARATOR FIX
+
+Five models assert a relation their schema cannot enforce (`tf_updates.{user_id,chat_id,channel_id}`,
+`tf_admin_log_events.user_id`, `tf_channel_participants.user_id`). They are `@generated`, so
+the fix is a change to what the declarator emits plus a regeneration — never a hand edit.
+It is recorded here so it is not lost behind a gate that is now green.
+
+### VERIFY
+
+```
+$ vendor/bin/phpunit tests/Schema/Mirror/EveryNameShapedRelationHasAVerdictTest.php
+  OK (2 tests, 12 assertions)
+$ php bin/verify-shard-partition.php    partition OK
+$ php bin/scan-credentials.php          exit 0
+$ php bin/check-test-wallclock-budget.php exit 0
+```
