@@ -38,6 +38,6 @@ final class SchemaPipelineTest extends TestCase
         self::assertFileExists($root . '/bin/generate-method-schema.php');
         self::assertDirectoryExists($root . '/src/Schema/schema/sources', 'committed TL sources must resolve');
         self::assertFileExists($root . '/src/Schema/schema/methods-mtproto.json');
-        self::assertStringNotContainsString('packages/schema', $root, 'stale teleproto layout must not resurface');
+        self::assertStringNotContainsString('packages/schema', $root, 'stale teleframe layout must not resurface');
     }
 }

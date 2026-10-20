@@ -24,7 +24,7 @@ use MeRezaRezaei\Teleframe\Tests\Schema\TestCase;
  *  - TELEFRAME_PG=1 forces the track ON (unreachable DB = failure,
  *    not a skip — opt-in runs must not silently pass);
  *  - otherwise the track runs only when the configured Postgres answers
- *    (local dev: peer-auth socket, db teleproto_night_test).
+ *    (local dev: peer-auth socket, db teleclient_night_test).
  */
 abstract class PgTestCase extends TestCase
 {
@@ -65,7 +65,7 @@ abstract class PgTestCase extends TestCase
         if (! static::postgresTrackEnabled()) {
             self::markTestSkipped(
                 'Postgres track: set TELEFRAME_PG=1 (and TELEFRAME_PG_* connection env) '
-                .'or expose database teleproto_night_test on the local Postgres to run it',
+                .'or expose database teleclient_night_test on the local Postgres to run it',
             );
         }
         parent::setUp();

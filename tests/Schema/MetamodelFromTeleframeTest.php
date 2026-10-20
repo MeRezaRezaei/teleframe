@@ -13,7 +13,7 @@ use MeRezaRezaei\Teleframe\Schema\Generator\TlCanon;
  * Task 2 gate: the metamodel loads from this package's committed copy of
  * the owner's full v227 mirror (schema/sources/TL_telegram_v227.tl +
  * TL_mtproto_v1.tl + TL_secret.tl) via teleframe's TLSignatureParser —
- * with teleproto's partial vendored sources as documented fallback.
+ * with teleframe's partial vendored sources as documented fallback.
  *
  * Count reality (owner's real fork run, verified locally): the v227
  * mirror carries 1685 constructors / 799 methods at LAYER 227 — the

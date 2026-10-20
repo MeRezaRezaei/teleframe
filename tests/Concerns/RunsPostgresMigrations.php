@@ -20,7 +20,7 @@ use PDO;
  * and the CI postgres:17 service (TCP + password):
  *   TELEFRAME_PG_HOST      default /var/run/postgresql
  *   TELEFRAME_PG_PORT      default 5432
- *   TELEFRAME_PG_DATABASE  default teleproto_night_test
+ *   TELEFRAME_PG_DATABASE  default teleclient_night_test
  *   TELEFRAME_PG_USER      default me
  *   TELEFRAME_PG_PASSWORD  default empty (peer auth)
  */
@@ -38,7 +38,7 @@ trait RunsPostgresMigrations
         return [
             'host' => (string) (getenv('TELEFRAME_PG_HOST') ?: '/var/run/postgresql'),
             'port' => (string) (getenv('TELEFRAME_PG_PORT') ?: '5432'),
-            'database' => (string) (getenv('TELEFRAME_PG_DATABASE') ?: 'teleproto_night_test'),
+            'database' => (string) (getenv('TELEFRAME_PG_DATABASE') ?: 'teleclient_night_test'),
             'user' => (string) (getenv('TELEFRAME_PG_USER') ?: 'me'),
             'password' => (string) (getenv('TELEFRAME_PG_PASSWORD') ?: ''),
         ];

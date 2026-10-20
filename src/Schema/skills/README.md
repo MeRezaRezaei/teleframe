@@ -26,4 +26,4 @@ php bin/generate-method-builders.php   # fluent builders in src/Methods/Generate
 php bin/generate-skill-files.php       # these pages in skills/telegram-methods/
 ```
 
-Never hand-edit files in this directory — regeneration overwrites them. Schema-layer workflow (audit/update against the live Telegram schema) is documented in `./bin/teleproto help` and AGENTS.md.
+Never hand-edit files in this directory — regeneration overwrites them. Schema-layer workflow (audit/update against the live Telegram schema) is documented in `./bin/teleframe help` and AGENTS.md.

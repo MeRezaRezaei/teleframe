@@ -16,7 +16,7 @@ use MeRezaRezaei\Teleframe\Schema\Generator\Model\TlScheme;
  * Input adaptor (plan Task 2): feeds the fork metamodel from this
  * package's committed schema/sources/*.tl (the owner's full v227 mirror:
  * TL_telegram_v227.tl + TL_mtproto_v1.tl + TL_secret.tl) via teleframe's
- * own TLSignatureParser; teleproto's partial vendored sources remain a
+ * own TLSignatureParser; teleframe's partial vendored sources remain a
  * documented fallback.
  *
  * Line protocol mirrors the sources: "//" comments (incl. "// LAYER N"),
