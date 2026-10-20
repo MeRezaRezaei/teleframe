@@ -178,7 +178,7 @@ final class RegenerationGoldenTest extends TestCase
      *  models and twelve relations — and `test_committed_artifact_files_within_
      *  bands_and_marked_generated` would not have caught it either, because a
      *  band is a range and 258 sits inside it. */
-    private const COMMITTED_MANIFEST_SHA256 = '564c7bfb4f7d60d5a03877b671c048871f1a2730c4490593b293c238a151e392';
+    private const COMMITTED_MANIFEST_SHA256 = 'ca3ba350b41cba37ed451182d839bd9fd718df1fb36e72634d9dc40d51d98f1e';
 
     public function test_committed_manifest_exists_and_pins_layer_227(): void
     {
