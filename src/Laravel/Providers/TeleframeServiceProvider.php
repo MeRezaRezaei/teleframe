@@ -99,7 +99,6 @@ use MeRezaRezaei\Teleframe\Store\Schedules\TemporalScheduleClient;
 use MeRezaRezaei\Teleframe\Store\Schedules\TemporalSchedulePublisher;
 use MeRezaRezaei\Teleframe\Store\StoreService;
 use MeRezaRezaei\Teleframe\Store\TelegramStoreChannel;
-use MeRezaRezaei\Teleframe\Teleclient;
 use MeRezaRezaei\Teleframe\Teleframe;
 use MeRezaRezaei\Teleframe\Vault\TelegramAccount;
 use MeRezaRezaei\Teleframe\Vault\Vault;
@@ -121,7 +120,6 @@ class TeleframeServiceProvider extends ServiceProvider
             events: $app->make(Dispatcher::class),
         ));
         $this->app->singleton(EntityAggregator::class);
-        $this->app->singleton(Teleclient::class);
 
         $this->app->singleton(HandlerRegistry::class, static fn (): HandlerRegistry => HandlerRegistry::instance());
 

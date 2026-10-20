@@ -67,7 +67,6 @@ use MeRezaRezaei\Teleframe\Supervisor\ProcessSpec;
 use MeRezaRezaei\Teleframe\Supervisor\Supervisor;
 use MeRezaRezaei\Teleframe\Supervisor\SystemProcessSpawner;
 use MeRezaRezaei\Teleframe\Supervisor\UnknownProcessException;
-use MeRezaRezaei\Teleframe\Teleclient;
 use MeRezaRezaei\Teleframe\Teleframe;
 use MeRezaRezaei\Teleframe\Testing\FakeDispatcher;
 use MeRezaRezaei\Teleframe\Tests\Laravel\Store\FakeS3Gateway;
@@ -106,9 +105,12 @@ final class PlainPhpLoadTest extends TestCase
 
     public function test_public_face_constructs_from_ingest_singletons(): void
     {
-        $teleclient = new Teleclient(new UpdateIngestor, new EntityAggregator);
+        $container = new \Illuminate\Container\Container();
+        $container->instance(\MeRezaRezaei\Teleframe\Ingest\UpdateIngestor::class, new \MeRezaRezaei\Teleframe\Ingest\UpdateIngestor);
+        $container->instance(\MeRezaRezaei\Teleframe\Ingest\EntityAggregator::class, new \MeRezaRezaei\Teleframe\Ingest\EntityAggregator);
+        $teleframe = new Teleframe($container);
 
-        self::assertInstanceOf(Teleclient::class, $teleclient);
+        self::assertInstanceOf(Teleframe::class, $teleframe);
     }
 
     public function test_bus_stream_schema_codec_round_trips(): void

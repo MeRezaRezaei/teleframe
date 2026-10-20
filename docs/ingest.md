@@ -17,9 +17,9 @@ Resolve the wrapper from the container (singleton, bound by the service
 provider):
 
 ```php
-use MeRezaRezaei\Teleframe\Teleclient;
+use MeRezaRezaei\Teleframe\Teleframe;
 
-$client = app(Teleclient::class);
+$client = app(Teleframe::class);
 
 // 1. Updates (updateNewMessage, updates containers, ...) — ALWAYS become
 //    instances; they never touch routes.

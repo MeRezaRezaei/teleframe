@@ -8,7 +8,7 @@ use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
 use MeRezaRezaei\Teleframe\Mirror\Models\TfMessage;
 use MeRezaRezaei\Teleframe\Mirror\Models\TfUpdate;
 use MeRezaRezaei\Teleframe\Mirror\Models\TfUser;
-use MeRezaRezaei\Teleframe\Teleclient;
+use MeRezaRezaei\Teleframe\Teleframe;
 
 /**
  * Phase C re-baseline: the public face — Teleclient resolves from the
@@ -17,7 +17,7 @@ use MeRezaRezaei\Teleframe\Teleclient;
  * tl_route_* surface; identity resolution reads the curated tf_users dial
  * the same way the identity mirrors seed it.
  */
-final class TeleclientTest extends IngestTestCase
+final class TeleframeTest extends IngestTestCase
 {
     private const ACCOUNT = 7;
 
@@ -48,16 +48,16 @@ final class TeleclientTest extends IngestTestCase
 
     public function test_resolves_from_the_container_as_a_singleton(): void
     {
-        $client = $this->app->make(Teleclient::class);
+        $client = $this->app->make(Teleframe::class);
 
-        self::assertInstanceOf(Teleclient::class, $client);
-        self::assertSame($client, $this->app->make(Teleclient::class), 'singleton binding');
+        self::assertInstanceOf(Teleframe::class, $client);
+        self::assertSame($client, $this->app->make(Teleframe::class), 'singleton binding');
         self::assertSame($this->app->make(UpdateIngestor::class), $this->app->make(UpdateIngestor::class), 'ingestor singleton binding');
     }
 
     public function test_delegates_message_ingest_and_identity_lookup(): void
     {
-        $client = $this->app->make(Teleclient::class);
+        $client = $this->app->make(Teleframe::class);
 
         $root = $client->ingest([
             '_' => 'message',
@@ -85,7 +85,7 @@ final class TeleclientTest extends IngestTestCase
 
     public function test_delegates_response_ingest(): void
     {
-        $client = $this->app->make(Teleclient::class);
+        $client = $this->app->make(Teleframe::class);
 
         $response = [
             '_' => 'updateNewMessage',

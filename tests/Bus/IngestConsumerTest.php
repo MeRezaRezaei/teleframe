@@ -14,7 +14,7 @@ use MeRezaRezaei\Teleframe\Bus\StreamSchema;
 use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
 use MeRezaRezaei\Teleframe\Mirror\Models\TfMessage;
 use MeRezaRezaei\Teleframe\Mirror\Models\TfUpdate;
-use MeRezaRezaei\Teleframe\Teleclient;
+use MeRezaRezaei\Teleframe\Teleframe;
 use MeRezaRezaei\Teleframe\Tests\Ingest\IngestTestCase;
 use MeRezaRezaei\Teleframe\Tests\Support\ArrayRedis;
 
@@ -415,7 +415,7 @@ final class IngestConsumerTest extends IngestTestCase
 
         // The legacy path would have written the P2 user row; the seam defers
         // entirely to the ingester (mirror pipeline), so no P2 row.
-        $client = $this->app->make(Teleclient::class);
+        $client = $this->app->make(Teleframe::class);
         self::assertNull($client->user(self::ACCOUNT, self::USER_ID));
     }
 

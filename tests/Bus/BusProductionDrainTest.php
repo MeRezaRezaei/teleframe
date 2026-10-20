@@ -19,7 +19,6 @@ use MeRezaRezaei\Teleframe\Daemon\Daemon;
 use MeRezaRezaei\Teleframe\Daemon\WorkerInterface;
 use MeRezaRezaei\Teleframe\Laravel\Console\DaemonCommand;
 use MeRezaRezaei\Teleframe\Laravel\Providers\TeleframeServiceProvider;
-use MeRezaRezaei\Teleframe\Teleclient;
 use MeRezaRezaei\Teleframe\Tests\Support\ArrayRedis;
 use Orchestra\Testbench\TestCase as TestbenchTestCase;
 use ReflectionMethod;

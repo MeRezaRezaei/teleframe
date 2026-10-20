@@ -151,7 +151,6 @@ use MeRezaRezaei\Teleframe\Supervisor\ProcessSpec;
 use MeRezaRezaei\Teleframe\Supervisor\Supervisor;
 use MeRezaRezaei\Teleframe\Supervisor\SystemProcessSpawner;
 use MeRezaRezaei\Teleframe\Supervisor\UnknownProcessException;
-use MeRezaRezaei\Teleframe\Teleclient;
 use MeRezaRezaei\Teleframe\Teleframe;
 use MeRezaRezaei\Teleframe\Testing\FakeDispatcher;
 use Psr\Container\ContainerInterface;
@@ -539,7 +538,13 @@ $checks = [
     'Ingest\PayloadWalker loads' => static fn (): bool => class_exists(PayloadWalker::class),
 
     // Public face
-    'Teleclient constructs (two ingestor singletons)' => static fn (): bool => new Teleclient($ingestor, $entities) instanceof Teleclient,
+    'Public face constructs (container-bound ingest singletons)' => static function () use ($ingestor, $entities): bool {
+        $container = new \Illuminate\Container\Container();
+        $container->instance(\MeRezaRezaei\Teleframe\Ingest\UpdateIngestor::class, $ingestor);
+        $container->instance(\MeRezaRezaei\Teleframe\Ingest\EntityAggregator::class, $entities);
+
+        return new \MeRezaRezaei\Teleframe\Teleframe($container) instanceof \MeRezaRezaei\Teleframe\Teleframe;
+    },
 
     // Bus
     'Bus\StreamSchema loads' => static fn (): bool => class_exists(StreamSchema::class),

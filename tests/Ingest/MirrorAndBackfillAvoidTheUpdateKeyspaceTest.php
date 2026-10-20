@@ -11,7 +11,7 @@ use MeRezaRezaei\Teleframe\Bus\StreamSchema;
 use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
 use MeRezaRezaei\Teleframe\Laravel\Console\BackfillCommand;
 use MeRezaRezaei\Teleframe\Laravel\Console\DaemonCommand;
-use MeRezaRezaei\Teleframe\Teleclient;
+use MeRezaRezaei\Teleframe\Teleframe;
 use MeRezaRezaei\Teleframe\Tests\Support\ArrayRedis;
 
 /**
@@ -254,7 +254,7 @@ final class MirrorAndBackfillAvoidTheUpdateKeyspaceTest extends IngestTestCase
      */
     public function test_negative_control_a_shared_key_still_purges_the_prior_children(): void
     {
-        $direct = $this->app->make(Teleclient::class);
+        $direct = $this->app->make(Teleframe::class);
 
         // Two DIFFERENT updates forced onto ONE key: same delivering seq, same
         // slot in the vector.
@@ -297,7 +297,7 @@ final class MirrorAndBackfillAvoidTheUpdateKeyspaceTest extends IngestTestCase
      */
     public function test_the_direct_frameless_path_no_longer_collides(): void
     {
-        $direct = $this->app->make(Teleclient::class);
+        $direct = $this->app->make(Teleframe::class);
 
         $direct->ingest($this->update(8001), self::ACCOUNT);
         $direct->ingest($this->update(9001), self::ACCOUNT);

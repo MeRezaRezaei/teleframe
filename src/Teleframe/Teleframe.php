@@ -514,7 +514,6 @@ final class Teleframe
     private function owners(): array
     {
         $owners = [
-            Teleclient::class,
             UpdateIngestor::class,
             EntityAggregator::class,
             RouteTable::class,
