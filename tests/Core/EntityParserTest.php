@@ -104,12 +104,7 @@ class EntityParserTest extends TestCase
         $this->assertEquals($offset, $result['entities'][$index]['offset'], "{$what}: wrong offset");
         $this->assertEquals($length, $result['entities'][$index]['length'], "{$what}: wrong length");
 
-        if ($url !== null) {
-            $this->assertEquals($url, $result['entities'][$index]['url'], "{$what}: wrong url");
-        }
-
-        if ($language !== null) {
-            $this->assertEquals($language, $result['entities'][$index]['language'], "{$what}: wrong language");
-        }
+        $this->assertSame($url, $result['entities'][$index]['url'] ?? null, "{$what}: wrong url");
+        $this->assertSame($language, $result['entities'][$index]['language'] ?? null, "{$what}: wrong language");
     }
 }

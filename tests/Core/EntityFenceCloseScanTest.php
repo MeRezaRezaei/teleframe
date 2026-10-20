@@ -130,6 +130,18 @@ final class EntityFenceCloseScanTest extends TestCase
         );
     }
 
+    /** A closing fence followed by a newline. */
+    public function test_a_closing_fence_followed_by_a_newline(): void
+    {
+        self::assertParses("```a```\n", "a\n", [['messageEntityPre', 0, 1]]);
+    }
+
+    /** A closing fence followed by a single trailing space. */
+    public function test_a_closing_fence_followed_by_a_trailing_space(): void
+    {
+        self::assertParses("```a``` ", "a ", [['messageEntityPre', 0, 1]]);
+    }
+
     /**
      * :107 — the `$closePos === null` decision, with a closer present.
      *

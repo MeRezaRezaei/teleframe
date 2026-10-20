@@ -42,13 +42,7 @@ final class EntityInlineCodeMultiTickTest extends TestCase
         $actual = array_map(
             static function (array $e): array {
                 $out = ['_' => $e['_'], 'offset' => $e['offset'], 'length' => $e['length']];
-                foreach (['url', 'document_id'] as $k) {
-                    if (array_key_exists($k, $e)) {
-                        $out[$k] = $e[$k];
-                    }
-                }
-
-                return $out;
+                return $out + array_intersect_key($e, array_flip(['url', 'document_id']));
             },
             $result['entities'],
         );

@@ -160,6 +160,24 @@ final class EntityTwoCharArmsTest extends TestCase
         self::assertParses('______x______', 'x', [['messageEntityUnderline', 0, 1]]);
     }
 
+    /** A trailing single star with no pair stays literal text. */
+    public function test_a_trailing_single_star_stays_literal(): void
+    {
+        self::assertParses('x*', 'x', []);
+    }
+
+    /** A trailing single underscore with no pair stays literal text. */
+    public function test_a_trailing_single_underscore_stays_literal(): void
+    {
+        self::assertParses('x_', 'x', []);
+    }
+
+    /** A trailing single pipe with no pair stays literal text. */
+    public function test_a_trailing_single_pipe_stays_literal(): void
+    {
+        self::assertParses('x|', 'x|', []);
+    }
+
     /** An unclosed `||` stays literal content with no entity. */
     public function test_an_unclosed_spoiler_stays_literal_text(): void
     {

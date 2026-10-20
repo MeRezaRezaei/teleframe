@@ -40,14 +40,7 @@ final class EntityEmojiSliceBoundsTest extends TestCase
         $actual = array_map(
             static function (array $e): array {
                 $out = ['_' => $e['_'], 'offset' => $e['offset'], 'length' => $e['length']];
-                if (array_key_exists('document_id', $e)) {
-                    $out['document_id'] = $e['document_id'];
-                }
-                if (array_key_exists('url', $e)) {
-                    $out['url'] = $e['url'];
-                }
-
-                return $out;
+                return $out + array_intersect_key($e, array_flip(['document_id', 'url']));
             },
             $result['entities'],
         );

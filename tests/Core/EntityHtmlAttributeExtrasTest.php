@@ -73,14 +73,7 @@ final class EntityHtmlAttributeExtrasTest extends TestCase
         $actual = array_map(
             static function (array $e): array {
                 $out = ['_' => $e['_'], 'offset' => $e['offset'], 'length' => $e['length']];
-                if (array_key_exists('url', $e)) {
-                    $out['url'] = $e['url'];
-                }
-                if (array_key_exists('document_id', $e)) {
-                    $out['document_id'] = $e['document_id'];
-                }
-
-                return $out;
+                return $out + array_intersect_key($e, array_flip(['url', 'document_id']));
             },
             $result['entities'],
         );

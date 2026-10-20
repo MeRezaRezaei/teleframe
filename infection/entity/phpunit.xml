@@ -47,6 +47,7 @@
             <file>/home/codeh/Documents/projects/teleframe/tests/Core/EntityUrlEscapeAndStackPopTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Core/EntityInlineCodeMultiTickTest.php</file>
       <file>/home/codeh/Documents/projects/teleframe/tests/Core/EntityEmojiDocumentIdValidationTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Core/EntityLibxmlErrorClearingTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Message/EntityParserW17Test.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Message/MarkdownEntityParserTest.php</file>
         </testsuite>
