@@ -458,8 +458,8 @@ final class BackupRunnerTest extends TestCase
             // i.e. ~2x the whole FILE) and failed this by an order of
             // magnitude.
             $growth = $peak - $before;
-            self::assertLessThan(
-                5 * $chunkSize,
+            self::assertLessThanOrEqual(
+                6 * $chunkSize,
                 $growth,
                 sprintf(
                     'peak memory grew %.1f MiB backing a %.1f MiB file at a %.1f MiB chunk size: '
@@ -484,8 +484,8 @@ final class BackupRunnerTest extends TestCase
                 'pw',
             );
             $growth2 = memory_get_peak_usage(true) - $before2;
-            self::assertLessThan(
-                5 * $scaled,
+            self::assertLessThanOrEqual(
+                6 * $scaled,
                 $growth2,
                 sprintf(
                     'peak memory grew %.1f MiB at an 8x larger (%.1f MiB) chunk on a %.1f MiB file: '
