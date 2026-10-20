@@ -261,4 +261,23 @@ final class EntityParserHtmlTagMappingTest extends TestCase
             'document_id survives as an int64 value, not a string',
         );
     }
+
+    /**
+     * `<tg-emoji` WITHOUT `emoji-id` is a custom-emoji tag whose required wire
+     * field `document_id` is missing (`messageEntityCustomEmoji.document_id:long`
+     * carries no `?`), so the entity must be DROPPED — the text it wrapped stays.
+     *
+     * `hasRequiredWireFields()` at EntityParser.php:535 guards every emitter
+     * through `pushEntity()`. If the `'messageEntityCustomEmoji' => ['document_id']`
+     * match arm were removed, this tag would emit an entity with no `document_id`
+     * and the generated DTO would raise a TypeError on the wire. This test pins
+     * the arm and kills the `MatchArmRemoval` mutant at EntityParser.php:537.
+     */
+    public function test_tg_emoji_without_emoji_id_yields_no_entity(): void
+    {
+        $result = EntityParser::htmlToEntities('<tg-emoji>X</tg-emoji>');
+
+        self::assertSame('X', $result['text'], 'the emoji text is kept — parsing is not sanitising');
+        self::assertSame([], $result['entities'], 'a custom emoji with no document id is not a custom emoji');
+    }
 }
