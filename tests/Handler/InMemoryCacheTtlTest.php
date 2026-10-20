@@ -29,9 +29,17 @@ final class InMemoryCacheTtlTest extends TestCase
 
     private InMemoryCache $cache;
 
+    /** Fake epoch second the injectable clock returns; advanced only by advance(). */
+    private int $now = 1_000_000;
+
+    private function advance(int $seconds): void
+    {
+        $this->now += $seconds;
+    }
+
     protected function setUp(): void
     {
-        $this->cache = new InMemoryCache;
+        $this->cache = new InMemoryCache(fn (): int => $this->now);
     }
 
     // --- gate 1: an int TTL actually lapses ---------------------------------
@@ -42,7 +50,7 @@ final class InMemoryCacheTtlTest extends TestCase
         self::assertTrue($this->cache->has('k'), 'live entry must be a hit');
         self::assertSame('v', $this->cache->get('k'));
 
-        sleep(2);
+        $this->advance(2);
 
         self::assertFalse($this->cache->has('k'), 'a lapsed TTL must be a miss for has()');
         self::assertNull($this->cache->get('k'), 'a lapsed TTL must be a miss for get()');
@@ -55,7 +63,7 @@ final class InMemoryCacheTtlTest extends TestCase
     {
         $this->cache->set('immortal', 'v');
 
-        sleep(2);
+        $this->advance(2);
 
         self::assertTrue($this->cache->has('immortal'), 'a null TTL must never evict');
         self::assertSame('v', $this->cache->get('immortal'));
@@ -66,7 +74,7 @@ final class InMemoryCacheTtlTest extends TestCase
         $this->cache->set('short', 'v', 1);
         $this->cache->set('immortal', 'v');
 
-        sleep(2);
+        $this->advance(2);
 
         self::assertFalse($this->cache->has('short'));
         self::assertTrue($this->cache->has('immortal'));
@@ -77,7 +85,7 @@ final class InMemoryCacheTtlTest extends TestCase
         $this->cache->set('k', 'first', 1);
         $this->cache->set('k', 'second');
 
-        sleep(2);
+        $this->advance(2);
 
         self::assertSame('second', $this->cache->get('k'), 'the TTL of the older write must not survive the newer one');
     }
@@ -88,7 +96,7 @@ final class InMemoryCacheTtlTest extends TestCase
     {
         self::assertTrue($this->cache->set('k', 'v', new DateInterval('PT1S')));
 
-        sleep(2);
+        $this->advance(2);
 
         self::assertFalse($this->cache->has('k'));
         self::assertNull($this->cache->get('k'));
@@ -108,7 +116,7 @@ final class InMemoryCacheTtlTest extends TestCase
     {
         $this->cache->set('k', 'v', 1);
 
-        sleep(2);
+        $this->advance(2);
 
         // PSR-16: delete() must not raise on a missing key and returns true.
         self::assertTrue($this->cache->delete('k'));
@@ -124,7 +132,7 @@ final class InMemoryCacheTtlTest extends TestCase
         $this->cache->set('a', 1, 1);
         $this->cache->set('b', 2);
 
-        sleep(2);
+        $this->advance(2);
 
         self::assertTrue($this->cache->deleteMultiple(['a', 'b']));
         self::assertFalse($this->cache->has('a'));
@@ -164,7 +172,7 @@ final class InMemoryCacheTtlTest extends TestCase
         $this->cache->set('lapsing', 2, self::IMMORTAL_SECONDS);
         $this->cache->set('immortal', 3);
 
-        sleep(2);
+        $this->advance(2);
 
         self::assertFalse($this->cache->has('probe'), 'the premise: a 1-second TTL has lapsed');
         self::assertTrue($this->cache->has('lapsing'), 'the premise: a 60-second TTL has not');
@@ -181,7 +189,7 @@ final class InMemoryCacheTtlTest extends TestCase
         $this->cache->set('a', 1, 1);
         $this->cache->set('b', 2);
 
-        sleep(2);
+        $this->advance(2);
 
         self::assertSame(
             ['a' => 'fallback', 'b' => 2],
@@ -193,7 +201,7 @@ final class InMemoryCacheTtlTest extends TestCase
     {
         self::assertTrue($this->cache->setMultiple(['a' => 1, 'b' => 2], 1));
 
-        sleep(2);
+        $this->advance(2);
 
         self::assertFalse($this->cache->has('a'));
         self::assertFalse($this->cache->has('b'));
@@ -216,7 +224,7 @@ final class InMemoryCacheTtlTest extends TestCase
      */
     public function test_replay_dedup_window_reopens_after_the_ttl_elapses(): void
     {
-        $cache = new InMemoryCache;
+        $cache = new InMemoryCache(fn (): int => $this->now);
         $registry = new HandlerRegistry;
         $ran = 0;
         $registry->onMessage(function (Update $u) use (&$ran): void {
@@ -225,19 +233,19 @@ final class InMemoryCacheTtlTest extends TestCase
 
         $update = Update::fromBus(['_' => 'updateNewMessage', 'message' => 'same'], 7, 1000);
 
-        $first = new UpdateDispatcher($registry, new Pipeline, new ArrayContainer, $cache, dedupTtl: 1);
+        $first = new UpdateDispatcher($registry, new Pipeline, new ArrayContainer, $cache, dedupTtl: 1, dedupCache: $cache);
         $first->dispatch($update);
         $first->dispatch($update);   // inside the window -> dropped
 
         self::assertSame(1, $ran);
         self::assertSame(1, $first->seenReplays(), 'the second run must count a replay drop');
 
-        sleep(2);
+        $this->advance(2);
 
         // A NEW processing run against the SAME store: the window has closed,
         // so the identical payload is accepted again rather than suppressed
         // for the life of the process.
-        $second = new UpdateDispatcher($registry, new Pipeline, new ArrayContainer, $cache, dedupTtl: 1);
+        $second = new UpdateDispatcher($registry, new Pipeline, new ArrayContainer, $cache, dedupTtl: 1, dedupCache: $cache);
         $second->dispatch($update);
 
         self::assertSame(2, $ran, 'the cross-run window must reopen once the TTL elapses');

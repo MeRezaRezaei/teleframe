@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Handler;
 
+use Closure;
 use DateInterval;
 use DateTimeImmutable;
 use Psr\SimpleCache\CacheInterface;
@@ -39,6 +40,17 @@ final class InMemoryCache implements CacheInterface
      * @var array<string, int>
      */
     private array $expires = [];
+
+    /**
+     * @param  callable(): int|null  $now  injectable clock (tests); defaults to `time()`
+     */
+    public function __construct(?callable $now = null)
+    {
+        $this->now = $now !== null ? Closure::fromCallable($now) : Closure::fromCallable('time');
+    }
+
+    /** @var callable(): int */
+    private $now;
 
     public function get(string $key, mixed $default = null): mixed
     {
@@ -126,10 +138,10 @@ final class InMemoryCache implements CacheInterface
         }
 
         if ($ttl instanceof DateInterval) {
-            return (new DateTimeImmutable('@'.time()))->add($ttl)->getTimestamp();
+            return (new DateTimeImmutable('@'.($this->now)()))->add($ttl)->getTimestamp();
         }
 
-        return time() + $ttl;
+        return ($this->now)() + $ttl;
     }
 
     /** Drop the key if its lifetime has passed; a no-op for immortal keys. */
@@ -137,7 +149,7 @@ final class InMemoryCache implements CacheInterface
     {
         $expires = $this->expires[$key] ?? null;
 
-        if ($expires !== null && $expires <= time()) {
+        if ($expires !== null && $expires <= ($this->now)()) {
             unset($this->values[$key], $this->expires[$key]);
         }
     }
