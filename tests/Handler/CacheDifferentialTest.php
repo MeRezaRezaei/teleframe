@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Tests\Handler;
 
 use MeRezaRezaei\Teleframe\Handler\InMemoryCache;
-use MeRezaRezaei\Teleframe\Tests\Support\ArrayCache;
 use MeRezaRezaei\Teleframe\Message\FilesystemCache;
+use MeRezaRezaei\Teleframe\Tests\Support\ArrayCache;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\SimpleCache\CacheInterface;
@@ -69,6 +69,14 @@ final class CacheDifferentialTest extends TestCase
 {
     private string $dir;
 
+    /** Fake epoch second; advanced only by advance(). */
+    private int $now = 1_000_000;
+
+    private function advance(int $seconds): void
+    {
+        $this->now += $seconds;
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -95,7 +103,7 @@ final class CacheDifferentialTest extends TestCase
 
     private function memory(): CacheInterface
     {
-        return new InMemoryCache;
+        return new InMemoryCache(fn (): int => $this->now);
     }
 
     /**
@@ -109,12 +117,12 @@ final class CacheDifferentialTest extends TestCase
      */
     private function array(): CacheInterface
     {
-        return new ArrayCache;
+        return new ArrayCache(fn (): int => $this->now);
     }
 
     private function filesystem(): CacheInterface
     {
-        return new FilesystemCache($this->dir);
+        return new FilesystemCache($this->dir, null, fn (): int => $this->now);
     }
 
     /**
@@ -289,7 +297,7 @@ final class CacheDifferentialTest extends TestCase
         $memory->set('k', 'v', 1);
         $filesystem->set('k', 'v', 1);
 
-        sleep(2);
+        $this->advance(2);
 
         $this->assertBothAgree(
             static fn (CacheInterface $c): bool => ! $c->has('k'),
@@ -413,7 +421,7 @@ final class CacheDifferentialTest extends TestCase
 
         self::assertTrue($array->has('k'), 'a fresh entry is present');
 
-        sleep(2);
+        $this->advance(2);
 
         self::assertFalse($array->has('k'), 'ArrayCache must expire a positive TTL — this is the defect fixed in 46.79');
         self::assertNull($array->get('k'), 'an expired entry reads as the default');

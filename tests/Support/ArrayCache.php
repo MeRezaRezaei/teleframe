@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Tests\Support;
 
+use Closure;
 use DateInterval;
 use DateTimeImmutable;
+use MeRezaRezaei\Teleframe\Handler\InMemoryCache;
 use Psr\SimpleCache\CacheInterface;
 
 /**
@@ -49,7 +51,7 @@ use Psr\SimpleCache\CacheInterface;
  * `TtlArrayCache`'s `tick()` remains the right tool for that, and it is why that class
  * still exists. What changed is that a TTL is no longer silently a no-op.
  *
- * @see \MeRezaRezaei\Teleframe\Handler\InMemoryCache
+ * @see InMemoryCache
  * @see tests/Handler/CacheDifferentialTest.php  (the lane that found the FilesystemCache half)
  */
 final class ArrayCache implements CacheInterface
@@ -68,6 +70,17 @@ final class ArrayCache implements CacheInterface
      */
     private array $expires = [];
 
+    /**
+     * @param  callable(): int|null  $now  injectable clock (tests); defaults to `time()`
+     */
+    public function __construct(?callable $now = null)
+    {
+        $this->now = $now !== null ? Closure::fromCallable($now) : Closure::fromCallable('time');
+    }
+
+    /** @var callable(): int */
+    private $now;
+
     public function get(string $key, mixed $default = null): mixed
     {
         if ($this->isLapsed($key)) {
@@ -82,7 +95,7 @@ final class ArrayCache implements CacheInterface
     public function set(string $key, mixed $value, null|int|DateInterval $ttl = null): bool
     {
         $this->values[$key] = $value;
-        $this->expires[$key] = self::deadline($ttl);
+        $this->expires[$key] = $this->deadline($ttl);
 
         return true;
     }
@@ -153,7 +166,7 @@ final class ArrayCache implements CacheInterface
     {
         $deadline = $this->expires[$key] ?? null;
 
-        return $deadline !== null && $deadline <= time();
+        return $deadline !== null && $deadline <= ($this->now)();
     }
 
     private function forgetIfLapsed(string $key): void
@@ -168,17 +181,17 @@ final class ArrayCache implements CacheInterface
      * A TTL of 0 or less is NOT "no expiry" — `null` is, which is exactly why 0 cannot be
      * both. `InMemoryCache` expires it and so does this.
      */
-    private static function deadline(null|int|DateInterval $ttl): ?int
+    private function deadline(null|int|DateInterval $ttl): ?int
     {
         if ($ttl === null) {
             return null;
         }
 
         if (is_int($ttl)) {
-            return $ttl > 0 ? time() + $ttl : time();
+            return $ttl > 0 ? ($this->now)() + $ttl : ($this->now)();
         }
 
-        $now = new DateTimeImmutable();
+        $now = new DateTimeImmutable('@'.($this->now)());
 
         return max($now->add($ttl)->getTimestamp(), $now->getTimestamp());
     }

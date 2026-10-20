@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Message;
 
+use Closure;
 use DateInterval;
 use DateTimeImmutable;
 use Illuminate\Filesystem\Filesystem;
@@ -32,10 +33,14 @@ final class FilesystemCache implements CacheInterface
 
     private readonly Filesystem $filesystem;
 
-    public function __construct(string $directory, ?Filesystem $filesystem = null)
+    /** @var callable(): int */
+    private $now;
+
+    public function __construct(string $directory, ?Filesystem $filesystem = null, ?callable $now = null)
     {
         $this->directory = rtrim($directory, '/');
         $this->filesystem = $filesystem ?? new Filesystem;
+        $this->now = $now !== null ? Closure::fromCallable($now) : Closure::fromCallable('time');
 
         if (! $this->filesystem->isDirectory($this->directory)) {
             $this->filesystem->makeDirectory($this->directory, 0755, true);
@@ -51,7 +56,7 @@ final class FilesystemCache implements CacheInterface
             return $default;
         }
 
-        if ($payload['expires'] !== 0 && $payload['expires'] < time()) {
+        if ($payload['expires'] !== 0 && $payload['expires'] < ($this->now)()) {
             $this->delete($key);
 
             return $default;
@@ -73,7 +78,7 @@ final class FilesystemCache implements CacheInterface
         }
 
         $seconds = self::ttlSeconds($ttl);
-        $expires = $seconds === 0 ? 0 : time() + $seconds;
+        $expires = $seconds === 0 ? 0 : ($this->now)() + $seconds;
 
         $envelope = serialize(['expires' => $expires, 'value' => $value]);
 
@@ -155,7 +160,7 @@ final class FilesystemCache implements CacheInterface
             return false;
         }
 
-        if ($payload['expires'] !== 0 && $payload['expires'] < time()) {
+        if ($payload['expires'] !== 0 && $payload['expires'] < ($this->now)()) {
             $this->delete($key);
 
             return false;
