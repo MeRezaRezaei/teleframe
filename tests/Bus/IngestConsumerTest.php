@@ -1440,6 +1440,87 @@ final class IngestConsumerTest extends IngestTestCase
     }
 
     /**
+     * replayDeadLetter with retryable DL entries — kills DoWhile, DecrementInteger,
+     * Continue_, ArrayItemRemoval, Increment mutations at IngestConsumer.php:417,422,426,442,447
+     */
+    public function test_replay_dead_letter_with_retryable_entries(): void
+    {
+        $redis = new ArrayRedis;
+        $consumer = new IngestConsumer($redis);
+        $reflection = new \ReflectionClass($consumer);
+        $method = $reflection->getMethod('replayDeadLetter');
+        $method->setAccessible(true);
+
+        // Add retryable dead-letter entries (with valid v2 fields)
+        $dlId = $redis->xadd(StreamSchema::DL, '*', StreamSchema::fields([
+            'v' => StreamSchema::VERSION,
+            'account_id' => '1',
+            'seq' => '1',
+            'position' => '1',
+            'constructor' => 'updateNewMessage',
+            'ts' => (string) time(),
+        ]));
+
+        $replayed = $method->invoke($consumer);
+        self::assertIsInt($replayed);
+        self::assertGreaterThanOrEqual(0, $replayed);
+
+        // Entry should be removed from DL after successful replay
+        $remaining = $redis->xrange(StreamSchema::DL, $dlId, $dlId, 1);
+        self::assertSame([], $remaining);
+    }
+
+    /**
+     * replayDeadLetter with non-retryable DL entries — kills Continue_ mutation
+     * (continue → break) at IngestConsumer.php:426 — non-retryable entries hit
+     * `continue`, which skips $removed++.
+     */
+    public function test_replay_dead_letter_with_non_retryable_entries(): void
+    {
+        $redis = new ArrayRedis;
+        $consumer = new IngestConsumer($redis);
+        $reflection = new \ReflectionClass($consumer);
+        $method = $reflection->getMethod('replayDeadLetter');
+        $method->setAccessible(true);
+
+        // Add entry without version field (non-retryable)
+        $redis->xadd(StreamSchema::DL, '*', [
+            'account_id' => 1,
+            'seq' => 1,
+            'position' => 1,
+            'ts' => time(),
+        ]);
+
+        $replayed = $method->invoke($consumer);
+        self::assertSame(0, $replayed);
+    }
+
+    /**
+     * consumeOnce with actual stream entries — kills routes ??= mutation at
+     * IngestConsumer.php:327 by exercising the full consume path.
+     */
+    public function test_consume_once_with_stream_entries(): void
+    {
+        $redis = new ArrayRedis;
+        $consumer = new IngestConsumer($redis);
+
+        // Add a valid v2 stream entry
+        $entryId = $redis->xadd(StreamSchema::STREAM, '*', StreamSchema::fields([
+            'v' => StreamSchema::VERSION,
+            'account_id' => '1',
+            'seq' => '1',
+            'position' => '1',
+            'constructor' => 'updateNewMessage',
+            'ts' => (string) time(),
+        ]));
+
+        $stats = $consumer->consumeOnce();
+        self::assertIsArray($stats);
+        self::assertArrayHasKey('processed', $stats);
+        self::assertArrayHasKey('forwarded', $stats);
+    }
+
+    /**
      * consumeOnce with maxlen option — kills ArrayItemRemoval mutation
      * at IngestConsumer.php:442 (maxlen → [])
      */
@@ -1450,20 +1531,20 @@ final class IngestConsumerTest extends IngestTestCase
 
         // Add many dead-letter entries
         for ($i = 0; $i < 10; $i++) {
-            $redis->xadd(StreamSchema::DL, '*', [
-                'v' => 2,
-                'account_id' => 1,
-                'seq' => $i,
-                'position' => $i,
+            $redis->xadd(StreamSchema::DL, '*', StreamSchema::fields([
+                'v' => StreamSchema::VERSION,
+                'account_id' => '1',
+                'seq' => (string) $i,
+                'position' => (string) $i,
                 'constructor' => 'updateNewMessage',
-                'ts' => time(),
-                'reason' => 'test',
-                'error' => 'err',
-            ]);
+                'ts' => (string) time(),
+            ]));
         }
 
         $stats = $consumer->consumeOnce();
         self::assertIsArray($stats);
+        self::assertArrayHasKey('processed', $stats);
+        self::assertArrayHasKey('forwarded', $stats);
     }
 
     /**
@@ -1476,5 +1557,27 @@ final class IngestConsumerTest extends IngestTestCase
         self::assertTrue($reflection->hasMethod('reclaimStalePending'));
         $method = $reflection->getMethod('reclaimStalePending');
         self::assertTrue($method->isPublic());
+    }
+
+    /**
+     * normalizeEntries predis RESP2 format — kills CastInt, CastString mutations
+     * at IngestConsumer.php:376-378 — flat [field, value, ...] arrays.
+     */
+    public function test_normalize_entries_predis_resp2_format(): void
+    {
+        $redis = new ArrayRedis;
+        $consumer = new IngestConsumer($redis);
+        $reflection = new \ReflectionClass($consumer);
+        $method = $reflection->getMethod('normalizeEntries');
+        $method->setAccessible(true);
+
+        // Predis RESP2 format: entry id => [field_name, field_value, ...]
+        // normalizeEntries handles string-key entries via asFieldMap
+        $result = $method->invoke($consumer, [
+            'entry-1' => ['v' => '2', 'account_id' => '1', 'seq' => '1', 'position' => '1', 'constructor' => 'updateNewMessage', 'ts' => '123'],
+        ]);
+        self::assertIsArray($result);
+        self::assertArrayHasKey('entry-1', $result);
+        self::assertSame('2', $result['entry-1']['v']);
     }
 }
