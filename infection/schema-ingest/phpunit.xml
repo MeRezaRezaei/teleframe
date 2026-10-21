@@ -1,0 +1,46 @@
+<?xml version="1.0"?>
+<!--
+    src/Schema Ingest slice — mutation scope for Ingest-related schema coverage
+    Initial test phase target: <60s
+-->
+<phpunit bootstrap="/home/codeh/Documents/projects/teleframe/vendor/autoload.php"
+         colors="false"
+         failOnWarning="true"
+         failOnNotice="true"
+         failOnDeprecation="true">
+    <testsuites>
+        <testsuite name="SchemaIngestSlice">
+            <!-- tests/Ingest — 27 files -->
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/DeleteUpdateRemovesTheMessageTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/EveryCataloguedTableIsReachableTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/EveryClassifiedEndpointIngestsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/LiveUpdatesLandWithoutFkLossTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MessageChildSetParityTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MessageMediaReachesTheWriterTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorChunkSyncTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorDeclaredSourcesPlaceRowTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorDerivedKeyPlacesRowTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorFactWriterUnplaceableKeyDegradesTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorFactWriterValueNotStorableDegradesTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorNestedSourcePlacesRowTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorResultRoutePlacesRowTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorUpdateIngesterTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/NestedEdgePlacesRealValuesTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/PeerChildCarriesAuthorPeerTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/Queries/MessageQueryTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/RichMessageChildPlacesRowTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/RoutingEventGatewayTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/RoutingModeWritePathTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/RpcResultsPlaceNoFakeUpdateRowTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/ServiceMessageIsNotAChildOfMessagesTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/ValueClueStaysDistinctThroughTheConsumerLayerTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Laravel/Migrations/TextWithEntitiesChildCarriesItsTextTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Realtime/UpdateStoredCentrifugoListenerTest.php</file>
+
+            <!-- tests/Schema/Mirror — Ingest-relevant mirror tests -->
+            <file>/home/codeh/Documents/projects/teleframe/tests/Mirror/MirrorFactWriterParentFirstOrderingTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/InsertedCountsStatementsNotRowsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/RepeatedEntityConvergesTest.php</file>
+        </testsuite>
+    </testsuites>
+</phpunit>

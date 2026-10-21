@@ -24,6 +24,8 @@ final class RelayServerTest extends TestCase
 {
     private const DEADLINE_S = 1.2;
 
+    private const POLL_INTERVAL_US = 1000;
+
     public function test_relay_roundtrips_a_header_with_no_dc_id_via_the_default_dc(): void
     {
         if (! function_exists('pcntl_fork')) {
@@ -210,7 +212,7 @@ final class RelayServerTest extends TestCase
 
                     return;
                 }
-                usleep(1000);
+                usleep(self::POLL_INTERVAL_US);
             }
 
             self::fail('relay did not drop the invalid-header client');
@@ -275,7 +277,7 @@ final class RelayServerTest extends TestCase
             }
             $chunk = @fread($socket, $length - strlen($buffer));
             if ($chunk === false || $chunk === '') {
-                usleep(1000);
+                usleep(self::POLL_INTERVAL_US);
 
                 continue;
             }
@@ -299,7 +301,7 @@ final class RelayServerTest extends TestCase
 
                 continue;
             }
-            usleep(1000);
+            usleep(self::POLL_INTERVAL_US);
         }
 
         return $data;
@@ -336,7 +338,7 @@ final class RelayServerTest extends TestCase
             if ($reaped === -1) {
                 return;
             }
-            usleep(5000);
+            usleep(self::POLL_INTERVAL_US * 5);
         }
 
         @posix_kill($pid, SIGKILL);

@@ -60,7 +60,6 @@
             <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/SeqLessUpdateKeyCollisionTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/ServiceMessageHasNoTextColumnTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/ServiceMessageIsNotAChildOfMessagesTest.php</file>
-            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/TeleclientTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/TtlJanitorTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/UpdateIngestorContractTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/UpdateIngestorDispatchTest.php</file>

@@ -53,7 +53,13 @@ final class StreamSocketReadTimeoutTest extends TestCase
     /** The peer's silence must EXCEED the read timeout for a timeout to happen at all. */
     private const PEER_PAUSE_S = 2.0;
 
-    public function testAReadThatTimesOutIsNotReportedAsAnEof(): void
+    /** Poll interval for waiting on child process exit. */
+    private const CHILD_WAIT_POLL_US = 20_000;
+
+    /** Microseconds per second for explicit delay calculations. */
+    private const MICROS_PER_SECOND = 1_000_000;
+
+    public function test_a_read_that_times_out_is_not_reported_as_an_eof(): void
     {
         // The peer is silent for longer than the read timeout, then answers. A timeout
         // is an idle connection, so the bytes must still be picked up.
@@ -77,7 +83,7 @@ final class StreamSocketReadTimeoutTest extends TestCase
      * arrives. Framing must still succeed — and readExact() must return the payload
      * in order, with nothing dropped and nothing duplicated by the retry.
      */
-    public function testATimeoutMidFrameDoesNotDesyncTheStream(): void
+    public function test_a_timeout_mid_frame_does_not_desync_the_stream(): void
     {
         $payload = str_repeat('MTPROTO-PAYLOAD-', 8); // 128 bytes: split across the pause
         $frame = FrameCodec::wrapPayload($payload);
@@ -102,7 +108,7 @@ final class StreamSocketReadTimeoutTest extends TestCase
      * wait for the remainder. Making read() loop-and-accumulate would silence the
      * timeout at the cost of reintroducing frame desync, which is a net loss.
      */
-    public function testReadReturnsAtMostLengthWithoutWaiting(): void
+    public function test_read_returns_at_most_length_without_waiting(): void
     {
         [$local, $peer] = $this->socketPair();
         $this->writeAll($peer, 'HEAD'); // queued before the probe starts, so no race
@@ -128,7 +134,7 @@ final class StreamSocketReadTimeoutTest extends TestCase
      * historic message. It must never be retried: a closed socket stays closed, so
      * retrying it converts the real failure into the exact hang this fix forbids.
      */
-    public function testAGenuineEofStillRaisesPromptly(): void
+    public function test_a_genuine_eof_still_raises_promptly(): void
     {
         [$local, $peer] = $this->socketPair();
         fclose($peer);
@@ -159,7 +165,7 @@ final class StreamSocketReadTimeoutTest extends TestCase
      * for ever. The retry is bounded by a wall-clock budget, and the budget is passed
      * IN so this probe costs ~2s instead of the shipped default.
      */
-    public function testTheRetryGivesUpWithinItsBudget(): void
+    public function test_the_retry_gives_up_within_its_budget(): void
     {
         [$local, $peer] = $this->socketPair(); // peer stays open and mute for ever
         stream_set_timeout($local, self::STREAM_TIMEOUT_S);
@@ -205,12 +211,12 @@ final class StreamSocketReadTimeoutTest extends TestCase
      * the three empty-read causes happened, and a timeout must NOT be filed under the
      * EOF event that the ingest ledger recorded for six cycles.
      */
-    public function testAReadTimeoutIsLoggedSeparatelyFromAnEof(): void
+    public function test_a_read_timeout_is_logged_separately_from_an_eof(): void
     {
         [$local, $peer] = $this->socketPair();
         stream_set_timeout($local, self::STREAM_TIMEOUT_S);
 
-        $logger = new ArrayLogger();
+        $logger = new ArrayLogger;
         try {
             StreamSocket::read($local, 16, $logger, 1.0);
             self::fail('a mute peer must raise once the budget is spent');
@@ -228,7 +234,7 @@ final class StreamSocketReadTimeoutTest extends TestCase
 
         // The genuine EOF keeps the historic event and message.
         fclose($peer);
-        $eofLogger = new ArrayLogger();
+        $eofLogger = new ArrayLogger;
         try {
             StreamSocket::read($local, 16, $eofLogger);
             self::fail('a closed peer must raise');
@@ -248,13 +254,13 @@ final class StreamSocketReadTimeoutTest extends TestCase
      * when the metadata says eof (a directory handle reports eof AND returns false).
      * It must be reported as a read failure, not laundered into either of the others.
      */
-    public function testAHardReadErrorIsNeitherAReadNorAnEof(): void
+    public function test_a_hard_read_error_is_neither_a_read_nor_an_eof(): void
     {
         // A directory handle is a deterministic, local, network-free fread() === false.
         $handle = @fopen(sys_get_temp_dir(), 'r');
         self::assertIsResource($handle, 'the temp dir must be openable as a stream handle');
 
-        $logger = new ArrayLogger();
+        $logger = new ArrayLogger;
         try {
             StreamSocket::read($handle, 4, $logger);
             self::fail('a hard read error must raise');
@@ -300,8 +306,8 @@ final class StreamSocketReadTimeoutTest extends TestCase
     /**
      * @param  resource  $peer
      * @param  list<string>  $chunks  written in order, each preceded by $gapSeconds
-     *                             of silence, so the FIRST write also lands after
-     *                             the probe's read timeout has already elapsed
+     *                                of silence, so the FIRST write also lands after
+     *                                the probe's read timeout has already elapsed
      */
     private function writeInChild($peer, array $chunks, float $gapSeconds): void
     {
@@ -316,7 +322,7 @@ final class StreamSocketReadTimeoutTest extends TestCase
 
         if ($pid === 0) {
             foreach ($chunks as $chunk) {
-                usleep((int) ($gapSeconds * 1000000));
+                usleep((int) ($gapSeconds * self::MICROS_PER_SECOND));
                 $this->writeAll($peer, $chunk);
             }
             self::childExit();
@@ -413,7 +419,7 @@ final class StreamSocketReadTimeoutTest extends TestCase
                 $exited = true;
                 break;
             }
-            usleep(20000);
+            usleep(self::CHILD_WAIT_POLL_US);
         }
 
         $carry .= (string) @fread($reportRead, 8192);
@@ -470,7 +476,7 @@ final class StreamSocketReadTimeoutTest extends TestCase
             try {
                 $libc = \FFI::cdef('void _exit(int status);', 'libc.so.6');
                 $libc->_exit(0);
-            } catch (\Throwable) {
+            } catch (Throwable) {
                 // FFI disabled or not a glibc host — exit normally.
             }
         }

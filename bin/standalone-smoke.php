@@ -15,9 +15,12 @@ declare(strict_types=1);
 
 require __DIR__.'/../vendor/autoload.php';
 
+use Illuminate\Container\Container;
 use Illuminate\Contracts\Events\Dispatcher as EventsDispatcher;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
+use MeRezaRezaei\Teleframe\App\Ai\AppAiBridge;
+use MeRezaRezaei\Teleframe\App\Ai\NullAppAiBridge;
 use MeRezaRezaei\Teleframe\App\AppCall;
 use MeRezaRezaei\Teleframe\App\AppCallSpec;
 use MeRezaRezaei\Teleframe\App\AppDefinition;
@@ -29,6 +32,7 @@ use MeRezaRezaei\Teleframe\App\AppRuntime;
 use MeRezaRezaei\Teleframe\App\AppSupport;
 use MeRezaRezaei\Teleframe\App\AppTransportResolver;
 use MeRezaRezaei\Teleframe\App\AppTrigger;
+use MeRezaRezaei\Teleframe\App\Scheduler\TemporalAppScheduler;
 use MeRezaRezaei\Teleframe\Backfill\BackfillWorker;
 use MeRezaRezaei\Teleframe\Backfill\CursorStoreContract;
 use MeRezaRezaei\Teleframe\Backfill\FetchQueue;
@@ -53,6 +57,7 @@ use MeRezaRezaei\Teleframe\Core\MTProto\Transport\RelayFrameDialBridge;
 use MeRezaRezaei\Teleframe\Core\MTProto\Transport\WebSocketFrameCodec;
 use MeRezaRezaei\Teleframe\Core\MTProto\Transport\WebSocketRelayServer;
 use MeRezaRezaei\Teleframe\Daemon\AccountWorker;
+use MeRezaRezaei\Teleframe\Handler\Deduplicator;
 use MeRezaRezaei\Teleframe\Handler\HandlerMatcher;
 use MeRezaRezaei\Teleframe\Handler\HandlerRegistry;
 use MeRezaRezaei\Teleframe\Handler\InMemoryCache;
@@ -74,11 +79,15 @@ use MeRezaRezaei\Teleframe\Laravel\Services\RelayFactory;
 use MeRezaRezaei\Teleframe\Laravel\Services\RelaySessionResolver;
 use MeRezaRezaei\Teleframe\Laravel\Store\S3DurableVault;
 use MeRezaRezaei\Teleframe\Laravel\Store\S3GatewayContract;
+use MeRezaRezaei\Teleframe\Passport\AcceptFamily\AcceptFamily;
 use MeRezaRezaei\Teleframe\Passport\AuthorizationExporter;
 use MeRezaRezaei\Teleframe\Passport\AuthorizationFormService;
 use MeRezaRezaei\Teleframe\Passport\AuthorizationImporter;
 use MeRezaRezaei\Teleframe\Passport\CachePendingLoginRegistry;
+use MeRezaRezaei\Teleframe\Passport\FieldIdentityResolver;
 use MeRezaRezaei\Teleframe\Passport\ImportedAuthorization;
+use MeRezaRezaei\Teleframe\Passport\Intake\MtprotoIntake;
+use MeRezaRezaei\Teleframe\Passport\Intake\PassportIntake;
 use MeRezaRezaei\Teleframe\Passport\LoginResult;
 use MeRezaRezaei\Teleframe\Passport\MemoryBindingWriter;
 use MeRezaRezaei\Teleframe\Passport\MemoryNonceRegistry;
@@ -105,6 +114,7 @@ use MeRezaRezaei\Teleframe\Passport\PendingLoginBinding;
 use MeRezaRezaei\Teleframe\Passport\RedisAtomicCacheStore;
 use MeRezaRezaei\Teleframe\Passport\SessionFingerprint;
 use MeRezaRezaei\Teleframe\Passport\SessionIdentityResolver;
+use MeRezaRezaei\Teleframe\Passport\Srp\LiveSrp;
 use MeRezaRezaei\Teleframe\Passport\UserScopePassportWire;
 use MeRezaRezaei\Teleframe\Realtime\CentrifugoBridge;
 use MeRezaRezaei\Teleframe\Realtime\ChannelNames;
@@ -539,11 +549,11 @@ $checks = [
 
     // Public face
     'Public face constructs (container-bound ingest singletons)' => static function () use ($ingestor, $entities): bool {
-        $container = new \Illuminate\Container\Container();
-        $container->instance(\MeRezaRezaei\Teleframe\Ingest\UpdateIngestor::class, $ingestor);
-        $container->instance(\MeRezaRezaei\Teleframe\Ingest\EntityAggregator::class, $entities);
+        $container = new Container;
+        $container->instance(UpdateIngestor::class, $ingestor);
+        $container->instance(EntityAggregator::class, $entities);
 
-        return new \MeRezaRezaei\Teleframe\Teleframe($container) instanceof \MeRezaRezaei\Teleframe\Teleframe;
+        return new Teleframe($container) instanceof Teleframe;
     },
 
     // Bus
@@ -1099,10 +1109,11 @@ $checks = [
 
     // App (bot/user app framework — 2026-09-24 design §2/§3/§9): every
     // class plain-PHP constructible — no container, no facade anywhere.
-    'App\AppSupport carries the three fixed seams' => static function (): bool {
+    'App\AppSupport carries the fixed seams' => static function (): bool {
         return AppSupport::SERVICE_KEY === 'teleclient.app.service'
             && AppSupport::SCHEDULES_KEY === 'teleclient.app.schedules'
-            && AppSupport::TRANSPORT_KEY === 'teleclient.app.transport';
+            && AppSupport::TRANSPORT_KEY === 'teleclient.app.transport'
+            && AppSupport::SCHEDULER_KEY === 'teleclient.app.scheduler';
     },
     'App\AppMode is a backed enum bot|user' => static function (): bool {
         return AppMode::Bot instanceof BackedEnum
@@ -1231,6 +1242,42 @@ $checks = [
             && $invoked === [AppMode::User]
             && $status === [$callId => 'skipped (null schedule driver)'];
     },
+    'App\\Scheduler\\TemporalAppScheduler adapts app calls through the schedule seam' => static function (): bool {
+        $app = AppDefinition::define('echo-bot', AppMode::Bot, calls: [
+            AppCall::every('status-ping', 3600, 'messages.sendMessage', ['peer' => '@ops']),
+        ]);
+        $scheduler = new TemporalAppScheduler(
+            new NullSchedulePublisher,
+            $app,
+        );
+        $status = $scheduler->install();
+
+        return $scheduler instanceof TemporalAppScheduler
+            && isset($status[(new AppCallSpec)->callId($app, $app->calls()[0])])
+            && $status[(new AppCallSpec)->callId($app, $app->calls()[0])] === 'skipped (null schedule driver)';
+    },
+    'App\\Ai\\AppAiBridge interface + no-op exist' => static function (): bool {
+        $bridge = new NullAppAiBridge;
+
+        return interface_exists(AppAiBridge::class)
+            && $bridge instanceof AppAiBridge
+            && $bridge->decide('x') === null
+            && $bridge->generate('hi') === null;
+    },
+    'App\\AppFarm manages multiple runtimes per definition + reseats' => static function (): bool {
+        $registry = new AppRegistry;
+        $app = AppDefinition::define('echo-bot', AppMode::Bot);
+        $registry->define($app);
+        $farm = $registry->farm();
+        $r1 = $farm->for('echo-bot');
+        $r2 = $farm->for('echo-bot', 7);
+        $changed = $farm->reseat();
+
+        return $r1 instanceof AppRuntime
+            && $r2 instanceof AppRuntime
+            && $r1 !== $r2
+            && is_array($changed);
+    },
 
     // Passport (2026-09-24 design wave 1): every class plain-PHP
     // constructible — no container, no facade anywhere.
@@ -1297,6 +1344,16 @@ $checks = [
     },
     'Passport\PassportLoginException is a RuntimeException' => static fn (): bool => new PassportLoginException('x') instanceof RuntimeException,
     'Passport\PassportConfig is inert by default (enabled=false)' => static fn (): bool => (new PassportConfig([]))->enabled() === false,
+    'Passport\AcceptFamily is gated off by default' => static fn (): bool => (new AcceptFamily)->enabled() === false,
+    'Passport\FieldIdentityResolver constructs plain-PHP' => static fn (): bool => (new FieldIdentityResolver) instanceof FieldIdentityResolver,
+    'Passport\Intake\MtprotoIntake extracts credentials and routes' => static function (): bool {
+        $intake = new MtprotoIntake;
+
+        return $intake instanceof PassportIntake
+            && $intake->carriesCredentials(['message' => ['passport_data' => ['credentials' => ['data' => 'd', 'hash' => 'h', 'secret' => 's']]]]) === true
+            && $intake->extract(['message' => ['passport_data' => ['credentials' => ['data' => 'd', 'hash' => 'h', 'secret' => 's']]]]) !== null;
+    },
+    'Passport\Srp\LiveSrp is the 2FA contract' => static fn (): bool => (new LiveSrp) instanceof PasswordConfirmerContract,
     'Passport\MemoryNonceRegistry issues a 32-hex nonce and consumes it once' => static function (): bool {
         $nonces = new MemoryNonceRegistry(900);
         $nonce = $nonces->issue(7);
@@ -1665,6 +1722,13 @@ $checks = [
 
         return Update::fromBus(['_' => 'x'], 1) instanceof Update
             && $dispatcher instanceof UpdateDispatcher;
+    },
+    'Handler deduplicator constructs plain-PHP' => static function (): bool {
+        $cache = new InMemoryCache;
+        $dedup = new Deduplicator($cache, 60, Deduplicator::SCOPE_ACCOUNT);
+
+        return $dedup instanceof Deduplicator
+            && $dedup->key(Update::fromBus(['_' => 'x'], 1)) !== '';
     },
     'Handler registry singleton shares ONE table per process' => static function (): bool {
         HandlerRegistry::reset();

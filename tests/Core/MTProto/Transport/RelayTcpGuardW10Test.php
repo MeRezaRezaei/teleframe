@@ -25,6 +25,8 @@ final class RelayTcpGuardW10Test extends TestCase
 {
     private const DEADLINE_S = 1.2;
 
+    private const POLL_INTERVAL_US = 1000;
+
     // vendor/ is a symlink to the main tree, so vendor/autoload.php resolves
     // RelayServer/Obfuscated2Cipher to the main tree's unfixed src/. Pin this
     // tree's sources before any test body autoloads the classes.
@@ -129,7 +131,7 @@ final class RelayTcpGuardW10Test extends TestCase
 
                     return;
                 }
-                usleep(1000);
+                usleep(self::POLL_INTERVAL_US);
             }
 
             self::fail('relay did not drop the token-less client');
@@ -235,7 +237,7 @@ final class RelayTcpGuardW10Test extends TestCase
             }
             $chunk = @fread($socket, $length - strlen($buffer));
             if ($chunk === false || $chunk === '') {
-                usleep(1000);
+                usleep(self::POLL_INTERVAL_US);
 
                 continue;
             }
@@ -259,7 +261,7 @@ final class RelayTcpGuardW10Test extends TestCase
 
                 continue;
             }
-            usleep(1000);
+            usleep(self::POLL_INTERVAL_US);
         }
 
         return $data;
@@ -296,7 +298,7 @@ final class RelayTcpGuardW10Test extends TestCase
             if ($reaped === -1) {
                 return;
             }
-            usleep(5000);
+            usleep(self::POLL_INTERVAL_US * 5);
         }
 
         @posix_kill($pid, SIGKILL);

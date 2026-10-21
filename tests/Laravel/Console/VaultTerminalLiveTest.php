@@ -46,6 +46,12 @@ final class VaultTerminalLiveTest extends TestCase
 {
     private const DEADLINE_S = 5.0;
 
+    private const SOCKET_POLL_US = 1000;
+
+    private const CHILD_WAIT_POLL_US = 5000;
+
+    private const SERVER_STARTUP_POLL_US = 20_000;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -187,7 +193,7 @@ final class VaultTerminalLiveTest extends TestCase
             if (is_resource($socket)) {
                 return $socket;
             }
-            usleep(20000);
+            usleep(self::SERVER_STARTUP_POLL_US);
         }
 
         return null;
@@ -232,7 +238,7 @@ final class VaultTerminalLiveTest extends TestCase
             }
             $chunk = @fread($socket, 8192);
             if ($chunk === false || $chunk === '') {
-                usleep(1000);
+                usleep(self::SOCKET_POLL_US);
 
                 continue;
             }
@@ -284,7 +290,7 @@ final class VaultTerminalLiveTest extends TestCase
                 if (microtime(true) >= $deadline) {
                     throw new RuntimeException('VaultTerminalLiveTest: WS frame timed out');
                 }
-                usleep(1000);
+                usleep(self::SOCKET_POLL_US);
 
                 continue;
             }
@@ -374,7 +380,7 @@ final class VaultTerminalLiveTest extends TestCase
 
                 continue;
             }
-            usleep(1000);
+            usleep(self::SOCKET_POLL_US);
         }
 
         return $data;
@@ -394,7 +400,7 @@ final class VaultTerminalLiveTest extends TestCase
             if ($reaped === -1) {
                 return;
             }
-            usleep(5000);
+            usleep(self::CHILD_WAIT_POLL_US);
         }
 
         @posix_kill($pid, SIGKILL);

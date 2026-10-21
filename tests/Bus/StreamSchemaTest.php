@@ -265,6 +265,95 @@ final class StreamSchemaTest extends TestCase
     }
 
     /**
+     * String concatenation in keyLabel must be exact — Concat/ConcatOperandRemoval
+     * mutators would change the format if not caught by these assertions.
+     */
+    public function test_key_label_concatenation_format_is_exact(): void
+    {
+        // Test the exact format with various values
+        self::assertSame(
+            'account_id=0 seq=0 position=0',
+            StreamSchema::keyLabel(['account_id' => 0, 'seq' => 0, 'position' => 0]),
+        );
+        self::assertSame(
+            'account_id=-1 seq=-1 position=-1',
+            StreamSchema::keyLabel(['account_id' => -1, 'seq' => -1, 'position' => -1]),
+        );
+        self::assertSame(
+            'account_id=999 seq=888 position=777',
+            StreamSchema::keyLabel(['account_id' => 999, 'seq' => 888, 'position' => 777]),
+        );
+
+        // Test with missing keys (uses NO_ROW_SEQ/NO_ROW_POSITION = -1 as defaults)
+        self::assertSame(
+            'account_id=5 seq=-1 position=-1',
+            StreamSchema::keyLabel(['account_id' => 5]),
+        );
+        self::assertSame(
+            'account_id=0 seq=-1 position=-1',
+            StreamSchema::keyLabel([]),
+        );
+    }
+
+    /**
+     * Type casting in canonicalise must be exact — CastInt/CastString mutators
+     * would change the behavior if not caught by these assertions.
+     */
+    public function test_canonicalise_type_casting_is_exact(): void
+    {
+        // Test that numeric strings are cast to integers
+        $entry = [
+            'v' => '2', // string input
+            'account_id' => '42', // string input
+            'seq' => '7', // string input
+            'position' => '3', // string input
+            'constructor' => 'updateNewMessage',
+            'ts' => '123', // string input
+        ];
+
+        $canonical = StreamSchema::fromFields($entry);
+
+        self::assertSame(2, $canonical['v']);
+        self::assertIsInt($canonical['v']);
+        self::assertSame(42, $canonical['account_id']);
+        self::assertIsInt($canonical['account_id']);
+        self::assertSame(7, $canonical['seq']);
+        self::assertIsInt($canonical['seq']);
+        self::assertSame(3, $canonical['position']);
+        self::assertIsInt($canonical['position']);
+        self::assertSame('updateNewMessage', $canonical['constructor']);
+        self::assertIsString($canonical['constructor']);
+        self::assertSame(123, $canonical['ts']);
+        self::assertIsInt($canonical['ts']);
+    }
+
+    /**
+     * versionOf must correctly handle various input types for the version field.
+     * CastInt/CastString mutators would break this if not caught by these assertions.
+     */
+    public function test_version_of_handles_various_types(): void
+    {
+        self::assertSame(StreamSchema::VERSION_PAYLOAD, StreamSchema::versionOf([]));
+        self::assertSame(StreamSchema::VERSION_PAYLOAD, StreamSchema::versionOf(['v' => null]));
+        self::assertSame(StreamSchema::VERSION_PAYLOAD, StreamSchema::versionOf(['v' => '']));
+        self::assertSame(StreamSchema::VERSION_PAYLOAD, StreamSchema::versionOf(['v' => 'not-a-number']));
+        self::assertSame(StreamSchema::VERSION_PAYLOAD, StreamSchema::versionOf(['v' => '1.5']));
+
+        self::assertSame(StreamSchema::VERSION, StreamSchema::versionOf(['v' => '2']));
+        self::assertSame(StreamSchema::VERSION, StreamSchema::versionOf(['v' => 2]));
+        self::assertSame(StreamSchema::VERSION, StreamSchema::versionOf(['v' => '2.0']));
+
+        // Edge case: '0' is numeric but (int)'0' === 0, which is not VERSION(2) nor VERSION_PAYLOAD(1)
+        // The method returns the raw integer value for any numeric input
+        self::assertSame(0, StreamSchema::versionOf(['v' => '0']));
+        self::assertSame(0, StreamSchema::versionOf(['v' => 0]));
+
+        // Negative numbers are numeric but not VERSION
+        self::assertSame(-1, StreamSchema::versionOf(['v' => '-1']));
+        self::assertSame(-1, StreamSchema::versionOf(['v' => -1]));
+    }
+
+    /**
      * A malformed entry error must NEVER carry the entry.
      *
      * A bus entry IS the user's message (text, entities, media metadata), and
@@ -315,5 +404,144 @@ final class StreamSchemaTest extends TestCase
             self::assertStringContainsString('string', $e->getMessage());
             self::assertStringContainsString('10 bytes', $e->getMessage()); // the raw payload '"a-string"' is 10 bytes
         }
+    }
+
+    /**
+     * Additional string concatenation tests for fields() — Concat/ConcatOperandRemoval
+     * mutators would change the string building if not caught.
+     */
+    public function test_fields_string_concatenation_is_exact(): void
+    {
+        $entry = [
+            'v' => 2,
+            'account_id' => 12345,
+            'seq' => 67890,
+            'position' => 54321,
+            'constructor' => 'updateNewMessage',
+            'ts' => 1758000000,
+        ];
+
+        $fields = StreamSchema::fields($entry);
+
+        // Every field must be a string — explicit concatenation in canonicalise
+        self::assertSame('2', $fields['v']);
+        self::assertSame('12345', $fields['account_id']);
+        self::assertSame('67890', $fields['seq']);
+        self::assertSame('54321', $fields['position']);
+        self::assertSame('updateNewMessage', $fields['constructor']);
+        self::assertSame('1758000000', $fields['ts']);
+
+        // Test with zero values (edge case for string conversion)
+        // Note: v must be 2 (VERSION) for a valid v2 entry, canonicalise enforces this
+        $zeroEntry = [
+            'v' => 2, // canonicalise enforces VERSION=2 for v2 entries
+            'account_id' => 0,
+            'seq' => 0,
+            'position' => 0,
+            'constructor' => 'test',
+            'ts' => 0,
+        ];
+        $zeroFields = StreamSchema::fields($zeroEntry);
+        self::assertSame('2', $zeroFields['v']); // v is always 2 for valid v2 entries
+        self::assertSame('0', $zeroFields['account_id']);
+        self::assertSame('0', $zeroFields['seq']);
+        self::assertSame('0', $zeroFields['position']);
+        self::assertSame('test', $zeroFields['constructor']);
+        self::assertSame('0', $zeroFields['ts']);
+    }
+
+    /**
+     * encode() round-trip with exact string concatenation — Concat/ConcatOperandRemoval
+     * mutators would break the JSON output format if not caught.
+     */
+    public function test_encode_concatenation_format_is_exact(): void
+    {
+        $entry = [
+            'v' => 2,
+            'account_id' => 42,
+            'seq' => 7,
+            'position' => 3,
+            'constructor' => 'updateNewMessage',
+            'ts' => 123,
+        ];
+
+        $encoded = StreamSchema::encode($entry);
+        $expected = '{"v":2,"account_id":42,"seq":7,"position":3,"constructor":"updateNewMessage","ts":123}';
+        self::assertSame($expected, $encoded);
+
+        // Test with special characters in constructor (escaped in JSON)
+        $specialEntry = [
+            'v' => 2,
+            'account_id' => 1,
+            'seq' => 1,
+            'position' => 1,
+            'constructor' => 'con/structor"with\'special\\chars',
+            'ts' => 456,
+        ];
+        $specialEncoded = StreamSchema::encode($specialEntry);
+        // Verify it's valid JSON and contains the escaped constructor
+        $decoded = json_decode($specialEncoded, true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame($specialEntry['constructor'], $decoded['constructor']);
+    }
+
+    /**
+     * Boolean logic in versionOf — LogicalAnd/LogicalOr mutators
+     * would change the validation logic if not caught.
+     */
+    public function test_version_of_boolean_logic_is_exact(): void
+    {
+        // versionOf uses: ($raw === null || ! is_numeric($raw)) — this is OR logic
+        // Test each condition independently
+
+        // Case 1: $raw === null → true (returns VERSION_PAYLOAD)
+        self::assertSame(StreamSchema::VERSION_PAYLOAD, StreamSchema::versionOf(['v' => null]));
+
+        // Case 2: $raw is not numeric → true (returns VERSION_PAYLOAD)
+        self::assertSame(StreamSchema::VERSION_PAYLOAD, StreamSchema::versionOf(['v' => 'abc']));
+        self::assertSame(StreamSchema::VERSION_PAYLOAD, StreamSchema::versionOf(['v' => '']));
+
+        // Case 3: $raw is numeric but not VERSION → false AND false → returns raw int
+        // This exercises the AND branch: is_numeric=true AND value!=VERSION
+        self::assertSame(0, StreamSchema::versionOf(['v' => '0']));
+        self::assertSame(-1, StreamSchema::versionOf(['v' => '-1']));
+        self::assertSame(99, StreamSchema::versionOf(['v' => '99']));
+
+        // Case 4: $raw === VERSION → false (first condition) OR false (second) → returns VERSION
+        self::assertSame(StreamSchema::VERSION, StreamSchema::versionOf(['v' => '2']));
+        self::assertSame(StreamSchema::VERSION, StreamSchema::versionOf(['v' => 2]));
+
+        // Case 5: absent key → null → true (returns VERSION_PAYLOAD)
+        self::assertSame(StreamSchema::VERSION_PAYLOAD, StreamSchema::versionOf([]));
+    }
+
+    /**
+     * Method call verification for fromFields -> canonicalise chain — MethodCallRemoval
+     * mutators would remove the method call if not caught.
+     */
+    public function test_from_fields_calls_canonicalise_through_version_of(): void
+    {
+        // fromFields calls canonicalise which calls versionOf internally
+        // Test that the chain works correctly by using a valid v2 entry
+        $fields = [
+            'v' => '2',
+            'account_id' => '42',
+            'seq' => '7',
+            'position' => '3',
+            'constructor' => 'updateNewMessage',
+            'ts' => '123',
+        ];
+
+        $result = StreamSchema::fromFields($fields);
+
+        // If canonicalise was removed, this would fail or return wrong shape
+        self::assertSame(2, $result['v']);
+        self::assertSame(42, $result['account_id']);
+        self::assertSame(7, $result['seq']);
+        self::assertSame(3, $result['position']);
+        self::assertSame('updateNewMessage', $result['constructor']);
+        self::assertSame(123, $result['ts']);
+
+        // If versionOf was removed, v2 entry would be rejected
+        self::assertSame(2, $result['v']);
     }
 }

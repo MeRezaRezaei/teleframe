@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Handler;
 
+use Illuminate\Database\Eloquent\Model;
 use MeRezaRezaei\Teleframe\Handler\Middleware\EchoEliminator;
 use MeRezaRezaei\Teleframe\Handler\Middleware\ReplayDedup;
 use Psr\Container\ContainerInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
-use Illuminate\Database\Eloquent\Model;
 use Psr\SimpleCache\CacheInterface;
 use Throwable;
 
@@ -80,6 +80,11 @@ final class UpdateDispatcher
     /** @var array<string, true> per-run forward registry: identity => forwarded */
     private array $forwarded = [];
 
+    private Deduplicator $deduplicator;
+
+    /** Count of updates dropped by the cross-session deduplicator. */
+    private int $seenDeduplications = 0;
+
     /**
      * @param  list<callable>  $middleware  extra middleware layered AFTER the
      *                                      echo eliminator and replay dedup (which stay first)
@@ -102,19 +107,61 @@ final class UpdateDispatcher
         ?LoggerInterface $logger = null,
         ?callable $deadLetter = null,
         ?CacheInterface $dedupCache = null,
+        ?Deduplicator $deduplicator = null,
+        ?Deduplicator $dedup = null,
+        string $dedupScope = 'account',
+        string $deduplicationScope = 'account',
+        string $scope = 'account',
+        ?int $deduplicationTtl = null,
     ) {
         $this->logger = $logger ?? new NullLogger;
         $this->deadLetter = $deadLetter === null ? null : $deadLetter(...);
         $eliminator = new EchoEliminator($sends, new HandlerMatcher($registry));
-        $dedup = new ReplayDedup($dedupCache ?? new InMemoryCache(), $dedupTtl, function (): void {
+        $replayDedup = new ReplayDedup($dedupCache ?? new InMemoryCache, $dedupTtl, function (): void {
             $this->seenReplays++;
         });
-        $this->middleware = [$eliminator, $dedup, ...$middleware];
+        $this->middleware = [$eliminator, $replayDedup, ...$middleware];
+
+        $scopeAlias = $scope;
+        $scope = $dedupScope;
+        if ($dedupScope === 'account' && $deduplicationScope !== 'account') {
+            $scope = $deduplicationScope;
+        }
+        if ($scope === '') {
+            $scope = 'account';
+        }
+        if ($scopeAlias !== 'account' && $scopeAlias !== '') {
+            $scope = $scopeAlias;
+        }
+        $resolvedDedup = $deduplicator ?? $dedup;
+        $resolvedTtl = $dedupTtl;
+        if ($deduplicationTtl !== null && $deduplicationTtl > 0) {
+            $resolvedTtl = $deduplicationTtl;
+        }
+        if ($resolvedDedup === null) {
+            $resolvedDedup = new Deduplicator($dedupCache ?? new InMemoryCache(), $resolvedTtl, $scope);
+        }
+        $this->deduplicator = $resolvedDedup;
     }
 
     public function seenReplays(): int
     {
         return $this->seenReplays;
+    }
+
+    public function seenDeduplications(): int
+    {
+        return $this->seenDeduplications;
+    }
+
+    public function getDeduplicator(): Deduplicator
+    {
+        return $this->deduplicator;
+    }
+
+    public function setDeduplicator(Deduplicator $deduplicator): void
+    {
+        $this->deduplicator = $deduplicator;
     }
 
     /**
@@ -134,6 +181,12 @@ final class UpdateDispatcher
         $arg = $match->arg();
 
         $terminal = function (Update $frame) use ($handler, $arg): mixed {
+            if ($this->deduplicator->isDuplicate($frame)) {
+                $this->seenDeduplications++;
+
+                return null;
+            }
+
             $key = $this->forwardKey($frame);
             if ($key !== null && isset($this->forwarded[$key])) {
                 return null; // already forwarded once this processing run

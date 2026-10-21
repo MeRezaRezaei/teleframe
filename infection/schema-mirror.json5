@@ -1,0 +1,28 @@
+{
+    "$schema": "vendor/infection/infection/resources/schema.json",
+
+    "source": {
+        "directories": [
+            "/home/codeh/Documents/projects/teleframe/src/Schema"
+        ]
+    },
+
+    "timeout": 120,
+
+    "timeoutsAsEscaped": true,
+
+    "logs": {
+        "text": "schema-mirror-infection.log",
+        "summary": "schema-mirror-infection-summary.json",
+        "json": "schema-mirror-infection.json",
+        "perMutator": "schema-mirror-infection-per-mutator.md"
+    },
+
+    "phpUnit": {
+        "configDir": "schema-mirror"
+    },
+
+    "mutators": {
+        "@default": true
+    }
+}

@@ -56,6 +56,12 @@ final class ClientReadTimeoutEvictionTest extends TestCase
     /** Hard deadline for the forked bound probe. Overrun ⇒ SIGKILL and a failure, never a block. */
     private const DEADLINE_S = 15.0;
 
+    /** Poll interval for child process wedge simulation. */
+    private const WEDGE_POLL_US = 10_000;
+
+    /** Poll interval for waiting on child process exit. */
+    private const CHILD_WAIT_POLL_US = 20_000;
+
     /**
      * A read timeout, raised by the REAL transport on a REAL (mute) socket pair.
      *
@@ -297,7 +303,7 @@ final class ClientReadTimeoutEvictionTest extends TestCase
         try {
             $this->inBoundedChild(static function (): array {
                 while (true) {
-                    usleep(10000); // a wedge: never returns, never raises
+                    usleep(self::WEDGE_POLL_US); // a wedge: never returns, never raises
                 }
             }, 1.0);
         } catch (AssertionFailedError $e) {
@@ -556,7 +562,7 @@ final class ClientReadTimeoutEvictionTest extends TestCase
                 $exited = true;
                 break;
             }
-            usleep(20000);
+            usleep(self::CHILD_WAIT_POLL_US);
         }
 
         $decoded = json_decode((string) @fread($reportRead, 8192), true);

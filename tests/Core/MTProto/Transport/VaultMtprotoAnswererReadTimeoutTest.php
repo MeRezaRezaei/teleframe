@@ -102,6 +102,9 @@ final class VaultMtprotoAnswererReadTimeoutTest extends TestCase
     /** How long the parent waits for the answerer's resPQ reply. */
     private const REPLY_DEADLINE_S = 10.0;
 
+    /** Microseconds per second for explicit delay calculations. */
+    private const MICROS_PER_SECOND = 1_000_000;
+
     /** @var array{0: string, 1: string}|null [private PKCS1, public PKCS1] */
     private static ?array $pair = null;
 
@@ -261,7 +264,7 @@ final class VaultMtprotoAnswererReadTimeoutTest extends TestCase
             self::markTestSkipped('pcntl_fork required to bound the answerer with a real deadline');
         }
 
-        [$private, ] = self::pair();
+        [$private] = self::pair();
         [$server, $peer] = $this->socketPair();
 
         $answerer = new VaultMtprotoAnswerer(
@@ -293,7 +296,7 @@ final class VaultMtprotoAnswererReadTimeoutTest extends TestCase
             // The peer redeems its ticket, then says NOTHING for longer than one
             // shipped read window — this silence is what the answerer must ride
             // out instead of dying on.
-            usleep((int) (self::PEER_SILENCE_S * 1000000));
+            usleep((int) (self::PEER_SILENCE_S * self::MICROS_PER_SECOND));
 
             $this->writeAll($peer, $this->clientDhFrame('req_pq_multi', ['nonce' => random_bytes(16)]));
 
@@ -465,7 +468,7 @@ final class VaultMtprotoAnswererReadTimeoutTest extends TestCase
      * cannot reach the ambiguous shape at all, so it neither needed the fix nor
      * re-implemented it.
      */
-    public function test_the_read_path_never_goes_through_StreamSocketRead(): void
+    public function test_the_read_path_never_goes_through_stream_socket_read(): void
     {
         $answerer = (string) file_get_contents(
             dirname(__DIR__, 4).'/src/Core/MTProto/Transport/VaultMtprotoAnswerer.php'

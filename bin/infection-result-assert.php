@@ -176,34 +176,35 @@ if ($scope === '') {
 } elseif (! is_file($baselinePath)) {
     $failures[] = "no baseline at {$baselinePath} for scope \"{$scope}\" — the kill-count floor is not enforced";
 } else {
-    $baseline = json_decode((string) file_get_contents($baselinePath), true);
+    $baselines = json_decode((string) file_get_contents($baselinePath), true);
 
-    if (! is_array($baseline) || ! isset($baseline['killed'], $baseline['total'], $baseline['scope'])) {
-        $failures[] = "baseline at {$baselinePath} is malformed — it needs scope, total and killed";
-    } elseif ((string) $baseline['scope'] !== $scope) {
-        $failures[] = sprintf(
-            'baseline is for scope "%s" but this run is "%s" — counts are not comparable across scopes, so a baseline may only be checked against its own',
-            (string) $baseline['scope'],
-            $scope,
-        );
-    } elseif ((int) $baseline['total'] === $total) {
-        $baselineKilled = (int) $baseline['killed'];
-        if ($baselineKilled > 0) {
-            $floor = (int) floor($baselineKilled * $minKillShare);
-            if ($killed < $floor) {
-                $failures[] = sprintf(
-                    'KILLED %d against a baseline of %d on the SAME %d-mutant scope — under the %.0f%% floor of %d. A drop like that is the signature of a run whose subprocesses died (see bin/infection-preflight.php), not of weaker tests. Measured here: 299 / 234 / 231 on unchanged code.',
-                    $killed,
-                    $baselineKilled,
-                    $total,
-                    $minKillShare * 100,
-                    $floor,
-                );
+    if (! is_array($baselines) || ! isset($baselines['scopes'])) {
+        $failures[] = "baseline at {$baselinePath} is malformed — it needs a 'scopes' object";
+    } elseif (! isset($baselines['scopes'][$scope])) {
+        $failures[] = "no baseline for scope \"{$scope}\" in {$baselinePath} — the kill-count floor is not enforced";
+    } else {
+        $baseline = $baselines['scopes'][$scope];
+        if (! isset($baseline['killed'], $baseline['total'])) {
+            $failures[] = "baseline for scope \"{$scope}\" is malformed — it needs total and killed";
+        } elseif ((int) $baseline['total'] === $total) {
+            $baselineKilled = (int) $baseline['killed'];
+            if ($baselineKilled > 0) {
+                $floor = (int) floor($baselineKilled * $minKillShare);
+                if ($killed < $floor) {
+                    $failures[] = sprintf(
+                        'KILLED %d against a baseline of %d on the SAME %d-mutant scope — under the %.0f%% floor of %d. A drop like that is the signature of a run whose subprocesses died (see bin/infection-preflight.php), not of weaker tests. Measured here: 299 / 234 / 231 on unchanged code.',
+                        $killed,
+                        $baselineKilled,
+                        $total,
+                        $minKillShare * 100,
+                        $floor,
+                    );
+                }
             }
         }
+        // A different Total means the scope itself changed. That is a deliberate decision,
+        // recorded by regenerating the baseline — not something to fail on here.
     }
-    // A different Total means the scope itself changed. That is a deliberate decision,
-    // recorded by regenerating the baseline — not something to fail on here.
 }
 
 $measured = $total - $skipped;

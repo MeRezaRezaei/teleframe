@@ -16,6 +16,8 @@ gitignored).
 | `0001-getdc-host-override.patch` | Live-endpoint override for the DC selection + connection-address path. When the endpoint flag is set, every DC resolves to the relay endpoint for the chosen transports; when it is unset the stock `zws{N}.web.telegram.org` / `apiws` / `apiw1` behavior is unchanged. |
 | `0002-relay-server-key.patch` | Lets the browser client accept the package's relay RSA server key during MTProto master-key auth. When the key flag is set (`TELEGRAM_WEB_RELAY_SERVER_KEY` runtime global, or the build-time bake), the relay key `{fingerprint, n, e}` is merged into GramJS's `SERVER_KEYS` map so `resPQ.serverPublicKeyFingerprints` lookup succeeds; when it is unset the stock Telegram server keys are unchanged. |
 | `0003-relay-config-channel.patch` | Carries the relay config from the MAIN thread into the GramJS worker. `collectRelayConfig()` in `src/api/gramjs/worker/connector.ts` reads the `window` globals (`TELEGRAM_WEB_LIVE_ENDPOINT`, `TELEGRAM_WEB_RELAY_SERVER_KEY`) and the `import.meta.env.VITE_*` values on the main thread and passes them as `args[2]` of the `initApi` worker message; `worker.ts` seeds them into its own `globalThis` before any client is constructed; `src/lib/gramjs/crypto/RSA.ts`'s `RelayAwareServerKeys` lazily registers the relay key on first `get()` at auth time. `import.meta.env` never reaches the worker, so this channel is the delivery path. (The old "json transport" idea never shipped — see the feasibility design section below.) |
+| `0004-relay-ticket-seam.patch` | Mints a one-shot relay ticket per WS dial via `obtainRelayTicket()` and appends `?ticket=` to the relay URL in `PromisedWebSockets.getWebSocketLink()` (W-02 one-shot ticket gate). |
+| `0005-skip-qr-phone-gate-in-endpoint-mode.patch` | In endpoint (relay) mode, `TelegramClient.start()` returns before the stock phone/QR auth flow: the relay already granted the vault account at the WS upgrade and answers `auth.*` locally, so the browser takes authorization from the relay's answers instead of parking on the `Auth` screen. |
 
 ### 0001 — live-endpoint override (5 source files, minimal)
 
@@ -182,7 +184,7 @@ git -C tgweb apply --check ../tgweb-patches/0001-getdc-host-override.patch
 `bin/build-tgweb.sh` runs the same checks (`git apply --check`) before applying
 each patch and fails loudly on a mismatch.
 
-Apply order matters: 0001 → 0002 → 0003, on a clean tgweb tree (HEAD
+Apply order matters: 0001 → 0002 → 0003 → 0004 → 0005, on a clean tgweb tree (HEAD
 `9cb10b2`). `bin/build-tgweb.sh` applies them in that (lexically sorted) order
 and `git apply --check`es each one before applying, failing loudly on a
 mismatch.

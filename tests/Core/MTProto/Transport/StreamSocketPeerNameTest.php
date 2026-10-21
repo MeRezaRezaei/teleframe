@@ -28,6 +28,10 @@ final class StreamSocketPeerNameTest extends TestCase
 {
     public const INSECURE_TLS_KEY = 'TF_INSECURE_TLS';
 
+    private const PROCESS_STARTUP_POLL_US = 20_000;
+
+    private const PROCESS_OUTPUT_POLL_US = 50_000;
+
     /** @var list<array{proc: resource, pipes: array<int, resource>}> */
     private array $children = [];
 
@@ -631,7 +635,7 @@ final class StreamSocketPeerNameTest extends TestCase
                 self::fail(basename($cmd[1])." did not report ready (stderr: {$err})");
             }
             if ($line === '') {
-                usleep(20_000);
+                usleep(self::PROCESS_STARTUP_POLL_US);
             }
         }
 
@@ -659,7 +663,7 @@ final class StreamSocketPeerNameTest extends TestCase
             if (substr_count($out, 'P_EXIT') >= 1 || substr_count($out, '_DONE') + substr_count($out, '_ECHO') >= $cases) {
                 break;
             }
-            usleep(50_000);
+            usleep(self::PROCESS_OUTPUT_POLL_US);
         }
         stream_set_blocking($pipe, true);
         $out .= (string) stream_get_contents($pipe);

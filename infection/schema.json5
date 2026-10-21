@@ -1,0 +1,28 @@
+{
+    "$schema": "vendor/infection/infection/resources/schema.json",
+
+    "source": {
+        "directories": [
+            "/home/codeh/Documents/projects/teleframe/src/Schema"
+        ]
+    },
+
+    "timeout": 300,
+
+    "timeoutsAsEscaped": true,
+
+    "logs": {
+        "text": "schema-infection.log",
+        "summary": "schema-infection-summary.json",
+        "json": "schema-infection.json",
+        "perMutator": "schema-infection-per-mutator.md"
+    },
+
+    "phpUnit": {
+        "configDir": "schema"
+    },
+
+    "mutators": {
+        "@default": true
+    }
+}

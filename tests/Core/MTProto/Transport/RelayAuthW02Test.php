@@ -33,6 +33,8 @@ final class RelayAuthW02Test extends TestCase
 {
     private const DEADLINE_S = 3.0;
 
+    private const POLL_INTERVAL_US = 1000;
+
     // vendor/ is a symlink to the main tree, so vendor/autoload.php resolves
     // WebSocketRelayServer to the main tree's unfixed src/. Pin this tree's
     // sources before any test body autoloads the class.
@@ -300,7 +302,7 @@ final class RelayAuthW02Test extends TestCase
             }
             $chunk = @fread($socket, 8192);
             if ($chunk === false || $chunk === '') {
-                usleep(1000);
+                usleep(self::POLL_INTERVAL_US);
 
                 continue;
             }
@@ -319,7 +321,7 @@ final class RelayAuthW02Test extends TestCase
 
                 return $contents === false ? null : $contents;
             }
-            usleep(1000);
+            usleep(self::POLL_INTERVAL_US);
         }
 
         return null;
@@ -368,7 +370,7 @@ final class RelayAuthW02Test extends TestCase
             if ($reaped === -1) {
                 return;
             }
-            usleep(5000);
+            usleep(self::POLL_INTERVAL_US * 5);
         }
 
         @posix_kill($pid, SIGKILL);

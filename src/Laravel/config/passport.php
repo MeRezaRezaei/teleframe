@@ -107,6 +107,14 @@ return [
     'require_password_confirmation' => (bool) env('TELEFRAME_PASSPORT_REQUIRE_PASSWORD', false),
 
     /*
+    | Gated wire extension for the accept/import/password family. These methods
+    | are 229-catalog keys that the 227 wire does not encode by default; the
+    | extension surfaces them ONLY when explicitly enabled. Default OFF — the
+    | intentional 227-vs-229 gap stays intact unless a host opts in.
+    */
+    'accept_family' => (bool) env('TELEFRAME_PASSPORT_ACCEPT_FAMILY', false),
+
+    /*
     | The Telegram-side handshake the HTTP login surface hands back from
     | `GET/POST /teleframe/passport/start` (see PassportController): the
     | bot that asks, the scope it asks for, and the public key it signs

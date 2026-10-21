@@ -96,16 +96,16 @@ final class TlChannel extends TlAnchorModel
             ->where('tf_messages_service_action.boost_peer_type', 3);
     }
 
+    /** HORIZONTAL, not a foreign key: every `tf_channel_updates` row naming this `tf_channels` in `channel_id`. No FK is declared on it — see the forward side for why. */
+    public function channelIdChannelUpdates(): HasMany
+    {
+        return $this->hasMany(TfChannelUpdates::class, 'channel_id', 'id');
+    }
+
     /** Declared foreign key (1:N): `tf_channel_participants`(account_id, channel_id) -> `tf_channels`(account_id, id), ON DELETE RESTRICT. Keyed on `channel_id` = `id`; the `account_id` leg is enforced by AccountScope and the full constraint by the database. */
     public function channelParticipants(): HasMany
     {
         return $this->hasMany(TlChannelParticipant::class, 'channel_id', 'id');
-    }
-
-    /** Declared foreign key (1:N): `tf_channel_updates`(account_id, channel_id) -> `tf_channels`(account_id, id), ON DELETE CASCADE. Keyed on `channel_id` = `id`; the `account_id` leg is enforced by AccountScope and the full constraint by the database. */
-    public function channelUpdates(): HasMany
-    {
-        return $this->hasMany(TfChannelUpdates::class, 'channel_id', 'id');
     }
 
     /** Declared foreign key (1:N): `tf_channels_admin_rights`(account_id, id) -> `tf_channels`(account_id, id), ON DELETE CASCADE. Keyed on `id` = `id`; the `account_id` leg is enforced by AccountScope and the full constraint by the database. */

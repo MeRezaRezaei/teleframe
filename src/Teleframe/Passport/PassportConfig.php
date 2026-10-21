@@ -128,6 +128,16 @@ final class PassportConfig
         return (bool) $this->config['require_password_confirmation'];
     }
 
+    /** Gated wire extension for the accept/import/password family (default off). */
+    public function acceptFamily(): bool
+    {
+        return (bool) ($this->config['accept_family'] ?? false);
+    }
+
+    public function acceptFamilyEnabled(): bool { return $this->acceptFamily(); }
+    public function acceptFamilyWireEnabled(): bool { return $this->acceptFamily(); }
+    public function acceptFamilyWire(): bool { return $this->acceptFamily(); }
+
     /**
      * Whether the host DEMANDS that a claim-based identity be verified before
      * it is trusted (default false).
@@ -399,6 +409,7 @@ final class PassportConfig
             'allowed_types' => ['personal_details', 'email', 'phone'],
             'user_lookup' => 'session',
             'require_password_confirmation' => false,
+            'accept_family' => false,
             // The three keys the Laravel provider reads but this class never
             // exposed: a plain-PHP host building `new PassportConfig([...])`
             // used to be unable to set or even see them, so the two

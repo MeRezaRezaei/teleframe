@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Tests\Standalone;
 
+use Illuminate\Container\Container;
 use MeRezaRezaei\Teleframe\App\AppCall;
 use MeRezaRezaei\Teleframe\App\AppCallSpec;
 use MeRezaRezaei\Teleframe\App\AppDefinition;
@@ -16,6 +17,7 @@ use MeRezaRezaei\Teleframe\Bus\StreamSchema;
 use MeRezaRezaei\Teleframe\Core\MTProto\Transport\WebSocketFrameCodec;
 use MeRezaRezaei\Teleframe\Core\MTProto\Transport\WebSocketRelayServer;
 use MeRezaRezaei\Teleframe\Daemon\AccountWorker;
+use MeRezaRezaei\Teleframe\Handler\Deduplicator;
 use MeRezaRezaei\Teleframe\Handler\HandlerRegistry;
 use MeRezaRezaei\Teleframe\Handler\InMemoryCache;
 use MeRezaRezaei\Teleframe\Handler\Pipeline;
@@ -105,9 +107,9 @@ final class PlainPhpLoadTest extends TestCase
 
     public function test_public_face_constructs_from_ingest_singletons(): void
     {
-        $container = new \Illuminate\Container\Container();
-        $container->instance(\MeRezaRezaei\Teleframe\Ingest\UpdateIngestor::class, new \MeRezaRezaei\Teleframe\Ingest\UpdateIngestor);
-        $container->instance(\MeRezaRezaei\Teleframe\Ingest\EntityAggregator::class, new \MeRezaRezaei\Teleframe\Ingest\EntityAggregator);
+        $container = new Container;
+        $container->instance(UpdateIngestor::class, new UpdateIngestor);
+        $container->instance(EntityAggregator::class, new EntityAggregator);
         $teleframe = new Teleframe($container);
 
         self::assertInstanceOf(Teleframe::class, $teleframe);
@@ -472,6 +474,7 @@ final class PlainPhpLoadTest extends TestCase
         self::assertInstanceOf(UpdateDispatcher::class, $dispatcher);
         self::assertInstanceOf(HandlerRegistry::class, $registry);
         self::assertInstanceOf(Update::class, Update::fromBus(['_' => 'x'], 1));
+        self::assertInstanceOf(Deduplicator::class, new Deduplicator(new InMemoryCache));
     }
 
     public function test_fake_dispatcher_constructs_and_runs_the_real_pipeline(): void

@@ -41,6 +41,12 @@ final class RelayCommandTest extends TestCase
 
     private const DEADLINE_S = 2.0;
 
+    private const SOCKET_POLL_US = 1000;
+
+    private const SERVER_STARTUP_POLL_US = 20_000;
+
+    private const CHILD_WAIT_POLL_US = 5000;
+
     public function test_disabled_relay_returns_failure(): void
     {
         config()->set('teleframe.relay', ['enabled' => false]);
@@ -367,7 +373,7 @@ final class RelayCommandTest extends TestCase
             }
             $chunk = @fread($socket, 8192);
             if ($chunk === false || $chunk === '') {
-                usleep(1000);
+                usleep(self::SOCKET_POLL_US);
 
                 continue;
             }
@@ -413,7 +419,7 @@ final class RelayCommandTest extends TestCase
             }
             $chunk = @fread($socket, 8192);
             if ($chunk === false || $chunk === '') {
-                usleep(1000);
+                usleep(self::SOCKET_POLL_US);
 
                 continue;
             }
@@ -438,7 +444,7 @@ final class RelayCommandTest extends TestCase
             if (is_resource($socket)) {
                 return $socket;
             }
-            usleep(20000);
+            usleep(self::SERVER_STARTUP_POLL_US);
         }
 
         return null;
@@ -475,7 +481,7 @@ final class RelayCommandTest extends TestCase
             }
             $chunk = @fread($socket, $length - strlen($buffer));
             if ($chunk === false || $chunk === '') {
-                usleep(1000);
+                usleep(self::SOCKET_POLL_US);
 
                 continue;
             }
@@ -511,7 +517,7 @@ final class RelayCommandTest extends TestCase
 
                 continue;
             }
-            usleep(1000);
+            usleep(self::SOCKET_POLL_US);
         }
 
         return $data;
@@ -531,7 +537,7 @@ final class RelayCommandTest extends TestCase
             if ($reaped === -1) {
                 return;
             }
-            usleep(5000);
+            usleep(self::CHILD_WAIT_POLL_US);
         }
 
         @posix_kill($pid, SIGKILL);

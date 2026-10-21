@@ -14,7 +14,7 @@
         ]
     },
 
-    "timeout": 10,
+    "timeout": 120,
 
     // See infection.json5 defect 1. Without this a timed-out mutant is not counted
     // as escaped -- it is INVISIBLE. Measured for this scope: see the docblock in

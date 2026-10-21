@@ -70,7 +70,9 @@
             "MeRezaRezaei\\Teleframe\\Bot\\": "src/Bot/",
             "MeRezaRezaei\\Teleframe\\Laravel\\": "src/Laravel/",
             "MeRezaRezaei\\Teleframe\\Schema\\": "src/Schema/",
-            "MeRezaRezaei\\Teleframe\\": "src/Teleframe/"
+            "MeRezaRezaei\\Teleframe\\Telegram\\": "src/Telegram/",
+            "MeRezaRezaei\\Teleframe\\": "src/Teleframe/",
+            "MeRezaRezaei\\Telegram\\": "src/Telegram/"
         }
     },
     "autoload-dev": {

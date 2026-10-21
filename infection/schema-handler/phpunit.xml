@@ -1,0 +1,47 @@
+<?xml version="1.0"?>
+<!--
+    src/Schema Handler slice — mutation scope for Handler-related schema coverage
+    Initial test phase target: <60s
+-->
+<phpunit bootstrap="/home/codeh/Documents/projects/teleframe/vendor/autoload.php"
+         colors="false"
+         failOnWarning="true"
+         failOnNotice="true"
+         failOnDeprecation="true">
+    <testsuites>
+        <testsuite name="SchemaHandlerSlice">
+            <!-- tests/Handler — 3 files -->
+            <file>/home/codeh/Documents/projects/teleframe/tests/Handler/DispatcherTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Handler/SubscriptionsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Handler/UpdateValueObjectsTest.php</file>
+
+            <!-- tests/Identity — 1 file -->
+            <file>/home/codeh/Documents/projects/teleframe/tests/Identity/BindingsTest.php</file>
+
+            <!-- tests/Backfill — 1 file -->
+            <file>/home/codeh/Documents/projects/teleframe/tests/Backfill/ReplayedHistoryPageConvergesTest.php</file>
+
+            <!-- tests/New — 1 file -->
+            <file>/home/codeh/Documents/projects/teleframe/tests/New/CrossAccountQueryTest.php</file>
+
+            <!-- tests/Passport — 3 files -->
+            <file>/home/codeh/Documents/projects/teleframe/tests/Passport/MtprotoPassportClaimsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Passport/SecureValueTraversalTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Passport/SenderUserIdTest.php</file>
+
+            <!-- tests/Pg — 2 files -->
+            <file>/home/codeh/Documents/projects/teleframe/tests/Pg/DeferredFkTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Pg/FullMirrorPgTest.php</file>
+
+            <!-- tests/MySql — 2 files -->
+            <file>/home/codeh/Documents/projects/teleframe/tests/MySql/EveryClassifiedEndpointIngestsOnMysqlTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/MySql/RelationGraphTraversesOnMysqlTest.php</file>
+
+            <!-- tests/Live — 1 file -->
+            <file>/home/codeh/Documents/projects/teleframe/tests/Live/LiveLayerGapReportTest.php</file>
+
+            <!-- tests/Standalone — 1 file -->
+            <file>/home/codeh/Documents/projects/teleframe/tests/Standalone/PlainPhpLoadTest.php</file>
+        </testsuite>
+    </testsuites>
+</phpunit>

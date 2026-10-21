@@ -71,6 +71,12 @@ final class VaultMtprotoAnswererHandshakeBudgetTest extends TestCase
     /** Hard deadline for the answerer child. A hang is killed, never awaited. */
     private const DEADLINE_S = 25.0;
 
+    /** Poll interval for waiting on child process exit. */
+    private const CHILD_WAIT_POLL_US = 20_000;
+
+    /** Poll interval for reading from socket in probe. */
+    private const SOCKET_READ_POLL_US = 5000;
+
     /**
      * Shipped constant, pushed OUT of reach rather than shrunk: the wedged
      * budget is the one under test, so the lifetime budget must never be able
@@ -164,7 +170,7 @@ final class VaultMtprotoAnswererHandshakeBudgetTest extends TestCase
         }
 
         $probeClass = self::probeClass();
-        [$private, ] = self::pair();
+        [$private] = self::pair();
 
         [$server, $peer] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
 
@@ -172,7 +178,8 @@ final class VaultMtprotoAnswererHandshakeBudgetTest extends TestCase
         // it — the logger streams them over a socket pair instead, which is the
         // ONLY way the parent can tell a budget drop from an incidental close.
         [$logRelay, $logChild] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
-        $logger = new class($logChild) extends AbstractLogger {
+        $logger = new class($logChild) extends AbstractLogger
+        {
             /** @param resource $socket */
             public function __construct(private $socket) {}
 
@@ -277,7 +284,7 @@ final class VaultMtprotoAnswererHandshakeBudgetTest extends TestCase
 
                 return microtime(true) - $startedAt;
             }
-            usleep(20000);
+            usleep(self::CHILD_WAIT_POLL_US);
         }
 
         @posix_kill($pid, SIGKILL);
@@ -329,7 +336,7 @@ final class VaultMtprotoAnswererHandshakeBudgetTest extends TestCase
      * its caller on the read timeout — otherwise it re-reads inside itself for
      * ever and no budget is ever consulted.
      */
-    public function testSilentPeerIsDroppedBeforeTheHandshakeCompletes(): void
+    public function test_silent_peer_is_dropped_before_the_handshake_completes(): void
     {
         $elapsed = $this->runAnswererAgainstPeer(null);
 
@@ -348,7 +355,7 @@ final class VaultMtprotoAnswererHandshakeBudgetTest extends TestCase
      * handshake phase must carry the same lifetime + empty-read caps as the
      * session phase.
      */
-    public function testStalledHandshakeAfterFirstDhStepIsDropped(): void
+    public function test_stalled_handshake_after_first_dh_step_is_dropped(): void
     {
         $elapsed = $this->runAnswererAgainstPeer(
             $this->clientDhFrame('req_pq_multi', ['nonce' => random_bytes(16)]),
@@ -392,7 +399,7 @@ final class VaultMtprotoAnswererHandshakeBudgetTest extends TestCase
         while (microtime(true) < $deadline) {
             $chunk = @fread($socket, 8192);
             if ($chunk === false || $chunk === '') {
-                usleep(5000);
+                usleep(self::SOCKET_READ_POLL_US);
 
                 continue;
             }
@@ -410,4 +417,3 @@ final class VaultMtprotoAnswererHandshakeBudgetTest extends TestCase
         return $events;
     }
 }
-

@@ -39,4 +39,10 @@ final class AppSupport
 
     /** Container seam: SchedulePublisher (NullSchedulePublisher default, Temporal later). */
     public const SCHEDULES_KEY = 'teleclient.app.schedules';
+    
+    /** Container seam: TemporalAppScheduler (thin adapter over the SchedulePublisher seam). */
+    public const SCHEDULER_KEY = 'teleclient.app.scheduler';
+
+    /** Container seam: AppFarm (multi-account runner over the shared registry). */
+    public const FARM_KEY = 'teleclient.app.farm';
 }

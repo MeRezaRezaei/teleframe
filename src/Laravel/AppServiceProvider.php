@@ -13,6 +13,7 @@ use MeRezaRezaei\Teleframe\App\AppMode;
 use MeRezaRezaei\Teleframe\App\AppRegistry;
 use MeRezaRezaei\Teleframe\App\AppRuntime;
 use MeRezaRezaei\Teleframe\App\AppSupport;
+use MeRezaRezaei\Teleframe\App\Scheduler\TemporalAppScheduler;
 use MeRezaRezaei\Teleframe\App\AppTrigger;
 use MeRezaRezaei\Teleframe\Laravel\Console\AppCommand;
 use MeRezaRezaei\Teleframe\Laravel\Services\TeleframeClient;
@@ -78,6 +79,7 @@ final class AppServiceProvider extends ServiceProvider
         $this->registerRegistry($config);
         $this->registerTransport($config);
         $this->registerSchedules($config);
+        $this->registerScheduler();
         $this->registerService();
     }
 
@@ -281,6 +283,17 @@ final class AppServiceProvider extends ServiceProvider
             }
 
             throw new RuntimeException("unknown app schedule driver \"{$driver}\" — expected null|temporal.");
+        });
+    }
+
+    /**
+     * teleclient.app.scheduler — the TemporalAppScheduler thin adapter
+     * (wave 3), composed over the EXISTING SchedulePublisher seam.
+     */
+    private function registerScheduler(): void
+    {
+        $this->app->singleton(AppSupport::SCHEDULER_KEY, static function ($app): TemporalAppScheduler {
+            return new TemporalAppScheduler($app->make(AppSupport::SCHEDULES_KEY));
         });
     }
 

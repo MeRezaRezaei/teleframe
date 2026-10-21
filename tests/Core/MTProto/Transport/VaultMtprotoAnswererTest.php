@@ -69,6 +69,8 @@ final class VaultMtprotoAnswererTest extends TestCase
 {
     private const DEADLINE_S = 5.0;
 
+    private const POLL_INTERVAL_US = 1000;
+
     /** Decrypted abridged bytes not yet peeled into an envelope (carried across nextEnvelope calls). */
     private string $inPlain = '';
 
@@ -731,7 +733,7 @@ final class VaultMtprotoAnswererTest extends TestCase
                 if (microtime(true) >= $deadline) {
                     throw new RuntimeException('VaultMtprotoAnswererTest: WS frame timed out');
                 }
-                usleep(1000);
+                usleep(self::POLL_INTERVAL_US);
 
                 continue;
             }
@@ -806,7 +808,7 @@ final class VaultMtprotoAnswererTest extends TestCase
                 if (microtime(true) >= $deadline) {
                     throw new RuntimeException('VaultMtprotoAnswererTest: WS frame timed out');
                 }
-                usleep(1000);
+                usleep(self::POLL_INTERVAL_US);
 
                 continue;
             }
@@ -978,7 +980,7 @@ final class VaultMtprotoAnswererTest extends TestCase
             }
             $chunk = @fread($socket, 8192);
             if ($chunk === false || $chunk === '') {
-                usleep(1000);
+                usleep(self::POLL_INTERVAL_US);
 
                 continue;
             }
@@ -1030,7 +1032,7 @@ final class VaultMtprotoAnswererTest extends TestCase
 
                 continue;
             }
-            usleep(1000);
+            usleep(self::POLL_INTERVAL_US);
         }
 
         return null;
@@ -1067,7 +1069,7 @@ final class VaultMtprotoAnswererTest extends TestCase
             if ($reaped === -1) {
                 return;
             }
-            usleep(5000);
+            usleep(self::POLL_INTERVAL_US * 5);
         }
 
         @posix_kill($pid, SIGKILL);

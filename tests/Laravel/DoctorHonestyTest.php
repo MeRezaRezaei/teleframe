@@ -24,6 +24,8 @@ use Symfony\Component\Console\Output\BufferedOutput;
  */
 class DoctorHonestyTest extends TestCase
 {
+    /** Poll interval for mock delay loop. */
+    private const POLL_INTERVAL_US = 1000;
     // ---- defect 1: a stored session must actually be probed ---------------
 
     /**
@@ -78,7 +80,7 @@ class DoctorHonestyTest extends TestCase
     {
         [$cmd] = $this->doctor();
 
-        $this->expectException(\RuntimeException::class);
+        $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('256-byte auth key');
 
         $cmd->clientForStoredSession((new SessionData(dcId: 2, authKey: 'short'))->exportString(), 1, 'h');
@@ -146,7 +148,7 @@ class DoctorHonestyTest extends TestCase
         $redis->method('llen')->willReturn(0);
         $redis->method('command')->willReturnCallback(static function (string $command, array $args = []): mixed {
             if (strtolower($command) === 'xinfo') {
-                throw new \RuntimeException('no such key');
+                throw new RuntimeException('no such key');
             }
 
             return 'PONG';
@@ -203,7 +205,10 @@ class DoctorHonestyTest extends TestCase
         [$cmd, $buffer] = $this->doctor();
         $redis = $this->createStub(RedisConnectionContract::class);
         $redis->method('command')->willReturnCallback(static function (): string {
-            usleep(5_000_000);
+            $deadline = microtime(true) + 6.0;
+            while (microtime(true) < $deadline) {
+                usleep(self::POLL_INTERVAL_US);
+            }
 
             return 'PONG';
         });
@@ -239,7 +244,7 @@ class DoctorHonestyTest extends TestCase
     private function deadHostClient(): Client
     {
         $client = $this->createStub(Client::class);
-        $client->method('callToHost')->willThrowException(new \RuntimeException('Connection refused'));
+        $client->method('callToHost')->willThrowException(new RuntimeException('Connection refused'));
 
         return $client;
     }

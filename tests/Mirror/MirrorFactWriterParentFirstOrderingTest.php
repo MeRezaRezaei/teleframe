@@ -93,8 +93,11 @@ final class MirrorFactWriterParentFirstOrderingTest extends TestCase
         '2026_09_14_299999_create_tf_foreign_keys.php',
     ];
 
+    /** Poll interval for waiting on child process exit. */
+    private const CHILD_WAIT_POLL_US = 20_000;
+
     /** Every table an INSERT listener must recognise. Longest first, so a table name
- *  that is a PREFIX of another can never swallow the longer one —
+     *  that is a PREFIX of another can never swallow the longer one —
      *  `tf_messages` is a prefix of three others. */
     private const MIGRATION_TABLES = [
         'tf_messages_reply_markup_rows_buttons',
@@ -306,7 +309,7 @@ final class MirrorFactWriterParentFirstOrderingTest extends TestCase
 
                 return;
             }
-            usleep(20000);
+            usleep(self::CHILD_WAIT_POLL_US);
         }
 
         @posix_kill($pid, SIGKILL);

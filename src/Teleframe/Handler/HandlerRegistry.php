@@ -26,6 +26,13 @@ final class HandlerRegistry
     /** @var list<Handler> */
     private array $handlers = [];
 
+    private ?Deduplicator $deduplicator = null;
+
+    public function __construct(?Deduplicator $deduplicator = null)
+    {
+        $this->deduplicator = $deduplicator;
+    }
+
     /**
      * The process-wide handler table. Registrations made through this
      * instance are hot: dispatch-time matchers (HandlerMatcher + EchoEliminator)
@@ -104,6 +111,62 @@ final class HandlerRegistry
     public function compile(): array
     {
         return $this->all();
+    }
+
+    /**
+     * Attach a cross-session deduplicator (fluent).
+     */
+    public function setDeduplicator(?Deduplicator $deduplicator): static
+    {
+        $this->deduplicator = $deduplicator;
+
+        return $this;
+    }
+
+    public function getDeduplicator(): ?Deduplicator
+    {
+        return $this->deduplicator;
+    }
+
+    public function withDeduplicator(?Deduplicator $deduplicator): static
+    {
+        return $this->setDeduplicator($deduplicator);
+    }
+
+    /**
+     * Session-aware deduplication key (account_id + update_id + update_hash).
+     */
+    public function dedupKey(Update $update, ?int $sessionId = null): string
+    {
+        return $this->deduplicatorFor()->key($update, $sessionId);
+    }
+
+    public function deduplicationKey(Update $update, ?int $sessionId = null): string
+    {
+        return $this->dedupKey($update, $sessionId);
+    }
+
+    public function deduplication_key(Update $update, ?int $sessionId = null): string
+    {
+        return $this->dedupKey($update, $sessionId);
+    }
+
+    public function sessionKey(Update $update, ?int $sessionId = null): string
+    {
+        return $this->dedupKey($update, $sessionId);
+    }
+
+    /**
+     * Combined check-and-mark through the attached (or a default) deduplicator.
+     */
+    public function isDuplicate(Update $update, ?int $sessionId = null): bool
+    {
+        return $this->deduplicatorFor()->isDuplicate($update, $sessionId);
+    }
+
+    private function deduplicatorFor(): Deduplicator
+    {
+        return $this->deduplicator ??= new Deduplicator(new InMemoryCache);
     }
 
     /** Registering hand-observed invokables is introspection-only below. */

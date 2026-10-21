@@ -30,6 +30,8 @@ final class WebSocketObfuscated2LinkTest extends TestCase
 {
     private const DEADLINE_S = 1.2;
 
+    private const POLL_INTERVAL_US = 1000;
+
     public function test_link_roundtrips_plaintext_through_the_loopback_echo(): void
     {
         if (! function_exists('pcntl_fork')) {
@@ -288,7 +290,7 @@ final class WebSocketObfuscated2LinkTest extends TestCase
             }
             $chunk = @fread($conn, 8192);
             if ($chunk === false || $chunk === '') {
-                usleep(1000);
+                usleep(self::POLL_INTERVAL_US);
 
                 continue;
             }
@@ -309,7 +311,7 @@ final class WebSocketObfuscated2LinkTest extends TestCase
             }
             $chunk = @fread($conn, 8192);
             if ($chunk === false || $chunk === '') {
-                usleep(1000);
+                usleep(self::POLL_INTERVAL_US);
 
                 continue;
             }
@@ -399,7 +401,7 @@ final class WebSocketObfuscated2LinkTest extends TestCase
             }
             $chunk = @fread($socket, 8192);
             if ($chunk === false || $chunk === '') {
-                usleep(1000);
+                usleep(self::POLL_INTERVAL_US);
 
                 continue;
             }
@@ -441,7 +443,7 @@ final class WebSocketObfuscated2LinkTest extends TestCase
 
                 continue;
             }
-            usleep(1000);
+            usleep(self::POLL_INTERVAL_US);
         }
 
         self::assertFalse($frame['masked'], 'link frames must NOT be masked');
@@ -462,7 +464,7 @@ final class WebSocketObfuscated2LinkTest extends TestCase
 
                 continue;
             }
-            usleep(1000);
+            usleep(self::POLL_INTERVAL_US);
         }
 
         return $data;
@@ -496,7 +498,7 @@ final class WebSocketObfuscated2LinkTest extends TestCase
             if ($reaped === -1) {
                 return;
             }
-            usleep(5000);
+            usleep(self::POLL_INTERVAL_US * 5);
         }
 
         @posix_kill($pid, SIGKILL);

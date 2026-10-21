@@ -106,6 +106,49 @@ final class RedisStreamSinkTest extends TestCase
         self::assertSame($expected, RedisStreamSink::accountIdFor($source));
     }
 
+    /**
+     * accountIdFor string concatenation and type casting — Concat/ConcatOperandRemoval
+     * and CastInt/CastString mutators would change the behavior if not caught.
+     */
+    public function test_account_id_for_string_operations_are_exact(): void
+    {
+        // Test exact string extraction from bot token (substr + strpos concatenation)
+        self::assertSame(123456789, RedisStreamSink::accountIdFor('123456789:ABCDEFGHIJKLMNOP'));
+        self::assertSame(987654321, RedisStreamSink::accountIdFor('987654321:xyz'));
+
+        // Test with longer hash portions
+        self::assertSame(111111111, RedisStreamSink::accountIdFor('111111111:'.str_repeat('a', 100)));
+
+        // Test type casting exactness - ctype_digit + (int) casting
+        self::assertSame(42, RedisStreamSink::accountIdFor('42'));
+        self::assertSame(0, RedisStreamSink::accountIdFor('0'));
+        self::assertSame(999999999, RedisStreamSink::accountIdFor('999999999'));
+
+        // Test boundary: leading zeros in numeric string
+        self::assertSame(42, RedisStreamSink::accountIdFor('0042'));
+        self::assertSame(0, RedisStreamSink::accountIdFor('000'));
+
+        // Test non-numeric prefix returns 0 (substr extraction + ctype_digit check)
+        self::assertSame(0, RedisStreamSink::accountIdFor('abc:def'));
+        self::assertSame(0, RedisStreamSink::accountIdFor('abc123:def'));
+        self::assertSame(0, RedisStreamSink::accountIdFor('-123:def'));
+    }
+
+    /**
+     * accountIdFor edge cases for CastInt mutator on strpos result.
+     */
+    public function test_account_id_for_strpos_casting_edge_cases(): void
+    {
+        // strpos returns 0 when colon is at position 0 - (int)0 === 0
+        self::assertSame(0, RedisStreamSink::accountIdFor(':hash'));
+
+        // strpos returns false when not found - (int)false === 0
+        self::assertSame(0, RedisStreamSink::accountIdFor('no-colon-here'));
+
+        // Multiple colons - only first matters (strpos finds first occurrence)
+        self::assertSame(123, RedisStreamSink::accountIdFor('123:456:789'));
+    }
+
     public function test_two_accounts_write_distinct_entries_to_one_stream(): void
     {
         $redis = new ArrayRedis;

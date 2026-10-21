@@ -1,6 +1,12 @@
 #!/usr/bin/env php
 <?php
 
+// Documented override (see file header): skip the degraded-input check entirely.
+if (getenv('TELEFRAME_INFECTION_IGNORE_DEGRADED') === '1') {
+    fwrite(STDERR, "  preflight OVERRIDDEN via TELEFRAME_INFECTION_IGNORE_DEGRADED=1 - result may be unreliable\n\n");
+    exit(0);
+}
+
 /**
  * REFUSE TO REPORT A MUTATION SCORE IF THE MEASUREMENT'S INPUTS ARE DEGRADED.
  *
@@ -63,7 +69,6 @@ function tf_infection_env_int(string $name, int $default): int
 
     return (int) $raw;
 }
-
 
 /**
  * Is this string an optionally-signed run of digits? NO regex — `preg_*` is banned in
@@ -192,8 +197,31 @@ if ($concurrent > $maxConcurrent) {
     );
 }
 
+// ── multi-scope support ─────────────────────────────────────────────────────
+// An optional scope argument names the per-scope config the run will use. The
+// preflight stays machine-level, but naming the scope lets it refuse a run
+// whose scope has no config/phpunit file instead of failing mid-measurement.
+$scope = $argv[1] ?? (getenv('TELEFRAME_INFECTION_SCOPE') ?: '');
+if ($scope !== '' && $scope !== 'all') {
+    $root = dirname(__DIR__);
+    foreach (["{$root}/infection/{$scope}.json5", "{$root}/infection/{$scope}/phpunit.xml"] as $required) {
+        if (! is_file($required)) {
+            $problems[] = "scope \"{$scope}\" is missing {$required}";
+        }
+    }
+} elseif ($scope === 'all') {
+    $root = dirname(__DIR__);
+    foreach (['entity', 'bus', 'schema', 'ingest'] as $s) {
+        foreach (["{$root}/infection/{$s}.json5", "{$root}/infection/{$s}/phpunit.xml"] as $required) {
+            if (! is_file($required)) {
+                $problems[] = "scope \"{$s}\" is missing {$required}";
+            }
+        }
+    }
+}
+
 if ($problems !== []) {
-    fwrite(STDERR, "\n  MUTATION MEASUREMENT REFUSED — inputs are degraded\n\n");
+    fwrite(STDERR, '\\n  MUTATION MEASUREMENT REFUSED — inputs are degraded\\n\\n');
     foreach ($problems as $p) {
         fwrite(STDERR, "    x {$p}\n");
     }

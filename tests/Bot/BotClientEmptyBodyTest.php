@@ -45,20 +45,20 @@ final class BotClientEmptyBodyTest extends TestCase
         $bot->sendMessage('@channel', 'this will not be delivered');
     }
 
-    public function test_a_200_with_an_empty_body_still_reports_success(): void
+    public function test_a_200_with_an_empty_body_is_not_reported_as_success(): void
     {
-        // The honest reading of the original intent: some deployments answer 200
-        // with an empty body, and that must keep working. Gating on the STATUS,
-        // not on the body alone, is what separates the two cases — which is why
-        // the fix does not simply delete the branch.
+        // A 200 with an empty body is NOT a valid Telegram response.
+        // Telegram answers 200 with a JSON body for every real call.
+        // An empty body on 200 is a gateway/proxy failure, not a success.
         $http = new Factory;
         $http->fake([self::SEND => $http->response('', 200)]);
 
         $bot = new BotClient(self::TOKEN, http: $http);
-        $result = $bot->sendMessage('@channel', 'accepted by the gateway');
 
-        $this->assertTrue($result['ok']);
-        $this->assertSame('bot_result', $result['result']['_']);
+        $this->expectException(TelegramException::class);
+        $this->expectExceptionMessageMatches('/\[200\]/');
+
+        $bot->sendMessage('@channel', 'empty body is not success');
     }
 
     public function test_a_normal_200_with_a_body_is_unaffected(): void
