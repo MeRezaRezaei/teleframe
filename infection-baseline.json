@@ -24,9 +24,9 @@
             "note": "placeholder until first measured run"
         },
         "schema-ingest": {
-            "total": 405,
-            "killed": 313,
-            "generated": "2026-10-21"
+            "total": 491,
+            "killed": 399,
+            "generated": "2026-10-22"
         },
         "schema-mirror": {
             "total": 0,
