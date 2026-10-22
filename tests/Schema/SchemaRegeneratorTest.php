@@ -81,7 +81,10 @@ final class SchemaRegeneratorTest extends TestCase
         file_put_contents($out.'/src/Laravel/Migrations/stale.php', '<?php // hand-authored');
         file_put_contents($out.'/src/Laravel/Migrations/stale-generated.php', '<?php // GENERATED — do not edit; run artisan teleframe:regenerate');
 
-        $engine = (new SchemaRegenerator)->shipNamespaces(['messages']);
+        $warnings = [];
+        $engine = (new SchemaRegenerator(static function (string $message) use (&$warnings): void {
+            $warnings[] = $message;
+        }))->shipNamespaces(['messages']);
         $result = $engine->regenerate(self::SOURCES, $out);
 
         self::assertFileDoesNotExist($out.'/src/Schema/Generated/Models/deep/Stale.php');
@@ -92,11 +95,19 @@ final class SchemaRegeneratorTest extends TestCase
         self::assertFileExists($out.'/src/Laravel/Migrations/stale-generated.php');
         self::assertContains('stale.php', $result['ship']['left']);
         self::assertContains('stale-generated.php', $result['ship']['left']);
+        // Both findings are asserted through the sink, never printed: stderr
+        // output makes Infection's initial run stop the child (exit 143).
+        self::assertCount(2, $warnings);
+        self::assertStringContainsString('leaving GENERATED stale migration', implode("\n", $warnings));
+        self::assertStringContainsString('leaving unrecognized hand-authored migration', implode("\n", $warnings));
 
         // prune() opt-in sweeps only the GENERATED-banner file.
+        $warnings = [];
         $engine->prune(true)->regenerate(self::SOURCES, $out);
         self::assertFileExists($out.'/src/Laravel/Migrations/stale.php', 'hand-authored migration must survive even with --prune');
         self::assertFileDoesNotExist($out.'/src/Laravel/Migrations/stale-generated.php');
+        self::assertCount(1, $warnings, 'only the surviving hand-authored file warns');
+        self::assertStringContainsString('stale.php', $warnings[0]);
     }
 
     public function test_count_gate_blocks_and_force_bypasses(): void
