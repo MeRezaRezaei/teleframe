@@ -20,7 +20,7 @@ use RuntimeException;
  */
 class FrameCodec
 {
-    private const MAX_FRAME = 2 * 1024 * 1024;
+    public const MAX_FRAME = 2 * 1024 * 1024;
 
     /**
      * @param  LoggerInterface|null  $logger  PSR-3 logger for wire-frame events (optional, never stored as static state)

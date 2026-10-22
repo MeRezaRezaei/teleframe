@@ -45,6 +45,7 @@ Maintained per the verbatim-goal-anchoring skill. Sources searched 2026-09-20 du
 | 2026-10-15 | 87 | 62 | done — see §11. 197 user-role parts; 62 carried operator words |
 | 2026-10-16 | 57 | 50 | done — see §11. 123 user-role parts; 50 carried operator words; 8 of them only reachable after the repo-moved-home fix |
 | 2026-10-17 | 71 | 63 | done (snapshot at 22:45 UTC; the day was still running) — see §11. 145 user-role parts; 63 carried operator words |
+| 2026-10-21 | 1 | 1 | done — add proxy support to teleframe (WEB proxy, tdesktop-web-proxy-bridge-v1) |
 
 ## 2c. 2026-09-20/21 control-layer chain ("sit in the middle") — relay seam
 

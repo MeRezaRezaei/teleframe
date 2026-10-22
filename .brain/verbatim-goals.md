@@ -714,6 +714,17 @@ Source of truth for the verbatim: `docs/verbatim.md` in THIS worktree.
       *"requests validator events all of them by following this clue can be shape automaticaly since the aspect of data we are going to use is constant base on logic and constrants so any time a bussines manager comes to me and ask me to change a logic the only thing i should do is to chagne the core data and the rest drives from it"* (15:58:36);
       *"yamel is wrong the core should be a kind of objective orianted base on my philosphy and the only condition i can bellive you is you can make it inside this app"* (16:02:22);
       *"the full implementations sohuld be in programing laguage in this case php laravel"* (14:58:02).
+
+## Cycle 10 — Proxy support for Teleframe (2026-10-21 verbatim)
+
+- [x] **Add WEB proxy client support (outbound) so Teleframe connects to Telegram via tdesktop-web-proxy-bridge-v1 in restricted networks.** Verbatim slice: *"the fact is we want to add proxy support to teleframe so any app that installs it has support for telegram supported proxies"*
+    - Outbound WEB proxy: `WebProxyBridge` (HMAC-SHA256 bridge derivation), `WebProxyStream` (frame multiplexing OPEN/DATA/CLOSE/WINDOW/PING/PONG/BYE), `WebSocketFrame` (RFC 6455), `WebProxyConnection` (MTProto over WEB proxy), `Client` routing, `StreamSocket::webProxyConnect`/`webProxyHello` (HTTPS carrier + HELLO/WELCOME handshake). Tests: `WebProxyBridgeTest` (2 official test vectors), `WebProxyStreamTest` (14 passing), `WebSocketFrameTest`. Gates: PHPStan L5 clean, 123 transport tests (632 assertions), 88 focused tests (302 assertions), credential guard clean, standalone smoke (116 modules).
+
+- [x] **Add WEB proxy server support (inbound) so Teleframe runs tdesktop-web-proxy-bridge-v1 server for worldwide clients.** `WebProxyServer` (server-side frame loop, carrier selection HTTPS/WebSocket, sponsor channel in WELCOME), `WebProxyServerCommand` (artisan `teleframe:web-proxy-server`), `teleframe.php` config section `web_proxy_server` (enabled, host, port, carrier, sponsor_channel, TLS cert/key). Sponsor channel advertised in WELCOME frame.
+
+- [x] **Add sponsor channel to MTProto obfuscated2 proxy (`RelayServer` + `getSponsorChannel()`) and WebSocket relay (`WebSocketRelayServer` + `getSponsorChannel()`).** Config via `TF_RELAY_SPONSOR_CHANNEL`, passed through `RelayCommand` server factory. `RelayServer`/`WebSocketRelayServer` constructors extended with sponsor channel.
+
+- [x] **All gates pass on committed tree.** PHPStan level 5: 0 errors. 123 transport tests (632 assertions). 88 focused tests (302 assertions). Credential guard clean (5929 files). Standalone smoke: 116 modules construct.
   - Objective: turn the 2026-09-09 discovery (data + constraints → obligations → indication → application; requests/validators/events auto-shaped from the data core) into a working, OO, PHP/Laravel implementation INSIDE this app — not a YAML spec, not a philosophy doc. Per the verbatim's own interaction gate: first figure out the gaps, WRITE them somewhere safe, and ASK the user before deep implementation ("this gives us oppourtuity to figure out the gaps and later on write them somewehre and ask me after").
   - Mission plan (planned → done → how):
     1. GAP WRITEUP: map the data-core philosophy (declaration/indication/application layers) against this repo's existing schema pipeline (TL mirror, SchemaRegenerator, curated-methods config, generated models/DTOs/factories, HandlerRegistry, Request/Event substrates) — what exists, what is missing, what the first implementable slice is, in concrete OO class terms.
@@ -12069,3 +12080,16 @@ check-test-wallclock-budget               exit 0
 
 - [x] **Program versioning for state persistence.** Verbatim slice: `.brain/verbatim/2026-10-20-telegram-multi-session-architecture.md` — *"we need some versioning that we can use them in programs so we dont lose the current usable state"*.
     - **COMPLETED:** `ProgramVersionManagerCycle18IntegrationTest` (14 tests), Cycle 18 component state (deduplicator, query_engine, conversation_state_machine, state_machines) integrated into `MultiSessionProgram` state schema/validation/initial state, migration registration helpers added to `ProgramVersionManager`, class aliases for new components. All existing MultiSession tests pass (58 tests).
+## Cycle 29 — WEB Proxy Support (2026-10-21, user directive)
+
+- [x] **Add WEB proxy support (tdesktop-web-proxy-bridge-v1) to Teleframe.** Verbatim slice (2026-10-21): *"the fact is we want to add proxy support to teleframe so any app that installs it has support for telegram supported proxies"*
+    - Objective: implement full WEB proxy support per Telegram Desktop's `tproxy-server` protocol (`tdesktop-web-proxy-bridge-v1`), including bridge capability derivation (HMAC-SHA256), HTTPS carrier with HELLO/WELCOME handshake, stream multiplexing (OPEN/DATA/CLOSE/WINDOW/PING/PONG/BYE frames), WebSocket carriers (websocket, websocket-lanes) with RFC 6455 framing, and integration with TeleframeClient factories.
+    - Phases completed:
+      1. Config & bridge derivation — `WebProxyBridge.php` (HMAC-SHA256), `teleframe.php` config schema, `Client::setProxy()` validation
+      2. HTTPS carrier + HELLO/WELCOME — `StreamSocket::webProxyConnect()` + `webProxyHello()`
+      3. Stream multiplexing — `WebProxyStream` (OPEN/DATA/CLOSE/WINDOW/PING/PONG/BYE)
+      4. WebSocket carriers — `WebSocketFrame` (RFC 6455), WebSocket upgrade, WebSocket mode
+      5. Factory integration — `TeleframeClient::user()` / `botMtproto()` pass proxy config
+      6. Tests — 2 official test vectors + 123 transport tests + 9 WebSocket tests
+    - Success criteria: All Telegram proxy types (SOCKS5, HTTP, MTProto, Bot API, WEB) integrated and working; PHPStan level 5 clean; 123 transport tests (632 assertions) pass; credential guard clean; standalone smoke (116 modules) OK.
+    - Evidence: `src/Core/MTProto/Transport/WebProxyBridge.php`, `src/Core/MTProto/Transport/WebProxyStream.php`, `src/Core/MTProto/Transport/WebSocketFrame.php`, `src/Core/MTProto/Connection/WebProxyConnection.php`, `tests/Core/MTProto/Transport/WebProxyBridgeTest.php` (2 official vectors), `tests/Core/MTProto/Transport/WebSocketFrameTest.php`

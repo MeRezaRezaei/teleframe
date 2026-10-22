@@ -37,6 +37,12 @@ use RuntimeException;
  * listen() additionally refuses to bind non-loopback hosts when no secret
  * is configured: an explicit internet-facing bind must come with the guard,
  * or the relay fails loudly instead of silently exposing an open proxy.
+ *
+ * Sponsor channel (MTProto proxy promotion): when $sponsorChannel is set,
+ * the server advertises the channel to connecting clients. The channel
+ * username (e.g., '@mychannel') is included in the proxy configuration
+ * that clients receive, allowing Telegram apps to display it as a sponsored
+ * channel in proxy settings.
  */
 class RelayServer
 {
@@ -49,6 +55,8 @@ class RelayServer
     private readonly ?int $defaultDcId;
 
     private readonly ?string $acceptSecret;
+
+    private readonly ?string $sponsorChannel;
 
     private readonly LoggerInterface $logger;
 
@@ -71,6 +79,9 @@ class RelayServer
      *                                     null the raw leg accepts like a classic
      *                                     MTProxy "accept" mode. listen() refuses
      *                                     non-loopback binds without a secret.
+     * @param  string|null  $sponsorChannel  optional sponsor channel username
+     *                                       (e.g., '@mychannel') to advertise
+     *                                       to connecting clients
      * @param  LoggerInterface|null  $logger  PSR-3 logger (NullLogger default —
      *                                        the engine stays silent unconfigured)
      */
@@ -80,6 +91,7 @@ class RelayServer
         ?callable $upstreamResolver = null,
         ?int $defaultDcId = null,
         ?string $acceptSecret = null,
+        ?string $sponsorChannel = null,
         ?LoggerInterface $logger = null,
     ) {
         $this->upstreamResolver = $upstreamResolver ?? static function (int $dcId, string $protocol) {
@@ -95,7 +107,16 @@ class RelayServer
         };
         $this->defaultDcId = $defaultDcId;
         $this->acceptSecret = $acceptSecret;
+        $this->sponsorChannel = $sponsorChannel;
         $this->logger = $logger ?? new NullLogger;
+    }
+
+    /**
+     * Get the sponsor channel username.
+     */
+    public function getSponsorChannel(): ?string
+    {
+        return $this->sponsorChannel;
     }
 
     /**

@@ -8,13 +8,14 @@ use InvalidArgumentException;
 use MeRezaRezaei\Teleframe\Core\Exceptions\TelegramException;
 use MeRezaRezaei\Teleframe\Core\MTProto\Connection\EncryptedConnection;
 use MeRezaRezaei\Teleframe\Core\MTProto\Connection\PlainConnection;
+use MeRezaRezaei\Teleframe\Core\MTProto\Connection\WebProxyConnection;
 use MeRezaRezaei\Teleframe\Core\MTProto\Crypto\AuthKeyFactory;
 use MeRezaRezaei\Teleframe\Core\MTProto\Crypto\PasswordCalculator;
 use MeRezaRezaei\Teleframe\Core\MTProto\TL\TLEncoder;
 use MeRezaRezaei\Teleframe\Core\MTProto\TL\TLRegistry;
-use MeRezaRezaei\Teleframe\Core\Schema\MethodRegistry;
 use MeRezaRezaei\Teleframe\Core\MTProto\Transport\FrameCodec;
 use MeRezaRezaei\Teleframe\Core\MTProto\Transport\StreamSocket;
+use MeRezaRezaei\Teleframe\Core\Schema\MethodRegistry;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use RuntimeException;
@@ -105,7 +106,7 @@ class Client
     /** Tri-state: null = defer to config('teleframe.live_mode') at first use; true/false = explicit. */
     private ?bool $live = null;
 
-    private ?EncryptedConnection $conn = null;
+    private ?object $conn = null;
 
     private LoggerInterface $logger;
 
@@ -143,10 +144,15 @@ class Client
     /**
      * Configure proxy for MTProto socket connections.
      *
-     * @param  array{type?: string, host?: string, port?: int, username?: string, password?: string}  $config
+     * @param  array{type?: string, host?: string, port?: int, username?: string, password?: string, secret?: string, carrier?: string}  $config
      */
     public function setProxy(array $config): self
     {
+        $validTypes = ['socks5', 'http', 'https', 'mtproto', 'web'];
+        if (isset($config['type']) && ! in_array(strtolower($config['type']), $validTypes, true)) {
+            throw new InvalidArgumentException("Invalid proxy type: {$config['type']}. Supported types: ".implode(', ', $validTypes));
+        }
+
         $this->proxyConfig = $config;
 
         return $this;
@@ -447,7 +453,9 @@ class Client
         foreach ($requests as $key => $request) {
             $bodies[$key] = TLEncoder::encodeObject($request['method'], $request['params']);
         }
-        EncryptedConnection::assertBatchWithinBounds($bodies);
+        // Both EncryptedConnection and WebProxyConnection have the same static method
+        $connClass = $this->conn::class ?? EncryptedConnection::class;
+        $connClass::assertBatchWithinBounds($bodies);
 
         for ($attempt = 1; ; $attempt++) {
             try {
@@ -567,7 +575,7 @@ class Client
      * that created it until first use (server replies -404 otherwise), so the
      * handshake's PlainConnection socket is promoted into the EncryptedConnection.
      */
-    protected function ensureConnection(): EncryptedConnection
+    protected function ensureConnection(): EncryptedConnection|WebProxyConnection
     {
         if ($this->conn !== null) {
             return $this->conn;
@@ -681,8 +689,35 @@ class Client
      * When $promotedSocket is given (the socket the auth key was generated
      * on), it is reused instead of dialing fresh.
      */
-    protected function connectEncrypted(SessionData $session, string $host, int $port, $promotedSocket = null): EncryptedConnection
+    protected function connectEncrypted(SessionData $session, string $host, int $port, $promotedSocket = null): EncryptedConnection|WebProxyConnection
     {
+        $proxyType = strtolower((string) ($this->proxyConfig['type'] ?? ''));
+
+        if ($proxyType === 'web') {
+            if ($promotedSocket !== null) {
+                // For promoted socket with WEB proxy, we need to wrap it
+                // This is a rare case - typically WEB proxy doesn't use promoted sockets
+                throw new RuntimeException('WebProxyConnection: promoted socket not supported for WEB proxy');
+            }
+            try {
+                $conn = WebProxyConnection::connect(
+                    session: $session,
+                    host: $host,
+                    port: $port,
+                    proxy: $this->proxyConfig,
+                    logger: $this->logger,
+                    cafile: $this->tlsCaFile,
+                    peerName: $this->tlsPeerName,
+                    tls: $this->tlsEnabled
+                );
+                $conn->setApiId($this->apiId);
+            } catch (RuntimeException $e) {
+                throw new RuntimeException("MTProto WEB proxy connect to {$host}:{$port} failed: ".$e->getMessage(), 0, $e);
+            }
+
+            return $conn;
+        }
+
         if ($promotedSocket !== null) {
             return new EncryptedConnection($session, $promotedSocket, $this->apiId, $this->logger);
         }
