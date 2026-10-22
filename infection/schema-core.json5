@@ -6,14 +6,39 @@
             "/home/codeh/Documents/projects/teleframe/src/Schema"
         ],
 
-        // Generated artifacts and data files are NOT mutated: the repo forbids hand-edits
-        // there (the schema pipeline owns them), so a surviving mutant in Generated/ is a
-        // question for the generator, not for the slice's test suite.
+        // Source-owned slice: this slice mutates ONLY the files its test suite
+        // asserts on. Measured 2026-10-22 with per-suite coverage (clover):
+        // executing a file is not asserting on it, so the slice owns the files
+        // where its suite is the strongest owner. Excludes are paths RELATIVE to
+        // the source directory (Symfony Finder semantics); absolute patterns do
+        // not filter relative pathnames.
         "excludes": [
-            "/home/codeh/Documents/projects/teleframe/src/Schema/Generated",
-            "/home/codeh/Documents/projects/teleframe/src/Schema/schema",
-            "/home/codeh/Documents/projects/teleframe/src/Schema/skills",
-            "/home/codeh/Documents/projects/teleframe/src/Schema/config"
+            "Generated",
+            "schema",
+            "skills",
+            "config",
+            "Eloquent/PinsDeclaredForeignKeyLegs.php",
+            "Eloquent/TfChildModel.php",
+            "Eloquent/TfMirrorModel.php",
+            "Eloquent/TlAnchorModel.php",
+            "Mirror/Ddl/MirrorColumn.php",
+            "Mirror/Ddl/MirrorColumnType.php",
+            "Mirror/EndpointCoverage.php",
+            "Mirror/MirrorCatalog.php",
+            "Mirror/MirrorChunkDecomposer.php",
+            "Mirror/MirrorCtorSplitter.php",
+            "Mirror/MirrorFactDecomposer.php",
+            "Mirror/MirrorFactWriter.php",
+            "Mirror/MirrorFieldDecomposer.php",
+            "Mirror/MirrorKeySpec.php",
+            "Mirror/MirrorNestedSource.php",
+            "Mirror/MirrorNestedSourceWalker.php",
+            "Mirror/MirrorRelationPlan.php",
+            "Mirror/MirrorSchemaException.php",
+            "Mirror/MirrorShape.php",
+            "Mirror/MirrorTableEntry.php",
+            "Mirror/MirrorTable.php",
+            "Mirror/MirrorTableResolver.php"
         ]
     },
 

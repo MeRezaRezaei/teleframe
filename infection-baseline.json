@@ -39,12 +39,6 @@
             "killed": 0,
             "generated": "2026-10-21",
             "note": "placeholder until first measured run"
-        },
-        "schema-handler": {
-            "total": 0,
-            "killed": 0,
-            "generated": "2026-10-21",
-            "note": "placeholder until first measured run"
         }
     }
 }
