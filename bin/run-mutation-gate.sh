@@ -39,6 +39,29 @@ if [ "$SCOPE" = "all" ]; then
     exit 0
 fi
 
+# A scope name becomes a directory name below, so it must not be able to escape.
+case "$SCOPE" in
+    ''|*[!A-Za-z0-9_-]*)
+        echo "refusing to run a gate for an unsafe scope name: $SCOPE" >&2
+        exit 2
+        ;;
+esac
+
+# EVERY GATE GETS ITS OWN TEMP DIRECTORY, WIPED BEFORE THE RUN.
+#
+# Infection keeps its coverage index and per-file coverage XMLs under
+# sys_get_temp_dir()/infection. A run that is killed, or two runs that share a
+# temp dir, leave an index.xml that points at coverage files nobody wrote — and
+# the NEXT run aborts with "Could not find the XML coverage file ... listed in
+# index.xml", before a single mutant is measured (MEASURED 2026-10-22 10:42 UTC
+# on the schema-ingest slice, whose temp dir still held the wreckage of the
+# 10:09 parallel launch). Cleaning up afterwards is not enough: the damage is
+# invisible until a later run trips over it. Isolation is the fix, and it is
+# also what makes two gates safe to run at the same time.
+export TMPDIR="${TMPDIR:-/tmp}/teleframe-infection-${SCOPE}"
+rm -rf "$TMPDIR"
+mkdir -p "$TMPDIR"
+
 CONFIG="infection/${SCOPE}.json5"
 # Per-area configs live in infection/ and write their logs RELATIVE TO THE CONFIG
 # (measured: `logs.summary: "bus-infection-summary.json"` lands in infection/).
@@ -55,6 +78,7 @@ echo "== mutation gate ($SCOPE): preflight =="
 php bin/infection-preflight.php "$SCOPE"
 
 echo "== mutation gate ($SCOPE): mysql tests skipped (TELEFRAME_MYSQL_SKIP=1) =="
+echo "== mutation gate ($SCOPE): isolated tmp $TMPDIR =="
 echo "== mutation gate ($SCOPE): measuring (min Covered MSI ${MIN_MSI}) =="
 vendor/bin/infection \
     -c "$CONFIG" \
