@@ -29,10 +29,9 @@
             "generated": "2026-10-22"
         },
         "schema-mirror": {
-            "total": 0,
-            "killed": 0,
-            "generated": "2026-10-21",
-            "note": "placeholder until first measured run"
+            "total": 1311,
+            "killed": 1122,
+            "generated": "2026-10-22"
         },
         "schema-core": {
             "total": 0,
