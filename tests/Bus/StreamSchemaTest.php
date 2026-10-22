@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Tests\Bus;
 
 use InvalidArgumentException;
+use JsonException;
 use MeRezaRezaei\Teleframe\Bus\StreamSchema;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -183,7 +184,7 @@ final class StreamSchemaTest extends TestCase
     public static function malformedPayloadProvider(): array
     {
         return [
-            'not json at all' => ['this is not json', \JsonException::class],
+            'not json at all' => ['this is not json', JsonException::class],
             'json scalar' => ['42', InvalidArgumentException::class],
             'json null' => ['null', InvalidArgumentException::class],
             'json string' => ['"update"', InvalidArgumentException::class],
@@ -543,5 +544,156 @@ final class StreamSchemaTest extends TestCase
 
         // If versionOf was removed, v2 entry would be rejected
         self::assertSame(2, $result['v']);
+    }
+
+    public function test_encode_refusal_message_is_exact(): void
+    {
+        $entry = self::entry();
+        $entry['update'] = ['_' => 'updateNewMessage'];
+
+        try {
+            StreamSchema::encode($entry);
+            self::fail('a payload-carrying entry was encoded');
+        } catch (InvalidArgumentException $e) {
+            self::assertSame(
+                'Bus entry carries the v1 "update" payload key; this encoder only emits v2 '
+                .'committed-key entries. Encode the row identity instead.',
+                $e->getMessage(),
+            );
+        }
+    }
+
+    public function test_encode_keeps_slashes_unicode_and_substitutes_invalid_bytes(): void
+    {
+        $encoded = StreamSchema::encode(self::entry([
+            'constructor' => "update/Chat \u{00e9} bad:\xC3\x28",
+        ]));
+
+        self::assertStringContainsString('update/Chat', $encoded);
+        self::assertStringNotContainsString('update\\/Chat', $encoded);
+        self::assertStringContainsString("\u{00e9}", $encoded);
+        self::assertStringNotContainsString('\\u00e9', $encoded);
+        self::assertStringContainsString("\u{FFFD}", $encoded);
+    }
+
+    public function test_decode_accepts_a_payload_one_level_under_the_depth_limit(): void
+    {
+        $payload = str_repeat('[', 511).'0'.str_repeat(']', 511);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Refusing a v1 bus entry');
+
+        StreamSchema::decode($payload);
+    }
+
+    public function test_decode_refuses_a_payload_at_the_depth_limit(): void
+    {
+        $payload = str_repeat('[', 512).'0'.str_repeat(']', 512);
+
+        $this->expectException(JsonException::class);
+
+        StreamSchema::decode($payload);
+    }
+
+    public function test_decode_legacy_accepts_a_payload_one_level_under_the_depth_limit(): void
+    {
+        $payload = str_repeat('[', 511).'0'.str_repeat(']', 511);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Legacy bus entry is missing the "account_id" key.');
+
+        StreamSchema::decodeLegacy($payload);
+    }
+
+    public function test_decode_legacy_refuses_a_payload_at_the_depth_limit(): void
+    {
+        $payload = str_repeat('[', 512).'0'.str_repeat(']', 512);
+
+        $this->expectException(JsonException::class);
+
+        StreamSchema::decodeLegacy($payload);
+    }
+
+    public function test_decode_legacy_requires_every_legacy_key(): void
+    {
+        $complete = ['account_id' => 1, 'update' => ['_' => 'x'], 'ts' => 2];
+
+        foreach (['account_id', 'update', 'ts'] as $key) {
+            $payload = $complete;
+            unset($payload[$key]);
+
+            try {
+                StreamSchema::decodeLegacy((string) json_encode($payload));
+                self::fail("a legacy entry without \"{$key}\" was accepted");
+            } catch (InvalidArgumentException $e) {
+                self::assertSame(
+                    "Legacy bus entry is missing the \"{$key}\" key.",
+                    $e->getMessage(),
+                );
+            }
+        }
+    }
+
+    public function test_decode_legacy_casts_account_id_and_ts_to_int(): void
+    {
+        $entry = StreamSchema::decodeLegacy((string) json_encode([
+            'account_id' => '42',
+            'update' => ['_' => 'updateNewMessage'],
+            'ts' => '123',
+        ]));
+
+        self::assertSame(42, $entry['account_id']);
+        self::assertSame(123, $entry['ts']);
+    }
+
+    public function test_canonicalise_refusal_message_is_exact(): void
+    {
+        $payload = (string) json_encode([
+            'account_id' => 1,
+            'update' => ['_' => 'updateNewMessage'],
+            'ts' => 2,
+        ]);
+
+        try {
+            StreamSchema::decode($payload);
+            self::fail('a v1 entry was decoded into a v2 shape');
+        } catch (InvalidArgumentException $e) {
+            self::assertSame(
+                'Refusing a v1 bus entry: this build speaks v2 (committed-key entries carrying '
+                .'v, account_id, seq, position, constructor, ts). A v1 entry carries the update '
+                .'payload inline and is never mis-parsed into one. Drain the v1 entries already '
+                .'on the stream before upgrading the publisher.',
+                $e->getMessage(),
+            );
+        }
+    }
+
+    public function test_canonicalise_requires_every_canonical_key(): void
+    {
+        $complete = self::entry();
+
+        foreach (['account_id', 'seq', 'position', 'constructor', 'ts'] as $key) {
+            $fields = $complete;
+            unset($fields[$key]);
+
+            try {
+                StreamSchema::fromFields($fields);
+                self::fail("a v2 entry without \"{$key}\" was accepted");
+            } catch (InvalidArgumentException $e) {
+                self::assertSame(
+                    "Bus entry is missing the \"{$key}\" key.",
+                    $e->getMessage(),
+                );
+            }
+        }
+    }
+
+    public function test_canonicalise_casts_constructor_to_string(): void
+    {
+        $result = StreamSchema::fromFields(self::entry([
+            'constructor' => 123,
+        ]));
+
+        self::assertSame('123', $result['constructor']);
     }
 }
