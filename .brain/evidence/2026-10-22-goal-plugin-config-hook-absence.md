@@ -87,6 +87,56 @@ sibling workers (cwd `brain`, cwd `teleframe`) belong to other sessions and are 
 alone. The working restart is: kill -TERM 858761 → codeg respawns a worker AFTER the
 patch mtime → patched module loads → `goal_resume` → completion audit runs.
 
+## Second defect, measured 12:50 UTC+2 2026-10-22: the verifier agent's model is dead
+
+With the patch loaded the audit RAN and rejected with a REAL reason — `"auditor returned
+no single clear final-line verdict"`. `parseAuditVerdict` (goal-plugin.js:4117-4131)
+requires EXACTLY ONE bare `[audit:approved]` / `[audit:rejected]` line, and it must be
+the LAST line. The child auditor produced no such line. Root cause, measured, not
+inferred: the host config's verifier agent pointed at a model that is no longer in the
+provider catalog.
+
+```
+opencode run --agent goal-verify "…"  →  Error: Model not found: opencode/space-bunny-free.
+                          Did you mean: beam-free, deepseek-v4.1-flash-free, flint-40b-free?
+opencode models opencode  →  opencode/beam-free, opencode/big-pickle,
+                             opencode/deepseek-v4.1-flash-free, opencode/flint-40b-free,
+                             opencode/glm-5.3-flash-free, opencode/mimo-v2.6-flash-free,
+                             opencode/minimax-m3.1-flash-free, opencode/nemotron-3-ultra-free,
+                             opencode/nemotron-3.5-lightning-free, opencode/nemotron-3.5-super-vl-free
+```
+
+`opencode/space-bunny-free` is absent — so the audit child ran on a fallback model with
+no format contract, and its final line was not the marker the plugin parses.
+
+The config that governs the audit is named here (the "engine in the artefact" rule
+applied to the audit harness itself):
+
+- `~/.config/opencode/opencode.json` — every agent's `model` moved off the dead
+  `opencode/space-bunny-free` to `opencode/big-pickle` (backup:
+  `opencode.json.bak-2026-10-22-model-fix`). This also repairs `goal`, `build`, `plan`,
+  `explore` and `general`, which pointed at the same dead model: every subagent
+  dispatch would have failed the same way.
+- `~/.config/opencode/goal-verify-prompt.md` — new system prompt for the verifier
+  agent, wired as `agent["goal-verify"].prompt =
+  "{file:/home/codeh/.config/opencode/goal-verify-prompt.md}"`. It states the marker
+  contract the plugin parses: one bare marker, on the last line, written once, no
+  markdown, nothing after it.
+
+Proof the fix holds, measured: `opencode run --agent goal-verify "Check that the file
+/etc/hostname exists and is non-empty, then give your verdict."` now ends with a bare
+`[audit:approved]` on its own final line.
+
+Unchanged by this: the plugin's `config` hook is still never dispatched on this host
+(zero `trigger("config"` call sites in opencode 1.19.0 and 1.19.1), so the sanctioned
+patch stays in force. What changed is that the audit now runs for real and its verdict
+is the child's own words instead of a fixed string.
+
+Environment note (not the same as disk space): the CLI printed `inotify_add_watch …
+No space left on device` for the shared worktree set — that is the inotify watch limit
+(`fs.inotify.max_user_watches` 4194304, `max_user_instances` 1048576) on a host with
+many worktrees, NOT storage: `/` has 62G free. Left unfixed (raising it needs root).
+
 ## Sideline (recorded, unfixed)
 
 `~/Documents/projects/brain/scripts/test-goal-verify-completion-audit.py` crashes
