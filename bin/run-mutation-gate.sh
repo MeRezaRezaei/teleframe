@@ -7,6 +7,13 @@ set -eu
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 cd "$ROOT"
 
+# Mutation runs must never share a database. Infection runs four mutant
+# processes in parallel, and RunsMysqlMigrations drops/recreates ONE fixed
+# scratch database, so concurrent mutants race ("database exists"). The MySQL
+# track owns engine-specific assertions; the mutation gate measures logic on the
+# default engine. Named here because every result the gate writes depends on it.
+export TELEFRAME_MYSQL_SKIP=1
+
 SCOPE="entity"
 MIN_MSI="0"
 
@@ -47,6 +54,7 @@ fi
 echo "== mutation gate ($SCOPE): preflight =="
 php bin/infection-preflight.php "$SCOPE"
 
+echo "== mutation gate ($SCOPE): mysql tests skipped (TELEFRAME_MYSQL_SKIP=1) =="
 echo "== mutation gate ($SCOPE): measuring (min Covered MSI ${MIN_MSI}) =="
 vendor/bin/infection \
     -c "$CONFIG" \
