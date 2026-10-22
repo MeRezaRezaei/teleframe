@@ -1,0 +1,80 @@
+# Goal-plugin `config`-hook absence — the completion audit's permanent rejection
+
+Measured 2026-10-22 (this machine, this host stack).
+
+## Symptom
+
+`update_goal({status:"complete", evidence:"..."})` with real, fresh, pasted evidence was
+rejected **five times** — four with the fixed string, one after a timing re-check:
+
+- 4× `owned verifier agent registration was not confirmed`
+- 1× `Completion audit finished after the goal changed; completion was not recorded.`
+  (goes through when the goal is re-called while STOPPED — post-announceAudit
+  `activeGoal()` returns null because the goal is paused; not a distinct defect)
+
+## Root cause (measured, not inferred)
+
+1. `opencode-goal-plugin@0.10.0` gates its built-in completion auditor with
+   `verifierRegistrationReady` (`src/goal-plugin.js:4599` = false while
+   `completionAudit` is on; flipped to true ONLY inside the plugin's `config` hook,
+   `goal-plugin.js:5062`).
+2. The host never dispatches that hook. Byte-level hook inventory
+   (`/trigger\("([^"]+)"/` over the binary) executed on BOTH binaries present:
+   - `/snap/opencode/current/bin/opencode` (1.19.0) and
+   - `/home/codeh/.local/share/codeh/acp-binaries/opencode/1.19.1/linux-x86_64/opencode`
+     (the binary SERVING THIS SESSION — PID 788443, parent codeg-server 397052)
+   → hook set in both is exactly: chat.headers (1), chat.message (1), chat.params (1),
+   command.execute.before (1), experimental.chat.messages.transform (2),
+   experimental.chat.system.transform (2), experimental.compaction.autocontinue (1),
+   experimental.provider.small_model (1) [1.19.1 only], experimental.session.compacting
+   (1), experimental.text.complete (1), file.open (2), shell.env (4), tab.new (1),
+   tool.definition (1), tool.execute.after (7), tool.execute.before (7) —
+   **`config` = absent in both.**
+3. So the flag never flips on this host and the built-in audit returns the fixed
+   string forever — a permanently red gate.
+4. The operator's global config registers `goal` / `goal-verify` agents statically
+   (`~/.config/opencode/opencode.json`, plus a `verifierAgents` map) — the setup
+   prescribed by `docs/goal-anchor-config.md` in the brain repo. Under 0.10.0's
+   ownership rule (`native-agent-config.js:27-31`) that static presence would THROW in
+   the config hook ("choose an unused verifierAgentName") — but the hook never runs, so
+   the static setup and the audit dead-lock differently: silently.
+
+## Fix applied
+
+`scripts/goal-plugin-verifier-patch.py` in the brain repo, committed `39b232d`
+(`~/Documents/projects/brain`). Idempotent source patch in the sanctioned channel of
+`scripts/goal-plugin-patch.py` (the continuation-prompt patch, unchanged, still
+`patched`). On a host whose plugin `config` hook is never dispatched, the auditor
+wrapper now **runs the audit** and lets the host be the gate: an unregistered verifier
+agent fails at child-prompt time under the plugin's own `failurePolicy=reject`, so the
+gate stays fail-closed; the flag is set after the first audit run, because a completed
+audit run is the empirical proof that the registration is live. Backed up as
+`goal-plugin.js.verifier-patch-basis.js` (pre-century) — the existing `.orig` behind
+untouched.
+
+Checks: script `--check` → `patched` / PASS; `node --check` on a copy → SYNTAX-OK;
+`test-goal-anti-stop.py` → 18/18 PASS; `goal-plugin-patch.py --check` → still patched.
+`~/.config/opencode/opencode.json` was NOT modified (no config change needed; the
+plugin's `verifierAgentName: "goal-verify"` matches the statically registered agent).
+
+## Why the fix does not take effect until a restart
+
+The serving process (PID 788443, acp opencode 1.19.1, parent `/usr/bin/codeg-server`
+397052) imported the plugin module ~4h before the patch and holds the old code in
+memory; the fixed-string rejection returned during the post-patch probe. Plugin
+modules load at process startup; goal state persists across restart
+(persistState=true; shared per-project state file). So: after a restart of this ACP
+opencode, the session recovers — the plugin announces "Goal recovered and paused. Run
+/goal resume" — then `goal_resume` → `update_goal({status:"complete",
+evidence:<current>})` runs the PATCHED audit (agent `goal-verify` in the host roster;
+read/glob/grep only; failurePolicy reject; timeout 120s) and completion finally
+archives, or rejects with a REAL reason. The other lane's session is a SEPARATE
+codeg-server tree (397003 → its own acp opencode 1.18.35 processes) and survives this
+restart untouched.
+
+## Sideline (recorded, unfixed)
+
+`~/Documents/projects/brain/scripts/test-goal-verify-completion-audit.py` crashes
+pre-existing (`TypeError: check_completion_audit() takes 0 positional arguments but 2
+were given`) — the oracle's call signature is stale against `goal_verify.py`; unrelated
+to this patch (config-detection oracle only). Left for the friction registry.
