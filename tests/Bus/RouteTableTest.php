@@ -177,4 +177,17 @@ final class RouteTableTest extends TestCase
         self::assertSame('target:exact', RouteTable::matchConstructorIn($routesNoStar, 'exactMatch'));
         self::assertNull(RouteTable::matchConstructorIn($routesNoStar, 'different'));
     }
+
+    /**
+     * PublicVisibility kill (line 76): matchIn must remain callable from
+     * outside the class.
+     */
+    public function test_match_in_is_publicly_callable(): void
+    {
+        $routes = ['updateNewMessage*' => 'tg:target:one'];
+
+        self::assertSame('tg:target:one', RouteTable::matchIn($routes, ['_' => 'updateNewMessage']));
+        self::assertNull(RouteTable::matchIn($routes, ['_' => 'updateOther']));
+        self::assertSame('tg:target:one', RouteTable::matchIn($routes, ['_' => 'updateNewMessage', 'x' => 1]));
+    }
 }

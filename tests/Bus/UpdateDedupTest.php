@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Tests\Bus;
 
+use MeRezaRezaei\Teleframe\Bus\RedisConnectionContract;
 use MeRezaRezaei\Teleframe\Bus\UpdateDedup;
 use MeRezaRezaei\Teleframe\Tests\Support\ArrayRedis;
 use PHPUnit\Framework\TestCase;
@@ -11,12 +12,13 @@ use PHPUnit\Framework\TestCase;
 class UpdateDedupTest extends TestCase
 {
     private ArrayRedis $redis;
+
     private UpdateDedup $dedup;
 
     protected function setUp(): void
     {
         parent::setUp();
-        $this->redis = new ArrayRedis();
+        $this->redis = new ArrayRedis;
         $this->dedup = new UpdateDedup($this->redis);
     }
 
@@ -43,5 +45,18 @@ class UpdateDedupTest extends TestCase
         $this->dedup->mark(1, 'hash_abc');
         // ArrayRedis expire is a no-op, but we verify the key exists
         $this->assertNotNull($this->redis->hget('tg:dedup:1', 'hash_abc'));
+    }
+
+    /**
+     * MethodCallRemoval kill (line 42): mark() must call expire() with the TTL.
+     */
+    public function test_mark_sets_a_ttl_on_the_dedup_key(): void
+    {
+        $redis = $this->createMock(RedisConnectionContract::class);
+        $redis->method('hset')->willReturn(1);
+        $redis->expects(self::once())->method('expire')->with('tg:dedup:7', 3600);
+
+        $dedup = new UpdateDedup($redis);
+        $dedup->mark(7, 'hash_xyz');
     }
 }

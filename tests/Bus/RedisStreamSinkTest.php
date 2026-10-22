@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Tests\Bus;
 
+use MeRezaRezaei\Teleframe\Bus\RedisConnectionContract;
 use MeRezaRezaei\Teleframe\Bus\RedisStreamSink;
 use MeRezaRezaei\Teleframe\Bus\StreamSchema;
+use MeRezaRezaei\Teleframe\Ingest\UpdateIngestor;
 use MeRezaRezaei\Teleframe\Tests\Support\ArrayRedis;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -160,5 +162,50 @@ final class RedisStreamSinkTest extends TestCase
         self::assertCount(2, $entries);
         self::assertSame('10', $entries[0][1]['account_id']);
         self::assertSame('20', $entries[1][1]['account_id']);
+    }
+
+    /**
+     * CastString kill (line 127): a non-string `_` value must be coerced to a
+     * string before the constructor-less branch is taken, so the update is
+     * published with sentinels instead of being handed (un-cast) to the
+     * committer.
+     */
+    public function test_handle_committed_casts_non_string_constructor_to_string(): void
+    {
+        $redis = new ArrayRedis;
+        $sink = new RedisStreamSink($redis, 9);
+        $committer = new UpdateIngestor;
+
+        $result = $sink->handleCommitted(['_' => false], '9', $committer, null);
+
+        self::assertTrue($result);
+
+        $entries = $redis->streamEntries(StreamSchema::STREAM);
+        self::assertCount(1, $entries);
+
+        $entry = StreamSchema::fromFields($entries[0][1]);
+        self::assertSame('', $entry['constructor']);
+        self::assertSame(StreamSchema::NO_ROW_SEQ, $entry['seq']);
+        self::assertSame(StreamSchema::NO_ROW_POSITION, $entry['position']);
+    }
+
+    /**
+     * GreaterThan kill (line 142): maxlen of 0 means "no maxlen option",
+     * not "trim to zero".
+     */
+    public function test_maxlen_zero_omits_the_maxlen_option(): void
+    {
+        $recorded = null;
+        $redis = $this->createStub(RedisConnectionContract::class);
+        $redis->method('xadd')->willReturnCallback(function (string $stream, string $id, array $fields, array $options) use (&$recorded): string {
+            $recorded = $options;
+
+            return '1-0';
+        });
+
+        $sink = new RedisStreamSink($redis, 5, 0);
+        self::assertTrue($sink->handle(['_' => 'updateNewMessage']));
+
+        self::assertSame([], $recorded);
     }
 }
