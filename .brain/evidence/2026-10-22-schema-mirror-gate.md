@@ -72,3 +72,25 @@ mutant is logged with the escaped set):
 | `Mirror/MirrorRelationPlan.php` | 25 |
 | `Mirror/EndpointCoverage.php` | 13 |
 | `Mirror/MirrorFactDecomposer.php` | 10 |
+
+## Suite wall-clock: measured, no interaction (2026-10-23)
+
+The 509-test `tests/Schema/Mirror` run takes 14m49s. Earlier notes suspected an
+ordering interaction because each `*KillsTest.php` file runs in 0-5s. That
+premise was wrong — those are the six new files only. Measured from
+`--log-junit`: **509 testcases, sum of per-test times 893.3s (14m53s)**, i.e.
+the wall clock IS the sum. No shared-state slowdown exists to fix.
+
+Cost is per-method full migration-capsule boot inside the FK/relation classes:
+
+| class | tests | seconds |
+| --- | --- | --- |
+| `UpdateDifferencesMiscFamilyForeignKeyTest` | 20 | 118.2 |
+| `TfDialogFiltersFamilyForeignKeyTest` | 12 | 95.8 |
+| `TenantAccountForeignKeyTest` | 14 | 75.3 |
+| `TfDialogFiltersIdWidenTest` | 12 | 68.6 |
+| `TfMessagesFamilyForeignKeyTest` | 9 | 67.5 |
+
+The mutation slice is not affected: its per-mutant runs select tests from
+coverage, and the gate measured 1h01m43s. Recorded as a suite-cost note, not a
+gate blocker; a boot-once refactor of ~40 classes would be its own mission.
