@@ -72,6 +72,21 @@ archives, or rejects with a REAL reason. The other lane's session is a SEPARATE
 codeg-server tree (397003 → its own acp opencode 1.18.35 processes) and survives this
 restart untouched.
 
+**Correction, measured 12:36 UTC+2 2026-10-22, after the first restart**: the restart
+above did NOT swap the module for THIS session. Post-restart the serving worker is
+PID 858761 (cwd `/home/codeh/Documents/projects/teleframe-web-proxy`, started
+08:36:03 — i.e. spawned BY that kill) and the patch landed later still
+(goal-plugin.js mtime 12:29:38), so 858761 still imports the PRE-PATCH module; the
+post-restart `update_goal({status:"complete"})` probe predictably returned the old
+fixed string. Three acp workers were live under the same codeg-server (397052), so
+the restart target must be identified per-session, not per-parent: the worker whose
+`/proc/<pid>/cwd` matches this workspace and whose per-project
+`.opencode/goals/state.json.sessions/<session-id>/state.json` holds the session's
+goal (`e8b77ff2…` under `e448ed5e6912ac…`) is the one to restart — that is 858761;
+sibling workers (cwd `brain`, cwd `teleframe`) belong to other sessions and are left
+alone. The working restart is: kill -TERM 858761 → codeg respawns a worker AFTER the
+patch mtime → patched module loads → `goal_resume` → completion audit runs.
+
 ## Sideline (recorded, unfixed)
 
 `~/Documents/projects/brain/scripts/test-goal-verify-completion-audit.py` crashes
