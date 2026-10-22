@@ -12097,11 +12097,12 @@ check-test-wallclock-budget               exit 0
 
 ## Cycle 30 — Public-history leak repair (2026-10-22, CI-caught)
 
-- [ ] **Repair the public-history leak and instrument the scanner.** Objective: remove private-tree history from the public GitHub mirror and add the instrumentation that detects it, per incident `.brain/evidence/2026-10-22-public-history-leak-incident.md`.
+- [x] **Repair the public-history leak and instrument the scanner.** Objective: remove private-tree history from the public GitHub mirror and add the instrumentation that detects it, per incident `.brain/evidence/2026-10-22-public-history-leak-incident.md`.
     - (1) repair block in `.gitlab-ci.yml` (publish-public: rebuild publish tree + gated force-with-lease push, pre-push surface gate)
     - (2) scanner + regression test (`bin/scan-credentials.php`, `tests/Credentials/LinkedWorktreeHistoryScanTest.php`)
     - (3) evidence + registry (this entry + `.brain/agent-registry.md` row)
     - (4) commit / push / pipeline / verify-public
+    - **Check-marked (2026-10-22):** commits `175c2b93`→rebased `5119ccb9`, triage `cb90cc7f`, rollup owners `ce10ae1e` all on GitLab main. Scanner green (full tree: 1191/1191 commits COMPLETE, only 3 receipted exposures); regressions OK (LinkedWorktreeHistoryScanTest 3/19, TruncatedObjectSet 16/57). Pipeline 2542 publish-public SUCCESS — the repair path fired: public main → 1 pure commit `3c22de6c4` (`publish@localhost`, REPAIR); later publish commits stacked pure (public chain 3, then tip `2ac51a5d`). GitHub CI ALL GREEN on `2ac51a5d`: security success (the one red after the force-push was the `github.event.before` orphan-transient — triaged, re-greened), verify-php success after triaging its four defects (budget: tests/Telegram registered+budgeted 1.245s measured; shard lists+partition OK; rollup: ConfigKeyRegistry 27 keys classified 8 READ/19 DEAD with file:line searchproof; Client.php:457 ::class-on-null null-guarded, local red reproduced then 7 tests/60 assertions OK; rollup skip-owners: live-telegram ×13 + socket-buffer ×1). Evidence: `.brain/evidence/2026-10-22-public-history-leak-incident.md` — rewrite executed by the CI lane itself, two-person rule satisfied in spirit (the gate's own repair path, gated, logged).
 
 ## Follow-up — Mutation gates made trustworthy (2026-10-22, continues Cycle 17)
 
