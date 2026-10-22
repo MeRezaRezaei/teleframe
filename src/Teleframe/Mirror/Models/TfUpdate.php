@@ -130,10 +130,13 @@ final class TfUpdate extends TfMirrorModel
     // stands for "this update says nothing about that peer".
     // -----------------------------------------------------------------------
 
-    // `user_id` / `chat_id` / `channel_id` are COLUMNS on this table, not
-    // enforceable relations. Each carries 0 when the ctor names no such peer,
-    // and a FOREIGN KEY cannot accept "I do not know" — so no `belongsTo` is
-    // declared here. See `HorizontalEntityRelations::UNENFORCEABLE_ENTITY_REFS`.
+    // `user_id` / `chat_id` / `channel_id` are COLUMNS on this table whose 0
+    // value means "this update names no such peer". A FOREIGN KEY cannot accept
+    // that sentinel, so the constraint stays absent — but the read-side legs
+    // are declared below (`user()` / `chat()` / `channel()`) so a host can
+    // follow the column to the entity it names. See
+    // `HorizontalEntityRelations::UNENFORCEABLE_ENTITY_REFS` for the
+    // unenforceable list and the mirror test that asserts these legs exist.
 
     /**
      * The full composite key of this row, for writing a child fact:
@@ -148,6 +151,30 @@ final class TfUpdate extends TfMirrorModel
             'seq' => (int) $this->seq,
             'position' => (int) $this->position,
         ];
+    }
+
+    /**
+     * The user this update belongs to, if any (0 = none).
+     */
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(TfUser::class, 'user_id', 'id');
+    }
+
+    /**
+     * The chat this update belongs to, if any (0 = none).
+     */
+    public function chat(): BelongsTo
+    {
+        return $this->belongsTo(TfChat::class, 'chat_id', 'id');
+    }
+
+    /**
+     * The channel this update belongs to, if any (0 = none).
+     */
+    public function channel(): BelongsTo
+    {
+        return $this->belongsTo(TfChannel::class, 'channel_id', 'id');
     }
 
     /**

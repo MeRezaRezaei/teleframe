@@ -218,8 +218,20 @@ final class TfUser extends TfMirrorModel
     // — so both surfaces are greppable by one string and the two cannot be told
     // apart by shape alone. `HorizontalEntityRelations` owns that rule.
     // -----------------------------------------------------------------------
+    // MANDATE SUBSET — the two edges this slice names by hand.
+    //
+    // Every tf_updates row whose user_id matches this user — an update
+    // from or about this user. The tf_updates.user_id column carries 0
+    // when the ctor names no user, so we scope the relation to > 0.
+    public function userIdUpdates(): HasMany
+    {
+        $relation = $this->hasMany(TfUpdate::class, 'user_id', 'id');
+        $relation->getQuery()->where('tf_updates.user_id', '>', 0);
 
-    /** Every `tf_dialogs` row whose `peer_type` is PEER_USER — a dialog with this user. */
+        return $relation;
+    }
+
+    /** Every tf_dialogs row whose peer_type is PEER_USER — a dialog with this user. */
     public function peerDialogs(): HasMany
     {
         $relation = $this->hasMany(TfDialog::class, 'peer_id', 'id');
