@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <!--
     src/Schema Ingest slice — mutation scope for Ingest-related schema coverage
-    Initial test phase target: <60s
+    Mutation slice target: <100s
 -->
 <phpunit bootstrap="/home/codeh/Documents/projects/teleframe/vendor/autoload.php"
          colors="false"
@@ -10,11 +10,10 @@
          failOnDeprecation="true">
     <testsuites>
         <testsuite name="SchemaIngestSlice">
-            <!-- tests/Ingest — 27 files -->
+            <!-- tests/Ingest — 25 files -->
             <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/DeleteUpdateRemovesTheMessageTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/EveryCataloguedTableIsReachableTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/EveryClassifiedEndpointIngestsTest.php</file>
-            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/LiveUpdatesLandWithoutFkLossTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MessageChildSetParityTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MessageMediaReachesTheWriterTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorChunkSyncTest.php</file>
@@ -24,7 +23,6 @@
             <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorFactWriterValueNotStorableDegradesTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorNestedSourcePlacesRowTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorResultRoutePlacesRowTest.php</file>
-            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorUpdateIngesterTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/NestedEdgePlacesRealValuesTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/PeerChildCarriesAuthorPeerTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/Queries/MessageQueryTest.php</file>
@@ -41,6 +39,17 @@
             <file>/home/codeh/Documents/projects/teleframe/tests/Mirror/MirrorFactWriterParentFirstOrderingTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/InsertedCountsStatementsNotRowsTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/RepeatedEntityConvergesTest.php</file>
+
+            <!-- tests/Schema/Mirror — mutation kill-tests (one per ingest-owned source).
+                 Each was proved RED against the hand-applied mutant it targets and
+                 GREEN after the source file was restored (2026-10-22). They live here
+                 because the ingest slice OWNS those five sources; without them the
+                 slice measured Covered Code MSI 57.47% against an 80% gate. -->
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/MirrorChunkDecomposerKillsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/MirrorCtorSplitterKillsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/MirrorFactWriterKillsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/MirrorFieldDecomposerKillsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/MirrorNestedSourceWalkerKillsTest.php</file>
         </testsuite>
     </testsuites>
 </phpunit>

@@ -6,14 +6,52 @@
             "/home/codeh/Documents/projects/teleframe/src/Schema"
         ],
 
-        // Generated artifacts and data files are NOT mutated: the repo forbids hand-edits
-        // there (the schema pipeline owns them), so a surviving mutant in Generated/ is a
-        // question for the generator, not for the slice's test suite.
+        // Source-owned slice: this slice mutates ONLY the files its test suite
+        // asserts on. Measured 2026-10-22 with per-suite coverage (clover):
+        // executing a file is not asserting on it, so the slice owns the files
+        // where its suite is the strongest owner. Excludes are paths RELATIVE to
+        // the source directory (Symfony Finder semantics); absolute patterns do
+        // not filter relative pathnames.
         "excludes": [
-            "/home/codeh/Documents/projects/teleframe/src/Schema/Generated",
-            "/home/codeh/Documents/projects/teleframe/src/Schema/schema",
-            "/home/codeh/Documents/projects/teleframe/src/Schema/skills",
-            "/home/codeh/Documents/projects/teleframe/src/Schema/config"
+            "Generated",
+            "schema",
+            "skills",
+            "config",
+            "Eloquent/AccountContext.php",
+            "Eloquent/AccountScoped.php",
+            "Eloquent/AccountScope.php",
+            "Eloquent/PeerIdTool.php",
+            "Eloquent/PeerResolution.php",
+            "Eloquent/PeerShapeTool.php",
+            "Generator/CodeWriter.php",
+            "Generator/DtoGenerator.php",
+            "Generator/EventGenerator.php",
+            "Generator/FactoryGenerator.php",
+            "Generator/HorizontalEntityRelations.php",
+            "Generator/Manifest.php",
+            "Generator/MigrationGenerator.php",
+            "Generator/ModelGenerator.php",
+            "Generator/Model/TlConstructor.php",
+            "Generator/Model/TlMethod.php",
+            "Generator/Model/TlParam.php",
+            "Generator/Model/TlScheme.php",
+            "Generator/Model/TlType.php",
+            "Generator/Naming.php",
+            "Generator/RequestGenerator.php",
+            "Generator/SchemaRegenerator.php",
+            "Generator/TeleframeSchemeLoader.php",
+            "Generator/TlCanon.php",
+            "Generator/TlParseException.php",
+            "Generator/TlParser.php",
+            "Generator/TlRegenerateException.php",
+            "Generator/ValidatorGenerator.php",
+            "Mirror/MirrorChunkDecomposer.php",
+            "Mirror/MirrorCtorSplitter.php",
+            "Mirror/MirrorFactWriter.php",
+            "Mirror/MirrorFieldDecomposer.php",
+            "Mirror/MirrorNestedSourceWalker.php",
+            "SchemaArtifacts.php",
+            "WireSchemaCoverage.php"
         ]
     },
 
