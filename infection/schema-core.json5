@@ -42,7 +42,18 @@
         ]
     },
 
-    "timeout": 120,
+    // The effective per-mutant process timeout is
+    //   min(5 + 5 * nominalTestExecutionTime, this value)
+    // (MEASURED in vendor/infection/infection/src/Process/Factory/
+    // MutantProcessContainerFactory.php:75). With `timeout: 120` the cap bound
+    // for every mutant whose covering set cost more than ~23s, and the core
+    // slice's heaviest covering sets cost up to 178.7s — so legitimate mutants
+    // were booked as TIMED OUT instead of being measured. A timeout is not a
+    // kill and not an escape: it is a measurement that never happened, and
+    // `timeoutsAsEscaped` books it as an escape, so the run UNDER-REPORTED the
+    // score it had earned. 900s leaves the cap above the measured maximum
+    // covering cost.
+    "timeout": 900,
 
     "timeoutsAsEscaped": true,
 

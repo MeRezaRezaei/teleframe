@@ -57,6 +57,10 @@
 
             <!-- tests/Core/Methods — 1 file -->
             <file>/home/codeh/Documents/projects/teleframe/tests/Core/Methods/UncuratedMethodResolutionTest.php</file>
+
+            <!-- focused coverage for clover-never-executed owned files -->
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/TlParseExceptionFocusedTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/TlRegenerateExceptionFocusedTest.php</file>
         </testsuite>
     </testsuites>
 </phpunit>

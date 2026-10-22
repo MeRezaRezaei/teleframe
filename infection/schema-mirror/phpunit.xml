@@ -45,6 +45,24 @@
             <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/ScalarVectorChildElementTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/TelegramAccountUserIdIsUnsignedAndUniqueTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/TenantForeignKeyTargetTest.php</file>
+            <!-- focused coverage for clover-never-executed owned files -->
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/EndpointCoverageFocusedTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/MirrorSchemaExceptionFocusedTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/TlAnchorModelFocusedTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/TfChildModelFocusedTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/MirrorKeySpecFocusedTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/MirrorNestedSourceFocusedTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/MirrorTableEntryFocusedTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/MirrorColumnTypeFocusedTest.php</file>
+            <!-- survivor kill-tests, one per source file with escaped mutants -->
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/MirrorRelationPlanKillsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/EndpointCoverageKillsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/MirrorTableResolverKillsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/MirrorCatalogKillsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/PinsDeclaredForeignKeyLegsKillsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/MirrorFactDecomposerKillsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/MirrorShapeKillsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/MirrorValueDefaultsKillsTest.php</file>
         </testsuite>
     </testsuites>
 </phpunit>
