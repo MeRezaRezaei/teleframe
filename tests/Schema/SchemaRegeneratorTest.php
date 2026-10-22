@@ -6,6 +6,7 @@ namespace MeRezaRezaei\Teleframe\Tests\Schema;
 
 use MeRezaRezaei\Teleframe\Schema\Generator\SchemaRegenerator;
 use MeRezaRezaei\Teleframe\Schema\Generator\TlRegenerateException;
+use MeRezaRezaei\Teleframe\Tests\Support\TempTree;
 use PHPUnit\Framework\TestCase;
 
 final class SchemaRegeneratorTest extends TestCase
@@ -17,12 +18,20 @@ final class SchemaRegeneratorTest extends TestCase
      *  against classified ctors and rejects mini schemes as drift). */
     private const SOURCES = self::PACKAGE_ROOT.'/schema/sources';
 
+    private ?TempTree $tmp = null;
+
+    /** A full regenerated tree lands here (~17 MB per call); it MUST be
+     *  removed, because Infection runs this class once per owned mutant. */
     private function tmpDir(string $tag): string
     {
-        $dir = sys_get_temp_dir().'/tlgen-'.$tag.'-'.uniqid();
-        mkdir($dir, 0777, true);
+        $this->tmp ??= new TempTree;
+        return $this->tmp->make('tlgen-'.$tag);
+    }
 
-        return $dir;
+    protected function tearDown(): void
+    {
+        $this->tmp?->cleanup();
+        $this->tmp = null;
     }
 
     public function test_regenerate_writes_outputs_and_manifest(): void

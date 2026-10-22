@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Tests\Schema;
 
 use MeRezaRezaei\Teleframe\Schema\Generator\SchemaRegenerator;
+use MeRezaRezaei\Teleframe\Tests\Support\TempTree;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -23,12 +24,23 @@ final class SchemaFixesW04Test extends TestCase
 
     private const HAND_AUTHORED = '2026_09_05_000000_create_fake_widgets_table.php';
 
+    private ?TempTree $tmp = null;
+
+    /** The ship dir is a full regenerated tree (~17 MB); it MUST be removed:
+     *  a leak here is multiplied by every mutant the gate runs. */
     private function shipDir(): string
     {
-        $dir = sys_get_temp_dir().'/w04-'.uniqid();
+        $this->tmp ??= new TempTree;
+        $dir = $this->tmp->make('w04');
         mkdir($dir.'/src/Laravel/Migrations', 0777, true);
 
         return $dir;
+    }
+
+    protected function tearDown(): void
+    {
+        $this->tmp?->cleanup();
+        $this->tmp = null;
     }
 
     /**
