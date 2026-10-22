@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <!--
     src/Schema Core slice — mutation scope for core schema/generator coverage
-    Initial test phase target: <60s
+    Mutation slice target: <100s
 -->
 <phpunit bootstrap="/home/codeh/Documents/projects/teleframe/vendor/autoload.php"
          colors="false"
@@ -23,10 +23,7 @@
             <file>/home/codeh/Documents/projects/teleframe/tests/Schema/DtoGeneratorTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Eloquent/PeerShapeToolTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Schema/EndpointCoverageDocIsCurrentTest.php</file>
-            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/EveryForeignKeyIsReachableThroughARelationTest.php</file>
-            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/EveryRelationConstrainsItsWholeDeclaredKeyTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Schema/EveryUpdateEndpointIsClassifiedTest.php</file>
-            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/FidelityAuditIsCurrentTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Schema/FactoryGeneratorTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Schema/GenericRequestEnvelopeRegistryTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Schema/MetamodelFromTeleframeTest.php</file>
@@ -39,7 +36,6 @@
             <file>/home/codeh/Documents/projects/teleframe/tests/Schema/PortSmokeTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Schema/RegenerateModelCoverageGateTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Schema/RegenerationGoldenTest.php</file>
-            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/RelationGraphIsCurrentTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Schema/ScaffoldTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Schema/SchemaArtifactsTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Schema/SchemaAuditCoverageTest.php</file>

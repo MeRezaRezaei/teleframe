@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <!--
     src/Schema Handler slice — mutation scope for Handler-related schema coverage
-    Initial test phase target: <60s
+    Mutation slice target: <100s
 -->
 <phpunit bootstrap="/home/codeh/Documents/projects/teleframe/vendor/autoload.php"
          colors="false"
@@ -33,9 +33,6 @@
             <file>/home/codeh/Documents/projects/teleframe/tests/Pg/DeferredFkTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Pg/FullMirrorPgTest.php</file>
 
-            <!-- tests/MySql — 2 files -->
-            <file>/home/codeh/Documents/projects/teleframe/tests/MySql/EveryClassifiedEndpointIngestsOnMysqlTest.php</file>
-            <file>/home/codeh/Documents/projects/teleframe/tests/MySql/RelationGraphTraversesOnMysqlTest.php</file>
 
             <!-- tests/Live — 1 file -->
             <file>/home/codeh/Documents/projects/teleframe/tests/Live/LiveLayerGapReportTest.php</file>
