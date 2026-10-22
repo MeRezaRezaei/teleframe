@@ -1580,4 +1580,147 @@ final class IngestConsumerTest extends IngestTestCase
         self::assertArrayHasKey('entry-1', $result);
         self::assertSame('2', $result['entry-1']['v']);
     }
+
+    /**
+     * replayDeadLetter drains EVERY full window, not just the first.
+     *
+     * 150 retryable entries take two xrange windows (100 + 50). The exact
+     * count kills `Increment` on `$replayed++` and `DoWhile` on the window
+     * condition; the non-empty second window kills `DecrementInteger` on
+     * `$removed = 0`, which would make `$removed > 0` false after the first
+     * window and silently leave 50 entries behind.
+     */
+    public function test_replay_dead_letter_drains_every_full_window(): void
+    {
+        $redis = new ArrayRedis;
+        $consumer = new IngestConsumer($redis);
+
+        for ($i = 0; $i < 150; $i++) {
+            $redis->xadd(StreamSchema::DL, '*', StreamSchema::fields([
+                'v' => StreamSchema::VERSION,
+                'account_id' => '1',
+                'seq' => (string) $i,
+                'position' => '0',
+                'constructor' => 'updateNewMessage',
+                'ts' => (string) time(),
+            ]));
+        }
+
+        self::assertSame(150, $consumer->replayDeadLetter());
+        self::assertSame(
+            [],
+            $redis->xrange(StreamSchema::DL, '-', '+', 1000),
+            'every retryable entry was removed, across both windows',
+        );
+        self::assertCount(150, $redis->streamEntries(StreamSchema::STREAM));
+    }
+
+    /**
+     * A non-retryable entry at the HEAD must not stop the scan.
+     *
+     * `continue` mutated to `break` replays the head window's later entries
+     * too only while they precede the poison row; putting the poison FIRST
+     * means `break` replays 0. The exact count and the surviving DL id make
+     * that visible, and the republished count proves the good entry moved.
+     */
+    public function test_replay_dead_letter_continues_past_a_non_retryable_head(): void
+    {
+        $redis = new ArrayRedis;
+        $consumer = new IngestConsumer($redis);
+
+        $poisonId = $redis->xadd(StreamSchema::DL, '*', [
+            'account_id' => '1',
+            'seq' => '0',
+            'position' => '0',
+            'ts' => (string) time(),
+        ]);
+
+        $redis->xadd(StreamSchema::DL, '*', StreamSchema::fields([
+            'v' => StreamSchema::VERSION,
+            'account_id' => '1',
+            'seq' => '1',
+            'position' => '0',
+            'constructor' => 'updateNewMessage',
+            'ts' => (string) time(),
+        ]));
+
+        self::assertSame(1, $consumer->replayDeadLetter());
+
+        self::assertSame(
+            [$poisonId],
+            array_keys($redis->xrange(StreamSchema::DL, '-', '+', 100)),
+            'the non-retryable entry stays for forensics; it never blocks the scan',
+        );
+        self::assertCount(1, $redis->streamEntries(StreamSchema::STREAM));
+    }
+
+    /**
+     * normalizeEntries keeps the string-key branch and casts field VALUES to
+     * strings. `is_string($key)` mutated to `is_int($key)` drops every
+     * string-keyed field map; a removed `(string)` cast lets an int through
+     * and the schema then rejects a payload it should have accepted.
+     */
+    public function test_normalize_entries_casts_every_field_value_to_string(): void
+    {
+        $consumer = new IngestConsumer(new ArrayRedis);
+        $reflection = new \ReflectionClass($consumer);
+        $method = $reflection->getMethod('normalizeEntries');
+        $method->setAccessible(true);
+
+        $result = $method->invoke($consumer, [
+            'entry-7' => [
+                'v' => 2,
+                'account_id' => 1,
+                'seq' => 1,
+                'position' => 0,
+                'constructor' => 'updateNewMessage',
+                'ts' => 123,
+            ],
+        ]);
+
+        self::assertArrayHasKey('entry-7', $result);
+        self::assertSame([
+            'v' => '2',
+            'account_id' => '1',
+            'seq' => '1',
+            'position' => '0',
+            'constructor' => 'updateNewMessage',
+            'ts' => '123',
+        ], $result['entry-7']);
+    }
+
+    /**
+     * The numeric pair shape (RESP2 `[id, fields]`) survives and its id
+     * becomes the key. A falsified `is_array($value[1])` guard drops it, so
+     * the key assertion — not merely "is an array" — is the kill.
+     */
+    public function test_normalize_entries_keeps_the_numeric_pair_shape(): void
+    {
+        $consumer = new IngestConsumer(new ArrayRedis);
+        $reflection = new \ReflectionClass($consumer);
+        $method = $reflection->getMethod('normalizeEntries');
+        $method->setAccessible(true);
+
+        $result = $method->invoke($consumer, [
+            ['126-0', ['v' => '2', 'account_id' => '1', 'seq' => '1', 'position' => '0', 'constructor' => 'updateNewMessage', 'ts' => '123']],
+        ]);
+
+        self::assertSame(['126-0'], array_keys($result));
+        self::assertSame('2', $result['126-0']['v']);
+    }
+
+    /**
+     * A non-array argument is empty, never a partial walk. `! is_array(...)`
+     * inverted returns [] for the real inputs every other test feeds it.
+     */
+    public function test_normalize_entries_refuses_a_non_array_argument(): void
+    {
+        $consumer = new IngestConsumer(new ArrayRedis);
+        $reflection = new \ReflectionClass($consumer);
+        $method = $reflection->getMethod('normalizeEntries');
+        $method->setAccessible(true);
+
+        self::assertSame([], $method->invoke($consumer, 'not-an-array'));
+        self::assertSame([], $method->invoke($consumer, null));
+    }
 }

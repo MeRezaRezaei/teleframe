@@ -143,6 +143,46 @@ final class RouteTableSnapshotCostTest extends IngestTestCase
         self::assertSame([], $seen);
     }
 
+    /**
+     * Claimed and fresh batches in ONE pass share ONE snapshot.
+     *
+     * The per-pass laziness (`$routes ??= ...`) is invisible when only one
+     * batch is non-empty: `??=` and `=` both read once. A stale orphan (batch
+     * 1) plus fresh traffic (batch 3) makes the pass touch two non-empty
+     * batches, and the second must reuse the first read.
+     */
+    public function test_claimed_and_fresh_batches_share_one_snapshot(): void
+    {
+        $this->seedRoute();
+
+        $sink = new RedisStreamSink($this->redis, self::ACCOUNT);
+        $sink->handle(
+            ['_' => 'updateNewMessage', 'message' => ['_' => 'message', 'id' => 1]],
+            (string) self::ACCOUNT,
+        );
+
+        // Deliver to a DIFFERENT consumer and let it die: the next pass
+        // claims the orphan as its first non-empty batch.
+        $this->redis->xreadgroup(StreamSchema::GROUP, 'crashed-9', [StreamSchema::STREAM => 10], '>');
+        $this->redis->warpTime(61_000);
+
+        // Fresh traffic arrives in the same pass (third batch).
+        $sink->handle(
+            ['_' => 'updateNewMessage', 'message' => ['_' => 'message', 'id' => 2]],
+            (string) self::ACCOUNT,
+        );
+
+        $stats = $this->consumer->consumeOnce();
+
+        self::assertSame(2, $stats['processed']);
+        self::assertSame(
+            1,
+            $this->redis->hgetallCalls,
+            'claimed and fresh batches are one pass, so one route-table snapshot',
+        );
+        self::assertCount(2, $this->redis->streamEntries(self::TARGET));
+    }
+
     private function seedRoute(): void
     {
         (new RouteTable($this->redis))->set('updateNewMessage*', self::TARGET);
