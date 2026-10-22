@@ -80,6 +80,16 @@ php bin/infection-preflight.php "$SCOPE"
 echo "== mutation gate ($SCOPE): mysql tests skipped (TELEFRAME_MYSQL_SKIP=1) =="
 echo "== mutation gate ($SCOPE): isolated tmp $TMPDIR =="
 echo "== mutation gate ($SCOPE): measuring (min Covered MSI ${MIN_MSI}) =="
+# The measurement and the ASSERTION are two different things, and one of them must
+# not hide the other. Infection exits non-zero when Covered MSI misses the
+# threshold, and `set -e` used to abort the script right there — so the assert
+# (accounting closes, nothing errored, skipped share under the limit, kill floor
+# against the committed baseline) never ran on exactly the runs that need it most.
+# The failure mode it exists to catch — a scope that stops covering its source —
+# is the same one that produces a low MSI. Measured 2026-10-22 on
+# schema-ingest: MSI 57.47% failed the run and the accounting assertion that
+# would have named the cause never executed.
+set +e
 vendor/bin/infection \
     -c "$CONFIG" \
     -j4 \
@@ -87,8 +97,23 @@ vendor/bin/infection \
     --min-msi=0 \
     --min-covered-msi="$MIN_MSI" \
     --no-progress
+MEASURE_RC=$?
+set -e
 
 echo "== mutation gate ($SCOPE): asserting the result =="
-php bin/infection-result-assert.php "$SUMMARY" "$SCOPE"
+if [ -f "$SUMMARY" ]; then
+    set +e
+    php bin/infection-result-assert.php "$SUMMARY" "$SCOPE"
+    ASSERT_RC=$?
+    set -e
+else
+    echo "  no summary at $SUMMARY — the run produced no artifact, which is not a result"
+    ASSERT_RC=1
+fi
+
+if [ "$MEASURE_RC" -ne 0 ] || [ "$ASSERT_RC" -ne 0 ]; then
+    echo "== mutation gate ($SCOPE): FAILED (measure rc=$MEASURE_RC, assert rc=$ASSERT_RC) =="
+    exit 1
+fi
 
 echo "== mutation gate ($SCOPE): PASSED =="
