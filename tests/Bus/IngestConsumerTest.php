@@ -22,29 +22,29 @@ use Psr\Log\NullLogger;
 
 final class TestLogger implements LoggerInterface
 {
-    /** @var list<array{0: string, 1: array<string, mixed>}> */
+    /** @var list<array{0: string, 1: string, 2: array<string, mixed>}> */
     public array $calls = [];
 
-    public function emergency($message, array $context = []): void {}
+    public function emergency($message, array $context = []): void { $this->calls[] = ['emergency', (string) $message, $context]; }
 
-    public function alert($message, array $context = []): void {}
+    public function alert($message, array $context = []): void { $this->calls[] = ['alert', (string) $message, $context]; }
 
-    public function critical($message, array $context = []): void {}
+    public function critical($message, array $context = []): void { $this->calls[] = ['critical', (string) $message, $context]; }
 
-    public function error($message, array $context = []): void {}
+    public function error($message, array $context = []): void { $this->calls[] = ['error', (string) $message, $context]; }
 
-    public function warning($message, array $context = []): void {}
+    public function warning($message, array $context = []): void { $this->calls[] = ['warning', (string) $message, $context]; }
 
-    public function notice($message, array $context = []): void {}
+    public function notice($message, array $context = []): void { $this->calls[] = ['notice', (string) $message, $context]; }
 
-    public function info($message, array $context = []): void {}
+    public function info($message, array $context = []): void { $this->calls[] = ['info', (string) $message, $context]; }
 
     public function debug($message, array $context = []): void
     {
-        $this->calls[] = [$message, $context];
+        $this->calls[] = ['debug', (string) $message, $context];
     }
 
-    public function log($level, $message, array $context = []): void {}
+    public function log($level, $message, array $context = []): void { $this->calls[] = [(string) $level, (string) $message, $context]; }
 }
 
 /**
@@ -403,6 +403,12 @@ final class IngestConsumerTest extends IngestTestCase
                 $routed[] = [$update['_'], $accountId];
             },
         );
+
+        $ref = new \ReflectionClass($consumer);
+        $prop = $ref->getProperty('onRouted');
+        $prop->setAccessible(true);
+        $onRouted = $prop->getValue($consumer);
+        self::assertNotNull($onRouted, 'onRouted should be bound');
 
         $stats = $consumer->consumeOnce();
 
@@ -1722,5 +1728,800 @@ final class IngestConsumerTest extends IngestTestCase
 
         self::assertSame([], $method->invoke($consumer, 'not-an-array'));
         self::assertSame([], $method->invoke($consumer, null));
+    }
+
+    // === added mutant-killing tests ===
+
+    public function test_reclaim_stale_pending_logs_debug_and_info_with_exact_context(): void
+    {
+        $redis = new ArrayRedis;
+        $logger = new TestLogger;
+        $consumer = new IngestConsumer($redis, null, null, null, $logger, 'worker');
+
+        // publish one entry and deliver to a (dead) consumer so it stays pending
+        $redis->xadd(StreamSchema::STREAM, '*', ['v' => 2, 'account_id' => 7, 'seq' => 1, 'position' => 1, 'constructor' => 'updateNewMessage', 'ts' => 1]);
+        $redis->xreadgroup(StreamSchema::GROUP, 'crashed-9', [StreamSchema::STREAM => 10], '>');
+        $redis->warpTime(61_000);
+
+        $reflection = new \ReflectionClass($consumer);
+        $method = $reflection->getMethod('reclaimStalePending');
+        $method->setAccessible(true);
+
+        $result = $method->invoke($consumer);
+
+        self::assertNotEmpty($result);
+        // logger debug called with group and pending
+        $debug = array_values(array_filter($logger->calls, fn ($c) => $c[0] === 'debug'));
+        self::assertNotEmpty($debug, 'debug must be called when pending > 0');
+        self::assertSame('bus group has pending entries', $debug[0][1]);
+        self::assertSame(StreamSchema::GROUP, $debug[0][2]['group']);
+        self::assertSame(1, $debug[0][2]['pending']);
+
+        // logger info called with count
+        $info = array_values(array_filter($logger->calls, fn ($c) => $c[0] === 'info'));
+        self::assertNotEmpty($info, 'info must be called when claimed non-empty');
+        self::assertSame('reclaimed stale pending bus entries', $info[0][1]);
+        self::assertSame(1, $info[0][2]['count']);
+    }
+
+    public function test_reclaim_stale_pending_returns_empty_without_logging_when_no_pending(): void
+    {
+        $redis = new ArrayRedis;
+        $logger = new TestLogger;
+        $consumer = new IngestConsumer($redis, null, null, null, $logger, 'worker');
+
+        $reflection = new \ReflectionClass($consumer);
+        $method = $reflection->getMethod('reclaimStalePending');
+        $method->setAccessible(true);
+
+        $result = $method->invoke($consumer);
+        self::assertSame([], $result);
+        self::assertSame([], $logger->calls, 'no pending => no debug/info');
+    }
+
+    public function test_reclaim_stale_pending_normalize_coalesce_shape(): void
+    {
+        // xautoclaim returns ['entries' => ...] (phpredis shape) OR [1 => ...] (predis)
+        $redis = new ArrayRedis;
+        $consumer = new IngestConsumer($redis, null, null, null, new TestLogger, 'worker');
+
+        // phpredis shape path
+        $reflection = new \ReflectionClass($consumer);
+        $method = $reflection->getMethod('reclaimStalePending');
+        $method->setAccessible(true);
+
+        // deliver+age
+        $redis->xadd(StreamSchema::STREAM, '*', ['v' => 2, 'account_id' => 7, 'seq' => 1, 'position' => 1, 'constructor' => 'updateNewMessage', 'ts' => 1]);
+        $redis->xreadgroup(StreamSchema::GROUP, 'crashed-9', [StreamSchema::STREAM => 10], '>');
+        $redis->warpTime(61_000);
+
+        $result = $method->invoke($consumer);
+        self::assertNotEmpty($result);
+    }
+
+    public function test_replay_dead_letter_republishes_and_logs_exact_count(): void
+    {
+        $redis = new ArrayRedis;
+        $logger = new TestLogger;
+        $consumer = new IngestConsumer($redis, null, null, null, $logger);
+
+        // publish a retryable v2 entry to DL
+        $redis->xadd(StreamSchema::DL, '*', [
+            'v' => 2,
+            'account_id' => 7,
+            'seq' => 1,
+            'position' => 1,
+            'constructor' => 'updateNewMessage',
+            'ts' => 5,
+            'reason' => 'ingest-failed 7/1/1',
+            'error' => 'boom',
+        ]);
+
+        $result = $consumer->replayDeadLetter();
+
+        self::assertSame(1, $result);
+        self::assertCount(1, $redis->streamEntries(StreamSchema::STREAM));
+        self::assertCount(0, $redis->streamEntries(StreamSchema::DL));
+
+        // republished entry must be v2 identity without reason/error tags
+        $entry = $redis->streamEntries(StreamSchema::STREAM)[0][1];
+        self::assertSame('2', (string) $entry['v']);
+        self::assertArrayNotHasKey('reason', $entry);
+        self::assertArrayNotHasKey('error', $entry);
+
+        $info = array_values(array_filter($logger->calls, fn ($c) => $c[0] === 'info'));
+        self::assertNotEmpty($info);
+        self::assertSame('dead-letter replay finished', $info[0][1]);
+        self::assertSame(1, $info[0][2]['replayed']);
+    }
+
+    public function test_replay_dead_letter_skips_non_retryable_and_leaves_them(): void
+    {
+        $redis = new ArrayRedis;
+        $consumer = new IngestConsumer($redis);
+
+        $redis->xadd(StreamSchema::DL, '*', [
+            'garbage' => 'no',
+        ]);
+
+        $result = $consumer->replayDeadLetter();
+
+        self::assertSame(0, $result);
+        self::assertCount(1, $redis->streamEntries(StreamSchema::DL));
+        self::assertCount(0, $redis->streamEntries(StreamSchema::STREAM));
+    }
+
+    public function test_replay_dead_letter_maxlen_option_is_passed(): void
+    {
+        // Use a mock Redis to capture xadd options on replay
+        $mock = $this->createMock(\MeRezaRezaei\Teleframe\Bus\RedisConnectionContract::class);
+
+        // xrange returns one retryable entry
+        $mock->method('xrange')->willReturn([
+            'dl-1' => [
+                'v' => 2, 'account_id' => 7, 'seq' => 1, 'position' => 1,
+                'constructor' => 'updateNewMessage', 'ts' => 5,
+            ],
+        ]);
+        $mock->method('xdel')->willReturn(1);
+
+        $captured = null;
+        $mock->expects(self::once())
+            ->method('xadd')
+            ->with(
+                StreamSchema::STREAM,
+                '*',
+                self::anything(),
+                self::callback(function ($opts) use (&$captured) {
+                    $captured = $opts;
+                    return isset($opts['maxlen']) && $opts['maxlen'] === \MeRezaRezaei\Teleframe\Bus\RedisStreamSink::DEFAULT_MAXLEN;
+                })
+            );
+
+        $consumer = new IngestConsumer($mock);
+        $consumer->replayDeadLetter();
+
+        self::assertIsArray($captured);
+    }
+
+    public function test_hydrate_throws_runtime_exception_with_exact_message_when_no_row(): void
+    {
+        $redis = new ArrayRedis;
+        $consumer = new IngestConsumer($redis);
+
+        $reflection = new \ReflectionClass($consumer);
+        $method = $reflection->getMethod('hydrate');
+        $method->setAccessible(true);
+
+        $entry = [
+            'v' => 2,
+            'account_id' => 7,
+            'seq' => 999999,
+            'position' => 999999,
+            'constructor' => 'updateNewMessage',
+            'ts' => 1,
+        ];
+
+        try {
+            $method->invoke($consumer, $entry);
+            self::fail('expected RuntimeException');
+        } catch (\ReflectionException $e) {
+            // invoke wraps thrown exception
+            $prev = $e->getPrevious();
+            self::assertInstanceOf(\RuntimeException::class, $prev);
+            self::assertStringContainsString('bus entry names no committed tf_updates row', $prev->getMessage());
+            self::assertStringContainsString('updateNewMessage', $prev->getMessage());
+        } catch (\Throwable $e) {
+            self::assertInstanceOf(\RuntimeException::class, $e);
+            self::assertStringContainsString('bus entry names no committed tf_updates row', $e->getMessage());
+        }
+    }
+
+    public function test_dead_letter_tag_and_reason_strings_are_exact(): void
+    {
+        $redis = new ArrayRedis;
+        $consumer = new IngestConsumer($redis);
+
+        $reflection = new \ReflectionClass($consumer);
+        $method = $reflection->getMethod('deadLetter');
+        $method->setAccessible(true);
+
+        // reason + non-empty error => both tags
+        $method->invoke($consumer, ['v' => 2, 'account_id' => 7, 'seq' => 1, 'position' => 1, 'constructor' => 'updateNewMessage', 'ts' => 5], 'ingest-failed 7/1/1', 'boom');
+        $entry = $redis->streamEntries(StreamSchema::DL)[0][1];
+        self::assertSame('ingest-failed 7/1/1', $entry['reason']);
+        self::assertSame('boom', $entry['error']);
+
+        // empty error => error tag filtered out
+        $redis2 = new ArrayRedis;
+        $consumer2 = new IngestConsumer($redis2);
+        $m2 = (new \ReflectionClass($consumer2))->getMethod('deadLetter');
+        $m2->setAccessible(true);
+        $m2->invoke($consumer2, ['v' => 2, 'account_id' => 7, 'seq' => 1, 'position' => 1, 'constructor' => 'updateNewMessage', 'ts' => 5], 'refused-v1', '');
+        $entry2 = $redis2->streamEntries(StreamSchema::DL)[0][1];
+        self::assertSame('refused-v1', $entry2['reason']);
+        self::assertArrayNotHasKey('error', $entry2);
+
+        // reason null => no tags at all
+        $redis3 = new ArrayRedis;
+        $consumer3 = new IngestConsumer($redis3);
+        $m3 = (new \ReflectionClass($consumer3))->getMethod('deadLetter');
+        $m3->setAccessible(true);
+        $m3->invoke($consumer3, ['v' => 2, 'account_id' => 7, 'seq' => 1, 'position' => 1, 'constructor' => 'updateNewMessage', 'ts' => 5], null, '');
+        $entry3 = $redis3->streamEntries(StreamSchema::DL)[0][1];
+        self::assertArrayNotHasKey('reason', $entry3);
+        self::assertArrayNotHasKey('error', $entry3);
+    }
+
+    public function test_dead_letter_maxlen_is_ten_thousand(): void
+    {
+        $redis = new ArrayRedis;
+        $consumer = new IngestConsumer($redis);
+        $method = (new \ReflectionClass($consumer))->getMethod('deadLetter');
+        $method->setAccessible(true);
+
+        // fill beyond maxlen to verify trim bound
+        for ($i = 0; $i < 10005; $i++) {
+            $method->invoke($consumer, ['v' => 2, 'account_id' => 7, 'seq' => $i, 'position' => 1, 'constructor' => 'updateNewMessage', 'ts' => 5], 'r', 'e');
+        }
+        // ArrayRedis trims approximately; stream size must be <= 10000
+        self::assertLessThanOrEqual(10000, count($redis->streams[StreamSchema::DL]));
+    }
+
+    public function test_identity_of_v2_entry_passes_through_minus_extra_tags(): void
+    {
+        $redis = new ArrayRedis;
+        $consumer = new IngestConsumer($redis);
+        $method = (new \ReflectionClass($consumer))->getMethod('identityOf');
+        $method->setAccessible(true);
+
+        $fields = [
+            'v' => '2',
+            'account_id' => '7',
+            'seq' => '3',
+            'position' => '4',
+            'constructor' => 'updateNewMessage',
+            'ts' => '9',
+            'reason' => 'x',
+            'error' => 'y',
+        ];
+
+        $result = $method->invoke($consumer, $fields);
+
+        self::assertSame(StreamSchema::VERSION, $result['v']);
+        self::assertSame(7, $result['account_id']);
+        self::assertSame(3, $result['seq']);
+        self::assertSame(4, $result['position']);
+        self::assertSame('updateNewMessage', $result['constructor']);
+        self::assertSame(9, $result['ts']);
+        self::assertArrayNotHasKey('reason', $result);
+        self::assertArrayNotHasKey('error', $result);
+    }
+
+    public function test_identity_of_legacy_entry_reads_account_id_ts_constructor(): void
+    {
+        $redis = new ArrayRedis;
+        $consumer = new IngestConsumer($redis);
+        $method = (new \ReflectionClass($consumer))->getMethod('identityOf');
+        $method->setAccessible(true);
+
+        $legacyPayload = json_encode([
+            'account_id' => 42,
+            'update' => ['_' => 'updateNewChannelMessage'],
+            'ts' => 777,
+        ], JSON_THROW_ON_ERROR);
+
+        $fields = [
+            'account_id' => '7',
+            'update' => $legacyPayload,
+            'ts' => '5',
+        ];
+
+        $result = $method->invoke($consumer, $fields);
+
+        self::assertSame(StreamSchema::VERSION, $result['v']);
+        self::assertSame(42, $result['account_id']);
+        self::assertSame(777, $result['ts']);
+        self::assertSame('updateNewChannelMessage', $result['constructor']);
+        self::assertSame(StreamSchema::NO_ROW_SEQ, $result['seq']);
+        self::assertSame(StreamSchema::NO_ROW_POSITION, $result['position']);
+    }
+
+    public function test_identity_of_legacy_entry_falls_back_to_sentinels_when_unreadable(): void
+    {
+        $redis = new ArrayRedis;
+        $consumer = new IngestConsumer($redis);
+        $method = (new \ReflectionClass($consumer))->getMethod('identityOf');
+        $method->setAccessible(true);
+
+        $fields = [
+            'account_id' => '9',
+            'update' => 'not-json',
+            'ts' => '11',
+        ];
+
+        $result = $method->invoke($consumer, $fields);
+
+        self::assertSame(9, $result['account_id']);
+        self::assertSame(11, $result['ts']);
+        self::assertSame('', $result['constructor']);
+        self::assertSame(StreamSchema::NO_ROW_SEQ, $result['seq']);
+        self::assertSame(StreamSchema::NO_ROW_POSITION, $result['position']);
+    }
+
+    public function test_identity_of_legacy_entry_uses_coalesce_defaults_when_missing(): void
+    {
+        $redis = new ArrayRedis;
+        $consumer = new IngestConsumer($redis);
+        $method = (new \ReflectionClass($consumer))->getMethod('identityOf');
+        $method->setAccessible(true);
+
+        $fields = []; // no account_id, no ts, no update
+
+        $result = $method->invoke($consumer, $fields);
+
+        self::assertSame(0, $result['account_id']);
+        self::assertSame(0, $result['ts']);
+        self::assertSame('', $result['constructor']);
+    }
+
+    public function test_drain_legacy_returns_false_when_no_seam_bound(): void
+    {
+        $redis = new ArrayRedis;
+        $consumer = new IngestConsumer($redis); // no mirrorIngester
+        $method = (new \ReflectionClass($consumer))->getMethod('drainLegacy');
+        $method->setAccessible(true);
+
+        self::assertFalse($method->invoke($consumer, ['update' => '{}']));
+    }
+
+    public function test_drain_legacy_returns_true_when_seam_succeeds(): void
+    {
+        $redis = new ArrayRedis;
+        $called = [];
+        $consumer = new IngestConsumer($redis, null, null, function (array $update, int $accountId) use (&$called) {
+            $called[] = [$update, $accountId];
+            return null;
+        });
+        $method = (new \ReflectionClass($consumer))->getMethod('drainLegacy');
+        $method->setAccessible(true);
+
+        $legacyPayload = json_encode([
+            'account_id' => 7,
+            'update' => ['_' => 'updateNewMessage'],
+            'ts' => 1,
+        ], JSON_THROW_ON_ERROR);
+
+        $result = $method->invoke($consumer, ['update' => $legacyPayload]);
+
+        self::assertTrue($result);
+        self::assertNotEmpty($called);
+    }
+
+    public function test_drain_legacy_logs_warning_and_returns_false_on_failure(): void
+    {
+        $redis = new ArrayRedis;
+        $logger = new TestLogger;
+        $consumer = new IngestConsumer($redis, null, null, function () {
+            throw new \RuntimeException('nope');
+        }, $logger);
+        $method = (new \ReflectionClass($consumer))->getMethod('drainLegacy');
+        $method->setAccessible(true);
+
+        $legacyPayload = json_encode([
+            'account_id' => 7,
+            'update' => ['_' => 'updateNewMessage'],
+            'ts' => 1,
+        ], JSON_THROW_ON_ERROR);
+
+        $result = $method->invoke($consumer, ['update' => $legacyPayload]);
+
+        self::assertFalse($result);
+        $warnings = array_values(array_filter($logger->calls, fn ($c) => $c[0] === 'warning'));
+        self::assertNotEmpty($warnings);
+        self::assertSame('a pre-migration bus entry could not be drained through the mirror seam', $warnings[0][1]);
+        self::assertArrayHasKey('version', $warnings[0][2]);
+    }
+
+    public function test_strike_increments_and_calls_expire(): void
+    {
+        $redis = new ArrayRedis;
+        $c = new IngestConsumer($redis);
+        $m = (new \ReflectionClass($c))->getMethod('strike');
+        $m->setAccessible(true);
+
+        self::assertFalse($m->invoke($c, 'e1'), 'first strike below cap');
+        self::assertSame('1', $redis->hget(StreamSchema::STRIKES_KEY, 'e1'));
+
+        self::assertFalse($m->invoke($c, 'e1'), 'second strike below cap');
+        self::assertSame('2', $redis->hget(StreamSchema::STRIKES_KEY, 'e1'));
+
+        self::assertTrue($m->invoke($c, 'e1'), 'third strike reaches cap');
+        self::assertSame('3', $redis->hget(StreamSchema::STRIKES_KEY, 'e1'));
+    }
+
+    public function test_clear_strike_deletes_field(): void
+    {
+        $redis = new ArrayRedis;
+        $redis->hset(StreamSchema::STRIKES_KEY, 'e1', '2');
+
+        $consumer = new IngestConsumer($redis);
+        $method = (new \ReflectionClass($consumer))->getMethod('clearStrike');
+        $method->setAccessible(true);
+
+        $method->invoke($consumer, 'e1');
+
+        self::assertNull($redis->hget(StreamSchema::STRIKES_KEY, 'e1'));
+    }
+
+    public function test_strike_calls_expire_on_redis(): void
+    {
+        $mock = $this->createMock(\MeRezaRezaei\Teleframe\Bus\RedisConnectionContract::class);
+        $mock->method('hget')->willReturn('0');
+        $mock->expects(self::once())->method('hset');
+        $mock->expects(self::once())->method('expire')->with(StreamSchema::STRIKES_KEY, 3600);
+
+        $consumer = new IngestConsumer($mock);
+        $method = (new \ReflectionClass($consumer))->getMethod('strike');
+        $method->setAccessible(true);
+
+        $method->invoke($consumer, 'e1');
+    }
+
+    public function test_clear_strike_calls_hdel(): void
+    {
+        $mock = $this->createMock(\MeRezaRezaei\Teleframe\Bus\RedisConnectionContract::class);
+        $mock->expects(self::once())->method('hdel')->with(StreamSchema::STRIKES_KEY, 'e1');
+
+        $consumer = new IngestConsumer($mock);
+        $method = (new \ReflectionClass($consumer))->getMethod('clearStrike');
+        $method->setAccessible(true);
+
+        $method->invoke($consumer, 'e1');
+    }
+
+    public function test_pending_total_predis_shape(): void
+    {
+        $redis = new ArrayRedis;
+        $consumer = new IngestConsumer($redis);
+        $method = (new \ReflectionClass($consumer))->getMethod('pendingTotal');
+        $method->setAccessible(true);
+
+        self::assertSame(5, $method->invoke($consumer, [5, '1-0', '5-0', [['c', 5]]]));
+    }
+
+    public function test_pending_total_phpredis_adapter_shape(): void
+    {
+        $redis = new ArrayRedis;
+        $consumer = new IngestConsumer($redis);
+        $method = (new \ReflectionClass($consumer))->getMethod('pendingTotal');
+        $method->setAccessible(true);
+
+        self::assertSame(5, $method->invoke($consumer, [null, 5, '1-0', '5-0', [['c', 5]]]));
+    }
+
+    public function test_pending_total_extended_form_counts_rows(): void
+    {
+        $redis = new ArrayRedis;
+        $consumer = new IngestConsumer($redis);
+        $method = (new \ReflectionClass($consumer))->getMethod('pendingTotal');
+        $method->setAccessible(true);
+
+        $rows = [
+            ['1-0', 'consumer', 1000, 1],
+            ['2-0', 'consumer', 2000, 2],
+        ];
+        self::assertSame(2, $method->invoke($consumer, $rows));
+    }
+
+    public function test_pending_total_empty_and_malformed_returns_zero(): void
+    {
+        $redis = new ArrayRedis;
+        $consumer = new IngestConsumer($redis);
+        $method = (new \ReflectionClass($consumer))->getMethod('pendingTotal');
+        $method->setAccessible(true);
+
+        self::assertSame(0, $method->invoke($consumer, []));
+        self::assertSame(0, $method->invoke($consumer, ['not-numeric', 'min', 'max']));
+        self::assertSame(0, $method->invoke($consumer, [null, 'not-numeric']));
+        // extended form with a non-array row => 0
+        self::assertSame(0, $method->invoke($consumer, [['a'], 'not-array']));
+    }
+
+    public function test_count_slot_exact_boundaries(): void
+    {
+        $method = (new \ReflectionClass(IngestConsumer::class))->getMethod('countSlot');
+        $method->setAccessible(true);
+
+        self::assertSame(5, $method->invoke(null, 5));
+        self::assertSame(5, $method->invoke(null, '5'));
+        self::assertSame(5, $method->invoke(null, '5.0'));
+        self::assertNull($method->invoke(null, null));
+        self::assertNull($method->invoke(null, ''));
+        self::assertNull($method->invoke(null, '1-0'));
+        self::assertNull($method->invoke(null, []));
+        self::assertNull($method->invoke(null, 'abc'));
+    }
+
+    public function test_normalize_entries_phpredis_shape_exact(): void
+    {
+        $redis = new ArrayRedis;
+        $consumer = new IngestConsumer($redis);
+        $method = (new \ReflectionClass($consumer))->getMethod('normalizeEntries');
+        $method->setAccessible(true);
+
+        $input = [
+            '10-0' => ['v' => 2, 'account_id' => 7],
+        ];
+        $result = $method->invoke($consumer, $input);
+
+        self::assertSame(['10-0' => ['v' => '2', 'account_id' => '7']], $result);
+    }
+
+    public function test_normalize_entries_predis_shape_exact(): void
+    {
+        $redis = new ArrayRedis;
+        $consumer = new IngestConsumer($redis);
+        $method = (new \ReflectionClass($consumer))->getMethod('normalizeEntries');
+        $method->setAccessible(true);
+
+        $input = [
+            0 => ['11-0', ['v', 2, 'account_id', 7]],
+        ];
+        $result = $method->invoke($consumer, $input);
+
+        self::assertSame(['11-0' => ['0' => 'v', '1' => '2', '2' => 'account_id', '3' => '7']], $result);
+        // Wait asFieldMap casts keys to string; flat list keys are 0,1,... so yes.
+    }
+
+    public function test_normalize_entries_skips_non_array_and_bad_pairs(): void
+    {
+        $redis = new ArrayRedis;
+        $consumer = new IngestConsumer($redis);
+        $method = (new \ReflectionClass($consumer))->getMethod('normalizeEntries');
+        $method->setAccessible(true);
+
+        // non-array input
+        self::assertSame([], $method->invoke($consumer, 'nope'));
+        self::assertSame([], $method->invoke($consumer, null));
+
+        // pair missing second element
+        $input1 = [0 => '12-0']; // no fields
+        self::assertSame([], $method->invoke($consumer, $input1));
+
+        // pair where second is not array
+        $input2 = [0 => '13-0', 1 => 'not-array'];
+        self::assertSame([], $method->invoke($consumer, $input2));
+
+        // pair where first missing? isset($value[0],$value[1]) false
+        $input3 = [0 => ['v' => 2]]; // $value is array but no [0]/[1]? Actually $value[0] not set
+        self::assertSame([], $method->invoke($consumer, $input3));
+    }
+
+    public function test_normalize_entries_casts_all_values_to_string(): void
+    {
+        $redis = new ArrayRedis;
+        $consumer = new IngestConsumer($redis);
+        $method = (new \ReflectionClass($consumer))->getMethod('normalizeEntries');
+        $method->setAccessible(true);
+
+        $input = [
+            '14-0' => ['num' => 42, 'bool' => true, 'null' => null],
+        ];
+        $result = $method->invoke($consumer, $input);
+        self::assertSame(['14-0' => ['num' => '42', 'bool' => '1', 'null' => '']], $result);
+    }
+
+    public function test_as_field_map_returns_empty_for_non_array(): void
+    {
+        $redis = new ArrayRedis;
+        $consumer = new IngestConsumer($redis);
+        $method = (new \ReflectionClass($consumer))->getMethod('asFieldMap');
+        $method->setAccessible(true);
+
+        self::assertSame([], $method->invoke($consumer, null));
+        self::assertSame([], $method->invoke($consumer, 'str'));
+        self::assertSame(['a' => '1'], $method->invoke($consumer, ['a' => 1]));
+    }
+
+    public function test_routed_handler_returning_false_logs_warning(): void
+    {
+        $redis = new ArrayRedis;
+        $logger = new TestLogger;
+        $flag = false;
+        $consumer = new IngestConsumer(
+            $redis,
+            null,
+            function (array $row, int $accountId, ?int $ts) use (&$flag, $logger): bool {
+                $flag = true;
+                $logger->warning('hook called');
+                return false;
+            },
+            null,
+            $logger
+        );
+
+        (new RouteTable($redis))->set('updateNewChannelMessage*', 'tg:target:messages');
+
+        $sink = new RedisStreamSink($redis, 7);
+        $sink->handle(['_' => 'updateNewChannelMessage', 'message' => ['_' => 'message', 'id' => 1]], '7');
+
+        $redis->hgetallCalls = 0;
+
+        $stats = $consumer->consumeOnce();
+
+        self::assertSame(1, $stats['processed']);
+        self::assertSame(1, $stats['forwarded']);
+
+        $warnings = array_values(array_filter($logger->calls, fn ($c) => $c[0] === 'warning' && str_contains($c[1], 'bus routed handler declined')));
+        self::assertNotEmpty($warnings, 'warning must be logged when onRouted returns false');
+    }
+
+    public function test_routed_handler_returning_true_does_not_log_declined_warning(): void
+    {
+        $redis = new ArrayRedis;
+        $logger = new TestLogger;
+        $consumer = new IngestConsumer(
+            $redis,
+            null,
+            function (array $row, int $accountId, ?int $ts): bool {
+                return true;
+            },
+            null,
+            $logger
+        );
+
+        (new RouteTable($redis))->set('updateNewChannelMessage*', 'tg:target:messages');
+
+        $sink = new RedisStreamSink($redis, 7);
+        $sink->handle(['_' => 'updateNewChannelMessage', 'message' => ['_' => 'message', 'id' => 1]], '7');
+
+        $consumer->consumeOnce();
+
+        $warnings = array_values(array_filter($logger->calls, fn ($c) => str_contains($c[1], 'bus routed handler declined')));
+        self::assertSame([], $warnings);
+    }
+
+    public function test_persistent_failure_logs_warning_then_error_with_exact_messages(): void
+    {
+        $logger = new TestLogger;
+        $consumer = new IngestConsumer(
+            $this->redis,
+            function (\Illuminate\Database\Eloquent\Model $root, int $accountId): void {
+                throw new \RuntimeException('boom-on-stored');
+            },
+            null,
+            null,
+            $logger
+        );
+
+        $this->commitAndPublish($this->messageUpdate());
+
+        // cycle 1,2: warning (retry), cycle 3: error (dead-letter)
+        $consumer->consumeOnce();
+        $consumer->consumeOnce();
+        $consumer->consumeOnce();
+
+        $warnings = array_values(array_filter($logger->calls, fn ($c) => $c[0] === 'warning' && str_contains($c[1], 'bus entry failed; entry stays pending for retry')));
+        self::assertCount(2, $warnings);
+        foreach ($warnings as $i => $w) {
+            self::assertArrayHasKey('entry', $w[2]);
+            self::assertArrayHasKey('attempts', $w[2]);
+            self::assertArrayHasKey('error', $w[2]);
+            self::assertSame('boom-on-stored', $w[2]['error']);
+            self::assertSame($i + 1, $w[2]['attempts']);
+        }
+
+        $errors = array_values(array_filter($logger->calls, fn ($c) => $c[0] === 'error' && str_contains($c[1], 'bus entry failed past the retry cap; dead-lettering')));
+        self::assertCount(1, $errors);
+        self::assertSame('boom-on-stored', $errors[0][2]['error']);
+
+        // dead-letter reason includes ingest-failed and key label
+        $dead = $this->redis->streamEntries(StreamSchema::DL);
+        self::assertCount(1, $dead);
+        self::assertStringStartsWith('ingest-failed', $dead[0][1]['reason']);
+        self::assertSame('boom-on-stored', $dead[0][1]['error']);
+    }
+
+    public function test_non_v2_entry_logs_warning_with_exact_message_and_context(): void
+    {
+        $redis = new ArrayRedis;
+        $logger = new TestLogger;
+        $consumer = new IngestConsumer($redis, null, null, null, $logger);
+
+        // a refused pre-v2 entry
+        $redis->xadd(StreamSchema::STREAM, '*', $this->legacyEntry(['message_id' => 404]));
+
+        $consumer->consumeOnce();
+
+        $warnings = array_values(array_filter($logger->calls, fn ($c) => $c[0] === 'warning' && str_contains($c[1], 'bus entry is not a v')));
+        self::assertNotEmpty($warnings);
+        self::assertSame('bus entry is not a v2 entry; dead-lettered without a payload', $warnings[0][1]);
+        self::assertArrayHasKey('entry', $warnings[0][2]);
+        self::assertArrayHasKey('version', $warnings[0][2]);
+    }
+
+    public function test_non_v2_entry_dead_letter_reason_is_refused_v(): void
+    {
+        $redis = new ArrayRedis;
+        $consumer = new IngestConsumer($redis);
+
+        $redis->xadd(StreamSchema::STREAM, '*', $this->legacyEntry(['message_id' => 404]));
+
+        $consumer->consumeOnce();
+
+        $dead = $redis->streamEntries(StreamSchema::DL);
+        self::assertCount(1, $dead);
+        self::assertStringStartsWith('refused-v', $dead[0][1]['reason']);
+    }
+
+    public function test_replay_dead_letter_continues_past_non_retryable_to_replayable(): void
+    {
+        $redis = new ArrayRedis;
+        $consumer = new IngestConsumer($redis);
+
+        // non-retryable first
+        $redis->xadd(StreamSchema::DL, '*', ['garbage' => 'no']);
+        // retryable second
+        $redis->xadd(StreamSchema::DL, '*', [
+            'v' => 2,
+            'account_id' => 7,
+            'seq' => 1,
+            'position' => 1,
+            'constructor' => 'updateNewMessage',
+            'ts' => 5,
+        ]);
+
+        $result = $consumer->replayDeadLetter();
+
+        self::assertSame(1, $result, 'must replay the retryable entry after the non-retryable one');
+        self::assertCount(1, $redis->streamEntries(StreamSchema::DL), 'non-retryable stays');
+        self::assertCount(1, $redis->streamEntries(StreamSchema::STREAM));
+    }
+
+
+
+    public function test_routed_xadd_passes_maxlen_option_via_consume_once_mock(): void
+    {
+        $captured = null;
+        $redis = $this->createMock(\MeRezaRezaei\Teleframe\Bus\RedisConnectionContract::class);
+
+        $redis->method('hgetall')->willReturn(['updateNewChannelMessage*' => 'tg:target:messages']);
+        $redis->method('xpending')->willReturn([0, null, null, []]);
+        $redis->method('xreadgroup')->willReturnCallback(function ($group, $consumer, $streams, $minId = '>') {
+            if ($minId === '>') {
+                return [
+                    StreamSchema::STREAM => [
+                        'entry-1' => [
+                            'v' => 2,
+                            'account_id' => 7,
+                            'seq' => -1,
+                            'position' => -1,
+                            'constructor' => 'updateNewChannelMessage',
+                            'ts' => 5,
+                        ],
+                    ],
+                ];
+            }
+            return [];
+        });
+        $redis->method('xack')->willReturn(1);
+        $redis->expects(self::once())
+            ->method('xadd')
+            ->with(
+                'tg:target:messages',
+                '*',
+                self::anything(),
+                self::callback(function ($opts) use (&$captured) {
+                    $captured = $opts;
+                    return isset($opts['maxlen']) && $opts['maxlen'] === \MeRezaRezaei\Teleframe\Bus\RedisStreamSink::DEFAULT_MAXLEN;
+                })
+            );
+
+        $consumer = new IngestConsumer($redis);
+        $stats = $consumer->consumeOnce();
+
+        self::assertSame(1, $stats['forwarded']);
+        self::assertIsArray($captured);
     }
 }
