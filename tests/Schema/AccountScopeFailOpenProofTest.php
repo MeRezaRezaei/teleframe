@@ -114,9 +114,9 @@ final class AccountScopeFailOpenProofTest extends TestCase
         $tenants = $rows->map(static fn (Model $r): int => (int) $r->account_id)->unique()->sort()->values()->all();
         $count = $rows->count();
 
-        fwrite(STDERR, "\n[HALF 1 fail-open] sql=".$sql."\n");
-        fwrite(STDERR, '[HALF 1 fail-open] rows='.$count.' tenants=['.implode(',', $tenants)."]\n");
-        fwrite(STDERR, '[HALF 1 fail-open] row ids=['.$rows->pluck('id')->implode(',')."]\n");
+        fwrite(STDOUT, "\n[HALF 1 fail-open] sql=".$sql."\n");
+        fwrite(STDOUT, '[HALF 1 fail-open] rows='.$count.' tenants=['.implode(',', $tenants)."]\n");
+        fwrite(STDOUT, '[HALF 1 fail-open] row ids=['.$rows->pluck('id')->implode(',')."]\n");
 
         // The scope added NO predicate — this is the fail-open mechanism,
         // observed in the emitted SQL rather than inferred from a count.
@@ -158,8 +158,8 @@ final class AccountScopeFailOpenProofTest extends TestCase
                 ->unique()->sort()->values()->all(),
         ]);
 
-        fwrite(STDERR, "\n[HALF 2 control] current=".$scoped['current'].' sql='.$scoped['sql']."\n");
-        fwrite(STDERR, '[HALF 2 control] rows='.count($scoped['ids']).' ids=['.implode(',', $scoped['ids']).'] tenants=['.implode(',', $scoped['tenants'])."]\n");
+        fwrite(STDOUT, "\n[HALF 2 control] current=".$scoped['current'].' sql='.$scoped['sql']."\n");
+        fwrite(STDOUT, '[HALF 2 control] rows='.count($scoped['ids']).' ids=['.implode(',', $scoped['ids']).'] tenants=['.implode(',', $scoped['tenants'])."]\n");
 
         self::assertSame(self::TENANT_A, $scoped['current']);
         self::assertStringContainsString('account_id', $scoped['sql'], 'scope MUST filter when context is active');
@@ -180,7 +180,7 @@ final class AccountScopeFailOpenProofTest extends TestCase
         AccountContext::reset();
         $afterReset = ScopeBlastAnchor::query()->orderBy('id')->pluck('id')->all();
 
-        fwrite(STDERR, "\n[HALF 2b set/reset] scoped_to_B=[".implode(',', $b).'] after_reset=['.implode(',', $afterReset)."]\n");
+        fwrite(STDOUT, "\n[HALF 2b set/reset] scoped_to_B=[".implode(',', $b).'] after_reset=['.implode(',', $afterReset)."]\n");
 
         self::assertSame([1, 2, 3], $afterReset, 'reset re-opens the boundary');
     }
@@ -195,11 +195,11 @@ final class AccountScopeFailOpenProofTest extends TestCase
         $bound = Container::getInstance()->bound('config');
         $current = AccountContext::current();
 
-        fwrite(STDERR, "\n[HALF 3 default] config('teleframe.primary_account_id')=".var_export($loaded, true)."\n");
-        fwrite(STDERR, '[HALF 3 default] teleframe config key present='.($hasKey ? 'YES' : 'NO')
+        fwrite(STDOUT, "\n[HALF 3 default] config('teleframe.primary_account_id')=".var_export($loaded, true)."\n");
+        fwrite(STDOUT, '[HALF 3 default] teleframe config key present='.($hasKey ? 'YES' : 'NO')
             .' bound(config)='.($bound ? 'YES' : 'NO')
             .' AccountContext::current()='.var_export($current, true)."\n");
-        fwrite(STDERR, '[HALF 3 default] env TELEFRAME_PRIMARY_ACCOUNT_ID='.var_export(env('TELEFRAME_PRIMARY_ACCOUNT_ID'), true)."\n");
+        fwrite(STDOUT, '[HALF 3 default] env TELEFRAME_PRIMARY_ACCOUNT_ID='.var_export(env('TELEFRAME_PRIMARY_ACCOUNT_ID'), true)."\n");
 
         self::assertNull($loaded,
             'FINDING if not null: the bootstrap DOES set a primary account — the '
@@ -223,7 +223,7 @@ final class AccountScopeFailOpenProofTest extends TestCase
 
         $resolved = AccountContext::current();
 
-        fwrite(STDERR, sprintf(
+        fwrite(STDOUT, sprintf(
             "\n[configDefault %-22s] AccountContext::current()=%s\n",
             $form,
             var_export($resolved, true),
@@ -279,7 +279,7 @@ final class AccountScopeFailOpenProofTest extends TestCase
         // default cannot be read.
         $resolved = AccountContext::current();
 
-        fwrite(STDERR, "\n[configDefault unreachable] AccountContext::current()="
+        fwrite(STDOUT, "\n[configDefault unreachable] AccountContext::current()="
             .var_export($resolved, true)."\n");
 
         self::assertNull(
@@ -303,9 +303,9 @@ final class AccountScopeFailOpenProofTest extends TestCase
         $openTenants = ScopeBlastAnchor::query()->pluck('account_id')->unique()->sort()->values()->all();
         $closedTenants = AccountContext::for(self::TENANT_A, static fn (): array => ScopeBlastAnchor::query()->pluck('account_id')->unique()->sort()->values()->all());
 
-        fwrite(STDERR, "\n[NON-VACUITY] open ids=[".implode(',', $openIds).'] tenants=['.implode(',', $openTenants)."]\n");
-        fwrite(STDERR, '[NON-VACUITY] closed ids=['.implode(',', $closedIds).'] tenants=['.implode(',', $closedTenants)."]\n");
-        fwrite(STDERR, '[NON-VACUITY] open count='.count($openIds).' closed count='.count($closedIds)."\n");
+        fwrite(STDOUT, "\n[NON-VACUITY] open ids=[".implode(',', $openIds).'] tenants=['.implode(',', $openTenants)."]\n");
+        fwrite(STDOUT, '[NON-VACUITY] closed ids=['.implode(',', $closedIds).'] tenants=['.implode(',', $closedTenants)."]\n");
+        fwrite(STDOUT, '[NON-VACUITY] open count='.count($openIds).' closed count='.count($closedIds)."\n");
 
         // 1. Strictly more rows when open.
         self::assertGreaterThan(count($closedIds), count($openIds),

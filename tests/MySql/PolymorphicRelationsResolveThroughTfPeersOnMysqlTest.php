@@ -66,7 +66,7 @@ final class PolymorphicRelationsResolveThroughTfPeersOnMysqlTest extends MySqlTe
         );
 
         fwrite(
-            STDERR,
+            STDOUT,
             "\n[tf_peers/MySQL] STEP 1 — tf_peers rows in information_schema: ".count($found)."\n",
         );
 

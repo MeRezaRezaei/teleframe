@@ -105,7 +105,7 @@ final class DirectoryEnumeratorGuardsDiscriminateTest extends TestCase
             $report[] = self::judge($site);
         }
 
-        fwrite(STDERR, "\n--- directory-of-classes enumerators in src/ ---\n".implode("\n", $report)."\n");
+        fwrite(STDOUT, "\n--- directory-of-classes enumerators in src/ ---\n".implode("\n", $report)."\n");
 
         self::assertTrue(true, 'enumerators inspected: '.count($sites));
     }
@@ -185,7 +185,7 @@ final class DirectoryEnumeratorGuardsDiscriminateTest extends TestCase
             }
         }
 
-        fwrite(STDERR, "\n--- every directory-source call site in src/ (".count($rows)." total) ---\n".implode("\n", $rows)."\n");
+        fwrite(STDOUT, "\n--- every directory-source call site in src/ (".count($rows)." total) ---\n".implode("\n", $rows)."\n");
 
         self::assertNotSame([], $rows, 'src/ contains no directory-source call site at all — the inventory scanner has rotted.');
     }

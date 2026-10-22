@@ -215,7 +215,7 @@ class MessageSearchPlanTest extends IngestTestCase
             'the indexed search returned nothing, so there was no cost to compare',
         );
 
-        fwrite(STDERR, sprintf(
+        fwrite(STDOUT, sprintf(
             "\n[MessageSearchPlan] 3000-message account: indexed %.2fms, leading-wildcard LIKE %.2fms (%.1fx) — reported, not gated\n",
             $indexed,
             $like,

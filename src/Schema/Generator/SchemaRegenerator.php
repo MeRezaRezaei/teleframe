@@ -299,6 +299,26 @@ final class SchemaRegenerator
      *  --force to override). */
     private const MAX_CTOR_DRIFT_RATIO = 0.30;
 
+    /** @var callable(string): void */
+    private $warn;
+
+    /**
+     * The W-04 ship-dir findings are reported through a sink so that a test can
+     * assert them instead of printing them. That is not cosmetic: Infection's
+     * initial test run calls `$process->stop()` on the FIRST byte the child
+     * writes to stderr (vendor/infection/.../InitialTestsRunner.php), so a test
+     * that echoes a warning turns a green suite into "PHPUnit reported an exit
+     * code of 143". The default remains the CLI's stderr, unchanged.
+     */
+    public function __construct(?callable $warn = null)
+    {
+        $this->warn = $warn === null
+            ? static function (string $message): void {
+                error_log($message, 4);
+            }
+        : \Closure::fromCallable($warn);
+    }
+
     private function shipMigrations(TlScheme $combined, array $migFiles, string $outputDir): array
     {
         $dir = $outputDir.'/src/Laravel/Migrations';
@@ -326,17 +346,17 @@ final class SchemaRegenerator
                     unlink($file);
                 } else {
                     $left[] = $name;
-                    error_log(sprintf(
+                    ($this->warn)(sprintf(
                         '[teleframe][W-04] leaving GENERATED stale migration in place (pass --prune to sweep regenerable artifacts): %s',
                         $name,
-                    ), 4);
+                    ));
                 }
             } else {
                 $left[] = $name;
-                error_log(sprintf(
+                ($this->warn)(sprintf(
                     '[teleframe][W-04] leaving unrecognized hand-authored migration in place (not in ship set, not allow-listed, no GENERATED banner): %s',
                     $name,
-                ), 4);
+                ));
             }
         }
 
