@@ -12094,3 +12094,11 @@ check-test-wallclock-budget               exit 0
     - Success criteria: All Telegram proxy types (SOCKS5, HTTP, MTProto, Bot API, WEB) integrated and working; PHPStan level 5 clean; 123 transport tests (632 assertions) pass; credential guard clean; standalone smoke (116 modules) OK.
     - Evidence: `src/Core/MTProto/Transport/WebProxyBridge.php`, `src/Core/MTProto/Transport/WebProxyStream.php`, `src/Core/MTProto/Transport/WebSocketFrame.php`, `src/Core/MTProto/Connection/WebProxyConnection.php`, `tests/Core/MTProto/Transport/WebProxyBridgeTest.php` (2 official vectors), `tests/Core/MTProto/Transport/WebSocketFrameTest.php`
     - **Finalized (2026-10-22):** feature/proxy-support (3c372175) merged into main at 5f90890f (union-merge of the two verbatim ledgers); five gates re-measured green on the pinned merged tree — Transport 144 tests / 689 assertions OK (1 env skip, RelayAuthW02Test pcntl), ClientOfflineContract 30/101 OK, PHPStan L5 0 errors, standalone smoke EXIT=0, credential guard EXIT=0 (2 pre-existing receipted baseline history exposures — pre-existing, not this change). Evidence: .brain/evidence/2026-10-22-web-proxy-finalize.md. Pushed to GitLab origin (never straight to a GitHub remote; mirror decides what reaches public).
+
+## Cycle 30 — Public-history leak repair (2026-10-22, CI-caught)
+
+- [ ] **Repair the public-history leak and instrument the scanner.** Objective: remove private-tree history from the public GitHub mirror and add the instrumentation that detects it, per incident `.brain/evidence/2026-10-22-public-history-leak-incident.md`.
+    - (1) repair block in `.gitlab-ci.yml` (publish-public: rebuild publish tree + gated force-with-lease push, pre-push surface gate)
+    - (2) scanner + regression test (`bin/scan-credentials.php`, `tests/Credentials/LinkedWorktreeHistoryScanTest.php`)
+    - (3) evidence + registry (this entry + `.brain/agent-registry.md` row)
+    - (4) commit / push / pipeline / verify-public

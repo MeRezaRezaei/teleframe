@@ -154,7 +154,7 @@ variables:
 #   4. resolve the public remote, or STOP with a named error
 #   5. clone the live public branch and COMPARE it with git
 #   6. build the publish commit on top of the public branch tip
-#   7. push it as a linear fast-forward. NO --force. NO --force-with-lease.
+#   7. push it as a linear fast-forward. NO --force. NO --force-with-lease — except the gated repair path (5p), which rebuilds from scratch and uses --force-with-lease pinned to the pre-observed PUBLIC_TIP.
 #
 # Nothing is exported before the gate's own enumeration, nothing is pushed
 # before the exported tree is gated, and nothing is pushed when the public copy
@@ -457,6 +457,87 @@ publish-public:
           --branch "$PUBLIC_BRANCH" "$TF_PUBLIC_REPO_URL" "$PUBLISH_DIR"
       PUBLIC_TIP="$(git -C "$PUBLISH_DIR" rev-parse HEAD)"
       echo "public tip      : $PUBLIC_TIP"
+
+      # ── 5p. HISTORY PURITY. ─────────────────────────────────────────────
+      # The public branch's history must be publish-only. A direct push (or any
+      # out-of-band commit) can leave impure commits on it — commits whose
+      # author/committer is not a publisher or whose subject is not a
+      # `chore(public):` publish. When that happens, rebuild the publish tree
+      # from scratch and force-push it, pinned to the pre-observed PUBLIC_TIP,
+      # so the public branch's history is replaced by a single pure commit.
+      IMPURE_COUNT="$(git -C "$PUBLISH_DIR" log --format='%x09%ae%x09%ce%x09%s' | awk -F'\t' '
+        {
+          if ($0 == "") next
+          author = $2
+          committer = $3
+          subject = $4
+          pure = 0
+          if ((author == "publish@localhost" || author == "export@localhost") && (committer == "publish@localhost" || committer == "export@localhost") && index(subject, "chore(public):") == 1) pure = 1
+          if (!pure) print
+        }
+      ' | grep -c . || true)"
+      echo "history purity  : $IMPURE_COUNT impure commit(s) on the public branch"
+
+      if [ "${IMPURE_COUNT:-0}" -gt 0 ]; then
+        echo ""
+        echo "REPAIR — impure history detected on the public branch; rebuilding from scratch."
+        rm -rf "$PUBLISH_DIR"
+        mkdir -p "$PUBLISH_DIR"
+        tar -C "$EXPORT_DIR" --exclude=./.git -cf - . | tar -C "$PUBLISH_DIR" -xf -
+        git -C "$PUBLISH_DIR" init -q -b "$PUBLIC_BRANCH"
+
+        REPAIR_MANIFEST=/tmp/teleframe-repair-manifest.txt
+        REPAIR_PROMISE=/tmp/teleframe-repair-promise.txt
+        php bin/check-public-surface.php --list > "$REPAIR_MANIFEST"
+        : > "$REPAIR_PROMISE"
+        while IFS= read -r path; do
+          [ -n "$path" ] || continue
+          if [ -f "$PUBLISH_DIR/$path" ]; then
+            printf '%s\n' "$path" >> "$REPAIR_PROMISE"
+          fi
+        done < "$REPAIR_MANIFEST"
+
+        git -C "$PUBLISH_DIR" add -A -- .
+        while IFS= read -r path; do
+          [ -n "$path" ] || continue
+          if [ -f "$PUBLISH_DIR/$path" ]; then
+            git -C "$PUBLISH_DIR" add -f -- "$path"
+          fi
+        done < "$REPAIR_MANIFEST"
+
+        git -C "$PUBLISH_DIR" -c user.name="TelegramBot Repository Publisher" \
+            -c user.email="publish@localhost" commit -q \
+            -m "chore(public): REPAIR — rebuilt publish-only tree (impure history detected)"
+
+        git -C "$PUBLISH_DIR" ls-tree -r --name-only HEAD > /tmp/teleframe-repair-tree.txt
+        LC_ALL=C sort -o /tmp/teleframe-repair-tree.txt /tmp/teleframe-repair-tree.txt
+        LC_ALL=C sort -o "$REPAIR_PROMISE" "$REPAIR_PROMISE"
+        comm -23 "$REPAIR_PROMISE" /tmp/teleframe-repair-tree.txt > /tmp/teleframe-repair-missing.txt
+        REPAIR_MISSING_COUNT="$(grep -c . /tmp/teleframe-repair-missing.txt || true)"
+        if [ "$REPAIR_MISSING_COUNT" -ne 0 ]; then
+          echo ""
+          echo "FATAL — the repair commit is MISSING $REPAIR_MISSING_COUNT path(s) the gate published."
+          echo "        The missing paths:"
+          sed 's/^/          /' /tmp/teleframe-repair-missing.txt
+          echo ""
+          exit 1
+        fi
+        echo "completeness   : repair commit carries every promised path"
+
+        if ! php bin/check-public-surface.php --tree="$PUBLISH_DIR"; then
+          echo ""
+          echo "FATAL — the rebuilt tree does NOT pass the public-surface gate."
+          exit 1
+        fi
+
+        REMOTE_URL="$TF_PUBLIC_REPO_URL"
+        git -C "$PUBLISH_DIR" -c credential.helper= \
+            push --force-with-lease=refs/heads/$PUBLIC_BRANCH:"$PUBLIC_TIP" \
+            "$REMOTE_URL" "HEAD:refs/heads/$PUBLIC_BRANCH"
+
+        echo "REPAIR RESULT  : PUSHED — rebuilt publish-only tree replaced impure history."
+        exit 0
+      fi
 
       # ── 5a. IS THE PUBLIC BRANCH ITSELF CLEAN? ─────────────────────────────
       # The operator's words: "makes sure nothing will be leaked from docs or
@@ -891,7 +972,9 @@ publish-public:
 
       # ── 8. PUSH. LINEAR, FAST-FORWARD, NO FORCE, EVER ──────────────────────
       # No --force. No --force-with-lease. No push option in this file that can
-      # make a non-fast-forward succeed. If the public branch moved between the
+      # make a non-fast-forward succeed — except the gated repair path (5p), which
+      # rebuilds from scratch and uses --force-with-lease pinned to the pre-observed
+      # PUBLIC_TIP. If the public branch moved between the
       # clone above and this push, the remote rejects it as a non-fast-forward
       # and this job goes red — which is the operator's explicit intent: "if the
       # public copy has moved, the push must fail."

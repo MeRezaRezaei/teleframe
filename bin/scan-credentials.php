@@ -134,7 +134,7 @@ declare(strict_types=1);
 //   --no-fragment        disable the fragmented-run pass (faster, weaker)
 //   --binary-prefix=N    bytes of a binary file to scan (default 1048576)
 //   --max-bytes=N        per-file byte cap (default 8388608)
-//   --max-total-bytes=N  whole-scan byte cap (default 268435456)
+//   --max-total-bytes=N  whole-scan byte cap (default 536870912)
 //   --include-ignored    also walk .gitignore'd paths (slow, very noisy)
 //   --quiet              suppress the clean/summary lines only
 //   exit 0 = clean · 1 = findings · 2 = usage error · 3 = scan incomplete
@@ -215,7 +215,14 @@ $quiet = false;
 $fragment = true;
 $binaryPrefix = 1048576;
 $maxBytes = 8388608;
-$maxTotalBytes = 268435456;
+// 512 MiB, sized on 2026-10-22 against the measured whole-history blob volume of
+// this repository's full private history (284.6 MiB — the credential-guard CI job
+// hit the previous 256 MiB cap during the history scan there and exited 3
+// INCOMPLETE over a 1180-commit history). The cap is a runaway guard, not a
+// scan budget: raising it restores a COMPLETE scan, and it is still far below
+// any heap or disk limit this script can reach. Tests that need a smaller cap
+// pass --max-total-bytes explicitly (tests/Credentials/CredentialGuardTest.php).
+$maxTotalBytes = 536870912;
 $includeIgnored = false;
 $historyRefs = 'all';
 $baselineFile = null;
@@ -373,7 +380,26 @@ $read = static function ($handle, int $n): string {
 // 1. Enumeration — TRACKED + UNTRACKED-NOT-IGNORED.
 // ---------------------------------------------------------------------------
 
-$isCheckout = is_dir($root.'/.git');
+// A linked worktree's root carries `.git` as a POINTER FILE ("gitdir: <path>",
+// one line), not as a directory. `is_dir` alone treated that shape as “no
+// checkout”, which silently dropped the entire history axis for every scan
+// whose --root was a linked worktree: measured 2026-10-22, the web-proxy
+// worktree of this repository scanned green (exit 0) with “history NOT
+// SCANNED (no git checkout at --root)” while the same repository's main
+// worktree scan found the history findings — a two-column gate that reports
+// one column empty exactly when the second is the more important one, with a
+// zero exit sealing it. A pointer file counts as a checkout only when it is
+// the well-formed pointer; anything else stays out-of-scope and keeps saying
+// so.
+$gitEntry = $root.'/.git';
+$isCheckout = is_dir($gitEntry);
+$gitDirPointer = '';
+if (! $isCheckout && is_file($gitEntry)) {
+    $gitDirPointer = (string) file_get_contents($gitEntry);
+    if (str_starts_with($gitDirPointer, 'gitdir: ')) {
+        $isCheckout = true;
+    }
+}
 $trackedFiles = [];
 $files = [];
 $mode = 'recursive walk (no git checkout)';
