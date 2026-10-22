@@ -143,4 +143,54 @@ final class PinsDeclaredForeignKeyLegsKillsTest extends IngestTestCase
         $bindings = $child->messages()->getQuery()->getBindings();
         self::assertNotContains(null, $bindings);
     }
+    public function test_declared_key_legs_memo_is_reused(): void
+    {
+        $method = new \ReflectionMethod(
+            \MeRezaRezaei\Teleframe\Schema\Eloquent\PinsDeclaredForeignKeyLegs::class,
+            'declaredKeyLegsMemo',
+        );
+        $method->setAccessible(true);
+
+        $first = $method->invoke(null);
+        $second = $method->invoke(null);
+
+        self::assertSame($first, $second);
+    }
+
+    public function test_constraints_flag_is_reused(): void
+    {
+        $class = \MeRezaRezaei\Teleframe\Schema\Eloquent\PinsDeclaredForeignKeyLegs::class;
+
+        $flag = new \ReflectionProperty($class, 'constraintsFlag');
+        $flag->setAccessible(true);
+
+        $enabled = new \ReflectionMethod($class, 'constraintsAreEnabled');
+        $enabled->setAccessible(true);
+        $enabled->invoke(null);
+
+        $first = $flag->getValue();
+        $enabled->invoke(null);
+        $second = $flag->getValue();
+
+        self::assertSame($first, $second);
+    }
+
+    public function test_cache_key_contains_all_components(): void
+    {
+        $class = \MeRezaRezaei\Teleframe\Schema\Eloquent\PinsDeclaredForeignKeyLegs::class;
+
+        $memoMethod = new \ReflectionMethod($class, 'declaredKeyLegsMemo');
+        $memoMethod->setAccessible(true);
+        $memo = $memoMethod->invoke(null);
+
+        $legsMethod = new \ReflectionMethod($class, 'declaredKeyLegs');
+        $legsMethod->setAccessible(true);
+        $legsMethod->invoke(null, 'tf_messages_media', 'tf_messages', 'id');
+
+        $connection = \Illuminate\Support\Facades\Schema::getConnection();
+        $byKey = $memo[$connection] ?? [];
+
+        $expected = $connection->getName().'|tf_messages_media|tf_messages|id';
+        self::assertArrayHasKey($expected, $byKey);
+    }
 }

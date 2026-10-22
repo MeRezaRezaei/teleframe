@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Tests\Schema\Mirror;
 
 use MeRezaRezaei\Teleframe\Laravel\SchemaArtifacts;
+use MeRezaRezaei\Teleframe\Schema\Generator\Model\TlConstructor;
+use MeRezaRezaei\Teleframe\Schema\Generator\Model\TlParam;
 use MeRezaRezaei\Teleframe\Schema\Generator\Model\TlScheme;
 use MeRezaRezaei\Teleframe\Schema\Generator\TlParser;
 use MeRezaRezaei\Teleframe\Schema\Mirror\EndpointCoverage;
@@ -209,5 +211,280 @@ final class EndpointCoverageKillsTest extends TestCase
             self::assertIsString($endpoint['reason']);
             self::assertNotSame('', $endpoint['reason']);
         }
+    }
+
+    public function test_root_fact_loop_continues_past_non_update_ctor(): void
+    {
+        $scheme = new TlScheme(227);
+        $type = $scheme->ensureType('Update');
+        $type->addConstructor(new TlConstructor('updateFoo', 1, [new TlParam('x', 'int')], 'Update'));
+
+        $catalogPath = tempnam(sys_get_temp_dir(), 'ec');
+        file_put_contents($catalogPath, json_encode([
+            'tf_x' => [
+                'tl' => 'Update',
+                'ctors' => ['zzzNonUpdate', 'updateFoo'],
+                'base' => [['id', 'BIGINT NOT NULL']],
+                'bools' => [],
+                'children' => [],
+            ],
+        ]));
+        $catalog = MirrorCatalog::load($catalogPath, $scheme);
+        unlink($catalogPath);
+
+        $coverage = EndpointCoverage::classify($scheme, $catalog);
+        $endpoint = null;
+        foreach ($coverage->endpoints() as $candidate) {
+            if ($candidate['ctor'] === 'updateFoo') {
+                $endpoint = $candidate;
+                break;
+            }
+        }
+        self::assertNotNull($endpoint);
+        self::assertSame(EndpointCoverage::KIND_ROOT_FACT, $endpoint['kind']);
+    }
+
+    public function test_nested_source_loop_runs(): void
+    {
+        $scheme = new TlScheme(227);
+        $scheme->ensureType('Update')->addConstructor(new TlConstructor('updateNested', 1, [], 'Update'));
+        $fooType = $scheme->ensureType('Foo');
+        $fooType->addConstructor(new TlConstructor('updateNested', 2, [], 'Update'));
+        $scheme->ensureType('Parent')->addConstructor(new TlConstructor('parentCtor', 3, [new TlParam('carried', 'Foo')], 'Parent'));
+
+        $catalogPath = tempnam(sys_get_temp_dir(), 'ec');
+        file_put_contents($catalogPath, json_encode([
+            'tf_foo' => [
+                'tl' => 'Foo',
+                'ctors' => ['dummyCtor'],
+                'base' => [['id', 'BIGINT NOT NULL']],
+                'bools' => [],
+                'children' => [],
+                'sources' => [['ctor' => 'parentCtor', 'field' => 'carried']],
+            ],
+        ]));
+        $catalog = MirrorCatalog::load($catalogPath, $scheme);
+        unlink($catalogPath);
+
+        $coverage = EndpointCoverage::classify($scheme, $catalog);
+        $endpoint = null;
+        foreach ($coverage->endpoints() as $candidate) {
+            if ($candidate['ctor'] === 'updateNested') {
+                $endpoint = $candidate;
+                break;
+            }
+        }
+        self::assertNotNull($endpoint);
+        self::assertSame(EndpointCoverage::KIND_NESTED_SOURCE, $endpoint['kind']);
+    }
+
+    public function test_nested_source_skips_only_missing_carried_types(): void
+    {
+        $scheme = new TlScheme(227);
+        $scheme->ensureType('Update')->addConstructor(new TlConstructor('updateNested', 1, [], 'Update'));
+        $fooType = $scheme->ensureType('Foo');
+        $fooType->addConstructor(new TlConstructor('updateNested', 2, [], 'Update'));
+        $scheme->ensureType('Parent')->addConstructor(new TlConstructor('parentCtor', 3, [new TlParam('carried', 'Foo')], 'Parent'));
+
+        $catalogPath = tempnam(sys_get_temp_dir(), 'ec');
+        file_put_contents($catalogPath, json_encode([
+            'tf_foo' => [
+                'tl' => 'Foo',
+                'ctors' => ['dummyCtor'],
+                'base' => [['id', 'BIGINT NOT NULL']],
+                'bools' => [],
+                'children' => [],
+                'sources' => [['ctor' => 'parentCtor', 'field' => 'carried']],
+            ],
+        ]));
+        $catalog = MirrorCatalog::load($catalogPath, $scheme);
+        unlink($catalogPath);
+
+        $coverage = EndpointCoverage::classify($scheme, $catalog);
+        $endpoint = null;
+        foreach ($coverage->endpoints() as $candidate) {
+            if ($candidate['ctor'] === 'updateNested') {
+                $endpoint = $candidate;
+                break;
+            }
+        }
+        self::assertNotNull($endpoint);
+        self::assertSame(EndpointCoverage::KIND_NESTED_SOURCE, $endpoint['kind']);
+    }
+
+    public function test_nested_source_inner_loop_runs(): void
+    {
+        $scheme = new TlScheme(227);
+        $scheme->ensureType('Update')->addConstructor(new TlConstructor('updateNested', 1, [], 'Update'));
+        $fooType = $scheme->ensureType('Foo');
+        $fooType->addConstructor(new TlConstructor('updateNested', 2, [], 'Update'));
+        $scheme->ensureType('Parent')->addConstructor(new TlConstructor('parentCtor', 3, [new TlParam('carried', 'Foo')], 'Parent'));
+
+        $catalogPath = tempnam(sys_get_temp_dir(), 'ec');
+        file_put_contents($catalogPath, json_encode([
+            'tf_foo' => [
+                'tl' => 'Foo',
+                'ctors' => ['dummyCtor'],
+                'base' => [['id', 'BIGINT NOT NULL']],
+                'bools' => [],
+                'children' => [],
+                'sources' => [['ctor' => 'parentCtor', 'field' => 'carried']],
+            ],
+        ]));
+        $catalog = MirrorCatalog::load($catalogPath, $scheme);
+        unlink($catalogPath);
+
+        $coverage = EndpointCoverage::classify($scheme, $catalog);
+        $endpoint = null;
+        foreach ($coverage->endpoints() as $candidate) {
+            if ($candidate['ctor'] === 'updateNested') {
+                $endpoint = $candidate;
+                break;
+            }
+        }
+        self::assertNotNull($endpoint);
+        self::assertSame(EndpointCoverage::KIND_NESTED_SOURCE, $endpoint['kind']);
+    }
+
+    public function test_nested_source_inner_loop_continues_past_non_update_ctor(): void
+    {
+        $scheme = new TlScheme(227);
+        $scheme->ensureType('Update')->addConstructor(new TlConstructor('updateNested', 1, [], 'Update'));
+        $fooType = $scheme->ensureType('Foo');
+        $fooType->addConstructor(new TlConstructor('notUpdate', 2, [], 'Foo'));
+        $fooType->addConstructor(new TlConstructor('updateNested', 3, [], 'Update'));
+        $scheme->ensureType('Parent')->addConstructor(new TlConstructor('parentCtor', 4, [new TlParam('carried', 'Foo')], 'Parent'));
+
+        $catalogPath = tempnam(sys_get_temp_dir(), 'ec');
+        file_put_contents($catalogPath, json_encode([
+            'tf_foo' => [
+                'tl' => 'Foo',
+                'ctors' => ['dummyCtor'],
+                'base' => [['id', 'BIGINT NOT NULL']],
+                'bools' => [],
+                'children' => [],
+                'sources' => [['ctor' => 'parentCtor', 'field' => 'carried']],
+            ],
+        ]));
+        $catalog = MirrorCatalog::load($catalogPath, $scheme);
+        unlink($catalogPath);
+
+        $coverage = EndpointCoverage::classify($scheme, $catalog);
+        $endpoint = null;
+        foreach ($coverage->endpoints() as $candidate) {
+            if ($candidate['ctor'] === 'updateNested') {
+                $endpoint = $candidate;
+                break;
+            }
+        }
+        self::assertNotNull($endpoint);
+        self::assertSame(EndpointCoverage::KIND_NESTED_SOURCE, $endpoint['kind']);
+    }
+
+    public function test_carried_update_fields_keeps_all_fields(): void
+    {
+        $scheme = new TlScheme(227);
+        $scheme->ensureType('Updates')->addConstructor(new TlConstructor('updateMulti', 1, [
+            new TlParam('a', 'Vector<Update>'),
+            new TlParam('b', 'Update'),
+        ], 'Updates'));
+
+        $catalogPath = tempnam(sys_get_temp_dir(), 'ec');
+        file_put_contents($catalogPath, json_encode([
+            'tf_x' => [
+                'tl' => 'Updates',
+                'ctors' => ['updateMulti'],
+                'base' => [['id', 'BIGINT NOT NULL']],
+                'bools' => [],
+                'children' => [],
+            ],
+        ]));
+        $catalog = MirrorCatalog::load($catalogPath, $scheme);
+        unlink($catalogPath);
+
+        $coverage = EndpointCoverage::classify($scheme, $catalog);
+        $endpoint = null;
+        foreach ($coverage->endpoints() as $candidate) {
+            if ($candidate['ctor'] === 'updateMulti') {
+                $endpoint = $candidate;
+                break;
+            }
+        }
+        self::assertNotNull($endpoint);
+        self::assertStringContainsString('"b:Vector<Update>"', $endpoint['reason']);
+    }
+
+    public function test_unique_removes_duplicate_tables(): void
+    {
+        $scheme = new TlScheme(227);
+        $scheme->ensureType('Update')->addConstructor(new TlConstructor('updateDup', 1, [new TlParam('x', 'int')], 'Update'));
+
+        $catalogPath = tempnam(sys_get_temp_dir(), 'ec');
+        file_put_contents($catalogPath, json_encode([
+            'tf_a' => [
+                'tl' => 'Update',
+                'ctors' => ['updateDup', 'updateDup'],
+                'base' => [['id', 'BIGINT NOT NULL']],
+                'bools' => [],
+                'children' => [],
+            ],
+            'tf_b' => [
+                'tl' => 'Update',
+                'ctors' => ['updateDup'],
+                'base' => [['id', 'BIGINT NOT NULL']],
+                'bools' => [],
+                'children' => [],
+            ],
+        ]));
+        $catalog = MirrorCatalog::load($catalogPath, $scheme);
+        unlink($catalogPath);
+
+        $coverage = EndpointCoverage::classify($scheme, $catalog);
+        $endpoint = null;
+        foreach ($coverage->endpoints() as $candidate) {
+            if ($candidate['ctor'] === 'updateDup') {
+                $endpoint = $candidate;
+                break;
+            }
+        }
+        self::assertNotNull($endpoint);
+        self::assertSame(['tf_a', 'tf_b'], $endpoint['tables']);
+    }
+
+    public function test_unique_reindexes_tables(): void
+    {
+        $scheme = new TlScheme(227);
+        $scheme->ensureType('Update')->addConstructor(new TlConstructor('updateDup', 1, [new TlParam('x', 'int')], 'Update'));
+
+        $catalogPath = tempnam(sys_get_temp_dir(), 'ec');
+        file_put_contents($catalogPath, json_encode([
+            'tf_a' => [
+                'tl' => 'Update',
+                'ctors' => ['updateDup', 'updateDup'],
+                'base' => [['id', 'BIGINT NOT NULL']],
+                'bools' => [],
+                'children' => [],
+            ],
+            'tf_b' => [
+                'tl' => 'Update',
+                'ctors' => ['updateDup'],
+                'base' => [['id', 'BIGINT NOT NULL']],
+                'bools' => [],
+                'children' => [],
+            ],
+        ]));
+        $catalog = MirrorCatalog::load($catalogPath, $scheme);
+        unlink($catalogPath);
+
+        $coverage = EndpointCoverage::classify($scheme, $catalog);
+        $endpoint = null;
+        foreach ($coverage->endpoints() as $candidate) {
+            if ($candidate['ctor'] === 'updateDup') {
+                $endpoint = $candidate;
+                break;
+            }
+        }
+        self::assertNotNull($endpoint);
+        self::assertSame(['tf_a', 'tf_b'], $endpoint['tables']);
     }
 }

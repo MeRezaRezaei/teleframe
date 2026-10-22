@@ -304,4 +304,88 @@ TXT;
             }
         }
     }
+    public function test_resolved_catalog_is_reused(): void
+    {
+        $method = new \ReflectionMethod(
+            \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorRelationPlan::class,
+            'resolvedCatalog',
+        );
+        $method->setAccessible(true);
+
+        $first = $method->invoke(null);
+        $second = $method->invoke(null);
+
+        self::assertSame($first, $second);
+    }
+    public function test_nested_source_declaring_finds_declared_source(): void
+    {
+        $catalog = \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorCatalog::load(
+            \MeRezaRezaei\Teleframe\Schema\SchemaArtifacts::path('mirror-catalog.json'),
+            \MeRezaRezaei\Teleframe\Schema\Generator\TlParser::parseFile(
+                \MeRezaRezaei\Teleframe\Schema\SchemaArtifacts::source('api_full.tl'),
+            ),
+        );
+
+        $method = new \ReflectionMethod(
+            \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorRelationPlan::class,
+            'nestedSourceDeclaring',
+        );
+        $method->setAccessible(true);
+
+        $result = $method->invoke(null, $catalog, 'tf_attach_menu_bots');
+        self::assertNotNull($result);
+    }
+    public function test_nested_source_declaring_null_catalog_returns_null(): void
+    {
+        $method = new \ReflectionMethod(
+            \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorRelationPlan::class,
+            'nestedSourceDeclaring',
+        );
+        $method->setAccessible(true);
+
+        $result = $method->invoke(null, null, 'tf_attach_menu_bots');
+        self::assertNull($result);
+    }
+    public function test_discriminator_prefers_longest_base(): void
+    {
+        $method = new \ReflectionMethod(
+            \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorRelationPlan::class,
+            'discriminatorAmong',
+        );
+        $method->setAccessible(true);
+
+        $result = $method->invoke(null, ['a_type', 'ab_type', 'a_id', 'ab_id']);
+        self::assertSame('ab', $result);
+    }
+
+    public function test_discriminator_requires_matching_id(): void
+    {
+        $method = new \ReflectionMethod(
+            \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorRelationPlan::class,
+            'discriminatorAmong',
+        );
+        $method->setAccessible(true);
+
+        $result = $method->invoke(null, ['foo_type']);
+        self::assertNull($result);
+    }
+    public function test_legs_onto_child_has_no_duplicates(): void
+    {
+        $method = new \ReflectionMethod(
+            \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorRelationPlan::class,
+            'legsOntoChild',
+        );
+        $method->setAccessible(true);
+
+        $result = $method->invoke(null, ['id', 'id'], ['id']);
+        self::assertSame(['id'], $result);
+    }
+    public function test_passed_catalog_is_respected(): void
+    {
+        $db = $this->db();
+        $emptyCatalog = \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorCatalog::fromEntries([]);
+        $plan = \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorRelationPlan::fromConnection($db, $emptyCatalog);
+
+        self::assertSame(0, count($plan->sibling()));
+    }
 }

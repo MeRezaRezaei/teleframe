@@ -253,4 +253,271 @@ final class MirrorTableResolverKillsTest extends TestCase
             }
         }
     }
+
+
+    public function test_key_carries_scope_custom(): void
+    {
+        $entries = [
+            'tf_test_scope' => [
+                'tl' => 'User',
+                'ctors' => ['user'],
+                'base' => [['id', 'INTEGER NOT NULL']],
+                'bools' => [],
+                'children' => [],
+                'key' => ['id', 'id', 'id'],
+                'scoped_by' => ['id', 'id'],
+            ],
+        ];
+        $catalog = \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorCatalog::fromEntries($entries);
+        $resolver = new \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver($catalog, $this->scheme());
+        $t = $resolver->resolveAll(['tf_test_scope'])[0];
+        self::assertSame(['id', 'id', 'id'], $t->keyColumns);
+    }
+
+    public function test_empty_base_throws_original_message(): void
+    {
+        $entries = [
+            'tf_foo_medias' => [
+                'tl' => 'User',
+                'ctors' => ['user'],
+                'base' => [],
+                'bools' => [],
+                'children' => [],
+            ],
+        ];
+        $catalog = \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorCatalog::fromEntries($entries);
+        $resolver = new \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver($catalog, $this->scheme());
+        try {
+            $resolver->resolveAll(['tf_foo_medias']);
+            self::fail('expected exception');
+        } catch (\MeRezaRezaei\Teleframe\Schema\Mirror\MirrorSchemaException $e) {
+            self::assertSame(
+                "tf_foo_medias: base is empty and no 'key' or 'scoped_by' is declared, so there is no identity to derive — the heuristic used to invent 'foo_media_id' here, a column no User payload carries. Declare \"key\" (the columns the shipped DDL keys on, with \"keyFrom\" saying where each value comes from) or \"scoped_by\" (the enclosing scope).",
+                $e->getMessage()
+            );
+        }
+    }
+
+    public function test_singularize_parent_tf(): void
+    {
+        $rc = new \ReflectionClass(\MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver::class);
+        $m = $rc->getMethod('singularizeParentTf');
+        $m->setAccessible(true);
+        $r = new \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver($this->catalog(), $this->scheme());
+        self::assertSame('foo_media', $m->invoke($r, 'tf_foo_medias'));
+        self::assertSame('foo_action', $m->invoke($r, 'tf_foo_actions'));
+        self::assertSame('foo_entity', $m->invoke($r, 'tf_foo_entities'));
+        self::assertSame('s', $m->invoke($r, 'tf_s'));
+        self::assertSame('foo', $m->invoke($r, 'tf_foo'));
+    }
+
+    public function test_key_carries_scope_reflection(): void
+    {
+        $rc = new \ReflectionClass(\MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver::class);
+        $m = $rc->getMethod('keyCarriesScope');
+        $m->setAccessible(true);
+        $r = new \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver($this->catalog(), $this->scheme());
+        self::assertTrue($m->invoke($r, ['id', 'id', 'id'], ['id', 'id']));
+        self::assertTrue($m->invoke($r, ['id', 'x'], ['id']));
+        self::assertFalse($m->invoke($r, ['x'], ['y']));
+    }
+
+    public function test_is_bare_flags_mask(): void
+    {
+        $rc = new \ReflectionClass(\MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver::class);
+        $m = $rc->getMethod('isBareFlagsMask');
+        $m->setAccessible(true);
+        $r = new \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver($this->catalog(), $this->scheme());
+
+        $cases = [
+            ['flags', '#', true],
+            ['flags2', '#', true],
+            ['flags10', '#', true],
+            ['flagsX', '#', false],
+            ['foo', '#', false],
+            ['flags', 'int', false],
+        ];
+        foreach ($cases as [$name, $bt, $expected]) {
+            $param = new \MeRezaRezaei\Teleframe\Schema\Generator\Model\TlParam($name, $bt);
+            self::assertSame($expected, $m->invoke($r, $param), $name.' '.$bt);
+        }
+
+        // boundary: non-flags-starting, length>5, digit rest -> false originally
+        $param = new \MeRezaRezaei\Teleframe\Schema\Generator\Model\TlParam('xxxxx2', '#');
+        self::assertFalse($m->invoke($r, $param));
+    }
+
+    public function test_scalar_value_column_arms(): void
+    {
+        $rc = new \ReflectionClass(\MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver::class);
+        $m = $rc->getMethod('scalarValueColumn');
+        $m->setAccessible(true);
+        $r = new \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver($this->catalog(), $this->scheme());
+        self::assertSame('double', $m->invoke($r, 'double')->type->value);
+        self::assertSame('boolean', $m->invoke($r, 'bool')->type->value);
+        self::assertSame('boolean', $m->invoke($r, 'True')->type->value);
+        self::assertSame('string', $m->invoke($r, 'string')->type->value);
+        self::assertSame('string', $m->invoke($r, 'bytes')->type->value);
+        self::assertTrue($m->invoke($r, 'bytes')->hex);
+        self::assertSame('string', $m->invoke($r, 'unknown')->type->value);
+    }
+
+    public function test_union_decompose_default_allow_input(): void
+    {
+        $rc = new \ReflectionClass(\MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver::class);
+        $m = $rc->getMethod('unionDecompose');
+        $m->setAccessible(true);
+        $r = new \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver($this->catalog(), $this->scheme());
+        $scheme = $this->scheme();
+        $tlType = $scheme->types()['PollAnswer'];
+        $key = new \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorKeySpec([]);
+        // MirrorKeySpec constructor? check
+        $table = $m->invoke($r, 'tf_test_pa', $tlType, $key, 'tf_test');
+        // constructor should be empty (only one non-input ctor)
+        self::assertSame('', $table->constructor);
+    }
+
+    public function test_append_child_duplicate(): void
+    {
+        $rc = new \ReflectionClass(\MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver::class);
+        $m = $rc->getMethod('appendChild');
+        $m->setAccessible(true);
+        $r = new \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver($this->catalog(), $this->scheme());
+        $key = new \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorKeySpec([]);
+        $child = new \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTable('tf_x_f', 'T', true, false, 'tf_x', [], [], [], '', [], [], []);
+        $children = [];
+        $m->invokeArgs($r, ['tf_x', 'f', 'INTEGER NOT NULL', $key, &$children]);
+        // second call with a child of same tfName should be skipped
+        $before = count($children);
+        $m->invokeArgs($r, ['tf_x', 'f', 'INTEGER NOT NULL', $key, &$children]);
+        self::assertSame($before, count($children));
+    }
+
+    public function test_has_child_reflection(): void
+    {
+        $rc = new \ReflectionClass(\MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver::class);
+        $m = $rc->getMethod('hasChild');
+        $m->setAccessible(true);
+        $r = new \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver($this->catalog(), $this->scheme());
+        $child = new \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTable('tf_x_f', 'T', true, false, 'tf_x', [], [], [], '', [], [], []);
+        self::assertTrue($m->invoke($r, 'tf_x_f', [$child]));
+    }
+
+    public function test_merge_child_positioned(): void
+    {
+        $rc = new \ReflectionClass(\MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver::class);
+        $m = $rc->getMethod('mergeChild');
+        $m->setAccessible(true);
+        $r = new \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver($this->catalog(), $this->scheme());
+        $a = new \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTable('tf_x_f', 'T', true, true, 'tf_x', [], [], [], '', [], [], []);
+        $b = new \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTable('tf_x_f', 'T', true, true, 'tf_x', [new \MeRezaRezaei\Teleframe\Schema\Mirror\Ddl\MirrorColumn('x', \MeRezaRezaei\Teleframe\Schema\Mirror\Ddl\MirrorColumnType::Integer)], [], [], '', [], [], []);
+        $children = [$a];
+        $m->invokeArgs($r, [$b, &$children]);
+        self::assertSame($a, $children[0]);
+    }
+
+    public function test_is_bytes_base_field_unknown_type(): void
+    {
+        $entries = [
+            'tf_unknown_type' => [
+                'tl' => 'NonexistentType',
+                'ctors' => ['foo'],
+                'base' => [['id', 'INTEGER NOT NULL']],
+                'bools' => [],
+                'children' => [],
+            ],
+        ];
+        $catalog = \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorCatalog::fromEntries($entries);
+        $resolver = new \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver($catalog, $this->scheme());
+        // should not throw
+        $t = $resolver->resolveAll(['tf_unknown_type'])[0];
+        self::assertSame(['id'], $t->keyColumns);
+    }
+
+    public function test_peer_key_columns_reflection(): void
+    {
+        $rc = new \ReflectionClass(\MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver::class);
+        $m = $rc->getMethod('peerKeyColumns');
+        $m->setAccessible(true);
+        $r = new \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver($this->catalog(), $this->scheme());
+        // entry with a peer-shaped base field named 'foo' (not peer/peer_id): original skips -> empty
+        $entry = new \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableEntry(
+            'tf_pkc', 'User', ['user'],
+            [['id', 'INTEGER NOT NULL'], ['foo', 'peer_type TINYINT + peer_id BIGINT']],
+            [], [], null, null, null, null
+        );
+        $res = $m->invoke($r, $entry);
+        self::assertSame([], $res);
+        // entry with peer_id field: original processes -> non-empty
+        $entry2 = new \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableEntry(
+            'tf_pkc2', 'User', ['user'],
+            [['id', 'INTEGER NOT NULL'], ['peer_id', 'peer_type TINYINT + peer_id BIGINT']],
+            [], [], null, null, null, null
+        );
+        $res2 = $m->invoke($r, $entry2);
+        self::assertNotEmpty($res2);
+    }
+
+    public function test_fold_peer_param_peer_flag(): void
+    {
+        // reflection on foldPeerParam
+        $rc = new \ReflectionClass(\MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver::class);
+        $m = $rc->getMethod('foldPeerParam');
+        $m->setAccessible(true);
+        $r = new \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver($this->catalog(), $this->scheme());
+        // need a TlParam with baseType Peer; find one
+        $scheme = $this->scheme();
+        $param = null;
+        foreach ($scheme->types() as $t) {
+            foreach ($t->constructors() as $c) {
+                foreach ($c->params() as $p) {
+                    if ($p->baseType() === 'Peer') { $param = $p; break 3; }
+                }
+            }
+        }
+        $colMap = [];
+        $columns = [];
+        $m->invokeArgs($r, [$param, &$colMap, &$columns]);
+        // id column should be peer
+        $idCols = array_values(array_filter($columns, static fn ($c) => str_ends_with($c->name, '_id')));
+        self::assertNotEmpty($idCols);
+        self::assertTrue($idCols[0]->peer);
+    }
+
+    public function test_append_null_child_does_not_error(): void
+    {
+        // resolve a table with a FK to unknown type as child -> null child, should not throw
+        $entries = [
+            'tf_null_child' => [
+                'tl' => 'User',
+                'ctors' => ['user'],
+                'base' => [['id', 'INTEGER NOT NULL'], ['ghost', 'FK→GhostType']],
+                'bools' => [],
+                'children' => [],
+            ],
+        ];
+        $catalog = \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorCatalog::fromEntries($entries);
+        $resolver = new \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver($catalog, $this->scheme());
+        $t = $resolver->resolveAll(['tf_null_child'])[0];
+        // ghost child should not be appended (null)
+        $names = array_map(static fn ($c) => $c->tfName, $t->children);
+        self::assertNotContains('tf_null_child_ghost', $names);
+    }
+
+    public function test_is_bytes_base_field_reflection(): void
+    {
+        $rc = new \ReflectionClass(\MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver::class);
+        $m = $rc->getMethod('isBytesBaseField');
+        $m->setAccessible(true);
+        $r = new \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver($this->catalog(), $this->scheme());
+        // unknown entry tlType null -> false (and no error)
+        $entries = [
+            'tf_ub' => ['tl' => 'NonexistentType', 'ctors' => ['x'], 'base' => [['id', 'INTEGER NOT NULL']], 'bools' => [], 'children' => []],
+        ];
+        $cat = \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorCatalog::fromEntries($entries);
+        $entry = $cat->table('tf_ub');
+        self::assertFalse($m->invoke($r, $entry, 'id'));
+    }
+
+
 }

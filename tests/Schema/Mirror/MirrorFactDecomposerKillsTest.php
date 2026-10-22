@@ -295,6 +295,65 @@ final class MirrorFactDecomposerKillsTest extends TestCase
         self::assertSame(3, $childRows[0]['row']['from_id_type']);
     }
 
+    public function test_key_missing_clue_includes_cannot_place_suffix(): void
+    {
+        $result = $this->decompose('tf_users', ['_' => 'user', 'verified' => true]);
+        $keyClues = array_values(array_filter($result['clues'], static fn ($c) => str_contains($c, "keying column 'id' missing")));
+        self::assertNotEmpty($keyClues);
+        self::assertStringContainsString(' — cannot place the fact', $keyClues[0]);
+    }
+
+    public function test_missing_key_column_does_not_abort_subsequent_columns(): void
+    {
+        $result = $this->decompose('tf_users', ['_' => 'user', 'verified' => true]);
+        $row = $result['rows'][0]['row'];
+        self::assertArrayHasKey('verified', $row);
+        self::assertSame(1, $row['verified']);
+    }
+
+    public function test_positioned_invalid_list_does_not_abort_subsequent_children(): void
+    {
+        $result = $this->decomposer->decompose('tf_messages', self::ACCOUNT, [
+            '_' => 'message',
+            'id' => 1,
+            'peer_id' => ['_type' => 2, '_id' => 900],
+            'date' => 1726000000,
+            'message' => 'hi',
+            'entities' => 'bad',
+            'views' => 5,
+        ]);
+        $views = array_values(array_filter($result['rows'], static fn ($r) => $r['table'] === 'tf_messages_views'));
+        self::assertNotEmpty($views);
+    }
+
+    public function test_peer_type_zero_emits_unresolvable_clue(): void
+    {
+        $result = $this->decompose('tf_messages', [
+            '_' => 'message',
+            'id' => 1,
+            'peer_id' => ['_type' => 0, '_id' => 900],
+            'date' => 1726000000,
+            'message' => 'hi',
+        ]);
+        self::assertNotEmpty($result['clues']);
+        $joined = implode("\n", $result['clues']);
+        self::assertStringContainsString('not resolvable to a canonical peer', $joined);
+    }
+
+    public function test_unresolvable_peer_does_not_write_zero(): void
+    {
+        $result = $this->decompose('tf_messages', [
+            '_' => 'message',
+            'id' => 1,
+            'peer_id' => ['_type' => 2, '_id' => 0],
+            'date' => 1726000000,
+            'message' => 'hi',
+        ]);
+        $row = $result['rows'][0]['row'];
+        self::assertArrayNotHasKey('peer_type', $row);
+        self::assertArrayNotHasKey('peer_id', $row);
+    }
+
     // helpers
     private function actionPayload(MirrorCatalog $catalog, array $users): array
     {
