@@ -91,15 +91,51 @@ In the `publish-public` job, after `PUBLIC_TIP` capture:
 - branches: `main` + `publish` (old manual export chain tip
   3d7869cf35ff0aaa505bcd2e1c64dcbd531147cc — the pure publish chain at the
   2026-10-21T19:07:49Z fetch)
+- Public `main` grew to 1069 commits (tip aa8a0b97) before the repair, 1063
+  impure / 6 pure — the mirror kept stacking clean publish commits onto the
+  leaked chain.
+- Old `publish` branch: 1 commit, 100 % pure orphan root (14e93466de,
+  `export@localhost`, no shared ancestry with `main`).
 
-## 8. Residual risk (named)
+## 8. Outcome (2026-10-22, measured)
 
-After the force-push, GitHub-side orphaned objects remain reachable via SHA
-URLs / cached forks until GitHub GC. Nothing we control removes them.
+- Repair commit `5119ccb9` landed on GitLab `main` after a rebase onto the
+  migrating tip (`c2ad6f31`); pipeline 2542 ran `publish-public` → SUCCESS.
+- The repair path fired. Public `main` tip is now `3c22de6c4` = ONE pure
+  root commit (`publish@localhost`,
+  `chore(public): REPAIR — rebuilt publish-only tree (impure history
+  detected)`); `git rev-list --count` = 1. The 1063-commit leaked chain is
+  unreachable from the branch.
+- `publish` branch untouched (`14e93466de`, pure).
+- `feature/proxy-support` (3c372175) pushed to GitLab origin as a branch.
 
-## 9. Provenance
+## 9. GitHub CI on the repaired tip (3c22de6c4) — measured
+
+- `fidelity-audit` success · `host-install` success · `db-tracks` success.
+- `verify-php` + `regen-gates`: running at time of writing (verdicts
+  recorded in the follow-up rows below if this file is updated again).
+- `security` FAILURE — triaged, root-caused, NOT a leak finding: the
+  force-push orphaned the previous public tip, the run's
+  `github.event.before` (`e560ce43c`) is outside the fresh checkout's
+  object set, and the baseline-intactness step correctly FATALs rather
+  than comparing against nothing ("the resolved base ref … is not in this
+  checkout's object set"). Structural, one-push transient: the next
+  legitimate default-branch push re-greens it (`before` again reachable).
+  Named rather than suppressed.
+
+## 10. Residual risk (named)
+
+After the force-push, GitHub-side orphaned objects (the leaked chain incl.
+`e560ce43c`) remain reachable via SHA URLs / cached forks until GitHub GC.
+Nothing we control removes them; the operator was handed this risk named.
+Also: clones/mirrors made elsewhere while the leak was live (there were
+opencode sessions on other hosts) may still carry the `github-push` remote;
+containment here covers only this repository's worktrees.
+
+## 11. Provenance
 
 - Caught during cycle 29 finalize (2026-10-22).
 - Containment applied 2026-10-22.
-- Repair lane in flight on branch
-  `fix/public-history-instrument-and-repair` (52a3ebf9).
+- Repair landed via branch `fix/public-history-instrument-and-repair`
+  (52a3ebf9 → rebased → 5119ccb9), commit `5119ccb9` on GitLab main,
+  pipeline 2542 `publish-public` SUCCESS, public main → `3c22de6c4`.
