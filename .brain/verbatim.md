@@ -78,6 +78,8 @@
 | 2026-10-17 | `.brain/verbatim/2026-10-17-consumption-surface-testing-speed.md` | 15 | curated — the consumption surface is the unsolved part; testing speed named as the next friction |
 | 2026-10-17 | `.brain/verbatim/2026-10-17-testing-discipline-not-test-speed.md` | 1 | curated — the correction: testing DISCIPLINE, not test speed |
 | 2026-10-17 | `.brain/verbatim/2026-10-17-testing-industry-research.md` | 13 | curated — learn from the skill, then research; fixes explicitly deferred to a later wave |
+| 2026-10-21 | `.brain/verbatim/2026-10-21-proxy-support.md` | 1 | curated — add proxy support to teleframe (WEB proxy, tdesktop-web-proxy-bridge-v1) |
+| 2026-10-17 | `.brain/verbatim/2026-10-17-testing-industry-research.md` | 13 | curated — learn from the skill, then research; fixes explicitly deferred to a later wave |
 
 ---
 
@@ -72731,3 +72733,27 @@ and **there is no v3**. Release v2 means the v1 set COMPLETED, not a new feature
 - `2026-10-17-consumption-surface-testing-speed` — **2026-10-17** — the consumption surface is the unsolved part, and testing speed as the next friction. 8 notes. Names the framing: *"we failed to predict what is the telegram side of any app and we might mised a lot more"*, orders real industry-grade research, then repeats it against the new findings, then asks whether another round is warranted, and names the test-speed problem: *"tests taking much time doing repeated things is not tests that lets progress advancees"*. Ends *"ok store in brain and lets get on fixing"*. Derived: `docs/decisions/consumption-surface-unsolved.md`, `docs/decisions/telegram-side-gap-analysis.md`, `docs/standards/testing-standards.md`.
 - `2026-10-17-testing-discipline-not-test-speed` — **2026-10-17** — **testing DISCIPLINE, not test speed.** The operator corrects a wrong turn: *"what you are aoming is solving some obvious problems in tests but the actual reason is far behind and its not knwoing how to make tests for apps in gneral"*. Speed was the symptom; the gap is not knowing how to test an app of this class at all. Ends *"solving the slinet porblem and then if needed wrte the full tests again or fix the curent ones"*. Evidence for the correction: attempting the obvious speed fix (migrate-once + transaction isolation) broke 126 of 557 tests in tests/Ingest, because after-commit event dispatch is load-bearing in this codebase.
 - `2026-10-17-testing-industry-research` — **2026-10-17** — **learn from the skill, then research; fixes come AFTER.** The operator's words: *"the thing i need you to do is learning from it and researching for it fixes can be done after that make sure you know all industry level details on how to do tests and your research is done and stored in brain i fixed the brian skill too"*. Three constraints, all binding: the skill is part of the deliverable, not preamble; the research must reach *industry* level of detail; and **fixes are explicitly deferred to a later wave**, so this wave writes knowledge and performs no patches. Also carries the form correction — *"one sentance"*. Satisfied by four new evidence corpora (91 URLs: test-smells, test-craft, tdd-and-effectiveness, test-data-and-fixtures) folded into `docs/standards/testing-method.md` §§7.1–13, which resolved the previously "blocked" transaction-isolation item: the block was a wrong search, and Laravel's `DatabaseTruncation` was already the answer.
+
+## Verbatim — 2026-10-21 (add proxy support to teleframe)
+
+> Source: operator text to the main agent, 2026-10-21. Spelling fixed only; words kept whole, order kept, nothing paraphrased, nothing merged, nothing dropped.
+→ .brain/verbatim/2026-10-21-proxy-support.md
+
+**The verbatim that named the goal**
+
+the fact is we want to add proxy support to teleframe so any app that installs it has support for telegram supported proxies
+
+**The extracted goal**
+
+Add WEB proxy support (tdesktop-web-proxy-bridge-v1) to Teleframe so any app that installs it has support for Telegram's supported proxy types (SOCKS5, HTTP, MTProto, Bot API, WEB).
+
+**Implementation completed — all 6 phases:**
+
+1. **Config & bridge derivation** — `WebProxyBridge.php` (HMAC-SHA256 bridge capability derivation per `tdesktop-web-proxy-bridge-v1`), `teleframe.php` config schema, `Client::setProxy()` validation
+2. **HTTPS carrier + HELLO/WELCOME** — `StreamSocket::webProxyConnect()` + `webProxyHello()` handshake
+3. **Stream multiplexing** — `WebProxyStream` (OPEN/DATA/CLOSE/WINDOW/PING/PONG/BYE frames)
+4. **WebSocket carriers** — `WebSocketFrame` (RFC 6455), WebSocket upgrade in `StreamSocket`, WebSocket mode in `WebProxyStream`
+5. **Factory integration** — `TeleframeClient::user()` / `botMtproto()` pass proxy config to MTProtoClient
+6. **Tests** — 2 official test vectors + 123 transport tests + 9 WebSocket tests
+
+**All gates pass:** PHPStan level 5, 123 transport tests (632 assertions), credential guard clean, standalone smoke (116 modules construct).

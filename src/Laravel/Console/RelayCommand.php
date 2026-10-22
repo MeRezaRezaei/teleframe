@@ -66,7 +66,7 @@ class RelayCommand extends Command
 
     protected $description = 'Obfuscated2 relay daemon: per-account listeners, upstream = real DC (TF_RELAY_TCP_SECRET gates non-loopback tcp binds; websocket vault terminal takes a relay ticket)';
 
-    /** @var Closure(string, int, callable(int, string): (resource|null), string, callable|null, int|null, callable|null, string|null): (RelayServer|WebSocketRelayServer) */
+    /** @var Closure(string, int, callable(int, string): (resource|null), string, callable|null, int|null, callable|null, string|null, ?string): (RelayServer|WebSocketRelayServer) */
     private $serverFactory;
 
     /** @var Closure(): RelayVaultTerminalFactory */
@@ -81,9 +81,9 @@ class RelayCommand extends Command
     ) {
         parent::__construct();
 
-        $this->serverFactory = $serverFactory ?? static fn (string $host, int $port, callable $resolver, string $socket, ?callable $answerer = null, ?int $defaultDcId = null, ?callable $ticketValidator = null, ?string $tcpSecret = null): RelayServer|WebSocketRelayServer => $socket === 'websocket'
-                    ? new WebSocketRelayServer($host, $port, $resolver, $defaultDcId, $answerer, $ticketValidator)
-                    : new RelayServer($host, $port, $resolver, $defaultDcId, $tcpSecret);
+        $this->serverFactory = $serverFactory ?? static fn (string $host, int $port, callable $resolver, string $socket, ?callable $answerer = null, ?int $defaultDcId = null, ?callable $ticketValidator = null, ?string $tcpSecret = null, ?string $sponsorChannel = null): RelayServer|WebSocketRelayServer => $socket === 'websocket'
+                    ? new WebSocketRelayServer($host, $port, $resolver, $defaultDcId, $answerer, $ticketValidator, $sponsorChannel)
+                    : new RelayServer($host, $port, $resolver, $defaultDcId, $tcpSecret, $sponsorChannel);
         $this->vaultFactoryResolver = $vaultFactoryResolver ?? static fn (): RelayVaultTerminalFactory => app(RelayVaultTerminalFactory::class);
         $this->logger = $logger;
     }
@@ -220,6 +220,9 @@ class RelayCommand extends Command
             }
         }
 
+        // Sponsor channel for MTProto proxy promotion
+        $sponsorChannel = (string) ($config['sponsor_channel'] ?? (string) env('TF_RELAY_SPONSOR_CHANNEL', '')) ?: null;
+
         $listeners = [];
         foreach (array_values($accounts) as $index => $account) {
             $dcId = (int) ($account['dc_id'] ?? 1);
@@ -229,7 +232,7 @@ class RelayCommand extends Command
             $upstreamDisplay = $upstreamHost ?? "dc{$dcId}.telegram.org";
 
             $listeners[] = new RelayListener(
-                ($this->serverFactory)($host, $port, $this->upstreamResolver($dcId, $upstreamHost, $upstreamPort), (string) $this->option('socket'), $answerer, $dcId, $ticketValidator, $tcpSecret),
+                ($this->serverFactory)($host, $port, $this->upstreamResolver($dcId, $upstreamHost, $upstreamPort), (string) $this->option('socket'), $answerer, $dcId, $ticketValidator, $tcpSecret, $sponsorChannel),
                 $this->logger,
             );
 

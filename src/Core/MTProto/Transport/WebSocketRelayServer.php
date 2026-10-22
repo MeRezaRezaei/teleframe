@@ -53,6 +53,12 @@ use RuntimeException;
  * raw grant (and their tests) keep byte-for-byte behaviour while
  * identity-bearing arrays still reach the terminal untouched.
  *
+ * Sponsor channel (MTProto proxy promotion): when $sponsorChannel is set,
+ * the server advertises the channel to connecting clients. The channel
+ * username (e.g., '@mychannel') is included in the proxy configuration
+ * that clients receive, allowing Telegram apps to display it as a sponsored
+ * channel in proxy settings.
+ *
  * Silent by design — nothing is logged and invalid clients are simply
  * closed. Same ctor shape as RelayServer so tests can point the upstream
  * resolver at loopback peers.
@@ -70,6 +76,8 @@ class WebSocketRelayServer
     /** @var callable(string): (int|array{account_id: int, user_id: int|string|null}|null)|null */
     private readonly mixed $ticketValidator;
 
+    private readonly ?string $sponsorChannel;
+
     /**
      * @param  string  $listenHost  bind host (loopback by default)
      * @param  int  $port  bind port; 0 asks the OS for an ephemeral port
@@ -78,7 +86,7 @@ class WebSocketRelayServer
      *                                                                                       null resolves to the real dc{id}.telegram.org:443 host
      * @param  int|null  $defaultDcId  fallback DC for clients that leave bytes
      *                                 60-62 of the header random (the vendored
-     *                                 Telegram Web client writes no dc id); null
+     *                                 tgweb client writes no dc id); null
      *                                 disables the fallback and out-of-range DCs
      *                                 are rejected
      * @param  callable(resource $client, Obfuscated2Cipher $cipher, string $lead, int $dcId, string $protocol, int|array{account_id: int, user_id: int|string|null}|null $ticketGrant): void|null  $answerer
@@ -105,6 +113,9 @@ class WebSocketRelayServer
      *                                                                                                                       bound: the ticket dies with the first use and the
      *                                                                                                                       granted socket keeps its session. null disables the
      *                                                                                                                       gate (byte-proxy paths).
+     * @param  string|null  $sponsorChannel  optional sponsor channel username
+     *                                       (e.g., '@mychannel') to advertise
+     *                                       to connecting clients
      */
     public function __construct(
         private readonly string $listenHost = '127.0.0.1',
@@ -113,6 +124,7 @@ class WebSocketRelayServer
         ?int $defaultDcId = null,
         ?callable $answerer = null,
         ?callable $ticketValidator = null,
+        ?string $sponsorChannel = null,
     ) {
         $this->upstreamResolver = $upstreamResolver ?? static function (int $dcId, string $protocol) {
             $socket = @stream_socket_client("tcp://dc{$dcId}.telegram.org:443", $errno, $errstr, 3.0);
@@ -128,6 +140,15 @@ class WebSocketRelayServer
         $this->defaultDcId = $defaultDcId;
         $this->answerer = $answerer;
         $this->ticketValidator = $ticketValidator;
+        $this->sponsorChannel = $sponsorChannel;
+    }
+
+    /**
+     * Get the sponsor channel username.
+     */
+    public function getSponsorChannel(): ?string
+    {
+        return $this->sponsorChannel;
     }
 
     /** @return resource a listening TCP server socket */

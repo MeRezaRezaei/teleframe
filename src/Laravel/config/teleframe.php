@@ -308,6 +308,52 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Proxy Configuration (MTProto + Bot API + WEB)
+    |--------------------------------------------------------------------------
+    | Default proxy type: socks5, http, mtproto, web
+    | WEB proxy uses the tdesktop-web-proxy-bridge-v1 protocol (Telegram Desktop 7.1+)
+    | - carrier: https, https-lanes, websocket, websocket-lanes, auto
+    | - bridge_derivation: frozen v1 label (tdesktop-web-proxy-bridge-v1)
+    | - max_frame_size: 1 MiB default
+    | - chunk_size: 64 KiB default
+    | - initial_window: 4 MiB default
+    */
+    'proxy' => [
+        'default' => env('TELEFRAME_PROXY_TYPE', 'mtproto'),
+        'web' => [
+            'carrier' => env('TELEFRAME_WEB_CARRIER', 'auto'),
+            'bridge_derivation' => 'tdesktop-web-proxy-bridge-v1',
+            'max_frame_size' => 1024 * 1024,
+            'chunk_size' => 64 * 1024,
+            'initial_window' => 4 * 1024 * 1024,
+        ],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | WEB Proxy Server (tdesktop-web-proxy-bridge-v1 server-side)
+    |--------------------------------------------------------------------------
+    | Runs a WEB proxy server that clients can connect to (inbound).
+    | - enabled: set true to enable the server
+    | - listen_host: bind host (default 127.0.0.1)
+    | - port: bind port (default 443)
+    | - carrier: https, https-lanes, websocket, websocket-lanes, auto
+    | - sponsor_channel: optional sponsor channel username (e.g., '@mychannel')
+    | - tls_cert_file: path to TLS certificate for HTTPS/WSS
+    | - tls_key_file: path to TLS private key for HTTPS/WSS
+    */
+    'web_proxy_server' => [
+        'enabled' => env('TELEFRAME_WEB_PROXY_SERVER_ENABLED', false),
+        'listen_host' => env('TELEFRAME_WEB_PROXY_SERVER_HOST', '127.0.0.1'),
+        'port' => (int) env('TELEFRAME_WEB_PROXY_SERVER_PORT', 8443),
+        'carrier' => env('TELEFRAME_WEB_PROXY_SERVER_CARRIER', 'auto'),
+        'sponsor_channel' => env('TELEFRAME_WEB_PROXY_SERVER_SPONSOR_CHANNEL'),
+        'tls_cert_file' => env('TELEFRAME_WEB_PROXY_SERVER_TLS_CERT'),
+        'tls_key_file' => env('TELEFRAME_WEB_PROXY_SERVER_TLS_KEY'),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Schema Mirror (regeneration sources + curated migration dial)
     |--------------------------------------------------------------------------
     */

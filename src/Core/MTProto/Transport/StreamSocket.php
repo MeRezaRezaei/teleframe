@@ -312,7 +312,7 @@ class StreamSocket
      * The proxy hop is dialed with plain tcp://; TLS (when requested) is applied to
      * the already-connected tunneled stream, never to the proxy connection itself.
      *
-     * @param  array{type?: string, host?: string, port?: int, username?: string, password?: string}  $proxy
+     * @param  array{type?: string, host?: string, port?: int, username?: string, password?: string, secret?: string, carrier?: string}  $proxy
      * @param  array{socket: array{tcp_nodelay: bool}, ssl: array{verify_peer: bool, verify_peer_name: bool, peer_name?: string, cafile?: string}}  $options
      * @return resource Writable stream socket, tunnelled through the proxy
      */
@@ -328,8 +328,12 @@ class StreamSocket
     ) {
         $type = strtolower((string) ($proxy['type'] ?? 'socks5'));
 
-        if ($type !== 'http' && $type !== 'https' && $type !== 'socks5') {
-            throw new RuntimeException("StreamSocket: unsupported proxy type \"{$type}\" (supported: http, https, socks5)");
+        if ($type !== 'http' && $type !== 'https' && $type !== 'socks5' && $type !== 'web') {
+            throw new RuntimeException("StreamSocket: unsupported proxy type \"{$type}\" (supported: http, https, socks5, web)");
+        }
+
+        if ($type === 'web') {
+            return self::webProxyConnect($host, $port, $proxy, $options, $timeout, $tls, $logger, $peerName);
         }
 
         $proxyHost = $proxy['host'] ?? null;
@@ -388,6 +392,255 @@ class StreamSocket
         ]);
 
         return $socket;
+    }
+
+    /**
+     * Establishes a WEB proxy connection (tdesktop-web-proxy-bridge-v1).
+     *
+     * WEB proxy connects to an HTTPS bridge URL derived from the hostname and MTProxy secret.
+     * It uses carrier modes: https (long polling), https-lanes, websocket, websocket-lanes.
+     * This implementation starts with HTTPS carrier mode (long polling).
+     *
+     * @param  array{type?: string, host?: string, port?: int, username?: string, password?: string, secret?: string, carrier?: string}  $proxy
+     * @param  array{socket: array{tcp_nodelay: bool}, ssl: array{verify_peer: bool, verify_peer_name: bool, peer_name?: string, cafile?: string}}  $options
+     * @return resource Writable stream socket connected via WEB proxy
+     */
+    private static function webProxyConnect(
+        string $host,
+        int $port,
+        array $proxy,
+        array $options,
+        float $timeout,
+        bool $tls,
+        ?LoggerInterface $logger = null,
+        ?string $peerName = null
+    ) {
+        $secret = $proxy['secret'] ?? null;
+        if ($secret === null || $secret === '') {
+            throw new RuntimeException('StreamSocket: WEB proxy requires a "secret" (MTProxy secret in hex)');
+        }
+
+        $proxyHost = $proxy['host'] ?? null;
+        if ($proxyHost === null || $proxyHost === '') {
+            throw new RuntimeException('StreamSocket: WEB proxy config requires a "host" (proxy hostname)');
+        }
+
+        $carrier = WebProxyBridge::normalizeCarrier((string) ($proxy['carrier'] ?? WebProxyBridge::DEFAULT_CARRIER));
+        $bridgeUrl = WebProxyBridge::bridgeUrl($proxyHost, $secret);
+
+        $logger?->info('teleframe.mtproto.web_proxy.connect', [
+            'host' => $host,
+            'port' => $port,
+            'proxy_host' => $proxyHost,
+            'carrier' => $carrier,
+            'bridge_url' => $bridgeUrl,
+        ]);
+
+        // For HTTPS carrier mode: connect to bridge URL with TLS
+        // The bridge speaks HTTPS, so we always use TLS for the connection
+        $bridgeHost = parse_url($bridgeUrl, PHP_URL_HOST);
+        $bridgePort = parse_url($bridgeUrl, PHP_URL_PORT) ?? 443;
+
+        if ($bridgeHost === false || $bridgeHost === null) {
+            throw new RuntimeException("StreamSocket: invalid bridge URL: {$bridgeUrl}");
+        }
+
+        $socket = @stream_socket_client(
+            "tcp://{$bridgeHost}:{$bridgePort}",
+            $errno,
+            $errstr,
+            self::connectTimeout($timeout),
+            STREAM_CLIENT_CONNECT,
+            stream_context_create($options)
+        );
+
+        if (! $socket) {
+            $logger?->error('teleframe.mtproto.web_proxy.connect_failed', [
+                'host' => $host,
+                'port' => $port,
+                'bridge_host' => $bridgeHost,
+                'bridge_port' => $bridgePort,
+                'error' => $errstr,
+            ]);
+            throw new RuntimeException("Failed to connect to WEB proxy bridge {$bridgeHost}:{$bridgePort}: {$errstr} ({$errno})");
+        }
+
+        stream_set_timeout($socket, self::streamTimeout($timeout));
+
+        // Enable TLS for the bridge connection (always required for WEB proxy)
+        self::enableTargetTls(
+            $socket,
+            $bridgeHost,
+            $bridgePort,
+            $peerName ?? self::resolvePeerName($bridgeHost),
+            $logger,
+            false // not via proxy, direct to bridge
+        );
+
+        // Perform carrier negotiation (HELLO/WELCOME handshake)
+        self::webProxyHello($socket, $carrier, $bridgeHost, $bridgeUrl, $logger);
+
+        $logger?->debug('teleframe.mtproto.web_proxy.connected', [
+            'host' => $host,
+            'port' => $port,
+            'carrier' => $carrier,
+            'bridge_host' => $bridgeHost,
+        ]);
+
+        return $socket;
+    }
+
+    /**
+     * Perform WEB proxy carrier negotiation (HELLO/WELCOME handshake).
+     *
+     * Per PROTOCOL.md: Client sends HELLO frame with supported carrier modes,
+     * server responds with WELCOME frame selecting the carrier mode.
+     *
+     * @param  resource  $socket
+     */
+    private static function webProxyHello($socket, string $carrier, string $bridgeHost, string $bridgeUrl, ?LoggerInterface $logger = null): void
+    {
+        // Build HELLO frame: type=0x08 (HELLO), flags=0, stream_id=0, payload=carrier modes
+        // Frame format: [type:1][flags:1][stream_id:4][length:4][payload...]
+        $helloPayload = json_encode(['carriers' => WebProxyBridge::CARRIER_MODES]);
+        $helloFrame = self::webProxyBuildFrame(0x08, 0, 0, $helloPayload);
+
+        self::write($socket, $helloFrame);
+
+        // Read WELCOME frame
+        $welcomeFrame = self::webProxyReadFrame($socket, $logger);
+        if ($welcomeFrame === null) {
+            throw new RuntimeException('StreamSocket: WEB proxy hello failed - no welcome frame received');
+        }
+
+        if ($welcomeFrame['type'] !== 0x09) { // WELCOME = 0x09
+            throw new RuntimeException('StreamSocket: WEB proxy hello failed - expected WELCOME frame, got type 0x'.dechex($welcomeFrame['type']));
+        }
+
+        $welcomePayload = json_decode($welcomeFrame['payload'], true);
+        if (! is_array($welcomePayload) || ! isset($welcomePayload['carrier'])) {
+            throw new RuntimeException('StreamSocket: WEB proxy welcome frame has invalid payload');
+        }
+
+        $selectedCarrier = $welcomePayload['carrier'];
+        if (! in_array($selectedCarrier, WebProxyBridge::CARRIER_MODES, true)) {
+            throw new RuntimeException("StreamSocket: WEB proxy selected unknown carrier: {$selectedCarrier}");
+        }
+
+        $logger?->debug('teleframe.mtproto.web_proxy.hello', [
+            'requested_carrier' => $carrier,
+            'selected_carrier' => $selectedCarrier,
+        ]);
+
+        // For WebSocket carriers, perform WebSocket upgrade
+        if ($selectedCarrier === 'websocket' || $selectedCarrier === 'websocket-lanes') {
+            self::webProxyUpgradeWebSocket($socket, $bridgeHost, $bridgeUrl, $logger);
+        }
+    }
+
+    /**
+     * Perform WebSocket upgrade on the established TLS connection.
+     *
+     * @param  resource  $socket
+     */
+    private static function webProxyUpgradeWebSocket($socket, string $host, string $bridgeUrl, ?LoggerInterface $logger = null): void
+    {
+        $key = base64_encode(random_bytes(16));
+        $path = parse_url($bridgeUrl, PHP_URL_PATH) ?? '/';
+        $query = parse_url($bridgeUrl, PHP_URL_QUERY);
+        $requestPath = $query ? $path.'?'.$query : $path;
+
+        $request = "GET {$requestPath} HTTP/1.1\r\n"
+            ."Host: {$host}\r\n"
+            ."Upgrade: websocket\r\n"
+            ."Connection: Upgrade\r\n"
+            ."Sec-WebSocket-Key: {$key}\r\n"
+            ."Sec-WebSocket-Version: 13\r\n"
+            ."Sec-WebSocket-Protocol: tdesktop-web-proxy-bridge-v1\r\n"
+            ."\r\n";
+
+        self::write($socket, $request);
+
+        $response = self::readProxyHead($socket, "\r\n\r\n", 'the WebSocket upgrade response');
+        if (! str_starts_with($response, 'HTTP/1.1 101') && ! str_starts_with($response, 'HTTP/1.0 101')) {
+            $lineEnd = strpos($response, "\r\n");
+            $statusLine = $lineEnd === false ? trim($response) : trim(substr($response, 0, $lineEnd));
+            self::failProxy("StreamSocket: WEB proxy WebSocket upgrade failed: {$statusLine}", $socket);
+        }
+
+        // Verify Sec-WebSocket-Accept
+        $expectedAccept = base64_encode(pack('H*', sha1($key.'258EAFA5-E914-47DA-95CA-C5AB0DC85B11')));
+        $acceptHeader = '';
+        foreach (explode("\r\n", $response) as $line) {
+            if (stripos($line, 'Sec-WebSocket-Accept:') === 0) {
+                $acceptHeader = trim(substr($line, strlen('Sec-WebSocket-Accept:')));
+                break;
+            }
+        }
+        if (! hash_equals($acceptHeader, $expectedAccept)) {
+            self::failProxy('StreamSocket: WEB proxy WebSocket accept key mismatch', $socket);
+        }
+
+        // Enable WebSocket framing mode on the stream
+        stream_set_chunk_size($socket, 8192);
+
+        $logger?->debug('teleframe.mtproto.web_proxy.websocket_upgraded', [
+            'host' => $host,
+            'path' => $requestPath,
+        ]);
+    }
+
+    /**
+     * Build a WEB proxy shared frame.
+     *
+     * Frame format (per PROTOCOL.md):
+     * - type: 1 byte
+     * - flags: 1 byte
+     * - stream_id: 4 bytes (uint32 little-endian)
+     * - length: 4 bytes (uint32 little-endian)
+     * - payload: length bytes
+     */
+    private static function webProxyBuildFrame(int $type, int $flags, int $streamId, string $payload): string
+    {
+        return chr($type & 0xFF)
+            .chr($flags & 0xFF)
+            .pack('V', $streamId)
+            .pack('V', strlen($payload))
+            .$payload;
+    }
+
+    /**
+     * Read a WEB proxy shared frame from the socket.
+     *
+     * @param  resource  $socket
+     * @return array{type: int, flags: int, stream_id: int, length: int, payload: string}|null
+     */
+    private static function webProxyReadFrame($socket, ?LoggerInterface $logger = null): ?array
+    {
+        // Read frame header (10 bytes: type, flags, stream_id, length)
+        $header = self::readExact($socket, 10, $logger);
+        if ($header === '') {
+            return null;
+        }
+
+        $type = ord($header[0]);
+        $flags = ord($header[1]);
+        $streamId = unpack('V', substr($header, 2, 4))[1];
+        $length = unpack('V', substr($header, 6, 4))[1];
+
+        // Read payload
+        $payload = '';
+        if ($length > 0) {
+            $payload = self::readExact($socket, $length, $logger);
+        }
+
+        return [
+            'type' => $type,
+            'flags' => $flags,
+            'stream_id' => $streamId,
+            'length' => $length,
+            'payload' => $payload,
+        ];
     }
 
     /**

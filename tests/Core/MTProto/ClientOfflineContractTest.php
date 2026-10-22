@@ -284,4 +284,40 @@ class ClientOfflineContractTest extends TestCase
         $this->assertSame('messages.sendMessage', $res['method']);
         $this->assertSame('hi', $res['params']['message']);
     }
+
+    public function test_set_proxy_accepts_web_type(): void
+    {
+        $client = $this->offlineClient();
+        $client->setProxy([
+            'type' => 'web',
+            'host' => 'proxy.example.com',
+            'secret' => '000102030405060708090a0b0c0d0e0f',
+        ]);
+
+        // No exception thrown means the type is accepted
+        $this->assertTrue(true);
+    }
+
+    public function test_set_proxy_rejects_invalid_type(): void
+    {
+        $client = $this->offlineClient();
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Invalid proxy type: ftp');
+
+        $client->setProxy([
+            'type' => 'ftp',
+            'host' => 'proxy.example.com',
+        ]);
+    }
+
+    public function test_set_proxy_accepts_all_valid_types(): void
+    {
+        $validTypes = ['socks5', 'http', 'https', 'mtproto', 'web'];
+        foreach ($validTypes as $type) {
+            $client = $this->offlineClient();
+            $client->setProxy(['type' => $type, 'host' => 'proxy.example.com']);
+            $this->assertTrue(true, "Type '{$type}' should be accepted");
+        }
+    }
 }
