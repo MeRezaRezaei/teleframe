@@ -284,6 +284,17 @@ final class LaravelRedisAdapterStreamVerbsTest extends TestCase
         self::assertSame([], $this->predis()->xpending(self::STREAM, self::GROUP));
     }
 
+    public function test_xpending_reindexes_a_non_contiguous_reply(): void
+    {
+        $this->reply = [
+            'message' => '2 consumers idle for too long',
+            5 => 'first',
+            7 => 'second',
+        ];
+
+        self::assertSame(['first', 'second'], $this->phpredis()->xpending(self::STREAM, self::GROUP));
+    }
+
     // ----------------------------------------------------------- xautoclaim
 
     public function test_xautoclaim_sends_the_same_argv_on_both_drivers(): void
@@ -508,6 +519,24 @@ final class LaravelRedisAdapterStreamVerbsTest extends TestCase
             $this->calls,
         );
         self::assertSame([self::STREAM => ['1-0' => ['account_id' => '42']]], $read);
+    }
+
+    public function test_xreadgroup_phpredis_preserves_every_stream_in_a_multi_stream_reply(): void
+    {
+        $this->reply = [
+            'pfx-'.self::STREAM => ['1-0' => ['account_id' => '42']],
+            'pfx-other' => ['2-0' => ['account_id' => '7']],
+        ];
+
+        $read = $this->phpredis()->xreadgroup(self::GROUP, 'c1', [self::STREAM => 10, 'other' => 10]);
+
+        self::assertSame(
+            [
+                self::STREAM => ['1-0' => ['account_id' => '42']],
+                'other' => ['2-0' => ['account_id' => '7']],
+            ],
+            $read,
+        );
     }
 
     public function test_xreadgroup_with_no_streams_asks_for_zero(): void
