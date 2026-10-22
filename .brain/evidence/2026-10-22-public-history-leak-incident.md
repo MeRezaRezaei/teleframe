@@ -100,7 +100,11 @@ In the `publish-public` job, after `PUBLIC_TIP` capture:
 ## 8. Outcome (2026-10-22, measured)
 
 - Repair commit `5119ccb9` landed on GitLab `main` after a rebase onto the
-  migrating tip (`c2ad6f31`); pipeline 2542 ran `publish-public` → SUCCESS.
+  migrating tip (`c2ad6f31`); the triage commit followed as `cb90cc7f`,
+  rebased onto main as `cf6ccac4` (pushed main chain
+  5119ccb9 → cf6ccac4 → ce10ae1e → 3e95b70a); pipeline 2542
+  `publish-public` → SUCCESS, later pipeline 2546 (with the triage) and
+  2547 also SUCCESS.
 - The repair path fired. Public `main` tip is now `3c22de6c4` = ONE pure
   root commit (`publish@localhost`,
   `chore(public): REPAIR — rebuilt publish-only tree (impure history
@@ -109,19 +113,23 @@ In the `publish-public` job, after `PUBLIC_TIP` capture:
 - `publish` branch untouched (`14e93466de`, pure).
 - `feature/proxy-support` (3c372175) pushed to GitLab origin as a branch.
 
-## 9. GitHub CI on the repaired tip (3c22de6c4) — measured
+## 9. GitHub CI — measured
 
-- `fidelity-audit` success · `host-install` success · `db-tracks` success.
-- `verify-php` + `regen-gates`: running at time of writing (verdicts
-  recorded in the follow-up rows below if this file is updated again).
-- `security` FAILURE — triaged, root-caused, NOT a leak finding: the
-  force-push orphaned the previous public tip, the run's
-  `github.event.before` (`e560ce43c`) is outside the fresh checkout's
-  object set, and the baseline-intactness step correctly FATALs rather
-  than comparing against nothing ("the resolved base ref … is not in this
-  checkout's object set"). Structural, one-push transient: the next
-  legitimate default-branch push re-greens it (`before` again reachable).
-  Named rather than suppressed.
+On the repaired tip (`3c22de6c4`): `fidelity-audit` success ·
+`host-install` success · `db-tracks` success; `security` FAILURE —
+triaged, root-caused, NOT a leak finding: the force-push orphaned the
+previous public tip, the run's `github.event.before` (`e560ce43c`) is
+outside the fresh checkout's object set, and the baseline-intactness
+step correctly FATALs rather than comparing against nothing ("the
+resolved base ref … is not in this checkout's object set").
+Structural, one-push transient.
+
+On the triaged tip (`2ac51a5d0241625c70a9ed51d2de0139f75436c1`,
+measured 2026-10-22 ~09:30Z): ALL push-triggered workflows SUCCESS —
+security ✓ verify-php ✓ regen-gates ✓ db-tracks ✓ fidelity-audit ✓
+host-install ✓ (transient re-greened exactly as triaged; the four
+verify-php defects triaged in the check-marked Cycle 30 entry were
+fixed in `cf6ccac4`/`ce10ae1e`).
 
 ## 10. Residual risk (named)
 
