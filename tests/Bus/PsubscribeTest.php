@@ -105,6 +105,29 @@ final class PsubscribeTest extends TestCase
         $adapter->subscribe('tg:bus:reload', static function (string $channel, string $payload): void {});
     }
 
+    /**
+     * The full refusal text is PINNED. Substring checks let a mutation that
+     * drops a concatenated clause through, and this message is the only
+     * thing an operator sees when hot reload is refused — a truncated one
+     * sends them after the wrong cause.
+     */
+    public function test_the_refusal_message_is_pinned_verbatim(): void
+    {
+        $expected = <<<'TEXT'
+LaravelRedisAdapter::psubscribe() cannot be non-blocking on the installed driver: predis/predis ^3.6 is the only driver (no ext-redis), and Illuminate's PredisConnection::createSubscription() is an unbounded `foreach ($this->pubSubLoop() as $message)` that monopolises the shared RedisManager connection and never returns, while Predis\Consumer\PubSub\Consumer::next() has no non-blocking read. ext-parallel, ext-pthreads and ext-event are not installed, and a handle exposing only stop() leaves no pump point to deliver from a forked runner. Use a dedicated subscription runner (own connection, blocking pubSubLoop) that signals the daemon, or bind the in-memory ArrayRedis double in tests.
+TEXT;
+
+        try {
+            $this->adapter()->psubscribe(['tg:bus:reload'], static function (string $channel, string $payload): void {});
+        } catch (RuntimeException $e) {
+            self::assertSame($expected, $e->getMessage());
+
+            return;
+        }
+
+        self::fail('psubscribe() was expected to refuse.');
+    }
+
     public function test_a_refused_psubscribe_leaves_the_shared_connection_verbs_intact(): void
     {
         // The daemon's XADD/XREADGROUP live on the same adapter; refusing to

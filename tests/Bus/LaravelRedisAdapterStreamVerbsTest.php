@@ -7,6 +7,7 @@ namespace MeRezaRezaei\Teleframe\Tests\Bus;
 use Illuminate\Redis\Connections\Connection as IlluminateConnection;
 use Illuminate\Redis\Connections\PhpRedisConnection;
 use Illuminate\Redis\Connections\PredisConnection;
+use LogicException;
 use MeRezaRezaei\Teleframe\Bus\LaravelRedisAdapter;
 use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
@@ -47,7 +48,27 @@ final class LaravelRedisAdapterStreamVerbsTest extends TestCase
 
     private mixed $reply = null;
 
-    // ---------------------------------------------------------------- xadd
+    // ------------------------------------------------------------- xadd
+
+    public function test_xadd_maxlen_accepts_a_numeric_string_and_keeps_it_an_int(): void
+    {
+        $this->reply = '1-0';
+
+        // Laravel config and env values arrive as strings. The cast is the
+        // contract: both drivers must receive an INT, not '1000', because
+        // phpredis declares the parameter `int` and predis splices the value
+        // into argv where a quoted string changes the wire form.
+        $this->predis()->xadd(self::STREAM, '*', ['a' => '1'], ['maxlen' => '1000']);
+        $this->phpredis()->xadd(self::STREAM, '*', ['a' => '1'], ['maxlen' => '1000']);
+
+        self::assertSame(
+            [
+                ['xadd', [self::STREAM, ['a' => '1'], '*', ['trim' => ['MAXLEN', '~', 1000]]]],
+                ['xadd', [self::STREAM, '*', ['a' => '1'], 1000, true]],
+            ],
+            $this->calls,
+        );
+    }
 
     public function test_xadd_predis_puts_fields_before_the_id(): void
     {
@@ -456,6 +477,139 @@ final class LaravelRedisAdapterStreamVerbsTest extends TestCase
         self::assertSame(0, $this->phpredis()->hdel('tg:bus:strikes'));
 
         self::assertSame([], $this->calls);
+    }
+
+    // --------------------------------------------------------- xreadgroup
+
+    public function test_xreadgroup_predis_sends_one_count_and_the_stream_pair(): void
+    {
+        $this->reply = [[
+            self::STREAM,
+            [['1-0', ['account_id', '42', 'seq', '1']]],
+        ]];
+
+        $read = $this->predis()->xreadgroup(self::GROUP, 'c1', [self::STREAM => 10]);
+
+        self::assertSame(
+            [['xreadgroup', [self::GROUP, 'c1', 10, null, false, self::STREAM, '>']]],
+            $this->calls,
+        );
+        self::assertSame([self::STREAM => ['1-0' => ['account_id' => '42', 'seq' => '1']]], $read);
+    }
+
+    public function test_xreadgroup_phpredis_keys_each_stream_by_its_min_id(): void
+    {
+        $this->reply = [self::STREAM => ['1-0' => ['account_id' => '42']]];
+
+        $read = $this->phpredis()->xreadgroup(self::GROUP, 'c1', [self::STREAM => 10]);
+
+        self::assertSame(
+            [['xreadgroup', [self::GROUP, 'c1', [self::STREAM => '>'], 10]]],
+            $this->calls,
+        );
+        self::assertSame([self::STREAM => ['1-0' => ['account_id' => '42']]], $read);
+    }
+
+    public function test_xreadgroup_with_no_streams_asks_for_zero(): void
+    {
+        $this->predis()->xreadgroup(self::GROUP, 'c1', []);
+        $this->phpredis()->xreadgroup(self::GROUP, 'c1', []);
+
+        self::assertSame(
+            [
+                ['xreadgroup', [self::GROUP, 'c1', 0, null, false]],
+                ['xreadgroup', [self::GROUP, 'c1', [], 0]],
+            ],
+            $this->calls,
+        );
+    }
+
+    public function test_xreadgroup_maps_a_prefixed_reply_to_the_longest_requested_name(): void
+    {
+        // Both requested names are suffixes of the physical reply. The
+        // LONGEST match wins — a shortest-match implementation would key the
+        // reply 'updates' and the consumer would never find its stream.
+        $this->reply = [[
+            'pfx-'.self::STREAM,
+            [['1-0', ['account_id', '42']]],
+        ]];
+
+        $read = $this->predis()->xreadgroup(self::GROUP, 'c1', ['updates' => 10, self::STREAM => 10]);
+
+        self::assertSame([self::STREAM => ['1-0' => ['account_id' => '42']]], $read);
+    }
+
+    public function test_xreadgroup_keeps_a_physical_name_that_matches_no_requested_name(): void
+    {
+        $this->reply = [['pfx-other-stream', [['1-0', ['account_id', '42']]]]];
+
+        $read = $this->predis()->xreadgroup(self::GROUP, 'c1', [self::STREAM => 10]);
+
+        self::assertSame(['pfx-other-stream' => ['1-0' => ['account_id' => '42']]], $read);
+    }
+
+    public function test_xreadgroup_ignores_a_blank_requested_name_when_matching(): void
+    {
+        // '' is not a stream: allowing it to "match" would make every reply
+        // key the empty string, hiding the stream the caller asked for.
+        $this->reply = [['pfx-'.self::STREAM, [['1-0', ['account_id', '42']]]]];
+
+        $read = $this->predis()->xreadgroup(self::GROUP, 'c1', ['' => 10, self::STREAM => 10]);
+
+        self::assertSame([self::STREAM => ['1-0' => ['account_id' => '42']]], $read);
+    }
+
+    // ---------------------------------------------------------------- xack
+
+    public function test_xack_predis_spreads_the_ids(): void
+    {
+        $this->reply = 2;
+
+        self::assertSame(2, $this->predis()->xack(self::STREAM, self::GROUP, ['1-0', '2-0']));
+        self::assertSame(
+            [['xack', [self::STREAM, self::GROUP, '1-0', '2-0']]],
+            $this->calls,
+        );
+    }
+
+    public function test_xack_phpredis_passes_the_ids_as_one_array_argument(): void
+    {
+        $this->reply = 2;
+
+        self::assertSame(2, $this->phpredis()->xack(self::STREAM, self::GROUP, ['1-0', '2-0']));
+        self::assertSame(
+            [['xack', [self::STREAM, self::GROUP, ['1-0', '2-0']]]],
+            $this->calls,
+        );
+    }
+
+    public function test_xack_casts_a_string_reply_to_int(): void
+    {
+        $this->reply = '2';
+
+        $acked = $this->predis()->xack(self::STREAM, self::GROUP, ['1-0']);
+
+        self::assertSame(2, $acked);
+        self::assertIsInt($acked, 'XACK must return int even when the driver answers a string');
+    }
+
+    // ------------------------------------------------------- subscribe text
+
+    public function test_subscribe_refusal_message_is_pinned_verbatim(): void
+    {
+        try {
+            $this->predis()->subscribe('chan', static function (): void {});
+        } catch (LogicException $e) {
+            self::assertSame(
+                'LaravelRedisAdapter cannot honor the synchronous loopback subscribe() semantic; '
+                .'bind the in-memory double in tests and use a dedicated pub/sub loop in daemons.',
+                $e->getMessage(),
+            );
+
+            return;
+        }
+
+        self::fail('subscribe() must refuse on the production adapter.');
     }
 
     // -------------------------------------------------------------- command
