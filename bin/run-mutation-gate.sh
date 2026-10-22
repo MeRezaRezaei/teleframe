@@ -33,7 +33,11 @@ if [ "$SCOPE" = "all" ]; then
 fi
 
 CONFIG="infection/${SCOPE}.json5"
-SUMMARY="${SCOPE}-infection-summary.json"
+# Per-area configs live in infection/ and write their logs RELATIVE TO THE CONFIG
+# (measured: `logs.summary: "bus-infection-summary.json"` lands in infection/).
+# Reading the summary from the repo root therefore found no artifact and refused a
+# run that had actually completed — the assert never saw the result.
+SUMMARY="infection/${SCOPE}-infection-summary.json"
 # entity scope uses root infection.json5 + infection-summary.json
 if [ "$SCOPE" = "entity" ]; then
     CONFIG="infection.json5"

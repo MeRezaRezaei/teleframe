@@ -4,6 +4,16 @@
     "source": {
         "directories": [
             "/home/codeh/Documents/projects/teleframe/src/Schema"
+        ],
+
+        // Generated artifacts and data files are NOT mutated: the repo forbids hand-edits
+        // there (the schema pipeline owns them), so a surviving mutant in Generated/ is a
+        // question for the generator, not for the slice's test suite.
+        "excludes": [
+            "/home/codeh/Documents/projects/teleframe/src/Schema/Generated",
+            "/home/codeh/Documents/projects/teleframe/src/Schema/schema",
+            "/home/codeh/Documents/projects/teleframe/src/Schema/skills",
+            "/home/codeh/Documents/projects/teleframe/src/Schema/config"
         ]
     },
 
