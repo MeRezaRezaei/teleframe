@@ -91,15 +91,59 @@ In the `publish-public` job, after `PUBLIC_TIP` capture:
 - branches: `main` + `publish` (old manual export chain tip
   3d7869cf35ff0aaa505bcd2e1c64dcbd531147cc — the pure publish chain at the
   2026-10-21T19:07:49Z fetch)
+- Public `main` grew to 1069 commits (tip aa8a0b97) before the repair, 1063
+  impure / 6 pure — the mirror kept stacking clean publish commits onto the
+  leaked chain.
+- Old `publish` branch: 1 commit, 100 % pure orphan root (14e93466de,
+  `export@localhost`, no shared ancestry with `main`).
 
-## 8. Residual risk (named)
+## 8. Outcome (2026-10-22, measured)
 
-After the force-push, GitHub-side orphaned objects remain reachable via SHA
-URLs / cached forks until GitHub GC. Nothing we control removes them.
+- Repair commit `5119ccb9` landed on GitLab `main` after a rebase onto the
+  migrating tip (`c2ad6f31`); the triage commit followed as `cb90cc7f`,
+  rebased onto main as `cf6ccac4` (pushed main chain
+  5119ccb9 → cf6ccac4 → ce10ae1e → 3e95b70a); pipeline 2542
+  `publish-public` → SUCCESS, later pipeline 2546 (with the triage) and
+  2547 also SUCCESS.
+- The repair path fired. Public `main` tip is now `3c22de6c4` = ONE pure
+  root commit (`publish@localhost`,
+  `chore(public): REPAIR — rebuilt publish-only tree (impure history
+  detected)`); `git rev-list --count` = 1. The 1063-commit leaked chain is
+  unreachable from the branch.
+- `publish` branch untouched (`14e93466de`, pure).
+- `feature/proxy-support` (3c372175) pushed to GitLab origin as a branch.
 
-## 9. Provenance
+## 9. GitHub CI — measured
+
+On the repaired tip (`3c22de6c4`): `fidelity-audit` success ·
+`host-install` success · `db-tracks` success; `security` FAILURE —
+triaged, root-caused, NOT a leak finding: the force-push orphaned the
+previous public tip, the run's `github.event.before` (`e560ce43c`) is
+outside the fresh checkout's object set, and the baseline-intactness
+step correctly FATALs rather than comparing against nothing ("the
+resolved base ref … is not in this checkout's object set").
+Structural, one-push transient.
+
+On the triaged tip (`2ac51a5d0241625c70a9ed51d2de0139f75436c1`,
+measured 2026-10-22 ~09:30Z): ALL push-triggered workflows SUCCESS —
+security ✓ verify-php ✓ regen-gates ✓ db-tracks ✓ fidelity-audit ✓
+host-install ✓ (transient re-greened exactly as triaged; the four
+verify-php defects triaged in the check-marked Cycle 30 entry were
+fixed in `cf6ccac4`/`ce10ae1e`).
+
+## 10. Residual risk (named)
+
+After the force-push, GitHub-side orphaned objects (the leaked chain incl.
+`e560ce43c`) remain reachable via SHA URLs / cached forks until GitHub GC.
+Nothing we control removes them; the operator was handed this risk named.
+Also: clones/mirrors made elsewhere while the leak was live (there were
+opencode sessions on other hosts) may still carry the `github-push` remote;
+containment here covers only this repository's worktrees.
+
+## 11. Provenance
 
 - Caught during cycle 29 finalize (2026-10-22).
 - Containment applied 2026-10-22.
-- Repair lane in flight on branch
-  `fix/public-history-instrument-and-repair` (52a3ebf9).
+- Repair landed via branch `fix/public-history-instrument-and-repair`
+  (52a3ebf9 → rebased → 5119ccb9), commit `5119ccb9` on GitLab main,
+  pipeline 2542 `publish-public` SUCCESS, public main → `3c22de6c4`.
