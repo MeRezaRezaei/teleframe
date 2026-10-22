@@ -12102,3 +12102,15 @@ check-test-wallclock-budget               exit 0
     - (2) scanner + regression test (`bin/scan-credentials.php`, `tests/Credentials/LinkedWorktreeHistoryScanTest.php`)
     - (3) evidence + registry (this entry + `.brain/agent-registry.md` row)
     - (4) commit / push / pipeline / verify-public
+
+## Follow-up — Mutation gates made trustworthy (2026-10-22, continues Cycle 17)
+
+Source: the same Cycle 17 slice — *"store the rsult of test in .brain and anchor to it as the next thing we should fix as the goal for /verbatim-goal-anchoring"* — plus the operator's 2026-10-22 directive: *"get back and do the work using nested subagents in parallel and just dont care about any external failures"*.
+
+- [x] **Bus mutation scope closed on measured terms.** Gate green: 547 mutants · 499 killed · 45 escaped · 3 timed out · 0 skipped → Covered MSI **91%** (threshold 80), skip share **0%** (<5%), measured scope 100%. Evidence: `infection/bus-infection-summary.json`; assert output `result holds: total 547 · killed 499 · escaped 45 · timedOut 3 · skipped 0 · MSI measured over 547 mutants (100.0% of the scope)`.
+  - Test commits: `e4c5e3a9` (adapter stream-verb shapes + Psubscribe refusal), `2b7e8c51` (sink maxlen / route visibility / dedup ttl), `52a3ebf9` (stream-schema depth, key-set, refusal message), `d49da127` (consumer reclaim, replay, dead-letter, identity), `053418de` (adapter xpending reindex + multi-stream reply).
+  - Gate defect fixed in `c2ad6f31`: per-area configs write their summary under `infection/`, but the gate read `<scope>-infection-summary.json` at the repo root, so a finished run was refused as "no artifact". The assert was first observed FAILING (that refusal), then passing after the path fix — red then green, not a claimed gate.
+  - Baseline regenerated deliberately: `infection-baseline.json` bus `466/262` → `547/499` (scope changed by the 80 new tests).
+  - Remaining 45 escaped + 3 timed out are survivor-closure work, not gate blockers: 3 timed out are hanging mutants (`IngestConsumer.php:453` do/while negation, `LaravelRedisAdapter.php:417` `$i = 2` infinite loop); the escaped set is concentrated at `IngestConsumer.php:194` (`gethostname()` has no seam, 4 mutants) plus adapter/sink integer and string-cast equivalents. Lane in flight to kill the killable ones and prove the rest equivalent.
+
+- [ ] **Make every Schema mutation slice measurable.** Live cause: on this tree each slice mutates `src/Schema` minus generated/data dirs (excludes committed in `c2ad6f31`), but Infection books a mutant SKIPPED when its covering-test time ≥ the config's `timeout: 120`; `schema-ingest` measured 1646/2051 skipped (80.3%), which makes Covered MSI describe a fifth of the source. Fix path: measure each slice suite from JUnit, prune slow covering tests from that slice's `phpunit.xml` (a dropped test is still owned by another slice), get every suite <100s, re-run the four slices, then regenerate each baseline. In flight in a parallel lane.
