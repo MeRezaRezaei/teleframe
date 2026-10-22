@@ -127,6 +127,16 @@ Proof the fix holds, measured: `opencode run --agent goal-verify "Check that the
 /etc/hostname exists and is non-empty, then give your verdict."` now ends with a bare
 `[audit:approved]` on its own final line.
 
+**The config fix also needs the restart** (measured, not assumed): with the config
+already edited, the RUNNING server's `GET /agent` (worker 3106334, port 40849) still
+served `goal-verify` as `model: {modelID: space-bunny-free}` with NO prompt — agent
+definitions are read at process start in opencode 1.19.1, so editing `opencode.json`
+does not hot-reload them. The audit therefore still failed the same way after the
+config edit, and only the worker restart (kill 3106334 → codeg respawns) loads
+`model: opencode/big-pickle` + the marker prompt. `GET /agent` is the cheap decisive
+probe for "is the live server running the config I think it is" — it is read-only and
+needs no credentials on the loopback port.
+
 Unchanged by this: the plugin's `config` hook is still never dispatched on this host
 (zero `trigger("config"` call sites in opencode 1.19.0 and 1.19.1), so the sanctioned
 patch stays in force. What changed is that the audit now runs for real and its verdict
