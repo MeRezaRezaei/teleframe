@@ -74,6 +74,13 @@ if [ "$SCOPE" = "entity" ]; then
     SUMMARY="infection-summary.json"
 fi
 
+# A summary left over from an EARLIER run must not be assertable as this run's
+# result. The assert reads the summary file, so a run that dies before writing
+# one would otherwise assert the PREVIOUS run's numbers — the gate would report
+# a result it never measured. Deleting it first makes "no artifact" mean "no
+# artifact" again.
+rm -f "$SUMMARY"
+
 echo "== mutation gate ($SCOPE): preflight =="
 php bin/infection-preflight.php "$SCOPE"
 
