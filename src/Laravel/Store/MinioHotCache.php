@@ -84,7 +84,7 @@ final class MinioHotCache implements HotCacheContract
 
         try {
             $prefix = $bucket.'/'.$objectSha.'/';
-            foreach ($this->gateway->list() as $object) {
+            foreach ($this->gateway->list($prefix) as $object) {
                 if (self::isDataKey($object['key']) && str_starts_with($object['key'], $prefix)) {
                     $this->drop($object['key']);
                 }

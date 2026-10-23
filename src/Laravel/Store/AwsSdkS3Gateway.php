@@ -137,12 +137,15 @@ final class AwsSdkS3Gateway implements S3GatewayContract
         ]);
     }
 
-    public function list(): array
+    public function list(?string $prefix = null): array
     {
+        $input = ['Bucket' => $this->config['bucket']];
+        if ($prefix !== null && $prefix !== '') {
+            $input['Prefix'] = $prefix;
+        }
+
         $found = [];
-        $paginator = $this->client()->getPaginator('ListObjectsV2', [
-            'Bucket' => $this->config['bucket'],
-        ]);
+        $paginator = $this->client()->getPaginator('ListObjectsV2', $input);
 
         foreach ($paginator as $page) {
             $contents = $page->get('Contents') ?? [];

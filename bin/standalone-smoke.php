@@ -526,10 +526,13 @@ final class SmokeS3Gateway implements S3GatewayContract
         unset($this->objects[$key]);
     }
 
-    public function list(): array
+    public function list(?string $prefix = null): array
     {
         $found = [];
         foreach ($this->objects as $key => $bytes) {
+            if ($prefix !== null && $prefix !== '' && ! str_starts_with($key, $prefix)) {
+                continue;
+            }
             $found[] = ['key' => $key, 'size' => strlen($bytes)];
         }
 

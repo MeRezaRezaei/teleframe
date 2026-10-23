@@ -336,7 +336,7 @@ final class S3DurableVault implements VaultInterface
         $limit = max(1, $limit);
 
         $present = [];
-        foreach ($this->gateway->list() as $object) {
+        foreach ($this->gateway->list(self::prefixFor($this->setId).'chunks/') as $object) {
             $key = $object['key'];
             if (! self::isChunkKey($key, $this->setId)) {
                 continue;
@@ -421,7 +421,7 @@ final class S3DurableVault implements VaultInterface
     public function findMessagesByName(string $namePrefix): array
     {
         $entries = [];
-        foreach ($this->gateway->list() as $object) {
+        foreach ($this->gateway->list(self::prefixFor($this->setId)) as $object) {
             $key = $object['key'];
             if (! str_starts_with($key, self::prefixFor($this->setId))) {
                 continue;
@@ -471,7 +471,7 @@ final class S3DurableVault implements VaultInterface
     {
         $sequences = [];
         $newest = 0;
-        foreach ($this->gateway->list() as $object) {
+        foreach ($this->gateway->list(self::prefixFor($this->setId).'manifests/') as $object) {
             $key = $object['key'];
             if (! self::isManifestKey($key, $this->setId)) {
                 continue;
@@ -668,7 +668,7 @@ final class S3DurableVault implements VaultInterface
     private function nextManifestSequence(): int
     {
         $highest = 0;
-        foreach ($this->gateway->list() as $object) {
+        foreach ($this->gateway->list(self::prefixFor($this->setId).'manifests/') as $object) {
             $key = $object['key'];
             if (! self::isManifestKey($key, $this->setId)) {
                 continue;

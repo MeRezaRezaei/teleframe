@@ -86,6 +86,38 @@ final class MinioHotCacheTest extends TestCase
         $this->assertSame(['entries' => 1, 'bytes' => 5], $cache->stats());
     }
 
+    public function test_forget_walks_only_the_object_prefix_at_the_store(): void
+    {
+        $gateway = new FakeS3Gateway;
+        $cache = $this->cache($gateway);
+
+        $cache->put('b', self::SHA_A, 0, 'zero');
+        $cache->put('b', self::SHA_B, 0, 'other');
+
+        $cache->forget('b', self::SHA_A);
+
+        $this->assertSame(
+            ['b/'.self::SHA_A.'/'],
+            $gateway->listPrefixes(),
+            'the eviction walk is scoped at the store, so its cost tracks this object, not the bucket',
+        );
+        $this->assertFalse($cache->get('b', self::SHA_A, 0));
+        $this->assertSame('other', $cache->get('b', self::SHA_B, 0));
+    }
+
+    public function test_fake_gateway_list_filters_by_prefix(): void
+    {
+        $gateway = new FakeS3Gateway;
+        $gateway->put('tg-reports/'.self::SHA_A.'/0', 'aa');
+        $gateway->put('tg-other/'.self::SHA_B.'/0', 'bbb');
+
+        $this->assertSame(
+            [['key' => 'tg-reports/'.self::SHA_A.'/0', 'size' => 2]],
+            $gateway->list('tg-reports/'),
+        );
+        $this->assertCount(2, $gateway->list());
+    }
+
     public function test_evict_drops_ttl_expired_then_coldest_by_lru(): void
     {
         $gateway = new FakeS3Gateway;

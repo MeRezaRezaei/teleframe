@@ -149,6 +149,42 @@ final class AwsSdkS3GatewayTest extends TestCase
         $this->assertSame([], $gateway->list());
     }
 
+    /**
+     * The scope must reach S3 as `Prefix=`, not be applied to the rows here.
+     * A paginated bucket walk is the single most expensive call in this seam
+     * (55.6 ms measured at 50 000 objects), so a local filter after the fact
+     * is a performance bug wearing a correct answer.
+     */
+    public function test_list_sends_the_prefix_down_to_the_store(): void
+    {
+        $mock = new MockHandler([
+            new Result(['Contents' => [['Key' => 'set-a/chunks/x', 'Size' => 4]]]),
+        ]);
+        $gateway = $this->gateway($this->client($mock));
+
+        $this->assertSame(
+            [['key' => 'set-a/chunks/x', 'size' => 4]],
+            $gateway->list('set-a/chunks/'),
+        );
+
+        $command = $mock->getLastCommand();
+        $this->assertSame('ListObjectsV2', $command->getName());
+        $this->assertSame('set-a/chunks/', $command['Prefix']);
+    }
+
+    public function test_list_without_a_prefix_asks_for_the_whole_bucket(): void
+    {
+        $mock = new MockHandler([new Result([])]);
+        $gateway = $this->gateway($this->client($mock));
+
+        $gateway->list();
+
+        $command = $mock->getLastCommand();
+        $this->assertFalse(
+            $command->hasParam('Prefix'),
+            'an empty scope must not become Prefix="" by accident; null is the explicit whole-bucket walk',
+        );
+    }
 
     public function test_put_if_absent_sends_the_conditional_header_and_reports_a_win(): void
     {

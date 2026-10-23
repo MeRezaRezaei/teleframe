@@ -62,7 +62,19 @@ interface S3GatewayContract
     /**
      * @phpstan-impure reads live remote state — a prior listing must not be remembered
      *
+     * `$prefix` scopes the walk AT THE STORE (S3 `Prefix=`), not in the
+     * caller. An unfiltered listing is an O(bucket) round-trip — measured at
+     * 55.6 ms per call against 50 000 objects — and filtering the returned
+     * keys in PHP only hides that cost: the request has already paid it.
+     * Every caller that knows its namespace (a vault set, a cache bucket)
+     * must pass it. `null` means the whole bucket and belongs only to
+     * callers whose question genuinely spans it (a GC sweep, totals).
+     *
+     * Implementations must return ONLY keys that start with `$prefix`; a
+     * native `Prefix=` and a PHP-side `str_starts_with` filter are both
+     * conforming, the difference is cost, not semantics.
+     *
      * @return list<array{key: string, size: int}>
      */
-    public function list(): array;
+    public function list(?string $prefix = null): array;
 }

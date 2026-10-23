@@ -20,6 +20,9 @@ final class FakeS3Gateway implements S3GatewayContract
 
     private bool $failing = false;
 
+    /** @var list<string|null> */
+    private array $listPrefixes = [];
+
     public function get(string $key): string|false
     {
         $this->guard();
@@ -52,16 +55,36 @@ final class FakeS3Gateway implements S3GatewayContract
         unset($this->objects[$key]);
     }
 
-    public function list(): array
+    public function list(?string $prefix = null): array
     {
         $this->guard();
+        $this->listPrefixes[] = $prefix;
 
         $found = [];
         foreach ($this->objects as $key => $bytes) {
+            if ($prefix !== null && $prefix !== '' && ! str_starts_with($key, $prefix)) {
+                continue;
+            }
             $found[] = ['key' => $key, 'size' => strlen($bytes)];
         }
 
         return $found;
+    }
+
+    /**
+     * Tests-only introspection: every prefix `list()` was called with, in
+     * order. `null` means an unscoped walk. This is how a test proves a call
+     * site pushed its namespace DOWN to the store instead of filtering after
+     * the fact — a distinction the returned rows cannot show, because both
+     * shapes return the same answer.
+     *
+     * @return list<string|null>
+     */
+    public function listPrefixes(): array
+    {
+        $this->guard();
+
+        return $this->listPrefixes;
     }
 
     public function failing(bool $failing): void
