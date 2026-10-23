@@ -132,6 +132,17 @@ final class S3DurableVault implements VaultInterface
     /** Highest manifest generation this instance has accepted (rollback tripwire, TelegramVault's rule). */
     private int $highestGeneration = 0;
 
+    /**
+     * sha256 of the exact object body accepted for $highestGeneration.
+     *
+     * The generation NUMBER alone cannot tell "same newest manifest" from
+     * "the newest manifest was rewritten with older content that still says
+     * the same generation": both read as generation N, and `N < N` is false,
+     * so a number-only tripwire is silent for exactly that shape. The bytes
+     * are what make the accepted state identifiable.
+     */
+    private ?string $acceptedManifestIdentity = null;
+
     /** @var array<string, string>|null plaintext sha256 → ciphertext sha256 (the manifest's wire_chunks) */
     private ?array $wireChunkMap = null;
 
@@ -287,7 +298,12 @@ final class S3DurableVault implements VaultInterface
      *
      * A generation this instance has already accepted and now sees lower
      * is refused outright — `TelegramVault`'s tripwire, kept so the two
-     * tiers cannot disagree about what "latest" means.
+     * tiers cannot disagree about what "latest" means. The SAME generation
+     * arriving with different bytes is refused too: the comparison `N < N`
+     * can never fire, so a rewrite inside one generation would otherwise be
+     * invisible to this instance while it silently replaced the accepted
+     * history. That second half is what "a rollback must not become truth"
+     * requires of a tier whose only recency signal is the body itself.
      *
      * @return array<string, mixed>|null
      *
@@ -304,13 +320,27 @@ final class S3DurableVault implements VaultInterface
         }
 
         $bestGeneration = $read[0]['generation'];
+        $identity = hash('sha256', $read[0]['bytes']);
+
         if ($bestGeneration < $this->highestGeneration) {
             throw new RuntimeException(
                 "manifest generation rollback refused for set {$this->setId}: the bucket's highest-generation manifest is "
                 ."generation {$bestGeneration} but generation {$this->highestGeneration} was already accepted",
             );
         }
+
+        if ($bestGeneration === $this->highestGeneration
+            && $this->acceptedManifestIdentity !== null
+            && $this->acceptedManifestIdentity !== $identity
+        ) {
+            throw new RuntimeException(
+                "manifest rewrite refused for set {$this->setId}: generation {$bestGeneration} was already accepted "
+                .'with different bytes, so the newest manifest is a rewrite of accepted history rather than a newer generation',
+            );
+        }
+
         $this->highestGeneration = $bestGeneration;
+        $this->acceptedManifestIdentity = $identity;
 
         $this->wireChunkMap = self::invertWireChunks($best['wire_chunks'] ?? null);
 
@@ -464,8 +494,14 @@ final class S3DurableVault implements VaultInterface
      * fault and must not be papered over by promoting an older generation
      * to "latest".
      *
+     * `bytes` is the RAW object body this pass read (sealed or plain). It is
+     * carried out because a generation is only accepted once: a later read
+     * that finds the SAME generation with different bytes is a rewrite of
+     * history, and comparing decoded arrays would let a re-serialised
+     * payload pass for the one that was accepted.
+     *
      * @param  list<int>  $unreadableIds
-     * @return list<array{data: array<string, mixed>, generation: int, sequence: int}> newest generation first
+     * @return list<array{data: array<string, mixed>, generation: int, sequence: int, bytes: string}> newest generation first
      */
     private function readManifests(array &$unreadableIds): array
     {
@@ -509,6 +545,7 @@ final class S3DurableVault implements VaultInterface
                 'data' => $decoded,
                 'generation' => self::generationOf($decoded),
                 'sequence' => $sequence,
+                'bytes' => $bytes,
             ];
         }
 

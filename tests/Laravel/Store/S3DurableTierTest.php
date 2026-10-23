@@ -12,6 +12,7 @@ use MeRezaRezaei\Teleframe\Laravel\Store\AwsSdkS3Gateway;
 use MeRezaRezaei\Teleframe\Laravel\Store\S3DurableVault;
 use MeRezaRezaei\Teleframe\Laravel\Store\S3GatewayContract;
 use MeRezaRezaei\Teleframe\Tests\Schema\TestCase;
+use RuntimeException;
 
 /**
  * THE S3 GATEWAY AS A DURABLE BACKUP TIER (Cycle 38 — Goal D).
@@ -253,6 +254,52 @@ final class S3DurableTierTest extends TestCase
     }
 
     /**
+     * THE TRIPWIRE'S SECOND HALF. `getLatestManifest` refused a LOWER
+     * generation (`N < accepted`) and that is all: a rewrite that keeps the
+     * generation NUMBER and swaps the BODY reads as the same accepted state
+     * to a number-only check, because `N < N` is false.
+     *
+     * So the newest manifest can be reverted to older content in-process and
+     * the reader hands out the reverted history with no complaint — the same
+     * data-loss shape the cross-process rollback has, one level narrower.
+     * The identity of the accepted bytes is what tells the two apart.
+     */
+    public function test_a_rewrite_inside_an_accepted_generation_is_refused_in_process(): void
+    {
+        $gateway = new FakeS3Gateway;
+        $vault = new S3DurableVault('set-a', $gateway);
+
+        $vault->putManifest((string) json_encode(['generation' => 6, 'files' => [['newest-generation']]]));
+        self::assertSame(6, $vault->getLatestManifest()['generation'], 'generation 6 is now accepted by this instance');
+
+        // The same slot rewritten with older content that still claims
+        // generation 6 — a rollback the number cannot see.
+        $gateway->put(
+            'teleframe-backup/set-a/manifests/'.str_pad('1', 16, '0', STR_PAD_LEFT),
+            (string) json_encode(['generation' => 6, 'files' => [['rolled-back']]]),
+        );
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('manifest rewrite refused');
+        $vault->getLatestManifest();
+    }
+
+    /**
+     * The same read, twice, unchanged, must stay green — an identity check
+     * that trips on a stable bucket would break every caller that polls.
+     */
+    public function test_reading_the_same_newest_manifest_twice_is_not_a_rewrite(): void
+    {
+        $gateway = new FakeS3Gateway;
+        $vault = new S3DurableVault('set-a', $gateway);
+
+        $vault->putManifest((string) json_encode(['generation' => 6, 'files' => [['only-generation']]]));
+
+        self::assertSame(6, $vault->getLatestManifest()['generation']);
+        self::assertSame(6, $vault->getLatestManifest()['generation']);
+    }
+
+    /**
      * The chunks a manifest references are stored under their CIPHERTEXT hash,
      * never under the plaintext content address — the same rule TelegramVault
      * and InMemoryVault follow, because a document named by its plaintext hash
@@ -489,7 +536,7 @@ final class S3DurableTierTest extends TestCase
         $seen = null;
         try {
             $seen = $reader->getLatestManifest()['generation'] ?? null;
-        } catch (\RuntimeException) {
+        } catch (RuntimeException) {
             $seen = 'refused';
         }
 
