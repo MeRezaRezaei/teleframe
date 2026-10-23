@@ -3747,7 +3747,7 @@ The probe was also **correct** on the Goal J lane, which sat at `status: running
 - **`updateId()` now returns a different value for event frames.** Verified unreachable for both current consumers, each of which returns early with a dated comment. A future consumer keying the event path on it inherits a per-account+constructor+id constant — which is why the new docblock says so in as many words.
 - **`UpdateIngestor::writeUpdate` still collapses every standalone `update*` onto `(account_id, 0, 0)`** and purges the prior occupant's facts. This is the structural reason `TfUpdate` has no identity, and it is the real fix for Goal I — the dispatcher fix declines to dedupe rather than deduping wrongly.
 - **Prefix-scoped `S3GatewayContract::list()`** — measured at 55.6 ms per call with 50k objects in the bucket, which is the SHIPPED configuration since the backup tier shares the hot cache's binding.
-- **The generation high-water mark is not durable** and the tripwire does not fire in-process on an equal-generation rollback.
+- **The generation high-water mark is not durable** (a fresh process accepts whatever the bucket offers: `7a22a6cd` closed the in-process half — same generation + different bytes is now refused — but the accepted state still lives only in one instance's memory).
 
 ## Cycle — Passport hot test: the live run exists, and it needs a bot (2026-10-01)
 
@@ -12223,3 +12223,15 @@ Source: the operator's standing directives — *"get back and do the work using 
     - Gates: `tests/Laravel/Store` `OK (44 tests, 112 assertions)` 29.6 s · `tests/Standalone/PlainPhpLoadTest.php` `OK (35 tests, 115 assertions)` · `phpstan --level=5 src/Laravel/Store` no errors · `standalone-smoke` rc=0 · `scan-credentials` rc=0 (6083 files, 1229/1229 commits) · `friction-gate --tier=fast` 10 ran / 0 failed / 27.2 s.
     - **Not claimed:** no live MinIO timing re-measurement — what is verified is the request shape (the `Prefix` reaches the command), not a fresh 50k-object timing. Said so in the evidence file rather than letting the 55.6 ms figure imply a re-measurement.
     - Evidence: `.brain/evidence/2026-10-23-s3-prefix-scoped-list.md`.
+
+## Cycle 36 — the tripwire's second half: a generation is accepted by identity, not by number (2026-10-23, from Cycle 39 Goal H)
+
+- [x] **Cycle 36 — refuse an in-place rewrite of an accepted manifest generation, and prove the number-only check blind to it.**
+  - **Anchored in the recorded residual:** `.brain/verbatim-goals.md:3750` — *"the tripwire does not fire in-process on an equal-generation rollback […] `getLatestManifest:207` compares `bestGeneration < $this->highestGeneration`, and when the reverted newest manifest still leaves an older generation as the maximum the values are *equal*, not less, so no throw."* `N < N` is false, so a rewrite that keeps the number and swaps the body is exactly the shape the check cannot see.
+  - **Shape:** `readManifests()` now carries the raw object `bytes` it read alongside `data`/`generation`/`sequence`; `getLatestManifest()` remembers `sha256(bytes)` for `$highestGeneration` and throws `manifest rewrite refused` when the same generation arrives with a different identity. Lower-than-accepted still throws the rollback message; higher is accepted and replaces the identity. Decoded arrays are not compared — a re-serialised payload would pass for the accepted one.
+  - **Accept criteria:** a test observed RED against the number-only check and GREEN after; a companion test pins that reading the same unchanged newest manifest twice is NOT a rewrite (a false positive would break every polling caller); `tests/Laravel/Store` + `tests/Standalone/PlainPhpLoadTest.php` green; `phpstan --level=5 src/Laravel/Store` clean; `standalone-smoke` rc=0; `scan-credentials` rc=0; committed with an explicit path list and pushed to the private GitHub repo.
+  - **DONE — `7a22a6cd`, tree clean.**
+    - Red proof pasted in the evidence file: with the equal-generation branch replaced by `if (false)`, `test_a_rewrite_inside_an_accepted_generation_is_refused_in_process` → `Failed asserting that exception of type "RuntimeException" is thrown.` Restored → green, and the "same read twice" guard green in both directions.
+    - Gates: `tests/Laravel/Store` `OK (46 tests, 117 assertions)` 29.1 s · `tests/Standalone/PlainPhpLoadTest.php` `OK (35 tests, 115 assertions)` · `phpstan --level=5 src/Laravel/Store` no errors · `standalone-smoke` rc=0 · `scan-credentials` rc=0 (6084 files, 1231/1231 commits).
+    - **Durable half explicitly still open:** the accepted identity lives in one instance's memory, so a fresh process accepts whatever the bucket currently offers. The residual line at `:3750` was rewritten to say precisely that instead of the old blanket claim, and the evidence file names it under "Deliberate limits".
+    - Evidence: `.brain/evidence/2026-10-23-manifest-rewrite-tripwire.md`.
