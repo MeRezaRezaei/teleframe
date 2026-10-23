@@ -19,8 +19,11 @@
             <file>/home/codeh/Documents/projects/teleframe/tests/Schema/CatalogueBoundaryIsEnforcedTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Schema/CataloguedMethodsAreEncodableTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Schema/ChatAccessHashChildPlacesRowTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/CodeWriterKillsTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Schema/DataCoreReGenerationTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/DtoGeneratorKillsTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Schema/DtoGeneratorTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/EventGeneratorKillsTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Eloquent/PeerShapeToolTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Schema/EndpointCoverageDocIsCurrentTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Schema/EveryUpdateEndpointIsClassifiedTest.php</file>

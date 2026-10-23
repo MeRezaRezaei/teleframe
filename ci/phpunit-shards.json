@@ -40,7 +40,6 @@
             "paths": [
                 "tests/Ingest/EveryClassifiedEndpointIngestsTest.php",
                 "tests/Schema/AccountScopeFailOpenProofTest.php",
-                "tests/Schema/FactoryGeneratorKillsTest.php",
                 "tests/Schema/Mirror/MirrorColumnTypeFocusedTest.php",
                 "tests/Schema/Mirror/MirrorRelationPlanKillsTest.php",
                 "tests/Schema/Mirror/TlAnchorModelFocusedTest.php",
@@ -59,6 +58,9 @@
                 "tests/Ingest/UpdateIngestorDispatchTest.php",
                 "tests/Live",
                 "tests/Schema/AnUpdateIsReadableBackThroughItsRelationsTest.php",
+                "tests/Schema/CodeWriterKillsTest.php",
+                "tests/Schema/DtoGeneratorKillsTest.php",
+                "tests/Schema/EventGeneratorKillsTest.php",
                 "tests/Schema/DtoGeneratorTest.php",
                 "tests/Schema/EveryUpdateEndpointIsClassifiedTest.php",
                 "tests/Schema/GenericRequestEnvelopeRegistryTest.php",
