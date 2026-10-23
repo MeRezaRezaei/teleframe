@@ -422,8 +422,8 @@ final class S3DurableTierTest extends TestCase
 
         self::assertSame(
             [$json],
-            array_values($gateway->listAsMap()),
-            'with no passphrase the stored object IS the plaintext JSON, unchanged',
+            self::manifestObjects($gateway),
+            'with no passphrase the stored MANIFEST object IS the plaintext JSON, unchanged',
         );
         self::assertSame(4, $vault->getLatestManifest()['generation'], 'and it round-trips');
     }
@@ -446,7 +446,7 @@ final class S3DurableTierTest extends TestCase
         ]);
         $vault->putManifest($json);
 
-        $stored = array_values($gateway->listAsMap())[0];
+        $stored = self::manifestObjects($gateway)[0];
 
         self::assertNotSame($json, $stored, 'the stored bytes are not the JSON that was handed over');
         self::assertStringNotContainsString('secret.env', $stored, 'the file tree never reaches the bucket');
@@ -741,6 +741,94 @@ final class S3DurableTierTest extends TestCase
             $stored['teleframe-backup/set-a/manifests/0000000000000002'],
             'and our generation is published next to it',
         );
+    }
+
+    /**
+     * THE DURABLE HALF OF THE TRIPWIRE. The in-memory accepted state dies
+     * with the process, so a fresh reader accepted whatever the bucket
+     * offered — a newest-object rollback was invisible to every new process.
+     * A writer now records (generation, slot, sha256) beside the set, and a
+     * reader adopts it before judging the bucket.
+     */
+    public function test_a_fresh_process_refuses_a_manifest_rollback_after_the_writer_recorded_it(): void
+    {
+        $gateway = new FakeS3Gateway;
+        $writer = new S3DurableVault('set-a', $gateway);
+
+        $writer->putManifest((string) json_encode(['generation' => 5, 'files' => [['g5']]]));
+        $writer->putManifest((string) json_encode(['generation' => 6, 'files' => [['g6']]]));
+
+        // The realistic accident: the newest manifest object is restored to
+        // the previous generation (or deleted), leaving an older history.
+        $gateway->delete('teleframe-backup/set-a/manifests/'.str_pad('2', 16, '0', STR_PAD_LEFT));
+
+        $fresh = new S3DurableVault('set-a', $gateway);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('manifest generation rollback refused');
+        $fresh->getLatestManifest();
+    }
+
+    public function test_a_fresh_process_refuses_an_in_place_rewrite_of_the_accepted_slot(): void
+    {
+        $gateway = new FakeS3Gateway;
+        $writer = new S3DurableVault('set-a', $gateway);
+
+        $writer->putManifest((string) json_encode(['generation' => 6, 'files' => [['accepted']]]));
+
+        $gateway->put(
+            'teleframe-backup/set-a/manifests/'.str_pad('1', 16, '0', STR_PAD_LEFT),
+            (string) json_encode(['generation' => 6, 'files' => [['rewritten']]]),
+        );
+
+        $fresh = new S3DurableVault('set-a', $gateway);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('manifest rewrite refused');
+        $fresh->getLatestManifest();
+    }
+
+    /**
+     * The durable record carries the generation counter, which is exactly
+     * what sealing the manifest hides. It must therefore be sealed with the
+     * same key — and still work across processes.
+     */
+    public function test_the_durable_record_is_sealed_when_the_set_is_sealed(): void
+    {
+        $gateway = new FakeS3Gateway;
+        $passphrase = 'a passphrase with real entropy';
+        $writer = new S3DurableVault('set-a', $gateway, $passphrase);
+
+        $writer->putManifest((string) json_encode(['generation' => 6, 'files' => []]));
+        $writer->putManifest((string) json_encode(['generation' => 7, 'files' => []]));
+
+        $stateKey = 'teleframe-backup/set-a/state/accepted-manifest';
+        $raw = $gateway->listAsMap()[$stateKey];
+
+        self::assertStringNotContainsString('"generation"', $raw, 'the counter must not leak in the state object');
+        self::assertStringNotContainsString('"sequence"', $raw);
+
+        $gateway->delete('teleframe-backup/set-a/manifests/'.str_pad('2', 16, '0', STR_PAD_LEFT));
+
+        $fresh = new S3DurableVault('set-a', $gateway, $passphrase);
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('manifest generation rollback refused');
+        $fresh->getLatestManifest();
+    }
+
+    /**
+     * @return list<string> raw bodies of the set's MANIFEST objects, in insertion order
+     */
+    private static function manifestObjects(FakeS3Gateway $gateway): array
+    {
+        $bodies = [];
+        foreach ($gateway->listAsMap() as $key => $bytes) {
+            if (str_contains($key, '/manifests/')) {
+                $bodies[] = $bytes;
+            }
+        }
+
+        return $bodies;
     }
 
     /**

@@ -129,6 +129,24 @@ final class S3DurableVault implements VaultInterface
      */
     private const MANIFEST_SLOT_ATTEMPTS = 5;
 
+    /**
+     * The DURABLE half of the rollback tripwire: one object per set recording
+     * the (generation, slot, bytes-identity) last accepted by a writer.
+     *
+     * It lives outside the `manifests/` namespace on purpose: older readers
+     * ignore it (`isManifestKey` is a prefix test), so a set written by this
+     * version stays readable by the previous one. The payload is sealed with
+     * the manifest key when a passphrase is configured, because the generation
+     * counter is exactly what sealing the manifest is meant to hide.
+     *
+     * The limit, stated rather than implied: a rollback of the WHOLE bucket
+     * reverts this record with it, so it cannot see that. It does see the
+     * realistic accident — a manifest object restored by hand, a partially
+     * deleted set, an object replaced at its slot — from a FRESH process,
+     * which is what the in-memory tripwire cannot do at all.
+     */
+    private const STATE_OBJECT = 'state/accepted-manifest';
+
     /** Highest manifest generation this instance has accepted (rollback tripwire, TelegramVault's rule). */
     private int $highestGeneration = 0;
 
@@ -289,6 +307,25 @@ final class S3DurableVault implements VaultInterface
             if ($this->gateway->get($key) === $stored) {
                 $this->wireChunkMap = null; // the next manifest rewrites the address book
 
+                $generation = self::generationOf(self::decodeJsonObject($json) ?? []);
+                $identity = hash('sha256', $stored);
+                $this->recordAcceptedState($generation, $sequence, $identity);
+
+                // Only a publish that is AHEAD of what this instance already
+                // accepted becomes the accepted state. A re-publish of an
+                // older generation (a rollback being written back) claims a
+                // higher slot but must not make this instance treat that
+                // older generation as the newest it has seen.
+                $ahead = $generation > $this->highestGeneration
+                    || ($generation === $this->highestGeneration
+                        && $sequence > ($this->acceptedManifestSequence ?? -1));
+
+                if ($ahead) {
+                    $this->highestGeneration = $generation;
+                    $this->acceptedManifestSequence = $sequence;
+                    $this->acceptedManifestIdentity = $identity;
+                }
+
                 return (string) $sequence;
             }
         }
@@ -328,6 +365,8 @@ final class S3DurableVault implements VaultInterface
      */
     public function getLatestManifest(): ?array
     {
+        $this->adoptAcceptedState();
+
         $unreadable = [];
         $read = $this->readManifests($unreadable);
 
@@ -727,6 +766,110 @@ final class S3DurableVault implements VaultInterface
         }
 
         return $this->wireChunkMap;
+    }
+
+    /**
+     * Read the durable record and take it as this instance's accepted state
+     * when it is further along than what was accepted in memory.
+     *
+     * A missing object means "no writer of this version has published here
+     * yet" and is not an error. An object that exists but cannot be decoded
+     * IS an error: treating a corrupt record as absent would silently turn
+     * the tripwire off, which is the failure mode this record exists to
+     * prevent.
+     */
+    private function adoptAcceptedState(): void
+    {
+        $decoded = $this->readAcceptedState();
+        if ($decoded === null) {
+            return;
+        }
+
+        $generation = $decoded['generation'];
+        $sequence = $decoded['sequence'];
+
+        $ahead = $generation > $this->highestGeneration
+            || ($generation === $this->highestGeneration
+                && $sequence > ($this->acceptedManifestSequence ?? -1));
+
+        if ($ahead) {
+            $this->highestGeneration = $generation;
+            $this->acceptedManifestSequence = $sequence;
+            $this->acceptedManifestIdentity = $decoded['identity'];
+        }
+    }
+
+    /**
+     * @return array{generation: int, sequence: int, identity: string}|null
+     */
+    private function readAcceptedState(): ?array
+    {
+        $bytes = $this->gateway->get($this->stateKey());
+        if ($bytes === false) {
+            return null;
+        }
+
+        $decoded = $this->openManifest($bytes);
+        if (! is_array($decoded)
+            || ! is_int($decoded['generation'] ?? null)
+            || ! is_int($decoded['sequence'] ?? null)
+            || ! is_string($decoded['identity'] ?? null)
+        ) {
+            throw new RuntimeException(
+                "accepted-manifest record for set {$this->setId} is unreadable: it is neither JSON nor a blob "
+                .'sealed under this set\'s manifest passphrase, and a record that cannot be read must not '
+                .'silently disable the rollback tripwire',
+            );
+        }
+
+        return [
+            'generation' => $decoded['generation'],
+            'sequence' => $decoded['sequence'],
+            'identity' => $decoded['identity'],
+        ];
+    }
+
+    /**
+     * Advance the durable record, never regress it. Two concurrent writers
+     * can both reach here with the same generation at different slots; the
+     * later slot wins because that is the post a reader would pick.
+     */
+    private function recordAcceptedState(int $generation, int $sequence, string $identity): void
+    {
+        $current = $this->readAcceptedState();
+        if ($current !== null) {
+            $behind = $current['generation'] > $generation
+                || ($current['generation'] === $generation && $current['sequence'] >= $sequence);
+            if ($behind) {
+                return;
+            }
+        }
+
+        $this->gateway->put($this->stateKey(), $this->sealManifest((string) json_encode([
+            'generation' => $generation,
+            'sequence' => $sequence,
+            'identity' => $identity,
+        ])));
+    }
+
+    private function stateKey(): string
+    {
+        return self::prefixFor($this->setId).self::STATE_OBJECT;
+    }
+
+    /**
+     * The manifest JSON handed to putManifest is decoded for its generation
+     * only; a non-object payload is a caller error the vault has never
+     * validated, and `generationOf` treats it as generation 0 exactly as the
+     * reader does.
+     *
+     * @return array<string, mixed>|null
+     */
+    private static function decodeJsonObject(string $json): ?array
+    {
+        $decoded = json_decode($json, true);
+
+        return is_array($decoded) ? $decoded : null;
     }
 
     /** One past the highest manifest sequence already in the bucket. */
