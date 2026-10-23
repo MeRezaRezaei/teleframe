@@ -39,7 +39,13 @@
             "name": "shard-1",
             "paths": [
                 "tests/Ingest/EveryClassifiedEndpointIngestsTest.php",
-                "tests/Schema/AccountScopeFailOpenProofTest.php"
+                "tests/Schema/AccountScopeFailOpenProofTest.php",
+                "tests/Schema/FactoryGeneratorKillsTest.php",
+                "tests/Schema/Mirror/MirrorColumnTypeFocusedTest.php",
+                "tests/Schema/Mirror/MirrorRelationPlanKillsTest.php",
+                "tests/Schema/Mirror/TlAnchorModelFocusedTest.php",
+                "tests/Schema/TlConstructorKillsTest.php",
+                "tests/Schema/WireSchemaCoverageKillsTest.php"
             ]
         },
         {
@@ -65,7 +71,12 @@
                 "tests/Schema/SkillFilesTest.php",
                 "tests/Schema/StarSubscriptionKeyingLeavesNoModellingGapTest.php",
                 "tests/Schema/TlMetamodelTest.php",
-                "tests/Vault"
+                "tests/Vault",
+                "tests/Schema/HorizontalEntityRelationsKillsTest.php",
+                "tests/Schema/Mirror/MirrorCtorSplitterKillsTest.php",
+                "tests/Schema/Mirror/MirrorSchemaExceptionFocusedTest.php",
+                "tests/Schema/ModelGeneratorKillsTest.php",
+                "tests/Schema/TlParamKillsTest.php"
             ]
         },
         {
@@ -95,7 +106,12 @@
                 "tests/Schema/Mirror/EveryNameShapedRelationHasAVerdictTest.php",
                 "tests/Schema/PeerResolutionTest.php",
                 "tests/Schema/RegenerationGoldenTest.php",
-                "tests/Standalone"
+                "tests/Standalone",
+                "tests/Schema/ManifestKillsTest.php",
+                "tests/Schema/Mirror/MirrorFactDecomposerKillsTest.php",
+                "tests/Schema/Mirror/MirrorShapeKillsTest.php",
+                "tests/Schema/NamingKillsTest.php",
+                "tests/Schema/TlParseExceptionFocusedTest.php"
             ]
         },
         {
@@ -124,7 +140,12 @@
                 "tests/Schema/ShipDialGoldenTest.php",
                 "tests/Schema/TlParserTest.php",
                 "tests/Schema/TstorePublishActionTest.php",
-                "tests/Supervisor"
+                "tests/Supervisor",
+                "tests/Schema/MigrationGeneratorKillsTest.php",
+                "tests/Schema/Mirror/MirrorFactWriterKillsTest.php",
+                "tests/Schema/Mirror/MirrorTableEntryFocusedTest.php",
+                "tests/Schema/RequestGeneratorKillsTest.php",
+                "tests/Schema/TlParserKillsTest.php"
             ]
         },
         {
@@ -156,7 +177,12 @@
                 "tests/Schema/TenantBoundaryOnGeneratedModelRelationsTest.php",
                 "tests/Ingest/SeqLessUpdateKeyCollisionTest.php",
                 "tests/Ingest/SeqLessFrameKeyedUpdateTest.php",
-                "tests/Ingest/IngestDatabaseIsolationTest.php"
+                "tests/Ingest/IngestDatabaseIsolationTest.php",
+                "tests/Schema/Mirror/EndpointCoverageFocusedTest.php",
+                "tests/Schema/Mirror/MirrorFieldDecomposerKillsTest.php",
+                "tests/Schema/Mirror/MirrorTableResolverKillsTest.php",
+                "tests/Schema/SchemaArtifactsKillsTest.php",
+                "tests/Schema/TlRegenerateExceptionFocusedTest.php"
             ]
         },
         {
@@ -188,7 +214,12 @@
                 "tests/Schema/SchemaRegeneratorTest.php",
                 "tests/Ingest/MirrorAndBackfillAvoidTheUpdateKeyspaceTest.php",
                 "tests/Ingest/UpdateStoredDefersListenersUntilCommitTest.php",
-                "tests/Support/FakeUserScopeDifferentialTest.php"
+                "tests/Support/FakeUserScopeDifferentialTest.php",
+                "tests/Schema/Mirror/EndpointCoverageKillsTest.php",
+                "tests/Schema/Mirror/MirrorKeySpecFocusedTest.php",
+                "tests/Schema/Mirror/MirrorValueDefaultsKillsTest.php",
+                "tests/Schema/SchemaRegeneratorKillsTest.php",
+                "tests/Schema/TlSchemeKillsTest.php"
             ]
         },
         {
@@ -218,7 +249,12 @@
                 "tests/Schema/NamingTest.php",
                 "tests/Schema/PeerIdToolTest.php",
                 "tests/Schema/SchemaAuditCoverageTest.php",
-                "tests/Store"
+                "tests/Store",
+                "tests/Schema/Mirror/MirrorCatalogKillsTest.php",
+                "tests/Schema/Mirror/MirrorNestedSourceFocusedTest.php",
+                "tests/Schema/Mirror/PinsDeclaredForeignKeyLegsKillsTest.php",
+                "tests/Schema/TeleframeSchemeLoaderKillsTest.php",
+                "tests/Schema/TlTypeKillsTest.php"
             ]
         },
         {
@@ -248,7 +284,12 @@
                 "tests/Stage",
                 "tests/Teleframe",
                 "tests/Schema/AdditiveColumnMigrationRollsBackItsOwnColumnsTest.php",
-                "tests/Schema/AdditiveMigrationOwnsEachColumnExclusivelyTest.php"
+                "tests/Schema/AdditiveMigrationOwnsEachColumnExclusivelyTest.php",
+                "tests/Schema/Mirror/MirrorChunkDecomposerKillsTest.php",
+                "tests/Schema/Mirror/MirrorNestedSourceWalkerKillsTest.php",
+                "tests/Schema/Mirror/TfChildModelFocusedTest.php",
+                "tests/Schema/TlCanonKillsTest.php",
+                "tests/Schema/ValidatorGeneratorKillsTest.php"
             ]
         }
     ]
