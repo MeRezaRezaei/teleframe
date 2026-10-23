@@ -61,6 +61,28 @@
             <!-- focused coverage for clover-never-executed owned files -->
             <file>/home/codeh/Documents/projects/teleframe/tests/Schema/TlParseExceptionFocusedTest.php</file>
             <file>/home/codeh/Documents/projects/teleframe/tests/Schema/TlRegenerateExceptionFocusedTest.php</file>
+
+            <!-- mutation-kill tests (schema-core waves 2-3) -->
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/RequestGeneratorKillsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/WireSchemaCoverageKillsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/FactoryGeneratorKillsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/HorizontalEntityRelationsKillsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/TlParamKillsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/MigrationGeneratorKillsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/NamingKillsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/SchemaArtifactsKillsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/TlSchemeKillsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/ManifestKillsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/TlTypeKillsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/TlConstructorKillsTest.php</file>
+
+            <!-- mutation-kill tests (schema-core wave 1) -->
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/SchemaRegeneratorKillsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/TeleframeSchemeLoaderKillsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/ValidatorGeneratorKillsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/TlCanonKillsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/ModelGeneratorKillsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/TlParserKillsTest.php</file>
         </testsuite>
     </testsuites>
 </phpunit>
