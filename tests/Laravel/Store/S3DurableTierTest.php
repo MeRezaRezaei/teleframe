@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Tests\Laravel\Store;
 
 use MeRezaRezaei\Teleframe\Backup\BackupRunner;
+use MeRezaRezaei\Teleframe\Backup\Pruner;
 use MeRezaRezaei\Teleframe\Backup\Restorer;
 use MeRezaRezaei\Teleframe\Backup\VaultInterface;
 use MeRezaRezaei\Teleframe\Laravel\Console\BackupCommand;
@@ -811,6 +812,43 @@ final class S3DurableTierTest extends TestCase
         $gateway->delete('teleframe-backup/set-a/manifests/'.str_pad('2', 16, '0', STR_PAD_LEFT));
 
         $fresh = new S3DurableVault('set-a', $gateway, $passphrase);
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('manifest generation rollback refused');
+        $fresh->getLatestManifest();
+    }
+
+    /**
+     * BLAST RADIUS OF THE DURABLE RECORD. The state object lives UNDER the
+     * set, so the prune GC's uncapped listing sees it. It must never be
+     * mistaken for a chunk — deleting it would silently restore the
+     * rollback blind spot the durable record closed — and the record must
+     * still refuse a rollback after a real prune pass.
+     */
+    public function test_the_durable_record_survives_a_prune_and_still_refuses_a_rollback(): void
+    {
+        $gateway = new FakeS3Gateway;
+        $vault = new S3DurableVault('set-a', $gateway);
+
+        $chunk = str_repeat('a', 64);
+        $vault->putChunk($chunk, 'kept bytes');
+        $vault->putManifest((string) json_encode(['generation' => 5, 'chunk_hashes' => [$chunk]]));
+        $vault->putManifest((string) json_encode(['generation' => 6, 'chunk_hashes' => [$chunk]]));
+
+        // No lock seam is pinned, so the prune takes BackupRunner's
+        // documented "Redis unavailable => proceed unlocked" path: the real
+        // inventory walk and the real delete() calls run.
+        $stats = Pruner::prune($vault, [$chunk], 'set-a');
+
+        self::assertSame(0, $stats['pruned'], 'nothing in this set is an orphan — the state record included');
+
+        $stateKey = 'teleframe-backup/set-a/state/accepted-manifest';
+        self::assertArrayHasKey($stateKey, $gateway->listAsMap(), 'the GC must never delete the accepted-state record');
+
+        // The realistic accident after the prune: the newest manifest object
+        // is restored away. The durable record is what still notices.
+        $gateway->delete('teleframe-backup/set-a/manifests/'.str_pad('2', 16, '0', STR_PAD_LEFT));
+
+        $fresh = new S3DurableVault('set-a', $gateway);
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('manifest generation rollback refused');
         $fresh->getLatestManifest();
