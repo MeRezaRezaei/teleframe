@@ -12154,3 +12154,17 @@ Source: the same Cycle 17 slice — *"store the rsult of test in .brain and anch
     - **Evidence:** `.brain/evidence/2026-10-23-shard-partition-rot.md`.
     - **Not done, deliberately:** `ci/shard-budgets.json` / `ci/shard-timings-raw.tsv` were not re-measured — the added 32.3 s is spread over eight shards and the full suite is CI's job per AGENTS.md.
     - **Why it rotted / follow-up:** the catching gate exists and is wired into `bin/friction-gate.php:732`, but nothing local forces it before a commit and CI was dark. Candidate next friction: make the shard check part of the pre-commit path agents actually use, or generate the shard list rather than maintain it by hand.
+
+## Cycle 32 — Backup/store ledger honesty + the last FK DEFECTs (2026-10-23, next-goal extraction)
+
+Source: the operator's standing directives — *"get back and do the work using nested subagents in parallel and just dont care about any external failures"* (2026-10-22) and the testing-discipline correction *"the actual reason is far behind and its not knwoing how to make tests for apps in gneral"* — applied to the open items that 46.87 and 46.89 recorded as **owed, not done**.
+
+Reality checked before extraction (2026-10-23): `46.84` gate-collection finding is **already repaired** (`bin/check-test-wallclock-budget.php` → `RESULT: PASS`, rc=0; no `kind: floor` remains). `46.85/46.88/46.89` triage gate is committed and green (`tests/Schema/Mirror/EveryNameShapedRelationHasAVerdictTest.php` → `OK (2 tests, 12 assertions)`, 58 verdicts, 0 stale). So the top remaining work is the debt those entries explicitly deferred.
+
+- [ ] **Cycle 32 — close 46.87 items 2 & 3 and 46.89's two DEFECT constraints; adjudicate item 6.**
+  - **46.89 debt (DEFECT, mechanical):** `tf_message_actions_users.message_action_id` and `tf_message_medias_ttl_seconds.message_media_id` — the child's own primary key IS the parent key (`src/Laravel/Migrations/2026_09_29_000100_create_tf_mirror_gap_tables.php:225-266`), FK-able today, no verdict may be needed once constrained (the gate's stale-verdict guard must then fire and be removed deliberately).
+  - **46.87 item 3 (sealed reclaim unreachable):** `StoreService.php` compares the REMOTE ciphertext `content_sha256` to the LOCAL plaintext hash (`:819`, `:876`, `:885`) — `hash_equals(ciphertext, plaintext)` is never true, so "free Laravel storage" is unreachable for every sealed object. Fix shape recorded in the ledger: record the plaintext sha256 at seal time into `tf_store_media.content_sha256` (currently written `null`), then let reclaim use it without weakening the refusals.
+  - **46.87 item 2 (a dump writes no `tf_store_media` row):** a backup dump's "hash" is only a content sha256 in the run ledger, so nothing can be re-posted by hash.
+  - **46.87 item 6 (adjudicate):** `ReplayDedup` with a persistent host cache drops repeats across processes. Decide whether that is intended idempotency (ruling: LEGITIMATE, documented + pinned) or a mass-drop hazard; record the ruling either way.
+  - **Wave shape:** lanes own disjoint files, no commits from lanes; main agent reviews, runs the gates on the final tree, commits explicitly, and retries the GitLab push (502 is external).
+  - **Accept criteria:** every change carries a test observed RED against a planted defect then GREEN on the shipped code; `php bin/friction-gate.php` fast tier rc=0; `php bin/verify-shard-partition.php` rc=0; `php bin/check-test-wallclock-budget.php` rc=0; `php bin/scan-credentials.php` rc=0; the tree committed clean.

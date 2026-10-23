@@ -11,7 +11,7 @@
         "requests": 1,
         "events": 1,
         "models": 257,
-        "model_relations": 650,
+        "model_relations": 666,
         "mirror_tables": 257
     },
     "tables": [],
@@ -46,7 +46,7 @@
             "computed": "393b120f"
         }
     },
-    "hash": "15877a54987d13560b8f5c2343fa3dcf9c4e5de93adbd3788ff6fdedd236e8e2",
+    "hash": "5b8d6ae8da875cc719893add6630060ae1c910a80511a8fc87cfe336050b12cd",
     "sources": [
         "TL_mtproto_v1.tl",
         "TL_secret.tl",

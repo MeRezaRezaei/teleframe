@@ -405,7 +405,15 @@ final class ShipDialGoldenTest extends TestCase
         // returns the dial to 60, and this ceiling must come back down to 61 with the
         // sibling exact pin, in the same commit. The two move as one, in either
         // direction, for the same reason.
-        self::assertLessThanOrEqual(63, $files, 'curated dial must stay at or under 63 migrations total');
+        //
+        // RAISED 63 -> 64 on 2026-10-23, in the same commit as the sibling exact pin
+        // (62 -> 63) in tests/Schema/MySqlDialPortabilityTest.php, because
+        // `2026_10_23_000100_constrain_dialog_and_message_payload_families.php` is
+        // shipped: `ls src/Laravel/Migrations/*.php | wc -l` = 63. The previous ceiling
+        // sat exactly ON the new dial, which is the "no room for the shipped file"
+        // defect this budget exists to prevent. WHAT WOULD MAKE 64 WRONG: the dial
+        // losing the FK migration returns it to 62 and both pins come down together.
+        self::assertLessThanOrEqual(64, $files, 'curated dial must stay at or under 64 migrations total');
     }
 
     public function test_shipped_subset_contains_curated_domains(): void

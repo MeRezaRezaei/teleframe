@@ -471,8 +471,15 @@ final class MySqlDialPortabilityTest extends TestCase
      * addition or removal — including a revert of the bytes-widening migration
      * above — changes the number and must move this constant in the same
      * commit, in whichever direction the dial moved.
+     *
+     * RAISED 62 -> 63 on 2026-10-23, same commit as
+     * `2026_10_23_000100_constrain_dialog_and_message_payload_families.php`,
+     * which lands the eight payload-family FKs the corrected
+     * `MirrorRelationPlan` obligation list names. `ls src/Laravel/Migrations/*.php
+     * | wc -l` measured 63 after the add. The sibling ceiling in
+     * tests/Schema/ShipDialGoldenTest.php moved 63 -> 64 with it.
      */
-    private const CURATED_DIAL_COUNT = 62;
+    private const CURATED_DIAL_COUNT = 63;
 
     public function test_curated_dial_count_is_pinned(): void
     {

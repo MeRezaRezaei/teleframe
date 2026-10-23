@@ -139,6 +139,71 @@ final class ReplayDedupTest extends TestCase
         self::assertSame(0, $first->seenReplays());
         self::assertSame(0, $second->seenReplays());
     }
+
+    /**
+     * PINNING TEST — cross-process idempotency rule.
+     *
+     * `ReplayDedup` keys on the host's PSR-16 cache (`teleframe.handler.seen`).
+     * When the host binds a PERSISTENT store (Laravel `DatabaseStore`/Redis),
+     * the seen-registry survives across processes and restarts: a second
+     * dispatcher instance sharing that store drops a re-ingested payload with
+     * the same `updateId()` inside the TTL. This is INTENDED idempotency for
+     * transport replays (see docs/handlers.md "Replay dedup"), NOT a per-run
+     * guard (the per-run guard is `UpdateDispatcher::$forwarded`). A proof
+     * harness that re-sends identical payloads must vary them (per-run nonce)
+     * rather than expect a re-run to execute. Mutating the TTL to 0 or the key
+     * must make this test RED.
+     */
+    public function test_persistent_cache_drops_replay_across_dispatcher_instances(): void
+    {
+        $cache = new TtlArrayCache;
+        $registry = new HandlerRegistry;
+        $ran = 0;
+        $registry->onMessage(function (Update $u) use (&$ran): void {
+            $ran++;
+        });
+
+        $update = Update::fromBus(['_' => 'updateNewMessage', 'message' => 'same'], 7, 1000);
+
+        $first = new UpdateDispatcher($registry, new Pipeline, new ArrayContainer, $cache, dedupTtl: 60, dedupCache: $cache);
+        $first->dispatch($update);
+
+        $second = new UpdateDispatcher($registry, new Pipeline, new ArrayContainer, $cache, dedupTtl: 60, dedupCache: $cache);
+        $second->dispatch($update);
+
+        self::assertSame(1, $ran, 'cross-process replay is dropped within the TTL window');
+        self::assertSame(1, $second->seenReplays(), 'the second instance counts the drop');
+        self::assertSame(0, $first->seenReplays());
+    }
+
+    /**
+     * Companion pin: the event path is EXEMPT from ReplayDedup even when a
+     * persistent cache is shared, because its `updateId()` degenerates to a
+     * per-(account, constructor) constant and deduping it would mass-drop
+     * every event dispatch after the first inside the TTL window. The event
+     * path rides stored-truth PK idempotency instead.
+     */
+    public function test_event_path_is_not_deduped_even_with_shared_persistent_cache(): void
+    {
+        $cache = new TtlArrayCache;
+        $registry = new HandlerRegistry;
+        $ran = 0;
+        $registry->onMessage(function (Update $u) use (&$ran): void {
+            $ran++;
+        });
+
+        $update = new Update(['_' => 'updateNewMessage', 'message' => 'same'], 7, 'event', 1000);
+
+        $first = new UpdateDispatcher($registry, new Pipeline, new ArrayContainer, $cache, dedupTtl: 60, dedupCache: $cache);
+        $first->dispatch($update);
+
+        $second = new UpdateDispatcher($registry, new Pipeline, new ArrayContainer, $cache, dedupTtl: 60, dedupCache: $cache);
+        $second->dispatch($update);
+
+        self::assertSame(2, $ran, 'event path is exempt from ReplayDedup');
+        self::assertSame(0, $first->seenReplays());
+        self::assertSame(0, $second->seenReplays());
+    }
 }
 
 /**

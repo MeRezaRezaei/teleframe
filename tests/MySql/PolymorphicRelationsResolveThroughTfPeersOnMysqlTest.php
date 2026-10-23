@@ -129,12 +129,15 @@ final class PolymorphicRelationsResolveThroughTfPeersOnMysqlTest extends MySqlTe
      * THE CLAIM THAT DECIDES THE TASK, ON MYSQL: the registry-free foreign key
      * applies, and MySQL refuses the orphan with its OWN error 1452.
      *
-     * `MirrorRelationPlan::polymorphic()` reports 8 relations excused with
-     * "a single FOREIGN KEY cannot branch on a type int; the structural fix is a
-     * `tf_peers` registry". MEASURED on SQLite in the sibling half, all 8 have
-     * legs IDENTICAL to their parent's primary key, so the FK applies with no
-     * registry at all — the parent is one concrete table and `peer_type` is just
-     * a column inside its own key.
+     * `MirrorRelationPlan::polymorphic()` used to report 8 relations excused
+     * with "a single FOREIGN KEY cannot branch on a type int; the structural fix
+     * is a `tf_peers` registry". MEASURED on SQLite in the sibling half, all 8
+     * have legs IDENTICAL to their parent's primary key, so the FK applies with
+     * no registry at all — the parent is one concrete table and `peer_type` is
+     * just a column inside its own key. CORRECTED 2026-10-23: that measurement
+     * is now the classification itself (`polymorphic()` is empty and the eight
+     * are `singleParent`), and `2026_10_23_000100` ships their constraints.
+     * This arm is what proves those constraints are legal on real InnoDB.
      *
      * SQLite proving that is not enough, because the four MySQL-specific
      * rejections above are exactly the ones a SQLite-green constraint can still

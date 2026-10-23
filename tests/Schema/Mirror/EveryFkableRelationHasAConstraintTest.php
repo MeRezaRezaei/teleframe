@@ -166,40 +166,35 @@ final class EveryFkableRelationHasAConstraintTest extends RelationConstraintTest
     }
 
     /**
-     * Every polymorphic relation is excused with a MECHANISM, never with silence.
+     * The `polymorphic` excuse population is EMPTY — and that is a measurement,
+     * not a silence.
      *
-     * MEASURED: 8 at the time of writing.
+     * This method used to assert `assertNotSame([], $plan->polymorphic())`,
+     * i.e. that the discriminator detection still produced eight excused
+     * relations. Those eight were a FALSE EXCUSE, proven on 2026-10-23: each
+     * one's leg set is its parent's whole primary key (or carries the parent's
+     * `id`), so one composite FOREIGN KEY names exactly one parent row and a
+     * type int has nothing to branch on. They are `singleParent` obligations
+     * now and `2026_10_23_000100` ships their constraints.
      *
-     * "One FOREIGN KEY cannot branch on a type int" IS a reason. An empty
-     * string is not. This mirrors
-     * `tests/Ingest/EveryCataloguedTableIsReachableTest.php`: an excuse must
-     * name the mechanism that excuses it, or it is not an excuse.
+     * The assertion is inverted on purpose so the file keeps its job: a
+     * regression of the coverage guard (`$pinsOneParent` weakened back to
+     * `array_diff($parentKey, $legs) === []`, or the old `! in_array('id',
+     * $legs)` proxy) puts relations back into `polymorphic()` and this gate
+     * fails loudly instead of quietly excusing them again.
      */
-    public function test_a_polymorphic_relation_is_excused_with_a_mechanism(): void
+    public function test_no_relation_is_excused_as_polymorphic(): void
     {
         $db = $this->enforcingConnection(...$this->shippedMigrations());
         $plan = $this->plan($db);
 
-        self::assertNotSame([], $plan->polymorphic(), 'no polymorphic relation was derived; the '
-            .'discriminator detection stopped working and this gate is now guarding an empty set.');
-
-        $silent = [];
-        foreach ($plan->polymorphic() as $relation) {
-            $reason = $relation['reason'];
-
-            if ($reason !== '' && (str_contains($reason, 'tf_peers') || str_contains($reason, '_type'))) {
-                continue;
-            }
-
-            $silent[] = sprintf('%s(%s) → %s: %s', $relation['child'], implode(',', $relation['columns']), $relation['parent'], $reason === '' ? '<no reason given>' : $reason);
-        }
-
         self::assertSame(
             [],
-            $silent,
-            'these polymorphic relations are excused with something that names neither the tf_peers '
-            .'registry nor the type discriminator that blocks the constraint: '.implode('; ', $silent)
-            .'. Silence is not an excuse; it is the gap reopening.',
+            $plan->polymorphic(),
+            'a relation was excused as `polymorphic` with '.implode(', ', array_column($plan->polymorphic(), 'child'))
+            .'. Every derived leg set on the shipped dial carries the parent\'s whole key (after the '
+            .'`parent_` fold) or the parent\'s `id`, so a single composite FK pins exactly one parent '
+            .'row. An excuse that can never be true is not an excuse; it is a missing constraint.',
         );
     }
 

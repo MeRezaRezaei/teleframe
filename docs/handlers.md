@@ -143,6 +143,22 @@ Laravel coordinator supplies `teleframe.handler.dedup_ttl`. On the fake
 running-mode surface the drop counter is `FakeDispatcher::$seenReplays` after
 `run()`.
 
+**Cross-process idempotency (intended, pinned).** The seen registry lives in
+the host's PSR-16 cache under `teleframe.handler.seen`. When the host binds a
+persistent store (Laravel `DatabaseStore`/Redis), the window survives across
+processes and restarts: a second dispatcher instance sharing that store drops
+a re-ingested payload with the same `updateId()` inside the TTL. This is the
+transport-replay guarantee, distinct from the per-run `$forwarded` guard in
+`UpdateDispatcher`. It is NOT a per-run guard, and a proof harness that
+re-sends identical payloads must vary them (per-run nonce) rather than expect
+a re-run to execute — see `tests/Handler/ReplayDedupTest.php`
+(`test_persistent_cache_drops_replay_across_dispatcher_instances`). The event
+path (`Update::fromMirror`, `source === 'event'`) is exempt even with a shared
+persistent cache, because its `updateId()` degenerates to a per-(account,
+constructor) constant; deduping it would mass-drop every event dispatch after
+the first inside the TTL. It rides stored-truth PK idempotency instead
+(`test_event_path_is_not_deduped_even_with_shared_persistent_cache`).
+
 ## 4. Both intake rows are one pipeline
 
 - **Event path:** an `UpdateStored` event (model + account) is collapsed into

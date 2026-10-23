@@ -45,9 +45,14 @@ use MeRezaRezaei\Teleframe\Tests\Ingest\IngestTestCase;
  * ## THE COUNT IS NOT PINNED TO A HARD-CODED NUMBER
  *
  * The plan says 71 tables. The sibling arm re-derived the population from the
- * executed DDL and it is NOT 71: 8 polymorphic relations over 8 child tables
- * (`MirrorRelationPlan::polymorphic()`), and 67 tables carrying a
- * `{base}_type` + `{base}_id` sibling pair across 17 distinct bases. A pinned
+ * executed DDL and it is NOT 71. CORRECTED 2026-10-23: the eight relations
+ * that `MirrorRelationPlan::polymorphic()` used to report were a FALSE EXCUSE —
+ * every one of them carries its parent's whole key, so a registry-free
+ * composite FK pins exactly one parent row and `polymorphic()` is now EMPTY.
+ * What remains of the census is a property of the PARENT rows, not a child
+ * edge: 67 tables carrying a `{base}_type` + `{base}_id` sibling pair across
+ * 17 distinct bases, and those are the peer references `tf_peers` would have
+ * had to resolve. A pinned
  * 71 would be a transcription of a census that moves every time a table lands,
  * and a number that has to be edited to stay green is a number that will be
  * edited. What is asserted here is the RELATIONSHIP that decides the verdict,

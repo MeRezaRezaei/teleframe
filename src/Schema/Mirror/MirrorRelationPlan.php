@@ -86,9 +86,27 @@ use MeRezaRezaei\Teleframe\Schema\SchemaArtifacts;
  * | `unconstrained` — a KEYING gap, not a constraint gap | 0 |
  * | single-parent relations carrying NO constraint | 165 |
  *
- * Task 4.2 lands those 165. `tf_peers` does not exist yet (`isset = n` on this
- * tree) — it is Task 4.3, and its absence is why the 8 polymorphic relations
- * are unenforced rather than un-derivable.
+ * 🔴 SUPERSEDED 2026-10-23 — the `polymorphic` row above was a FALSE EXCUSE,
+ * not a class. RE-MEASURED on the same tree and dial:
+ *
+ * | measure | count |
+ * |---|---:|
+ * | `singleParent` — FK-able today | 206 |
+ * | `polymorphic` — a `{base}_type` discriminator blocks one FK | **0** |
+ * | `unconstrained` — a KEYING gap, not a constraint gap | 0 |
+ * | `sibling` — both ends are subject rows | 1 |
+ *
+ * The eight relations the old proxy filed as polymorphic
+ * (`tf_dialogs_{draft,folder,folder_id,notify_settings,pts,ttl_period}`,
+ * `tf_message_actions_users`, `tf_message_medias_ttl_seconds`) each carry their
+ * parent's WHOLE primary key, so one composite FOREIGN KEY names exactly one
+ * parent row and there is no type int to branch on. Their parents are keyed
+ * `(account_id, peer_type, peer_id, …)` and carry no column named `id`, which
+ * is the only reason the old `! in_array('id', $legs)` test excused them.
+ * `2026_10_23_000100` ships all eight constraints and they apply on MySQL
+ * 8.4.11. `tf_peers` remains absent; the peer pair it would have registered is
+ * a property of the PARENT rows (67 tables), not of these child edges, so its
+ * absence never excused them.
  *
  * ## THE RED-STEP COUNT WAS 175, AND IT WAS WRONG — WHY IT IS 165 NOW
  *
@@ -337,13 +355,50 @@ final class MirrorRelationPlan
 
             $discriminator = self::discriminatorAmong($legs);
 
-            if ($discriminator !== null && ! in_array('id', $legs, true)) {
+            // The discriminator rule is about an id that can resolve to MORE
+            // THAN ONE table. It cannot when the legs already carry the
+            // parent's WHOLE key: a composite FOREIGN KEY onto that key names
+            // one parent row regardless of what `peer_type` says, because
+            // `peer_type` is part of the parent's identity on both sides.
+            //
+            // The old test was `! in_array('id', $legs)` — a proxy that worked
+            // only while every parent's key happened to contain a column named
+            // `id`. MEASURED (probe, 2026-10-23): `tf_message_actions` and
+            // `tf_message_medias` are keyed `(account_id, peer_type, peer_id,
+            // <fact>_id)` and carry no `id` at all, so their two children
+            // (`tf_message_actions_users`, `tf_message_medias_ttl_seconds`)
+            // were filed as `polymorphic` and no constraint was ever required,
+            // even though the child's key is EXACTLY the parent's key.
+            //
+            // The button relation is the case that proves `$coversParentKey`
+            // alone is NOT the predicate. Its legs are the parent's key with
+            // `position` substituted by `parent_position`, so `array_diff()`
+            // reports `position` as uncovered — yet its `id` leg already pins
+            // one parent row, and it ships a legal constraint today
+            // (`tf_reply_markup_buttons_row_fk`). A parent key column named
+            // `id` IS the row identity, so a leg set that carries it cannot
+            // fan out across `tf_users` / `tf_chats` / `tf_channels` no matter
+            // what the `_type` sibling says.
+            //
+            // Both halves are needed: the composite-key families have NO `id`
+            // at all (so coverage decides), and the button has `id` but not
+            // full coverage (so identity decides). MEASURED on the shipped
+            // dial: with only the first half, the button regressed to
+            // `polymorphic` and its flown constraint became an orphaned
+            // verdict.
+            $parentCarriesId = in_array('id', $parentKey, true);
+            $coversParentKey = array_diff($parentKey, $legs) === [];
+            $pinsOneParent = $coversParentKey
+                || ($parentCarriesId && in_array('id', $legs, true));
+
+            if ($discriminator !== null && ! $pinsOneParent) {
                 $polymorphic[] = [
                     'child' => $child,
                     'parent' => $parent,
                     'columns' => $legs,
                     'reason' => 'the leg set carries a `'.$discriminator.'_type` discriminator with a '
-                        .'`'.$discriminator.'_id` sibling and does not carry the parent\'s own `id`, so '
+                        .'`'.$discriminator.'_id` sibling and pins no single parent row — it carries neither '
+                        .'the parent\'s whole key nor its `id` — so '
                         .'`'.$discriminator.'_id` resolves across `tf_users` / `tf_chats` / `tf_channels` '
                         .'on the `'.$discriminator.'_type` int, and a single FOREIGN KEY cannot branch on '
                         .'a type int. The structural fix is a `tf_peers` registry that both arms point at; '
@@ -467,6 +522,26 @@ final class MirrorRelationPlan
 
             for ($i = count($parts) - 1; $i >= 1; $i--) {
                 $candidate = implode('_', array_slice($parts, 0, $i));
+
+                // A table named EXACTLY `<candidate>_id` is a scalar FIELD
+                // table of whatever owns that field, never a child of
+                // `$candidate`: "the id of $candidate" is already
+                // `$candidate`'s key, so a child rows-table with nothing but
+                // that name cannot mean "a row of $candidate". MEASURED on
+                // the executed dial: `tf_dialogs_folder_id` is
+                // `tf_dialogs_folder` + `_id` and the longest-prefix rule
+                // read it as a child of `tf_dialogs_folder`, while it is the
+                // `folder_id` field of a dialog (it has no `constructor`
+                // column and carries a scalar). Its real parent is
+                // `tf_dialogs`, one candidate up, where the remainder is
+                // `folder_id` rather than the degenerate `id`. This is the
+                // only table in the shipped dial where a table-shaped stem is
+                // followed by exactly `id`; the rule removes that false edge
+                // and leaves every other `_id` table (e.g.
+                // `tf_messages_from_id`) resolving to its own shorter parent.
+                if (implode('_', array_slice($parts, $i)) === 'id') {
+                    continue;
+                }
 
                 if (! isset($tableSet[$candidate])) {
                     continue;

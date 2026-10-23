@@ -226,6 +226,17 @@ final class DatabaseBackupService
                 $this->runs->deleteRun($this->accountId, $claimName);
             }
 
+            // 5b. RECORD THE RE-POSTABLE REFERENCE. A dump's sha256 in the run
+            //     ledger is content identity only — it is NOT a Telegram hash
+            //     and cannot re-post anything. The uploaded chunk documents
+            //     carry Telegram's own identity (doc_id, access_hash,
+            //     file_reference); index them into tf_store_media so a later
+            //     publishByReference() can re-post the dump's bytes without a
+            //     re-upload. content_sha256 stays null here — these rows are
+            //     authored from the wire, not from any content claim. A queued
+            //     run has no documents yet and indexes nothing (0).
+            $this->store->indexDataChannel($this->bucket());
+
             // 6. spool lifecycle: inline uploads (incl. a requested-queued
             //    run the sync queue uploaded inline) unlink; a genuinely
             //    dispatched run is kept for the worker (design §3/§4).

@@ -111,6 +111,17 @@ final class DatabaseBackupServiceTest extends TestCase
         // Heartbeat touched on SUCCESS only.
         self::assertNotNull($this->watchdog->lastSeen('backup'));
 
+        // The uploaded chunk documents are indexed into tf_store_media so the
+        // dump can be re-posted by Telegram's document hash (file_reference /
+        // doc_id / access_hash) instead of a re-upload. content_sha256 stays
+        // null: it is content identity in the run ledger, not a Telegram hash.
+        $media = $this->index->listMedia(self::ACCOUNT_ID, self::BUCKET);
+        self::assertCount($report->chunks, $media, 'every uploaded chunk needs a re-postable tf_store_media row');
+        self::assertArrayHasKey('content_sha256', $media[0]);
+        self::assertNull($media[0]['content_sha256']);
+        self::assertGreaterThan(0, (int) ($media[0]['doc_id'] ?? 0));
+        self::assertNotSame('', (string) ($media[0]['file_reference'] ?? ''));
+
         // Inline runs release (unlink) the spool — no tfbk-* leak.
         $spoolDir = (new DumpWorkspace)->dir();
         self::assertSame([], array_values(array_filter(

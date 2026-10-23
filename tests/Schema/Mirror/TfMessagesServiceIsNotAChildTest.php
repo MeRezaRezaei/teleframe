@@ -45,7 +45,7 @@ use MeRezaRezaei\Teleframe\Schema\SchemaArtifacts;
  * | `singleParent` relations, before the sibling rule       | 206   |
  * | `singleParent` relations, after                         | 206   |
  * | `sibling` relations refused                             | **1** |
- * | `polymorphic` (unchanged)                               | 8     |
+ * | `polymorphic` (RE-MEASURED 2026-10-23, was 8)            | 0     |
  * | `unconstrained` (unchanged)                             | 0     |
  * | relations removed                                        | **1** |
  * | relations APPEARED                                       | **0** |
@@ -270,10 +270,23 @@ final class TfMessagesServiceIsNotAChildTest extends RelationConstraintTestCase
         // the assertion printed the real figure: "Failed asserting that 200 is identical
         // to 199". The `sibling` population is unchanged at 1, so the total moves by
         // exactly the singleParent delta.
+        // 🔴 199 -> 206, 2026-10-23, goal 46.90 — the FALSE-EXCUSE correction.
+        // Not a fold and not a new relation: eight edges were already derived
+        // and already counted, but filed under `polymorphic` and therefore
+        // EXCLUDED from this total. Their legs are the parent's whole primary
+        // key (`tf_dialogs_{draft,folder,folder_id,notify_settings,pts,ttl_period}`,
+        // `tf_message_actions_users`, `tf_message_medias_ttl_seconds`), so one
+        // composite FOREIGN KEY names exactly one parent row; the old
+        // `! in_array('id', $legs)` proxy excused them only because their
+        // parents are keyed `(account_id, peer_type, peer_id, …)` with no `id`
+        // column. `2026_10_23_000100` now ships all eight constraints and
+        // `MirrorRelationPlan::polymorphic()` is empty on the shipped dial.
+        // The sibling population is unchanged at 1, so the total moves by
+        // exactly the singleParent delta: 198 became 206, and 206 + 1 = 207.
         self::assertSame(
             $counts['singleParent'] + $counts['sibling'],
-            199,
-            'the derived and refused populations no longer add up to the 199 relations this tree derives. '
+            207,
+            'the derived and refused populations no longer add up to the 207 relations this tree derives. '
             .'207 -> 206 is the C5 fold: `tf_saved_star_gifts_gift_num` was a 1:1 child of '
             .'`tf_saved_star_gifts_gift` and the fold retired both the table and its edge, which is '
             .'exactly the fabrication the audit row C5 named. 206 -> 203 is the participant fold: '

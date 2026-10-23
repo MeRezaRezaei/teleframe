@@ -16,6 +16,11 @@ use Psr\SimpleCache\CacheInterface;
  *
  * The TTL is constructor-injected (default 60s); plain-PHP hosts pass their
  * own value and a Laravel coordinator reads ``teleframe.handler.dedup_ttl``.
+ *
+ * Cross-process rule: the seen registry is the host's PSR-16 cache, so a
+ * persistent store (DatabaseStore/Redis) makes the window survive processes
+ * and restarts — intended idempotency for transport replays, not a per-run
+ * guard. The event path (source 'event') is exempt (see above).
  * The ``onDrop`` callback lets the dispatcher count dropped replays for the
  * ops-facing ``seen_replays`` counter.
  */

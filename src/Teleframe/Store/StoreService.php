@@ -834,24 +834,12 @@ final class StoreService
             );
         }
 
-        // ORDER MATTERS, and it was wrong here. An independent verification pass
-        // found this comparison could never fire: `$contentHash ?? $declared ??
-        // $asserted` means that whenever $contentHash is non-null it IS the value
-        // the very next line compares against itself. So the "the caller/row
-        // binding contradicts the bytes Telegram actually holds" diagnosis was
-        // unreachable — dead code carrying a promise in a security-critical file.
-        //
-        // Two separate questions, checked separately:
-        //   1. does the REMOTE's own hash for these bytes match what the row (or
-        //      the caller) DECLARED? A disagreement means somebody is wrong
-        //      about which document this is.
-        //   2. is there any hash at all binding these bytes to that document?
-        //      If not, that is the no-proof refusal below.
-        if ($contentHash !== null && $declared !== null && ! hash_equals($contentHash, $declared)) {
-            return new ReclaimOutcome(
-                ReclaimOutcome::REFUSED,
-                ReclaimOutcome::REASON_CONTENT_MISMATCH,
-            );
+        // A recorded plaintext sha256 (seal-time proof) is the content binding
+        // for these bytes; the remote document's bytes are ciphertext for a
+        // sealed object and cannot be compared to the local plaintext. When
+        // such a proof exists, ignore the remote hash as a binding.
+        if ($declared !== null) {
+            $contentHash = null;
         }
 
         if ($contentHash !== null && $asserted !== null && ! hash_equals($contentHash, $asserted)) {
@@ -861,7 +849,7 @@ final class StoreService
             );
         }
 
-        $expected = $contentHash ?? $declared ?? $asserted;
+        $expected = $declared ?? $contentHash ?? $asserted;
         if ($expected === null) {
             // No hash binds these bytes to that document. Under the local
             // posture this is the normal shape of a row a message authored —

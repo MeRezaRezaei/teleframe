@@ -7,6 +7,7 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Schema\Generated\Models;
 
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use MeRezaRezaei\Teleframe\Mirror\Models\ResolvesEntityPeer;
 use MeRezaRezaei\Teleframe\Schema\Eloquent\AccountScoped;
 use MeRezaRezaei\Teleframe\Schema\Eloquent\TlAnchorModel;
@@ -23,7 +24,7 @@ use MeRezaRezaei\Teleframe\Schema\Eloquent\TlAnchorModel;
  * pair or from a catalog-declared scalar entity column, which no constraint can
  * express. See HorizontalEntityRelations for why those are not FKs.
  *
- * Relations declared on this table: 1.
+ * Relations declared on this table: 7.
  */
 final class TlDialog extends TlAnchorModel
 {
@@ -75,6 +76,42 @@ final class TlDialog extends TlAnchorModel
         'unread_mark' => 'boolean',
         'view_forum_as_messages' => 'boolean',
     ];
+
+    /** Declared foreign key (1:N): `tf_dialogs_draft`(account_id, peer_type, peer_id) -> `tf_dialogs`(account_id, peer_type, peer_id), ON DELETE CASCADE. Keyed on `peer_id` = `peer_id`; the `account_id` leg is enforced by AccountScope and the full constraint by the database. */
+    public function dialogsDraft(): HasMany
+    {
+        return $this->hasMany(TfDialogsDraft::class, 'peer_id', 'peer_id');
+    }
+
+    /** Declared foreign key (1:N): `tf_dialogs_folder`(account_id, peer_type, peer_id) -> `tf_dialogs`(account_id, peer_type, peer_id), ON DELETE CASCADE. Keyed on `peer_id` = `peer_id`; the `account_id` leg is enforced by AccountScope and the full constraint by the database. */
+    public function dialogsFolder(): HasMany
+    {
+        return $this->hasMany(TfDialogsFolder::class, 'peer_id', 'peer_id');
+    }
+
+    /** Declared foreign key (1:N): `tf_dialogs_folder_id`(account_id, peer_type, peer_id) -> `tf_dialogs`(account_id, peer_type, peer_id), ON DELETE CASCADE. Keyed on `peer_id` = `peer_id`; the `account_id` leg is enforced by AccountScope and the full constraint by the database. */
+    public function dialogsFolderId(): HasMany
+    {
+        return $this->hasMany(TfDialogsFolderId::class, 'peer_id', 'peer_id');
+    }
+
+    /** Declared foreign key (1:N): `tf_dialogs_notify_settings`(account_id, peer_type, peer_id) -> `tf_dialogs`(account_id, peer_type, peer_id), ON DELETE CASCADE. Keyed on `peer_id` = `peer_id`; the `account_id` leg is enforced by AccountScope and the full constraint by the database. */
+    public function dialogsNotifySettings(): HasMany
+    {
+        return $this->hasMany(TfDialogsNotifySettings::class, 'peer_id', 'peer_id');
+    }
+
+    /** Declared foreign key (1:N): `tf_dialogs_pts`(account_id, peer_type, peer_id) -> `tf_dialogs`(account_id, peer_type, peer_id), ON DELETE CASCADE. Keyed on `peer_id` = `peer_id`; the `account_id` leg is enforced by AccountScope and the full constraint by the database. */
+    public function dialogsPts(): HasMany
+    {
+        return $this->hasMany(TfDialogsPts::class, 'peer_id', 'peer_id');
+    }
+
+    /** Declared foreign key (1:N): `tf_dialogs_ttl_period`(account_id, peer_type, peer_id) -> `tf_dialogs`(account_id, peer_type, peer_id), ON DELETE CASCADE. Keyed on `peer_id` = `peer_id`; the `account_id` leg is enforced by AccountScope and the full constraint by the database. */
+    public function dialogsTtlPeriod(): HasMany
+    {
+        return $this->hasMany(TfDialogsTtlPeriod::class, 'peer_id', 'peer_id');
+    }
 
     /** HORIZONTAL, not a foreign key. `tf_dialogs`.`peer_type` is a `tinyint` discriminator and `tf_dialogs`.`peer_id` the Telegram peer id beside it, and one FK cannot branch on a type int (2026_09_14_299999:25-31). Resolves against `tf_users`, `tf_chats` or `tf_channels` by the discriminator, pinned to this account. Null when the discriminator is 0 — Telegram did not send a peer — and RAISES on a discriminator outside the enum rather than returning an empty relation, which is what a wrong key produces. */
     public function peer(): ?BelongsTo

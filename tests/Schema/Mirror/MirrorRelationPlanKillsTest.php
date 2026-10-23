@@ -117,8 +117,17 @@ final class MirrorRelationPlanKillsTest extends RelationConstraintTestCase
         $db = $this->db();
         $plan = $this->plan($db);
 
+        // RE-MEASURED 2026-10-23, goal 46.90: 198 + 8 + 1 became 206 + 0 + 1.
+        // The eight `polymorphic` relations were a FALSE EXCUSE, not a class:
+        // each one's legs are the parent's whole primary key (or, for the
+        // reply-markup buttons, carry the parent's `id`), so one composite FK
+        // names exactly one parent row. The old `! in_array('id', $legs)`
+        // proxy filed them as polymorphic only because their parents are
+        // keyed `(account_id, peer_type, peer_id, …)` and carry no `id`
+        // column at all. Proven by `2026_10_23_000100`, which adds those
+        // eight constraints and applies on MySQL 8.4.11.
         self::assertSame(
-            ['singleParent' => 198, 'polymorphic' => 8, 'unconstrained' => 0, 'sibling' => 1],
+            ['singleParent' => 206, 'polymorphic' => 0, 'unconstrained' => 0, 'sibling' => 1],
             $plan->counts(),
         );
     }
@@ -157,29 +166,53 @@ final class MirrorRelationPlanKillsTest extends RelationConstraintTestCase
         }
     }
 
-    public function test_polymorphic_entries_have_child_kills_arrayitemremoval(): void
+    /**
+     * No relation on the shipped dial is excused as `polymorphic`, and the
+     * eight that used to be are now single-parent obligations with exact legs.
+     *
+     * This is the assertion that kills a regression of the coverage guard: if
+     * `$pinsOneParent` is weakened back to `array_diff($parentKey, $legs) === []`
+     * alone, the reply-markup buttons child — legs `…, parent_position` against
+     * the parent's `…, position` — reappears as polymorphic and the whole file
+     * fails on the first assertion. The eight composite-key families reappear
+     * under the OLD `! in_array('id', $legs)` proxy, which the second half
+     * pins.
+     *
+     * MEASURED 2026-10-23 (probe against the executed dial, SQLite):
+     * `singleParent => 206, polymorphic => 0, unconstrained => 0, sibling => 1`.
+     */
+    public function test_polymorphic_population_is_empty_and_the_eight_families_are_single_parent(): void
     {
         $db = $this->db();
         $plan = $this->plan($db);
 
-        self::assertCount(8, $plan->polymorphic());
-        foreach ($plan->polymorphic() as $r) {
-            self::assertArrayHasKey('child', $r);
-            self::assertArrayHasKey('parent', $r);
-            self::assertArrayHasKey('columns', $r);
-            self::assertArrayHasKey('reason', $r);
-            self::assertNotEmpty($r['reason']);
+        self::assertSame([], $plan->polymorphic(), 'a relation was excused as polymorphic again. Every '
+            .'derived leg set on the shipped dial carries the parent\'s whole key after the `parent_` '
+            .'fold, or the parent\'s `id`, so one composite FOREIGN KEY always names exactly one parent '
+            .'row — there is nothing for a type int to branch on.');
+
+        $expected = [
+            'tf_dialogs_draft' => ['tf_dialogs', ['account_id', 'peer_type', 'peer_id']],
+            'tf_dialogs_folder' => ['tf_dialogs', ['account_id', 'peer_type', 'peer_id']],
+            'tf_dialogs_folder_id' => ['tf_dialogs', ['account_id', 'peer_type', 'peer_id']],
+            'tf_dialogs_notify_settings' => ['tf_dialogs', ['account_id', 'peer_type', 'peer_id']],
+            'tf_dialogs_pts' => ['tf_dialogs', ['account_id', 'peer_type', 'peer_id']],
+            'tf_dialogs_ttl_period' => ['tf_dialogs', ['account_id', 'peer_type', 'peer_id']],
+            'tf_message_actions_users' => ['tf_message_actions', ['account_id', 'peer_type', 'peer_id', 'message_action_id']],
+            'tf_message_medias_ttl_seconds' => ['tf_message_medias', ['account_id', 'peer_type', 'peer_id', 'message_media_id']],
+        ];
+
+        $byChild = [];
+        foreach ($plan->singleParent() as $relation) {
+            $byChild[$relation['child']] = $relation;
         }
-    }
 
-    public function test_discriminator_longest_wins(): void
-    {
-        $db = $this->db();
-        $plan = $this->plan($db);
-
-        // ensure polymorphic relations report a _type discriminator in reason
-        foreach ($plan->polymorphic() as $r) {
-            self::assertStringContainsString('_type', $r['reason']);
+        foreach ($expected as $child => [$parent, $legs]) {
+            self::assertArrayHasKey($child, $byChild, $child.' is not derived as a single-parent relation. '
+                .'It carries its parent\'s whole key, so the old polymorphic excuse applied to it was a '
+                .'false negative and `2026_10_23_000100` already ships the constraint for it.');
+            self::assertSame($parent, $byChild[$child]['parent'], $child.' resolved to the wrong parent.');
+            self::assertSame($legs, $byChild[$child]['columns'], $child.' derived the wrong legs.');
         }
     }
 
@@ -267,27 +300,35 @@ TXT;
         self::assertSame($expected, $relation['reason']);
     }
 
-    public function test_poly_reason_exact_kills_concat_mutants(): void
+    /**
+     * The exact-sentence kill for the eight formerly-excused families.
+     *
+     * It replaces `test_poly_reason_exact_kills_concat_mutants`, whose subject
+     * (`tf_dialogs_draft` in `polymorphic()`) no longer exists: MEASURED
+     * 2026-10-23, the population is empty. The sentence is asserted on the
+     * single-parent reason instead, so a mutant that drops or reshapes the
+     * `Derived over …` / `parent_`-sibling concat still dies.
+     */
+    public function test_former_polymorphic_families_carry_the_single_parent_reason(): void
     {
         $db = $this->db();
         $plan = $this->plan($db);
 
         $relation = null;
-        foreach ($plan->polymorphic() as $r) {
+        foreach ($plan->singleParent() as $r) {
             if ($r['child'] === 'tf_dialogs_draft') {
                 $relation = $r;
                 break;
             }
         }
-        self::assertNotNull($relation);
+        self::assertNotNull($relation, 'tf_dialogs_draft is not a single-parent relation.');
 
         $expected = <<<'TXT'
-the leg set carries a `peer_type` discriminator with a `peer_id` sibling and does not carry the parent's own `id`, so `peer_id` resolves across `tf_users` / `tf_chats` / `tf_channels` on the `peer_type` int, and a single FOREIGN KEY cannot branch on a type int. The structural fix is a `tf_peers` registry that both arms point at; until it ships this relation is unenforced and a join across it can return nothing. Derived over the parent key.
+one concrete parent, and every leg column exists on the child: a real FOREIGN KEY applies today with no schema change. Derived over the parent key.
 TXT;
 
         self::assertSame($expected, $relation['reason']);
     }
-
 
     public function test_every_leg_exists_on_child_table_kills_logicalor_line766(): void
     {
@@ -304,10 +345,11 @@ TXT;
             }
         }
     }
+
     public function test_resolved_catalog_is_reused(): void
     {
         $method = new \ReflectionMethod(
-            \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorRelationPlan::class,
+            MirrorRelationPlan::class,
             'resolvedCatalog',
         );
         $method->setAccessible(true);
@@ -317,17 +359,18 @@ TXT;
 
         self::assertSame($first, $second);
     }
+
     public function test_nested_source_declaring_finds_declared_source(): void
     {
-        $catalog = \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorCatalog::load(
-            \MeRezaRezaei\Teleframe\Schema\SchemaArtifacts::path('mirror-catalog.json'),
-            \MeRezaRezaei\Teleframe\Schema\Generator\TlParser::parseFile(
-                \MeRezaRezaei\Teleframe\Schema\SchemaArtifacts::source('api_full.tl'),
+        $catalog = MirrorCatalog::load(
+            SchemaArtifacts::path('mirror-catalog.json'),
+            TlParser::parseFile(
+                SchemaArtifacts::source('api_full.tl'),
             ),
         );
 
         $method = new \ReflectionMethod(
-            \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorRelationPlan::class,
+            MirrorRelationPlan::class,
             'nestedSourceDeclaring',
         );
         $method->setAccessible(true);
@@ -335,10 +378,11 @@ TXT;
         $result = $method->invoke(null, $catalog, 'tf_attach_menu_bots');
         self::assertNotNull($result);
     }
+
     public function test_nested_source_declaring_null_catalog_returns_null(): void
     {
         $method = new \ReflectionMethod(
-            \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorRelationPlan::class,
+            MirrorRelationPlan::class,
             'nestedSourceDeclaring',
         );
         $method->setAccessible(true);
@@ -346,10 +390,11 @@ TXT;
         $result = $method->invoke(null, null, 'tf_attach_menu_bots');
         self::assertNull($result);
     }
+
     public function test_discriminator_prefers_longest_base(): void
     {
         $method = new \ReflectionMethod(
-            \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorRelationPlan::class,
+            MirrorRelationPlan::class,
             'discriminatorAmong',
         );
         $method->setAccessible(true);
@@ -361,7 +406,7 @@ TXT;
     public function test_discriminator_requires_matching_id(): void
     {
         $method = new \ReflectionMethod(
-            \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorRelationPlan::class,
+            MirrorRelationPlan::class,
             'discriminatorAmong',
         );
         $method->setAccessible(true);
@@ -369,10 +414,11 @@ TXT;
         $result = $method->invoke(null, ['foo_type']);
         self::assertNull($result);
     }
+
     public function test_legs_onto_child_has_no_duplicates(): void
     {
         $method = new \ReflectionMethod(
-            \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorRelationPlan::class,
+            MirrorRelationPlan::class,
             'legsOntoChild',
         );
         $method->setAccessible(true);
@@ -380,11 +426,12 @@ TXT;
         $result = $method->invoke(null, ['id', 'id'], ['id']);
         self::assertSame(['id'], $result);
     }
+
     public function test_passed_catalog_is_respected(): void
     {
         $db = $this->db();
-        $emptyCatalog = \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorCatalog::fromEntries([]);
-        $plan = \MeRezaRezaei\Teleframe\Schema\Mirror\MirrorRelationPlan::fromConnection($db, $emptyCatalog);
+        $emptyCatalog = MirrorCatalog::fromEntries([]);
+        $plan = MirrorRelationPlan::fromConnection($db, $emptyCatalog);
 
         self::assertSame(0, count($plan->sibling()));
     }

@@ -6,12 +6,12 @@
         "mysql_server": "8.4.11-0ubuntu0.26.04.1",
         "sqlite_tables": 257,
         "sqlite_columns": 2021,
-        "sqlite_foreign_keys": 459,
+        "sqlite_foreign_keys": 468,
         "mysql_tables": 257,
         "mysql_columns": 2021,
-        "mysql_foreign_keys": 459,
+        "mysql_foreign_keys": 468,
         "engines_agree_on_foreign_key_graph": true,
-        "in_layer_foreign_keys": 203,
+        "in_layer_foreign_keys": 212,
         "cross_layer_foreign_keys": {
             "telegram_accounts": 256
         }
@@ -2466,6 +2466,19 @@
                 "position"
             ],
             "foreign_keys": [
+                {
+                    "name": "tf_channel_updates_declared_parent_fk",
+                    "from": [
+                        "account_id",
+                        "channel_id"
+                    ],
+                    "to_table": "tf_channels",
+                    "to": [
+                        "account_id",
+                        "id"
+                    ],
+                    "on_delete": "CASCADE"
+                },
                 {
                     "name": "tf_channel_updates_tenant_fk",
                     "from": [
@@ -5946,6 +5959,21 @@
                         "user_id"
                     ],
                     "on_delete": "CASCADE"
+                },
+                {
+                    "name": "tf_dialogs_draft_payload_parent_fk",
+                    "from": [
+                        "account_id",
+                        "peer_type",
+                        "peer_id"
+                    ],
+                    "to_table": "tf_dialogs",
+                    "to": [
+                        "account_id",
+                        "peer_type",
+                        "peer_id"
+                    ],
+                    "on_delete": "CASCADE"
                 }
             ]
         },
@@ -6022,6 +6050,21 @@
                         "user_id"
                     ],
                     "on_delete": "CASCADE"
+                },
+                {
+                    "name": "tf_dialogs_folder_payload_parent_fk",
+                    "from": [
+                        "account_id",
+                        "peer_type",
+                        "peer_id"
+                    ],
+                    "to_table": "tf_dialogs",
+                    "to": [
+                        "account_id",
+                        "peer_type",
+                        "peer_id"
+                    ],
+                    "on_delete": "CASCADE"
                 }
             ]
         },
@@ -6066,6 +6109,21 @@
                     "to_table": "telegram_accounts",
                     "to": [
                         "user_id"
+                    ],
+                    "on_delete": "CASCADE"
+                },
+                {
+                    "name": "tf_dialogs_folder_id_payload_parent_fk",
+                    "from": [
+                        "account_id",
+                        "peer_type",
+                        "peer_id"
+                    ],
+                    "to_table": "tf_dialogs",
+                    "to": [
+                        "account_id",
+                        "peer_type",
+                        "peer_id"
                     ],
                     "on_delete": "CASCADE"
                 }
@@ -6144,6 +6202,21 @@
                         "user_id"
                     ],
                     "on_delete": "CASCADE"
+                },
+                {
+                    "name": "tf_dialogs_notify_settings_payload_parent_fk",
+                    "from": [
+                        "account_id",
+                        "peer_type",
+                        "peer_id"
+                    ],
+                    "to_table": "tf_dialogs",
+                    "to": [
+                        "account_id",
+                        "peer_type",
+                        "peer_id"
+                    ],
+                    "on_delete": "CASCADE"
                 }
             ]
         },
@@ -6190,6 +6263,21 @@
                         "user_id"
                     ],
                     "on_delete": "CASCADE"
+                },
+                {
+                    "name": "tf_dialogs_pts_payload_parent_fk",
+                    "from": [
+                        "account_id",
+                        "peer_type",
+                        "peer_id"
+                    ],
+                    "to_table": "tf_dialogs",
+                    "to": [
+                        "account_id",
+                        "peer_type",
+                        "peer_id"
+                    ],
+                    "on_delete": "CASCADE"
                 }
             ]
         },
@@ -6234,6 +6322,21 @@
                     "to_table": "telegram_accounts",
                     "to": [
                         "user_id"
+                    ],
+                    "on_delete": "CASCADE"
+                },
+                {
+                    "name": "tf_dialogs_ttl_period_payload_parent_fk",
+                    "from": [
+                        "account_id",
+                        "peer_type",
+                        "peer_id"
+                    ],
+                    "to_table": "tf_dialogs",
+                    "to": [
+                        "account_id",
+                        "peer_type",
+                        "peer_id"
                     ],
                     "on_delete": "CASCADE"
                 }
@@ -6532,7 +6635,7 @@
                     "ordinal": 8
                 },
                 "bytes": {
-                    "type": "varchar(2048)",
+                    "type": "text",
                     "nullable": false,
                     "primary": false,
                     "ordinal": 9
@@ -7121,6 +7224,23 @@
                         "user_id"
                     ],
                     "on_delete": "CASCADE"
+                },
+                {
+                    "name": "tf_message_actions_users_payload_parent_fk",
+                    "from": [
+                        "account_id",
+                        "peer_type",
+                        "peer_id",
+                        "message_action_id"
+                    ],
+                    "to_table": "tf_message_actions",
+                    "to": [
+                        "account_id",
+                        "peer_type",
+                        "peer_id",
+                        "message_action_id"
+                    ],
+                    "on_delete": "CASCADE"
                 }
             ]
         },
@@ -7237,6 +7357,23 @@
                     "to_table": "telegram_accounts",
                     "to": [
                         "user_id"
+                    ],
+                    "on_delete": "CASCADE"
+                },
+                {
+                    "name": "tf_message_medias_ttl_seconds_payload_parent_fk",
+                    "from": [
+                        "account_id",
+                        "peer_type",
+                        "peer_id",
+                        "message_media_id"
+                    ],
+                    "to_table": "tf_message_medias",
+                    "to": [
+                        "account_id",
+                        "peer_type",
+                        "peer_id",
+                        "message_media_id"
                     ],
                     "on_delete": "CASCADE"
                 }
@@ -12042,7 +12179,7 @@
                     "ordinal": 8
                 },
                 "bytes": {
-                    "type": "varchar(2048)",
+                    "type": "text",
                     "nullable": false,
                     "primary": false,
                     "ordinal": 9
@@ -16235,7 +16372,7 @@
                     "ordinal": 8
                 },
                 "bytes": {
-                    "type": "varchar(2048)",
+                    "type": "text",
                     "nullable": false,
                     "primary": false,
                     "ordinal": 9

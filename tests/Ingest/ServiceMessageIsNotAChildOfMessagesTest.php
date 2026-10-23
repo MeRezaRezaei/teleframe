@@ -65,8 +65,11 @@ use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorFactWriter;
  * carries a `reply_to_msg_id` INTEGER plus a decomposed peer pair, NOT an
  * in-band reference to a `tf_messages` row, which is exactly why the shipped
  * `tf_messages_service_reply_to` child is DECOMPOSED rather than FK'd and why
- * `MirrorRelationPlan` reports 8 relations as polymorphic (MEASURED) instead of
- * constraining them.
+ * `MirrorRelationPlan` used to report 8 relations as polymorphic; CORRECTED
+ * 2026-10-23 they are singleParent obligations (their legs carry the parent's
+ * whole key), so `polymorphic()` is empty and `2026_10_23_000100` constrains
+ * them. What is measured here is unchanged: the service row is not a child of
+ * `tf_messages`.
  *
  * `MirrorCtorSplitter` states the same thing in code: its docblock says *"Spec
  * §4 decision B: Message and MessageService are disjoint constructor variants
