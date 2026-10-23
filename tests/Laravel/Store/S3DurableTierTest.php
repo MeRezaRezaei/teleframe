@@ -285,6 +285,52 @@ final class S3DurableTierTest extends TestCase
     }
 
     /**
+     * A generation NUMBER is not unique. `BackupRunner::nextGeneration()` is
+     * read-then-add and runs unlocked when the set lock is unavailable, so
+     * two concurrent runs legitimately publish the SAME generation at two
+     * different slots. Refusing "same generation, different bytes" would
+     * turn that into an exception; the accepted state is pinned to the SLOT
+     * for exactly this reason.
+     */
+    public function test_two_runs_publishing_the_same_generation_at_different_slots_are_both_accepted(): void
+    {
+        $gateway = new FakeS3Gateway;
+        $vault = new S3DurableVault('set-a', $gateway);
+
+        $vault->putManifest((string) json_encode(['generation' => 6, 'files' => [['run-a']]]));
+        self::assertSame([['run-a']], $vault->getLatestManifest()['files']);
+
+        $vault->putManifest((string) json_encode(['generation' => 6, 'files' => [['run-b']]]));
+
+        self::assertSame(
+            [['run-b']],
+            $vault->getLatestManifest()['files'],
+            'the newer post wins inside one generation, and it is not a rewrite',
+        );
+    }
+
+    /**
+     * The other half of the same rule: if the accepted slot DISAPPEARS and an
+     * older post of the same generation wins instead, that is a rollback —
+     * and `N < N` cannot see it either.
+     */
+    public function test_losing_the_accepted_slot_to_an_older_post_of_the_same_generation_is_refused(): void
+    {
+        $gateway = new FakeS3Gateway;
+        $vault = new S3DurableVault('set-a', $gateway);
+
+        $vault->putManifest((string) json_encode(['generation' => 6, 'files' => [['older-post']]]));
+        $vault->putManifest((string) json_encode(['generation' => 6, 'files' => [['accepted-post']]]));
+        self::assertSame([['accepted-post']], $vault->getLatestManifest()['files']);
+
+        $gateway->delete('teleframe-backup/set-a/manifests/'.str_pad('2', 16, '0', STR_PAD_LEFT));
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('manifest rollback refused');
+        $vault->getLatestManifest();
+    }
+
+    /**
      * The same read, twice, unchanged, must stay green — an identity check
      * that trips on a stable bucket would break every caller that polls.
      */

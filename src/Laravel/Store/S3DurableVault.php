@@ -133,14 +133,25 @@ final class S3DurableVault implements VaultInterface
     private int $highestGeneration = 0;
 
     /**
-     * sha256 of the exact object body accepted for $highestGeneration.
+     * The exact slot this instance accepted, and sha256 of its object body.
      *
-     * The generation NUMBER alone cannot tell "same newest manifest" from
-     * "the newest manifest was rewritten with older content that still says
-     * the same generation": both read as generation N, and `N < N` is false,
-     * so a number-only tripwire is silent for exactly that shape. The bytes
-     * are what make the accepted state identifiable.
+     * The generation NUMBER alone cannot tell "the accepted manifest" from
+     * "the accepted manifest was rewritten with older content that still
+     * says the same generation": both read as generation N, and `N < N` is
+     * false, so a number-only tripwire is silent for exactly that shape.
+     *
+     * The identity is pinned to the SLOT, not to the generation, because a
+     * generation alone is not unique: two unlocked concurrent runs both read
+     * the same latest generation and both publish `N+1`, at different slots
+     * (`BackupRunner::nextGeneration()` is read-then-add). Pinning "any N+1
+     * with different bytes is a rewrite" would refuse the second run's
+     * legitimate manifest. Pinning "the bytes at slot S changed" cannot
+     * mistake that for anything else: this class never rewrites a slot —
+     * `putIfAbsent` is what claims it.
      */
+    private ?int $acceptedManifestSequence = null;
+
+    /** @var string|null sha256 of the accepted slot's object body */
     private ?string $acceptedManifestIdentity = null;
 
     /** @var array<string, string>|null plaintext sha256 → ciphertext sha256 (the manifest's wire_chunks) */
@@ -298,12 +309,18 @@ final class S3DurableVault implements VaultInterface
      *
      * A generation this instance has already accepted and now sees lower
      * is refused outright — `TelegramVault`'s tripwire, kept so the two
-     * tiers cannot disagree about what "latest" means. The SAME generation
-     * arriving with different bytes is refused too: the comparison `N < N`
-     * can never fire, so a rewrite inside one generation would otherwise be
-     * invisible to this instance while it silently replaced the accepted
-     * history. That second half is what "a rollback must not become truth"
-     * requires of a tier whose only recency signal is the body itself.
+     * tiers cannot disagree about what "latest" means. Two narrower rewrites
+     * are refused too, both of which `N < N` can never catch:
+     *
+     *  - the ACCEPTED SLOT's bytes changed — the object that was read and
+     *    accepted now holds different content, at the same generation or not;
+     *  - the accepted generation now resolves to a LOWER slot — the object
+     *    that was accepted is gone and an older post of the same generation
+     *    won instead.
+     *
+     * A same-generation manifest at a HIGHER slot is accepted, deliberately:
+     * those are two unlocked concurrent runs publishing `N+1`, and refusing
+     * the newer post would make legitimate concurrency fail.
      *
      * @return array<string, mixed>|null
      *
@@ -320,6 +337,7 @@ final class S3DurableVault implements VaultInterface
         }
 
         $bestGeneration = $read[0]['generation'];
+        $bestSequence = $read[0]['sequence'];
         $identity = hash('sha256', $read[0]['bytes']);
 
         if ($bestGeneration < $this->highestGeneration) {
@@ -329,17 +347,27 @@ final class S3DurableVault implements VaultInterface
             );
         }
 
-        if ($bestGeneration === $this->highestGeneration
-            && $this->acceptedManifestIdentity !== null
-            && $this->acceptedManifestIdentity !== $identity
-        ) {
-            throw new RuntimeException(
-                "manifest rewrite refused for set {$this->setId}: generation {$bestGeneration} was already accepted "
-                .'with different bytes, so the newest manifest is a rewrite of accepted history rather than a newer generation',
-            );
+        if ($bestGeneration === $this->highestGeneration && $this->acceptedManifestSequence !== null) {
+            if ($bestSequence < $this->acceptedManifestSequence) {
+                throw new RuntimeException(
+                    "manifest rollback refused for set {$this->setId}: generation {$bestGeneration} was accepted from "
+                    ."slot {$this->acceptedManifestSequence}, but the bucket now resolves it to the older slot {$bestSequence}",
+                );
+            }
+
+            if ($bestSequence === $this->acceptedManifestSequence
+                && $this->acceptedManifestIdentity !== null
+                && $this->acceptedManifestIdentity !== $identity
+            ) {
+                throw new RuntimeException(
+                    "manifest rewrite refused for set {$this->setId}: slot {$bestSequence} at generation {$bestGeneration} "
+                    .'was already accepted with different bytes, so the accepted manifest was replaced in place',
+                );
+            }
         }
 
         $this->highestGeneration = $bestGeneration;
+        $this->acceptedManifestSequence = $bestSequence;
         $this->acceptedManifestIdentity = $identity;
 
         $this->wireChunkMap = self::invertWireChunks($best['wire_chunks'] ?? null);

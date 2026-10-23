@@ -1,5 +1,15 @@
 # The manifest tripwire's second half — Cycle 36 (2026-10-23)
 
+> **CORRECTED BY CYCLE 37 — read this first.** The rule described below refused
+> *any* same-generation read with different bytes. That is too broad: two
+> unlocked concurrent runs legitimately publish generation `N+1` at different
+> slots, and the rule made the second one throw. The shipped rule pins the
+> accepted identity to the SLOT (plus a sequence-regression check), not to the
+> generation. See `.brain/evidence/2026-10-23-manifest-slot-pinned-identity.md`
+> and the Cycle 37 entry in `.brain/verbatim-goals.md`. The red proofs and gates below remain
+> accurate for the code as it stood at `7a22a6cd`; the *scope* of the refusal
+> is what changed.
+
 ## The defect, precisely
 
 `.brain/verbatim-goals.md:3750` (Cycle 39 Goal H):
