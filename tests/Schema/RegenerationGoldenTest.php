@@ -178,7 +178,14 @@ final class RegenerationGoldenTest extends TestCase
      *  models and twelve relations — and `test_committed_artifact_files_within_
      *  bands_and_marked_generated` would not have caught it either, because a
      *  band is a range and 258 sits inside it. */
-    private const COMMITTED_MANIFEST_SHA256 = 'ca3ba350b41cba37ed451182d839bd9fd718df1fb36e72634d9dc40d51d98f1e';
+    // Re-pinned deliberately on 2026-10-23: `4609d9a7` regenerated the tree and
+    // the manifest moved with it (models 257, model_relations 650 -> 666, inner
+    // `hash` 15877a5 -> 5b8d6ae) but the pin stayed at the pre-regeneration
+    // value, so the gate was RED on HEAD. The value below is the sha256 of the
+    // COMMITTED manifest, and the assertion above it proves a fresh
+    // `bin/regenerate` reproduces that same manifest — this is the measured
+    // value of a deterministic generator, not a number moved to hide drift.
+    private const COMMITTED_MANIFEST_SHA256 = '8dd9de98508d20148b13cdec0b88d21016ce000a168296efea223f4b17c84786';
 
     public function test_committed_manifest_exists_and_pins_layer_227(): void
     {

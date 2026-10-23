@@ -387,36 +387,69 @@ final class HorizontalEntityRelationsKillsTest extends TestCase
         self::assertTrue($found);
     }
 
+    /**
+     * The scalar mechanisms need a SHAPE-INDEPENDENT fixture, not the shipped
+     * one. `4609d9a7` constrained the last two catalog-declared scalar entity
+     * refs (`tf_channel_participants.channel_id`, `tf_channel_updates.channel_id`),
+     * so `catalogEntityColumns()` on the shipped artifacts is now EMPTY (measured
+     * 2026-10-23: 0 tables) and `relationsFor()` emits no non-peer
+     * `BelongsTo`/`HasMany` at all. These two tests used to require "at least
+     * one in the shipped shape" and went red for a reason that says nothing
+     * about the code: the shape lost the case they were written against.
+     *
+     * A synthetic shape keeps the flags covered without pretending the shipped
+     * shape still has the edge.
+     */
+    private function scalarFixture(): array
+    {
+        $shape = $this->shapeFrom([
+            'tf_aaa' => [
+                'columns' => [
+                    'user_id' => ['type' => 'bigint', 'nullable' => false, 'primary' => false, 'ordinal' => 0],
+                ],
+                'primary_key' => [],
+                'foreign_keys' => [],
+            ],
+        ]);
+        $catalog = $this->catalogFrom([
+            'tf_aaa' => ['tl' => 'A', 'ctors' => ['A'], 'base' => [['id', 'bigint']], 'bools' => [], 'children' => [['user_id', 'bigint']]],
+        ]);
+
+        return [new HorizontalEntityRelations($shape, $catalog), ['tf_aaa' => 'TfAaa', 'tf_users' => 'TlUser']];
+    }
+
     public function test_scalar_forward_flags(): void
     {
-        $rels = $this->her->relationsFor($this->realClassFor());
+        [$her, $classFor] = $this->scalarFixture();
+        $rels = $her->relationsFor($classFor);
+
         $found = false;
-        foreach ($rels as $table => $list) {
-            foreach ($list as $r) {
-                if ($r['signature'] === 'BelongsTo' && $r['usesPeerTrait'] === false && ! str_contains($r['body'] ?? '', 'entityPeer')) {
-                    self::assertFalse($r['nullable']);
-                    self::assertFalse($r['usesPeerTrait']);
-                    $found = true;
-                }
+        foreach ($rels['tf_aaa'] ?? [] as $r) {
+            if ($r['signature'] === 'BelongsTo' && $r['usesPeerTrait'] === false && ! str_contains($r['body'] ?? '', 'entityPeer')) {
+                self::assertFalse($r['nullable']);
+                self::assertFalse($r['usesPeerTrait']);
+                self::assertStringContainsString("belongsTo(TlUser::class, 'user_id', 'id')", $r['body']);
+                $found = true;
             }
         }
-        self::assertTrue($found);
+        self::assertTrue($found, 'synthetic scalar forward relation expected');
     }
 
     public function test_scalar_reverse_flags(): void
     {
-        $rels = $this->her->relationsFor($this->realClassFor());
+        [$her, $classFor] = $this->scalarFixture();
+        $rels = $her->relationsFor($classFor);
+
         $found = false;
-        foreach ($rels as $table => $list) {
-            foreach ($list as $r) {
-                if ($r['signature'] === 'HasMany' && $r['usesPeerTrait'] === false && ! str_contains($r['body'] ?? '', '->where(') && ! str_contains($r['body'] ?? '', 'account_id')) {
-                    self::assertFalse($r['nullable']);
-                    self::assertFalse($r['usesPeerTrait']);
-                    $found = true;
-                }
+        foreach ($rels['tf_users'] ?? [] as $r) {
+            if ($r['signature'] === 'HasMany' && $r['usesPeerTrait'] === false) {
+                self::assertFalse($r['nullable']);
+                self::assertFalse($r['usesPeerTrait']);
+                self::assertStringContainsString("hasMany(TfAaa::class, 'user_id', 'id')", $r['body']);
+                $found = true;
             }
         }
-        self::assertTrue($found);
+        self::assertTrue($found, 'synthetic scalar reverse relation expected');
     }
 
     public function test_tenant_root_flags_and_plural(): void
