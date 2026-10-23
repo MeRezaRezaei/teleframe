@@ -57,12 +57,53 @@ final class ModelGeneratorKillsTest extends TestCase
 
     public function test_constructor_prefers_passed_catalog(): void
     {
-        $shape = MirrorShape::load(__DIR__.'/../../src/Schema/schema/mirror-shape.json');
-        $empty = MirrorCatalog::fromEntries([]);
-        $withEmpty = (new ModelGenerator($shape, $empty))->generate(new TlScheme(0));
-        $withDefault = (new ModelGenerator($shape))->generate(new TlScheme(0));
+        // Shape-independent fixture: `tf_things.user_id` is an integer column
+        // that the ENGINE does not constrain, which is exactly the case the
+        // catalog exists to decide. Declaring it in the catalog must add the
+        // HORIZONTAL belongsTo/hasMany pair; an empty catalog must add nothing.
+        //
+        // The earlier version of this test loaded the shipped mirror-shape and
+        // asserted two catalogs produce different models. 4609d9a7 then declared
+        // real FKs for the last unconstrained entity columns, so the catalog
+        // path became dormant on that shape and the assertion turned red —
+        // a test about the constructor that had quietly become a test about
+        // today's DDL. The fixture below asserts the mechanism, not the DDL.
+        $tables = [
+            'tf_things' => [
+                'columns' => [
+                    'id' => ['type' => 'bigint', 'nullable' => false, 'primary' => true, 'ordinal' => 1],
+                    'user_id' => ['type' => 'bigint', 'nullable' => false, 'primary' => false, 'ordinal' => 2],
+                ],
+                'primary_key' => ['id'],
+                'foreign_keys' => [],
+            ],
+            'tf_users' => [
+                'columns' => [
+                    'id' => ['type' => 'bigint', 'nullable' => false, 'primary' => true, 'ordinal' => 1],
+                ],
+                'primary_key' => ['id'],
+                'foreign_keys' => [],
+            ],
+        ];
+        $shape = $this->shapeFromArray($tables);
+        $catalog = MirrorCatalog::fromEntries([
+            'tf_things' => [
+                'tl' => 'Thing',
+                'ctors' => ['thing'],
+                'base' => [['user_id', 'BIGINT NOT NULL']],
+                'bools' => [],
+                'children' => [],
+            ],
+        ]);
 
-        self::assertNotSame($withEmpty, $withDefault);
+        $withCatalog = (new ModelGenerator($shape, $catalog))->generate(new TlScheme(0));
+        $withoutCatalog = (new ModelGenerator($shape, MirrorCatalog::fromEntries([])))->generate(new TlScheme(0));
+
+        self::assertStringContainsString('return $this->belongsTo(', $withCatalog['TfThings.php']);
+        self::assertStringContainsString("'user_id'", $withCatalog['TfThings.php']);
+        self::assertStringContainsString('return $this->hasMany(', $withCatalog['TlUser.php']);
+        self::assertStringNotContainsString('belongsTo(', $withoutCatalog['TfThings.php']);
+        self::assertStringNotContainsString('hasMany(', $withoutCatalog['TlUser.php']);
     }
 
     // ---------- castFor ----------

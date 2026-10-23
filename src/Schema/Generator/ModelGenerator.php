@@ -295,21 +295,6 @@ final class ModelGenerator
                 $uses[] = 'PeerResolution';
             }
 
-            // Collect constructor_id values for type-aware helpers — only
-            // ctors that actually route to this domain (channel ctors live
-            // under the Chat TL type but belong to the channels domain).
-            $ctorIds = [];
-            foreach ($typeNames as $typeName) {
-                $type = $types[$typeName];
-                foreach ($type->constructors() as $ctor) {
-                    $classification = Naming::classifyConstructor($ctor->name, $typeName);
-                    if (($classification['domain'] ?? null) !== $domain) {
-                        continue;
-                    }
-                    $ctorIds[$ctor->name] = sprintf('%08x', $ctor->id);
-                }
-            }
-
             $body = [
                 '/** Domain model for '.$domain.' (TL types: '.implode(', ', $typeNames).'). */',
                 'final class '.$class.' extends TlAnchorModel',
