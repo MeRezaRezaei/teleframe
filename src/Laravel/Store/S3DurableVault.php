@@ -209,19 +209,31 @@ final class S3DurableVault implements VaultInterface
     /**
      * PUBLISH A MANIFEST INTO A SLOT THIS CALLER ACTUALLY OWNS.
      *
-     * `S3GatewayContract` is put/get/delete/list — there is NO
-     * compare-and-set primitive in this seam, so the old
-     * read-the-listing-take-max+1 write was a read-then-write race: two
-     * concurrent runs (which the Redis per-set lock does NOT prevent —
+     * The old read-the-listing-take-max+1 write was a read-then-write race:
+     * two concurrent runs (which the Redis per-set lock does NOT prevent —
      * `BackupRunner` deliberately proceeds UNLOCKED when the lock is
      * unavailable) picked the same sequence, the second `put` overwrote the
      * first, and a whole generation vanished while both runs reported
-     * success. The contract needs no new method: put, then READ BACK the
-     * slot and check the bytes are ours. A writer that lost the race sees
-     * someone else's bytes, and takes the next slot. The seal (when one is
-     * configured) is applied ONCE outside the loop precisely so every retry
-     * writes the identical blob and the read-back comparison is an exact
-     * byte equality rather than a coin flip on fresh AEAD nonces.
+     * success.
+     *
+     * That was first answered with a read-back of the slot, and the read-back
+     * is still here — but it cannot be the CLAIM, because it runs after the
+     * write it is supposed to make safe. A writer that reads its own bytes
+     * back, returns success, and is overwritten a moment later by a rival
+     * that chose the same slot from a stale listing has still lost its whole
+     * generation, and nothing in this method could have seen it. The claim is
+     * therefore `putIfAbsent()`: S3's `If-None-Match: *` makes existence part
+     * of the write, so a rival that picked an occupied slot is TOLD it lost
+     * instead of silently replacing the winner.
+     *
+     * The read-back stays as the post-condition, and deliberately: a writer
+     * outside this class (an older version, a hand-run `aws s3 cp`, a store
+     * that ignores the header) can still replace our object with an
+     * unconditional `put`, and "latest" must not become a manifest this run
+     * never wrote. The seal (when one is configured) is applied ONCE outside
+     * the loop precisely so every retry writes the identical blob and the
+     * comparison is an exact byte equality rather than a coin flip on fresh
+     * AEAD nonces.
      */
     public function putManifest(string $json): string
     {
@@ -235,17 +247,23 @@ final class S3DurableVault implements VaultInterface
             // may be stale (another writer's put can land between its list()
             // and ours), and writing over a live manifest is the loss this
             // whole method exists to prevent: the previous occupant's whole
-            // generation would vanish and its writer would never know.
+            // generation would vanish and its writer would never know. This
+            // is a cheap refinement of the claim, not the claim itself.
             if ($this->gateway->get($key) !== false) {
                 continue;
             }
 
-            // Step 2 — take it, and do not clobber the store while doing so.
-            $this->gateway->put($key, $stored);
+            // Step 2 — CLAIM it. Unconditional here is a clobber by
+            // construction: the loser's manifest is gone before it can notice,
+            // and it may already have reported success to its caller.
+            if (! $this->gateway->putIfAbsent($key, $stored)) {
+                continue;
+            }
 
-            // Step 3 — did WE win the slot? A writer that raced us has
-            // already replaced our bytes, and "latest" must not silently
-            // become a manifest this run never wrote.
+            // Step 3 — does the slot still hold OUR bytes? The claim above is
+            // atomic, so this only fires when something outside the claim
+            // replaced the object (see the docblock); "latest" must not
+            // silently become a manifest this run never wrote.
             if ($this->gateway->get($key) === $stored) {
                 $this->wireChunkMap = null; // the next manifest rewrites the address book
 

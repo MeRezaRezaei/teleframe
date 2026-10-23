@@ -33,6 +33,19 @@ final class FakeS3Gateway implements S3GatewayContract
         $this->objects[$key] = $bytes;
     }
 
+    public function putIfAbsent(string $key, string $bytes): bool
+    {
+        $this->guard();
+
+        if (array_key_exists($key, $this->objects)) {
+            return false;
+        }
+
+        $this->objects[$key] = $bytes;
+
+        return true;
+    }
+
     public function delete(string $key): void
     {
         $this->guard();

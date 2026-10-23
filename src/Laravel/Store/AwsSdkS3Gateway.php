@@ -83,6 +83,52 @@ final class AwsSdkS3Gateway implements S3GatewayContract
         ]);
     }
 
+    /**
+     * CONDITIONAL PUT via `If-None-Match: *` — S3's own "create, or fail".
+     *
+     * The alternative this replaces was to read the key, then write it, which
+     * is a race by construction: two writers both see the key free, both
+     * write, and the first one's bytes are gone although its read-back may
+     * already have passed. `IfNoneMatch: '*'` makes existence part of the
+     * write, so the loser gets 412 instead of a silent overwrite.
+     *
+     * Only 412 means "the slot is taken". Every other failure is thrown: a
+     * sealed store, a bad credential or a network drop must never be
+     * reported as `false`, because every caller reads `false` as "someone
+     * else owns this key" and would then walk away from a write that never
+     * happened.
+     */
+    public function putIfAbsent(string $key, string $bytes): bool
+    {
+        try {
+            $this->client()->putObject([
+                'Bucket' => $this->config['bucket'],
+                'Key' => $key,
+                'Body' => $bytes,
+                'IfNoneMatch' => '*',
+            ]);
+
+            return true;
+        } catch (\Throwable $failure) {
+            if (self::isPreconditionFailed($failure)) {
+                return false;
+            }
+
+            throw $failure;
+        }
+    }
+
+    /** S3 answers a taken `If-None-Match: *` with 412 PreconditionFailed. */
+    private static function isPreconditionFailed(\Throwable $failure): bool
+    {
+        if (method_exists($failure, 'getStatusCode') && (int) $failure->getStatusCode() === 412) {
+            return true;
+        }
+
+        return method_exists($failure, 'getAwsErrorCode')
+            && $failure->getAwsErrorCode() === 'PreconditionFailed';
+    }
+
     public function delete(string $key): void
     {
         $this->client()->deleteObject([

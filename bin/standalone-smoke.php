@@ -510,6 +510,17 @@ final class SmokeS3Gateway implements S3GatewayContract
         $this->objects[$key] = $bytes;
     }
 
+    public function putIfAbsent(string $key, string $bytes): bool
+    {
+        if (array_key_exists($key, $this->objects)) {
+            return false;
+        }
+
+        $this->objects[$key] = $bytes;
+
+        return true;
+    }
+
     public function delete(string $key): void
     {
         unset($this->objects[$key]);

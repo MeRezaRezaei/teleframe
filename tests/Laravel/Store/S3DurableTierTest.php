@@ -6,6 +6,8 @@ namespace MeRezaRezaei\Teleframe\Tests\Laravel\Store;
 
 use MeRezaRezaei\Teleframe\Backup\BackupRunner;
 use MeRezaRezaei\Teleframe\Backup\Restorer;
+use MeRezaRezaei\Teleframe\Backup\VaultInterface;
+use MeRezaRezaei\Teleframe\Laravel\Console\BackupCommand;
 use MeRezaRezaei\Teleframe\Laravel\Store\AwsSdkS3Gateway;
 use MeRezaRezaei\Teleframe\Laravel\Store\S3DurableVault;
 use MeRezaRezaei\Teleframe\Laravel\Store\S3GatewayContract;
@@ -293,8 +295,8 @@ final class S3DurableTierTest extends TestCase
         config()->set('teleframe.backup.driver', 's3');
         config()->set('teleframe.backup.passphrase', 'a passphrase with real entropy');
 
-        /** @var callable(string): \MeRezaRezaei\Teleframe\Backup\VaultInterface $factory */
-        $factory = $this->app->make(\MeRezaRezaei\Teleframe\Laravel\Console\BackupCommand::VAULT_FACTORY_KEY);
+        /** @var callable(string): VaultInterface $factory */
+        $factory = $this->app->make(BackupCommand::VAULT_FACTORY_KEY);
         $vault = $factory('set-a');
 
         self::assertInstanceOf(S3DurableVault::class, $vault, 'driver=s3 must resolve an S3 durable tier');
@@ -584,6 +586,69 @@ final class S3DurableTierTest extends TestCase
             ),
         );
     }
+
+    /**
+     * THE WINDOW A READ-BACK CANNOT CLOSE, and the reason the seam needed a
+     * conditional write at all.
+     *
+     * The rival has already chosen this slot from its own (stale) listing, so
+     * it writes into it at the instant we are writing into it too. That is
+     * the sequence below, and neither side of it is unusual:
+     *
+     *   1. we list, choose slot N, and find it free
+     *   2. the rival writes its manifest into slot N and reads it back — its
+     *      own success is now REAL, its generation is in the bucket
+     *   3. we write slot N
+     *   4. we read slot N back, see our own bytes, and report success too
+     *
+     * With an unconditional `put` at step 3, the rival's whole generation is
+     * destroyed at step 3 and step 4 is perfectly happy about it — both runs
+     * tell their caller the backup was written. `putIfAbsent` refuses at step
+     * 3, so the loser learns it lost and moves one slot on; the assertion
+     * after the race is that the rival's bytes are still there.
+     */
+    public function test_a_manifest_claim_cannot_destroy_a_rival_that_already_succeeded(): void
+    {
+        $gateway = new InterleavingS3Gateway;
+        $vault = new S3DurableVault('set-a', $gateway);
+
+        $rival = (string) json_encode(['generation' => 9, 'files' => []]);
+
+        // Step 2: the rival lands between our "is it free?" check and our
+        // write. It wrote first, so its success is legitimate and its bytes
+        // are the ones that must survive.
+        $gateway->onManifestWrite(function (int $sequence) use ($gateway, $rival): void {
+            $gateway->writeManifestRaw($sequence, $rival);
+        });
+
+        $ours = (string) json_encode(['generation' => 2, 'files' => []]);
+        $ourSlot = $vault->putManifest($ours);
+
+        self::assertSame(
+            '2',
+            $ourSlot,
+            'the taken slot is yielded, not overwritten — we publish one slot on',
+        );
+
+        $stored = [];
+        foreach ($gateway->listAsMap() as $key => $bytes) {
+            if (str_contains($key, '/manifests/')) {
+                $stored[$key] = $bytes;
+            }
+        }
+
+        self::assertCount(2, $stored, 'both runs own a manifest afterwards');
+        self::assertSame(
+            $rival,
+            $stored['teleframe-backup/set-a/manifests/0000000000000001'],
+            "the rival's slot still holds the rival's bytes — its reported success was not a lie",
+        );
+        self::assertSame(
+            $ours,
+            $stored['teleframe-backup/set-a/manifests/0000000000000002'],
+            'and our generation is published next to it',
+        );
+    }
 }
 
 /**
@@ -608,9 +673,45 @@ final class InterleavingS3Gateway implements S3GatewayContract
     /** @var (callable(int): void)|null */
     private $onGet;
 
+    /** @var (callable(int): void)|null */
+    private $beforeWrite;
+
     public function onManifestPut(callable $hook): void
     {
         $this->afterPut = $hook;
+    }
+
+    /**
+     * Fire a hook JUST BEFORE the object write lands. This is the window the
+     * manifest claim actually has to survive: the rival has already chosen
+     * this slot from its own listing, so it writes here while we are on our
+     * way in. `onManifestPut` fires the other side of that instant, and the
+     * difference is the difference between "can a conditional put refuse me"
+     * and "can a read-back notice after the fact".
+     */
+    public function onManifestWrite(callable $hook): void
+    {
+        $this->beforeWrite = $hook;
+    }
+
+    private function fireBeforeWrite(string $key): void
+    {
+        $sequence = $this->sequenceIn($key);
+        $hook = $this->beforeWrite;
+        if ($sequence !== null && $hook !== null) {
+            $this->beforeWrite = null;
+            $hook($sequence);
+        }
+    }
+
+    private function fireAfterWrite(string $key): void
+    {
+        $sequence = $this->sequenceIn($key);
+        $hook = $this->afterPut;
+        if ($sequence !== null && $hook !== null) {
+            $this->afterPut = null;
+            $hook($sequence);
+        }
     }
 
     /**
@@ -643,14 +744,29 @@ final class InterleavingS3Gateway implements S3GatewayContract
 
     public function put(string $key, string $bytes): void
     {
+        $this->fireBeforeWrite($key);
         $this->objects[$key] = $bytes;
+        $this->fireAfterWrite($key);
+    }
 
-        $sequence = $this->sequenceIn($key);
-        $hook = $this->afterPut;
-        if ($sequence !== null && $hook !== null) {
-            $this->afterPut = null;
-            $hook($sequence);
+    /**
+     * The conditional write, modelled with the interleaving hook on the
+     * OUTSIDE: the rival lands first (as it would at the store), so a
+     * conditional put here must LOSE — which is the whole difference from
+     * `put()`, where the rival's bytes are simply replaced.
+     */
+    public function putIfAbsent(string $key, string $bytes): bool
+    {
+        $this->fireBeforeWrite($key);
+
+        if (array_key_exists($key, $this->objects)) {
+            return false;
         }
+
+        $this->objects[$key] = $bytes;
+        $this->fireAfterWrite($key);
+
+        return true;
     }
 
     public function delete(string $key): void

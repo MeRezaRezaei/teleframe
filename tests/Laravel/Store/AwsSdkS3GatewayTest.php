@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace MeRezaRezaei\Teleframe\Tests\Laravel\Store;
 
+use Aws\Command;
+use Aws\Exception\AwsException;
 use Aws\MockHandler;
 use Aws\Result;
 use Aws\S3\S3Client;
+use GuzzleHttp\Psr7\Response;
 use MeRezaRezaei\Teleframe\Laravel\Store\AwsSdkS3Gateway;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
@@ -39,7 +42,7 @@ final class AwsSdkS3GatewayTest extends TestCase
         ]))->withClient($client);
     }
 
-    private function client(MockHandler $handler): S3Client
+    private function client(MockHandler $handler, int $retries = 3): S3Client
     {
         return new S3Client([
             'version' => 'latest',
@@ -50,6 +53,7 @@ final class AwsSdkS3GatewayTest extends TestCase
                 'key' => 'test-key',
                 'secret' => 'test-secret',
             ],
+            'retries' => $retries,
             'handler' => $handler,
         ]);
     }
@@ -143,6 +147,60 @@ final class AwsSdkS3GatewayTest extends TestCase
         $gateway = $this->gateway($this->client($mock));
 
         $this->assertSame([], $gateway->list());
+    }
+
+
+    public function test_put_if_absent_sends_the_conditional_header_and_reports_a_win(): void
+    {
+        $mock = new MockHandler([new Result([])]);
+        $gateway = $this->gateway($this->client($mock));
+
+        $this->assertTrue($gateway->putIfAbsent('sha/chunk-0', 'bytes'));
+        $this->assertSame('PutObject', $mock->getLastCommand()->getName());
+        $this->assertSame('*', $mock->getLastCommand()['IfNoneMatch']);
+    }
+
+    /**
+     * The one answer that means "someone else owns this key". S3 says it with
+     * 412 PreconditionFailed, and mapping it to `false` is what lets the
+     * manifest claim yield a slot instead of overwriting the winner.
+     */
+    public function test_put_if_absent_maps_precondition_failed_to_false(): void
+    {
+        $mock = new MockHandler([]);
+        $mock->appendException(new AwsException(
+            'Precondition failed',
+            new Command('PutObject'),
+            ['response' => new Response(412), 'code' => 'PreconditionFailed'],
+        ));
+        $gateway = $this->gateway($this->client($mock));
+
+        $this->assertFalse($gateway->putIfAbsent('sha/chunk-0', 'bytes'));
+    }
+
+    /**
+     * And the contract's other half: a store that is DOWN is not a store that
+     * is OCCUPIED. Swallowing this into `false` would make every caller walk
+     * away from a write that never happened, which is the fail-open shape
+     * this gateway already refuses for `put()`.
+     */
+    public function test_put_if_absent_propagates_a_failure_that_is_not_a_taken_slot(): void
+    {
+        $mock = new MockHandler([]);
+        $mock->appendException(new AwsException(
+            'Internal error',
+            new Command('PutObject'),
+            ['response' => new Response(500), 'code' => 'InternalError'],
+        ));
+        // Retries are OFF for this one: a 5xx is retryable, and the SDK would
+        // consume the queued failure and then blame an empty mock queue. The
+        // first failure is the one under test.
+        $gateway = $this->gateway($this->client($mock, 0));
+
+        $this->expectException(AwsException::class);
+        $this->expectExceptionMessage('Internal error');
+
+        $gateway->putIfAbsent('sha/chunk-0', 'bytes');
     }
 
     public function test_with_client_returns_same_instance(): void
