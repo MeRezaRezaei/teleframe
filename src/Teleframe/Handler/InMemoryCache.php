@@ -23,21 +23,47 @@ use Psr\SimpleCache\CacheInterface;
  * binds no PSR-16 cache, so an ignored TTL made the window span the whole
  * process. A `null` TTL means "no expiry" and never evicts.
  *
- * Expiry is lazy: a lapsed entry is dropped on first access (read, delete
- * or a write to the same key), which keeps `get()` O(1) and keeps the
- * registry from growing without bound on a long-running daemon.
+ * Expiry is lazy per key: a lapsed entry is dropped on first access (read,
+ * delete or a write to the same key), which keeps `get()` O(1). Lazy
+ * expiry ALONE does not bound the store: a write-only stream (the shipped
+ * `ReplayDedup` case — one key per distinct transport payload, never
+ * looked up again) leaves every lapsed key physically in the array, so a
+ * daemon would grow for its whole life. `set()` therefore also sweeps
+ * lapsed keys once the store passes `SWEEP_THRESHOLD`, with the next
+ * sweep deferred to twice the surviving size so the scan is amortised
+ * O(1) per write. Only lapsed entries are ever swept — a `null`-TTL entry
+ * is never evicted, per PSR-16 — so semantics are unchanged: a swept key
+ * was already a miss for `get()`/`has()`.
  */
 final class InMemoryCache implements CacheInterface
 {
+    /**
+     * Number of physical entries at which `set()` sweeps lapsed keys. The
+     * store may legitimately hold this many plus everything written inside
+     * the current TTL window; below the threshold the scan would cost more
+     * than the garbage it removes.
+     */
+    private const SWEEP_THRESHOLD = 256;
+
     /** @var array<string, mixed> */
     private array $values = [];
+
+    /**
+     * Entry count at which the next sweep is due. Doubles after each sweep
+     * (and never drops below `SWEEP_THRESHOLD`), so at least as many new
+     * writes as the surviving size are needed to pay for the next O(n)
+     * scan — amortised O(1) per write. If nothing could be swept (all keys
+     * immortal), this stops the scan recurring instead of turning every
+     * write into a full walk.
+     */
+    private int $sweepAt = self::SWEEP_THRESHOLD;
 
     /**
      * Absolute UTC epoch second at which each key lapses; absent = no
      * expiry. Kept in a parallel map so a stored value keeps its exact
      * shape (no wrapper array leaking through `get()`).
      *
-     * @var array<string, int>
+     * @var array<string, int|null>
      */
     private array $expires = [];
 
@@ -63,6 +89,7 @@ final class InMemoryCache implements CacheInterface
     {
         $this->values[$key] = $value;
         $this->expires[$key] = $this->deadline($ttl);
+        $this->sweepIfDue();
 
         return true;
     }
@@ -142,6 +169,28 @@ final class InMemoryCache implements CacheInterface
         }
 
         return ($this->now)() + $ttl;
+    }
+
+    /**
+     * Drop every lapsed entry once the store is large enough for the scan
+     * to be worth it, then defer the next one. This is what bounds a
+     * write-only stream: without it, lazy expiry never revisits a key
+     * nobody reads and the array grows for the life of the process.
+     */
+    private function sweepIfDue(): void
+    {
+        if (count($this->values) < $this->sweepAt) {
+            return;
+        }
+
+        $now = ($this->now)();
+        foreach ($this->expires as $key => $expires) {
+            if ($expires !== null && $expires <= $now) {
+                unset($this->values[$key], $this->expires[$key]);
+            }
+        }
+
+        $this->sweepAt = max(self::SWEEP_THRESHOLD, 2 * count($this->values));
     }
 
     /** Drop the key if its lifetime has passed; a no-op for immortal keys. */

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MeRezaRezaei\Teleframe\Tests\Handler;
 
 use MeRezaRezaei\Teleframe\Handler\HandlerRegistry;
+use MeRezaRezaei\Teleframe\Handler\InMemoryCache;
 use MeRezaRezaei\Teleframe\Handler\Pipeline;
 use MeRezaRezaei\Teleframe\Handler\TelegramContext;
 use MeRezaRezaei\Teleframe\Handler\Update;
@@ -414,6 +415,61 @@ final class DispatcherTest extends TestCase
         $this->dispatcher->dispatch(Update::fromBus(['_' => 'updateNewMessage'], 1));
 
         self::assertFalse($dead);
+    }
+
+    /**
+     * THE BOUND ON THE BUS PATH, measured rather than assumed. `.brain/
+     * verbatim-goals.md:3745` recorded "the dispatcher's FORWARD_CAP is still
+     * not reached on the bus path" — that was true while the guard keyed every
+     * standalone update on a constant, so the registry never grew past one key
+     * per account/constructor. Goal I made the key a per-payload identity, so
+     * every distinct update now registers and the FIFO cap really is the bound.
+     * This test pins both halves: the map stops at the cap, and the evicted
+     * (oldest) identity is forwarded again while the newest still collapses.
+     */
+    public function test_the_forward_registry_is_bounded_on_the_bus_path_and_evicts_the_oldest(): void
+    {
+        $ran = 0;
+        $this->registry->onMessage(function (Update $u) use (&$ran): void {
+            $ran++;
+        });
+
+        // A controllable clock, shared by both stores: the deduplicator's
+        // 60-second window must not be what decides the eviction half of
+        // this test, so it is advanced past the window before the re-send.
+        $now = 1_000_000;
+        $clock = function () use (&$now): int {
+            return $now;
+        };
+        $cache = new InMemoryCache($clock);
+
+        // TTL 0 disables ReplayDedup's window so every distinct payload
+        // reaches the forward guard under test.
+        $dispatcher = new UpdateDispatcher($this->registry, $this->pipeline, $this->container, $this->sends, dedupTtl: 0, dedupCache: $cache);
+
+        $cap = (new \ReflectionClassConstant(UpdateDispatcher::class, 'FORWARD_CAP'))->getValue();
+        self::assertIsInt($cap);
+
+        for ($i = 0; $i < $cap + 1; $i++) {
+            $dispatcher->dispatch(Update::fromBus(['_' => 'updateNewMessage', 'message' => $i], 7, 1000 + $i));
+        }
+
+        self::assertSame($cap + 1, $ran, 'every distinct bus update must reach the handler');
+
+        $forwarded = (new \ReflectionProperty(UpdateDispatcher::class, 'forwarded'))->getValue($dispatcher);
+        self::assertCount($cap, $forwarded, 'the FIFO cap must bound the registry on the bus path');
+
+        // Close the deduplicator's window so the re-sends below are decided
+        // by the forward registry, which is the bound this test is about.
+        $now += 120;
+
+        // The oldest identity was evicted, so a re-delivery of it runs again.
+        $dispatcher->dispatch(Update::fromBus(['_' => 'updateNewMessage', 'message' => 0], 7, 1000));
+        self::assertSame($cap + 2, $ran, 'the evicted oldest identity must no longer be suppressed');
+
+        // The newest identity survived, so the same frame still collapses.
+        $dispatcher->dispatch(Update::fromBus(['_' => 'updateNewMessage', 'message' => $cap], 7, 1000 + $cap));
+        self::assertSame($cap + 2, $ran, 'the newest identity must still be suppressed');
     }
 }
 

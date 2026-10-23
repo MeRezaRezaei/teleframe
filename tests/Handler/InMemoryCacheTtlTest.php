@@ -12,6 +12,7 @@ use MeRezaRezaei\Teleframe\Handler\Update;
 use MeRezaRezaei\Teleframe\Handler\UpdateDispatcher;
 use MeRezaRezaei\Teleframe\Tests\Support\ArrayContainer;
 use PHPUnit\Framework\TestCase;
+use ReflectionProperty;
 
 /**
  * The replay-dedup window is only time-bounded if the store behind it
@@ -250,5 +251,74 @@ final class InMemoryCacheTtlTest extends TestCase
 
         self::assertSame(2, $ran, 'the cross-run window must reopen once the TTL elapses');
         self::assertSame(0, $second->seenReplays());
+    }
+
+    // --- the bound the docblock promises: a write-only stream is swept ------
+
+    /**
+     * `ReplayDedup` writes one key per DISTINCT transport payload and never
+     * reads it again (only a repeat of the same payload is looked up). Lazy
+     * expiry therefore removes nothing from that stream, and a daemon's
+     * store would grow for its whole life. The sweep is what makes the
+     * docblock's "does not grow without bound" true.
+     */
+    public function test_a_write_only_stream_of_lapsed_keys_is_physically_swept(): void
+    {
+        for ($i = 0; $i < 300; $i++) {
+            $this->cache->set('old-'.$i, 'v', 10);
+        }
+
+        $this->advance(20); // every one of the first 300 has lapsed
+
+        self::assertArrayHasKey('old-0', $this->storedValues(), 'precondition: lazy expiry really does leave it in place');
+
+        for ($i = 0; $i < 220; $i++) {
+            $this->cache->set('new-'.$i, 'v', 10);
+        }
+
+        $stored = $this->storedValues();
+        self::assertArrayNotHasKey('old-0', $stored, 'a lapsed key nobody read must be swept, not merely reported missing');
+        self::assertLessThan(520, count($stored), 'the store must track LIVE keys, not every key ever written');
+        self::assertTrue($this->cache->has('new-219'), 'live entries must survive the sweep');
+    }
+
+    /**
+     * The sweep is not a revocation pass: an entry with no TTL is immortal
+     * per PSR-16, and a live TTL'd entry must keep its value. A sweeper that
+     * evicted by age or by insertion order would silently reopen the replay
+     * window (or worse, drop an echo registry row).
+     */
+    public function test_the_sweep_never_drops_an_immortal_or_still_live_entry(): void
+    {
+        for ($i = 0; $i < 255; $i++) {
+            $this->cache->set('immortal-'.$i, 'v');
+        }
+        $this->cache->set('short', 'v', 10);
+
+        $this->advance(20); // only `short` has lapsed
+
+        for ($i = 0; $i < 300; $i++) {
+            $this->cache->set('immortal-b-'.$i, 'v');
+        }
+
+        self::assertSame('v', $this->cache->get('immortal-0'), 'a null-TTL entry must never be swept');
+        self::assertSame('v', $this->cache->get('immortal-b-299'));
+        self::assertArrayNotHasKey('short', $this->storedValues(), 'the lapsed entry is the one the sweep may remove');
+
+        $this->cache->set('live', 'v', 60);
+        $this->advance(5);
+        self::assertSame('v', $this->cache->get('live'), 'a live TTL entry must survive any sweep in its window');
+    }
+
+    /** @return array<string, mixed> the PHYSICAL store, lapsed entries included */
+    private function storedValues(): array
+    {
+        $property = new ReflectionProperty(InMemoryCache::class, 'values');
+        $property->setAccessible(true);
+
+        /** @var array<string, mixed> $values */
+        $values = $property->getValue($this->cache);
+
+        return $values;
     }
 }
