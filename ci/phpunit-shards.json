@@ -40,6 +40,7 @@
             "paths": [
                 "tests/Ingest/EveryClassifiedEndpointIngestsTest.php",
                 "tests/Schema/AccountScopeFailOpenProofTest.php",
+                "tests/Schema/FactoryGeneratorKillsTest.php",
                 "tests/Schema/Mirror/MirrorColumnTypeFocusedTest.php",
                 "tests/Schema/Mirror/MirrorRelationPlanKillsTest.php",
                 "tests/Schema/Mirror/TlAnchorModelFocusedTest.php",
