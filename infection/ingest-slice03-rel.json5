@@ -1,0 +1,68 @@
+{
+    "$schema": "vendor/infection/infection/resources/schema.json",
+
+    // PORTABILITY PROOF (parent lane, 2026-10-22): this is a COPY of
+    // infection/ingest-slice03.json5 with ONLY the path form changed --
+    // absolute -> relative. Everything else (source set, excludes, timeout,
+    // timeoutsAsEscaped, mutators, logs) is byte-identical in meaning.
+    //
+    // Resolution roots (measured by lane ingest-mutation-ci-wiring):
+    //   * source.directories (relative) -> joined to the CONFIG FILE's directory
+    //     (infection/), so "../../src/Teleframe/Ingest" -> <repo>/src/Teleframe/Ingest
+    //   * phpUnit.configDir   (relative) -> joined to the CONFIG FILE's directory
+    //     so "ingest-slice03-rel" -> <repo>/infection/ingest-slice03-rel
+    //   * phpunit.xml bootstrap/<file> (relative) -> joined to phpUnit.configDir
+    //     so "../../vendor/autoload.php" -> <repo>/vendor/autoload.php
+    //
+    // If the REL run reproduces the ABS run's summary exactly
+    // (Total 297, Killed 104, Escaped 119, TimedOut 74, Skipped 0, MSI 35%)
+    // then relative paths are proven equivalent and the 29 hardcoded
+    // absolute-root files become portable without a generator.
+    "source": {
+        "directories": [
+            "../../src/Teleframe/Ingest"
+        ],
+
+        "excludes": [
+            "AccountRouteSeeder.php",
+            "ChunkFetcher.php",
+            "EntityAggregator.php",
+            "IdentityLock.php",
+            "MediaFlags.php",
+            "MirrorChunkSync.php",
+            "MirrorResultIngester.php",
+            "MirrorResultPolicy.php",
+            "MtprotoChunkFetcher.php",
+            "PayloadWalker.php",
+            "PtsWatermark.php",
+            "RouteIdempotency.php",
+            "RoutingSettingsObserver.php",
+            "SafeDelete.php",
+            "TtlJanitor.php",
+            "Events/MessagesDeleted.php",
+            "Events/RoutingSettingsChanged.php",
+            "Queries/DialogQuery.php",
+            "Queries/MessageQuery.php",
+            "Queries/UserQuery.php"
+        ]
+    },
+
+    "timeout": 120,
+
+    "timeoutsAsEscaped": true,
+
+    "logs": {
+        "text": "ingest-slice03-rel-infection.log",
+        "summary": "ingest-slice03-rel-infection-summary.json",
+        "json": "ingest-slice03-rel-infection.json",
+        "perMutator": "ingest-slice03-rel-infection-per-mutator.md"
+    },
+
+    "phpUnit": {
+        "configDir": "ingest-slice03-rel"
+    },
+
+    "mutators": {
+        "@default": true
+    }
+}

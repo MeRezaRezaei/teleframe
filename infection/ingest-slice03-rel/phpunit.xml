@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    PORTABILITY PROOF copy of infection/ingest-slice03/phpunit.xml (parent lane,
+    2026-10-22): identical test set, relative paths only.
+
+    Relative paths in a phpunit.xml are joined to phpUnit.configDir by
+    Infection's PathReplacer
+    (vendor/infection/infection/src/TestFramework/PhpUnit/Config/Path/PathReplacer.php:60-66),
+    i.e. to <repo>/infection/ingest-slice03-rel. Hence "../../vendor/autoload.php"
+    -> <repo>/vendor/autoload.php and "../../tests/Ingest/..." -> <repo>/tests/Ingest/...
+
+    Run standalone the same resolution applies (PHPUnit resolves config-relative
+    paths against the config file's own directory), so this file works both
+    under Infection and under a plain `vendor/bin/phpunit -c` invocation.
+-->
+<phpunit bootstrap="../../vendor/autoload.php" colors="false"
+         failOnWarning="true" failOnNotice="true" failOnDeprecation="true">
+    <testsuites>
+        <testsuite name="IngestSlice03Rel">
+            <file>../../tests/Ingest/Queries/MessageSearchNfcNormalisationTest.php</file>
+            <file>../../tests/Ingest/UpdateIngestorDispatchTest.php</file>
+            <file>../../tests/Ingest/UpdateIngestorTest.php</file>
+            <file>../../tests/Ingest/MirrorIngesterFactoryRoutingCacheTest.php</file>
+            <file>../../tests/Ingest/InjectableClockTest.php</file>
+        </testsuite>
+    </testsuites>
+</phpunit>
