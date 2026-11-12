@@ -13,10 +13,12 @@ use MeRezaRezaei\Teleframe\Mirror\Models\TfMessageService;
 use MeRezaRezaei\Teleframe\Mirror\Models\TfUpdate;
 use MeRezaRezaei\Teleframe\Schema\Eloquent\PeerShapeTool;
 use MeRezaRezaei\Teleframe\Schema\Eloquent\TfMirrorModel;
+use MeRezaRezaei\Teleframe\Schema\Generator\Model\TlScheme;
 use MeRezaRezaei\Teleframe\Schema\Generator\TlParser;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorCatalog;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorFactDecomposer;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorFactWriter;
+use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorNestedSourceWalker;
 use MeRezaRezaei\Teleframe\Schema\Mirror\MirrorTableResolver;
 use MeRezaRezaei\Teleframe\Schema\SchemaArtifacts;
 use Psr\Log\LoggerInterface;
@@ -352,6 +354,24 @@ final class UpdateIngestor
      * process. See decomposer() for the build.
      */
     private static ?MirrorFactDecomposer $decomposer = null;
+
+    /**
+     * The loaded mirror catalog, shared by the decomposer and the nested-source
+     * walker so the layer-227 scheme is parsed ONCE per process.
+     */
+    private static ?MirrorCatalog $catalog = null;
+
+    /**
+     * The nested-source walker, memoised per process for the same reason.
+     *
+     * It is the SHIPPED walker against the SHIPPED catalog — the same one the
+     * bus path and `MirrorResultIngester` use — so a table is reached here
+     * exactly when the catalog declares a `sources` edge for it.
+     */
+    private static ?MirrorNestedSourceWalker $walker = null;
+
+    /** The parsed layer-227 scheme, shared by the catalog and both walks. */
+    private static ?TlScheme $scheme = null;
 
     /**
      * The frame identity in scope for the ingest happening right now, or null.
@@ -865,7 +885,29 @@ final class UpdateIngestor
             $this->searchIndex()->index($accountId, $id, (string) ($payload['message'] ?? ''), $peerType, $peerId);
         }
 
-        $this->writeChildrenFromCatalog($table, $accountId, $payload, $fill);
+        $written = $this->writeChildrenFromCatalog($table, $accountId, $payload, $fill);
+
+        // THE SHARED NODES THE CHILD WALK DELIBERATELY SKIPS.
+        //
+        // `decomposeChildren()` writes only children whose `parentTf` is THIS
+        // table, and that rule is correct: a `tf_message_medias` row is not
+        // owned by `tf_messages` — it has its own key, its own `sources` edge
+        // (`message.media`), and its own 1:1 identity derived from the
+        // enclosing message. But "not a child" was read as "somebody else
+        // writes it", and on this path nobody does. MEASURED before this fix,
+        // with a real `messageMediaDocument` through `ingest()`: `tf_message_
+        // medias = 0`, `tf_documents = 0`, `tf_photos = 0`. The live bus takes
+        // the mirror route and writes them; the direct path — which is what
+        // `Teleclient::ingest()`, `Teleframe::ingest()`, the public ingest API
+        // and the history/backfill pages all use — stored the message and
+        // dropped every photo, video, voice note, sticker and file behind it.
+        //
+        // The walker is the SHIPPED one, against the shipped catalog, so the
+        // edge set is not duplicated here: a table is reached when the catalog
+        // declares its `sources` entry, exactly as on the bus path. Facts the
+        // child walk already wrote are skipped, so the two walks cannot both
+        // own one row.
+        $this->writeNestedSourceFacts($payload, $accountId, $table, $written);
 
         // The re-read carries the peer too. `where('id',$id)` matched a row in
         // ANY dialog once ids are peer-scoped, so it could return a different
@@ -919,32 +961,130 @@ final class UpdateIngestor
      *
      * @param  array<string, mixed>  $payload  the wire message object
      * @param  array<string, mixed>  $parentRow  the row just written to $table
+     * @return list<string> the tables this walk actually placed, so the nested
+     *                      walk that runs next cannot write a second copy
      */
     private function writeChildrenFromCatalog(
         string $table,
         int $accountId,
         array $payload,
         array $parentRow,
-    ): void {
+    ): array {
         $decomposed = $this->decomposer()->decomposeChildren($table, $accountId, $parentRow, $payload);
         foreach ($decomposed['clues'] as $clue) {
             $this->clue($clue);
         }
 
         $rows = [];
+        $writtenTables = [];
         foreach ($decomposed['rows'] as $row) {
             if ($row['table'] === $table) {
                 continue; // the parent — written above, by this class
             }
 
             $rows[] = $row;
+            $writtenTables[] = $row['table'];
+        }
+
+        if ($rows === []) {
+            return [];
+        }
+
+        $this->writeRows($rows);
+
+        return array_values(array_unique($writtenTables));
+    }
+
+    /**
+     * Write the SHARED catalog nodes a message carries — `media`, and the
+     * `photo` / `document` / `web_page` behind it — which the child walk
+     * deliberately skips because they are not children of the message.
+     *
+     * ## THE DEFECT THIS CLOSES, MEASURED
+     *
+     * `decomposeChildren()` writes a row only when the catalog says
+     * `parentTf === $table`. `tf_message_medias` ships `parentTf = ''` (a
+     * shared node: its identity is the ENCLOSING message's coordinate, and it
+     * is also reachable from other carriers), so it was skipped — and NOTHING
+     * ELSE ON THIS PATH WROTE IT. The live bus is unaffected (it takes the
+     * mirror route, which runs the walker over the whole update); the direct
+     * path — `Teleclient::ingest()`, `Teleframe::ingest()`, the public ingest
+     * API and every history/backfill page — stored the message and dropped
+     * its media. MEASURED with a real `messageMediaDocument` ingested through
+     * `UpdateIngestor::ingest()`: `tf_message_medias = 0`, `tf_documents = 0`,
+     * `tf_photos = 0`. For the operator's "full history into MySQL" this is
+     * every photo, video, voice note, sticker, file and web preview silently
+     * missing from the mirror.
+     *
+     * ## WHY THE WALKER, AND WHY NOT A HAND-WRITTEN MEDIA BRANCH
+     *
+     * The edge set already exists in `mirror-catalog.json` (`sources` +
+     * `keyFrom` + `sources.context`) and is validated against the TL scheme at
+     * catalog-load time. A second, hand-written list here would be exactly the
+     * drift the child walk was rewritten to remove, and would miss the next
+     * carrier the catalog gains. This runs the same `MirrorNestedSourceWalker`
+     * + `MirrorFactDecomposer` + `MirrorFactWriter` triple the bus path runs,
+     * so the two paths cannot store a different child set for the same wire
+     * object without the catalog itself saying so.
+     *
+     * The facts are written PARENT-FIRST in walker order (media before the
+     * document it carries), and the writer upserts on each table's real
+     * primary key, so a re-ingest of the same update is idempotent rather than
+     * a duplicate row.
+     *
+     * @param  array<string, mixed>  $payload  the wire message object
+     * @param  list<string>  $alreadyWritten  tables the child walk placed
+     */
+    private function writeNestedSourceFacts(
+        array $payload,
+        int $accountId,
+        string $parentTable,
+        array $alreadyWritten,
+    ): void {
+        $walker = $this->nestedWalker();
+        if ($walker === null) {
+            return;
+        }
+
+        $rows = [];
+        foreach ($walker->collect($payload) as $fact) {
+            if ($fact['table'] === $parentTable || in_array($fact['table'], $alreadyWritten, true)) {
+                continue; // written by this class's own parent/child walk
+            }
+
+            $decomposed = $this->decomposer()->decompose($fact['table'], $accountId, $fact['payload']);
+            foreach ($decomposed['clues'] as $clue) {
+                $this->clue($clue);
+            }
+
+            foreach ($decomposed['rows'] as $row) {
+                $rows[] = $row;
+            }
         }
 
         if ($rows === []) {
             return;
         }
 
+        $this->writeRows($rows);
+    }
+
+    /**
+     * Place decomposed rows and report EVERY clue bucket the writer returns.
+     *
+     * The value bucket is the one this seam dropped once: a child row whose
+     * value does not fit its column (MySQL 1265/1364/1366/1406, Postgres
+     * 22001) was computed, carried back across the public
+     * `Teleframe::ingest()` seam, and thrown away — the same anonymity as no
+     * ledger at all. All four buckets are reported for every walk, so the new
+     * shared-node walk cannot reintroduce that silence.
+     *
+     * @param  list<array{table: string, row: array<string, int|string|null>}>  $rows
+     */
+    private function writeRows(array $rows): void
+    {
         $written = (new MirrorFactWriter)->write(DB::connection(), $rows);
+
         foreach ($written['fkClues'] as $clue) {
             $this->clue($clue);
         }
@@ -953,17 +1093,10 @@ final class UpdateIngestor
             $this->clue($clue);
         }
 
-        // THE FOURTH BUCKET, and the one this method dropped: the two loops
-        // above ended the forwarding chain, so a value fault on a CHILD row —
-        // "the value does not fit the column the DDL gives it" (MySQL
-        // 1265/1364/1366/1406, Postgres 22001) — was computed by the writer,
-        // carried back across the public `Teleframe::ingest()` seam, and then
-        // thrown away with nobody left to report it. On the public path that is
-        // the same anonymity as no ledger at all: the row is simply absent from
-        // the mirror and no log line says why. Its own loop, its own
-        // `clue()` call, and nothing folded into the FK list — a value fault is
-        // a column-shape fault, and filing it under the relationship axis sends
-        // the reader to the wrong graph.
+        // A value fault is a COLUMN-SHAPE fault, not a relationship fault, so
+        // it keeps its own bucket rather than being folded into the FK list —
+        // filing it under the relationship axis sends the reader to the wrong
+        // graph.
         foreach ($written['valueClues'] as $clue) {
             $this->clue($clue);
         }
@@ -991,10 +1124,37 @@ final class UpdateIngestor
             return self::$decomposer;
         }
 
-        $scheme = TlParser::parseFile(self::schemePath());
-        $catalog = MirrorCatalog::load(SchemaArtifacts::path('mirror-catalog.json'), $scheme);
+        $catalog = $this->catalog();
 
-        return self::$decomposer = new MirrorFactDecomposer(new MirrorTableResolver($catalog, $scheme), $catalog);
+        return self::$decomposer = new MirrorFactDecomposer(new MirrorTableResolver($catalog, self::scheme()), $catalog);
+    }
+
+    /**
+     * The shipped nested-source walker, built against the same catalog the
+     * decomposer uses so the two can never walk different edge sets.
+     *
+     * See writeNestedSourceFacts() for what it is for: the shared nodes
+     * (`tf_message_medias` and everything under it) that the child walk skips
+     * by design and that nothing else on the direct ingest path wrote.
+     */
+    private function nestedWalker(): MirrorNestedSourceWalker
+    {
+        return self::$walker ??= new MirrorNestedSourceWalker($this->catalog());
+    }
+
+    /** The loaded catalog — one scheme parse per process, shared by both walks. */
+    private function catalog(): MirrorCatalog
+    {
+        return self::$catalog ??= MirrorCatalog::load(
+            SchemaArtifacts::path('mirror-catalog.json'),
+            self::scheme(),
+        );
+    }
+
+    /** The parsed layer-227 scheme, memoised alongside the catalog. */
+    private static function scheme(): TlScheme
+    {
+        return self::$scheme ??= TlParser::parseFile(self::schemePath());
     }
 
     /**
