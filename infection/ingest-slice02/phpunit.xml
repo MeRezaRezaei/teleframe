@@ -22,17 +22,23 @@
     `tests/Ingest/MirrorIngesterSeamTest.php` both exceed 30 s ALONE and are in their own
     single-file slices (9 and 10) because of it, not because they were forgotten.
 -->
-<phpunit bootstrap="/home/codeh/Documents/projects/teleframe/vendor/autoload.php" colors="false"
-         failOnWarning="true" failOnNotice="true" failOnDeprecation="true">
+<phpunit bootstrap="../../vendor/autoload.php" colors="false" failOnWarning="true" failOnNotice="true" failOnDeprecation="true">
     <testsuites>
         <testsuite name="IngestSlice02">
-            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/IngestDatabaseIsolationTest.php</file>
-            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/Queries/MessageSearchQueryTest.php</file>
-            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/UpdateIngestorWritesEveryEnvelopeMemberTest.php</file>
-            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/EveryClassifiedEndpointIngestsTest.php</file>
-            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/Queries/MessageQueryTest.php</file>
-            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MessagePeerHalfIsDerivedFromTheWireTest.php</file>
-            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/TeleclientTest.php</file>
+            <file>../../tests/Ingest/IngestDatabaseIsolationTest.php</file>
+            <file>../../tests/Ingest/Queries/MessageSearchQueryTest.php</file>
+            <file>../../tests/Ingest/UpdateIngestorWritesEveryEnvelopeMemberTest.php</file>
+            <file>../../tests/Ingest/EveryClassifiedEndpointIngestsTest.php</file>
+            <file>../../tests/Ingest/Queries/MessageQueryTest.php</file>
+            <file>../../tests/Ingest/MessagePeerHalfIsDerivedFromTheWireTest.php</file>
+            <file>../../tests/Ingest/TeleframeTest.php</file>
         </testsuite>
     </testsuites>
-</phpunit>
+<source>
+        
+    
+    
+    
+    <include><directory>../../src/Teleframe/Ingest</directory>
+        </include>
+    </source></phpunit>

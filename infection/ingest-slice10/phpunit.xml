@@ -12,11 +12,17 @@
 
     THIS SLICE: 1 file(s), 99s measured for this file ALONE. It cannot meet the 60s target and no grouping can change that — it is recorded as an accepted over-budget slice rather than hidden.
 -->
-<phpunit bootstrap="/home/codeh/Documents/projects/teleframe/vendor/autoload.php" colors="false"
-         failOnWarning="true" failOnNotice="true" failOnDeprecation="true">
+<phpunit bootstrap="../../vendor/autoload.php" colors="false" failOnWarning="true" failOnNotice="true" failOnDeprecation="true">
     <testsuites>
         <testsuite name="IngestSlice10">
-            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorIngesterSeamTest.php</file>
+            <file>../../tests/Ingest/MirrorIngesterSeamTest.php</file>
         </testsuite>
     </testsuites>
-</phpunit>
+<source>
+        
+    
+    
+    
+    <include><directory>../../src/Teleframe/Ingest</directory>
+        </include>
+    </source></phpunit>

@@ -13,22 +13,28 @@
 
     12 files, listed explicitly. Kept as its own slice so the omission stays visible.
 -->
-<phpunit bootstrap="/home/codeh/Documents/projects/teleframe/vendor/autoload.php" colors="false"
-         failOnWarning="true" failOnNotice="true" failOnDeprecation="true">
+<phpunit bootstrap="../../vendor/autoload.php" colors="false" failOnWarning="true" failOnNotice="true" failOnDeprecation="true">
     <testsuites>
         <testsuite name="IngestSlice11">
-            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/EveryCataloguedTableIsReachableTest.php</file>
-            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/EveryEndpointHasAFixtureTest.php</file>
-            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/IngestFkEnforcementIsOnTest.php</file>
-            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MessageMediaReachesTheWriterTest.php</file>
-            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorDerivedKeyPlacesRowTest.php</file>
-            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorFactWriterUnplaceableKeyDegradesTest.php</file>
-            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorFactWriterValueNotStorableDegradesTest.php</file>
-            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorNestedSourcePlacesRowTest.php</file>
-            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorRedeliveryTest.php</file>
-            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/NestedEdgePlacesRealValuesTest.php</file>
-            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/PeerChildCarriesAuthorPeerTest.php</file>
-            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/RichMessageChildPlacesRowTest.php</file>
+            <file>../../tests/Ingest/EveryCataloguedTableIsReachableTest.php</file>
+            <file>../../tests/Ingest/EveryEndpointHasAFixtureTest.php</file>
+            <file>../../tests/Ingest/IngestFkEnforcementIsOnTest.php</file>
+            <file>../../tests/Ingest/MessageMediaReachesTheWriterTest.php</file>
+            <file>../../tests/Ingest/MirrorDerivedKeyPlacesRowTest.php</file>
+            <file>../../tests/Ingest/MirrorFactWriterUnplaceableKeyDegradesTest.php</file>
+            <file>../../tests/Ingest/MirrorFactWriterValueNotStorableDegradesTest.php</file>
+            <file>../../tests/Ingest/MirrorNestedSourcePlacesRowTest.php</file>
+            <file>../../tests/Ingest/MirrorRedeliveryTest.php</file>
+            <file>../../tests/Ingest/NestedEdgePlacesRealValuesTest.php</file>
+            <file>../../tests/Ingest/PeerChildCarriesAuthorPeerTest.php</file>
+            <file>../../tests/Ingest/RichMessageChildPlacesRowTest.php</file>
         </testsuite>
     </testsuites>
-</phpunit>
+<source>
+        
+    
+    
+    
+    <include><directory>../../src/Teleframe/Ingest</directory>
+        </include>
+    </source></phpunit>

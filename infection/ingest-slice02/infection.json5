@@ -1,0 +1,85 @@
+{
+    "$schema": "vendor/infection/infection/resources/schema.json",
+
+    // Slice 02 of src/Teleframe/Ingest.
+    //
+    // DERIVED BY bin/generate-ingest-slice-configs.php on 2026-10-22 from a
+    // clover coverage run of THIS slice's own suite. Owned set = the files
+    // whose covered statements are > 0 in that run:
+    //
+        // Queries/MessageQuery.php                       100.00%  (16/16 statements)
+        // UpdateIngestor.php                              87.27%  (281/322 statements)
+    // Excludes are paths RELATIVE to the source directory (Symfony Finder
+    // semantics); an absolute pattern does NOT filter a relative pathname.
+    // A DIRECTORY name in excludes removes that whole subtree; a partial
+    // subtree has its unowned members excluded by relative file path.
+    //
+    // PATHS ARE RELATIVE AND PORTABLE. This config file lives INSIDE the
+    // scope directory, next to its phpunit.xml, and declares
+    // phpUnit.configDir="." — so Infection's mutation source set (resolved
+    // against the CONFIG FILE's directory) and PHPUnit's coverage
+    // include-path (resolved against the phpUnit configDir) share ONE
+    // base directory, and exactly TWO hops reach the repo root:
+    //
+    //     infection/ingest-slice02/  +  ../../src/Teleframe/Ingest
+    //       =  <repo>/src/Teleframe/Ingest
+    //
+    // MEASURED, not assumed: see .brain/subagents/ingest-slice-ownership.md.
+    // A config placed at infection/<scope>.json5 CANNOT work — the two
+    // bases then differ by one level and no single relative path satisfies
+    // both (measured failures are quoted in the generator's header).
+    "source": {
+        "directories": [
+            "../../src/Teleframe/Ingest"
+        ],
+
+        "excludes": [
+            "AccountRouteSeeder.php",
+            "ChunkFetcher.php",
+            "EntityAggregator.php",
+            "Events",
+            "IdentityLock.php",
+            "MediaFlags.php",
+            "MessageSearchIndexer.php",
+            "MirrorChunkSync.php",
+            "MirrorResultIngester.php",
+            "MirrorResultPolicy.php",
+            "MirrorUpdateIngester.php",
+            "MtprotoChunkFetcher.php",
+            "PayloadWalker.php",
+            "PtsWatermark.php",
+            "Queries/DialogQuery.php",
+            "Queries/MessageSearchQuery.php",
+            "Queries/UserQuery.php",
+            "RouteIdempotency.php",
+            "RoutingEventGateway.php",
+            "RoutingSettingsObserver.php",
+            "SafeDelete.php",
+            "SelfOriginatedClassifier.php",
+            "TtlJanitor.php",
+            "UpdateRouter.php",
+            "UpdateRoutingCache.php"
+        ]
+    },
+
+    "timeout": 120,
+
+    // Without this a timed-out mutant is not counted as escaped and is
+    // INVISIBLE in the summary — the exact shape of a hollow run.
+    "timeoutsAsEscaped": true,
+
+    "logs": {
+        "text": "../ingest-slice02-infection.log",
+        "summary": "../ingest-slice02-infection-summary.json",
+        "json": "../ingest-slice02-infection.json",
+        "perMutator": "../ingest-slice02-infection-per-mutator.md"
+    },
+
+    "phpUnit": {
+        "configDir": "."
+    },
+
+    "mutators": {
+        "@default": true
+    }
+}

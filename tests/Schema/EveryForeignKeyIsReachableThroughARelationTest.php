@@ -361,7 +361,10 @@ final class EveryForeignKeyIsReachableThroughARelationTest extends TestCase
             .'defect, not one of the recorded ones. Unreachable keys now: '.count($unreachable),
         );
 
-        fwrite(STDERR, sprintf(
+        // STDOUT, never STDERR — see bin/infection-preflight.php.
+
+
+        fwrite(STDOUT, sprintf(
             "\nREACHABLE %d of %d foreign-key constraints (%d legs).\n"
             .'DELIBERATELY OPEN: %d key(s) across %d parent(s) — D-028 credential vault plus parents '
             ."with no TL provenance.\nUnexpected unreachable: %d.\n",

@@ -12,11 +12,17 @@
 
     THIS SLICE: 1 file(s), 30s measured, one file.
 -->
-<phpunit bootstrap="/home/codeh/Documents/projects/teleframe/vendor/autoload.php" colors="false"
-         failOnWarning="true" failOnNotice="true" failOnDeprecation="true">
+<phpunit bootstrap="../../vendor/autoload.php" colors="false" failOnWarning="true" failOnNotice="true" failOnDeprecation="true">
     <testsuites>
         <testsuite name="IngestSlice09">
-            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/LiveUpdatesLandWithoutFkLossTest.php</file>
+            <file>../../tests/Ingest/LiveUpdatesLandWithoutFkLossTest.php</file>
         </testsuite>
     </testsuites>
-</phpunit>
+<source>
+        
+    
+    
+    
+    <include><directory>../../src/Teleframe/Ingest</directory>
+        </include>
+    </source></phpunit>

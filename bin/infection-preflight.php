@@ -197,25 +197,114 @@ if ($concurrent > $maxConcurrent) {
     );
 }
 
+// ── STDERR writes in a scope's own tests: A RUN THAT MEASURES NOTHING ────────
+//
+// Infection's initial test run stops the child process on the FIRST byte it
+// receives on STDERR:
+//
+//     InitialTestsRunner::run():
+//         if ($type === Process::ERR) { $process->stop(); }
+//
+// `Process::stop()` sends SIGTERM, so the run surfaces as
+//
+//     PHPUnit reported an exit code of 143
+//
+// and NOT ONE MUTANT IS EVER MEASURED — the same shape as an empty scope, but it
+// arrives as a measurement error instead of a score of zero. MEASURED 2026-10-22
+// on ingestion slice 04: a single `fwrite(STDERR, ...)` benchmark diagnostic
+// killed the initial run twice, at 5 and at 14 tests into a 25-test suite. The
+// same test passes when run directly, because nothing is watching stderr.
+//
+// Printing a measurement from a test is legitimate. Printing it to STDERR is not:
+// it makes the scope mutation-unrunnable. STDOUT is safe (PHPUnit writes its own
+// progress there and Infection does not stop on it).
+function tf_infection_stderr_writers(string $phpunitXml): array
+{
+    $findings = [];
+    $xml = @simplexml_load_file($phpunitXml);
+
+    if ($xml === false) {
+        return $findings;
+    }
+
+    $nodes = $xml->xpath('//testsuite/file');
+
+    if ($nodes === false) {
+        return $findings;
+    }
+
+    $base = dirname($phpunitXml);
+    $needles = ['fwrite(STDERR', 'fwrite(\STDERR', 'fputs(STDERR', 'fputs(\STDERR', 'php://stderr'];
+
+    foreach ($nodes as $node) {
+        $listed = trim((string) $node);
+        if ($listed === '') {
+            continue;
+        }
+
+        // PHPUnit resolves a relative <file> against phpUnit.configDir, which for
+        // these scopes is the dir holding the phpunit.xml.
+        $path = $listed[0] === '/' ? $listed : $base.'/'.$listed;
+        $real = realpath($path);
+
+        if ($real === false || ! is_file($real)) {
+            $findings[] = "{$listed} (listed in {$phpunitXml}) does not exist";
+
+            continue;
+        }
+
+        $body = @file_get_contents($real);
+
+        if (! is_string($body)) {
+            continue;
+        }
+
+        foreach ($needles as $needle) {
+            if (strpos($body, $needle) !== false) {
+                $findings[] = "{$real} writes to STDERR ({$needle}) — Infection kills the initial run on it";
+
+                break;
+            }
+        }
+    }
+
+    return $findings;
+}
+
 // ── multi-scope support ─────────────────────────────────────────────────────
+$scope = $argv[1] ?? (getenv('TELEFRAME_INFECTION_SCOPE') ?: '');
+
 // An optional scope argument names the per-scope config the run will use. The
 // preflight stays machine-level, but naming the scope lets it refuse a run
 // whose scope has no config/phpunit file instead of failing mid-measurement.
-$scope = $argv[1] ?? (getenv('TELEFRAME_INFECTION_SCOPE') ?: '');
-if ($scope !== '' && $scope !== 'all') {
-    $root = dirname(__DIR__);
-    foreach (["{$root}/infection/{$scope}.json5", "{$root}/infection/{$scope}/phpunit.xml"] as $required) {
-        if (! is_file($required)) {
-            $problems[] = "scope \"{$scope}\" is missing {$required}";
-        }
+//
+// TWO SUPPORTED LAYOUTS, and the nested one is not cosmetic: a portable scope
+// keeps its config INSIDE the scope directory (infection/ingest-sliceNN/
+// infection.json5 + phpunit.xml) so Infection's source base and PHPUnit's
+// coverage include-path share one directory. Accepting only the flat layout
+// would refuse every portable scope while the config it was looking for sat one
+// level away (MEASURED 2026-10-22).
+$root = dirname(__DIR__);
+$scopes = $scope === 'all' ? ['entity', 'bus', 'schema', 'ingest'] : [$scope];
+
+foreach ($scopes as $s) {
+    if ($s === '') {
+        continue;
     }
-} elseif ($scope === 'all') {
-    $root = dirname(__DIR__);
-    foreach (['entity', 'bus', 'schema', 'ingest'] as $s) {
-        foreach (["{$root}/infection/{$s}.json5", "{$root}/infection/{$s}/phpunit.xml"] as $required) {
-            if (! is_file($required)) {
-                $problems[] = "scope \"{$s}\" is missing {$required}";
-            }
+
+    $flatConfig = "{$root}/infection/{$s}.json5";
+    $nestedConfig = "{$root}/infection/{$s}/infection.json5";
+    $phpunitXml = "{$root}/infection/{$s}/phpunit.xml";
+
+    if (! is_file($flatConfig) && ! is_file($nestedConfig)) {
+        $problems[] = "scope \"{$s}\" has neither {$flatConfig} nor {$nestedConfig}";
+    }
+
+    if (! is_file($phpunitXml)) {
+        $problems[] = "scope \"{$s}\" is missing {$phpunitXml}";
+    } else {
+        foreach (tf_infection_stderr_writers($phpunitXml) as $finding) {
+            $problems[] = "scope \"{$s}\": {$finding}";
         }
     }
 }

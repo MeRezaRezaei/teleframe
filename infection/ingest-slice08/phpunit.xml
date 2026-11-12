@@ -12,12 +12,18 @@
 
     THIS SLICE: 2 file(s), 26s + 45s = 71s measured. OVER the 60s target; kept as one slice because splitting it further buys nothing measurable (two files).
 -->
-<phpunit bootstrap="/home/codeh/Documents/projects/teleframe/vendor/autoload.php" colors="false"
-         failOnWarning="true" failOnNotice="true" failOnDeprecation="true">
+<phpunit bootstrap="../../vendor/autoload.php" colors="false" failOnWarning="true" failOnNotice="true" failOnDeprecation="true">
     <testsuites>
         <testsuite name="IngestSlice08">
-            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MessageChildSetParityTest.php</file>
-            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorUpdateIngesterTest.php</file>
+            <file>../../tests/Ingest/MessageChildSetParityTest.php</file>
+            <file>../../tests/Ingest/MirrorUpdateIngesterTest.php</file>
         </testsuite>
     </testsuites>
-</phpunit>
+<source>
+        
+    
+    
+    
+    <include><directory>../../src/Teleframe/Ingest</directory>
+        </include>
+    </source></phpunit>

@@ -1,0 +1,87 @@
+{
+    "$schema": "vendor/infection/infection/resources/schema.json",
+
+    // Slice 01 of src/Teleframe/Ingest.
+    //
+    // DERIVED BY bin/generate-ingest-slice-configs.php on 2026-10-22 from a
+    // clover coverage run of THIS slice's own suite. Owned set = the files
+    // whose covered statements are > 0 in that run:
+    //
+        // AccountRouteSeeder.php                          78.95%  (15/19 statements)
+        // EntityAggregator.php                            55.17%  (16/29 statements)
+        // Events/RoutingSettingsChanged.php              100.00%  (4/4 statements)
+        // Events/UpdateStored.php                        100.00%  (1/1 statements)
+        // IdentityLock.php                               100.00%  (7/7 statements)
+        // MediaFlags.php                                  65.85%  (27/41 statements)
+        // MirrorChunkSync.php                            100.00%  (14/14 statements)
+        // MirrorResultIngester.php                        95.24%  (20/21 statements)
+        // MtprotoChunkFetcher.php                        100.00%  (14/14 statements)
+        // PayloadWalker.php                               93.55%  (29/31 statements)
+        // PtsWatermark.php                               100.00%  (24/24 statements)
+        // Queries/DialogQuery.php                        100.00%  (16/16 statements)
+        // Queries/UserQuery.php                           63.64%  (14/22 statements)
+        // RoutingEventGateway.php                         84.93%  (62/73 statements)
+        // RoutingSettingsObserver.php                     87.50%  (7/8 statements)
+        // SafeDelete.php                                  96.30%  (26/27 statements)
+        // SelfOriginatedClassifier.php                    96.00%  (24/25 statements)
+        // TtlJanitor.php                                  40.00%  (6/15 statements)
+        // UpdateRouter.php                                96.15%  (50/52 statements)
+        // UpdateRoutingCache.php                          95.65%  (22/23 statements)
+    // Excludes are paths RELATIVE to the source directory (Symfony Finder
+    // semantics); an absolute pattern does NOT filter a relative pathname.
+    // A DIRECTORY name in excludes removes that whole subtree; a partial
+    // subtree has its unowned members excluded by relative file path.
+    //
+    // PATHS ARE RELATIVE AND PORTABLE. This config file lives INSIDE the
+    // scope directory, next to its phpunit.xml, and declares
+    // phpUnit.configDir="." — so Infection's mutation source set (resolved
+    // against the CONFIG FILE's directory) and PHPUnit's coverage
+    // include-path (resolved against the phpUnit configDir) share ONE
+    // base directory, and exactly TWO hops reach the repo root:
+    //
+    //     infection/ingest-slice01/  +  ../../src/Teleframe/Ingest
+    //       =  <repo>/src/Teleframe/Ingest
+    //
+    // MEASURED, not assumed: see .brain/subagents/ingest-slice-ownership.md.
+    // A config placed at infection/<scope>.json5 CANNOT work — the two
+    // bases then differ by one level and no single relative path satisfies
+    // both (measured failures are quoted in the generator's header).
+    "source": {
+        "directories": [
+            "../../src/Teleframe/Ingest"
+        ],
+
+        "excludes": [
+            "ChunkFetcher.php",
+            "Events/MessagesDeleted.php",
+            "MessageSearchIndexer.php",
+            "MirrorResultPolicy.php",
+            "MirrorUpdateIngester.php",
+            "Queries/MessageQuery.php",
+            "Queries/MessageSearchQuery.php",
+            "RouteIdempotency.php",
+            "UpdateIngestor.php"
+        ]
+    },
+
+    "timeout": 120,
+
+    // Without this a timed-out mutant is not counted as escaped and is
+    // INVISIBLE in the summary — the exact shape of a hollow run.
+    "timeoutsAsEscaped": true,
+
+    "logs": {
+        "text": "../ingest-slice01-infection.log",
+        "summary": "../ingest-slice01-infection-summary.json",
+        "json": "../ingest-slice01-infection.json",
+        "perMutator": "../ingest-slice01-infection-per-mutator.md"
+    },
+
+    "phpUnit": {
+        "configDir": "."
+    },
+
+    "mutators": {
+        "@default": true
+    }
+}

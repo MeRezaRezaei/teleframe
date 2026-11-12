@@ -68,6 +68,15 @@ CONFIG="infection/${SCOPE}.json5"
 # Reading the summary from the repo root therefore found no artifact and refused a
 # run that had actually completed — the assert never saw the result.
 SUMMARY="infection/${SCOPE}-infection-summary.json"
+# PORTABLE scopes keep their config INSIDE the scope directory, next to the
+# phpunit.xml that Infection runs, so Infection's mutation source base and
+# PHPUnit's coverage include-path share one directory (measured 2026-10-22:
+# a config at infection/<scope>.json5 has bases one level apart, and no single
+# relative path satisfies both). Honour that layout here or the gate refuses a
+# scope whose config exists.
+if [ -f "infection/${SCOPE}/infection.json5" ]; then
+    CONFIG="infection/${SCOPE}/infection.json5"
+fi
 # entity scope uses root infection.json5 + infection-summary.json
 if [ "$SCOPE" = "entity" ]; then
     CONFIG="infection.json5"

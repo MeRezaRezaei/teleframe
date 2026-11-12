@@ -215,7 +215,13 @@ class MessageSearchPlanTest extends IngestTestCase
             'the indexed search returned nothing, so there was no cost to compare',
         );
 
-        fwrite(STDERR, sprintf(
+        // STDOUT, never STDERR: Infection's initial test run stops the child
+        // process on the FIRST byte it receives on STDERR
+        // (`InitialTestsRunner::run()` -> `if ($type === Process::ERR) { $process->stop(); }`),
+        // so one diagnostic line turns the whole scope into exit code 143
+        // (SIGTERM) and no mutant is ever measured. MEASURED 2026-10-22 —
+        // reproduced twice at 5 and 14 tests into the run.
+        fwrite(STDOUT, sprintf(
             "\n[MessageSearchPlan] 3000-message account: indexed %.2fms, leading-wildcard LIKE %.2fms (%.1fx) — reported, not gated\n",
             $indexed,
             $like,

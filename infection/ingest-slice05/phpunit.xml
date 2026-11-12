@@ -22,13 +22,19 @@
     `tests/Ingest/MirrorIngesterSeamTest.php` both exceed 30 s ALONE and are in their own
     single-file slices (9 and 10) because of it, not because they were forgotten.
 -->
-<phpunit bootstrap="/home/codeh/Documents/projects/teleframe/vendor/autoload.php" colors="false"
-         failOnWarning="true" failOnNotice="true" failOnDeprecation="true">
+<phpunit bootstrap="../../vendor/autoload.php" colors="false" failOnWarning="true" failOnNotice="true" failOnDeprecation="true">
     <testsuites>
         <testsuite name="IngestSlice05">
-            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/ServiceMessageIsNotAChildOfMessagesTest.php</file>
-            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/SeqLessUpdateKeyCollisionTest.php</file>
-            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/ServiceMessageHasNoTextColumnTest.php</file>
+            <file>../../tests/Ingest/ServiceMessageIsNotAChildOfMessagesTest.php</file>
+            <file>../../tests/Ingest/SeqLessUpdateKeyCollisionTest.php</file>
+            <file>../../tests/Ingest/ServiceMessageHasNoTextColumnTest.php</file>
         </testsuite>
     </testsuites>
-</phpunit>
+<source>
+        
+    
+    
+    
+    <include><directory>../../src/Teleframe/Ingest</directory>
+        </include>
+    </source></phpunit>
