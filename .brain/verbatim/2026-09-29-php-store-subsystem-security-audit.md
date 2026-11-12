@@ -1,0 +1,63 @@
+FAST, SHALLOW audit in the PHP package /home/me/Documents/projects/teleframe. Surface: the Store subsystem, `src/Teleframe/Store/**`.
+
+**BE FAST AND SHALLOW.** At most 2 narrow subagents (e.g. one for manifest/chunking trust, one for cache+seal). A previous wave of 4-level-nesting agents ran 50 minutes and were all killed before reporting — do not repeat that. Read the code yourself and report within your normal working budget.
+
+READ-ONLY. Do NOT write/edit any file. Do not `git add`/`commit`/`push`/`checkout`/`stash`. Do not touch `AGENTS.md`. Do not re-report what `git log --oneline -4` describes.
+
+ALREADY FIXED, do not re-report: the reclaim hash-comparison tautology; the AMQP ack-in-`finally` and the `@unlink` in `putFromJob`; `MediaReference::$media_type` is a `MediaType` enum with a total `match`; backup history with per-generation `restorable` and `missing_chunks`.
+
+**ANSWER THESE FIVE:**
+1. **MANIFEST TRUST.** Is a manifest's chunk COUNT verified against the actual object, or trusted? If a manifest claims 3 chunks and the object has 5 — or 1 — what happens: silent truncation, or a refusal by name? Is a chunk's sha256 verified on WRITE, READ, BOTH, or NEITHER? Is raw-mode vs sealed-mode verification asymmetric in a way that lets raw objects through unverified? **Can the new `restorable` flag itself be made to lie by a poisoned manifest?**
+2. **THE CACHE.** Is a cache key built from something that actually VARIES, so two objects cannot collide? Is a cache HIT trusted WITHOUT re-verifying sha256 — can a poisoned entry make a caller read the wrong bytes? Is there a NEGATIVE cache that can serve "not found" for an object that later appears?
+3. **THE SEAL / CRYPTO POLICY.** `assertTargetSealPolicy` refuses readable plaintext into a shared group. Is it checked on EVERY write path (inline, queued job, replay, reclaim, prune) or only some? Passphrase compared in constant time? Key derived with a real KDF (salt + iterations) or something weak? Does an empty passphrase mean "unencrypted" by design, and is it documented where an operator sees it?
+4. **MEMORY.** The project's own notes record `fetchDocument()` buffering a WHOLE remote object, so a 2 GB reclaim transiently holds 2 GB. Confirm with `file:line`, list every other whole-object-in-memory path with the size at which it breaks, and say whether any streaming path exists and whether it is on the HOT read path or only in an unused method.
+5. **RECLAIM/SYNC STALENESS.** A remote object changed under us: what detects it, and does the detection run on the READ path or only in a scheduled job that may not be armed? A stale local copy served as fresh is a correctness bug.
+
+**METHOD:** `graphify query "<question>"` once or twice, then read code directly. Do not do broad sweeps. If a suspicion clears at the call site, SAY SO — a false positive avoided is a result.
+
+**HARD CONSTRAINTS (absolute):** `src/Teleframe/**` and `src/Core/**` are STRICTLY ZERO-REGEX — never propose regex there. Session strings, passphrases, key material and credentials are SECRETS — never print a real value, never read `.env`, never write a passphrase into a test. Do NOT run the full suite or `composer verify`; never open a socket, never contact Telegram, never start S3 or any background process. At most ONE focused test, `timeout -k 5 120 vendor/bin/phpunit <single-file>`. Never propose editing an `@generated` file. EVERY command gets a real timeout. Never ask a question.
+
+**REPORT (terse):** number 1-5, each with `file:line` and CRITICAL/HIGH/OK. Then one line of NUGGETS. No praise, no narrative.
+
+I'll start with graphify and a file inventory.
+
+Dispatching 2 narrow subagents (seal/crypto, cache) while I read the manifest+memory+staleness paths myself.
+
+Both subagents collected. Report:
+
+## 1. MANIFEST TRUST
+- Chunk COUNT is not a stored expectation at all — `ObjectManifest` has no `count` field; the count *is* `count($chunks)` (`ObjectManifest.php:261-264`). Claim-3-has-5 ⇒ the reader fetches only the 3 named docs; extras are never discovered. Claim-3-has-1 ⇒ `assertChunkOrder` requires exactly `0..n-1` (`ObjectManifest.php:319-333`), so a gapped/short list is refused at parse with a named message. **Not silent truncation — but the direction that bites is over-declaration: extra remote docs are invisible, and the whole-object size+hash check (`StoreService.php:1733-1746`) is what actually catches a substituted/dropped set.**
+- sha256 verified **BOTH**: write — `rawChunkSha`/`sealChunk` hash before upload (`StoreService.php:1425-1490`); read — per-chunk at `StoreService.php:1519` (raw), `:1531` (sealed wire) + `:1538` (sealed plaintext) + cache-hit re-hash `:1506`; plus whole-object `assertAssembledHash` `:1733`.
+- Asymmetry: **raw objects get integrity but not authenticity** — `assertManifestAuthenticated` returns immediately for raw (`StoreService.php:1715-1717`), no MAC exists to compute (`StoreService.php:1367` guards on sealed). A poisoned raw manifest is self-certifying: it names the chunks *and* their expected hashes *and* the whole-object hash. Documented as the honest limit (`ManifestMac.php:33-38`), not a bug — but it means raw objects in a shared group are fully attacker-replaceable.
+- `restorable` **CAN lie**: `TelegramVault::historyRow` counts only `manifest['chunk_hashes']` (`TelegramVault.php:448-449`). A manifest with no `chunk_hashes` key yields `$hashes = []` → `missing = 0` → `restorable: true` (`TelegramVault.php:469-470`) with `chunks: 0` — the docblock at `:432` calls this "trivially restorable", i.e. it reports YES on a manifest that names nothing. **HIGH** — the flag is a claim about the *manifest's self-description*, not about vault contents. Also `invertWireChunks` (`:456`) falls back to using the plaintext hash as the document name, so a manifest with a wrong `wire_chunks` book makes every lookup miss → `missing` grows → false NO (fail-closed, OK).
+
+## 2. THE CACHE
+- Key = `"{bucket}/{objectSha}/{chunkN}"` (`MemoryHotCache.php:143-146`), `objectSha` = the manifest's whole-object content hash (`StoreService.php:1500`). **Varies and collision-free** — two objects collide only if byte-identical, where sharing is correct. **OK.**
+- Hit is re-verified: `hash('sha256',$cached) === $chunk['sha256']` at `StoreService.php:1506`, else falls through to the wire. **A poisoned entry cannot make a caller read wrong bytes — OK.** Sealed plaintext additionally gated (`:1504-1505`), `allowCachedPlaintext` default false.
+- **No negative cache.** `manifestSourceFor` throws on miss (`StoreService.php:1650`), nothing memoizes "not found". **OK.**
+- Fill is **read-only** — `uploadInline` never `cache->put`s (`StoreService.php:1333-1385`); first read after a write re-downloads. Delete invalidates (`:374`). Overwrite makes a new sha → new key → old entry orphaned, never served. Not a correctness bug.
+- Real defects: TTL is not enforced on read (`MemoryHotCache.php:38-49` has no age check; `collectEvictable` passes `ttl=0`), so entries serve until `prune()` runs in `TstoreCommand.php:361`/`StorePruneActivity.php:102` — a scheduled job that may not be armed. And `MemoryHotCache::put` **throws** on an oversize entry (`:54-58`), so one oversized chunk breaks the read path instead of degrading to a miss, contradicting `HotCacheContract.php:11-13`.
+
+## 3. THE SEAL / CRYPTO POLICY
+- `assertTargetSealPolicy` (`StoreService.php:1590`) is called at exactly **two** sites: `put()` `:148` and `putFromJob()` `:197`. Both write paths covered. `reclaim`/`prune`/`verify`/`delete`/`archiveMessageMedia` write no object bytes — correctly skipped.
+- **Gap: `publishByReference()` (`:487`, wire call `:503`) never consults the policy.** It forwards an already-stored document to an arbitrary caller-supplied `$targetPeer`, and for a raw object the referenced doc *is* the plaintext (doc name = plaintext sha256, `:1404`). Reachable via `teleframe:tstore publish` (`TstoreCommand.php:227`), which has no passphrase option. **HIGH.** The check also consults the *configured* target, not the actual destination, so it could not catch this even if called.
+- No passphrase comparison exists; wrong-passphrase detection is the MAC failing — `hash_equals` (`ManifestMac.php:141`). **OK.**
+- KDF is real: `sodium_crypto_pwhash` Argon2id13, MODERATE opslimit/memlimit (`VaultCrypto.php:63-70`), **per-object** 16-byte random salt (`StoreService.php:1343`), 16-byte length enforced (`VaultCrypto.php:57`). **OK.** Fresh secretstream header per chunk (`:1453`, `StreamSealer.php:54`) — no nonce reuse. One object key shared by chunk streams + manifest MAC, domain-separated by context prefix (`ManifestMac.php:43,72`) — LOW, defensible.
+- Empty passphrase = raw by design, and it is **documented where an operator sees it**: `--mode=raw` is the CLI default printed by `--help` (`TstoreCommand.php:66`), plus `docs/store.md:33`. But `tstore.passphrase` reads `TELEFRAME_TSTORE_PASSPHRASE` (`teleframe.php:534`) while the put path reads **`TELEGRAM_TSTORE_PASSPHRASE`** (`TstoreCommand.php:754`) — the documented key is read by nothing on the put path. An operator who sets it gets silent raw puts. **HIGH** (doc/config drift).
+
+## 4. MEMORY
+- Confirmed: `TelegramTier::durableMediaFor` (`:176`) → `$channel->fetchDocument()` (`:198`) → `TelegramStoreChannel.php:652`, which accumulates `$bytes .= $part` in a loop to the end (`:672-680`). Whole object in RAM. The docblock states it (`TelegramTier.php:169-171`, `StoreService.php:602-616`) — accurate.
+- Other whole-object paths, all in `TelegramStoreChannel.php`:
+  - `fetchDocument` `:652-680` — a reclaim proof on a 2 GB file holds 2 GB. Breaks at ~host memory.
+  - `downloadDocument` `:1004-1035` — same loop, the closure form at `:964`; every chunk fetch in `fetchChunkPlain` goes through it, so a single chunk is one buffer. Breaks at the chunk cap: **1.95 GiB free / 3.9 GiB premium** (`ChunkPlanner.php:53-55`).
+  - `StoreService::unsealChunk` `:1550-1575` — builds `$plain` for a whole chunk; same 1.95 GiB ceiling, and it is a second copy alongside the `$wire` buffer.
+  - `StoreService::get` `:253-262` — `$plain .= $bytes` over all chunks, plus the per-chunk buffers: **the entire object, plus one chunk.** The facade returns `string`, so this is structural (`StoreService.php:24-28` says so).
+- Streaming exists and is real but partial: **upload** streams part-by-part (`ChunkPlanner::readPart` `:138-161`, `sealChunk` `:1452-1481`, peak one 512 KiB part) and `hashLocalFile` streams (`StoreService.php:1147-1160`). **The read path has none** — no streaming download exists at all. This is the asymmetry: write is bounded, read is not, and `get()` is the HOT path.
+
+## 5. RECLAIM/SYNC STALENESS
+- Reclaim **does** detect drift and it runs **on the reclaim call itself, not a scheduled job**: `sameReference($row, $live['row'])` at `StoreService.php:807` → `REASON_REFERENCE_DRIFT` refusal, and it refreshes the row at `:818`. This path is sound.
+- The read path does **not** detect staleness. `manifestSourceFor` (`:1637-1657`) prefers the local row (`:1640-1645`) and only consults the remote when there is no local row. A local row therefore wins **permanently** over a newer remote manifest, with no comparison. That is consistent (a chunk is content-addressed, so the reader still gets the right bytes for the manifest it holds) — it is a *liveness* limit, not a wrong-bytes bug.
+- The scheduled detection that does exist (`StoreSyncActivity`, `StorePruneActivity`) walks dialogs and cache, not object manifests, and rides Temporal — a job that may not be armed. So for ordinary `get()`/`exists()`, **nothing re-derives a changed remote object.**
+- One more: `exists()` (`:272-279`) is subject to the same local-row-wins rule, and `delete()` (`:347-378`) also prefers the local manifest, so a stale row can make `delete()` aim at the wrong document ids.
+
+NUGGETS: raw store objects are integrity-checked but self-certifying (no MAC exists to check) — an unauthenticated manifest names the chunks, their hashes, and the whole-object hash; `restorable` is computed from `chunk_hashes` alone so a manifest omitting it reports `true` with `chunks: 0`; the seal policy guards both write paths but not `publishByReference`, which can push raw plaintext to an arbitrary peer; `TELEFRAME_TSTORE_PASSPHRASE` is documented and never read by the put path (`TELEGRAM_TSTORE_PASSPHRASE` is); uploads stream at 512 KiB but every read buffers the whole object, so the asymmetry is write-bounded/read-unbounded; cache keys are content-addressed and every hit is re-hashed — clean — while the real cache defects are a TTL never enforced on read and an oversize `put` that throws instead of degrading to a miss.

@@ -1,0 +1,49 @@
+You are an L1 implementation agent in the PHP package /home/me/Documents/projects/teleframe. You own ONE goal end to end: make the Redis update bus actually drain in production. You may spawn L2 subagents for genuinely independent slices of YOUR OWN files, but depth <= 5 and you must not widen into files listed under "NOT YOURS".
+
+=== GOAL: the bus must drain, the group must exist, and the stream must be bounded ===
+
+You own EXACTLY these files, and may write in no other file under src/:
+- src/Laravel/Console/DaemonCommand.php
+- src/Laravel/Console/IngestCommand.php
+- src/Teleframe/Bus/IngestConsumer.php
+- src/Teleframe/Bus/RedisStreamSink.php
+
+NOT YOURS (another agent owns them; READ them if you need to, never write them): src/Teleframe/Bus/LaravelRedisAdapter.php, composer.json, bin/teleframe-worker, src/Laravel/TeleframeServiceProvider.php, src/Teleframe/Store/**, src/Teleframe/Notify/**, src/Laravel/NotifyServiceProvider.php, src/Laravel/config/**, AGENTS.md, docs/**, tests/** EXCEPT the single new test file named below.
+
+=== THE SIX DEFECTS, with exact evidence from a completed audit ===
+
+D1. `teleframe:daemon` in its DEFAULT mode never drains the bus. `DaemonCommand.php:41-42` has a docblock claiming "after each account tick, a `consumeOnce()` pass drains the Redis stream". That is FALSE. `consumeOnce()` is only called at `DaemonCommand.php:747,757`, both inside `runIngestLoop()`, which is only the `--ingest-only` branch. `AccountWorker` (`src/Teleframe/Daemon/AccountWorker.php:107-116`) has no consumer. Result: a healthy-looking daemon, `tg:stream:updates` growing forever, zero rows in `tf_messages`/`tf_users`/`tf_chats`, no handlers, no Centrifugo events. FIX: construct the `IngestConsumer` in the main `handle()` path, not only inside `runIngestLoop()`, and drain one `consumeOnce()` per account rotation. Then DELETE the false docblock at `:41-42` so the code and the comment agree.
+
+D2. `teleframe:ingest` — the documented SEPARATE-PROCESS deployment — never creates the consumer group. `IngestCommand.php:32-69` resolves the consumer and calls `consumeOnce()`, but there is no `XGROUP CREATE` anywhere in the file, while `IngestConsumer::consumeOnce()` calls `xreadgroup` unguarded at `IngestConsumer.php:134-152`. Result on a fresh Redis: `NOGROUP No such key 'tg:stream:updates' or consumer group 'teleclient' in XREADGROUP`, thrown out of the command, loop never starts. FIX: add a public `IngestConsumer::ensureGroup()` that does `XGROUP CREATE tg:stream:updates teleclient $ MKSTREAM` and tolerates `BUSYGROUP`, and call it from BOTH `IngestCommand::handle()` and the daemon before the first `consumeOnce()`. Put the invariant in that ONE method so it cannot drift again. The daemon already does this at `DaemonCommand.php:703-714`; reuse the logic rather than duplicating it.
+
+D3. `tg:bus:strikes` grows without bound. `IngestConsumer.php:390` `clearStrike()` does `hset(STRIKES_KEY, $entryId, '0')` on EVERY successful entry (called at `:363`). The `expire(STRIKES_KEY, 3600)` only lives inside `strike()` (`:382`), which runs only on failure. A consumer that never throws therefore builds a hash with one permanent field per update, forever, and never gets a TTL. Then `src/Teleframe/Supervisor/OpsReadModel.php:118` HGETALLs the whole thing on every ops page load. FIX: on the success path, do NOT write a field. If an entry is not present in the hash, skip the write entirely; if you need a cheap "known" marker, set the TTL on the write path as well as the strike path. The other agent is adding `hdel` to `LaravelRedisAdapter`; assume `hdel(string $key, string ...$fields): int` will exist on the adapter, and use it if you want to delete, but do not REQUIRE it — your fix must be correct even if only `hset`/`hget`/`expire` exist. Also ensure the TTL is set on the key on the success path too.
+
+D4. `RedisStreamSink.php:31` XADDs with `*` and no `MAXLEN`, and `IngestConsumer.php:310,266` also XADD with `*`. `xack` clears the PEL but NEVER trims the stream. There is zero `xtrim`/`MAXLEN` in `src/`. Result: `XLEN tg:stream:updates` equals every update ever received, forever, per tenant — Redis OOM within days of a first real deployment. FIX: add an approximate bounded trim on the sink. Approximate `MAXLEN ~` is O(1) and is the correct trade. Make the bound configurable through an existing config path if one is natural, otherwise as a constructor parameter with a safe default, and document the default in the constructor docblock. IMPORTANT: another agent is concurrently changing `LaravelRedisAdapter::xadd()` to accept an options array for `MAXLEN` — assume the signature becomes `xadd(string $key, string $id, array $fields, array $options = []): string`, where `$options` may carry `'maxlen' => int`. Code defensively: if the adapter does not accept options yet (reflection/method arity), degrade to a separate trim call rather than fataling.
+
+D5. `src/Teleframe/Bus/UpdateDedup.php:18-49` claims it "prevents duplicate processing when the Redis stream redelivers on consumer crash" but has ZERO production callers — the only reference outside itself is its own test. The ingest path documents at-least-once redelivery at `IngestConsumer.php:63-64`, so every crash mid-batch silently produces duplicate mirror writes and a double-fired `UpdateStored`. FIX: actually call it on the ingest path, keyed by a hash of the update payload plus the account id. Read `UpdateDedup.php` first and use its real API — do not invent a new interface. If its API is genuinely unusable for this, say so in your report rather than forking its logic.
+
+D6. Hot reload has no real subscriber. Publishers exist (`src/Teleframe/AccountLifecycle/AccountLifecycleObserver.php:88-98` kind `accounts`; `src/Teleframe/Ingest/UpdateRoutingCache.php:66-69` kind `routing`). The sole subscriber is `DaemonCommand.php:459-468`, which calls `$this->busAdapter()->subscribe(...)` — and `LaravelRedisAdapter::subscribe()` THROWS `LogicException` by design (`LaravelRedisAdapter.php:108-116`). The throw is swallowed at `DaemonCommand.php:465`, so the watcher is silently never armed; `reloadRequested` (`:483`) is never set and the `info('Reload signal received…')` at `:502` is unreachable. The registry re-read at `:506` masks it, so re-seat appears to work and the pub/sub half is pure decoration. The existing tests pass only because they bind `ArrayRedis`, which has a synchronous loopback `subscribe()`.
+FIX: the other agent is adding to `LaravelRedisAdapter` a NON-BLOCKING pub/sub with EXACTLY this signature, which you must code against without waiting for them:
+    `psubscribe(array $channels, callable $onMessage): object`
+returning a handle exposing `stop(): void` (and nothing else you rely on). `$onMessage(string $channel, string $payload): void`.
+Wire the daemon's reload watcher to use `psubscribe` on the reload channel instead of `subscribe`, loop the handle, invoke the existing reload-request path on each message, and `stop()` it on shutdown. Guard the whole thing so that if the adapter lacks `psubscribe` the daemon logs a clear one-time warning and continues serving — never fatal, never silently pretend. Correct any docblock that still claims the loopback semantic is available.
+
+=== ACCEPTANCE (machine-checkable) ===
+1. `php -l` passes on all four files you own.
+2. A NEW test file, the ONLY test file you may create or edit: `tests/Bus/BusProductionDrainTest.php`. It must prove, against the existing `tests/Support/ArrayRedis.php` double, that: (a) `ensureGroup()` is idempotent and tolerates BUSYGROUP; (b) a daemon-mode run results in at least one `consumeOnce()` drain, i.e. D1 is genuinely fixed and not just relocated; (c) after a successful consume of a NEW entry, `tg:bus:strikes` has no field for that entry and the key carries a TTL; (d) the strikes hash stays bounded across N successes. Follow the conventions of the existing `tests/Bus/IngestConsumerTest.php` — reuse its fakes, do not build new infrastructure.
+3. `vendor/bin/phpstan analyse --level=5` on the four files you own is clean.
+4. `timeout -k 5 200 vendor/bin/phpunit tests/Bus/BusProductionDrainTest.php` is green. Run ONLY that single file, always behind a timeout.
+
+=== MANDATORY CONSTRAINTS (absolute, inherited) ===
+- `src/Teleframe/**` and `src/Core/**` are STRICTLY ZERO-REGEX. `preg_*()`, `preg_match`, `preg_replace`, `ereg` etc are BANNED there and phpstan enforces it. Use `sscanf`, `str_*`, `explode`, `substr`. `src/Laravel/**` may use regex but prefer not to.
+- NEVER run the full test suite, `composer verify`, or a bare `vendor/bin/phpunit` with no path. Long runs go to GitLab CI, not your terminal. Every command gets a real timeout: `timeout -k 5 <secs> <cmd>`.
+- Do NOT `git add`, `git commit`, or `git push`. The orchestrator stages and commits. Other agents are working in this same tree RIGHT NOW.
+- Do NOT touch `AGENTS.md`, `docs/**`, `composer.json`, or `config/**`.
+- Redis wire keys are FROZEN and must never be renamed: stream `tg:stream:updates`, consumer group `teleclient`, `tg:bus:routes`, `tg:stream:dead-letter`, and the reload channel. Forward compatibility with the archived teleclient depends on them.
+- Never ask a question whose answer is discoverable in this repo — read the code, the tests, or the docs and decide yourself. If something is genuinely ambiguous, pick the option that fails SAFE (refuse loudly rather than silently degrade) and state the decision in your report.
+- Do not add comments that merely restate the code. Comment only where a constraint is non-obvious.
+
+=== REPORT BACK (terse) ===
+For each of D1..D6: FIXED / PARTIAL / BLOCKED, the file:line you changed, and the exact reason if not fully fixed. Then: the phpstan result, the focused test result line, and anything you deliberately did NOT do and why. No praise, no narrative.
+
+I'll start by reading the files I own and the ones I need to understand.
