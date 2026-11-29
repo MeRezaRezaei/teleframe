@@ -1,0 +1,10 @@
+PHPUnit 12.5.35 by Sebastian Bergmann and contributors.
+
+Runtime:       PHP 8.3.33
+Configuration: /home/codeh/Documents/projects/teleframe/phpunit.xml.dist
+
+..................                                                18 / 18 (100%)
+
+Time: 00:00.239, Memory: 65.00 MB
+
+OK (18 tests, 106 assertions)

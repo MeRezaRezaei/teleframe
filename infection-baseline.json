@@ -1,0 +1,6 @@
+{
+    "_comment": "Committed kill-count floor for the EntityParser scope, asserted by bin/infection-result-assert.php. This exists because a run whose test subprocesses die (tmpfs inode exhaustion) is booked by Infection as KILLS: the same unchanged scope measured 299 / 234 / 231 killed across three runs, a 23% swing in the FAVOURABLE direction. A single run cannot detect that; a baseline can. Regenerate deliberately: composer mutants, then copy killed+static-analysis into killed and Total into total.",
+    "scope": "entity",
+    "total": 454,
+    "killed": 416
+}

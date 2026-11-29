@@ -1,0 +1,115 @@
+<?xml version="1.0"?>
+<!--
+    The METHODS mutation scope for src/Schema. Named explicitly, file by file.
+
+    WHAT "METHODS" MEANS HERE (2026-10-18)
+
+    src/Schema has no `Methods/` directory and its `config/` holds exactly one file,
+    curated-methods.json, with ZERO php files in it. Neither can host a mutant. The
+    methods-character of src/Schema is the METHOD-EMITTING half of the generator
+    pipeline plus the method audit:
+
+      src/Schema/Generator/RequestGenerator.php      request classes from TL methods
+      src/Schema/Generator/EventGenerator.php        event classes from TL methods
+      src/Schema/Generator/DtoGenerator.php          DTOs from TL method params
+      src/Schema/Generator/ValidatorGenerator.php    validators from TL method params
+      src/Schema/Generator/FactoryGenerator.php      factories
+      src/Schema/Generator/TlParser.php              the TL method/scheme parser
+      src/Schema/Generator/TlCanon.php               canonical method naming
+      src/Schema/Generator/Naming.php                method naming
+      src/Schema/Generator/TeleframeSchemeLoader.php loads methods-mtproto/botapi.json
+      src/Schema/Generator/SchemaRegenerator.php     method-side orchestration
+      src/Schema/Generator/CodeWriter.php, Manifest.php
+      src/Schema/Generator/Model/Tl{Method,Param,Constructor,Type,Scheme}.php
+      src/Schema/Generator/Tl{Parse,Regenerate}Exception.php
+      src/Schema/WireSchemaCoverage.php              which METHODS the wire covers
+
+    DELIBERATELY NOT IN THIS SCOPE — the model/migration half, which a separate scope
+    must own:
+      src/Schema/Generated/**     (3388 generated php files)
+      src/Schema/Generator/ModelGenerator.php, MigrationGenerator.php,
+                             HorizontalEntityRelations.php
+      src/Schema/Mirror/**, src/Schema/Eloquent/**, src/Schema/skills/**,
+      src/Schema/schema/**, src/Schema/config/**
+    src/Schema/SchemaArtifacts.php is also out: it is a path/manifest helper with no
+    method logic, and it is measured by the schema scope instead.
+
+    THE COST THAT FORCED THIS SLICE
+
+    tests/Schema as a whole is 1,145 tests and was MEASURED at 9m20.031s for the initial
+    test phase alone (see infection/schema/phpunit.xml). Infection re-runs the suite per
+    mutant, so a 9-minute initial phase is a multi-day measurement. This file exists to
+    make a src/Schema METHODS measurement possible at all: one bootstrap, 28 files.
+
+    COVERAGE WAS NOT ASSUMED FROM THE DIRECTORY NAME. `grep -rl 'Teleframe\Schema\
+Generator' tests/` returns 65 files spread across tests/Schema, tests/Schema/Mirror,
+    tests/Ingest, tests/Ingest/Concerns/EndpointFixtures, tests/Mirror, tests/Backfill,
+    tests/Laravel/Migrations and tests/Standalone. Scoping by directory would have
+    captured a fraction of it and reported a correspondingly flattering MSI. Every file
+    below was picked from that grep, then costed individually
+    (timeout -k 5 30, xargs -P4, logs in /tmp/inf-methods/).
+
+    The list is EXPLICIT rather than a <directory> — same rule as infection/entity: a
+    directory glob would silently absorb a new test file and move the score with nobody
+    deciding it should. ADDING A FILE HERE IS A DECISION, NOT A ROUTINE EDIT.
+
+    Measured against this scope (own runs; see the report for full counts):
+        28 test files, initial test phase inside the 60 s budget. Full mutant counts are
+        in the report that produced this file, not restated here, so this docblock cannot
+        drift from a measurement it never saw.
+-->
+<phpunit bootstrap="/home/codeh/Documents/projects/teleframe/vendor/autoload.php"
+         colors="false"
+         failOnWarning="true"
+         failOnNotice="true"
+         failOnDeprecation="true">
+    <testsuites>
+        <testsuite name="MethodsScope">
+            <!-- src/Schema/Generator — the TL method/scheme parser and its metamodel -->
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/TlParserTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/TlMetamodelTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/NamingTest.php</file>
+            <!-- method-emitting generators -->
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/DtoGeneratorTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/FactoryGeneratorTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/SchemaRegeneratorTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/RegenerateModelCoverageGateTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/PortSmokeTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/MetamodelFromTeleframeTest.php</file>
+            <!-- method artefacts + the wire/method boundary audits -->
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/SchemaArtifactsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/SchemaAuditCoverageTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/CatalogueBoundaryIsEnforcedTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/CataloguedMethodsAreEncodableTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/GenericRequestEnvelopeRegistryTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/EveryUpdateEndpointIsClassifiedTest.php</file>
+            <!-- named schema-fix regressions that touch the generator -->
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/SchemaFixesW01Test.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/SchemaFixesW04Test.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/SchemaFixesW43Test.php</file>
+            <!-- golden regeneration over the method artefacts -->
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/RegenerationGoldenTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/ShipDialGoldenTest.php</file>
+            <!-- MigrationGeneratorTest kept deliberately: the migration generator calls
+                 the method-side Naming/TlParser/TlScheme, so it is coverage evidence for
+                 this scope even though its own target is a model/migration file. -->
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/MigrationGeneratorTest.php</file>
+            <!-- MirrorCoreCoverageTest is the ONLY test in the whole repo that asserts
+                 CodeWriter's rendered output byte for byte (see the "CodeWriter (pure
+                 string generation)" section). It was MISSED by a tests/Schema-only
+                 scoping and its absence showed up as 16 escaped CodeWriter mutants. It
+                 lives under Mirror because W-20 opened with Schema/Mirror plus CodeWriter
+                 plus TfMirrorModel having zero tests: the namespace and the subject are
+                 not the same thing. -->
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/MirrorCoreCoverageTest.php</file>
+            <!-- outside tests/Schema — the same namespace, reached from elsewhere -->
+            <file>/home/codeh/Documents/projects/teleframe/tests/Core/Schema/TelegramMethodTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Core/Schema/MtprotoSchemaTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Core/Schema/BotApiSchemaTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Core/Schema/SchemaLayerTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Core/Methods/UncuratedMethodResolutionTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Standalone/PlainPhpLoadTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Live/LiveLayerGapReportTest.php</file>
+        </testsuite>
+    </testsuites>
+</phpunit>

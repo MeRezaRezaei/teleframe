@@ -1,0 +1,55 @@
+<?xml version="1.0"?>
+<!--
+    The EntityParser mutation scope. Named explicitly, file by file.
+
+    WHY THIS FILE EXISTS (2026-10-17)
+
+    Infection falls back to the repo's phpunit.xml.dist, which lists every
+    testsuite. That makes a scoped mutation run run the WHOLE suite — which
+    `vendor/bin/infection` in dry-run mode on src/Core/Entities was observed doing at
+    5342 tests, and which is the reason the unscoped run dies with SIGTERM (143)
+    at ~6%. This file is the seam that lets a mutation run be scoped.
+
+    The list is EXPLICIT rather than a <directory>. A directory glob would silently
+    pick up a new test file next time one is added, which would change the mutation
+    score without anyone deciding it should — the same class of mistake as reading a
+    survivor list one run stale.
+
+    Measured against this scope (own run, reproduced 3x, with timeouts enabled):
+        415 mutants · 392 killed · 23 escaped
+        Mutation Code Coverage 100% · Covered MSI 92%
+    Baseline before this scope was instrumented: 264 killed / 137 escaped / 65.35%.
+
+    ADDING A FILE HERE IS A DECISION, NOT A ROUTINE EDIT. If you add a test file
+    that covers src/Core/Entities, add it here too and re-run — the score changes.
+-->
+<phpunit bootstrap="/home/codeh/Documents/projects/teleframe/tests/bootstrap.php"
+         colors="false"
+         failOnWarning="true"
+         failOnNotice="true"
+         failOnDeprecation="true">
+    <testsuites>
+        <testsuite name="EntityScope">
+            <file>/home/codeh/Documents/projects/teleframe/tests/Core/EntityParserTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Core/EntityIndependentOraclePropertyTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Core/EntityLengthExcludesTrailingWhitespaceTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Core/EntityScannerLookaheadBoundaryTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Core/EntityParserHtmlTagMappingTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Core/EntityParserMarkdownOffsetTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Core/EntityDelimiterStackBoundaryTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Core/EntityEmojiAndStackOffsetTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Core/EntityEscapeAndEmptyGuardTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Core/EntityLinkScanEscapeTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Core/EntityFenceCloseScanTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Core/EntityHtmlAttributeExtrasTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Core/EntityEmojiSliceBoundsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Core/EntityTwoCharArmsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Core/EntityUrlEscapeAndStackPopTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Core/EntityInlineCodeMultiTickTest.php</file>
+      <file>/home/codeh/Documents/projects/teleframe/tests/Core/EntityEmojiDocumentIdValidationTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Core/EntityLibxmlErrorClearingTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Message/EntityParserW17Test.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Message/MarkdownEntityParserTest.php</file>
+        </testsuite>
+    </testsuites>
+</phpunit>
