@@ -1,0 +1,27 @@
+area	exit	wall	highline
+Bus	0	25.5	OK, but some tests were skipped! Tests: 150, Assertions: 486, Skipped: 12. 
+Concerns	0	2.9	OK (7 tests, 55 assertions) 
+Config	1	1.7	Tests: 76, Assertions: 1649, Failures: 2. 
+Control	0	0.4	OK (18 tests, 106 assertions) 
+Core	0	56.6	OK (441 tests, 8412 assertions) 
+Daemon	0	1.2	OK (24 tests, 51 assertions) 
+DataCore	0	0.2	OK (40 tests, 241 assertions) 
+Handler	0	26.7	OK (186 tests, 396 assertions) 
+Identity	0	0.6	OK (78 tests, 152 assertions) 
+Ingest	124	150.0	(no summary line)
+Laravel	0	91.0	OK, but some tests were skipped! Tests: 483, Assertions: 1932, Skipped: 1. 
+Message	0	0.3	OK (55 tests, 127 assertions) 
+MiniApp	0	0.4	OK (24 tests, 83 assertions) 
+Mirror	0	17.8	OK (99 tests, 18874 assertions) 
+New	0	6.7	OK (3 tests, 6 assertions) 
+Notify	0	0.5	OK (271 tests, 1036 assertions) 
+Passport	0	11.2	OK (417 tests, 1998 assertions) 
+Realtime	0	0.2	OK (8 tests, 18 assertions) 
+Schema	124	150.0	(no summary line)
+Stage	0	0.3	OK (53 tests, 165 assertions) 
+Standalone	0	5.1	OK (72 tests, 441 assertions) 
+Store	0	18.0	OK, but some tests were skipped! Tests: 584, Assertions: 2837, Skipped: 5. 
+Supervisor	0	0.2	OK (22 tests, 72 assertions) 
+Support	0	0.2	No tests executed! 
+Teleframe	0	0.5	OK, but some tests were skipped! Tests: 84, Assertions: 476, Skipped: 2. 
+Vault	0	0.3	OK (9 tests, 43 assertions) 

@@ -1,0 +1,61 @@
+{
+    "_comment": "Index of commits already warmed against a REAL Telegram session. A SHA listed here is never warmed again. Managed by WarmLedger; see config/live-endpoint-policy.php for what a warm run may call.",
+    "version": 1,
+    "warmed": [
+        {
+            "sha": "2c7e63480ddb2a41ef43c9b42f5708485760fde5",
+            "result": "passed",
+            "at": "2026-10-01T10:23:56+00:00",
+            "surface": [
+                "bin/test-e2e.php",
+                "host-install",
+                "live-policy"
+            ],
+            "note": null
+        },
+        {
+            "sha": "a4893a3131b56e33ccddba3ad9cf4c50d1b0aa8c",
+            "result": "passed",
+            "at": "2026-10-01T10:20:15+00:00",
+            "surface": [
+                "bin/test-e2e.php",
+                "host-install",
+                "live-policy"
+            ],
+            "note": null
+        },
+        {
+            "sha": "2682f139f4dc5a3c96dc0fe5818fba8b4395f563",
+            "result": "passed",
+            "at": "2026-10-01T10:18:31+00:00",
+            "surface": [
+                "bin/test-e2e.php",
+                "host-install",
+                "live-policy"
+            ],
+            "note": null
+        },
+        {
+            "sha": "80743eb7ef9ea4108799bcc3dc5c912109b0d9f2",
+            "result": "failed",
+            "at": "2026-10-01T09:28:05+00:00",
+            "surface": [
+                "bin/test-e2e.php",
+                "host-install",
+                "live-policy"
+            ],
+            "note": "git status in the package is clean: the warm lane dirtied the package repo:  M bin/warm-local.sh\n"
+        },
+        {
+            "sha": "766dc917dec66d06b42c3eb20ee4bb210a2a9b38",
+            "result": "passed",
+            "at": "2026-10-01T09:19:40+00:00",
+            "surface": [
+                "bin/test-e2e.php",
+                "host-install",
+                "live-policy"
+            ],
+            "note": null
+        }
+    ]
+}

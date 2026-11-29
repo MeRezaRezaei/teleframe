@@ -1,0 +1,63 @@
+<?xml version="1.0"?>
+<!--
+    src/Teleframe/Ingest — SLICE 1 of 10
+    Created 2026-10-18 by goal 46.71.
+
+    WHY SLICES EXIST. The unsliced scope was 96 files and 6m45s per run — Infection's
+    INITIAL TEST PHASE alone. A mutant run over it is hours before the first kill, so
+    `src/Teleframe/Ingest` had NO measurement at all, for a module that is one of the two
+    largest in the package.
+
+    HOW THIS SLICE WAS CHOSEN: by MEASURED per-file runtime, not by name. Every one of
+    the 54 tests/Ingest files was timed individually (`vendor/bin/phpunit <file>`), and
+    files were packed greedily into a 60 s budget. Measured cost of this slice alone:
+    54.6s summed from the individual timings; the real number is in the
+    docblock of whichever run verified it.
+
+    26 files. NO FILE APPEARS IN TWO SLICES, and the union of all 10
+    slices equals the original 54 tests/Ingest files exactly — verified by set
+    comparison, so slicing did not silently narrow coverage.
+
+    NOT IN ANY SLICE: `tests/Ingest/LiveUpdatesLandWithoutFkLossTest.php` and
+    `tests/Ingest/MirrorIngesterSeamTest.php` both exceed 30 s ALONE and are in their own
+    single-file slices (9 and 10) because of it, not because they were forgotten.
+-->
+<phpunit bootstrap="../../vendor/autoload.php" colors="false" failOnWarning="true" failOnNotice="true" failOnDeprecation="true">
+    <testsuites>
+        <testsuite name="IngestSlice01">
+            <file>../../tests/Ingest/PayloadWalkerTest.php</file>
+            <file>../../tests/Ingest/HotReloadLiveTest.php</file>
+            <file>../../tests/Ingest/IdentityLockTest.php</file>
+            <file>../../tests/Ingest/PtsWatermarkTest.php</file>
+            <file>../../tests/Ingest/UpdateStoredDefersListenersUntilCommitTest.php</file>
+            <file>../../tests/Ingest/UpdateRoutingCacheTest.php</file>
+            <file>../../tests/Ingest/UpdateRouterRedisCacheTest.php</file>
+            <file>../../tests/Ingest/ValueClueStaysDistinctThroughTheConsumerLayerTest.php</file>
+            <file>../../tests/Ingest/MediaFlagsTest.php</file>
+            <file>../../tests/Ingest/UpdateRouterTest.php</file>
+            <file>../../tests/Ingest/MirrorResultRoutePlacesRowTest.php</file>
+            <file>../../tests/Ingest/SelfOriginatedRegistryTest.php</file>
+            <file>../../tests/Ingest/IngestQueryCoverageTest.php</file>
+            <file>../../tests/Ingest/SelfOriginatedClassifierTest.php</file>
+            <file>../../tests/Ingest/RoutingSettingsObserverTest.php</file>
+            <file>../../tests/Ingest/RoutingEventGatewayTest.php</file>
+            <file>../../tests/Ingest/RoutingModeWritePathTest.php</file>
+            <file>../../tests/Ingest/DeleteUpdateRemovesTheMessageTest.php</file>
+            <file>../../tests/Ingest/MirrorDeclaredSourcesPlaceRowTest.php</file>
+            <file>../../tests/Ingest/UpdateIngestorContractTest.php</file>
+            <file>../../tests/Ingest/MirrorBusLedgerSurvivesRollbackTest.php</file>
+            <file>../../tests/Ingest/TtlJanitorTest.php</file>
+            <file>../../tests/Ingest/MirrorChunkSyncTest.php</file>
+            <file>../../tests/Ingest/MirrorAndBackfillAvoidTheUpdateKeyspaceTest.php</file>
+            <file>../../tests/Ingest/EntityAggregatorTest.php</file>
+            <file>../../tests/Ingest/NestedIngestTest.php</file>
+        </testsuite>
+    </testsuites>
+<source>
+        
+    
+    
+    
+    <include><directory>../../src/Teleframe/Ingest</directory>
+        </include>
+    </source></phpunit>

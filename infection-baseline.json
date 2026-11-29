@@ -1,0 +1,44 @@
+{
+    "_comment": "Committed kill-count floor per scope, asserted by bin/infection-result-assert.php. This exists because a run whose test subprocesses die (tmpfs inode exhaustion) is booked by Infection as KILLS: the same unchanged scope measured 299 / 234 / 231 killed across three runs, a 23% swing in the FAVOURABLE direction. A single run cannot detect that; a baseline can. Regenerate deliberately: composer mutants, then copy killed+static-analysis into killed and Total into total.",
+    "scopes": {
+        "entity": {
+            "total": 454,
+            "killed": 416,
+            "generated": "2026-10-18"
+        },
+        "bus": {
+            "total": 547,
+            "killed": 517,
+            "generated": "2026-10-22"
+        },
+        "ingest": {
+            "total": 0,
+            "killed": 0,
+            "generated": "2026-10-21",
+            "note": "placeholder until first measured run"
+        },
+        "schema": {
+            "total": 0,
+            "killed": 0,
+            "generated": "2026-10-21",
+            "note": "placeholder until first measured run"
+        },
+        "schema-ingest": {
+            "total": 491,
+            "killed": 399,
+            "generated": "2026-10-22"
+        },
+        "schema-mirror": {
+            "total": 0,
+            "killed": 0,
+            "generated": "2026-10-21",
+            "note": "placeholder until first measured run"
+        },
+        "schema-core": {
+            "total": 0,
+            "killed": 0,
+            "generated": "2026-10-21",
+            "note": "placeholder until first measured run"
+        }
+    }
+}

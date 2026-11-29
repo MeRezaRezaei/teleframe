@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<!--
+    The Warm scope (src/Teleframe/Warm). Same shape and same reasoning as
+    infection/entity/phpunit.xml: an EXPLICIT list of files, because a directory
+    glob would silently change the score when someone adds a test.
+
+    Scope added 2026-10-18 as part of closing 46.50 item 3 — four of five source
+    directories had never been measured for mutations.
+-->
+
+<phpunit bootstrap="/home/codeh/Documents/projects/teleframe/vendor/autoload.php"
+         colors="false"
+         failOnWarning="true"
+         failOnNotice="true"
+         failOnDeprecation="true">
+    <testsuites>
+        <testsuite name="WarmScope">
+      <file>/home/codeh/Documents/projects/teleframe/tests/Core/EntityEmojiDocumentIdValidationTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Teleframe/Warm/LiveEndpointPolicyCatalogTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Live/LiveWarmFenceTest.php</file>
+        </testsuite>
+    </testsuites>
+</phpunit>

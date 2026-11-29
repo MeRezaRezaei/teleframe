@@ -1,0 +1,50 @@
+<?xml version="1.0"?>
+<!--
+    src/Schema Mirror slice — mutation scope for Mirror-related schema coverage
+    Mutation slice target: <100s
+-->
+<phpunit bootstrap="/home/codeh/Documents/projects/teleframe/vendor/autoload.php"
+         colors="false"
+         failOnWarning="true"
+         failOnNotice="true"
+         failOnDeprecation="true">
+    <testsuites>
+        <testsuite name="SchemaMirrorSlice">
+            <!-- tests/Mirror — 12 files -->
+            <file>/home/codeh/Documents/projects/teleframe/tests/Mirror/BareDiscriminatorColumnTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Mirror/IdentityMirrorTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Mirror/MediaMirrorTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Mirror/MirrorBytesColumnEncodingTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Mirror/MirrorFactWriterParentFirstOrderingTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Mirror/MirrorModelKeyTypeMatchesShapeTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Mirror/MirrorStoresWhatTheWireCarriesTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Mirror/MiscMirrorTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Mirror/SavedDialogsSlicePlacesRowTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Mirror/StarsBusinessMirrorTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Mirror/TenantBoundaryOnMessageRelationsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Mirror/UnmappedMirrorFieldIsAModellingGapTest.php</file>
+
+            <!-- tests/Schema/Mirror — 20 files -->
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/MirrorCatalogDistPackagingTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/MirrorCatalogShipsInMigrationsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/MirrorResolverKeyMatchesShippedDdlTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/MirrorScopedKeyCorrectnessTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/MirrorScopedKeyDeclarationTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/CluedFactIsObservableTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/FabricatedMediaKeyTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/HorizontalEntityRelationsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/MessageActionPeerScopeBiteTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/MessageMirrorTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/MessagesUnionTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/MirrorCoreCoverageTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/MirrorRelationPlanPrefersParentPositionTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/PolymorphicRelationsResolveThroughTfPeersTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/RelationConstraintsAreEnforcedTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/ResolvedColumnsMatchShippedDdlTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/ScalarVectorChildColumnMatchesShippedDdlTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/ScalarVectorChildElementTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/TelegramAccountUserIdIsUnsignedAndUniqueTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/TenantForeignKeyTargetTest.php</file>
+        </testsuite>
+    </testsuites>
+</phpunit>

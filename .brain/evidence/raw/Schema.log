@@ -1,0 +1,40 @@
+PHPUnit 12.5.35 by Sebastian Bergmann and contributors.
+
+Runtime:       PHP 8.3.33
+Configuration: /home/codeh/Documents/projects/teleframe/phpunit.xml.dist
+
+...........
+[HALF 1 fail-open] sql=select * from "scope_blast_anchors"
+[HALF 1 fail-open] rows=3 tenants=[101,202]
+[HALF 1 fail-open] row ids=[1,2,3]
+.
+[HALF 2 control] current=101 sql=select * from "scope_blast_anchors" where "scope_blast_anchors"."account_id" = ?
+[HALF 2 control] rows=2 ids=[1,2] tenants=[101]
+.
+[HALF 2b set/reset] scoped_to_B=[3] after_reset=[1,2,3]
+.
+[HALF 3 default] config('teleframe.primary_account_id')=NULL
+[HALF 3 default] teleframe config key present=YES bound(config)=YES AccountContext::current()=NULL
+[HALF 3 default] env TELEFRAME_PRIMARY_ACCOUNT_ID=NULL
+.
+[configDefault absent                ] AccountContext::current()=NULL
+.
+[configDefault null                  ] AccountContext::current()=NULL
+.
+[configDefault empty string          ] AccountContext::current()=NULL
+.
+[configDefault int zero              ] AccountContext::current()=NULL
+.
+[configDefault string zero           ] AccountContext::current()=NULL
+.
+[configDefault unreachable] AccountContext::current()=NULL
+.
+[NON-VACUITY] open ids=[1,2,3] tenants=[101,202]
+[NON-VACUITY] closed ids=[1,2] tenants=[101]
+[NON-VACUITY] open count=3 closed count=2
+..........................................  63 / 543 ( 11%)
+...........
+REACHABLE 167 of 460 foreign-key constraints (764 legs).
+DELIBERATELY OPEN: 293 key(s) across 14 parent(s) — D-028 credential vault plus parents with no TL provenance.
+Unexpected unreachable: 0.
+.........................

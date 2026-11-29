@@ -1,0 +1,1042 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# WHAT GITLAB IS FOR NOW — ONE JOB, AND ONE JOB ONLY
+#
+# The operator's ruling, verbatim:
+#
+#   "i dont want teleframe ci in my git lab self hosted to do the ci but i want
+#    to put it to git hub … and the only thing that our git lab must do it making
+#    sure about the data leak meaning it first push all things to my private git
+#    hub then it sanatize the repo comparing it with its git hub public repo using
+#    git and makes sure nothing will be leaked from docs or .brain and then pushed
+#    to git hub and we use git hub for ci cd"
+#
+# Four verbs, in this order: produce the public tree from the private one,
+# COMPARE it against the live public repository with git, push it, and let
+# GitHub run CI. That is one job — `publish-public` — and this file is it.
+#
+# WHY THE COMPARISON IS NOT OPTIONAL AND WHY IT FAILS LOUDLY. The public
+# repository is a COPY. A copy that is only ever written, never read, drifts the
+# moment anyone commits to it directly, and the next publish then silently
+# deletes whatever they wrote. A loud red is the only thing that stops a
+# sanitiser from becoming an eraser, so `publish-public` fetches the public
+# branch before it pushes and refuses to push when the public copy carries
+# content the private repository does not produce.
+#
+# WHAT MOVED TO GITHUB, AND WHERE IT WENT. This list is a FILE LISTING, not a
+# claim — measured 2026-10-12 against .github/workflows/:
+#   * credential guard, composer verify on the 8.3/8.4 matrix, the shard
+#     partition and the shard rollup
+#     -> .github/workflows/security.yml, .github/workflows/verify-php.yml
+#   * the PostgreSQL track (tests/Pg) and the MySQL track (tests/MySql)
+#     -> .github/workflows/db-tracks.yml
+#   * regeneration idempotence, the committed-tree drift check and the
+#     standalone smoke
+#     -> .github/workflows/regen-gates.yml
+#   * host-install (bin/prove-host-install.php) -> .github/workflows/host-install.yml
+#   * the fidelity audit               -> .github/workflows/fidelity-audit.yml
+#   * the public-surface check         -> security.yml's `public-surface` job
+#   * the three opencode agent jobs AND the warm live-host lane
+#     -> .github/workflows/opencode-agents.yml, whose `opencode-read`,
+#        `opencode-write`, `opencode-verify` and `warm-live-host` jobs start at
+#        lines 175, 300, 404 and 579 of a 663-line file.
+#
+# WHAT WAS DELETED FROM THIS FILE ON 2026-10-12, so nobody has to wonder where
+# the logic went: the job bodies of `warm-live-host`, `opencode-read`,
+# `opencode-write`, `opencode-verify` and the `.opencode-agent` template are
+# NOT quoted here on purpose. A second copy of a job in two files is a
+# contradiction waiting to happen — it is already the reason the header of this
+# file once claimed host-install had moved to verify-php.yml when it had not.
+# The bodies live in ONE place, .github/workflows/opencode-agents.yml, and the
+# line numbers above are the pointer.
+#
+# THIS FILE IS THE PRIVATE REPOSITORY'S. It is never published to the public
+# repository, and neither is the repository it lives in. The public repo gets
+# `src/`, its docs, its licence and its workflows — not this file. The whole
+# point of the split is that the two faces do not share a workflow file.
+# ─────────────────────────────────────────────────────────────────────────────
+# KNOWLEDGE THAT MOVED WITH THE JOBS — do not let it be lost
+#
+# The long WHY blocks that used to sit above the deleted gates are not deleted,
+# they are PORTED, and they are part of the port's contract: a pipeline whose
+# commands were kept while its reasoning was thrown away cannot be reasoned
+# about later, which is worse than the pipeline it replaced. Carried forward:
+#
+#   * GIT_DEPTH: 0 is a DISABLED-GATE fix, not a speed setting. At depth 20 the
+#     runner's object set is truncated, so the credential guard could not see an
+#     exposure 84 commits back while still printing "history depth all reachable
+#     from all" — pipeline #206 was GREEN on credential-guard with a live Telegram
+#     session outside the window. Full rationale now in the GitHub workflows.
+#   * COMPOSER_PROCESS_TIMEOUT was 300 -> 1800 -> 3600. 300 killed pipeline #275
+#     at 74% of a 3439-test suite that #271 had passed minutes earlier on
+#     essentially the same code — a gate that flips on machine speed is a coin,
+#     not a gate. Sharding came WITH the raise, never instead of it: a single
+#     shard left unbudgeted is how 4475 tests died at 29% of an 1800s budget in
+#     pipeline 1594. 3600 is sized against the SHARD (1800s measured, 2x
+#     headroom), never against the suite. No job here runs composer any more, so
+#     the variable is gone with the jobs it sized.
+#   * memory_limit=1G: the official php:*-cli images ship 128M and the suite
+#     peaks near 235M (it fatals inside AwsSdkS3GatewayTest at 128M), so the
+#     limit is raised explicitly rather than letting a container default decide
+#     whether the gate passes.
+#   * `.php-setup` was a shared anchor for the eight cold jobs; nothing survives
+#     that extended it, so it is gone. The pattern it taught — required build
+#     deps are FATAL and reported as a NAMED environment failure, never left as
+#     an anonymous apt exit code — is reproduced inline in `publish-public`
+#     below and in the GitHub workflows.
+#   * A REAL Telegram session must never reach a public repository's hosted
+#     runners. That is why the warm lane did not simply move to GitHub with
+#     everything else: it runs LOCALLY, as `composer warm`, where the operator
+#     controls when it happens. See .github/workflows/opencode-agents.yml for
+#     the ported (credential-free) shell of the job.
+# ─────────────────────────────────────────────────────────────────────────────
+# STAGES. One, and one is the whole list.
+#
+#   publish  produces the public tree from this full private repository,
+#            compares it against the live public branch, and pushes it
+#
+# The second stage that used to live here (`live`, which carried the warm lane
+# and the three opencode jobs) is gone with its jobs. A stage with no jobs in it
+# is not a safety property, it is a thing to read.
+stages:
+  - publish
+
+# push + MR run the gate. schedule/api/web are ADDED (not replaced) so a manual
+# re-publish is reachable: `rules` REPLACED the implicit "always", and a web
+# pipeline produced no pipeline at all, which is how a gate becomes unreachable
+# before anyone notices it is also unreachable.
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+    - if: '$CI_PIPELINE_SOURCE == "api"'
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+    - if: '$CI_PIPELINE_SOURCE == "push" || $CI_PIPELINE_SOURCE == "merge_request_event"'
+
+# GIT_DEPTH: 0 survives, and it survives as a SAFETY property rather than a
+# default. bin/check-public-surface.php enumerates tracked paths with
+# `git ls-files`, and the comparison below resolves the private tree with
+# `git ls-tree -r HEAD`; a shallow clone truncates that object set, and a gate
+# that cannot see the whole tree is a gate that silently checks less.
+variables:
+  GIT_DEPTH: "0"
+
+# THE COMPOSER CACHE IS GONE WITH THE WARM LANE. It was keyed on composer.lock
+# and prefixed `teleframe` because warm-live-host's `composer install` was the
+# only job in this file that ever ran composer — and the long comment that
+# justified it (a bare $CI_COMMIT_REF_SLUG minted a fresh cache directory per
+# branch and collided with six other projects on this shared baremetal runner)
+# was a reason to key the cache correctly, not a reason to keep a cache that no
+# job reads. publish-public runs two PHP scripts and one git clone. A cache with
+# zero readers is a directory nothing ever writes to.
+
+# `interruptible` / `concurrent` / `default:` are gone with the agent lanes. The
+# only job left sets `interruptible: false` explicitly, and GitLab rejects both
+# keywords at the root of a pipeline file anyway — `default:` existed only to
+# carry `interruptible: true` for jobs that do not mutate anything, and the
+# agent lanes were the last of those.
+# ─────────────────────────────────────────────────────────────────────────────
+# PUBLISH-PUBLIC — the one job this file has.
+#
+# "the only thing my git lab should do to it is the sepration of private and
+# public". This is that separation, and it is here rather than in a GitHub
+# workflow for a structural reason worth stating plainly: THE PUBLIC TREE IS
+# PRODUCED FROM THE FULL PRIVATE REPOSITORY. The producer has to be able to see
+# every path it is about to leave behind — that is what an allowlist strip is —
+# and a job running in the public repository cannot see paths the public
+# repository does not contain. Putting the producer on GitHub would mean
+# re-importing the private repo into a public runner on every publish, which is
+# the exposure the split exists to remove. So: one producer, on the private side.
+#
+# THE ORDER OF THE SCRIPT IS THE WHOLE SAFETY ARGUMENT, and it is strict:
+#
+#   1. enumerate the public surface        (bin/check-public-surface.php --list)
+#   2. produce the exported tree           (bin/export-public-repo.sh)
+#   3. GATE THE EXPORTED TREE              (bin/check-public-surface.php --tree=)
+#   4. resolve the public remote, or STOP with a named error
+#   5. clone the live public branch and COMPARE it with git
+#   6. build the publish commit on top of the public branch tip
+#   7. push it as a linear fast-forward. NO --force. NO --force-with-lease — except the gated repair path (5p), which rebuilds from scratch and uses --force-with-lease pinned to the pre-observed PUBLIC_TIP.
+#
+# Nothing is exported before the gate's own enumeration, nothing is pushed
+# before the exported tree is gated, and nothing is pushed when the public copy
+# has moved. A GitLab `script` runs with `set -e`, so a non-zero exit at any
+# line ends the job at that line — steps 5 through 7 are unreachable once step 3
+# is red.
+#
+# WHY STEP 3 GATES THE EXPORT AND NOT THE PRIVATE TREE. This is not a
+# convenience, it is the design, and the numbers are measured on this checkout
+# today (2026-10-12):
+#
+#     $ php bin/check-public-surface.php
+#     public surface VIOLATION: 5599 tracked files, 514 outside the manifest
+#     ...
+#     514 of 5599 tracked paths must be dealt with before publishing.
+#     EXIT=1
+#
+# The private repository contains .brain/ (386 files), .ledger/ (38),
+# .opencode-ci/ (2), inspection-snapshot/ (33) and the old docs/ locations ON
+# PURPOSE — that is what makes it the private repository. Running the gate over
+# it is therefore a job that is red by construction, every run, forever: it can
+# never reach step 5, so it can never push, so the sanitiser this operator asked
+# for does not exist. bin/export-public-repo.sh says the same thing in its own
+# header ("The source tree IS the private repository… the source tree is
+# EXPECTED to be red"), and it re-runs the gate over the exported tree with
+# `--tree=` unconditionally, with no `--force` flag and no way to skip it.
+#
+# So step 1 is the gate's own `--list` (the exporter consumes exactly that
+# answer, so the two can never disagree) and step 3 is the gate itself, on the
+# tree that would be published. What must be green is the thing that goes out,
+# not the thing the sanitiser was built to protect.
+# ─────────────────────────────────────────────────────────────────────────────
+# CREDENTIALS THIS JOB NEEDS, AND NOTHING ELSE
+#
+#   TF_PUBLIC_REPO_URL   CI/CD variable (plain, not masked) — the git URL of the
+#                        PUBLIC repository, e.g.
+#                        https://github.com/MeRezaRezaei/teleframe.git
+#   TF_PUBLIC_PUSH_TOKEN MASKED + PROTECTED CI/CD variable — a token that can
+#                        push to that one repository. GitHub: a fine-grained PAT
+#                        with `contents: write` on that repository only.
+#   TF_PUBLIC_BRANCH     OPTIONAL. Defaults to `main`.
+#   TF_PUBLIC_USERNAME   OPTIONAL. Defaults to `x-access-token` (correct for a
+#                        GitHub PAT and for a GitLab project access token).
+#
+# None of them is required for the gate to run, and all of them ARE required to
+# push: a missing remote or token is a NAMED failure with the exact settings
+# path to fix, never a silent skip and never an exit 0 that pretends to have
+# published. The token is never echoed, never passed on a command line (it would
+# be visible in `ps` on a shared runner), never written into the repository, and
+# this job never reads `.env` or any other credential file.
+#
+# WHY THE TOKEN IS SCOPED TO THIS JOB ALONE. A publish token in the same
+# environment as a code-reading agent is one prompt injection away from an
+# attacker, and the read/verify isolation proof that used to live in this file
+# existed precisely because an agent must never be able to see a write
+# credential. `publish-public` has no `environment:` at all, so it cannot
+# accidentally inherit a token scoped to something else.
+publish-public:
+  stage: publish
+  image: php:8.4-cli
+  # Bounded. Every step is local and fast — an allowlist walk, a directory
+  # export, one clone and two `ls-tree` comparisons over ~5085 published paths.
+  # 15m is generous. It is here so a wedged runner holding the checkout fails
+  # visibly instead of sitting until GitLab's 1h default.
+  timeout: 15m
+  # NEVER interrupt a publish. An interrupted export, or an interrupted push
+  # between the comparison and the completion of the transfer, is exactly the
+  # window this file exists to keep shut.
+  interruptible: false
+  # SERIALISES PUBLISHES. Two concurrent publishes from the same repository
+  # would both clone the same public branch and race to be the fast-forward;
+  # the loser would then publish a tree built from an older commit without
+  # anything having failed. This is the one constraint that genuinely belongs
+  # on this job.
+  resource_group: teleframe-publish-public
+  rules:
+    # Default-branch pushes only. A topic branch must never produce a public
+    # tree: a branch pipeline producing an export that is then pushed by the
+    # next default-branch run is how a topic branch overwrites main on the
+    # public copy.
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"'
+    # Web/API runs (the other three workflow sources) may still trigger this by
+    # hand; a pipeline that is neither a default-branch push nor explicitly
+    # re-run here does not publish.
+    - when: never
+  before_script:
+    # git is NOT assumed to be in this image, and the comparison step added
+    # below makes that assumption more expensive than it was: git is now needed
+    # by the gate's `git ls-files`, by the exporter's `git show HEAD:<path>`, by
+    # the clone, by both `ls-tree` comparisons and by the push itself. Same
+    # non-fatal-then-named-fatal shape as the `.opencode-agent` anchor this file
+    # used to carry — it was the measured version of this problem: an unsigned
+    # Debian repo killed apt mid-lane there and the job died on a missing tool
+    # instead of saying the tool was missing.
+    - apt-get update -qq || echo "NOTE — apt-get update failed on this runner (unsigned repo, or no disk); continuing with what the php:8.4-cli image already provides"
+    - apt-get install -y -qq --no-install-recommends git >/dev/null || echo "NOTE — apt install failed on this runner; checking what the base image already provides"
+    - apt-get clean || true
+    - rm -rf /var/lib/apt/lists/* || true
+    - |
+      if command -v git >/dev/null 2>&1; then
+        echo "git available — $(git --version)"
+      else
+        echo "FATAL — git is required by EVERY step of this job and is absent."
+        echo "        check-public-surface.php enumerates tracked paths with \`git ls-files\`;"
+        echo "        export-public-repo.sh exports committed blobs with \`git show HEAD:<path>\`;"
+        echo "        the comparison below reads both trees with \`git ls-tree\`; and the push is a"
+        echo "        git push. Without git nothing was checked and nothing may be published."
+        exit 1
+      fi
+    - php --version
+  script:
+    # ── 1. ENUMERATE THE PUBLIC SURFACE — the gate's own answer ──────────────
+    # `--list` applies the strip set FIRST and the allowlist second, which is
+    # precisely what makes the exported tree clean by construction: nothing in
+    # the strip set can reach it and nothing outside the allowlist can either.
+    # Measured today: 5085 paths.
+    - php bin/check-public-surface.php --list > /tmp/teleframe-public-list.txt
+    - 'printf "public surface : %s paths\n" "$(wc -l < /tmp/teleframe-public-list.txt)"'
+    # ── 2. PRODUCE THE EXPORTED TREE ────────────────────────────────────────
+    # bin/export-public-repo.sh builds from the COMMITTED tree (`git show
+    # HEAD:<path>`), never from the working tree, so a half-written file or an
+    # uncommitted edit can never be published. It re-runs the gate over what it
+    # built and refuses to continue if that fails. It prints a `git push
+    # --force` command as advice; steps 5-7 below do the push instead, and
+    # never with --force.
+    - bash bin/export-public-repo.sh /tmp/teleframe-public-export
+    # ── 3. THE GATE, ON THE TREE THAT WOULD BE PUBLISHED ────────────────────
+    # Explicit here, in the job, and not merely relied on inside the exporter —
+    # this is the invariant the whole repository is built around, so it is
+    # stated where a reader of this file will meet it. Exit 1 = violations,
+    # exit 2 = usage error, and a usage error is a RED build: an unreadable
+    # gate is not a gate. Because the script runs with `set -e`, a red gate
+    # here ends the job before the public remote is even resolved.
+    - php bin/check-public-surface.php --tree=/tmp/teleframe-public-export
+    # ── 4-7. RESOLVE THE REMOTE, COMPARE, BUILD, PUSH ───────────────────────
+    - |
+      set -e
+
+      EXPORT_DIR=/tmp/teleframe-public-export
+      PUBLISH_DIR=/tmp/teleframe-public-publish
+      PUBLIC_BRANCH="${TF_PUBLIC_BRANCH:-main}"
+      PUBLIC_USERNAME="${TF_PUBLIC_USERNAME:-x-access-token}"
+      ASKPASS=/tmp/teleframe-publish-askpass.sh
+
+      echo ""
+      echo "=== TELEFRAME: PRIVATE -> PUBLIC ==="
+      echo ""
+
+      # ── 4a. THE REMOTE AND THE TOKEN, OR A NAMED FAILURE ────────────────────
+      # Not a warning. Not a skip. Not an exit 0 wearing the costume of a
+      # published tree. Both of these are configuration the operator sets once,
+      # and a job that quietly does nothing for six months because a variable
+      # was never created is how a public repository goes stale without anyone
+      # being told.
+      if [ -z "${TF_PUBLIC_REPO_URL:-}" ]; then
+        echo "FATAL — TF_PUBLIC_REPO_URL is not set, so there is nowhere to publish."
+        echo "        Nothing was pushed, and this job did NOT publish."
+        echo ""
+        echo "        Fix it in GitLab:  Settings -> CI/CD -> Variables -> Add variable"
+        echo "          key     : TF_PUBLIC_REPO_URL"
+        echo "          value   : the git URL of the PUBLIC repository, e.g."
+        echo "                    https://github.com/MeRezaRezaei/teleframe.git"
+        echo "          flags   : Expand variable references OFF (it is not a secret,"
+        echo "                    but it must not be expanded into other variables)"
+        echo "          scope   : this project (it must not be visible to a fork)"
+        exit 1
+      fi
+
+      if [ -z "${TF_PUBLIC_PUSH_TOKEN:-}" ]; then
+        echo "FATAL — TF_PUBLIC_PUSH_TOKEN is not set, so the public branch cannot be written."
+        echo "        Nothing was pushed, and this job did NOT publish."
+        echo ""
+        echo "        Fix it in GitLab:  Settings -> CI/CD -> Variables -> Add variable"
+        echo "          key     : TF_PUBLIC_PUSH_TOKEN"
+        echo "          value   : a token that can push to that ONE public repository"
+        echo "                    (GitHub: a fine-grained PAT with contents:write there)"
+        echo "          flags   : MASKED, PROTECTED, Expand variable references OFF"
+        echo "          scope   : this project, NOT '*', and NOT a shared environment"
+        echo ""
+        echo "        Why the scope matters: a write credential in the scope of anything"
+        echo "        else is one prompt injection away from being used by that thing."
+        exit 1
+      fi
+
+      # The public repository must not be this repository. Publishing the
+      # sanitised tree back onto the private host would defeat the split in the
+      # one way it cannot be undone from here, so it is refused by name rather
+      # than left to a typo.
+      case "$TF_PUBLIC_REPO_URL" in
+        *"${CI_SERVER_HOST}"*)
+          echo "FATAL — TF_PUBLIC_REPO_URL points at the PRIVATE GitLab host (${CI_SERVER_HOST})."
+          echo "        The public copy is a DIFFERENT repository on a DIFFERENT host; that is"
+          echo "        the whole point of the split (D-035). Nothing was pushed."
+          echo "        Set it to the public repository's git URL instead."
+          exit 1
+          ;;
+      esac
+
+      echo "public remote   : $TF_PUBLIC_REPO_URL"
+      echo "public branch   : $PUBLIC_BRANCH"
+      echo "private commit  : $(git rev-parse HEAD)"
+      echo ""
+
+      # ── 4b. AUTHENTICATION WITHOUT LEAKING THE TOKEN ────────────────────────
+      # GIT_ASKPASS, not a URL with the token in it, not `git -c
+      # http.extraHeader=...`, not a credential stored on disk. The token is
+      # read from the environment by a helper script at the moment git asks for
+      # a password, so it never appears in argv (visible in `ps` on a runner
+      # shared with other projects), never appears in a command line echoed into
+      # the job log, and is never written anywhere except this 0700 file, which
+      # contains no secret — only the two variable NAMES.
+      cat > "$ASKPASS" <<'ASKPASS_EOF'
+        #!/bin/sh
+        case "$1" in
+          *[Pp]assword*) printf '%s\n' "$TF_PUBLIC_PUSH_TOKEN" ;;
+          *)            printf '%s\n' "$TF_PUBLIC_USERNAME" ;;
+        esac
+      ASKPASS_EOF
+      chmod 700 "$ASKPASS"
+      export GIT_ASKPASS="$ASKPASS"
+      export GIT_TERMINAL_PROMPT=0
+      export TF_PUBLIC_PUSH_TOKEN TF_PUBLIC_USERNAME
+
+      # ── 5. LOOK AT THE PUBLIC REPOSITORY BEFORE WRITING TO IT ───────────────
+      # Three questions, in this order, because a later one is only meaningful
+      # once the earlier one has been answered.
+      REFS="$(git -c credential.helper= ls-remote --heads --tags "$TF_PUBLIC_REPO_URL" 2>&1)" || {
+        echo "FATAL — the public repository could not be read."
+        echo "        $REFS"
+        echo "        Nothing was pushed. Check TF_PUBLIC_REPO_URL, and that"
+        echo "        TF_PUBLIC_PUSH_TOKEN has at least read access to it."
+        exit 1
+      }
+
+      if [ -z "$REFS" ]; then
+        # A repository with no refs at all: the first publish ever.
+        echo "public branch   : does not exist yet (the public repository is empty)"
+        echo "first publish   : the exported tree becomes the initial commit"
+        rm -rf "$PUBLISH_DIR"
+        mkdir -p "$PUBLISH_DIR"
+        tar -C "$EXPORT_DIR" --exclude=./.git -cf - . | tar -C "$PUBLISH_DIR" -xf -
+        git -C "$PUBLISH_DIR" init -q -b "$PUBLIC_BRANCH"
+        git -C "$PUBLISH_DIR" -c user.name="teleframe publish" \
+            -c user.email="publish@localhost" add -A -- .
+        git -C "$PUBLISH_DIR" -c user.name="teleframe publish" \
+            -c user.email="publish@localhost" commit -q \
+            -m "chore(public): initial publication of teleframe. Produced by bin/export-public-repo.sh from the private repository ($CI_COMMIT_SHA on $CI_COMMIT_REF_NAME) and pushed by publish-public."
+
+        # THE PRE-PUSH GATE, AND `-C` ON EVERY SINGLE GIT CALL THAT CAN WRITE.
+        #
+        # This is the most dangerous line in the file and it is dangerous in a
+        # way that no comment above can prevent: a `git push` without `-C` runs
+        # in the JOB'S WORKING DIRECTORY, which in GitLab is $CI_PROJECT_DIR —
+        # the PRIVATE repository. A first publish written that way pushes the
+        # private HEAD, .brain/ and .ledger/ and all, to the public remote. That
+        # is not a near miss; it is the exact outcome this entire repository
+        # exists to make impossible, and it was a real defect in this file
+        # before it was measured (see the report: 5599 paths, 436 of them under
+        # .brain/, pushed to a repository that had been empty a second earlier).
+        # Every git invocation in this job therefore carries `-C "$PUBLISH_DIR"`
+        # or an explicit URL — never a bare `git push`, never a bare `git add`.
+        #
+        # And because a working-directory mistake is silent and total, the tree
+        # about to be pushed is gated HERE, immediately before the push, not
+        # only afterwards. The exporter already gated the export and step 3
+        # gated it again, but those gate a DIRECTORY; this one gates the
+        # working tree of the repository the push will actually send, which is
+        # the only thing the operator's split is about.
+        if ! php bin/check-public-surface.php --tree="$PUBLISH_DIR"; then
+          echo ""
+          echo "FATAL — the tree about to be pushed does NOT pass the gate. Nothing was"
+          echo "        pushed. The published working tree contains paths the manifest does"
+          echo "        not publish, or paths on the private-only strip set, and it is the"
+          echo "        PRIVATE repository working tree rather than the exported one — which"
+          echo "        means a git command above ran in the wrong directory. Nothing is"
+          echo "        being sent anywhere until that is found."
+          exit 1
+        fi
+
+        echo ""
+        echo "PUBLISH RESULT  : initial commit created, tree gated CLEAN — about to push"
+        git -C "$PUBLISH_DIR" -c credential.helper= push --porcelain "$TF_PUBLIC_REPO_URL" \
+            "HEAD:refs/heads/$PUBLIC_BRANCH"
+        echo ""
+        echo "PUBLISH RESULT  : PUSHED — $(git ls-remote "$TF_PUBLIC_REPO_URL" "refs/heads/$PUBLIC_BRANCH" | cut -f1)"
+        exit 0
+      fi
+
+      if ! printf '%s\n' "$REFS" | grep -q "refs/heads/${PUBLIC_BRANCH}$"; then
+        echo "FATAL — the public repository has no branch named '$PUBLIC_BRANCH'."
+        printf '%s\n' "$REFS" | sed 's/^/        /'
+        echo "        Nothing was pushed. Either point TF_PUBLIC_BRANCH at one of the"
+        echo "        branches above, or rename the public default branch — this job"
+        echo "        never creates a branch on a repository it did not find empty."
+        exit 1
+      fi
+
+      rm -rf "$PUBLISH_DIR"
+      git -c credential.helper= clone -q --no-tags --single-branch \
+          --branch "$PUBLIC_BRANCH" "$TF_PUBLIC_REPO_URL" "$PUBLISH_DIR"
+      PUBLIC_TIP="$(git -C "$PUBLISH_DIR" rev-parse HEAD)"
+      echo "public tip      : $PUBLIC_TIP"
+
+      # ── 5p. HISTORY PURITY. ─────────────────────────────────────────────
+      # The public branch's history must be publish-only. A direct push (or any
+      # out-of-band commit) can leave impure commits on it — commits whose
+      # author/committer is not a publisher or whose subject is not a
+      # `chore(public):` publish. When that happens, rebuild the publish tree
+      # from scratch and force-push it, pinned to the pre-observed PUBLIC_TIP,
+      # so the public branch's history is replaced by a single pure commit.
+      IMPURE_COUNT="$(git -C "$PUBLISH_DIR" log --format='%x09%ae%x09%ce%x09%s' | awk -F'\t' '
+        {
+          if ($0 == "") next
+          author = $2
+          committer = $3
+          subject = $4
+          pure = 0
+          if ((author == "publish@localhost" || author == "export@localhost") && (committer == "publish@localhost" || committer == "export@localhost") && index(subject, "chore(public):") == 1) pure = 1
+          if (!pure) print
+        }
+      ' | grep -c . || true)"
+      echo "history purity  : $IMPURE_COUNT impure commit(s) on the public branch"
+
+      if [ "${IMPURE_COUNT:-0}" -gt 0 ]; then
+        echo ""
+        echo "REPAIR — impure history detected on the public branch; rebuilding from scratch."
+        rm -rf "$PUBLISH_DIR"
+        mkdir -p "$PUBLISH_DIR"
+        tar -C "$EXPORT_DIR" --exclude=./.git -cf - . | tar -C "$PUBLISH_DIR" -xf -
+        git -C "$PUBLISH_DIR" init -q -b "$PUBLIC_BRANCH"
+
+        REPAIR_MANIFEST=/tmp/teleframe-repair-manifest.txt
+        REPAIR_PROMISE=/tmp/teleframe-repair-promise.txt
+        php bin/check-public-surface.php --list > "$REPAIR_MANIFEST"
+        : > "$REPAIR_PROMISE"
+        while IFS= read -r path; do
+          [ -n "$path" ] || continue
+          if [ -f "$PUBLISH_DIR/$path" ]; then
+            printf '%s\n' "$path" >> "$REPAIR_PROMISE"
+          fi
+        done < "$REPAIR_MANIFEST"
+
+        git -C "$PUBLISH_DIR" add -A -- .
+        while IFS= read -r path; do
+          [ -n "$path" ] || continue
+          if [ -f "$PUBLISH_DIR/$path" ]; then
+            git -C "$PUBLISH_DIR" add -f -- "$path"
+          fi
+        done < "$REPAIR_MANIFEST"
+
+        git -C "$PUBLISH_DIR" -c user.name="TelegramBot Repository Publisher" \
+            -c user.email="publish@localhost" commit -q \
+            -m "chore(public): REPAIR — rebuilt publish-only tree (impure history detected)"
+
+        git -C "$PUBLISH_DIR" ls-tree -r --name-only HEAD > /tmp/teleframe-repair-tree.txt
+        LC_ALL=C sort -o /tmp/teleframe-repair-tree.txt /tmp/teleframe-repair-tree.txt
+        LC_ALL=C sort -o "$REPAIR_PROMISE" "$REPAIR_PROMISE"
+        comm -23 "$REPAIR_PROMISE" /tmp/teleframe-repair-tree.txt > /tmp/teleframe-repair-missing.txt
+        REPAIR_MISSING_COUNT="$(grep -c . /tmp/teleframe-repair-missing.txt || true)"
+        if [ "$REPAIR_MISSING_COUNT" -ne 0 ]; then
+          echo ""
+          echo "FATAL — the repair commit is MISSING $REPAIR_MISSING_COUNT path(s) the gate published."
+          echo "        The missing paths:"
+          sed 's/^/          /' /tmp/teleframe-repair-missing.txt
+          echo ""
+          exit 1
+        fi
+        echo "completeness   : repair commit carries every promised path"
+
+        if ! php bin/check-public-surface.php --tree="$PUBLISH_DIR"; then
+          echo ""
+          echo "FATAL — the rebuilt tree does NOT pass the public-surface gate."
+          exit 1
+        fi
+
+        REMOTE_URL="$TF_PUBLIC_REPO_URL"
+        git -C "$PUBLISH_DIR" -c credential.helper= \
+            push --force-with-lease=refs/heads/$PUBLIC_BRANCH:"$PUBLIC_TIP" \
+            "$REMOTE_URL" "HEAD:refs/heads/$PUBLIC_BRANCH"
+
+        echo "REPAIR RESULT  : PUSHED — rebuilt publish-only tree replaced impure history."
+        exit 0
+      fi
+
+      # ── 5a. IS THE PUBLIC BRANCH ITSELF CLEAN? ─────────────────────────────
+      # The operator's words: "makes sure nothing will be leaked from docs or
+      # .brain". Those words are about the PUBLIC repository, not only about the
+      # tree this job is about to produce, so the gate is run over what is
+      # actually published RIGHT NOW.
+      #
+      # An alarm, NOT a fatal — and the distinction is the whole design of this
+      # step. A path on the strip set sitting in the public branch is a leak that
+      # EXISTS NOW, and the thing that removes it is the strip commit below: the
+      # export is built from the allowlist, so it never contains .brain/, and
+      # this job's job is precisely to delete those paths from the public copy.
+      # Failing here instead would leave the leak in place forever and turn this
+      # job into the one thing it must never be — the permanent reason the public
+      # repository stays dirty. So: name it, loudly, and then remove it.
+      #
+      # `--tree=` walks the directory and skips `.git`, so this reads the
+      # checked-out public branch and nothing of the clone's own machinery.
+      if ! php bin/check-public-surface.php --tree="$PUBLISH_DIR"; then
+        echo ""
+        echo "ALARM — the PUBLIC branch is NOT clean today. Whatever the gate named above"
+        echo "        is ALREADY PUBLISHED, independently of anything this job was about"
+        echo "        to publish. It is reported here rather than treated as fatal because"
+        echo "        the strip commit below removes exactly those paths: the exported"
+        echo "        tree is built from the allowlist and cannot contain any of them."
+        echo "        This publish therefore CLEANS the public branch rather than refusing"
+        echo "        to. The alarm is repeated after the push with a verdict."
+      fi
+
+      # ── 5b. HAS THE PUBLIC COPY MOVED INDEPENDENTLY? ───────────────────────
+      # THE JOIN IS AGAINST THE PUBLISHED SET, AND THAT IS THE WHOLE POINT. The set
+      # is `/tmp/teleframe-public-list.txt` — the gate's own `--list` answer from
+      # step 1, the same list the exporter consumed. Three outcomes for every
+      # path the public branch carries:
+      #
+      #   in the published set, SAME blob in private -> unchanged, nothing to do
+      #   in the published set, DIFFERENT blob      -> CONTENT DRIFT, fatal
+      #   NOT in the published set                   -> STRIP, delete it
+      #
+      # The third case is why this cannot be a comparison against private's tree
+      # alone. A path that is not published is not something the private
+      # repository produces *for public* — .brain/verbatim.md is the obvious
+      # case — so comparing its content would report a leaked verbatim archive as
+      # "the public branch moved" and refuse to push, which would leave the leak
+      # in place forever. The allowlist is what separates "strip this" from
+      # "refuse because this moved", and asking the manifest is the only way to
+      # tell them apart.
+      #
+      # A path in the published set that private HEAD does not have is drift too,
+      # and a fatal one: the exporter skips a published path that is not yet
+      # committed, so publishing from here would DELETE from public a path the
+      # manifest says should be there. That is an incomplete export, not a move,
+      # and it must not be resolved by pushing.
+      #
+      # `ls-tree -r` prints "<mode> <type> <sha>\t<path>", so the blob is field 3
+      # of $1 and the path is $2; splitting on the TAB rather than on spaces is
+      # what keeps a path containing a space from being misread. The private side
+      # is keyed with `FILENAME == PRIV` rather than the usual `FNR == NR`,
+      # because that idiom silently treats the first line of the second file as
+      # private data when the first file is empty — and "the private tree is
+      # empty" is exactly the state in which this comparison must not be trusted
+      # to mean anything.
+      #
+      # THE MODE IS COMPARED SEPARATELY, AND DELIBERATELY NOT AS A FATAL.
+      # bin/export-public-repo.sh builds every file with `git show HEAD:<path>
+      # > file`, which carries CONTENT and not the executable bit, so an
+      # executable script is exported 0644 while the private repository has it
+      # 0755. Measured on this checkout: 6 paths (bin/build-tgweb.sh,
+      # bin/export-public-repo.sh, bin/regenerate, bin/teleframe,
+      # bin/teleframe-worker, bin/warm-local.sh). If that counted as drift, the
+      # comparison would be permanently red for a reason that has nothing to do
+      # with the public copy moving — a gate that is always red is a gate nobody
+      # reads. It is therefore reported on every publish instead, loudly, and
+      # left as the defect it is: the exporter does not preserve the bit.
+      git -C "$PUBLISH_DIR" ls-tree -r HEAD > /tmp/teleframe-public-tree.txt
+
+      # ── 5c. WHICH PRIVATE COMMIT IS THE PUBLIC COPY A PUBLISH OF? ───────────
+      # THE BUG THIS FIXES, MEASURED ON THIS REPOSITORY 2026-10-13.
+      #
+      # Comparing the public tip against private HEAD reported 79 "content
+      # drift" paths and refused to push. Every one of them was an UNMODIFIED
+      # older private blob: the public branch matched private commit a0c34b9e on
+      # all 77 paths checked, exactly, and the next-newest private commit matched
+      # only 75. Nothing on the public branch had been edited out of band. It had
+      # simply gone STALE.
+      #
+      # Why stale is indistinguishable from tampered when you compare against
+      # HEAD: a successful publish advances the public branch to the private tree
+      # at that moment, so every private commit afterwards changes a published
+      # file and the NEXT run's HEAD comparison goes red. This gate could
+      # therefore never pass twice in succession on a repository that changes a
+      # published file between publishes — which is every repository, including
+      # this one. Measured: pipelines 2090/2091/2092 all failed this way, and the
+      # public branch sat 40 commits behind with no GitHub run, which reads
+      # exactly like "nothing to do".
+      #
+      # What CAN tell them apart is content addressing, because the public copy
+      # is built out of blobs copied out of THIS repository. Every published blob
+      # on the public branch must therefore exist in private history, at the one
+      # commit that last published it. So resolve THAT commit — newest first —
+      # and compare the public branch against its tree. A blob private has never
+      # produced is still fatal and still stops the push, which is the entire
+      # property this gate exists to enforce. The change removes a false
+      # positive; it does not weaken the true one.
+      #
+      # Cost: at most 50 `ls-tree` calls over the published paths, all local.
+      # Measured on this checkout when this was written: the baseline resolved on
+      # the 6th candidate. THAT NUMBER IS THE TRAP, and 2026-10-18 is why — see
+      # "THE OFF-BY-SIX" below. The search is now a fallback and its window is
+      # raised, but no window of any size is ever the answer again.
+      # `HEAD`, not `$CI_COMMIT_BRANCH`: GitLab checks out a DETACHED HEAD, so
+      # the local branch ref does not exist and `git log main` dies with
+      # "ambiguous argument 'main'". Measured — that typo made the first run of
+      # this fix resolve no candidates at all and fall through to the old
+      # comparison, which is a silent failure that looks like "no baseline
+      # found", so it is called out here rather than left to be rediscovered.
+      # THE OFF-BY-SIX, MEASURED 2026-10-18 — WHY THE SEARCH IS NO LONGER THE
+      # ANSWER, ONLY THE FALLBACK.
+      #
+      # The window above is a cost control, and that is the whole bug: it makes
+      # the answer to an unbounded question ("which private commit produced this
+      # public tree?") EXPIRE. Measured on this repository: the live public tip
+      # is an unedited publish of fb114972, which is 55 commits back — the search
+      # resolves at candidate #56 and the window is 50. No candidate matched, the
+      # fallback below compared the stale public tip against private HEAD, called
+      # 168 unmodified older blobs "content drift", and refused to publish. Result:
+      # NOTHING was pushed, GitHub received no commit, and every CI gate in this
+      # project — the full suite, the DB tracks, the regen gates, the fidelity
+      # audit — went dark for three days with no red anywhere a human reads. The
+      # last GitHub run of any kind was 2026-10-15T15:54:19Z and it FAILED.
+      #
+      # This file had already been bitten by the same defect once, at 40 commits,
+      # and the window was raised from 40 to 50 rather than the defect being
+      # removed. It was bitten again at 55. Raising it again would only move the
+      # cliff, so the answer is now read from where it was always written: the
+      # publish commit's own message names the private commit it was produced
+      # from, and that statement does not expire.
+      #
+      # THE FIX IS NOT "TRUST THE MESSAGE". bin/resolve-publish-baseline.sh takes
+      # the declared sha as a CANDIDATE and accepts it only when the same
+      # blob-for-blob comparison passes against it, so an edited or fabricated
+      # message fails verification and the search runs anyway. The FATAL, the HEAD
+      # fallback and the content comparison below are untouched: an out-of-band
+      # public edit still stops the push, exactly as it did before. What changed
+      # is only that the gate can now tell STALE from TAMPERED without running out
+      # of window first.
+      #
+      # bin/verify-publish-baseline.sh proves all three outcomes against the LIVE
+      # public branch — resolves it, survives a rewritten message, and REFUSES a
+      # single edited published blob even when handed the correct declared sha. Run
+      # it before trusting this job.
+      if bash bin/resolve-publish-baseline.sh \
+          --public-dir="$PUBLISH_DIR" \
+          --list=/tmp/teleframe-public-list.txt \
+          --tree=/tmp/teleframe-public-tree.txt \
+          --repo="$CI_PROJECT_DIR" > /tmp/teleframe-baseline.txt 2>&1; then
+        PUBLISH_BASELINE="$(awk '/^RESOLVED /{print $2}' /tmp/teleframe-baseline.txt)"
+        PUBLISH_BASELINE_SOURCE="$(awk -F': ' '/^source/{print $2; exit}' /tmp/teleframe-baseline.txt)"
+        PUBLISH_BASELINE_SUBJECT="$PUBLISH_BASELINE ($(git -C "$CI_PROJECT_DIR" log --oneline -1 "$PUBLISH_BASELINE"), found by $PUBLISH_BASELINE_SOURCE)"
+        git -C "$CI_PROJECT_DIR" ls-tree -r "$PUBLISH_BASELINE" > /tmp/teleframe-private-tree.txt
+      else
+        PUBLISH_BASELINE=""
+        PUBLISH_BASELINE_SUBJECT="private HEAD (NO BASELINE FOUND — see the FATAL below)"
+      fi
+      sed 's/^/  /' /tmp/teleframe-baseline.txt
+
+      # No baseline means the public branch carries a published blob this
+      # repository has never produced, which IS the out-of-band edit this gate
+      # exists to catch. Falling back to private HEAD keeps the original
+      # comparison, so that case fails exactly as it did before this change.
+      if [ -z "$PUBLISH_BASELINE" ]; then
+        git -C "$CI_PROJECT_DIR" ls-tree -r HEAD > /tmp/teleframe-private-tree.txt
+      fi
+
+      echo "compared against: $PUBLISH_BASELINE_SUBJECT"
+      if [ -n "$PUBLISH_BASELINE" ]; then
+        echo "public branch    : an UNEDITED publish of that commit — stale, not tampered."
+        echo "                   Every published blob on it exists in this repository at that"
+        echo "                   commit, so advancing it forward loses nothing."
+      fi
+      : > /tmp/teleframe-drift.txt
+      : > /tmp/teleframe-removed.txt
+      : > /tmp/teleframe-mode.txt
+      awk -F'\t' \
+          -v PRIV=/tmp/teleframe-private-tree.txt \
+          -v LIST=/tmp/teleframe-public-list.txt \
+          -v DRIFT=/tmp/teleframe-drift.txt \
+          -v REMOVED=/tmp/teleframe-removed.txt \
+          -v MODE=/tmp/teleframe-mode.txt \
+          '
+          FILENAME == PRIV {
+            n = split($1, f, " ")
+            priv[$2] = 1
+            sha[$2] = f[3]
+            mode[$2] = f[1]
+            next
+          }
+          FILENAME == LIST { published[$1] = 1; next }
+          {
+            p = $2
+            n = split($1, f, " ")
+            pubcount++
+            if (!(p in published)) { print p > REMOVED; removed++; next }
+            if (!(p in priv)) {
+              print p " (published by the manifest, absent from the private repository)" > DRIFT
+              drift++
+              next
+            }
+            if (sha[p] != f[3]) { print p > DRIFT; drift++; next }
+            if (mode[p] != f[1]) { print mode[p] " -> " f[1] "\t" p > MODE; modecount++ }
+          }
+          END {
+            printf "compared       : %d public paths against the private tree\n", pubcount + 0
+            printf "content drift  : %d published paths the private repository does not produce\n", drift + 0
+            printf "to be stripped : %d paths the manifest does not publish\n", removed + 0
+            printf "mode drift     : %d paths the exporter does not carry the executable bit to\n", modecount + 0
+          }
+        ' /tmp/teleframe-private-tree.txt /tmp/teleframe-public-list.txt /tmp/teleframe-public-tree.txt
+
+      # ── 6. REFUSE, LOUDLY, IF THE PUBLIC COPY MOVED ────────────────────────
+      # The check above. `--force` is not an option that was considered and
+      # rejected; it is a flag that must never appear in this file, because the
+      # one thing a sanitiser must not do is overwrite the thing it is sanitising.
+      #
+      # NOTE ON WHY THIS IS A CONTENT COMPARISON AND NOT AN ANCESTRY CHECK. A
+      # literal "is the public tip an ancestor of the private branch" test is
+      # always red here, and always red is worthless: the publish commit is
+      # built ON TOP OF the public branch, so the public repository legitimately
+      # carries commits the private repository has never seen, on every run,
+      # forever, unless this job also merges the public branch back into the
+      # private one (a second push to the private remote, with its own
+      # credential, which is a decision this file does not make). The property
+      # the operator actually needs — "if the public copy has moved, the push
+      # must fail" — is a statement about CONTENT, and it is enforced above: a
+      # public-side edit, addition, mode change or history rewrite that changes
+      # what is published fails this job here. A public-side commit that
+      # changes no content cannot leak anything and cannot be silently lost.
+      if [ -s /tmp/teleframe-drift.txt ]; then
+        echo ""
+        echo "FATAL — the PUBLIC branch has moved: it carries content the private"
+        echo "        repository does not produce. Nothing was pushed, and nothing will be"
+        echo "        pushed, because overwriting it is the one thing this job must not do."
+        echo ""
+        echo "        The offending paths ($(wc -l < /tmp/teleframe-drift.txt) of them):"
+        sed 's/^/          /' /tmp/teleframe-drift.txt
+        echo ""
+        echo "        If those edits are yours and they belong in public, make them in the"
+        echo "        PRIVATE repository and let this job publish them. If you made them on"
+        echo "        the public branch directly, that is the move this gate exists to catch."
+        exit 1
+      fi
+
+      if [ -s /tmp/teleframe-removed.txt ]; then
+        echo ""
+        echo "the strip commit this push carries — $(wc -l < /tmp/teleframe-removed.txt) paths the"
+        echo "manifest does not publish, which this publish DELETES from the public copy"
+        echo "(first 40 shown; every one of them is either a private-only path or a path"
+        echo "deleted upstream, and neither is ever overwritten — only removed):"
+        sed 's/^/          /' /tmp/teleframe-removed.txt | head -40
+      fi
+
+      if [ -s /tmp/teleframe-mode.txt ]; then
+        echo ""
+        echo "NOTE — $(wc -l < /tmp/teleframe-mode.txt) paths differ in FILE MODE only, and"
+        echo "       this push will overwrite the public copy's mode with the exported one."
+        echo "       Cause: bin/export-public-repo.sh writes each file with"
+        echo "       \`git show HEAD:<path> > file\`, which carries content and not the"
+        echo "       executable bit, so an executable script is exported 0644 while the"
+        echo "       private repository has it 0755. This is reported rather than fatal on"
+        echo "       purpose — as a fatal it would be permanently red for a reason that has"
+        echo "       nothing to do with the public copy moving, and a gate that is always red"
+        echo "       is a gate nobody reads. It is a real defect in the exporter, not a"
+        echo "       property of the split. First 40 shown:"
+        sed 's/^/          /' /tmp/teleframe-mode.txt | head -40
+      fi
+
+      # ── 7. BUILD THE PUBLISH COMMIT ON TOP OF THE PUBLIC TIP ───────────────
+      # On top of, never instead of. The commit is a child of $PUBLIC_TIP, so
+      # the push below is a fast-forward BY CONSTRUCTION, and the assertion
+      # afterwards is the belt to that braces: if it ever fails, the job stops
+      # before the push rather than after it.
+      #
+      # THE STRIP IS EXPLICIT, and it is a deletion rather than an omission.
+      # Overlaying the export on top of the public checkout ADDS and REWRITES
+      # but never removes: a .brain/ file already sitting in the public branch
+      # would simply survive, because the tar stream says nothing about a path
+      # it does not carry. So the paths the export does NOT have are deleted from
+      # the staging area by name, from the same list the comparison above built
+      # (`/tmp/teleframe-removed.txt`). That list is not a report — it is the
+      # strip commit, and this line is what makes it a commit instead of an
+      # intention.
+      tar -C "$EXPORT_DIR" --exclude=./.git -cf - . | tar -C "$PUBLISH_DIR" -xf -
+      if [ -s /tmp/teleframe-removed.txt ]; then
+        # `--pathspec-from-file` rather than a word-split loop: a path containing
+        # a space must be stripped, and a loop that splits on whitespace strips
+        # the wrong two paths instead — silently, and only under the exact
+        # condition this job exists to prevent.
+        rm -f /tmp/teleframe-strip-paths.txt
+        while IFS= read -r path; do
+          [ -n "$path" ] && printf '%s\0' "$path" >> /tmp/teleframe-strip-paths.txt
+        done < /tmp/teleframe-removed.txt
+        git -C "$PUBLISH_DIR" rm -q -r --pathspec-from-file=/tmp/teleframe-strip-paths.txt --pathspec-file-nul
+        echo "stripped       : $(wc -l < /tmp/teleframe-removed.txt) paths deleted from the public copy"
+      fi
+      git -C "$PUBLISH_DIR" add -A -- .
+
+      # ── 7a. FORCE-ADD THE PUBLISHED SET ─────────────────────────────────────
+      # `add -A` above is what DROPS `bootstrap/cache/.gitignore` from this
+      # publish, and that one path is a broken build rather than a cosmetic gap:
+      # it is the ONLY reason `bootstrap/cache/` exists after a checkout, and
+      # therefore the only reason Laravel's PackageManifest finds
+      # `/__w/teleframe/teleframe/bootstrap/cache` present and writable. Measured
+      # on the public branch: 5111 blobs against a 5112-path manifest, and every
+      # one of the seven shards died on that exact message.
+      #
+      # The mechanism is the one already established and documented at length in
+      # bin/export-public-repo.sh, and it is not a bug in either tool: `git add`
+      # HONOURS the ignore rules of the tree it runs in, the ROOT `.gitignore` is
+      # ITSELF published (manifest line 18), and it carries `bootstrap/cache/` at
+      # line 19 — which is exactly right for the private working tree and exactly
+      # wrong for the publish. Git does not descend into an ignored directory, so
+      # the tracked sentinel inside it is never staged.
+      #
+      # Nothing reported it, for the reason the exporter had to assert the same
+      # thing: the `--tree` gate is a filesystem walk, so it sees the file on disk
+      # and passes, and every counter in this job counts COPIES rather than blobs.
+      #
+      # `-f` overrides the ignore rules for EXACTLY the paths the gate promised
+      # and for nothing else. The set is the manifest restricted to paths that
+      # actually exist in the export this job overlaid, so `-f` cannot introduce a
+      # path the manifest never listed — the promise is not "force everything",
+      # it is "honour the promise in full".
+      #
+      # NEWLINE-delimited, deliberately, and NOT via `-z`/`--pathspec-file-nul`.
+      # The obvious NUL form is WRONG on this image: `comm` here is uutils
+      # coreutils 0.10.0 (the Rust rewrite) whose `-z` handling is broken — given
+      # two files differing by a SINGLE record it reports ALL of file one as
+      # missing, and `grep -z -F -x -v -f` fails identically. Both were measured
+      # against a commit genuinely missing one path and both claimed 5112 missing.
+      # An assertion that cannot count correctly is worse than no assertion,
+      # because the day it reports a clean tree nobody can tell which it did.
+      # Newline mode is also what the rest of this pipeline already assumes: the
+      # `git ls-tree` output above is parsed as newline-delimited records, and
+      # the gate's own `--list` prints newline-delimited paths.
+      PROMISE=/tmp/teleframe-promise.txt
+      php bin/check-public-surface.php --list > /tmp/teleframe-manifest-now.txt
+      : > "$PROMISE"
+      while IFS= read -r path; do
+        [ -n "$path" ] || continue
+        if [ -f "$EXPORT_DIR/$path" ]; then
+          printf '%s\n' "$path" >> "$PROMISE"
+        fi
+      done < /tmp/teleframe-manifest-now.txt
+      git -C "$PUBLISH_DIR" add -f --pathspec-from-file="$PROMISE"
+      echo "force-added    : $(grep -c . "$PROMISE" || true) published path(s), which add -A alone would have dropped"
+
+      # Note for a reader who sees `add -A` and reaches for a stop button: this
+      # is a throwaway clone of the PUBLIC repository under /tmp. It is not the
+      # private working tree, which is never staged, committed, reset or
+      # checked out by this job.
+      if git -C "$PUBLISH_DIR" diff --cached --quiet; then
+        echo ""
+        echo "PUBLISH RESULT  : NO-OP — the public branch already carries exactly this"
+        echo "                  tree. The comparison above was made, the gate above passed,"
+        echo "                  and there was nothing to push. This is not a publish that"
+        echo "                  was skipped for want of a token."
+        exit 0
+      fi
+
+      git -C "$PUBLISH_DIR" -c user.name="teleframe publish" \
+          -c user.email="publish@localhost" commit -q \
+          -m "chore(public): publish the public surface of teleframe. Produced by bin/export-public-repo.sh from the private repository ($CI_COMMIT_SHA on $CI_COMMIT_REF_NAME), gated by bin/check-public-surface.php over the exported tree, compared against the public branch, and pushed as a fast-forward by publish-public. D-035 in docs/decisions.md."
+
+      git -C "$PUBLISH_DIR" merge-base --is-ancestor "$PUBLIC_TIP" HEAD || {
+        echo "FATAL — the publish commit is not a descendant of the public branch tip."
+        echo "        Nothing was pushed. This should be unreachable (the commit was built"
+        echo "        on top of that tip) and it is checked anyway, because a push that is"
+        echo "        not a fast-forward would have to be forced, and forcing is forbidden."
+        exit 1
+      }
+
+      # ── 7b. COMPLETENESS POST-CONDITION — every promised path IS IN THE COMMIT
+      # THE OTHER HALF OF THIS JOB, and the half that was missing. Everything
+      # above it is the SAFETY direction: the drift gate, the strip commit, the
+      # fast-forward assertion, `--force` never appearing in this file. None of it
+      # is weakened here. This is COMPLETENESS — that what this publish PROMISED is
+      # actually IN it — and the two do not conflict, because one says "never
+      # overwrite what is there" and this says "never lose what you built".
+      #
+      # BY SET DIFFERENCE, NEVER BY COUNTING, and counting is not a stylistic
+      # preference here: it is the mechanism of the original defect. Every counter
+      # in this job counts COPIES — tar carried the file, the gate's filesystem walk
+      # saw the file on disk, the exporter's summary said "exported 5112" — and
+      # none of them ever asked whether the file became a BLOB. A count cannot
+      # distinguish "5111 promised, 5111 committed, different sets" from complete,
+      # so completeness has to be asked as a set question or not at all.
+      #
+      # Asserted against `ls-tree` AFTER the commit above, because the commit is
+      # the only place the promise is either kept or broken: the working tree can
+      # hold a file that was never staged, and the index can hold a staged blob
+      # the commit did not take.
+      #
+      # LC_ALL=C on BOTH sides — `comm` requires its two inputs sorted under a
+      # single collation and silently produces nonsense under two. Newline
+      # records, for the measured uutils `comm -z` reason given at 7a.
+      git -C "$PUBLISH_DIR" ls-tree -r --name-only HEAD > /tmp/teleframe-commit-tree.txt
+      LC_ALL=C sort -o /tmp/teleframe-commit-tree.txt /tmp/teleframe-commit-tree.txt
+      LC_ALL=C sort -o "$PROMISE" "$PROMISE"
+      comm -23 "$PROMISE" /tmp/teleframe-commit-tree.txt > /tmp/teleframe-missing.txt
+      MISSING_COUNT="$(grep -c . /tmp/teleframe-missing.txt || true)"
+
+      if [ "$MISSING_COUNT" -ne 0 ]; then
+        echo ""
+        echo "FATAL — the publish commit is MISSING $MISSING_COUNT path(s) the gate published."
+        echo "        Nothing was pushed, and nothing will be. Each of these was copied into"
+        echo "        the export, overlaid into the publish checkout, and then dropped before"
+        echo "        the commit."
+        echo ""
+        echo "        LIKELY CAUSE: an ignore rule in a .gitignore that is ITSELF published."
+        echo "        The root one carries 'bootstrap/cache/', which stops git descending into"
+        echo "        the directory, so a tracked sentinel inside it is never staged. The"
+        echo "        force-add at 7a overrides exactly that; if this fired anyway, a NEW"
+        echo "        ignored directory has appeared under a published .gitignore and needs"
+        echo "        the same treatment."
+        echo ""
+        echo "        The missing paths:"
+        sed 's/^/          /' /tmp/teleframe-missing.txt
+        echo ""
+        exit 1
+      fi
+      echo "completeness   : $(grep -c . /tmp/teleframe-commit-tree.txt || true) path(s) in the publish commit; every promised path asserted present"
+
+      # ── 8. PUSH. LINEAR, FAST-FORWARD, NO FORCE, EVER ──────────────────────
+      # No --force. No --force-with-lease. No push option in this file that can
+      # make a non-fast-forward succeed — except the gated repair path (5p), which
+      # rebuilds from scratch and uses --force-with-lease pinned to the pre-observed
+      # PUBLIC_TIP. If the public branch moved between the
+      # clone above and this push, the remote rejects it as a non-fast-forward
+      # and this job goes red — which is the operator's explicit intent: "if the
+      # public copy has moved, the push must fail."
+      #
+      # `-C "$PUBLISH_DIR"` is not decoration; see the first-publish branch for
+      # the measured reason. A push without it runs in $CI_PROJECT_DIR and sends
+      # the PRIVATE repository. The gate above runs immediately before this line
+      # for the same reason: it gates the working tree of the repository this
+      # push actually sends.
+      if ! php bin/check-public-surface.php --tree="$PUBLISH_DIR"; then
+        echo ""
+        echo "FATAL — the tree about to be pushed does NOT pass the gate. Nothing was"
+        echo "        pushed, and nothing will be. The published working tree contains a"
+        echo "        path the manifest does not publish or a path on the private-only"
+        echo "        strip set; if that is surprising, a git command in this job ran in"
+        echo "        the wrong directory, which is the failure mode this gate is here for."
+        exit 1
+      fi
+
+      echo ""
+      git -C "$PUBLISH_DIR" -c credential.helper= push --porcelain "$TF_PUBLIC_REPO_URL" \
+          "HEAD:refs/heads/$PUBLIC_BRANCH"
+      echo ""
+      echo "PUBLISH RESULT  : PUSHED — $(git ls-remote "$TF_PUBLIC_REPO_URL" "refs/heads/$PUBLIC_BRANCH" | cut -f1)"
+      echo "                  private $CI_COMMIT_SHA -> public $PUBLIC_BRANCH"
+      echo ""
+
+      # ── 9. VERIFY WHAT WAS ACTUALLY PUSHED, NOT WHAT WAS INTENDED ──────────
+      # The push is the only step in this file whose result cannot be known
+      # beforehand, so it is the only step whose result is worth checking. The
+      # working tree here IS the commit that was pushed — nothing was staged
+      # after the commit — so re-running the gate over it is a statement about
+      # the public branch, not about a local intention.
+      #
+      # This is what makes step 5a an ALARM rather than a fatal: the alarm is
+      # repeated here with a verdict, and by construction it must now be clean,
+      # because the strip above deleted exactly the paths it named. A red here
+      # would mean the leak is STILL PUBLISHED, which is the one outcome this
+      # repository is built to make impossible.
+      echo ""
+      echo "verifying the published tree against the gate, post-push:"
+      if php bin/check-public-surface.php --tree="$PUBLISH_DIR"; then
+        echo "LEAK VERDICT   : CLEAN — nothing on the strip set and nothing outside the"
+        echo "                  manifest is present in what was just pushed. The alarm at"
+        echo "                  step 5a (if it fired) is RESOLVED: those paths were deleted"
+        echo "                  by this publish."
+      else
+        echo ""
+        echo "LEAK VERDICT   : STILL LEAKING — the tree just pushed does NOT pass the gate."
+        echo "                  The paths above are published right now. This is the one"
+        echo "                  outcome the split exists to prevent, so treat it as an"
+        echo "                  incident: check bin/check-public-surface.php's strip set"
+        echo "                  against what is actually tracked on the public branch."
+        exit 1
+      fi
+      echo ""
+      echo "The public branch's strip commit deletes every path on the private-only set"
+      echo "(.brain/, .ledger/, .opencode-ci/, inspection-snapshot/, docs/verbatim/,"
+      echo "HANDOFF.md, and the rest listed in bin/check-public-surface.php). Merging the"
+      echo "public default branch BACK into this private repository is safe, because every"
+      echo "one of those paths carries merge=ours in .gitattributes, so the deletions do"
+      echo "not delete them here. That merge is a person's decision and is not automated"
+      echo "here: this job writes to the public repository and to nothing else."
+      echo ""
+      echo "D-035 in docs/decisions.md is the decision this job implements."

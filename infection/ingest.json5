@@ -1,0 +1,57 @@
+{
+    "$schema": "vendor/infection/infection/resources/schema.json",
+
+    // The Ingest mutation scope. Mirrors infection.json5's five documented defects.
+    //
+    // `source` is the ONE sub-directory, absolute. Absolute because with
+    // `phpUnit.configDir` set, Infection resolves RELATIVE `source` against that
+    // directory, not the repo root -- see defect 4 in ../../infection.json5.
+    // The sub-directory, not a glob, because src/Teleframe/Ingest is large:
+    // UpdateIngestor.php alone is 92KB and MessageSearchIndexer.php 31KB.
+    "source": {
+        "directories": [
+            "/home/codeh/Documents/projects/teleframe/src/Teleframe/Ingest"
+        ]
+    },
+
+    "timeout": 120,
+
+    // See infection.json5 defect 1. Without this a timed-out mutant is not counted
+    // as escaped -- it is INVISIBLE. Measured for this scope: see the docblock in
+    // infection/ingest/phpunit.xml.
+    "timeoutsAsEscaped": true,
+
+    // See infection.json5 defect 2 -- a durable report, so a survivor list can
+    // never be read stale. Area-prefixed so a bare root run, and any other
+    // per-area scope, cannot clobber this file.
+    "logs": {
+        "text": "ingest-infection.log",
+        "summary": "ingest-infection-summary.json",
+        "json": "ingest-infection.json",
+        "perMutator": "ingest-infection-per-mutator.md"
+    },
+
+    // See infection.json5 defect 3 -- THE FIX. Without this, Infection falls back
+    // to phpunit.xml.dist and runs the WHOLE suite (5342 tests observed).
+    // `configDir` must contain a file literally named `phpunit.xml`, hence one
+    // directory per scope.
+    //
+    // RELATIVE TO THIS FILE, NOT TO THE REPO ROOT -- measured, and it is a fifth
+    // config defect the root file does not document. Because the root
+    // infection.json5 sits at the repo root, its `"configDir": "infection/entity"`
+    // reads as repo-relative and is correct. Move that same string into a
+    // per-area config living in infection/ and it silently resolves to
+    // infection/infection/<area>, which fails:
+    //
+    //     Could not locate the files "phpunit.xml", "phpunit.yml",
+    //     "phpunit.xml.dist", ... in ".../teleframe/infection/infection/bus"
+    //
+    // So from infection/<area>.json5 the path is the SIBLING directory only.
+    "phpUnit": {
+        "configDir": "ingest"
+    },
+
+    "mutators": {
+        "@default": true
+    }
+}

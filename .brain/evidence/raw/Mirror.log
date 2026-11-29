@@ -1,0 +1,29 @@
+PHPUnit 12.5.35 by Sebastian Bergmann and contributors.
+
+Runtime:       PHP 8.3.33
+Configuration: /home/codeh/Documents/projects/teleframe/phpunit.xml.dist
+
+......
+--- directory-of-classes enumerators in src/ ---
+/home/codeh/Documents/projects/teleframe/tests/Mirror/../../src/Laravel/MirrorIngesterFactory.php:621 guard=exists+subclass_of(Illuminate\Database\Eloquent\Model) DISCRIMINATING  dir=Models/*.php                       files=250 admitted=246 rejected=4
+/home/codeh/Documents/projects/teleframe/tests/Mirror/../../src/Schema/Generator/SchemaRegenerator.php:439 guard=exists+callable(define)          DISCRIMINATING  dir=Declarations/*Declaration.php      files=  1 admitted=  1 rejected=0
+..
+--- every directory-source call site in src/ (12 total) ---
+/home/codeh/Documents/projects/teleframe/tests/Mirror/../../src/Laravel/Console/SchemaUpdateCommand.php:150 file   glob                   foreach (glob($dir.'/*') ?: [] as $file) {
+/home/codeh/Documents/projects/teleframe/tests/Mirror/../../src/Laravel/MirrorIngesterFactory.php:621 CLASS  glob                   foreach (glob($dir.'/*.php') ?: [] as $file) {
+/home/codeh/Documents/projects/teleframe/tests/Mirror/../../src/Schema/Generator/SchemaRegenerator.php:60 file   glob                   $files = glob(rtrim($dir, '/').'/*.tl');
+/home/codeh/Documents/projects/teleframe/tests/Mirror/../../src/Schema/Generator/SchemaRegenerator.php:137 file   glob                   $files = glob(rtrim($schemasDir, '/').'/*.tl');
+/home/codeh/Documents/projects/teleframe/tests/Mirror/../../src/Schema/Generator/SchemaRegenerator.php:141 file   glob                   $tdl = glob(rtrim($schemasDir, '/').'/*.tdl');
+/home/codeh/Documents/projects/teleframe/tests/Mirror/../../src/Schema/Generator/SchemaRegenerator.php:316 file   glob                   $existing = glob($dir.'/*.php') ?: [];
+/home/codeh/Documents/projects/teleframe/tests/Mirror/../../src/Schema/Generator/SchemaRegenerator.php:432 CLASS  glob                   $files = glob($dir.'/*Declaration.php');
+/home/codeh/Documents/projects/teleframe/tests/Mirror/../../src/Schema/Generator/SchemaRegenerator.php:556 file   glob                   $onDisk = count(glob($modelDir.'/*.php') ?: []);
+/home/codeh/Documents/projects/teleframe/tests/Mirror/../../src/Schema/Generator/SchemaRegenerator.php:636 file   DirectoryIterator      new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS),
+/home/codeh/Documents/projects/teleframe/tests/Mirror/../../src/Schema/Generator/TeleframeSchemeLoader.php:98 file   glob                   if (glob($packageSources.'/*.tl') !== []) {
+/home/codeh/Documents/projects/teleframe/tests/Mirror/../../src/Teleframe/Backup/BackupRunner.php:1025 file   DirectoryIterator      new \RecursiveDirectoryIterator($path, \FilesystemIterator::SKIP_DOTS),
+/home/codeh/Documents/projects/teleframe/tests/Mirror/../../src/Teleframe/Backup/Restorer.php:186 file   DirectoryIterator      new \RecursiveDirectoryIterator($directory, \FilesystemIterator::SKIP_DOTS),
+......................................................... 65 / 99 ( 65%)
+..................................                                99 / 99 (100%)
+
+Time: 00:17.640, Memory: 173.00 MB
+
+OK (99 tests, 18874 assertions)

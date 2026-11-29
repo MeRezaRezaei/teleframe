@@ -1,0 +1,40 @@
+{
+  "generated": "2026-10-20",
+  "scope": "bus",
+  "metrics": {
+    "total": 466,
+    "killed": 262,
+    "escaped": 161,
+    "timedOut": 6,
+    "skipped": 37,
+    "ignored": 0,
+    "coveredMsi": 61.9,
+    "skipRate": 7.9,
+    "measuredScope": 92.1
+  },
+  "mutators": {
+    "highEscape": [
+      "Concat (18% covered MSI, 18/22 escaped)",
+      "LogicalAnd (20% covered MSI, 4/5 escaped)",
+      "CastInt (20% covered MSI, 8/16 escaped)",
+      "ConcatOperandRemoval (33% covered MSI, 20/30 escaped)",
+      "MethodCallRemoval (53% covered MSI, 14/31 escaped)",
+      "DecrementInteger (48% covered MSI, 14/27 escaped)",
+      "IncrementInteger (64% covered MSI, 8/22 escaped)",
+      "Coalesce (62% covered MSI, 8/24 escaped)"
+    ],
+    "skipRateImproved": "from 62% to 8% by increasing timeout from 10s to 120s"
+  },
+  "targets": {
+    "coveredMsi": 80,
+    "skipRate": 5,
+    "measuredScope": 90
+  },
+  "nextSteps": [
+    "Add string concatenation assertion tests for Concat/ConcatOperandRemoval",
+    "Add boolean logic assertion tests for LogicalAnd/LogicalOr",
+    "Add type casting assertion tests for CastInt/CastString",
+    "Add method call verification tests for MethodCallRemoval",
+    "Add boundary condition tests for IncrementInteger/DecrementInteger"
+  ]
+}
