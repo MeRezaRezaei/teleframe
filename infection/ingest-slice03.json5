@@ -1,0 +1,71 @@
+{
+    "$schema": "vendor/infection/infection/resources/schema.json",
+
+    "source": {
+        "directories": [
+            "/home/codeh/Documents/projects/teleframe-land/src/Teleframe/Ingest"
+        ],
+
+        // Slice 3 of 10 for src/Teleframe/Ingest. Measured 2026-10-22 with per-suite
+        // coverage (clover) by running the 5 tests/Ingest files in
+        // infection/ingest-slice03/phpunit.xml against THIS tree. Executing a file is
+        // not asserting on it, so the slice owns only the files where its suite is
+        // the strongest owner. Owned set (9 files, covered-line %):
+        //   Events/UpdateStored.php 100.00%, MessageSearchIndexer.php 70.18%,
+        //   MirrorUpdateIngester.php 100.00%, Queries/MessageSearchQuery.php 66.67%,
+        //   RoutingEventGateway.php 56.16%, SelfOriginatedClassifier.php 28.00%,
+        //   UpdateIngestor.php 33.23%, UpdateRouter.php 53.85%,
+        //   UpdateRoutingCache.php 86.96%.
+        // Excludes below are paths RELATIVE to the source directory (Symfony Finder
+        // semantics); absolute patterns do NOT filter relative pathnames. A directory
+        // name in excludes removes that whole subtree. Partial subtrees (Events,
+        // Queries) cannot be removed whole because owned files live inside them,
+        // so their unowned members are excluded by relative file path.
+        "excludes": [
+            "AccountRouteSeeder.php",
+            "ChunkFetcher.php",
+            "EntityAggregator.php",
+            "IdentityLock.php",
+            "MediaFlags.php",
+            "MirrorChunkSync.php",
+            "MirrorResultIngester.php",
+            "MirrorResultPolicy.php",
+            "MtprotoChunkFetcher.php",
+            "PayloadWalker.php",
+            "PtsWatermark.php",
+            "RouteIdempotency.php",
+            "RoutingSettingsObserver.php",
+            "SafeDelete.php",
+            "TtlJanitor.php",
+            "Events/MessagesDeleted.php",
+            "Events/RoutingSettingsChanged.php",
+            "Queries/DialogQuery.php",
+            "Queries/MessageQuery.php",
+            "Queries/UserQuery.php"
+        ]
+    },
+
+    "timeout": 120,
+
+    // Without this, a timed-out mutant is not counted as escaped and is INVISIBLE
+    // in the summary — which is exactly how the unsliced run reported "almost nothing".
+    "timeoutsAsEscaped": true,
+
+    "logs": {
+        "text": "ingest-slice03-infection.log",
+        "summary": "ingest-slice03-infection-summary.json",
+        "json": "ingest-slice03-infection.json",
+        "perMutator": "ingest-slice03-infection-per-mutator.md"
+    },
+
+    // Resolved RELATIVE TO THE CONFIG FILE (infection/ingest-slice03.json5), so the
+    // sibling directory name only — NOT "infection/ingest-slice03", which would
+    // resolve to infection/infection/ingest-slice03 and fail.
+    "phpUnit": {
+        "configDir": "ingest-slice03"
+    },
+
+    "mutators": {
+        "@default": true
+    }
+}

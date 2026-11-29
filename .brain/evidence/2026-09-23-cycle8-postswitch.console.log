@@ -1,0 +1,474 @@
+[probe] loaded; observing 60s for post-switch relay re-dial + update charge
+[log] %c[2026-09-23T13:18:21.286Z] [WARN] - [Invalid encrypted packet] color : #ff00ff
+[error] Socket 127.0.0.1 closed. Code: 1006, reason: , was clean: false
+[log] %c[2026-09-23T13:18:22.303Z] [ERROR] - [HTTP connection failed attempt: 1] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:23.303Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:23.313Z] [ERROR] - [HTTP connection failed attempt: 2] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:24.314Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:24.324Z] [ERROR] - [HTTP connection failed attempt: 3] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:25.324Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:25.335Z] [ERROR] - [HTTP connection failed attempt: 4] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:26.335Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:26.345Z] [ERROR] - [HTTP connection failed attempt: 5] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:27.345Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:27.355Z] [ERROR] - [HTTP connection failed attempt: 6] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:28.356Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:28.366Z] [ERROR] - [HTTP connection failed attempt: 7] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:29.366Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:29.375Z] [ERROR] - [HTTP connection failed attempt: 8] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:30.376Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:30.384Z] [ERROR] - [HTTP connection failed attempt: 9] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:31.385Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:31.393Z] [ERROR] - [HTTP connection failed attempt: 10] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:32.393Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:32.406Z] [ERROR] - [HTTP connection failed attempt: 11] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:33.406Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:33.418Z] [ERROR] - [HTTP connection failed attempt: 12] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:34.419Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:34.430Z] [ERROR] - [HTTP connection failed attempt: 13] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:35.434Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:35.451Z] [ERROR] - [HTTP connection failed attempt: 14] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:36.453Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:36.465Z] [ERROR] - [HTTP connection failed attempt: 15] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:37.466Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:37.491Z] [ERROR] - [HTTP connection failed attempt: 16] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:38.492Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:38.501Z] [ERROR] - [HTTP connection failed attempt: 17] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:39.502Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:39.528Z] [ERROR] - [HTTP connection failed attempt: 18] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:40.528Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:40.538Z] [ERROR] - [HTTP connection failed attempt: 19] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:41.538Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:41.548Z] [ERROR] - [HTTP connection failed attempt: 20] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:42.548Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:42.557Z] [ERROR] - [HTTP connection failed attempt: 21] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:43.557Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:43.566Z] [ERROR] - [HTTP connection failed attempt: 22] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:44.566Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:44.576Z] [ERROR] - [HTTP connection failed attempt: 23] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:45.576Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:45.587Z] [ERROR] - [HTTP connection failed attempt: 24] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:46.587Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:46.596Z] [ERROR] - [HTTP connection failed attempt: 25] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:47.596Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:47.611Z] [ERROR] - [HTTP connection failed attempt: 26] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:48.613Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:48.624Z] [ERROR] - [HTTP connection failed attempt: 27] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:49.624Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:49.636Z] [ERROR] - [HTTP connection failed attempt: 28] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:50.636Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:50.648Z] [ERROR] - [HTTP connection failed attempt: 29] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:51.648Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:51.664Z] [ERROR] - [HTTP connection failed attempt: 30] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:52.665Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:52.676Z] [ERROR] - [HTTP connection failed attempt: 31] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:53.676Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:53.686Z] [ERROR] - [HTTP connection failed attempt: 32] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:54.687Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:54.697Z] [ERROR] - [HTTP connection failed attempt: 33] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:55.698Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:55.708Z] [ERROR] - [HTTP connection failed attempt: 34] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:56.708Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:56.718Z] [ERROR] - [HTTP connection failed attempt: 35] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:57.718Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:57.731Z] [ERROR] - [HTTP connection failed attempt: 36] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:58.731Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:58.750Z] [ERROR] - [HTTP connection failed attempt: 37] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:18:59.750Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:18:59.761Z] [ERROR] - [HTTP connection failed attempt: 38] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:19:00.761Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:19:00.773Z] [ERROR] - [HTTP connection failed attempt: 39] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:19:01.773Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:19:01.784Z] [ERROR] - [HTTP connection failed attempt: 40] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:19:02.784Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:19:02.797Z] [ERROR] - [HTTP connection failed attempt: 41] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:19:03.797Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:19:03.808Z] [ERROR] - [HTTP connection failed attempt: 42] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:19:04.808Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:19:04.818Z] [ERROR] - [HTTP connection failed attempt: 43] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:19:05.818Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:19:05.829Z] [ERROR] - [HTTP connection failed attempt: 44] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:19:06.829Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:19:06.840Z] [ERROR] - [HTTP connection failed attempt: 45] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:19:07.840Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:19:07.850Z] [ERROR] - [HTTP connection failed attempt: 46] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:19:08.850Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:19:08.860Z] [ERROR] - [HTTP connection failed attempt: 47] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:19:09.861Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:19:09.870Z] [ERROR] - [HTTP connection failed attempt: 48] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:19:10.871Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:19:10.880Z] [ERROR] - [HTTP connection failed attempt: 49] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:19:11.880Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:19:11.890Z] [ERROR] - [HTTP connection failed attempt: 50] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:19:12.890Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:19:12.899Z] [ERROR] - [HTTP connection failed attempt: 51] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:19:13.899Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:19:13.908Z] [ERROR] - [HTTP connection failed attempt: 52] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:19:14.908Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:19:14.918Z] [ERROR] - [HTTP connection failed attempt: 53] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:19:15.918Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:19:15.928Z] [ERROR] - [HTTP connection failed attempt: 54] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:19:16.928Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:19:16.939Z] [ERROR] - [HTTP connection failed attempt: 55] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:19:17.939Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:19:17.950Z] [ERROR] - [HTTP connection failed attempt: 56] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:19:18.950Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:19:18.960Z] [ERROR] - [HTTP connection failed attempt: 57] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:19:19.960Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:19:19.971Z] [ERROR] - [HTTP connection failed attempt: 58] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)
+[log] %c[2026-09-23T13:19:20.971Z] [WARN] - [Using fallback connection] color : #ff00ff
+[log] %c[2026-09-23T13:19:20.982Z] [ERROR] - [HTTP connection failed attempt: 59] color : #ff0000
+[error] TypeError: Failed to fetch
+    at e.write (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:23674)
+    at $r.send (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:36764)
+    at e._connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:68049)
+    at async e.connect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:64099)
+    at async e._reconnect (http://127.0.0.1:8765/tg/worker-DkRy9E7g.js:2179:86105)

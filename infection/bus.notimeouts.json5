@@ -1,0 +1,47 @@
+{
+    "$schema": "vendor/infection/infection/resources/schema.json",
+
+    // The Bus scope measured WITHOUT `--with-timeouts`. EXISTS ONLY TO MEASURE THE
+    // DELTA. Do not use it as a gate -- it scores hung mutants as if they were
+    // killed.
+    //
+    // WHY A SEPARATE FILE, AND NOT `--configuration` PLUS A DROPPED FLAG
+    //
+    // ConfigurationFactory::retrieveTimeoutsAsEscaped (line 396) is:
+    //
+    //     return $timeoutsAsEscaped || ($schema->timeoutsAsEscaped ?? false);
+    //
+    // A LOGICAL OR, not a nullable coalesce. So `infection/bus.json5`'s
+    // `"timeoutsAsEscaped": true` cannot be overridden from the command line:
+    // omitting `--with-timeouts` leaves the schema value true, and the run is
+    // STILL a with-timeouts run. There is no CLI spelling that turns it off.
+    //
+    // That is also the answer to "why does the root config record both": the two
+    // are the same switch, not two independent ones, so the pair is belt-and-
+    // braces against a bare `vendor/bin/infection` inheriting neither.
+    "source": {
+        "directories": [
+            "/home/codeh/Documents/projects/teleframe/src/Teleframe/Bus"
+        ]
+    },
+
+    "timeout": 10,
+
+    // Explicit false, so the intent survives a reader who assumes this file was
+    // copy-pasted from bus.json5 and forgets the line was changed.
+    "timeoutsAsEscaped": false,
+
+    "logs": {
+        "text": "bus-notimeouts-infection.log",
+        "summary": "bus-notimeouts-infection-summary.json",
+        "json": "bus-notimeouts-infection.json"
+    },
+
+    "phpUnit": {
+        "configDir": "bus"
+    },
+
+    "mutators": {
+        "@default": true
+    }
+}

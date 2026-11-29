@@ -1,0 +1,7 @@
+area	exit	wall	highline
+App	0	0.7	OK (171 tests, 1510 assertions) 
+Auth	0	0.2	OK (17 tests, 58 assertions) 
+Backfill	0	18.5	OK (46 tests, 233 assertions) 
+Backup	0	75.6	OK (218 tests, 1186 assertions) 
+Bot	0	0.9	OK (8 tests, 15 assertions) 
+BotMap	0	4.4	OK (37 tests, 92 assertions) 

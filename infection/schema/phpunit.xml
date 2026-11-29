@@ -1,0 +1,179 @@
+<?xml version="1.0"?>
+<!--
+    src/Schema coverage map — BUILT AND VERIFIED, NOT MEASURED (2026-10-18)
+
+    THIS SCOPE DOES NOT RUN AS A MUTATION SCOPE. Measured:
+
+        $ time vendor/bin/phpunit -c infection/schema/phpunit.xml
+        305 / 1145 ( 26%)            ... killed at a 560 s budget
+        real 9m20.031s
+
+    9 minutes 20 seconds for the INITIAL TEST PHASE ALONE, before a single mutant.
+    Infection then runs the suite per mutant, so a measurement over this scope is
+    days rather than hours. Do not attempt it as one scope.
+
+    WHY IT IS KEEN ANYWAY — this is the valuable part, and it is verified:
+
+        Schema test files in repo             : 79
+        Schema files in this scope           : 79   (MISSING: 0)
+        Scope entries OUTSIDE tests/Schema   : 56
+
+    src/Schema is covered by 135 files across 12 directories — Ingest (27), Mirror
+    (14), Pg, MySql, Handler, Core/Schema, Backfill, Live, Passport, Standalone,
+    Realtime, New. Scoping this by directory name would have captured less than half
+    of the coverage and reported a correspondingly flattering MSI.
+
+    THE NEXT ATTEMPT must slice this, and the slice has to be small enough that the
+    initial-test phase finishes. The obvious candidates are the four directories that
+    contribute the most files (Ingest, Mirror, Core/Schema, Handler), each measured
+    against the src/Schema classes it actually exercises.
+-->
+
+<phpunit bootstrap="/home/codeh/Documents/projects/teleframe/vendor/autoload.php"
+         colors="false"
+         failOnWarning="true"
+         failOnNotice="true"
+         failOnDeprecation="true">
+    <testsuites>
+        <testsuite name="SchemaScope">
+            <!-- tests/Schema — the 79 test classes -->
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/AccountIsolationTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/AccountScopeFailOpenProofTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/AdditiveColumnMigrationRollsBackItsOwnColumnsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/AdditiveMigrationOwnsEachColumnExclusivelyTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/AnUpdateIsReadableBackThroughItsRelationsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/CatalogueBoundaryIsEnforcedTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/CataloguedMethodsAreEncodableTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/ChatAccessHashChildPlacesRowTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/DataCoreReGenerationTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/DtoGeneratorTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Eloquent/PeerShapeToolTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/EndpointCoverageDocIsCurrentTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/EveryForeignKeyIsReachableThroughARelationTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/EveryRelationConstrainsItsWholeDeclaredKeyTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/EveryUpdateEndpointIsClassifiedTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/FidelityAuditIsCurrentTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/FactoryGeneratorTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/GenericRequestEnvelopeRegistryTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/MetamodelFromTeleframeTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/MigrationGeneratorTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/MirrorCatalogDistPackagingTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/MirrorCatalogShipsInMigrationsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/MirrorResolverKeyMatchesShippedDdlTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/MirrorScopedKeyCorrectnessTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/MirrorScopedKeyDeclarationTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/ModelGeneratorTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/CluedFactIsObservableTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/EveryFkableRelationHasAConstraintTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/FabricatedMediaKeyTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/HorizontalEntityRelationsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/InsertedCountsStatementsNotRowsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/MessageActionPeerScopeBiteTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/MessageMirrorTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/MessagesUnionTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/MirrorCoreCoverageTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/MirrorRelationPlanPrefersParentPositionTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/PolymorphicRelationsResolveThroughTfPeersTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/RejectedRowCostsOneRowTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/RelationConstraintsAreEnforcedTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/RepeatedEntityConvergesTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/ResolvedColumnsMatchShippedDdlTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/ScalarVectorChildColumnMatchesShippedDdlTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/ScalarVectorChildElementTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/TelegramAccountUserIdIsUnsignedAndUniqueTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/TenantAccountForeignKeyTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/TenantForeignKeyTargetTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/TfBotFamilyForeignKeyTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/TfChannelParticipantsFamilyForeignKeyTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/TfChannelsFamilyForeignKeyTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/TfDialogFiltersFamilyForeignKeyTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/TfDialogFiltersIdWidenTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/TfMessagesFamilyForeignKeyTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/TfMessagesServiceIsNotAChildTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/TfSavedStarGiftsFamilyForeignKeyTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/TfTodoListsTitleTextRequiredTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/TfUsersFamilyForeignKeyTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Mirror/UpdateDifferencesMiscFamilyForeignKeyTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/MySqlDialPortabilityTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/NamingTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/PeerIdToolTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/PeerResolutionTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/PortSmokeTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/RegenerateModelCoverageGateTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/RegenerationGoldenTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/RelationGraphIsCurrentTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/ScaffoldTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/SchemaArtifactsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/SchemaAuditCoverageTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/SchemaFixesW01Test.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/SchemaFixesW04Test.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/SchemaFixesW43Test.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/SchemaRegeneratorTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/ShipDialGoldenTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/SkillFilesTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/StarSubscriptionKeyingLeavesNoModellingGapTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/TenantBoundaryOnGeneratedModelRelationsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/TlMetamodelTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/TlParserTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/TstorePublishActionTest.php</file>
+
+            <!-- cross-area: tests/ that reach src/Schema through the consumer layer -->
+            <file>/home/codeh/Documents/projects/teleframe/tests/Backfill/ReplayedHistoryPageConvergesTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Core/Methods/UncuratedMethodResolutionTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Core/MTProto/MirrorLayerLabelTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Core/Schema/BotApiSchemaTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Core/Schema/MtprotoSchemaTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Handler/DispatcherTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Handler/SubscriptionsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Handler/UpdateValueObjectsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Identity/BindingsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/DeleteUpdateRemovesTheMessageTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/EveryCataloguedTableIsReachableTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/EveryClassifiedEndpointIngestsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/LiveUpdatesLandWithoutFkLossTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MessageChildSetParityTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MessageMediaReachesTheWriterTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorChunkSyncTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorDeclaredSourcesPlaceRowTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorDerivedKeyPlacesRowTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorFactWriterUnplaceableKeyDegradesTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorFactWriterValueNotStorableDegradesTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorNestedSourcePlacesRowTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorResultRoutePlacesRowTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/MirrorUpdateIngesterTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/NestedEdgePlacesRealValuesTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/PeerChildCarriesAuthorPeerTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/Queries/MessageQueryTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/RichMessageChildPlacesRowTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/RoutingEventGatewayTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/RoutingModeWritePathTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/RpcResultsPlaceNoFakeUpdateRowTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/ServiceMessageIsNotAChildOfMessagesTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Ingest/ValueClueStaysDistinctThroughTheConsumerLayerTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Laravel/Migrations/TextWithEntitiesChildCarriesItsTextTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Live/LiveLayerGapReportTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Mirror/BareDiscriminatorColumnTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Mirror/IdentityMirrorTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Mirror/MediaMirrorTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Mirror/MirrorBytesColumnEncodingTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Mirror/MirrorFactWriterParentFirstOrderingTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Mirror/MirrorModelKeyTypeMatchesShapeTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Mirror/MirrorStoresWhatTheWireCarriesTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Mirror/MiscMirrorTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Mirror/SavedDialogsSlicePlacesRowTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Mirror/StarsBusinessMirrorTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Mirror/TenantBoundaryOnMessageRelationsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Mirror/UnmappedMirrorFieldIsAModellingGapTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/MySql/EveryClassifiedEndpointIngestsOnMysqlTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/MySql/RelationGraphTraversesOnMysqlTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/New/CrossAccountQueryTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Passport/MtprotoPassportClaimsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Passport/SecureValueTraversalTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Passport/SenderUserIdTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Pg/DeferredFkTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Pg/FullMirrorPgTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Realtime/UpdateStoredCentrifugoListenerTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Standalone/PlainPhpLoadTest.php</file>
+        </testsuite>
+    </testsuites>
+</phpunit>

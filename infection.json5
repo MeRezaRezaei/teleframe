@@ -1,0 +1,104 @@
+{
+    "$schema": "vendor/infection/infection/resources/schema.json",
+
+    // WHY THIS FILE LOOKS LIKE THIS (2026-10-17)
+    //
+    // The previous version of this config could not produce a trustworthy score.
+    // Four defects, each verified against the installed Infection 0.35 source:
+    //
+    // 1. `timeout: 10` with no `--with-timeouts`. Without that flag
+    //    `TargetDetectionStatusesProvider::findRequired()` never yields
+    //    `DetectionStatus::TIMED_OUT` at all (vendor/.../Metrics/
+    //    TargetDetectionStatusesProvider.php:85), so a timed-out mutant is not
+    //    merely counted as escaped — it is INVISIBLE to the report. That matters
+    //    here: `EntityParser.php:90`'s `Increment` mutant (`$i++` → `$i--`) makes
+    //    the scanner walk backwards forever and hangs the ENTIRE suite. Measured:
+    //    exit 124 under a 25s budget. A config that hides that reports the code as
+    //    stronger than it is, which is the exact failure this gate exists to catch.
+    //    `timeoutsAsEscaped` is the schema key for it; the CLI `--with-timeouts`
+    //    flag is equivalent. Both are recorded here so a bare `infection` run and a
+    //    CI step behave identically.
+    //
+    // 2. No `logs` section. With no report written, the only way to read a survivor
+    //    is to hand-parse stdout. During this work a survivor list was re-read one
+    //    run stale and three already-dead mutants were chased as live gaps before
+    //    the stale read was caught. A durable artifact prevents that class of error.
+    //
+    // 3. No `phpUnit.configDir`. Infection falls back to the repo's
+    //    `phpunit.xml.dist`, which lists every testsuite — so the committed config
+    //    ran the WHOLE suite, which this repo forbids locally and which is why the
+    //    unscoped run died with SIGTERM (143) at ~6% of 5138 tests. The explicit
+    //    per-directory configs live in `infection/` (see below).
+    //
+    // 4. Nothing referenced this file in any workflow. The tool is a dev dependency
+    //    (`infection/infection: ^0.35`) and had never run in CI.
+    //
+    // SCOPE. `source` is REQUIRED by the schema — I tried omitting it on the
+    // reasoning that a default measuring all of src/ is a default that runs the whole
+    // suite, and Infection rejected the file outright:
+    //
+    //     "/.../infection.json5" does not match the expected JSON schema:
+    //     - [source] The property source is required
+    //
+    // So the honest options are (a) keep all five directories here and accept that a
+    // bare `vendor/bin/infection` is a whole-repo run, or (b) keep one directory and
+    // document that the other four are covered by per-area configs.
+    //
+    // (a) is chosen, because the file has to stay a valid root default. The
+    // mitigation is the ratchet below plus the per-area configs: a bare root run is
+    // EXPECTED to be slow, and the CI step passes `--configuration` per area rather
+    // than using this file. See `infection/<area>.json5`.
+
+    // ABSOLUTE paths, deliberately. With `phpUnit.configDir` set, Infection resolves
+    // RELATIVE `source` paths against that directory, not against the repo root:
+    //
+    //     infection/entity/src/Bot ... does not match any files, code coverage will
+    //     not be processed
+    //     No tests executed!
+    //
+    // That is a silent failure with a scary message, and it is the fourth config
+    // defect found by running the thing rather than reading it. Absolute paths cost
+    // portability and buy certainty; the alternative is a config that works only
+    // when invoked from one directory.
+    "source": {
+        "directories": [
+            "/home/codeh/Documents/projects/teleframe/src/Core",
+            "/home/codeh/Documents/projects/teleframe/src/Bot",
+            "/home/codeh/Documents/projects/teleframe/src/Laravel",
+            "/home/codeh/Documents/projects/teleframe/src/Schema",
+            "/home/codeh/Documents/projects/teleframe/src/Teleframe"
+        ]
+    },
+
+    "timeout": 10,
+
+    // See defect 1. A timed-out mutant is an ESCAPED mutant, and must be counted.
+    "timeoutsAsEscaped": true,
+
+    // See defect 2. A durable report, so a survivor list can never be read stale.
+    "logs": {
+        "text": "infection.log",
+        "summary": "infection-summary.json"
+    },
+
+    // See defect 3 — THE FIX FOR IT, added after the first version of this file was
+    // found to still run the whole suite. `configDir` points Infection at an
+    // explicit phpunit.xml that names test files, instead of falling back to the
+    // repo's `phpunit.xml.dist` (which lists every testsuite).
+    //
+    // Verified: without this block, `infection --dry-run src/Core/Entities` started
+    // 5342 tests — the entire suite. With it, the initial-test run is scoped.
+    //
+    // `infection/entity/phpunit.xml` is the EntityParser scope; per-area equivalents
+    // go in `infection/<area>/phpunit.xml` alongside `infection/<area>.json5`.
+    // NOTE: `configDir` must contain a file literally named `phpunit.xml` — passing
+    // the `infection/` directory itself fails with "Could not locate the files
+    // phpunit.xml, phpunit.yml, ...". Hence one directory per scope.
+    "phpUnit": {
+        "configDir": "infection/entity"
+    },
+
+    "mutators": {
+        "@default": true
+    }
+}

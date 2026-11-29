@@ -1,0 +1,28 @@
+PHPUnit 12.5.35 by Sebastian Bergmann and contributors.
+
+Runtime:       PHP 8.3.33
+Configuration: /home/codeh/Documents/projects/teleframe/phpunit.xml.dist
+
+...............................................................  63 / 483 ( 13%)
+...............................S............................... 126 / 483 ( 26%)
+............................................................... 189 / 483 ( 39%)
+............................................................... 252 / 483 ( 52%)
+............................................................... 315 / 483 ( 65%)
+............................................................... 378 / 483 ( 78%)
+......
+  config-key declaration gate: 190 read(s) across 126 distinct key(s); 266 key(s) declared by 5 mergeConfigFrom() call(s).
+  tolerated (NOT failures):
+            teleframe.secret_token @ src/Laravel/Http/Controllers/TelegramWebhookController.php:24
+              why: right-hand operand of a `??` whose primary teleframe.webhook_secret IS declared
+            teleframe.default_bot_token @ src/Laravel/Http/Middleware/VerifyMiniAppInitData.php:28
+              why: right-hand operand of a `??` whose primary teleframe.bot_token IS declared
+            teleframe.mirror.result_methods @ src/Laravel/MirrorIngesterFactory.php:327
+              why: UNRESOLVED_BY_DESIGN: A deliberate operator escape hatch that is NOT in the shipped config, and says so in the code at the read site (src/Laravel/MirrorIngesterFactory.php:317-323): "The key is deliberately NOT added to the shipped teleframe.php: an operator who wants to narrow or widen the list publishes the config and adds the key, and a host that has not touched it gets the catalog-derived default.
+
+......................................................... 441 / 483 ( 91%)
+..........................................                      483 / 483 (100%)
+
+Time: 01:30.743, Memory: 141.00 MB
+
+OK, but some tests were skipped!
+Tests: 483, Assertions: 1932, Skipped: 1.

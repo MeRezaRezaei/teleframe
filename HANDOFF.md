@@ -1,0 +1,1 @@
+# Removed — this file was an internal session handoff and is not part of the public repository.

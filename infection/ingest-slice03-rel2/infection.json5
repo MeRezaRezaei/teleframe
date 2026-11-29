@@ -1,0 +1,59 @@
+{
+    "$schema": "vendor/infection/infection/resources/schema.json",
+    // LAYOUT PROOF (parent lane, 2026-10-22): the Infection config file lives
+    // INSIDE the scope directory, next to its phpunit.xml.
+    //
+    // WHY: Infection resolves a relative source.directories entry against the
+    // CONFIG FILE's directory
+    // (vendor/infection/infection/src/Configuration/PositionalPathsClassifier.php:99-108
+    //  -> Path::join(dirname($schema->pathname), $directory), canonicalised),
+    // while PHPUnit's COVERAGE include-path is built against the phpUnit
+    // configDir. When the config file sits at infection/<scope>.json5 and the
+    // phpunit.xml at infection/<scope>/phpunit.xml those two bases differ by
+    // one directory level, and no single relative path satisfies both:
+    //   "../src/..."    -> Finder OK, coverage include-path = infection/src/... (MISS)
+    //   "../../src/..." -> coverage OK, Finder = <repo>/../src/... (MISS)
+    // Putting the config INSIDE the scope dir makes both bases the same
+    // directory, so "../../src/..." is correct for BOTH.
+    "source": {
+        "directories": [
+            "../../src/Teleframe/Ingest"
+        ],
+        "excludes": [
+            "AccountRouteSeeder.php",
+            "ChunkFetcher.php",
+            "EntityAggregator.php",
+            "IdentityLock.php",
+            "MediaFlags.php",
+            "MirrorChunkSync.php",
+            "MirrorResultIngester.php",
+            "MirrorResultPolicy.php",
+            "MtprotoChunkFetcher.php",
+            "PayloadWalker.php",
+            "PtsWatermark.php",
+            "RouteIdempotency.php",
+            "RoutingSettingsObserver.php",
+            "SafeDelete.php",
+            "TtlJanitor.php",
+            "Events/MessagesDeleted.php",
+            "Events/RoutingSettingsChanged.php",
+            "Queries/DialogQuery.php",
+            "Queries/MessageQuery.php",
+            "Queries/UserQuery.php"
+        ]
+    },
+    "timeout": 120,
+    "timeoutsAsEscaped": true,
+    "logs": {
+        "text": "../ingest-slice03-rel2-infection.log",
+        "summary": "../ingest-slice03-rel2-infection-summary.json",
+        "json": "../ingest-slice03-rel2-infection.json",
+        "perMutator": "../ingest-slice03-rel2-infection-per-mutator.md"
+    },
+    "phpUnit": {
+        "configDir": "."
+    },
+    "mutators": {
+        "@default": true
+    }
+}

@@ -1,0 +1,42 @@
+<?xml version="1.0"?>
+<!--
+    src/Teleframe/Ingest — SLICE 3 of 10
+    Created 2026-10-18 by goal 46.71.
+
+    WHY SLICES EXIST. The unsliced scope was 96 files and 6m45s per run — Infection's
+    INITIAL TEST PHASE alone. A mutant run over it is hours before the first kill, so
+    `src/Teleframe/Ingest` had NO measurement at all, for a module that is one of the two
+    largest in the package.
+
+    HOW THIS SLICE WAS CHOSEN: by MEASURED per-file runtime, not by name. Every one of
+    the 54 tests/Ingest files was timed individually (`vendor/bin/phpunit <file>`), and
+    files were packed greedily into a 60 s budget. Measured cost of this slice alone:
+    58.4s summed from the individual timings; the real number is in the
+    docblock of whichever run verified it.
+
+    5 files. NO FILE APPEARS IN TWO SLICES, and the union of all 10
+    slices equals the original 54 tests/Ingest files exactly — verified by set
+    comparison, so slicing did not silently narrow coverage.
+
+    NOT IN ANY SLICE: `tests/Ingest/LiveUpdatesLandWithoutFkLossTest.php` and
+    `tests/Ingest/MirrorIngesterSeamTest.php` both exceed 30 s ALONE and are in their own
+    single-file slices (9 and 10) because of it, not because they were forgotten.
+
+    NOTE (2026-10-22, lane ingest-mutation-probe): the committed slice configs
+    hardcode `/home/codeh/Documents/projects/teleframe/...` paths, so a slice
+    measured in one worktree silently measures another tree's code. This file's
+    bootstrap and <file> paths were rewritten to point at THIS worktree
+    (/home/codeh/Documents/projects/teleframe-land) so the run measures this tree.
+-->
+<phpunit bootstrap="/home/codeh/Documents/projects/teleframe-land/vendor/autoload.php" colors="false"
+         failOnWarning="true" failOnNotice="true" failOnDeprecation="true">
+    <testsuites>
+        <testsuite name="IngestSlice03">
+            <file>/home/codeh/Documents/projects/teleframe-land/tests/Ingest/Queries/MessageSearchNfcNormalisationTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe-land/tests/Ingest/UpdateIngestorDispatchTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe-land/tests/Ingest/UpdateIngestorTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe-land/tests/Ingest/MirrorIngesterFactoryRoutingCacheTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe-land/tests/Ingest/InjectableClockTest.php</file>
+        </testsuite>
+    </testsuites>
+</phpunit>

@@ -1,0 +1,62 @@
+<?xml version="1.0"?>
+<!--
+    src/Schema Core slice — mutation scope for core schema/generator coverage
+    Mutation slice target: <100s
+-->
+<phpunit bootstrap="/home/codeh/Documents/projects/teleframe/vendor/autoload.php"
+         colors="false"
+         failOnWarning="true"
+         failOnNotice="true"
+         failOnDeprecation="true">
+    <testsuites>
+        <testsuite name="SchemaCoreSlice">
+            <!-- tests/Schema — core schema tests (40+ files) -->
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/AccountIsolationTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/AccountScopeFailOpenProofTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/AdditiveColumnMigrationRollsBackItsOwnColumnsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/AdditiveMigrationOwnsEachColumnExclusivelyTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/AnUpdateIsReadableBackThroughItsRelationsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/CatalogueBoundaryIsEnforcedTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/CataloguedMethodsAreEncodableTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/ChatAccessHashChildPlacesRowTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/DataCoreReGenerationTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/DtoGeneratorTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/Eloquent/PeerShapeToolTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/EndpointCoverageDocIsCurrentTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/EveryUpdateEndpointIsClassifiedTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/FactoryGeneratorTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/GenericRequestEnvelopeRegistryTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/MetamodelFromTeleframeTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/MigrationGeneratorTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/ModelGeneratorTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/MySqlDialPortabilityTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/NamingTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/PeerIdToolTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/PeerResolutionTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/PortSmokeTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/RegenerateModelCoverageGateTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/RegenerationGoldenTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/ScaffoldTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/SchemaArtifactsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/SchemaAuditCoverageTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/SchemaFixesW01Test.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/SchemaFixesW04Test.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/SchemaFixesW43Test.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/SchemaRegeneratorTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/ShipDialGoldenTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/SkillFilesTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/StarSubscriptionKeyingLeavesNoModellingGapTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/TenantBoundaryOnGeneratedModelRelationsTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/TlMetamodelTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/TlParserTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Schema/TstorePublishActionTest.php</file>
+
+            <!-- tests/Core/Schema — 2 files -->
+            <file>/home/codeh/Documents/projects/teleframe/tests/Core/Schema/BotApiSchemaTest.php</file>
+            <file>/home/codeh/Documents/projects/teleframe/tests/Core/Schema/MtprotoSchemaTest.php</file>
+
+            <!-- tests/Core/Methods — 1 file -->
+            <file>/home/codeh/Documents/projects/teleframe/tests/Core/Methods/UncuratedMethodResolutionTest.php</file>
+        </testsuite>
+    </testsuites>
+</phpunit>

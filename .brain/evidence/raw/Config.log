@@ -1,0 +1,39 @@
+PHPUnit 12.5.35 by Sebastian Bergmann and contributors.
+
+Runtime:       PHP 8.3.33
+Configuration: /home/codeh/Documents/projects/teleframe/phpunit.xml.dist
+
+....................................F...........F................ 65 / 76 ( 85%)
+...........                                                       76 / 76 (100%)
+
+Time: 00:01.487, Memory: 57.00 MB
+
+There were 2 failures:
+
+1) MeRezaRezaei\Teleframe\Tests\Config\DeclaredKeyCoverageTest::test_no_classified_key_has_vanished_from_the_config_files
+key(s) still classified but no longer declared in any config file:
+  teleframe.backup.sets.default.premium
+  teleframe.backup.sets.default.peer_id
+  teleframe.backup.sets.default.peer_type
+
+Remove them from ConfigKeyRegistry in the same change that removes the key.
+Failed asserting that two arrays are identical.
+--- Expected
++++ Actual
+@@ @@
+-Array &0 []
++Array &0 [
++    0 => 'teleframe.backup.sets.default.premium',
++    1 => 'teleframe.backup.sets.default.peer_id',
++    2 => 'teleframe.backup.sets.default.peer_type',
++]
+
+/home/codeh/Documents/projects/teleframe/tests/Config/DeclaredKeyCoverageTest.php:59
+
+2) MeRezaRezaei\Teleframe\Tests\Config\DeclaredKeyCoverageTest::test_the_registry_still_covers_the_whole_declared_surface
+Failed asserting that actual size 173 matches expected size 176.
+
+/home/codeh/Documents/projects/teleframe/tests/Config/DeclaredKeyCoverageTest.php:185
+
+FAILURES!
+Tests: 76, Assertions: 1649, Failures: 2.

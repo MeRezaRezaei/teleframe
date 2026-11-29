@@ -1,0 +1,13 @@
+=== OPTIONS BRIEF — index shape (lane d147d119) — READ-ONLY; tree byte-identical to session start ===
+★ SIX CORRECTIONS TO THE BRIEF AS ISSUED, all verified against source:
+1. TWO PATHS WERE WRONG: MessageSearchQuery is in Ingest/Queries/, SafeDelete in Ingest/.
+2. **THE H2 PLAN-TEST FLAW IS WORSE THAN REPORTED.** The brief blames the regex `.` crossing `|`. True but SECONDARY — **`id=` IS A SUBSTRING OF `account_id=`**. PROBE-VERIFIED: the exact plan the defect predicts (`SEARCH tf_messages ... (account_id=?) | USE TEMP B-TREE FOR ORDER BY`) **PASSES** MessageSearchPlanTest.php:155. THE TEST CANNOT FAIL WHILE THE LEG IS account_id-ONLY.
+3. **H1 HIDES A CORRECTNESS BUG.** keyBy('id') + index-back-by-top_message COLLAPSES DIALOGS SHARING AN ID — and the repo's own measurement says **136 dialogs hold id=1**. TWO DIALOGS RENDER **EACH OTHER'S MESSAGE TEXT**. An index makes this FASTER, NOT FIXED.
+4. **H2's ACCOUNT-WIDE PATH HAS ZERO SHIPPED CALLERS** — no use, no new, no container binding; every src/ hit is a docblock. Only tests execute it.
+5. **H3's GAP IS 3-OF-4 COMBINATIONS, NOT 1** — forgetMany applies peer clauses independently and UpdateIngestor:923-924 nulls each leg independently.
+6. **MAX_TOKENS=2048 WAS A DELIBERATE CORRECTNESS FIX** (silently truncated queries returned WRONG ANSWERS). Flag, do not "fix".
+★ THE CENTRAL SCHEMA ANSWER: the deliberate deletion at :212-221 is **NOT precedent against option (a)** — it removed an EXACT PK DUPLICATE WITH ZERO READ BENEFIT. (account_id, id) is a DIFFERENT COLUMN ORDER SERVING A DIFFERENT ACCESS PATH. **GIT HISTORY PROVES THE REPO ONCE HAD EXACTLY THIS INDEX — AS THE PK.** Re-adding it as a NON-UNIQUE SECONDARY restores reads without touching uniqueness, which stays in the PK. Computed from VERIFIED Blueprint widths (8/4/1/8 = 21 B PK): **~30 B/row amortised, ~28.6 MB per 1M messages** (PG ~22 MB, cheaper — it stores a TID, not the PK).
+OPTION (b) IS REJECTED ON A FALSE PREMISE: InnoDB already carries the PK in every secondary, so (b) costs **Δ0 vs (a)** — and it isn't covering anyway, since H1/H2 get() all columns including the `message` TEXT.
+★ THE MOST IMPORTANT NUMBER THE BRIEF MISSED: H3's equivalent index lands on a table with **50-200 ROWS PER MESSAGE**, so it costs **~10-50x MORE** than H1/H2's — ON THE HOTTEST WRITE PATH.
+HONEST FIRST STEP ON VOLUME: no DB is reachable (binaries present, NO .env, connections forbidden). **The repo's only figure — 204,138,975 — IS A CEILING (sum(top_message)), NOT A ROW COUNT. SIZING AN INDEX FROM IT OVER-PROVIDES BY ORDERS OF MAGNITUDE.**
+★ NET: **4 OF 5 HEADLINE FINDINGS NEED NO NEW INDEX. THE INDEX THE FRAMING CENTRES ON RANKS LAST.**
